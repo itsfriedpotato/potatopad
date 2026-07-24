@@ -3,27 +3,42 @@
 // Kept separate from lib/config.ts: RainbowKit's getDefaultConfig is
 // client-only, and config.ts is also imported by server components.
 import { getDefaultConfig } from "@rainbow-me/rainbowkit";
-import { http } from "viem";
+import { http, type Transport } from "viem";
 import { baseSepolia, hardhat } from "wagmi/chains";
-import { PAD_ADDRESSES, ZERO_ADDRESS, robinhoodChain } from "./config";
-import { robinhoodServerTransport } from "./serverRpc";
+import { arcTestnetChain, isChainDeployed, robinhoodChain } from "./config";
+import { serverTransport } from "./serverRpc";
 
-// Robinhood reads go through our same-origin /api/rpc proxy in the browser, so
-// the Alchemy key never ships to the client and can't be scraped. On the server
-// (SSR) we hit the Alchemy endpoint directly from the server-only env var.
-const robinhoodTransport =
-  typeof window === "undefined"
-    ? robinhoodServerTransport()
-    : http(`${window.location.origin}/api/rpc`);
+/**
+ * NOTE for anyone adding a chain: this file is NOT derived from CHAINS, so it
+ * genuinely needs editing. Add the chain to `chains` below and give it a
+ * `transports` entry. (docs/ADDING_A_CHAIN.md used to claim otherwise; it has
+ * been corrected.)
+ *
+ * Reads go through our same-origin /api/rpc proxy in the browser, so the paid
+ * node keys never ship to the client and can't be scraped. On the server (SSR)
+ * we hit the keyed endpoints directly from server-only env vars. The proxy takes
+ * a ?chain= param so each chain reaches its own upstream pool.
+ */
+function proxiedTransport(chainId: number): Transport {
+  return typeof window === "undefined"
+    ? serverTransport(chainId)
+    : http(`${window.location.origin}/api/rpc?chain=${chainId}`);
+}
 
-// Chains with a configured PotatoPad deployment first: wagmi treats the first
+// Chains with a deployed pad (curve OR direct) first: wagmi treats the first
 // chain as the default when no wallet is connected, so visitors land on a
 // network where the app actually exists instead of an empty-state page.
-const chains = [robinhoodChain, baseSepolia, hardhat].sort(
-  (a, b) =>
-    (PAD_ADDRESSES[b.id] !== ZERO_ADDRESS ? 1 : 0) -
-    (PAD_ADDRESSES[a.id] !== ZERO_ADDRESS ? 1 : 0)
-) as [typeof robinhoodChain, typeof baseSepolia, typeof hardhat];
+//
+// Arc sorts in automatically once its pad env var is set; until then it is still
+// listed (so the switcher can offer it) but ranks below the deployed chains.
+const chains = [robinhoodChain, arcTestnetChain, baseSepolia, hardhat].sort(
+  (a, b) => (isChainDeployed(b.id) ? 1 : 0) - (isChainDeployed(a.id) ? 1 : 0)
+) as [
+  typeof robinhoodChain,
+  typeof arcTestnetChain,
+  typeof baseSepolia,
+  typeof hardhat,
+];
 
 export const wagmiConfig = getDefaultConfig({
   appName: "PotatoPad",
@@ -32,11 +47,12 @@ export const wagmiConfig = getDefaultConfig({
   transports: {
     [baseSepolia.id]: http(),
     [hardhat.id]: http("http://127.0.0.1:8545"),
-    [robinhoodChain.id]: robinhoodTransport,
+    [robinhoodChain.id]: proxiedTransport(robinhoodChain.id),
+    [arcTestnetChain.id]: proxiedTransport(arcTestnetChain.id),
   },
-  // Every browser RPC read tunnels through /api/rpc → Alchemy. wagmi's 4s default
-  // block-poll (balances, block number) multiplies that; 15s is plenty fresh for a
-  // launchpad and cuts proxy/Alchemy load ~4x.
+  // Every browser RPC read tunnels through /api/rpc → the upstream pool. wagmi's
+  // 4s default block-poll (balances, block number) multiplies that; 30s is plenty
+  // fresh for a launchpad and cuts proxy/upstream load substantially.
   pollingInterval: 30_000,
   ssr: true,
 });

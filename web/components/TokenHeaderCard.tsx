@@ -1,20 +1,14 @@
 "use client";
-
 import { Globe, Send, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Address } from "viem";
-import { imageUriCandidates } from "@/lib/format";
+import { getAddress, isAddress, type Address } from "viem";
+import { imageProxyCandidates, normalizeSocialUrl } from "@/lib/format";
+import { SOCIAL_OVERRIDES } from "@/lib/config";
+import { useTokenDescription } from "@/lib/tokenMeta/useTokenDescription";
 import { useLaunchActivity } from "@/lib/events";
 import { AddressChip } from "@/components/AddressChip";
 import { TokenAvatar } from "@/components/TokenAvatar";
-
-/** Only http(s) links are safe to render — token metadata is attacker-controlled,
- *  so a `javascript:`/`data:` URL must never become a clickable href. */
-function safeUrl(u: string | undefined): string | undefined {
-  if (!u) return undefined;
-  const t = u.trim();
-  return /^https?:\/\//i.test(t) ? t : undefined;
-}
 
 export function TokenHeaderCard({
   token,
@@ -37,11 +31,13 @@ export function TokenHeaderCard({
 }) {
   const { creationByToken } = useLaunchActivity();
   const meta = creationByToken.get(token.toLowerCase());
+  const description = useTokenDescription(ancient ? undefined : token);
 
-  // Click-to-enlarge: walk the same gateway candidate list the avatar uses, so a
-  // dead IPFS gateway falls through to the next instead of a broken lightbox.
+  // Click-to-enlarge: walk the same proxy-first candidate list the avatar uses,
+  // so the enlarged view is cached too and a dead gateway falls through instead
+  // of a broken lightbox.
   const effectiveImage = imageURI ?? meta?.imageURI;
-  const zoomCandidates = useMemo(() => imageUriCandidates(effectiveImage), [effectiveImage]);
+  const zoomCandidates = useMemo(() => imageProxyCandidates(effectiveImage), [effectiveImage]);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoomIdx, setZoomIdx] = useState(0);
   useEffect(() => {
@@ -54,15 +50,28 @@ export function TokenHeaderCard({
     return () => window.removeEventListener("keydown", onKey);
   }, [zoomOpen]);
 
+  // Metadata is creator-typed and immutable on-chain, so links arrive as bare
+  // domains, handles, and protocol typos. normalizeSocialUrl repairs what's
+  // unambiguous and guarantees only http(s) hrefs render (never javascript:).
+  // SOCIAL_OVERRIDES lets links created after launch surface anyway.
+  const override = SOCIAL_OVERRIDES[token.toLowerCase()];
   const socials = (
     [
-      { href: safeUrl(meta?.website), label: "Website", icon: <Globe className="h-3.5 w-3.5" /> },
       {
-        href: safeUrl(meta?.twitter),
+        href: normalizeSocialUrl(override?.website ?? meta?.website, "website"),
+        label: "Website",
+        icon: <Globe className="h-3.5 w-3.5" />,
+      },
+      {
+        href: normalizeSocialUrl(override?.twitter ?? meta?.twitter, "twitter"),
         label: "X",
         icon: <span className="text-[13px] font-bold leading-none">&#120143;</span>,
       },
-      { href: safeUrl(meta?.telegram), label: "Telegram", icon: <Send className="h-3.5 w-3.5" /> },
+      {
+        href: normalizeSocialUrl(override?.telegram ?? meta?.telegram, "telegram"),
+        label: "Telegram",
+        icon: <Send className="h-3.5 w-3.5" />,
+      },
     ] as { href: string | undefined; label: string; icon: ReactNode }[]
   ).filter((s): s is { href: string; label: string; icon: ReactNode } => !!s.href);
 
@@ -102,8 +111,17 @@ export function TokenHeaderCard({
                 Contract <AddressChip address={token} chainId={chainId} />
               </span>
               {!ancient && (
-                <span className="flex items-center gap-1.5">
+                <span className="flex flex-wrap items-center gap-1.5">
                   Creator <AddressChip address={creator} chainId={chainId} />
+                  {isAddress(creator) && (
+                    <Link
+                      href={`/creator/${getAddress(creator)}`}
+                      className="text-xs text-amber-500/90 transition-colors hover:text-amber-400"
+                      title="Coins this wallet has planted on PotatoPad"
+                    >
+                      View planter
+                    </Link>
+                  )}
                 </span>
               )}
             </div>
@@ -122,6 +140,11 @@ export function TokenHeaderCard({
                   </a>
                 ))}
               </div>
+            )}
+            {description && (
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-neutral-400">
+                {description}
+              </p>
             )}
           </div>
         </div>

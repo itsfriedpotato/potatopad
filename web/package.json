@@ -5,26 +5,32 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "migrate": "node scripts/migrate.mjs",
+    "start": "node scripts/migrate.mjs && next start",
+    "test": "tsx --test lib/padStats.test.ts lib/lp.test.ts lib/poor/pnl.test.ts"
   },
   "dependencies": {
     "@rainbow-me/rainbowkit": "^2.2.0",
     "@supabase/supabase-js": "^2.110.7",
     "@tanstack/react-query": "^5.51.0",
+    "better-sqlite3": "^13.0.1",
     "lucide-react": "^1.24.0",
     "next": "^16.2.10",
+    "pg": "^8.22.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "viem": "^2.21.0",
     "wagmi": "^2.12.0"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^20.14.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "autoprefixer": "^10.4.19",
     "postcss": "^8.4.39",
     "tailwindcss": "^3.4.6",
+    "tsx": "^4.23.1",
     "typescript": "~5.8.3"
   }
 }

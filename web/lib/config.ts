@@ -14,10 +14,89 @@ export const robinhoodChain = defineChain({
   blockExplorers: {
     default: { name: "Robinscan", url: "https://robinhoodchain.blockscout.com" },
   },
+  contracts: {
+    // Canonical Multicall3, verified live on Robinhood via eth_getCode. Lets
+    // wagmi/viem batch the Discover slot0 fan-out (~39 pool reads per visitor)
+    // into ONE eth_call (multicall3.aggregate3) instead of 39, which is the
+    // single biggest cut to burst RPC volume — bigger than adding nodes.
+    multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" },
+  },
+});
+
+/**
+ * Arc testnet (Circle's stablechain, chainId 5042002). Not in wagmi/chains, so
+ * defined here.
+ *
+ * THE GAS TOKEN IS USDC, NOT ETH. Native USDC has 18 decimals, so every
+ * msg.value / formatEther / wei calculation behaves exactly as on an ETH chain
+ * and no decimal conversion is needed anywhere. What DOES change is the price:
+ * the quote asset is worth $1, not whatever ETH costs, which is why ChainConfig
+ * carries a `quoteUsd` mode (see below) instead of assuming an ETH oracle.
+ *
+ * Arc also exposes USDC through an ERC-20 view at 0x3600…0000 with SIX decimals.
+ * That is the SAME asset through a different interface, not a second token. The
+ * pad, the pools and this frontend all work exclusively in the 18-decimal native
+ * or wrapped form; never mix the 6-decimal view into pricing or accounting.
+ *
+ * Arc MAINNET does not exist yet (Circle targets summer 2026). When it ships,
+ * add an `arcChain` entry beside this one and a CHAINS entry below.
+ */
+export const arcTestnetChain = defineChain({
+  id: 5042002,
+  name: "Arc Testnet",
+  nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.testnet.arc.io"] } },
+  blockExplorers: {
+    default: { name: "Arcscan", url: "https://testnet.arcscan.app" },
+  },
+  contracts: {
+    // Canonical Multicall3, verified live on Arc testnet via eth_getCode. Same
+    // batching win as on Robinhood: the Discover slot0 fan-out collapses into a
+    // single eth_call instead of one per pool.
+    multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" },
+  },
+  testnet: true,
 });
 
 export const ZERO_ADDRESS =
   "0x0000000000000000000000000000000000000000" as Address;
+
+/**
+ * Tokens shown as Migrated even though their on-chain `bonded` latch is false.
+ *
+ * bond() must be called WHILE price sits above the bond tick; the chain keeps
+ * no memory of past crossings. Blue Chip crossed 100% before the bond keeper
+ * existed, nobody latched it during the window, and price retraced, so the
+ * flag can't be set until price returns. It DID break the line, and the
+ * missed latch was our tooling gap, so it displays as Migrated. The keeper
+ * (scripts/bond-keeper.mjs) latches all future crossings within seconds, so
+ * this list should never grow.
+ */
+export const MIGRATED_OVERRIDES: ReadonlySet<string> = new Set([
+  "0x0f4144954467ef961c0244ab4ab9e41f8d38a4f3", // Blue Chip $BLUECHIP
+]);
+
+/** On-chain bonded flag OR the display override above. */
+export function isMigrated(token: string, onchainBonded: boolean): boolean {
+  return onchainBonded || MIGRATED_OVERRIDES.has(token.toLowerCase());
+}
+
+/**
+ * Social links added AFTER launch. Launch metadata is immutable on-chain, so
+ * communities that spin up socials later (CHIP predates its own X/Telegram)
+ * can only get them surfaced via this display-time merge. Overrides win over
+ * the on-chain value for the fields they set; unset fields fall through.
+ */
+export const SOCIAL_OVERRIDES: Record<
+  string,
+  { website?: string; twitter?: string; telegram?: string }
+> = {
+  // CHIP - the original pad's test token
+  "0x1e4d3243a287edb687a4cbf2a1223da54e8c835f": {
+    twitter: "https://x.com/chip_potatopad",
+    telegram: "https://telegram.me/Chipcto_rh",
+  },
+};
 
 function envAddress(value: string | undefined): Address {
   return value && /^0x[0-9a-fA-F]{40}$/.test(value)
@@ -25,7 +104,21 @@ function envAddress(value: string | undefined): Address {
     : ZERO_ADDRESS;
 }
 
-/** A single PotatoPad deployment: its address and the block to scan logs from. */
+/**
+ * Like {envAddress} but yields `undefined` rather than the zero address, for
+ * OPTIONAL config where "unset" must stay distinguishable from "set to zero" —
+ * an unset `swapRouter` disables in-app trading, whereas a zero address would
+ * be treated as a real contract and every swap would revert.
+ */
+function envAddressOpt(value: string | undefined): Address | undefined {
+  const a = envAddress(value);
+  return a === ZERO_ADDRESS ? undefined : a;
+}
+
+/** Whether a pad is the bonding-curve launcher or the direct-to-Uniswap one. */
+export type PadKind = "curve" | "direct";
+
+/** A single pad deployment: its address, the block to scan logs from, and kind. */
 export interface PadDeployment {
   address: Address;
   startBlock: bigint;
@@ -33,6 +126,8 @@ export interface PadDeployment {
    *  their EXISTING tokens still render, but post-repoint launches on a superseded
    *  (blacklist-less) pad don't surface. Omit = scan to latest. */
   endBlock?: bigint;
+  /** Defaults to "direct" when omitted (e.g. legacy pad literals). */
+  kind?: PadKind;
 }
 
 /**
@@ -45,10 +140,18 @@ export interface ChainConfig {
   /** The viem/wagmi chain object (id, RPC, explorer). */
   chain: Chain;
   /**
-   * The primary (write) PotatoPad address, read from a public env var so the
-   * same build can target different deployments. Zero/undefined = not deployed.
+   * The read-only DIRECT-to-Uniswap PotatoPad address (legacy launch mode), from
+   * a public env var. New launches no longer use it, but its tokens still resolve
+   * and trade. Zero/undefined = not deployed.
    */
   padAddress?: string;
+  /**
+   * The PRIMARY (write) bonding-curve launcher — PotatoCurvePad — from a public
+   * env var. All new launches go here. Zero/undefined = not deployed.
+   */
+  curvePadAddress?: string;
+  /** Block to start scanning the curve pad's event logs from (its deploy block). */
+  curvePadStartBlock?: bigint;
   /** Canonical WETH the single-sided LP pairs against (locker pays fees in WETH). */
   weth: Address;
   /** Uniswap SwapRouter02 for in-app buy/sell. Omit to disable the in-app router. */
@@ -63,6 +166,29 @@ export interface ChainConfig {
   uniswapSlug?: string;
   /** GeckoTerminal network slug, for the embedded pool chart (only GT-indexed chains). */
   geckoTerminalNetwork?: string;
+  /** Dexscreener chain slug, for the external chart link. Omit to hide the link. */
+  dexscreenerSlug?: string;
+  /**
+   * How to price this chain's QUOTE asset (the thing `weth` wraps) in USD.
+   *
+   *   "oracle" — the quote asset floats, so fetch a spot price (/api/eth-usd).
+   *   "stable" — the quote asset IS a dollar, so the price is exactly 1.
+   *
+   * Every FDV, market cap and USD figure in the UI is `quoteAmount * thisPrice`.
+   * Without this, Arc would price 1 USDC as though it were 1 ETH and inflate
+   * every market cap by roughly three orders of magnitude.
+   */
+  quoteUsd: "oracle" | "stable";
+  /**
+   * Multiplier applied to estimated gas before sending a write, in bps.
+   *
+   * Robinhood wallets under-estimate fees and the transaction then fails with
+   * "gas price too low, retry", so it runs at 15000 (1.5x). That buffer must NOT
+   * be global: on Arc the gas token IS the quote token users are trading, so a
+   * blanket 1.5x visibly over-quotes what a trade costs. Omit for the 1.0x
+   * default.
+   */
+  feeBufferBps?: bigint;
 }
 
 /**
@@ -74,18 +200,50 @@ export const CHAINS: ChainConfig[] = [
   {
     chain: robinhoodChain,
     padAddress: process.env.NEXT_PUBLIC_PAD_ADDRESS_ROBINHOOD,
+    curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ROBINHOOD,
+    // PotatoCurvePad 0x006238…194a (open 1.3 ETH / bond 23 ETH, adjustable treasury
+    // share) — deploy block 17543173. The prior curve pad 0x94085E…6069 is kept as a
+    // legacy CURVE pad below so its coins (VLAD etc.) keep resolving and trading.
+    curvePadStartBlock: 17_543_173n,
     // Verified on-chain (a live Uniswap pool's token0) and in Robinhood's docs.
     weth: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
     // Only Robinhood is wired for in-app trading (router + quoter present).
     swapRouter: "0xcaf681a66d020601342297493863e78c959e5cb2",
     quoter: "0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7",
-    padStartBlock: 13_221_549n, // deploy block of the 2%/redirect/owner() pad 0xe26e…9001
+    // The DIRECT pad is read-only now: the curve pad above is the primary launcher.
+    // Points at the newest direct deploy (0x88bb90…Ca07, the collectAndClaim locker)
+    // so its tokens resolve; older direct pads follow in legacyPads.
+    padStartBlock: 14_984_800n, // deploy block of the direct pad 0x88bb90…Ca07
     legacyPads: [
+      // ⚠️ POOR-MODE REDEPLOY CHECKLIST: createPoorToken needs a NEW pad (the
+      // live 0x006238…194a has no poorTokenFactory). When you deploy it, you MUST
+      // move the CURRENT pad here as a legacy CURVE pad, or every coin launched on
+      // 0x006238 stops resolving. Uncomment and set its real deploy block:
+      //   { address: "0x00623884A6F2F2D07F805264D39b1c19e0F3194a", startBlock: 17_543_173n, kind: "curve" },
+      // …and repoint curvePadStartBlock + NEXT_PUBLIC_CURVE_PAD_ADDRESS_ROBINHOOD
+      // to the new pad (same repoint as the 0x94085E → 0x006238 move below).
+      //
+      // PRIOR CURVE pad 0x94085E…6069 — superseded by 0x006238…194a (adjustable
+      // treasury share). Tagged kind:"curve" so its coins resolve via curves() and
+      // keep their bonding-curve behavior. UNCAPPED: it carries the owner + banned
+      // list (moderated) and the stale-client guard already blocks new launches on
+      // a retired pad, so there's nothing to hide.
+      { address: "0x94085E08B91dA3cB974c14FE6d51B20a014b6069", startBlock: 14_984_902n, kind: "curve" },
+      // v6 direct pad 0x88eB…A338 — first holder-rewards pad, superseded same day by
+      // 0x88bb90…Ca07 (which added the locker's one-transaction collectAndClaim).
+      { address: "0x88eB8F4aC925C0a6b5501da0eb7E202a036EA338", startBlock: 14_072_000n, endBlock: 14_984_900n },
       // Superseded pads, CAPPED at the block their successor took over: existing
       // tokens still render, but launches after the repoint do not surface. No
       // token is lost — every pre-repoint launch is below the cap. (The cap on
       // 0x6722 has a small buffer past 13_221_549 to cover the deploy→repoint
       // window, so a token launched during it still shows.)
+      // v5 pad 0xe26e…9001 — the 2%/redirect/owner pad. Deliberately UNCAPPED: a
+      // stale browser tab still had this address inlined as the write pad, so real
+      // launches landed here AFTER the repoint (DeepFryer, block 14992109) and were
+      // invisible behind the old cap. This pad carries the owner + banned list, so
+      // launches on it are still moderated and there is nothing to gain by hiding a
+      // creator's coin. Capping is for pads with NO blacklist, which this is not.
+      { address: "0xe26e17B552A3f0361b0546443FFe58F7cF509001", startBlock: 13_221_549n },
       // v4 pad 0x6722…63E8 — the burn+blacklist pad, superseded by the redirect pad.
       { address: "0x67225AC6ba037aA220F68e5aAA2b49Be4B0863E8", startBlock: 12_757_281n, endBlock: 13_230_000n },
       // v3 pad 0x12A0…D91F — held all launches before the burn+blacklist upgrade.
@@ -95,20 +253,63 @@ export const CHAINS: ChainConfig[] = [
     ],
     uniswapSlug: "robinhood",
     geckoTerminalNetwork: "robinhood",
+    dexscreenerSlug: "robinhood",
+    quoteUsd: "oracle", // quote asset is ETH
+    // Robinhood wallets under-estimate fees; without the 1.5x buffer writes fail
+    // with "gas price too low, retry".
+    feeBufferBps: 15_000n,
+  },
+  {
+    // Arc testnet. THE QUOTE ASSET IS USDC, so `weth` here is our own
+    // WrappedNative deployed as WUSDC — Arc ships no wrapped native of its own.
+    //
+    // Arc also ships NO Uniswap: the canonical v3 factory/NPM/router/quoter and
+    // the canonical v4 PoolManager all have zero code there. The whole stack is
+    // ours, provisioned by contracts/scripts/deploy-univ3.ts, so these addresses
+    // come from that deploy rather than from an official deployments page.
+    //
+    // Leave the pad env vars unset until the pad is deployed; the UI then shows
+    // the normal "not deployed" state for this chain rather than breaking.
+    chain: arcTestnetChain,
+    padAddress: undefined, // no legacy direct pad on Arc, and there never will be
+    curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ARC,
+    // Set to the curve pad's deploy block after deploying, so the log scan does
+    // not walk the whole chain. Arc produces ~180k blocks/day at 0.48s.
+    curvePadStartBlock: BigInt(process.env.NEXT_PUBLIC_CURVE_PAD_START_BLOCK_ARC || 0),
+    weth: envAddress(process.env.NEXT_PUBLIC_WRAPPED_NATIVE_ARC),
+    swapRouter: envAddressOpt(process.env.NEXT_PUBLIC_SWAP_ROUTER_ARC),
+    quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_ARC),
+    padStartBlock: 0n,
+    // Our own V3 deployment is not indexed by anyone: no Uniswap interface entry,
+    // no GeckoTerminal, no Dexscreener. Those links stay hidden on Arc, and the
+    // in-app trade widget is the only venue. All three slugs are deliberately
+    // omitted rather than guessed.
+    quoteUsd: "stable", // quote asset is USDC, worth exactly $1
   },
   {
     chain: baseSepolia,
     padAddress: process.env.NEXT_PUBLIC_PAD_ADDRESS_BASE_SEPOLIA,
+    curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_BASE_SEPOLIA,
+    curvePadStartBlock: 0n,
     weth: "0x4200000000000000000000000000000000000006",
     padStartBlock: 0n,
     uniswapSlug: "base_sepolia",
     // NB: base-sepolia is NOT indexed by GeckoTerminal (404s), so no chart network.
+    quoteUsd: "oracle",
   },
   {
     chain: hardhat,
     padAddress: process.env.NEXT_PUBLIC_PAD_ADDRESS_LOCALHOST,
+    curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_LOCALHOST,
+    curvePadStartBlock: 0n, // fresh local chain scans from genesis
     weth: envAddress(process.env.NEXT_PUBLIC_WETH_ADDRESS_LOCALHOST),
     padStartBlock: 0n, // fresh local chain scans from genesis
+    // A local chain has no canonical Uniswap deployment, so the router and
+    // quoter are whatever `scripts/local-playground.ts` just deployed. Unset
+    // means no in-app trading, exactly as on any other unwired chain.
+    swapRouter: envAddressOpt(process.env.NEXT_PUBLIC_SWAP_ROUTER_LOCALHOST),
+    quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_LOCALHOST),
+    quoteUsd: "oracle",
   },
 ];
 
@@ -122,8 +323,11 @@ function byChain<T>(pick: (c: ChainConfig) => T): Record<number, T> {
   return Object.fromEntries(CHAINS.map((c) => [c.chain.id, pick(c)]));
 }
 
-/** PotatoPad contract address per chain (zero address = not deployed). */
+/** Read-only DIRECT-to-Uniswap PotatoPad address per chain (zero = not deployed). */
 export const PAD_ADDRESSES: Record<number, Address> = byChain((c) => envAddress(c.padAddress));
+
+/** PRIMARY (write) bonding-curve PotatoCurvePad address per chain (zero = not deployed). */
+export const CURVE_PAD_ADDRESSES: Record<number, Address> = byChain((c) => envAddress(c.curvePadAddress));
 
 /** Canonical WETH per chain (single-sided LP pairs token/WETH; locker pays fees in WETH). */
 export const WETH_ADDRESSES: Record<number, Address> = byChain((c) => c.weth);
@@ -155,6 +359,9 @@ export const QUOTER_ADDRESSES: Record<number, Address | undefined> = byChain((c)
  * (fine for a fresh local chain). UPDATE the live value when you redeploy the pad.
  */
 export const PAD_START_BLOCK: Record<number, bigint> = byChain((c) => c.padStartBlock);
+
+/** Block to start scanning the curve pad's logs from, per chain. */
+export const CURVE_PAD_START_BLOCK: Record<number, bigint> = byChain((c) => c.curvePadStartBlock ?? 0n);
 
 /**
  * Read-only pads from EARLIER deploys that still custody launched tokens. The
@@ -199,6 +406,41 @@ export function isHiddenToken(address: string): boolean {
   return HIDDEN_TOKENS.has(address.toLowerCase());
 }
 
+/** The chain's bonding-curve pad as a scannable deployment, or undefined if unset. */
+export function curvePadDeployment(chainId: number): PadDeployment | undefined {
+  const address = CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS;
+  if (address === ZERO_ADDRESS) return undefined;
+  return { address, startBlock: CURVE_PAD_START_BLOCK[chainId] ?? 0n, kind: "curve" };
+}
+
+/**
+ * Every pad to READ for a chain, KIND-TAGGED: the curve pad FIRST (primary going
+ * forward, so it wins token-resolution precedence), then the direct pad(s). Used
+ * by the launch-feed scan, the holders scan's earliest block, and token
+ * resolution. Deduped by address, zero-stripped.
+ */
+export function allPadDeployments(chainId: number): PadDeployment[] {
+  const curve = curvePadDeployment(chainId);
+  // Preserve an explicit kind (e.g. a legacy CURVE pad) — default to "direct".
+  const rest: PadDeployment[] = padDeployments(chainId).map((p) => ({ ...p, kind: p.kind ?? "direct" }));
+  const all: PadDeployment[] = curve ? [curve, ...rest] : rest;
+  const seen = new Set<string>();
+  const out: PadDeployment[] = [];
+  for (const p of all) {
+    const key = p.address.toLowerCase();
+    if (p.address === ZERO_ADDRESS || seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+/** True if the chain can launch (curve pad set) OR has any legacy/direct token to show. */
+export function isChainDeployed(chainId: number): boolean {
+  return (CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS) !== ZERO_ADDRESS
+    || padDeployments(chainId).length > 0;
+}
+
 export const SUPPORTED_CHAINS = CHAINS.map((c) => c.chain);
 
 export function chainName(chainId: number): string {
@@ -229,9 +471,57 @@ const UNISWAP_CHAIN_SLUGS: Record<number, string> = {
   ...byChain((c) => c.uniswapSlug),
 };
 
-export function uniswapSwapUrl(token: string, chainId?: number): string {
-  const slug = (chainId !== undefined && UNISWAP_CHAIN_SLUGS[chainId]) || "robinhood";
-  return `https://app.uniswap.org/swap?outputCurrency=${token}&chain=${slug}`;
+/**
+ * The "Trade on Uniswap" deep link, or undefined when the chain has no Uniswap
+ * interface entry (Arc, local, base-sepolia) and the link must be hidden.
+ *
+ * This used to fall back to `|| "robinhood"` for any unknown chain, which sent
+ * an Arc token to a Robinhood-scoped Uniswap page that cannot possibly resolve
+ * it. A missing slug now means no link, which is the honest answer.
+ */
+export function uniswapSwapUrl(token: string, chainId?: number): string | undefined {
+  const slug = chainId !== undefined ? UNISWAP_CHAIN_SLUGS[chainId] : undefined;
+  return slug
+    ? `https://app.uniswap.org/swap?outputCurrency=${token}&chain=${slug}`
+    : undefined;
+}
+
+/**
+ * Dexscreener chart link, or undefined when the chain is not indexed there.
+ * Same reasoning as {uniswapSwapUrl}: previously the `robinhood` slug was
+ * inlined at the call site, which would have mis-linked every Arc token.
+ */
+export function dexscreenerUrl(token: string, chainId?: number): string | undefined {
+  const slug = chainId !== undefined ? configFor(chainId)?.dexscreenerSlug : undefined;
+  return slug ? `https://dexscreener.com/${slug}/${token}` : undefined;
+}
+
+/**
+ * Symbol of the chain's quote asset — what prices, FDVs and balances are
+ * denominated in. ETH on Robinhood, USDC on Arc. Use this instead of hardcoding
+ * "ETH" in any user-facing string.
+ */
+export function quoteSymbol(chainId: number): string {
+  return configFor(chainId)?.chain.nativeCurrency.symbol ?? "ETH";
+}
+
+/**
+ * Whether the chain's quote asset is a dollar stablecoin (price is exactly 1)
+ * or a floating asset that needs a spot-price lookup.
+ *
+ * Callers that convert a quote-asset amount to USD must go through this rather
+ * than assuming an ETH oracle, or Arc market caps come out ~3000x too high.
+ */
+export function quoteIsStable(chainId: number): boolean {
+  return configFor(chainId)?.quoteUsd === "stable";
+}
+
+/**
+ * Gas-estimate multiplier in bps for a chain's writes (10000 = 1.0x).
+ * See ChainConfig.feeBufferBps for why this cannot be a global constant.
+ */
+export function feeBufferBps(chainId: number): bigint {
+  return configFor(chainId)?.feeBufferBps ?? 10_000n;
 }
 
 /**
@@ -258,3 +548,8 @@ export function geckoTerminalPoolUrl(chainId: number, pool: string): string | un
 }
 
 export const PROOF_OF_POTATO_URL = "https://proofofpotato.com";
+
+/** Canonical public origin. Also the website a coin gets when its creator leaves
+ *  the field blank, so explorers reading the launch metadata link somewhere real
+ *  instead of showing nothing. */
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://potato.fm";

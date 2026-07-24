@@ -1,12 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { robinhoodUpstreams } from "@/lib/serverRpc";
+import {
+  DEFAULT_CHAIN_ID,
+  fallbacks,
+  primaryPool,
+  publicRpcFor,
+  rpcChainIds,
+} from "@/lib/serverRpc";
 
 /**
- * Server-side JSON-RPC proxy for Robinhood Chain.
+ * Server-side JSON-RPC proxy, one upstream pool PER CHAIN.
  *
- * The browser talks to THIS route (same-origin /api/rpc); it forwards to the
- * Alchemy endpoint(s) held in server-only env vars. The Alchemy keys therefore
+ * The browser talks to THIS route (same-origin /api/rpc?chain=<id>); it forwards
+ * to the keyed endpoint(s) held in server-only env vars. Those keys therefore
  * never ship to the client and can't be scraped.
+ *
+ * The chain comes from `?chain=`; omitting it means Robinhood, so any client
+ * that predates the switcher keeps working unchanged. Everything below that is
+ * per-chain state (the upstream pool, the round-robin cursor, the read cache) is
+ * keyed by chain id, because the same method+params on two chains are DIFFERENT
+ * reads and must never share a cache entry.
  *
  * Two abuse guards:
  *   1. Method denylist — block only methods that could relay transactions or
@@ -17,19 +29,47 @@ import { robinhoodUpstreams } from "@/lib/serverRpc";
  *      for multi-instance or serious protection, put Cloudflare / a shared store
  *      in front.
  *
- * Multiple upstreams: requests are round-robined across every configured Alchemy
- * endpoint and fail over to the next on a 429 (compute-unit limit) or 5xx, so a
- * spike on one key spills to another instead of surfacing as an error. Add more
- * keys via ROBINHOOD_RPC_URL, ROBINHOOD_RPC_URL_2, ROBINHOOD_RPC_URL_3.
+ * Two tiers: the PRIMARY POOL (Chainstack nodes in ROBINHOOD_RPC_URL, _2, _3) is
+ * round-robined so load spreads evenly and no single node hits its ~250 req/s limit;
+ * FALLBACKS (Alchemy in ROBINHOOD_RPC_FALLBACK_URL, _2) then the public RPC catch a
+ * 429/5xx spillover. Add pool nodes or fallbacks via those env vars.
  */
 
-// Ordered upstreams: primary first (Chainstack), then fallbacks (Alchemy), then the
-// public RPC. Keys live only in these server env vars, so they never ship to the
-// browser — which talks to this same-origin proxy, not the keyed endpoints.
-const UPSTREAMS = robinhoodUpstreams();
+// The paid pool is round-robined (spread load); free-tier + public back it up.
+// Keys live only in these server env vars, so they never ship to the browser — which
+// talks to this same-origin proxy, not the keyed endpoints.
+//
+// Built once per chain at first use rather than at module load, so a chain with
+// no env vars configured costs nothing until something actually asks for it.
+type ChainUpstreams = { pool: string[]; fallbacks: string[] };
+const upstreamsByChain = new Map<number, ChainUpstreams>();
+// Round-robin cursor per chain (module-level; approximate under concurrency,
+// which is fine — the goal is spreading load, not perfect fairness).
+const rrCursors = new Map<number, number>();
 
-// Denylist, not allowlist: block only the methods that could be abused to relay
-// transactions or open subscriptions through our key.
+/** Chains this proxy will serve. Anything else is rejected rather than guessed. */
+const ALLOWED_CHAINS = new Set(rpcChainIds());
+
+function upstreamsFor(chainId: number): ChainUpstreams {
+  let u = upstreamsByChain.get(chainId);
+  if (!u) {
+    const pub = publicRpcFor(chainId);
+    u = {
+      pool: primaryPool(chainId),
+      fallbacks: [...fallbacks(chainId), ...(pub ? [pub] : [])],
+    };
+    upstreamsByChain.set(chainId, u);
+  }
+  return u;
+}
+
+// Denylist, not allowlist: block methods that could relay transactions or open
+// subscriptions through our key — plus ALL stateful filter methods. Filters
+// live on ONE upstream node, and this proxy round-robins a pool: a filter
+// created on node A is unknown to node B, so eth_getFilterChanges churns
+// "filter not found" forever. Rejecting eth_newFilter up front makes viem fall
+// back to its stateless getLogs polling strategy, which round-robins fine and
+// hits the read micro-cache.
 const BLOCKED_METHODS = new Set([
   "eth_sendRawTransaction",
   "eth_sendTransaction",
@@ -40,6 +80,12 @@ const BLOCKED_METHODS = new Set([
   "personal_sign",
   "eth_subscribe",
   "eth_unsubscribe",
+  "eth_newFilter",
+  "eth_newBlockFilter",
+  "eth_newPendingTransactionFilter",
+  "eth_getFilterChanges",
+  "eth_getFilterLogs",
+  "eth_uninstallFilter",
 ]);
 
 // Coarse per-IP sliding-window limiter (in-memory; nodejs runtime keeps it warm).
@@ -67,6 +113,61 @@ let globalHits: number[] = [];
 const MAX_BATCH = 100;
 const MAX_BODY_BYTES = 512 * 1024;
 
+// ── Read micro-cache + in-flight coalescing ────────────────────────────────
+// Under load (a coin pumping), hundreds of browsers poll IDENTICAL reads —
+// the same Multicall3 eth_call, the same slot0, the same getLogs window.
+// Without this, every one is a full upstream round-trip: the event loop
+// saturates, upstreams rate-limit, and the site 502s (observed live during
+// the first CHIP run at $1M). A 2s TTL turns N identical polls into 1
+// upstream call; the inflight map additionally collapses CONCURRENT misses
+// for the same key into a single fetch. Writes and tx-status reads are
+// deliberately never cached.
+const CACHEABLE = new Set([
+  "eth_call",
+  "eth_blockNumber",
+  "eth_getBalance",
+  "eth_getLogs",
+  "eth_getBlockByNumber",
+  "eth_gasPrice",
+  "eth_maxPriorityFeePerGas",
+  "eth_feeHistory",
+  "eth_chainId",
+  "eth_getCode",
+  "eth_getStorageAt",
+]);
+const DEFAULT_TTL_MS = 2_000;
+const TTL_MS: Record<string, number> = {
+  eth_chainId: 3_600_000, // immutable per chain
+  eth_getCode: 60_000, // contracts don't change bytecode
+};
+type CachedRead = { at: number; ttl: number; result: unknown };
+const readCache = new Map<string, CachedRead>();
+// key → promise resolving to the upstream `result` (undefined on failure).
+const inflight = new Map<string, Promise<unknown>>();
+
+type RpcCall = { jsonrpc?: string; id?: unknown; method?: string; params?: unknown };
+
+/**
+ * Cache key. MUST include the chain id: `eth_call` with identical params is a
+ * completely different read on Robinhood than on Arc, and sharing an entry would
+ * serve one chain's state as the other's.
+ */
+function cacheKey(c: RpcCall, chainId: number): string | null {
+  if (typeof c?.method !== "string" || !CACHEABLE.has(c.method)) return null;
+  try {
+    return chainId + "|" + c.method + ":" + JSON.stringify(c.params ?? []);
+  } catch {
+    return null;
+  }
+}
+
+function sweepCache(now: number) {
+  if (readCache.size <= 5_000) return;
+  for (const [k, v] of readCache) {
+    if (now - v.at >= v.ttl) readCache.delete(k);
+  }
+}
+
 function globalRateLimited(cost: number): boolean {
   const now = Date.now();
   globalHits = globalHits.filter((t) => now - t < WINDOW_MS);
@@ -88,35 +189,58 @@ function rateLimited(ip: string, cost: number): boolean {
 }
 
 /**
- * Forward the JSON-RPC body to the upstreams IN ORDER: the primary (Chainstack)
- * first, failing over to the next (Alchemy, then public) on a 429 or 5xx. Returns
- * the first response that is neither, or the last throttled/errored one if all are
- * exhausted.
+ * Forward the JSON-RPC body: round-robin the primary pool so each Chainstack node
+ * takes ~1/N of traffic (staying under its per-node rate limit), then fall through
+ * the rest of the pool and the fallbacks (Alchemy, then public) on a 429 or 5xx.
+ * Returns the first response that is neither, or the last throttled/errored one if
+ * every upstream is exhausted.
  */
-async function forward(bodyStr: string): Promise<{ status: number; text: string }> {
-  const n = UPSTREAMS.length;
-  const start = 0; // primary-first, not round-robin: Chainstack handles it, Alchemy backs up
+async function forward(bodyStr: string, chainId: number): Promise<{ status: number; text: string }> {
+  const { pool, fallbacks: fbs } = upstreamsFor(chainId);
+  // This request's try-order: a round-robin start within the pool, then the rest of
+  // the pool, then the fallbacks. De-duped, and falls back to public if pool empty.
+  const order: string[] = [];
+  const n = pool.length;
+  if (n > 0) {
+    const start = rrCursors.get(chainId) ?? 0;
+    rrCursors.set(chainId, (start + 1) % n);
+    for (let i = 0; i < n; i++) order.push(pool[(start + i) % n]);
+  }
+  order.push(...fbs);
+  const tryList = [...new Set(order)];
+
   let last: { status: number; text: string } | null = null;
-  for (let i = 0; i < n; i++) {
-    const url = UPSTREAMS[(start + i) % n];
+  for (const url of tryList) {
     try {
       const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: bodyStr,
         cache: "no-store",
+        // Healthy upstreams answer in <200ms; without a per-fetch deadline a
+        // hanging node makes the whole fallthrough chain stack to 15s+ and the
+        // request pile-up is what actually takes the site down.
+        signal: AbortSignal.timeout(3_500),
       });
       const text = await res.text();
       if (res.status !== 429 && res.status < 500) return { status: res.status, text };
       last = { status: res.status, text }; // 429 / 5xx — try the next upstream
     } catch {
-      // network error — try the next upstream
+      // network error / timeout — try the next upstream
     }
   }
   return last ?? { status: 502, text: JSON.stringify({ error: "upstream unreachable" }) };
 }
 
 export async function POST(req: NextRequest) {
+  // Which chain's upstreams to use. Absent = Robinhood, so pre-switcher clients
+  // (and anything that hardcodes a bare /api/rpc) behave exactly as before.
+  const chainParam = req.nextUrl.searchParams.get("chain");
+  const chainId = chainParam ? Number(chainParam) : DEFAULT_CHAIN_ID;
+  if (!Number.isFinite(chainId) || !ALLOWED_CHAINS.has(chainId)) {
+    return NextResponse.json({ error: `unsupported chain: ${chainParam}` }, { status: 400 });
+  }
+
   const ip =
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     req.headers.get("x-real-ip") ||
@@ -148,15 +272,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "invalid JSON" }, { status: 400 });
   }
 
+  const single = !Array.isArray(body);
   const calls = Array.isArray(body) ? body : [body];
   if (calls.length > MAX_BATCH) {
     return NextResponse.json({ error: `batch too large (max ${MAX_BATCH})` }, { status: 413 });
-  }
-
-  // Charge PER JSON-RPC call, so a batch can't multiply cost past the cap.
-  const cost = calls.length || 1;
-  if (globalRateLimited(cost) || rateLimited(ip, cost)) {
-    return NextResponse.json({ error: "rate limited" }, { status: 429 });
   }
 
   for (const c of calls) {
@@ -166,11 +285,111 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const { status, text } = await forward(JSON.stringify(body));
-  return new NextResponse(text, {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+  // Resolve what we can from the read-cache first; only the misses cost anything.
+  type Slot = { call: RpcCall; key: string | null; response?: unknown };
+  const slots: Slot[] = calls.map((c) => ({
+    call: c as RpcCall,
+    key: cacheKey(c as RpcCall, chainId),
+  }));
+  const now = Date.now();
+  for (const s of slots) {
+    if (!s.key) continue;
+    const hit = readCache.get(s.key);
+    if (hit && now - hit.at < hit.ttl) {
+      s.response = { jsonrpc: "2.0", id: s.call.id ?? null, result: hit.result };
+    }
+  }
+
+  // Coalesce onto identical calls already in flight from OTHER requests.
+  const waits: Promise<void>[] = [];
+  for (const s of slots) {
+    if (s.response || !s.key) continue;
+    const p = inflight.get(s.key);
+    if (p) {
+      waits.push(
+        p.then((result) => {
+          if (result !== undefined) {
+            s.response = { jsonrpc: "2.0", id: s.call.id ?? null, result };
+          }
+        }),
+      );
+    }
+  }
+  if (waits.length) await Promise.all(waits);
+
+  const misses = slots.filter((s) => !s.response);
+
+  // Charge the limiters ONLY for calls that will hit an upstream — cache hits
+  // are near-free CPU and shouldn't burn a real user's window during a pump.
+  if (misses.length > 0 && (globalRateLimited(misses.length) || rateLimited(ip, misses.length))) {
+    return NextResponse.json({ error: "rate limited" }, { status: 429 });
+  }
+
+  if (misses.length > 0) {
+    // Register in-flight promises so concurrent requests coalesce onto ours.
+    const resolvers = new Map<string, (r: unknown) => void>();
+    for (const s of misses) {
+      if (!s.key || inflight.has(s.key)) continue;
+      let resolve!: (r: unknown) => void;
+      const p = new Promise<unknown>((res) => (resolve = res));
+      inflight.set(s.key, p);
+      resolvers.set(s.key, resolve);
+      void p.finally(() => {
+        if (inflight.get(s.key!) === p) inflight.delete(s.key!);
+      });
+    }
+
+    try {
+      const fwdBody =
+        single && misses.length === 1
+          ? JSON.stringify(misses[0].call)
+          : JSON.stringify(misses.map((s) => s.call));
+      const { status, text } = await forward(fwdBody, chainId);
+
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        // non-JSON upstream error body — handled below as a miss
+      }
+      const arr: Array<{ id?: unknown; result?: unknown; error?: unknown }> = Array.isArray(parsed)
+        ? parsed
+        : parsed
+          ? [parsed as { id?: unknown }]
+          : [];
+      const byId = new Map(arr.map((r) => [r?.id, r]));
+
+      const stamp = Date.now();
+      for (const s of misses) {
+        const r =
+          byId.get(s.call.id) ?? (misses.length === 1 && arr.length === 1 ? arr[0] : undefined);
+        if (r) {
+          s.response = { ...r, id: s.call.id ?? r.id ?? null };
+          if (s.key && r.error === undefined) {
+            readCache.set(s.key, {
+              at: stamp,
+              ttl: TTL_MS[s.call.method!] ?? DEFAULT_TTL_MS,
+              result: r.result,
+            });
+            resolvers.get(s.key)?.(r.result);
+          }
+        }
+      }
+      sweepCache(stamp);
+
+      // Upstream gave us nothing usable for at least one call — return its raw
+      // reply verbatim (same behavior the route always had on failure).
+      if (slots.some((s) => !s.response)) {
+        return new NextResponse(text, { status, headers: { "content-type": "application/json" } });
+      }
+    } finally {
+      // Any resolver not already fired resolves undefined so coalesced waiters
+      // fall through to their own retry rather than hanging forever.
+      for (const res of resolvers.values()) res(undefined);
+    }
+  }
+
+  return NextResponse.json(single ? slots[0].response : slots.map((s) => s.response));
 }
 
 export const runtime = "nodejs";

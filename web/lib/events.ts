@@ -1,27 +1,36 @@
 "use client";
 
 // Event-driven data layer: launch history (TokenCreated) and holders (ERC-20
-// Transfer logs) fetched via the wagmi public client. v2 has no Trade or
-// Graduated events — price/liquidity come from the Uniswap pool (see lib/pool).
-// All fetchers degrade gracefully — RPCs that cap log ranges yield
-// `unavailable: true` instead of throwing.
+// Transfer logs). v2 has no Trade or Graduated events — price/liquidity come
+// from the Uniswap pool (see lib/pool). All fetchers degrade gracefully.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import type { Address } from "viem";
-import { isHiddenToken, padDeployments } from "@/lib/config";
+import { useWatchContractEvent } from "wagmi";
+import { potatoCurvePadAbi, potatoPadAbi } from "@/lib/abi";
+import {
+  SUPPORTED_CHAINS,
+  allPadDeployments,
+  isHiddenToken,
+  ZERO_ADDRESS,
+  type PadKind,
+} from "@/lib/config";
 import { usePad } from "@/lib/hooks";
+import type { FeedState } from "@/lib/tokenFeed";
+import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 
 // ---------------------------------------------------------------------------
-// localStorage cache for the launch feed (bigint-safe). The historical scan is
-// expensive; persisting it means a refresh paints instantly from cache and
-// revalidates in the background instead of re-scanning cold every time.
+// localStorage cache for the launch feed (bigint-safe).
 // ---------------------------------------------------------------------------
 
-const LAUNCH_CACHE_PREFIX = "potatopad:launch:v2:";
+// v4: CreationEvent gained a `chainId` field (multi-chain feed); bump so stale
+// v3 caches, whose rows would all render as the default chain, are ignored.
+// (v3 added `kind`, curve vs direct, for the same reason.)
+const LAUNCH_CACHE_PREFIX = "potatopad:launch:v4:";
+/** Age a seeded fresh payload into "stale" after this (2 × server ~90s TTL). */
+const CLIENT_FRESH_MAX_MS = 180_000;
 
-// JSON can't hold bigint; tag them as {__b} so token names/symbols that happen to
-// look numeric are never mistaken for one.
 function launchReplacer(_key: string, value: unknown) {
   return typeof value === "bigint" ? { __b: value.toString() } : value;
 }
@@ -37,6 +46,43 @@ function launchReviver(_key: string, value: unknown) {
   return value;
 }
 
+export interface CreationEvent {
+  token: Address;
+  /**
+   * Chain this token was launched on. Carried per row because the combined feed
+   * mixes chains: pricing, the chain badge and the token link all need it, and
+   * none of them can infer it from the surrounding payload any more.
+   */
+  chainId: number;
+  creator: Address;
+  name: string;
+  symbol: string;
+  /** The token's Uniswap pool — non-zero from creation for both curve and direct tokens. */
+  pool: Address;
+  imageURI: string;
+  website: string;
+  twitter: string;
+  telegram: string;
+  timestamp: number;
+  blockNumber: bigint;
+  /** The pad (curve, direct, or legacy) that launched this token. */
+  pad: Address;
+  /** 24h USD volume (from the server feed); 0 if unindexed. */
+  volume24Usd: number;
+  /** "curve" (bonding curve) or "direct" (legacy direct-to-Uniswap). */
+  kind: PadKind;
+}
+
+export interface LaunchActivity {
+  creations: CreationEvent[];
+  state: FeedState;
+  chainId: number;
+  servedAt: number;
+  scanCompletedAt: number;
+  /** @deprecated prefer state === "unavailable" */
+  unavailable: boolean;
+}
+
 interface CachedLaunch {
   data: LaunchActivity;
   updatedAt: number;
@@ -49,6 +95,14 @@ function readLaunchCache(key: string): CachedLaunch | undefined {
     if (!raw) return undefined;
     const parsed = JSON.parse(raw, launchReviver) as CachedLaunch;
     if (!parsed?.data || !Array.isArray(parsed.data.creations)) return undefined;
+    // Discard legacy shapes without honesty fields.
+    if (
+      typeof parsed.data.servedAt !== "number" ||
+      typeof parsed.data.scanCompletedAt !== "number" ||
+      !parsed.data.state
+    ) {
+      return undefined;
+    }
     return parsed;
   } catch {
     return undefined;
@@ -57,9 +111,9 @@ function readLaunchCache(key: string): CachedLaunch | undefined {
 
 function writeLaunchCache(key: string, data: LaunchActivity) {
   if (typeof window === "undefined") return;
+  // Persist only trustworthy fresh scans (incl. genuine empty).
+  if (data.state !== "fresh") return;
   try {
-    // Never cache an empty/failed scan — it would mask a real result on refresh.
-    if (data.unavailable || data.creations.length === 0) return;
     window.localStorage.setItem(
       key,
       JSON.stringify({ data, updatedAt: Date.now() } satisfies CachedLaunch, launchReplacer),
@@ -69,68 +123,118 @@ function writeLaunchCache(key: string, data: LaunchActivity) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Launch activity: TokenCreated, served pre-scanned + cached by /api/tokens
-// ---------------------------------------------------------------------------
-
-export interface CreationEvent {
-  token: Address;
-  creator: Address;
-  name: string;
-  symbol: string;
-  pool: Address;
-  imageURI: string;
-  website: string;
-  twitter: string;
-  telegram: string;
-  timestamp: number;
-  blockNumber: bigint;
-  /** The pad (primary or legacy) that launched this token. */
-  pad: Address;
-  /** 24h USD volume (from the server feed); 0 if unindexed. */
-  volume24Usd: number;
+/** Re-evaluate aged seeds so UI never treats a day-old snapshot as fresh. */
+function presentAged(data: LaunchActivity): LaunchActivity {
+  if (data.state === "fresh" && Date.now() - data.servedAt > CLIENT_FRESH_MAX_MS) {
+    return { ...data, state: "stale", unavailable: false };
+  }
+  return data;
 }
 
-interface LaunchActivity {
-  creations: CreationEvent[];
-  unavailable: boolean;
-}
+const EMPTY_LAUNCH: LaunchActivity = {
+  creations: [],
+  state: "unavailable",
+  chainId: DEFAULT_ANALYTICS_CHAIN_ID,
+  servedAt: 0,
+  scanCompletedAt: 0,
+  unavailable: true,
+};
 
-const EMPTY_LAUNCH: LaunchActivity = { creations: [], unavailable: false };
+/**
+ * Which chains' launches to show.
+ *   "all"      — every deployed chain, merged. The Discover default.
+ *   <chain id> — one chain.
+ */
+export type FeedScope = number | "all";
 
-export function useLaunchActivity() {
-  const { chainId, isDeployed } = usePad();
+/**
+ * PotatoPad launch feed — a SERVER scan, independent of the connected wallet
+ * chain. Discover, the ticker, and creator profiles share it.
+ *
+ * This was hard-pinned to Robinhood. It now defaults to "all", so Discover shows
+ * launches from every deployed chain merged into one timeline; pass a chain id
+ * to scope it. The rows themselves carry `chainId` each, which is what makes a
+ * mixed list safe to price and link.
+ */
+export function useLaunchActivity(scope: FeedScope = "all") {
+  // Pad addresses come from the CONNECTED chain purely to drive the live event
+  // watches below; the feed itself is a server scan (see docstring) so profiles
+  // and the ticker work no matter what chain the wallet is on.
+  const { curvePad, directPad } = usePad();
   const queryClient = useQueryClient();
-  const pads = useMemo(() => padDeployments(chainId), [chainId]);
-  const queryKey = useMemo(
-    () => ["launch-activity", chainId, pads.map((p) => p.address).join(",")],
-    [chainId, pads],
+  // Pads are part of the key so a repoint invalidates cached rows from the old pad.
+  const pads = useMemo(
+    () =>
+      scope === "all"
+        ? SUPPORTED_CHAINS.flatMap((c) => allPadDeployments(c.id))
+        : allPadDeployments(scope),
+    [scope],
   );
-  const cacheKey = LAUNCH_CACHE_PREFIX + chainId + ":" + pads.map((p) => p.address).join(",");
+  const scopeKey = scope === "all" ? "all" : String(scope);
+  const queryKey = useMemo(
+    () => ["launch-activity", scopeKey, pads.map((p) => p.address).join(",")] as const,
+    [scopeKey, pads],
+  );
+  const cacheKey =
+    LAUNCH_CACHE_PREFIX + scopeKey + ":" + pads.map((p) => p.address).join(",");
 
   const query = useQuery<LaunchActivity>({
     queryKey,
-    enabled: isDeployed && pads.length > 0,
-    // The scan itself runs server-side (cached) at /api/tokens, so no visitor
-    // pays the multi-pad getLogs cost anymore.
+    enabled: true,
     staleTime: 60_000,
     gcTime: 24 * 60 * 60 * 1000,
-    // A soft-degraded scan (unavailable) means "couldn't read right now", not "no
-    // tokens" — poll to auto-recover instead of stranding a cold-cache visitor on
-    // an empty view until the next focus/refresh.
-    // Poll gently for new launches (server feed is cached ~45s) instead of a live
-    // RPC event-watcher. Back off harder while degraded rather than hammering 4s.
-    refetchInterval: (q) => (q.state.data?.unavailable ? 10_000 : 60_000),
-    queryFn: async () => {
+    refetchInterval: (q) => (q.state.data?.state === "unavailable" ? 10_000 : 60_000),
+    // Prefer a warm local snapshot over a blank unavailable frame while revalidating.
+    placeholderData: () => {
+      const cached = readLaunchCache(cacheKey);
+      return cached ? presentAged(cached.data) : undefined;
+    },
+    queryFn: async ({ client }) => {
+      // `placeholderData` is observer-only — not in the query cache. Fall back to
+      // localStorage so a cold mount + failed fetch still preserves a warm snapshot.
+      const previous =
+        client.getQueryData<LaunchActivity>(queryKey) ??
+        (() => {
+          const cached = readLaunchCache(cacheKey);
+          return cached ? presentAged(cached.data) : undefined;
+        })();
+
+      const asStale = (base: LaunchActivity, servedAt?: number): LaunchActivity => ({
+        ...base,
+        state: "stale",
+        unavailable: false,
+        servedAt: servedAt ?? Date.now(),
+      });
+
       try {
-        const res = await fetch("/api/tokens");
-        if (!res.ok) return { ...EMPTY_LAUNCH, unavailable: true };
+        const res = await fetch(`/api/tokens?chain=${scopeKey}`, { cache: "no-store" });
+        if (!res.ok) {
+          if (previous && previous.creations.length > 0) return asStale(previous);
+          return {
+            ...EMPTY_LAUNCH,
+            state: "unavailable" as const,
+            unavailable: true,
+            servedAt: Date.now(),
+          };
+        }
         const json = (await res.json()) as {
-          creations: Array<Omit<CreationEvent, "blockNumber"> & { blockNumber: string }>;
-          unavailable: boolean;
+          creations: Array<
+            Omit<CreationEvent, "blockNumber" | "chainId"> & {
+              blockNumber: string;
+              chainId?: number;
+            }
+          >;
+          unavailable?: boolean;
+          state?: FeedState;
+          chainId?: number;
+          servedAt?: number;
+          scanCompletedAt?: number;
         };
         const creations: CreationEvent[] = (json.creations ?? []).map((c) => ({
           token: c.token,
+          // Older payloads (and a single-chain response) may omit the per-row
+          // chainId; fall back to the payload's chain, then the default.
+          chainId: c.chainId ?? json.chainId ?? DEFAULT_ANALYTICS_CHAIN_ID,
           creator: c.creator,
           name: c.name,
           symbol: c.symbol,
@@ -143,12 +247,32 @@ export function useLaunchActivity() {
           blockNumber: BigInt(c.blockNumber),
           pad: c.pad,
           volume24Usd: c.volume24Usd ?? 0,
+          kind: c.kind ?? "direct", // backward-compat for any kind-less payload
         }));
-        const result: LaunchActivity = { creations, unavailable: !!json.unavailable };
+        const state: FeedState =
+          json.state ?? (json.unavailable ? "unavailable" : "fresh");
+        // Server unavailable with empty list: prefer warm previous/localStorage as stale.
+        if (state === "unavailable" && creations.length === 0 && previous?.creations.length) {
+          return asStale(previous, json.servedAt);
+        }
+        const result: LaunchActivity = {
+          creations,
+          state,
+          chainId: json.chainId ?? DEFAULT_ANALYTICS_CHAIN_ID,
+          servedAt: json.servedAt ?? Date.now(),
+          scanCompletedAt: json.scanCompletedAt ?? 0,
+          unavailable: state === "unavailable",
+        };
         writeLaunchCache(cacheKey, result);
         return result;
       } catch {
-        return { ...EMPTY_LAUNCH, unavailable: true };
+        if (previous && previous.creations.length > 0) return asStale(previous);
+        return {
+          ...EMPTY_LAUNCH,
+          state: "unavailable" as const,
+          unavailable: true,
+          servedAt: Date.now(),
+        };
       }
     },
   });
@@ -167,7 +291,25 @@ export function useLaunchActivity() {
     );
   }, [cacheKey, queryClient, queryKey]);
 
-  const data = query.data ?? EMPTY_LAUNCH;
+  // Live updates: watch the curve pad (primary, all new launches) and the direct
+  // pad (legacy but harmless). Each watch is enabled only when its address is set.
+  useWatchContractEvent({
+    address: curvePad,
+    abi: potatoCurvePadAbi,
+    eventName: "TokenCreated",
+    enabled: curvePad !== ZERO_ADDRESS,
+    onLogs: () => queryClient.invalidateQueries({ queryKey }),
+  });
+  useWatchContractEvent({
+    address: directPad,
+    abi: potatoPadAbi,
+    eventName: "TokenCreated",
+    enabled: directPad !== ZERO_ADDRESS,
+    onLogs: () => queryClient.invalidateQueries({ queryKey }),
+  });
+
+  const raw = query.data ?? EMPTY_LAUNCH;
+  const data = presentAged(raw);
   // creationByToken keeps the FULL set so a hidden token's own page/trade still
   // resolves by direct link; only the browse LISTS below drop hidden tokens.
   const creationByToken = useMemo(() => {
@@ -182,14 +324,22 @@ export function useLaunchActivity() {
 
   return {
     creations,
+    /** Unfiltered map (includes hidden tokens) for direct token-page lookups. */
     creationByToken,
-    unavailable: data.unavailable,
+    /** Unfiltered creations for planter checks (header "My profile"). */
+    allCreations: data.creations,
+    state: data.state,
+    chainId: data.chainId,
+    servedAt: data.servedAt,
+    scanCompletedAt: data.scanCompletedAt,
+    unavailable: data.state === "unavailable",
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Holders, derived client-side from ERC20 Transfer logs (MVP approach)
+// Holders, derived client-side from server /api/holders
 // ---------------------------------------------------------------------------
 
 export interface Holder {
@@ -207,9 +357,8 @@ interface HoldersData {
 const EMPTY_HOLDERS: HoldersData = { holders: [], total: 0n, unavailable: false };
 
 /**
- * Balances per address, sorted descending. The Transfer-log scan now runs
- * server-side (cached) at /api/holders, so no visitor pays the per-token getLogs
- * cost — the browser just fetches a small JSON payload.
+ * Balances per address, sorted descending. The Transfer-log scan runs
+ * server-side (cached) at /api/holders.
  */
 export function useTokenHolders(token: Address | undefined) {
   const { chainId, isDeployed } = usePad();
@@ -233,7 +382,6 @@ export function useTokenHolders(token: Address | undefined) {
           total: string;
           unavailable: boolean;
         };
-        // JSON has no bigint; balances arrive as decimal strings.
         const holders: Holder[] = (json.holders ?? []).map((h) => ({
           address: h.address,
           balance: BigInt(h.balance),

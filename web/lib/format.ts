@@ -78,6 +78,16 @@ export function timeAgo(tsSeconds: number): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+/** Unix seconds → short calendar date for profile "first plant" style labels. */
+export function shortDate(tsSeconds: number): string {
+  if (!tsSeconds) return "—";
+  return new Date(tsSeconds * 1000).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 /** Format a small float price (ETH per token) for chart labels/tags. */
 export function formatFloatPrice(p: number): string {
   if (!isFinite(p) || p <= 0) return "0";
@@ -106,16 +116,17 @@ export function formatUsdPrice(n: number): string {
 }
 
 /**
- * Public IPFS gateways tried in order for launch images.
- *
- * Pinata is first: `/api/upload` pins via Pinata, and `ipfs.io` is often slow
- * or blocked for browsers. Remaining gateways are fallbacks for CIDs pinned
- * elsewhere (or when Pinata is temporarily unreachable).
+ * Public IPFS gateways, ordered by MEASURED latency (warm GET of a real token
+ * image): ipfs.io (~60ms, serves bytes directly) first, then dweb.link (fast
+ * but 301-redirects to a per-CID subdomain), then the shared Pinata gateway
+ * LAST — the pad pins via Pinata, but its shared *read* gateway measured ~6s
+ * per image, far too slow to lead with. Client `<img>` reads should prefer the
+ * same-origin proxy (see {@link imageProxyCandidates}); these are its fallbacks.
  */
 const IPFS_GATEWAYS = [
-  "https://gateway.pinata.cloud/ipfs/",
   "https://ipfs.io/ipfs/",
   "https://dweb.link/ipfs/",
+  "https://gateway.pinata.cloud/ipfs/",
 ] as const;
 
 /**
@@ -193,9 +204,11 @@ function sanitizeIpfsPath(path: string): string | undefined {
 
 /**
  * Extract an IPFS content path (CID + optional subpath) from common URI forms.
- * Returns undefined when the input is not a safe IPFS path.
+ * Returns undefined when the input is not a safe IPFS path. Exported so the
+ * `/api/img` proxy can validate the client-supplied CID with the exact same
+ * rules that build the gateway URLs here (no drift between the two).
  */
-function extractIpfsPath(uri: string): string | undefined {
+export function extractIpfsPath(uri: string): string | undefined {
   const t = uri.trim();
   if (!t) return undefined;
 
@@ -249,9 +262,93 @@ export function imageUriCandidates(uri: string | undefined | null): string[] {
   return [];
 }
 
+/**
+ * Client-side `<img>` candidates that lead with the same-origin `/api/img`
+ * proxy. The proxy fetches each CID once from the fastest gateway, caches the
+ * bytes across every visitor, and serves them from our own origin with an
+ * immutable header — so repeat views and navigations are instant instead of
+ * re-hitting a slow, poorly-cached public gateway. The direct gateways follow
+ * as `onError` fallbacks.
+ *
+ * SERVER-side callers (OG images, SSR) must keep using {@link imageUriCandidates}
+ * / {@link resolveImageUri}: a relative `/api/img` URL has no origin to resolve
+ * against off the browser.
+ */
+export function imageProxyCandidates(uri: string | undefined | null): string[] {
+  if (uri == null) return [];
+  const t = uri.trim();
+  if (!t) return [];
+
+  // data: images are already inline — nothing to proxy or cache.
+  if (/^data:image\//i.test(t)) return [t];
+
+  const ipfsPath = extractIpfsPath(t);
+  if (ipfsPath) {
+    const out: string[] = [`/api/img?cid=${encodeURIComponent(ipfsPath)}`];
+    // A creator-pinned full https URL, then the direct gateways, as fallbacks.
+    if (/^https?:\/\//i.test(t) && !out.includes(t)) out.push(t);
+    for (const base of IPFS_GATEWAYS) {
+      const candidate = `${base}${ipfsPath}`;
+      if (!out.includes(candidate)) out.push(candidate);
+    }
+    return out;
+  }
+
+  // Plain http(s) image URLs pass through direct (never proxy an arbitrary URL).
+  if (/^https?:\/\//i.test(t)) return [t];
+
+  return [];
+}
+
 /** Resolve an image URI for use in `<img src>`: rewrites ipfs:// (and bare
  *  CIDs / gateway URLs) to a public gateway, passes http(s)/data:image through,
  *  and drops anything else (safety). */
 export function resolveImageUri(uri: string | undefined | null): string | undefined {
   return imageUriCandidates(uri)[0];
+}
+
+/**
+ * Normalize a creator-typed social link into a safe, renderable https URL.
+ *
+ * Creators paste links every way imaginable: bare domains ("proofofpotato.com"),
+ * handles ("@phantom"), and protocol typos ("Https;//x.com/phantom"). The
+ * on-chain metadata is immutable, so rejecting anything that isn't perfect
+ * https:// (the old behavior) silently hid real links forever. Instead, repair
+ * what's unambiguous and drop only genuine junk. Returns undefined when the
+ * value can't be made into a safe http(s) URL.
+ */
+export function normalizeSocialUrl(
+  raw: string | undefined | null,
+  kind: "website" | "twitter" | "telegram" = "website",
+): string | undefined {
+  if (!raw) return undefined;
+  let t = raw.trim();
+  if (!t || /\s/.test(t)) return undefined; // free text ("my cool site") is not a link
+
+  // Repair protocol typos: "Https;//x", "https:/x", "https//x", "http:x".
+  const typo = t.match(/^(https?)[;:]?\/{0,2}(.+)$/i);
+  if (typo && !/^https?:\/\//i.test(t)) {
+    t = `${typo[1].toLowerCase()}://${typo[2]}`;
+  }
+
+  let candidate: string | undefined;
+  if (/^https?:\/\//i.test(t)) {
+    candidate = t;
+  } else if (kind === "twitter" && /^@?[A-Za-z0-9_]{1,15}$/.test(t)) {
+    candidate = `https://x.com/${t.replace(/^@/, "")}`;
+  } else if (kind === "telegram" && /^@?[A-Za-z0-9_]{3,32}$/.test(t)) {
+    candidate = `https://t.me/${t.replace(/^@/, "")}`;
+  } else if (/^[\w-]+(\.[\w-]+)+(\/[^\s"'<>]*)?$/.test(t)) {
+    candidate = `https://${t}`; // bare domain (optionally with a path)
+  }
+  if (!candidate) return undefined;
+
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
+    if (!u.hostname.includes(".")) return undefined;
+    return u.toString();
+  } catch {
+    return undefined;
+  }
 }

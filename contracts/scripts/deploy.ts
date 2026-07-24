@@ -4,6 +4,7 @@ import * as path from "path";
 
 import FactoryArtifact from "@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json";
 import NPMArtifact from "@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json";
+import { hasV3Stack, requireV3Stack } from "./lib/canonical";
 
 /**
  * Deploys PotatoPad.
@@ -19,27 +20,9 @@ import NPMArtifact from "@uniswap/v3-periphery/artifacts/contracts/NonfungiblePo
  *   TOP_FDV_ETH        range-ceiling FDV in ETH  (default: 530 ≈ $1M)
  *   ANTI_SNIPE_BLOCKS  max-wallet (2%) window    (default: 1200 ≈ 2min at Robinhood's 0.1s blocks)
  */
-const CANONICAL: Record<string, { factory: string; npm: string; weth: string }> = {
-  // https://developers.uniswap.org/contracts/v3/reference/deployments/base-deployments
-  baseSepolia: {
-    factory: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
-    npm: "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2",
-    weth: "0x4200000000000000000000000000000000000006",
-  },
-  // Robinhood Chain mainnet (chainId 4663). Uniswap V3 lives at NON-canonical
-  // addresses here. Every address below was triangulated + verified on-chain:
-  //   - factory: matches Uniswap's official deployments page AND a live pool's
-  //     factory() call; feeAmountTickSpacing(10000)==200 so the 1% tier is live.
-  //   - npm: from Uniswap's deployments page; its factory()/WETH9() point back
-  //     to the factory + weth below (self-consistent on-chain).
-  //   - weth: a live pool's token0() equals Robinhood's official docs WETH address.
-  robinhoodMainnet: {
-    factory: "0x1f7d7550b1b028f7571e69a784071f0205fd2efa",
-    npm: "0x73991a25c818bf1f1128deaab1492d45638de0d3",
-    weth: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
-  },
-};
-
+// Uniswap V3 addresses per network now live in scripts/lib/canonical.ts, shared
+// with deploy-curve.ts. They used to be duplicated verbatim in both files, so
+// adding a chain to only one of them was a silent failure.
 const DEFAULT_TREASURY = "0xd3358b1F39A6a71911c6e33717D185F99d43e80d";
 
 // Seed the on-chain anti-vampire blacklist with the curated "ancient" runners'
@@ -78,8 +61,8 @@ async function main() {
   console.log(`anti-snipe: ${antiSnipeBlocks} blocks (max wallet 2%)\n`);
 
   let factory: string, npm: string, weth: string;
-  if (CANONICAL[network.name]) {
-    ({ factory, npm, weth } = CANONICAL[network.name]);
+  if (hasV3Stack(network.name)) {
+    ({ factory, npm, weth } = requireV3Stack(network.name));
   } else if (isLocal) {
     const wethC = await (await ethers.getContractFactory("WETH9")).deploy();
     const factoryC = await (await ethers.getContractFactoryFromArtifact(FactoryArtifact)).deploy();
@@ -99,10 +82,12 @@ async function main() {
   ).deploy(treasury, startFdv, topFdv, antiSnipeBlocks, factory, npm, weth, owner, ANCIENT_BANNED);
   await pad.waitForDeployment();
   const locker = await pad.locker();
+  const tokenFactory = await pad.tokenFactory();
   const [actualStart, actualTop] = await Promise.all([pad.actualStartFdv(), pad.actualTopFdv()]);
 
-  console.log(`PotatoPad:       ${pad.target}`);
-  console.log(`PotatoFeeLocker: ${locker}`);
+  console.log(`PotatoPad:          ${pad.target}`);
+  console.log(`PotatoFeeLocker:    ${locker}`);
+  console.log(`PotatoTokenFactory: ${tokenFactory}  (CREATE2 deployer for launches)`);
   console.log(
     `actual open FDV: ${ethers.formatEther(actualStart)} ETH  |  top FDV: ${ethers.formatEther(actualTop)} ETH`,
   );
@@ -111,6 +96,7 @@ async function main() {
     network: network.name,
     pad: pad.target,
     locker,
+    tokenFactory,
     treasury,
     owner,
     bannedSeed: ANCIENT_BANNED,

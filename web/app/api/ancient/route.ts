@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { robinhoodChain } from "@/lib/config";
 
 /**
  * "Ancient" tokens: hand-vetted pre-existing Robinhood runners (Noxa etc.) that
@@ -7,11 +8,19 @@ import { NextResponse } from "next/server";
  * allowlist below — add or remove addresses here. Market data (image, FDV,
  * volume, best WETH pool) comes from CoinGecko's on-chain (GeckoTerminal) API,
  * cached server-side so the key stays hidden and everyone gets a pre-built list.
+ *
+ * ROBINHOOD-ONLY BY NATURE, not by omission. Three separate things tie this route
+ * to chain 4663: the curated address list, the Noxa launchpad template's on-chain
+ * logo() selector, and the GeckoTerminal "robinhood" network. None of those have
+ * an Arc analogue — Arc has no pre-existing token ecosystem to curate. So instead
+ * of pretending to generalise, the route returns an empty list for any other
+ * chain and the UI simply renders no Ancient section there.
  */
 
 export const runtime = "nodejs";
 
 const NETWORK = "robinhood";
+const ANCIENT_CHAIN_ID = robinhoodChain.id;
 
 // Robinhood Chain RPC + the launchpad token template's on-chain logo() selector.
 // Noxa/Pons tokens store their logo (an ipfs:// or https URI) ON-CHAIN, so we read
@@ -194,7 +203,16 @@ async function build(): Promise<Payload> {
 let cache: { payload: Payload; expiresAt: number } | null = null;
 const TTL_MS = 5 * 60_000;
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // Any chain other than Robinhood has no Ancient tokens, by definition.
+  const chainParam = req.nextUrl.searchParams.get("chain");
+  if (chainParam && Number(chainParam) !== ANCIENT_CHAIN_ID) {
+    // Empty is the correct, complete answer here — not an outage.
+    return NextResponse.json({ tokens: [], unavailable: false } satisfies Payload, {
+      headers: { "Cache-Control": "public, s-maxage=600" },
+    });
+  }
+
   const now = Date.now();
   if (cache && cache.expiresAt > now) {
     return NextResponse.json(cache.payload, {

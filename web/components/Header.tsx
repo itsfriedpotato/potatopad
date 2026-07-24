@@ -1,19 +1,38 @@
 "use client";
 
 import { ConnectButton } from "@rainbow-me/rainbowkit";
-import { Search, Wallet } from "lucide-react";
+import { Search, User, Wallet } from "lucide-react";
 import Link from "next/link";
+import { useMemo } from "react";
 import { usePathname } from "next/navigation";
+import { getAddress } from "viem";
+import { useAccount } from "wagmi";
 import { useSearch } from "@/components/SearchContext";
+import { SUPPORTED_CHAINS, isChainDeployed } from "@/lib/config";
 
-// The chain-switcher pill is a dev convenience (hopping between localhost /
-// testnet / mainnet). Production builds serve one chain — never show it there.
-// NODE_ENV is inlined at build time, so the button is compiled out of prod bundles.
-const SHOW_CHAIN_SWITCHER = process.env.NODE_ENV === "development";
+// The chain switcher is a real product surface now that the app runs on more
+// than one chain, so it ships in production too. It used to be dev-only, on the
+// reasoning that "production builds serve one chain" — which stopped being true
+// when Arc was added. It stays hidden while only one chain is actually launchable,
+// so a single-chain deploy is not cluttered with a switcher that does nothing.
+const SHOW_CHAIN_SWITCHER =
+  process.env.NODE_ENV === "development" || SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id)).length > 1;
 
 export function Header() {
   const pathname = usePathname();
   const { query, setQuery } = useSearch();
+  const { address: connected } = useAccount();
+  // EVERY connected wallet has a profile now (auto-named until claimed, editable
+  // there), so this no longer waits on the launch feed or requires having planted
+  // a coin — that older gate left non-planters with no way to reach their profile.
+  const myProfileHref = useMemo(() => {
+    if (!connected) return null;
+    try {
+      return `/creator/${getAddress(connected)}`;
+    } catch {
+      return null;
+    }
+  }, [connected]);
 
   return (
     <header className="border-b border-neutral-800 bg-neutral-950/80 backdrop-blur-md">
@@ -107,6 +126,20 @@ export function Header() {
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">
+                    {myProfileHref && (
+                      <Link
+                        href={myProfileHref}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                          pathname.toLowerCase() === myProfileHref.toLowerCase()
+                            ? "text-amber-500"
+                            : "text-neutral-400 hover:text-neutral-100"
+                        }`}
+                        aria-label="My profile"
+                      >
+                        <User className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">My profile</span>
+                      </Link>
+                    )}
                     {SHOW_CHAIN_SWITCHER && (
                       <button
                         type="button"

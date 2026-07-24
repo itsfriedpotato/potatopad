@@ -17,7 +17,18 @@ import {
   type EligibilityInfo,
 } from "./types";
 
-const WETH = WETH_ADDRESSES[robinhoodChain.id] as Address;
+/**
+ * The feedback board is scoped to ONE chain on purpose.
+ *
+ * Eligibility is "hold $X of a qualifying PotatoPad coin for 24h", and the
+ * reward pot is a single USD figure. Pooling holdings across chains would change
+ * the economics of the board, not just its plumbing, so that is a product
+ * decision rather than a port. Everything here is explicitly tagged with this
+ * chain id so widening it later is additive.
+ */
+export const FEEDBACK_CHAIN_ID = robinhoodChain.id;
+
+const WETH = WETH_ADDRESSES[FEEDBACK_CHAIN_ID] as Address;
 
 // Floor (TUNE): a token counts toward eligibility only if its pool holds real WETH
 // depth and it is not brand new. This is the "any token, made safe" mechanism.
@@ -152,7 +163,7 @@ async function ethUsd(): Promise<number> {
 /** Diagnostic: expose the engine's internal state for one address (dev / triage). */
 export async function debugScan(address: string) {
   const price = await ethUsd();
-  const feed = await loadFeed().catch((e) => ({ creations: [], err: String(e) }));
+  const feed = await loadFeed(FEEDBACK_CHAIN_ID).catch((e) => ({ creations: [], err: String(e) }));
   const creations = feed.creations;
   let firstRead: unknown = "no creations";
   const c0 = creations[0];
@@ -216,7 +227,7 @@ export async function getQualifyingTokens(): Promise<QToken[]> {
 }
 
 async function scanQualifyingTokens(): Promise<QToken[]> {
-  const [{ creations }, price] = await Promise.all([loadFeed(), ethUsd()]);
+  const [{ creations }, price] = await Promise.all([loadFeed(FEEDBACK_CHAIN_ID), ethUsd()]);
   const now = Date.now();
 
   // Phase 1: cheap liquidity + age check for every token (two reads each).
@@ -358,12 +369,19 @@ async function persistQualifying(tokens: QToken[]) {
     await db.from("qualifying_tokens").upsert(
       tokens.map((t) => ({
         address: t.address.toLowerCase(),
+        // The feedback board is deliberately Robinhood-only for now (rewards and
+        // the liquidity floor are denominated against that chain's market), but
+        // the row is chain-scoped so adding a second chain later is additive
+        // rather than a silent overwrite of these rows.
+        chain_id: FEEDBACK_CHAIN_ID,
         symbol: t.symbol,
         liquidity_usd: t.liquidityUsd,
         holders: t.holders,
         qualifies: t.qualifies,
         updated_at: new Date().toISOString(),
       })),
+      // Must match the composite primary key from 0004_multichain.sql.
+      { onConflict: "chain_id,address" },
     );
   } catch {
     /* best-effort */

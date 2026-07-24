@@ -1,6 +1,13 @@
 import { createPublicClient, parseAbiItem, type Address } from "viem";
-import { padDeployments, robinhoodChain, ZERO_ADDRESS } from "@/lib/config";
-import { robinhoodServerTransport } from "@/lib/serverRpc";
+import {
+  CHAINS,
+  GECKOTERMINAL_NETWORKS,
+  allPadDeployments,
+  robinhoodChain,
+  ZERO_ADDRESS,
+  type PadKind,
+} from "@/lib/config";
+import { serverTransport } from "@/lib/serverRpc";
 
 /**
  * Server-side, cached Discover feed — the single source the `/api/tokens` route,
@@ -41,6 +48,12 @@ type CreatedLog = { blockNumber: bigint | null; args: Partial<TokenCreatedArgs> 
 
 export interface CreationDTO {
   token: Address;
+  /**
+   * Chain this token was launched on. Set on every row, because once the
+   * combined feed merges two chains the chain is no longer inferable from the
+   * surrounding payload, and pricing/links/badges all depend on it.
+   */
+  chainId: number;
   creator: Address;
   name: string;
   symbol: string;
@@ -55,28 +68,103 @@ export interface CreationDTO {
   pad: Address;
   /** 24h USD volume from GeckoTerminal (0 if unindexed) — drives "Recent buys". */
   volume24Usd: number;
+  /** Which pad kind launched it: "curve" (bonding curve) or "direct" (legacy). */
+  kind: PadKind;
 }
+export type FeedState = "fresh" | "stale" | "unavailable";
+
 export interface FeedPayload {
+  chainId: number;
+  /** unix ms — stamped on every loadFeed return (incl. cache hits). */
+  servedAt: number;
+  /** unix ms — last successful scan; 0 if never. */
+  scanCompletedAt: number;
+  state: FeedState;
   creations: CreationDTO[];
+  /** @deprecated prefer `state`; true iff state === "unavailable" */
   unavailable: boolean;
 }
 
-const client = createPublicClient({
-  chain: robinhoodChain,
-  transport: robinhoodServerTransport(),
-});
+/** Default chain when a caller does not specify one (keeps old call sites working). */
+export const DEFAULT_FEED_CHAIN_ID = robinhoodChain.id;
 
-let cache: { payload: FeedPayload; expiresAt: number } | null = null;
+const clients = new Map<number, ReturnType<typeof createPublicClient>>();
+
+function clientFor(chainId: number) {
+  let c = clients.get(chainId);
+  if (!c) {
+    const cfg = CHAINS.find((x) => x.chain.id === chainId);
+    if (!cfg) throw new Error(`no chain config for ${chainId}`);
+    c = createPublicClient({ chain: cfg.chain, transport: serverTransport(chainId) });
+    clients.set(chainId, c);
+  }
+  return c;
+}
+
+/**
+ * ALL mutable feed state, per chain.
+ *
+ * Every field here used to be a bare module-level variable, which was correct
+ * only while there was exactly one chain. Keyed by chain id, two chains can be
+ * scanned independently without one's cache, cooldown or in-flight scan being
+ * served as the other's.
+ */
+interface ChainFeedState {
+  /** In-process content cache (not the full response — servedAt is always re-stamped). */
+  cache: {
+    creations: CreationDTO[];
+    scanCompletedAt: number;
+    state: Exclude<FeedState, "unavailable">;
+    expiresAt: number;
+  } | null;
+  /** Cooldown after a cold unavailable so /api/tokens can't force full rescans. */
+  unavailableUntil: number;
+  /** Legacy pads are immutable history: scanned once, kept for the process lifetime. */
+  legacyTagged: PadTag[] | null;
+  /** Concurrent cold-cache callers share ONE scan. */
+  inFlight: Promise<FeedPayload> | null;
+}
+
+const feedState = new Map<number, ChainFeedState>();
+
+function stateFor(chainId: number): ChainFeedState {
+  let s = feedState.get(chainId);
+  if (!s) {
+    s = { cache: null, unavailableUntil: 0, legacyTagged: null, inFlight: null };
+    feedState.set(chainId, s);
+  }
+  return s;
+}
+
+/** Short cooldown after a cold unavailable so /api/tokens can't force full rescans. */
+const UNAVAILABLE_COOLDOWN_MS = 15_000;
+
+function stamp(
+  chainId: number,
+  creations: CreationDTO[],
+  state: FeedState,
+  scanCompletedAt: number,
+): FeedPayload {
+  return {
+    chainId,
+    servedAt: Date.now(),
+    scanCompletedAt,
+    state,
+    creations,
+    unavailable: state === "unavailable",
+  };
+}
 
 /** One window, with retries. Returns null only after every attempt fails. */
 async function fetchCreatedLogs(
+  chainId: number,
   pad: Address,
   from: bigint,
   to: bigint,
 ): Promise<CreatedLog[] | null> {
   for (let attempt = 0; attempt < CHUNK_RETRIES; attempt++) {
     try {
-      const logs = await client.getLogs({
+      const logs = await clientFor(chainId).getLogs({
         address: pad,
         event: tokenCreatedEvent,
         fromBlock: from,
@@ -98,6 +186,7 @@ type PadTag = { log: CreatedLog; pad: Address };
  * response can't sink the whole feed — the crux of the "stuck on skeletons" bug.
  */
 async function scanPadRange(
+  chainId: number,
   pad: Address,
   start: bigint,
   end: bigint,
@@ -113,7 +202,7 @@ async function scanPadRange(
     const batch = windows.slice(i, i + SCAN_CONCURRENCY);
     const results = await Promise.all(
       batch.map(async (w) => {
-        const logs = await fetchCreatedLogs(pad, w.from, w.to);
+        const logs = await fetchCreatedLogs(chainId, pad, w.from, w.to);
         return logs === null ? null : logs.map((log) => ({ log, pad }));
       }),
     );
@@ -125,14 +214,26 @@ async function scanPadRange(
   return { tagged, failed, total: windows.length };
 }
 
-/** Best-effort per-token 24h USD volume from GeckoTerminal (0 if unindexed). */
-async function fetchVolumes(addresses: Address[]): Promise<Map<string, number>> {
+/**
+ * Best-effort per-token 24h USD volume from GeckoTerminal (0 if unindexed).
+ *
+ * The network slug now comes from the chain config rather than being hardcoded
+ * to "robinhood". A chain GeckoTerminal does not index (Arc, whose pools live on
+ * our own Uniswap V3 deployment that no aggregator knows about) has no slug, and
+ * this returns empty rather than querying a nonexistent GT network.
+ */
+async function fetchVolumes(
+  chainId: number,
+  addresses: Address[],
+): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (addresses.length === 0) return out;
+  const network = GECKOTERMINAL_NETWORKS[chainId];
+  if (!network) return out;
   const key = process.env.COINGECKO_API_KEY;
   const base = key
-    ? "https://pro-api.coingecko.com/api/v3/onchain/networks/robinhood"
-    : "https://api.geckoterminal.com/api/v2/networks/robinhood";
+    ? `https://pro-api.coingecko.com/api/v3/onchain/networks/${network}`
+    : `https://api.geckoterminal.com/api/v2/networks/${network}`;
   const headers: Record<string, string> = key
     ? { "x-cg-pro-api-key": key, accept: "application/json" }
     : { accept: "application/json" };
@@ -160,14 +261,16 @@ async function fetchVolumes(addresses: Address[]): Promise<Map<string, number>> 
   return out;
 }
 
-// Legacy pads are capped at their repoint endBlock — immutable history. Scanned
-// once and kept for the process lifetime; only the active pad is re-scanned.
-let legacyTagged: PadTag[] | null = null;
+async function scan(chainId: number): Promise<FeedPayload> {
+  const st = stateFor(chainId);
+  // Kind-tagged: the curve pad AND the direct pads, so a token resolves to the
+  // right launcher and the feed can tell the UI which stage to render.
+  const pads = allPadDeployments(chainId);
+  // No pads configured for this chain is a VALID empty result, not an outage.
+  // This is the normal state for Arc until its pad env var is set.
+  if (pads.length === 0) return stamp(chainId, [], "fresh", Date.now());
 
-async function scan(): Promise<FeedPayload> {
-  const pads = padDeployments(robinhoodChain.id);
-  if (pads.length === 0) return { creations: [], unavailable: false };
-
+  const client = clientFor(chainId);
   const latest = await client.getBlockNumber();
   // The active (write) pad has no endBlock; legacy pads carry the repoint block.
   const legacyPads = pads.filter((p) => p.endBlock !== undefined);
@@ -178,21 +281,21 @@ async function scan(): Promise<FeedPayload> {
   // Legacy history: scan once, reuse forever. Lock the cache in only if it came
   // back near-complete, otherwise use this round's result but retry next time.
   let legacyRound: PadTag[];
-  if (legacyTagged !== null) {
-    legacyRound = legacyTagged;
+  if (st.legacyTagged !== null) {
+    legacyRound = st.legacyTagged;
   } else {
     const acc: PadTag[] = [];
     let failed = 0;
     let total = 0;
     for (const p of legacyPads) {
       const upTo = p.endBlock! < latest ? p.endBlock! : latest;
-      const r = await scanPadRange(p.address, p.startBlock, upTo);
+      const r = await scanPadRange(chainId, p.address, p.startBlock, upTo);
       acc.push(...r.tagged);
       failed += r.failed;
       total += r.total;
     }
     legacyRound = acc;
-    if (total === 0 || failed / total <= 0.1) legacyTagged = acc;
+    if (total === 0 || failed / total <= 0.1) st.legacyTagged = acc;
     else unavailable = true; // gappy legacy scan — don't lock it in; retry next round
   }
 
@@ -202,7 +305,7 @@ async function scan(): Promise<FeedPayload> {
     let failed = 0;
     let total = 0;
     for (const p of activePads) {
-      const r = await scanPadRange(p.address, p.startBlock, latest);
+      const r = await scanPadRange(chainId, p.address, p.startBlock, latest);
       activeRound.push(...r.tagged);
       failed += r.failed;
       total += r.total;
@@ -226,6 +329,7 @@ async function scan(): Promise<FeedPayload> {
   }
 
   // A token belongs to exactly one pad; dedupe by token address.
+  const kindByPad = new Map(pads.map((p) => [p.address.toLowerCase(), p.kind ?? "direct"] as const));
   const byToken = new Map<string, CreationDTO>();
   for (const { log, pad } of tagged) {
     const token = log.args.token;
@@ -235,6 +339,7 @@ async function scan(): Promise<FeedPayload> {
     const bn = log.blockNumber;
     byToken.set(key, {
       token,
+      chainId,
       creator: log.args.creator ?? ZERO_ADDRESS,
       name: log.args.name ?? "",
       symbol: log.args.symbol ?? "",
@@ -247,51 +352,117 @@ async function scan(): Promise<FeedPayload> {
       blockNumber: bn !== null ? bn.toString() : "0",
       pad,
       volume24Usd: 0,
+      kind: kindByPad.get(pad.toLowerCase()) ?? "direct",
     });
   }
   // Enrich with 24h volume (best-effort) so the client can offer a "Recent buys" sort.
   const creations = [...byToken.values()];
   try {
-    const vols = await fetchVolumes(creations.map((c) => c.token));
+    const vols = await fetchVolumes(chainId, creations.map((c) => c.token));
     for (const c of creations) c.volume24Usd = vols.get(c.token.toLowerCase()) ?? 0;
   } catch {
     /* leave volumes at 0 */
   }
-  return { creations, unavailable };
+  // A partial scan (some window failed) surfaces as "unavailable" so the client
+  // shows a warm cache rather than treating a truncated list as complete.
+  return stamp(chainId, creations, unavailable ? "unavailable" : "fresh", Date.now());
 }
-
-let inFlight: Promise<FeedPayload> | null = null;
 
 /**
- * Cached feed getter. Returns the last good payload on a scan failure (soft
- * degrade) so callers never throw; `unavailable` flags a cold-cache RPC miss.
- * Concurrent cold-cache callers share ONE scan (in-flight coalescing) so a fresh
- * process can't fire N parallel full sweeps and hammer the RPC into failure.
+ * Cached feed getter for ONE chain. Always stamps a fresh `servedAt` (incl.
+ * cache hits). Soft-degrades to stale/unavailable without throwing. Concurrent
+ * cold-cache callers for the SAME chain share one scan (in-flight coalescing);
+ * different chains scan independently.
  */
-export async function loadFeed(): Promise<FeedPayload> {
+export async function loadFeed(chainId: number = DEFAULT_FEED_CHAIN_ID): Promise<FeedPayload> {
+  const st = stateFor(chainId);
   const now = Date.now();
-  if (cache && cache.expiresAt > now) return cache.payload;
-  if (inFlight) return inFlight;
-  inFlight = (async () => {
+  if (st.cache && st.cache.expiresAt > now) {
+    return stamp(chainId, st.cache.creations, st.cache.state, st.cache.scanCompletedAt);
+  }
+  // Cold failure backoff: avoid hammering RPC with full multi-pad scans.
+  if (!st.cache && now < st.unavailableUntil) {
+    return stamp(chainId, [], "unavailable", 0);
+  }
+  if (st.inFlight) return st.inFlight;
+  st.inFlight = (async () => {
     try {
-      const payload = await scan();
-      // Never cache a degraded scan — a gappy round would otherwise stick for the
-      // whole TTL and keep the client on skeletons. Cache only trustworthy feeds.
-      if (!payload.unavailable) cache = { payload, expiresAt: Date.now() + CACHE_TTL_MS };
-      return payload;
+      const result = await scan(chainId);
+      // Gappy scans: soft-degrade. Prefer warm cache as "stale" over a partial list.
+      if (result.unavailable) {
+        if (st.cache) return stamp(chainId, st.cache.creations, "stale", st.cache.scanCompletedAt);
+        st.unavailableUntil = Date.now() + UNAVAILABLE_COOLDOWN_MS;
+        return stamp(chainId, [], "unavailable", 0);
+      }
+      const scanCompletedAt = Date.now();
+      st.unavailableUntil = 0;
+      st.cache = {
+        creations: result.creations,
+        scanCompletedAt,
+        state: "fresh",
+        expiresAt: scanCompletedAt + CACHE_TTL_MS,
+      };
+      return stamp(chainId, result.creations, "fresh", scanCompletedAt);
     } catch {
-      if (cache) return cache.payload;
-      return { creations: [], unavailable: true };
+      if (st.cache) return stamp(chainId, st.cache.creations, "stale", st.cache.scanCompletedAt);
+      st.unavailableUntil = Date.now() + UNAVAILABLE_COOLDOWN_MS;
+      return stamp(chainId, [], "unavailable", 0);
     } finally {
-      inFlight = null;
+      st.inFlight = null;
     }
   })();
-  return inFlight;
+  return st.inFlight;
 }
 
-/** One token's creation record (name/symbol/image/pool), by address, from the cached feed. */
-export async function getCreation(address: string): Promise<CreationDTO | undefined> {
-  const { creations } = await loadFeed();
+/**
+ * Every chain that has a pad configured. Backs the combined Discover feed.
+ * A chain with no pad is skipped entirely rather than scanned and found empty.
+ */
+export function feedChainIds(): number[] {
+  return CHAINS.map((c) => c.chain.id).filter((id) => allPadDeployments(id).length > 0);
+}
+
+/**
+ * Load every deployed chain's feed in parallel and merge.
+ *
+ * Each CreationDTO carries its own chainId, because once rows from two chains
+ * are in one list the chain is no longer inferable from context: pricing, the
+ * card badge and the token link all need it per row.
+ *
+ * Sorting is left to the caller, but note it MUST be by timestamp, not block
+ * number: block heights are not comparable across chains (Robinhood is at ~17M
+ * with 0.1s blocks, Arc starts from 0 at 0.48s).
+ */
+export async function loadAllFeeds(): Promise<FeedPayload[]> {
+  const ids = feedChainIds();
+  return Promise.all(ids.map((id) => loadFeed(id)));
+}
+
+/**
+ * One token's creation record (name/symbol/image/pool), by address.
+ *
+ * Checks `chainId` first (the default chain when a bare URL carries no ?chain=),
+ * then FALLS THROUGH to every other deployed chain on a miss. Without the
+ * fall-through, an Arc token's plain /token/<address> link would resolve against
+ * Robinhood, miss, and 404 — making every Arc link unshareable unless the param
+ * were always appended. The extra lookups only happen on a miss, and hit the
+ * same cached feeds, so a hit stays a single lookup.
+ */
+export async function getCreation(
+  address: string,
+  chainId: number = DEFAULT_FEED_CHAIN_ID,
+): Promise<CreationDTO | undefined> {
   const key = address.toLowerCase();
-  return creations.find((c) => c.token.toLowerCase() === key);
+
+  const primary = await loadFeed(chainId);
+  const hit = primary.creations.find((c) => c.token.toLowerCase() === key);
+  if (hit) return hit;
+
+  for (const id of feedChainIds()) {
+    if (id === chainId) continue;
+    const { creations } = await loadFeed(id);
+    const found = creations.find((c) => c.token.toLowerCase() === key);
+    if (found) return found;
+  }
+  return undefined;
 }

@@ -1,68 +1,117 @@
 "use client";
 
 import { Activity } from "lucide-react";
+import { useChainId } from "wagmi";
 import type { Address } from "viem";
+import { quoteSymbol } from "@/lib/config";
 import { useTokenHolders } from "@/lib/events";
-import { formatEth, formatFloatPrice, formatUsd, formatUsdPrice } from "@/lib/format";
-import { useEthUsdPrice } from "@/lib/price";
+import { bpsToPercent, formatEth, formatFloatPrice, formatUsd, formatUsdPrice } from "@/lib/format";
+import { useQuoteUsdPrice } from "@/lib/price";
 
 export function StatsCard({
   token,
   priceWeth,
   marketCapEth,
   wethInPool,
+  onCurve = false,
+  progressBps = 0n,
+  variant = "card",
 }: {
   token: Address;
-  /** WETH per whole token (float) from the pool */
+  /** WETH per whole token (float) — from the pool, or the curve when onCurve */
   priceWeth: number;
   /** fully-diluted valuation in ETH (float) */
   marketCapEth: number;
-  /** WETH held by the pool (rough TVL proxy) */
+  /** WETH held by the pool, or ETH collected on the curve when onCurve */
   wethInPool: bigint | undefined;
+  /** True while the token is in the pre-migration bonding-curve phase. */
+  onCurve?: boolean;
+  /** Curve progress toward the fill/migration price, 0–10000 bps (only when onCurve). */
+  progressBps?: bigint;
+  /** "card": sidebar box with heading. "strip": horizontal row for the page top. */
+  variant?: "card" | "strip";
 }) {
+  const chainId = useChainId();
   const { holders, unavailable: holdersUnavailable } = useTokenHolders(token);
-  const { usd: ethUsd } = useEthUsdPrice();
+  // Price of the chain's QUOTE asset, not necessarily ETH: exactly 1 on Arc,
+  // where the pool pairs against USDC. Using the ETH oracle there would inflate
+  // every market cap by roughly the ETH price.
+  const { usd: quoteUsd } = useQuoteUsdPrice(chainId);
+  // "ETH" on Robinhood, "USDC" on Arc. The wrapped form is the same symbol with
+  // a W prefix, which holds for both.
+  const sym = quoteSymbol(chainId);
+  const wrappedSym = `W${sym}`;
 
-  const marketCapUsd = ethUsd !== null ? marketCapEth * ethUsd : null;
-  const priceUsd = ethUsd !== null && priceWeth > 0 ? priceWeth * ethUsd : null;
+  const marketCapUsd = quoteUsd !== null ? marketCapEth * quoteUsd : null;
+  const priceUsd = quoteUsd !== null && priceWeth > 0 ? priceWeth * quoteUsd : null;
 
   const rows: Array<{ label: string; value: string; sub?: string }> = [
     {
       label: "Price",
-      // USD headline; fall back to the ETH price if the feed is down.
+      // USD headline; fall back to the quote-asset price if the feed is down.
       value:
         priceWeth <= 0
           ? "…"
           : priceUsd !== null
             ? formatUsdPrice(priceUsd)
-            : `${formatFloatPrice(priceWeth)} ETH`,
+            : `${formatFloatPrice(priceWeth)} ${sym}`,
       sub:
-        priceUsd !== null && priceWeth > 0 ? `${formatFloatPrice(priceWeth)} ETH` : undefined,
+        priceUsd !== null && priceWeth > 0 ? `${formatFloatPrice(priceWeth)} ${sym}` : undefined,
     },
     {
       label: "Market Cap",
-      // USD headline; fall back to the ETH-denominated FDV if the feed is down.
+      // USD headline; fall back to the quote-denominated FDV if the feed is down.
       value:
         marketCapEth <= 0
           ? "…"
           : marketCapUsd !== null
             ? formatUsd(marketCapUsd)
-            : `${marketCapEth.toLocaleString("en-US", { maximumFractionDigits: 2 })} ETH`,
+            : `${marketCapEth.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${sym}`,
       sub:
         marketCapUsd !== null && marketCapEth > 0
-          ? `${marketCapEth.toLocaleString("en-US", { maximumFractionDigits: 2 })} ETH FDV`
+          ? `${marketCapEth.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${sym} FDV`
           : undefined,
     },
     {
-      label: "Liquidity",
+      label: onCurve ? "Collected" : "Liquidity",
+      // USD headline (matches Price / Market cap), raw quote amount as the subline.
       value:
-        wethInPool === undefined ? "…" : `${formatEth(wethInPool)} WETH`,
+        wethInPool === undefined
+          ? "…"
+          : quoteUsd !== null
+            ? formatUsd(Number(wethInPool) / 1e18 * quoteUsd)
+            : `${formatEth(wethInPool)} ${onCurve ? sym : wrappedSym}`,
+      sub:
+        wethInPool !== undefined && quoteUsd !== null
+          ? `${formatEth(wethInPool)} ${onCurve ? sym : wrappedSym}`
+          : undefined,
     },
     {
       label: "Holders",
       value: holdersUnavailable ? "n/a" : holders.length.toString(),
     },
   ];
+
+  // Horizontal strip (exchange-style): one row of stats above the chart.
+  if (variant === "strip") {
+    return (
+      <div className="card grid grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-neutral-800/70">
+        {rows.map((row) => (
+          <div key={row.label} className="px-4 py-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+              {row.label}
+            </p>
+            <p className="mt-1 font-mono text-base font-bold tabular-nums text-neutral-100">
+              {row.value}
+            </p>
+            {row.sub && (
+              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-neutral-600">{row.sub}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="card p-5">
@@ -87,7 +136,9 @@ export function StatsCard({
         ))}
       </div>
       <p className="mt-3 text-[11px] text-neutral-600">
-        Price &amp; market cap from the Uniswap V3 pool. Live on Uniswap since launch.
+        {onCurve
+          ? `Live on Uniswap · ${bpsToPercent(progressBps)} of the curve sold toward bond.`
+          : "Price & market cap from the Uniswap V3 pool. Live on Uniswap."}
       </p>
     </div>
   );

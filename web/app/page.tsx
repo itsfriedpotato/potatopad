@@ -3,9 +3,12 @@
 import { Hourglass, Search, Sprout } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import type { Address } from "viem";
 import { useReadContracts } from "wagmi";
-import { ZERO_ADDRESS } from "@/lib/config";
+import { potatoCurvePadAbi } from "@/lib/abi";
+import { SUPPORTED_CHAINS, WETH_ADDRESSES, ZERO_ADDRESS, isChainDeployed, isMigrated } from "@/lib/config";
 import { useAncientTokens } from "@/lib/ancient";
+import { useRecentBuys } from "@/lib/buys";
 import { useLaunchActivity } from "@/lib/events";
 import { usePad } from "@/lib/hooks";
 import {
@@ -14,9 +17,22 @@ import {
   uniswapV3PoolAbi,
   TOTAL_SUPPLY_WHOLE,
 } from "@/lib/pool";
+import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
+import { useProfiles } from "@/lib/profile/useProfile";
+import { useFlipGrid } from "@/lib/useFlip";
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
+
+/**
+ * True once more than one chain has a pad deployed. Drives the per-card chain
+ * badge: on a single-chain deploy every badge would say the same thing, so it is
+ * pure noise there.
+ */
+const DEPLOYED_CHAINS = SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id));
+const MULTI_CHAIN = DEPLOYED_CHAINS.length > 1;
+/** Discover has something to show as long as ANY chain is deployed. */
+const ANY_CHAIN_DEPLOYED = DEPLOYED_CHAINS.length > 0;
 
 type TabId = "growing" | "ancient";
 type SortId = "recent" | "new" | "old" | "mcap";
@@ -47,13 +63,15 @@ function CardSkeleton() {
 }
 
 export default function DiscoverPage() {
-  const { weth, chainId, isDeployed } = usePad();
+  // chainId is only used to tell NotDeployed which chain the wallet is on.
+  const { chainId } = usePad();
   const { query, setQuery } = useSearch();
   const [tab, setTab] = useState<TabId>("growing");
   const [sort, setSort] = useState<SortId>("recent");
   const isAncientTab = tab === "ancient";
 
-  // PotatoPad launches — span ALL pads (primary + legacy).
+  // PotatoPad launches across EVERY deployed chain, spanning all pads (curve +
+  // direct/legacy). Each row carries its own chainId; see useLaunchActivity.
   const { creations, unavailable: launchUnavailable, isLoading: launchLoading } =
     useLaunchActivity();
   // Pre-existing Robinhood "ancient" runners (Noxa etc.), served by /api/ancient.
@@ -63,22 +81,79 @@ export default function DiscoverPage() {
     isLoading: ancientLoading,
   } = useAncientTokens();
 
-  // Price each PotatoPad token from its pool's slot0, index-aligned to `creations`.
-  const poolContracts = useMemo(
+  // Pass 1: curve metadata (curves + progress) for every creation. Non-curve
+  // tokens return zeros (allowFailure) — harmless. 2 reads per token, index-aligned
+  // so creation i is at [2i, 2i+1].
+  const hasCurve = creations.some((c) => c.kind === "curve");
+  // Read each coin's curve state from ITS OWN pad (c.pad) ON ITS OWN CHAIN
+  // (c.chainId), not the single current curve pad on the connected chain. Coins
+  // from a prior curve pad (legacy) resolve against the pad that launched them,
+  // and in the combined feed a row's pad may not even be on the wallet's chain —
+  // without the explicit chainId, wagmi would read an Arc pad address against
+  // Robinhood and quietly return nothing. Non-curve pads just fail the call
+  // (allowFailure), harmless.
+  const curveContracts = useMemo(
     () =>
-      creations.map((c) => ({
-        address: c.pool ?? ZERO_ADDRESS,
-        abi: uniswapV3PoolAbi,
-        functionName: "slot0",
-      })),
+      creations.flatMap((c) => [
+        {
+          address: c.pad,
+          abi: potatoCurvePadAbi,
+          functionName: "curves",
+          args: [c.token],
+          chainId: c.chainId,
+        },
+        {
+          address: c.pad,
+          abi: potatoCurvePadAbi,
+          functionName: "curveProgressBps",
+          args: [c.token],
+          chainId: c.chainId,
+        },
+      ]),
     [creations],
   );
+  const { data: curveReads } = useReadContracts({
+    contracts: curveContracts as never[],
+    allowFailure: true,
+    query: { enabled: hasCurve },
+  });
 
-  const { data: poolReads } = useReadContracts({
+  // The Uniswap pool to price each token from. Curve tokens (single-sided-v3) have
+  // a live pool from block one — pre- AND post-migration — so use curves().pool;
+  // direct tokens use their own pool from the creation event.
+  const effectivePools = useMemo<Address[]>(
+    () =>
+      creations.map((c, i) => {
+        if (c.kind === "curve") {
+          const cv = curveReads?.[2 * i]?.result as
+            | readonly [Address, Address, bigint, bigint, boolean]
+            | undefined;
+          return cv?.[1] ?? c.pool ?? ZERO_ADDRESS;
+        }
+        return c.pool ?? ZERO_ADDRESS;
+      }),
+    [creations, curveReads],
+  );
+
+  // Pass 2: pool slot0 for each effective pool, index-aligned to `creations`.
+  // Each read is pinned to ITS ROW'S chain, so a wallet on one chain never
+  // mis-prices another chain's pools (and the combined feed prices both).
+  const poolContracts = useMemo(
+    () =>
+      effectivePools.map((address, i) => ({
+        address,
+        abi: uniswapV3PoolAbi,
+        functionName: "slot0" as const,
+        chainId: creations[i]?.chainId ?? DEFAULT_ANALYTICS_CHAIN_ID,
+      })),
+    [effectivePools, creations],
+  );
+
+  const { data: poolReads, refetch: refetchPoolReads } = useReadContracts({
     contracts: poolContracts as never[],
     allowFailure: true,
     query: {
-      enabled: isDeployed && creations.some((c) => !!c.pool && c.pool !== ZERO_ADDRESS),
+      enabled: effectivePools.some((p) => p !== ZERO_ADDRESS),
       // These ~39 pool reads multiply per visitor. Hold them 60s and don't refetch on
       // every window focus, to cut proxy/RPC load.
       staleTime: 60_000,
@@ -86,41 +161,83 @@ export default function DiscoverPage() {
     },
   });
 
+  // Live buys: ONE Swap filter spans every pool (constant RPC cost). A buy
+  // bumps its token to the front of "Recent buys" and refreshes pool prices
+  // right away instead of on the slow 60s cadence.
+  const buyPairs = useMemo(
+    () =>
+      creations
+        .map((c, i) => ({ token: c.token, pool: effectivePools[i] ?? ZERO_ADDRESS }))
+        .filter((p) => p.pool !== ZERO_ADDRESS),
+    [creations, effectivePools],
+  );
+  const { lastBuyAt } = useRecentBuys(buyPairs, () => {
+    void refetchPoolReads();
+  });
+
+  const creatorAddresses = useMemo(() => creations.map((c) => c.creator), [creations]);
+  // ONE batched request resolves every planter name on this page, never one per card.
+  const { data: creatorProfiles } = useProfiles(creatorAddresses);
+
   const padRows = useMemo<TokenRow[]>(
     () =>
       creations.map((c, i) => {
+        const isCurveTok = c.kind === "curve";
+        const cv = curveReads?.[2 * i]?.result as
+          | readonly [Address, Address, bigint, boolean]
+          | undefined;
+        const curveProg = curveReads?.[2 * i + 1]?.result as bigint | undefined;
+        const bonded = isCurveTok ? isMigrated(c.token, cv?.[3] ?? false) : true;
+        const onCurve = isCurveTok && !bonded;
+
+        // Curve tokens have a live pool from block one, so every token prices
+        // from its pool's slot0 — continuous across migration.
         const slot0 = poolReads?.[i]?.result as Slot0 | undefined;
         const sqrtPriceX96 = slot0?.[0];
-        const priceWeth =
-          sqrtPriceX96 !== undefined
-            ? priceWethPerToken(sqrtPriceX96, tokenIsToken0(c.token, weth))
-            : 0;
+        // Failed / missing slot0 → null (never coerce unknown price to 0 ETH).
+        let priceWeth: number | null = null;
+        if (sqrtPriceX96 !== undefined && sqrtPriceX96 > 0n) {
+          // Quote token is per chain (WETH on Robinhood, WUSDC on Arc) and the
+          // token0/token1 ordering depends on it, so it must be resolved per row.
+          const quote = WETH_ADDRESSES[c.chainId] ?? ZERO_ADDRESS;
+          const p = priceWethPerToken(sqrtPriceX96, tokenIsToken0(c.token, quote));
+          priceWeth = Number.isFinite(p) && p > 0 ? p : null;
+        }
         return {
           address: c.token,
+          chainId: c.chainId,
           name: c.name,
           symbol: c.symbol,
           creator: c.creator,
-          pool: c.pool,
+          creatorName: creatorProfiles?.[c.creator.toLowerCase()]?.username,
+          // Curve tokens price from curves().pool; direct tokens from the event pool.
+          pool: effectivePools[i],
           priceWeth,
-          marketCapEth: priceWeth * TOTAL_SUPPLY_WHOLE,
+          marketCapEth: priceWeth != null ? priceWeth * TOTAL_SUPPLY_WHOLE : null,
           createdAt: c.timestamp,
           imageURI: c.imageURI,
           volume24Usd: c.volume24Usd,
+          lastBuyAt: lastBuyAt(c.token),
+          curve: isCurveTok,
+          bonded,
+          curveProgressBps: onCurve ? (curveProg ?? 0n) : undefined,
         };
       }),
-    [creations, poolReads, weth],
+    [creations, curveReads, poolReads, effectivePools, creatorProfiles, lastBuyAt],
   );
 
   const ancientRows = useMemo<TokenRow[]>(
     () =>
       ancientTokens.map((t) => ({
         address: t.address,
+        // Ancient tokens are Robinhood-only by definition (see /api/ancient).
+        chainId: DEFAULT_ANALYTICS_CHAIN_ID,
         name: t.name,
         symbol: t.symbol,
         creator: ZERO_ADDRESS,
         pool: t.tradePool,
-        priceWeth: 0,
-        marketCapEth: 0,
+        priceWeth: null,
+        marketCapEth: null,
         imageURI: t.imageUrl,
         ancient: true,
         marketCapUsd: t.fdvUsd,
@@ -148,19 +265,39 @@ export default function DiscoverPage() {
     }
     switch (sort) {
       case "recent":
-        return [...list].sort((a, b) => (b.volume24Usd ?? 0) - (a.volume24Usd ?? 0));
+        // Live buys first (most recent wins); tokens with no observed buy keep
+        // the 24h-volume order so first paint matches the previous behavior.
+        return [...list].sort((a, b) => {
+          const ba = a.lastBuyAt ?? 0;
+          const bb = b.lastBuyAt ?? 0;
+          if (bb !== ba) return bb - ba;
+          return (b.volume24Usd ?? 0) - (a.volume24Usd ?? 0);
+        });
       case "new":
         return [...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
       case "old":
         return [...list].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
       case "mcap":
-        return [...list].sort((a, b) => b.marketCapEth - a.marketCapEth);
+        // Null FDVs sort last (unknown ≠ zero).
+        return [...list].sort((a, b) => (b.marketCapEth ?? -1) - (a.marketCapEth ?? -1));
       default:
         return list;
     }
   }, [activeRows, query, sort, isAncientTab]);
 
-  if (!isDeployed) {
+  // FLIP reorder animation: whenever the visible order changes (a live buy
+  // bumping a card, a sort switch, a new launch), moved cards glide instead of
+  // jumping. Keys are token addresses — stable across re-sorts.
+  const visibleOrderKey = useMemo(() => visible.map((r) => r.address).join(","), [visible]);
+  const gridRef = useFlipGrid<HTMLDivElement>(visibleOrderKey);
+
+  // Discover is a READ-ONLY browse surface over a combined, multi-chain feed, so
+  // it must not be gated on the CONNECTED chain being deployed. Gating on that
+  // meant a wallet sitting on Arc (or any not-yet-deployed chain) saw an empty
+  // "not deployed" page instead of the Robinhood launches it could happily
+  // browse. Only a deploy with no launchable chain at all has nothing to show;
+  // the write surfaces (create, trade) still gate per chain.
+  if (!ANY_CHAIN_DEPLOYED) {
     return <NotDeployed chainId={chainId} />;
   }
 
@@ -289,9 +426,9 @@ export default function DiscoverPage() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div ref={gridRef} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {visible.map((row) => (
-              <TokenCard key={row.address} row={row} />
+              <TokenCard key={`${row.chainId}:${row.address}`} row={row} showChain={MULTI_CHAIN} />
             ))}
           </div>
         )}

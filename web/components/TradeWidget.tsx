@@ -2,9 +2,9 @@
 
 import { ExternalLink, TrendingUp } from "lucide-react";
 import { useState } from "react";
-import { encodeFunctionData, formatEther, parseEther, type Address } from "viem";
-import { useAccount, useBalance, useReadContract } from "wagmi";
-import { potatoTokenAbi } from "@/lib/abi";
+import { encodeFunctionData, formatEther, parseEther, parseAbi, type Address } from "viem";
+import { useAccount, useBalance, usePublicClient, useReadContract, useReadContracts } from "wagmi";
+import { potatoPoorTokenAbi, potatoTokenAbi } from "@/lib/abi";
 import {
   POOL_FEE_TIER,
   QUOTER_ADDRESSES,
@@ -12,7 +12,7 @@ import {
   ZERO_ADDRESS,
   uniswapSwapUrl,
 } from "@/lib/config";
-import { quoterV2Abi, swapRouter02Abi } from "@/lib/pool";
+import { ROUTER_ADDRESS_THIS, quoterV2Abi, swapRouter02Abi } from "@/lib/pool";
 import { usePad, useTx } from "@/lib/hooks";
 import { formatEth, formatTokens, tryParseEther, withSlippage } from "@/lib/format";
 import { AddressChip } from "@/components/AddressChip";
@@ -31,8 +31,29 @@ const GAS_BUFFER = parseEther("0.01");
  */
 const SWAP_DEADLINE_SECONDS = 600n; // 10 minutes
 
-function swapDeadline(): bigint {
-  return BigInt(Math.floor(Date.now() / 1000)) + SWAP_DEADLINE_SECONDS;
+/**
+ * Deadline measured against the CHAIN's clock, not the browser's.
+ *
+ * The router compares against `block.timestamp`, so a browser clock that is
+ * behind the chain produces a deadline already in the chain's past and every
+ * swap reverts `Transaction too old`. That is easy to hit on a local or forked
+ * node (Hardhat stamps each auto-mined block at least a second after the last,
+ * so a burst of activity runs the chain clock ahead of real time), and it can
+ * also bite a user whose system clock is simply wrong.
+ *
+ * Taking the max of the two is safe in both directions: the chain's own
+ * timestamp when it is ahead, wall-clock when the latest block is stale.
+ *
+ * NOTE: this makes the window an UPPER bound, not an exact one. When the chain
+ * clock lags wall-clock, the effective allowance measured against
+ * `block.timestamp` is longer than SWAP_DEADLINE_SECONDS by however far it lags.
+ * Immaterial on an L2 with real blocktimes, but do not later tighten this
+ * constant on the assumption that it is exact.
+ */
+function swapDeadline(latestBlockTs?: bigint): bigint {
+  const wall = BigInt(Math.floor(Date.now() / 1000));
+  const base = latestBlockTs && latestBlockTs > wall ? latestBlockTs : wall;
+  return base + SWAP_DEADLINE_SECONDS;
 }
 
 const SLIPPAGE_OPTIONS: Array<{ label: string; bps: bigint }> = [
@@ -41,17 +62,26 @@ const SLIPPAGE_OPTIONS: Array<{ label: string; bps: bigint }> = [
   { label: "10%", bps: 1000n },
 ];
 
+/** Minimal PoorRegistry surface for the tier chip. */
+const poorRegistryAbi = parseAbi(["function tierOf(address) view returns (uint8)"]);
+
 export function TradeWidget({
   token,
   symbol,
   pool,
   feeTier = POOL_FEE_TIER,
+  isCurve = false,
+  bonded = false,
 }: {
   token: Address;
   symbol: string;
   pool: Address;
   /** Uniswap pool fee tier (bps). Defaults to PotatoPad's 1% tier; ancient tokens pass their own. */
   feeTier?: number;
+  /** True when the token launched on the bonding-curve pad. */
+  isCurve?: boolean;
+  /** True once a curve token has bonded (its position locked into the fee locker). */
+  bonded?: boolean;
 }) {
   const { address: user } = useAccount();
   const { chainId, weth } = usePad();
@@ -60,7 +90,24 @@ export function TradeWidget({
   const sellTx = useTx();
 
   const router = SWAP_ROUTER_ADDRESSES[chainId];
+  // Chain clock for the swap deadline, read ON DEMAND at submit rather than
+  // polled. A poller would add a recurring hit to the rate-limited /api/rpc proxy
+  // on every open token page, and the value is only ever needed at the moment a
+  // swap is signed.
+  const publicClient = usePublicClient();
+  async function chainNow(): Promise<bigint | undefined> {
+    try {
+      return (await publicClient?.getBlock())?.timestamp;
+    } catch {
+      return undefined; // fall back to wall-clock inside swapDeadline()
+    }
+  }
   const quoter = QUOTER_ADDRESSES[chainId];
+  // Every token — curve (pre- and post-migration), direct, ancient — trades
+  // through Uniswap: the single-sided-v3 curve is a live Uniswap pool from
+  // block one. Curve buys just walk the price up the range.
+  const onCurve = isCurve && !bonded; // pre-bond curve phase (copy only)
+  const spender = router ?? ZERO_ADDRESS; // sells approve the router
   const inApp = !!router && weth !== ZERO_ADDRESS;
 
   const [mode, setMode] = useState<"buy" | "sell">("buy");
@@ -83,9 +130,41 @@ export function TradeWidget({
     address: token,
     abi: potatoTokenAbi,
     functionName: "allowance",
-    args: [user ?? ZERO_ADDRESS, router ?? ZERO_ADDRESS],
-    query: { enabled: !!user && !!router },
+    args: [user ?? ZERO_ADDRESS, spender],
+    query: { enabled: !!user && spender !== ZERO_ADDRESS },
   });
+
+  // Give the Poor Mode: detect the token + the wallet's cap and tier. Plain
+  // tokens fail these reads (allowFailure) and behave exactly as before.
+  const { data: poorReads } = useReadContracts({
+    allowFailure: true,
+    contracts: [
+      { address: token, abi: potatoPoorTokenAbi, functionName: "isPoorToken" },
+      { address: token, abi: potatoPoorTokenAbi, functionName: "capFor", args: [user ?? ZERO_ADDRESS] },
+      { address: token, abi: potatoPoorTokenAbi, functionName: "poorRegistry" },
+    ],
+    query: { enabled: inApp },
+  });
+  const isPoor = poorReads?.[0]?.status === "success" && poorReads[0].result === true;
+  const capFor =
+    isPoor && poorReads?.[1]?.status === "success" ? (poorReads[1].result as bigint) : undefined;
+  const poorRegistry =
+    isPoor && poorReads?.[2]?.status === "success" ? (poorReads[2].result as Address) : undefined;
+  const { data: poorTier } = useReadContract({
+    address: poorRegistry ?? ZERO_ADDRESS,
+    abi: poorRegistryAbi,
+    functionName: "tierOf",
+    args: [user ?? ZERO_ADDRESS],
+    query: { enabled: !!user && !!poorRegistry },
+  });
+  // Headroom under the wallet's cap; buys that would exceed it are blocked
+  // client-side (the token still enforces on-chain, surfaced as a pool 'TF').
+  const capLeft =
+    isPoor && capFor !== undefined && tokenBalance !== undefined
+      ? capFor > tokenBalance
+        ? capFor - tokenBalance
+        : 0n
+      : undefined;
 
   const exceedsBalance =
     hasAmount &&
@@ -93,7 +172,7 @@ export function TradeWidget({
       ? tokenBalance !== undefined && amount > tokenBalance
       : ethBalance !== undefined && amount > ethBalance.value);
 
-  // Accurate quote from QuoterV2 (accounts for the single-sided pool's impact).
+  // Accurate quote from QuoterV2 (accounts for the pool's impact).
   const { data: quote, isFetching: quoting } = useReadContract({
     address: quoter ?? ZERO_ADDRESS,
     abi: quoterV2Abi,
@@ -118,6 +197,9 @@ export function TradeWidget({
     !exceedsBalance &&
     allowance !== undefined &&
     allowance < amount;
+  // Give the Poor: a buy that would push the wallet over its tier cap is
+  // blocked here (and enforced on-chain regardless).
+  const capBlocked = mode === "buy" && isPoor && capLeft !== undefined && amountOut > capLeft;
 
   // ---- Fallback: no in-app router on this chain -> Uniswap link -------------
   if (!inApp) {
@@ -130,17 +212,22 @@ export function TradeWidget({
         <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-center">
           <p className="font-semibold text-amber-400">Live on Uniswap V3</p>
           <p className="mt-1 text-xs text-neutral-400">
-            In-app trading isn&apos;t wired for this network. Trade directly on Uniswap.
+            {uniswapSwapUrl(token, chainId)
+              ? "In-app trading isn't wired for this network. Trade directly on Uniswap."
+              : "In-app trading isn't wired for this network yet, and this network isn't listed on the Uniswap interface. The pool is live on chain and can be traded through any Uniswap V3 router."}
           </p>
-          <a
-            href={uniswapSwapUrl(token, chainId)}
-            target="_blank"
-            rel="noreferrer"
-            className="btn-primary mt-4 w-full"
-          >
-            Trade on Uniswap
-            <ExternalLink className="h-4 w-4" />
-          </a>
+          {/* Hidden rather than dead when the chain has no Uniswap interface entry. */}
+          {uniswapSwapUrl(token, chainId) && (
+            <a
+              href={uniswapSwapUrl(token, chainId)}
+              target="_blank"
+              rel="noreferrer"
+              className="btn-primary mt-4 w-full"
+            >
+              Trade on Uniswap
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          )}
           {pool !== ZERO_ADDRESS && (
             <div className="mt-3 flex items-center justify-center gap-2 text-xs text-neutral-500">
               Pool <AddressChip address={pool} chainId={chainId} />
@@ -162,7 +249,7 @@ export function TradeWidget({
     setAmountIn(formatEther((tokenBalance * bps) / 10000n));
   }
 
-  function onBuy() {
+  async function onBuy() {
     if (amount === undefined || !user || minOut === 0n || !router || exceedsBalance) return;
     const swapData = encodeFunctionData({
       abi: swapRouter02Abi,
@@ -184,23 +271,27 @@ export function TradeWidget({
       address: router,
       abi: swapRouter02Abi,
       functionName: "multicall",
-      args: [swapDeadline(), [swapData]],
+      args: [swapDeadline(await chainNow()), [swapData]],
       value: amount,
     });
   }
 
   function onApprove() {
-    if (amount === undefined || !router) return;
+    // Sells approve the Uniswap router as spender.
+    if (amount === undefined || spender === ZERO_ADDRESS) return;
     approveTx.writeContract({
       address: token,
       abi: potatoTokenAbi,
       functionName: "approve",
-      args: [router, amount],
+      args: [spender, amount],
     });
   }
 
-  function onSell() {
+  async function onSell() {
     if (amount === undefined || !user || minOut === 0n || !router || exceedsBalance) return;
+    // Swap output stays IN the router (ADDRESS_THIS sentinel), then unwrapWETH9
+    // in the same multicall pays the user native ETH instead of the WETH ERC-20
+    // they'd otherwise have to unwrap by hand.
     const swapData = encodeFunctionData({
       abi: swapRouter02Abi,
       functionName: "exactInputSingle",
@@ -209,19 +300,24 @@ export function TradeWidget({
           tokenIn: token,
           tokenOut: weth,
           fee: feeTier,
-          recipient: user,
+          recipient: ROUTER_ADDRESS_THIS,
           amountIn: amount,
           amountOutMinimum: minOut,
           sqrtPriceLimitX96: 0n,
         },
       ],
     });
+    const unwrapData = encodeFunctionData({
+      abi: swapRouter02Abi,
+      functionName: "unwrapWETH9",
+      args: [minOut, user],
+    });
     // Wrap in the deadline-checked multicall so the tx can't be mined late.
     sellTx.writeContract({
       address: router,
       abi: swapRouter02Abi,
       functionName: "multicall",
-      args: [swapDeadline(), [swapData]],
+      args: [swapDeadline(await chainNow()), [swapData, unwrapData]],
     });
   }
 
@@ -357,7 +453,7 @@ export function TradeWidget({
                   ? "…"
                   : mode === "buy"
                     ? `${formatTokens(amountOut)} ${symbol}`
-                    : `${formatEth(amountOut)} WETH`}
+                    : `${formatEth(amountOut)} ETH`}
             </dd>
           </div>
           <div className="flex items-center justify-between">
@@ -386,7 +482,7 @@ export function TradeWidget({
                 ? "-"
                 : mode === "buy"
                   ? `${formatTokens(minOut)} ${symbol}`
-                  : `${formatEth(minOut)} WETH`}
+                  : `${formatEth(minOut)} ETH`}
             </dd>
           </div>
         </dl>
@@ -397,12 +493,22 @@ export function TradeWidget({
           </p>
         )}
 
+        {isPoor && capLeft !== undefined && (
+          <p className={`mt-2 text-xs ${capBlocked || capLeft === 0n ? "text-red-400" : "text-neutral-500"}`}>
+            {capLeft === 0n
+              ? `Wallet cap reached — ${poorTier === 1 ? "POOR tier holds up to 2.5% of supply" : "standard tier holds up to 1% of supply"}. Sell first to buy more.`
+              : capBlocked
+                ? `Over your wallet cap — ${formatTokens(capLeft)} $${symbol} of headroom left (${poorTier === 1 ? "2.5%" : "1%"} of supply).`
+                : `Give the Poor Mode — ${formatTokens(capLeft)} $${symbol} of headroom under your ${poorTier === 1 ? "2.5%" : "1%"} wallet cap.`}
+          </p>
+        )}
+
         {/* CTA */}
         {mode === "buy" ? (
           <button
             type="button"
             className="btn-primary mt-4 w-full"
-            disabled={!hasAmount || quoting || minOut === 0n || exceedsBalance || buyTx.busy}
+            disabled={!hasAmount || quoting || minOut === 0n || exceedsBalance || capBlocked || buyTx.busy}
             onClick={onBuy}
           >
             {buyTx.isPending
@@ -453,16 +559,26 @@ export function TradeWidget({
         )}
 
         <div className="mt-3 flex items-center justify-between text-[11px] text-neutral-600">
-          <span>Swaps route through Uniswap V3 ({feeTier / 10_000}% fee).</span>
-          <a
-            href={uniswapSwapUrl(token, chainId)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-neutral-500 hover:text-amber-400"
-          >
-            Uniswap
-            <ExternalLink className="h-3 w-3" />
-          </a>
+          <span>
+            {isPoor
+              ? poorTier === 1
+                ? "Give the Poor Mode — you're POOR tier: 2.5% wallet cap + holder fee rewards."
+                : "Give the Poor Mode — standard tier: 1% wallet cap, no holder fees."
+              : onCurve
+                ? `Bonding curve — every buy walks the price up until it fills, then migrates. Routes through Uniswap V3 (${feeTier / 10_000}% fee).`
+                : `Swaps route through Uniswap V3 (${feeTier / 10_000}% fee).`}
+          </span>
+          {uniswapSwapUrl(token, chainId) && (
+            <a
+              href={uniswapSwapUrl(token, chainId)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 text-neutral-500 hover:text-amber-400"
+            >
+              Uniswap
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
         </div>
       </ConnectGate>
     </div>
