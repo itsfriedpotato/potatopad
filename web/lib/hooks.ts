@@ -272,8 +272,21 @@ export interface ResolvedToken {
  * tokens, and graduated curve tokens all keep working. Falls back to the curve
  * pad (unresolved) while loading or if nothing matches.
  */
-export function useTokenPad(token: Address | undefined): ResolvedToken {
-  const chainId = useChainId();
+/**
+ * Resolve which pad launched a token.
+ *
+ * `viewChainId` is the chain to resolve ON, and defaults to the connected
+ * wallet's. The token page passes the `?chain=` value instead, so opening an Arc
+ * coin while the wallet sits on Robinhood still resolves: without it, every read
+ * would hit the wrong chain, find no contract, and render "token not found".
+ * Writes still gate on the wallet chain.
+ */
+export function useTokenPad(
+  token: Address | undefined,
+  viewChainId?: number,
+): ResolvedToken {
+  const walletChainId = useChainId();
+  const chainId = viewChainId ?? walletChainId;
   const pads = useMemo(() => allPadDeployments(chainId), [chainId]);
   const curvePad = CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS;
 
@@ -285,8 +298,8 @@ export function useTokenPad(token: Address | undefined): ResolvedToken {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     contracts: pads.map((p): any =>
       p.kind === "curve"
-        ? { address: p.address, abi: potatoCurvePadAbi, functionName: "curves", args: [token ?? ZERO_ADDRESS] }
-        : { address: p.address, abi: potatoPadAbi, functionName: "tokens", args: [token ?? ZERO_ADDRESS] },
+        ? { address: p.address, abi: potatoCurvePadAbi, functionName: "curves", args: [token ?? ZERO_ADDRESS], chainId }
+        : { address: p.address, abi: potatoPadAbi, functionName: "tokens", args: [token ?? ZERO_ADDRESS], chainId },
     ),
     query: { enabled: !!token && pads.length > 0 },
   });

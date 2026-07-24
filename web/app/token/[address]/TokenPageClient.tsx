@@ -2,11 +2,11 @@
 
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { getAddress, isAddress } from "viem";
 import { useReadContracts } from "wagmi";
 import { potatoTokenAbi } from "@/lib/abi";
-import { ZERO_ADDRESS, dexscreenerUrl } from "@/lib/config";
+import { SUPPORTED_CHAINS, ZERO_ADDRESS, dexscreenerUrl, isChainDeployed } from "@/lib/config";
 import { useAncientTokens } from "@/lib/ancient";
 import { usePad, useTokenPad } from "@/lib/hooks";
 import { useCurveStats, usePoolStats } from "@/lib/pool";
@@ -29,13 +29,24 @@ export default function TokenPageClient() {
   const valid = isAddress(raw);
   const token = valid ? getAddress(raw) : undefined;
 
-  const { chainId, isDeployed } = usePad();
+  const { chainId: walletChainId } = usePad();
+  // Which chain this token lives on. `?chain=` comes from the Discover card;
+  // omitted means the default chain, so every pre-existing /token/<addr> link
+  // keeps resolving exactly as before. All READS below use this; writes still
+  // go through the wallet's chain and prompt a switch when they differ.
+  const searchParams = useSearchParams();
+  const chainParam = Number(searchParams.get("chain"));
+  const chainId =
+    Number.isFinite(chainParam) && SUPPORTED_CHAINS.some((c) => c.id === chainParam)
+      ? chainParam
+      : walletChainId;
+  const isDeployed = isChainDeployed(chainId);
 
   // Resolve which pad (curve, direct, or legacy) launched this token, and its info.
-  const resolved = useTokenPad(token);
+  const resolved = useTokenPad(token, chainId);
   // Live curve state (price / progress) — read from the pad that launched this
   // token (resolved.pad), so coins from a prior curve pad still report correctly.
-  const curve = useCurveStats(token, resolved.pad);
+  const curve = useCurveStats(token, resolved.pad, chainId);
   // If no pad claims it, it may be a pre-existing "ancient" Robinhood token.
   const { byAddress: ancientByAddress, isLoading: ancientLoading } = useAncientTokens();
   const ancient = token ? ancientByAddress.get(token.toLowerCase()) : undefined;
@@ -54,8 +65,8 @@ export default function TokenPageClient() {
   const { data, isLoading, isError } = useReadContracts({
     allowFailure: false,
     contracts: [
-      { address: queryToken, abi: potatoTokenAbi, functionName: "name" },
-      { address: queryToken, abi: potatoTokenAbi, functionName: "symbol" },
+      { address: queryToken, abi: potatoTokenAbi, functionName: "name", chainId },
+      { address: queryToken, abi: potatoTokenAbi, functionName: "symbol", chainId },
     ],
     query: { enabled: isDeployed && !!token },
   });
@@ -66,7 +77,7 @@ export default function TokenPageClient() {
   // Price / market cap / liquidity from the Uniswap pool. Curve tokens have a
   // live pool from block one, so this is continuous across migration; {curve}
   // only supplies the migration flag + progress for the curve UI.
-  const poolStats = usePoolStats(token, pool !== ZERO_ADDRESS ? pool : undefined);
+  const poolStats = usePoolStats(token, pool !== ZERO_ADDRESS ? pool : undefined, chainId);
   const priceWeth = poolStats.priceWeth;
   const marketCapEth = poolStats.marketCapEth;
   const liquidityProxy = poolStats.wethInPool;
@@ -154,7 +165,7 @@ export default function TokenPageClient() {
 
         <div className="space-y-6">
           {ancient.hasWethPool && pool !== ZERO_ADDRESS ? (
-            <TradeWidget token={token} symbol={symbol} pool={pool} feeTier={ancient.feeTier} />
+            <TradeWidget token={token} symbol={symbol} pool={pool} feeTier={ancient.feeTier} chainId={chainId} />
           ) : (
             <div className="card p-5">
               <h3 className="font-bold text-neutral-100">Trade</h3>
@@ -256,8 +267,9 @@ export default function TokenPageClient() {
           pool={pool}
           isCurve={isCurve}
           bonded={resolved.bonded}
+          chainId={chainId}
         />
-        <LiquidityCard token={token} symbol={symbol} pool={pool} pad={resolved.pad} />
+        <LiquidityCard token={token} symbol={symbol} pool={pool} pad={resolved.pad} chainId={chainId} />
         {/* Renders only for holder-rewards launches; a no-op otherwise. */}
         <HolderRewardsCard token={token} symbol={symbol} pad={resolved.pad} chainId={chainId} />
         <HarvestCard

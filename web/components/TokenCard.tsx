@@ -97,7 +97,11 @@ export function TokenCard({
   if (row.ancient) {
     const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "—";
     return (
-      <Link href={`/token/${row.address}`} className={cardShell} data-flip-key={row.address}>
+      <Link
+        href={`/token/${row.address}?chain=${rowChainId}`}
+        className={cardShell}
+        data-flip-key={row.address}
+      >
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-neutral-900 via-neutral-900/40 to-transparent" />
@@ -143,8 +147,11 @@ export function TokenCard({
   return (
     <article className={cardShell} data-flip-key={row.address}>
       {freshBuy && <span key={`ring-${row.lastBuyAt}`} aria-hidden className="buy-flash-ring" />}
+      {/* Carry the chain: a token address alone is ambiguous across chains, and
+          without this an Arc coin opened from the combined feed would resolve
+          against the wallet's chain, find no contract, and render "not found". */}
       <Link
-        href={`/token/${row.address}`}
+        href={`/token/${row.address}?chain=${rowChainId}`}
         className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500/60"
       >
         <div className="relative">

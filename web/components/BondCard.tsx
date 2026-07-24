@@ -37,7 +37,7 @@ export function BondCard({
         liquidity has been locked in the fee locker since launch, so nothing moves.
         Swap fees keep splitting 50/50 creator/treasury. Anyone can crank it.
       </p>
-      <ConnectGate>
+      <ConnectGate requireChainId={chainId}>
         <button
           type="button"
           className="btn-primary mt-4 w-full"

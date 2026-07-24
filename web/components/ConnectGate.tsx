@@ -3,13 +3,25 @@
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import type { ReactNode } from "react";
 import { useAccount, useSwitchChain } from "wagmi";
-import { SUPPORTED_CHAINS } from "@/lib/config";
+import { SUPPORTED_CHAINS, chainName } from "@/lib/config";
 
 /**
  * Renders children only when a wallet is connected on a supported chain.
  * Otherwise shows a connect prompt or a chain-switch prompt.
+ *
+ * `requireChainId` demands one SPECIFIC chain. Pass it on every write surface:
+ * now that a token page can be VIEWED on a different chain than the wallet sits
+ * on (`/token/<addr>?chain=`), a form built from one chain's contract addresses
+ * would otherwise submit a transaction on the other. Reads are cross-chain;
+ * writes must not be.
  */
-export function ConnectGate({ children }: { children: ReactNode }) {
+export function ConnectGate({
+  children,
+  requireChainId,
+}: {
+  children: ReactNode;
+  requireChainId?: number;
+}) {
   const { isConnected, chain } = useAccount();
   const { switchChain, isPending } = useSwitchChain();
 
@@ -41,6 +53,24 @@ export function ConnectGate({ children }: { children: ReactNode }) {
             </button>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  if (requireChainId !== undefined && chain.id !== requireChainId) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-4 text-center">
+        <p className="text-sm text-neutral-400">
+          This coin is on {chainName(requireChainId)}. Switch your wallet to trade it.
+        </p>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={isPending}
+          onClick={() => switchChain({ chainId: requireChainId })}
+        >
+          Switch to {chainName(requireChainId)}
+        </button>
       </div>
     );
   }

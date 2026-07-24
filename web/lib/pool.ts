@@ -9,7 +9,7 @@ import type { Address } from "viem";
 import { useQuery } from "@tanstack/react-query";
 import { useChainId, usePublicClient, useReadContract, useReadContracts } from "wagmi";
 import { potatoCurvePadAbi, potatoPadAbi } from "@/lib/abi";
-import { CURVE_PAD_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
+import { CURVE_PAD_ADDRESSES, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
 import { usePad } from "@/lib/hooks";
 
 /** Fixed launch supply: 1 billion whole tokens (18 decimals). */
@@ -245,16 +245,30 @@ const ZERO_STATS: PoolStats = {
  * WETH balance and derives price + market cap. Degrades to zeros when the pool
  * address is missing or a read fails.
  */
-export function usePoolStats(token: Address | undefined, pool: Address | undefined): PoolStats {
-  const { weth } = usePad();
+/**
+ * Pool price / liquidity stats.
+ *
+ * `viewChainId` overrides the wallet chain, so a token page opened with
+ * `?chain=` reads the pool on ITS chain. The quote token is resolved from the
+ * same chain, since it differs per chain (WETH vs WUSDC) and decides the
+ * token0/token1 ordering the price derivation depends on.
+ */
+export function usePoolStats(
+  token: Address | undefined,
+  pool: Address | undefined,
+  viewChainId?: number,
+): PoolStats {
+  const { chainId: walletChainId, weth: walletWeth } = usePad();
+  const chainId = viewChainId ?? walletChainId;
+  const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? ZERO_ADDRESS) : walletWeth;
   const enabled = !!pool && pool !== "0x0000000000000000000000000000000000000000" && !!token;
 
   const { data, isLoading, isError } = useReadContracts({
     allowFailure: true,
     contracts: [
-      { address: pool, abi: uniswapV3PoolAbi, functionName: "slot0" },
-      { address: pool, abi: uniswapV3PoolAbi, functionName: "liquidity" },
-      { address: weth, abi: erc20BalanceAbi, functionName: "balanceOf", args: [pool ?? weth] },
+      { address: pool, abi: uniswapV3PoolAbi, functionName: "slot0", chainId },
+      { address: pool, abi: uniswapV3PoolAbi, functionName: "liquidity", chainId },
+      { address: weth, abi: erc20BalanceAbi, functionName: "balanceOf", args: [pool ?? weth], chainId },
     ],
     query: { enabled },
   });
@@ -374,8 +388,14 @@ const ZERO_CURVE_STATS: CurveStats = {
  * from {usePoolStats} continuously across migration; this hook only carries the
  * curve-specific state (migration flag + progress) that drives the curve UI.
  */
-export function useCurveStats(token: Address | undefined, padOverride?: Address): CurveStats {
-  const chainId = useChainId();
+export function useCurveStats(
+  token: Address | undefined,
+  padOverride?: Address,
+  viewChainId?: number,
+): CurveStats {
+  const walletChainId = useChainId();
+  // `viewChainId` is the ?chain= value on the token page; see useTokenPad.
+  const chainId = viewChainId ?? walletChainId;
   // Read from the pad that actually launched this token (a legacy curve pad for
   // older coins); fall back to the current curve pad when no override is given.
   const fallbackPad = CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS;
@@ -386,9 +406,9 @@ export function useCurveStats(token: Address | undefined, padOverride?: Address)
   const { data, isLoading } = useReadContracts({
     allowFailure: true,
     contracts: [
-      { address: curvePad, abi: potatoCurvePadAbi, functionName: "curves", args: [token ?? ZERO_ADDRESS] },
-      { address: curvePad, abi: potatoCurvePadAbi, functionName: "curveProgressBps", args: [token ?? ZERO_ADDRESS] },
-      { address: curvePad, abi: potatoCurvePadAbi, functionName: "bondable", args: [token ?? ZERO_ADDRESS] },
+      { address: curvePad, abi: potatoCurvePadAbi, functionName: "curves", args: [token ?? ZERO_ADDRESS], chainId },
+      { address: curvePad, abi: potatoCurvePadAbi, functionName: "curveProgressBps", args: [token ?? ZERO_ADDRESS], chainId },
+      { address: curvePad, abi: potatoCurvePadAbi, functionName: "bondable", args: [token ?? ZERO_ADDRESS], chainId },
     ],
     query: { enabled },
   });

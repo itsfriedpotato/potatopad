@@ -167,7 +167,12 @@ export default function DiscoverPage() {
   const buyPairs = useMemo(
     () =>
       creations
-        .map((c, i) => ({ token: c.token, pool: effectivePools[i] ?? ZERO_ADDRESS }))
+        .map((c, i) => ({
+          token: c.token,
+          pool: effectivePools[i] ?? ZERO_ADDRESS,
+          // The feed spans chains, so each pool must be watched on its own.
+          chainId: c.chainId,
+        }))
         .filter((p) => p.pool !== ZERO_ADDRESS),
     [creations, effectivePools],
   );

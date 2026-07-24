@@ -9,6 +9,7 @@ import {
   POOL_FEE_TIER,
   QUOTER_ADDRESSES,
   SWAP_ROUTER_ADDRESSES,
+  WETH_ADDRESSES,
   ZERO_ADDRESS,
   uniswapSwapUrl,
 } from "@/lib/config";
@@ -72,6 +73,7 @@ export function TradeWidget({
   feeTier = POOL_FEE_TIER,
   isCurve = false,
   bonded = false,
+  chainId: viewChainId,
 }: {
   token: Address;
   symbol: string;
@@ -82,9 +84,18 @@ export function TradeWidget({
   isCurve?: boolean;
   /** True once a curve token has bonded (its position locked into the fee locker). */
   bonded?: boolean;
+  /**
+   * The token's own chain. Defaults to the wallet's. The token page passes its
+   * `?chain=` value so router/quoter addresses and quotes come from the chain
+   * the coin actually lives on; the ConnectGate below then requires the wallet
+   * to be there before any write.
+   */
+  chainId?: number;
 }) {
   const { address: user } = useAccount();
-  const { chainId, weth } = usePad();
+  const { chainId: walletChainId, weth: walletWeth } = usePad();
+  const chainId = viewChainId ?? walletChainId;
+  const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? walletWeth) : walletWeth;
   const buyTx = useTx();
   const approveTx = useTx();
   const sellTx = useTx();
@@ -330,7 +341,7 @@ export function TradeWidget({
         Trade
       </h3>
 
-      <ConnectGate>
+      <ConnectGate requireChainId={chainId}>
         {/* Buy / Sell segmented toggle */}
         <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg border border-neutral-800 bg-neutral-950 p-1">
           <button

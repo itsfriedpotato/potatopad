@@ -18,7 +18,7 @@ import {
   useSimulateContract,
 } from "wagmi";
 import { potatoPadAbi, potatoTokenAbi } from "@/lib/abi";
-import { POOL_FEE_TIER, ZERO_ADDRESS } from "@/lib/config";
+import { POOL_FEE_TIER, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
 import { usePad, useTx } from "@/lib/hooks";
 import { FULL_RANGE, MAX_UINT128, NPM_ABI, positionAmounts, tokenForWeth } from "@/lib/lp";
 import { tokenIsToken0, uniswapV3PoolAbi } from "@/lib/pool";
@@ -47,15 +47,24 @@ export function LiquidityCard({
   symbol,
   pool,
   pad,
+  chainId: viewChainId,
 }: {
   token: Address;
   symbol: string;
   pool: Address;
   /** The pad that launched the token — the NPM address is read from it. */
   pad: Address;
+  /**
+   * The token's own chain. Defaults to the wallet's. The token page passes its
+   * `?chain=` value so addresses come from the coin's chain; the ConnectGate
+   * then requires the wallet to be there before any write.
+   */
+  chainId?: number;
 }) {
   const { address: user } = useAccount();
-  const { chainId, weth } = usePad();
+  const { chainId: walletChainId, weth: walletWeth } = usePad();
+  const chainId = viewChainId ?? walletChainId;
+  const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? walletWeth) : walletWeth;
   const approveTx = useTx();
   const addTx = useTx();
   const publicClient = usePublicClient();
@@ -250,7 +259,7 @@ export function LiquidityCard({
         from the locked pad liquidity.
       </p>
 
-      <ConnectGate>
+      <ConnectGate requireChainId={chainId}>
         <div className="mt-4">
           <div className="mb-1.5 flex items-center justify-between">
             <label htmlFor={`lp-${token}`} className="label mb-0">
