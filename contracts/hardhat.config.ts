@@ -86,6 +86,23 @@ const config: HardhatUserConfig = {
       url: "http://127.0.0.1:8545",
       chainId: 5042002,
     },
+    // Arc MAINNET — pre-wired, appears only once its chain id is known (Circle
+    // targets summer 2026). Set ARC_MAINNET_CHAIN_ID + ARC_MAINNET_RPC_URL and
+    // the network exists; fill the ARC_MAINNET_V3_* vars in scripts/lib/
+    // canonical.ts and deploy-curve.ts runs against it unchanged.
+    //
+    // Spread conditionally rather than defined with a placeholder id, so an
+    // unset chain id can never resolve to NaN and silently target the wrong
+    // network.
+    ...(process.env.ARC_MAINNET_CHAIN_ID
+      ? {
+          arcMainnet: {
+            url: process.env.ARC_MAINNET_RPC_URL || "",
+            chainId: Number(process.env.ARC_MAINNET_CHAIN_ID),
+            accounts: process.env.DEPLOYER_PRIVATE_KEY ? [process.env.DEPLOYER_PRIVATE_KEY] : [],
+          },
+        }
+      : {}),
   },
   etherscan: {
     // Blockscout accepts any non-empty key. Both Robinhood's and Arc's explorers
@@ -94,6 +111,7 @@ const config: HardhatUserConfig = {
     apiKey: {
       robinhoodMainnet: process.env.ETHERSCAN_API_KEY || "blockscout",
       arcTestnet: process.env.ETHERSCAN_API_KEY || "blockscout",
+      arcMainnet: process.env.ETHERSCAN_API_KEY || "blockscout",
     },
     customChains: [
       {
@@ -112,6 +130,20 @@ const config: HardhatUserConfig = {
           browserURL: "https://testnet.arcscan.app",
         },
       },
+      // Arc mainnet verification, active once its chain id is known. Arcscan is
+      // Blockscout, so the same any-non-empty-key rule applies.
+      ...(process.env.ARC_MAINNET_CHAIN_ID
+        ? [
+            {
+              network: "arcMainnet",
+              chainId: Number(process.env.ARC_MAINNET_CHAIN_ID),
+              urls: {
+                apiURL: `${process.env.ARC_MAINNET_EXPLORER || "https://arcscan.app"}/api`,
+                browserURL: process.env.ARC_MAINNET_EXPLORER || "https://arcscan.app",
+              },
+            },
+          ]
+        : []),
     ],
   },
 };

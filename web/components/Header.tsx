@@ -8,6 +8,7 @@ import { usePathname } from "next/navigation";
 import { getAddress } from "viem";
 import { useAccount } from "wagmi";
 import { useSearch } from "@/components/SearchContext";
+import { ChainLogo } from "@/components/ChainBadge";
 import { SUPPORTED_CHAINS, isChainDeployed } from "@/lib/config";
 
 // The chain switcher is a real product surface now that the app runs on more
@@ -144,8 +145,12 @@ export function Header() {
                       <button
                         type="button"
                         onClick={openChainModal}
-                        className="hidden items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-2 text-xs font-medium text-neutral-300 transition-colors hover:border-amber-500/40 sm:inline-flex"
+                        className="hidden items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900 py-2 pl-1.5 pr-2.5 text-xs font-medium text-neutral-300 transition-colors hover:border-amber-500/40 sm:inline-flex"
                       >
+                        {/* Same mark the switcher modal uses, so the pill reads
+                            as "which chain am I on" at a glance rather than
+                            being a bare word. */}
+                        <ChainLogo chainId={chain.id} className="h-4 w-4" />
                         {chain.name}
                       </button>
                     )}

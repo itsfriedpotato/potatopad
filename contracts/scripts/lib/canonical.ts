@@ -47,6 +47,26 @@ export const CANONICAL: Record<string, V3Stack> = {
     npm: process.env.ARC_V3_NPM || "",
     weth: process.env.ARC_WRAPPED_NATIVE || "",
   },
+  // Arc MAINNET — pre-wired, empty until Circle ships (they target summer 2026).
+  //
+  // Expect an OFFICIAL Uniswap V3 deployment at chain-specific addresses via the
+  // UAC governance process, which is how it landed on the other stablecoin-gas
+  // chain, Stable: https://docs.stable.xyz/en/reference/dexes. The pads are V3
+  // contracts, so that deployment is directly usable — paste its addresses into
+  // these three env vars and deploy-curve.ts works unchanged.
+  //
+  // Two things to check before trusting an official deployment here:
+  //   1. factory.feeAmountTickSpacing(10000) != 0 — the pad hardcodes the 1% tier
+  //   2. NPM.factory() and its wrapped-native getter point back at 1 and 3
+  // (deploy-univ3.ts asserts both; verify-deploy.ts re-checks after the pad lands)
+  //
+  // If Uniswap ships only v4 on Arc, the pads cannot use it and we deploy our own
+  // V3 exactly as on testnet: `npx hardhat run scripts/deploy-univ3.ts`.
+  arcMainnet: {
+    factory: process.env.ARC_MAINNET_V3_FACTORY || "",
+    npm: process.env.ARC_MAINNET_V3_NPM || "",
+    weth: process.env.ARC_MAINNET_WRAPPED_NATIVE || "",
+  },
 };
 
 /**

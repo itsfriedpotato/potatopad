@@ -35,6 +35,20 @@ const CHAIN_RPC: Record<number, { prefix: string; publicRpc: string }> = {
   5042002: { prefix: "ARC", publicRpc: "https://rpc.testnet.arc.io" },
 };
 
+/**
+ * Arc MAINNET, pre-wired and inert until Circle publishes its chain id and RPC.
+ * Set ARC_MAINNET_CHAIN_ID + ARC_MAINNET_PUBLIC_RPC and the proxy, the server
+ * transports and the two-tier failover all start working with no code change;
+ * the paid pool then lives in ARC_MAINNET_RPC_URL, _2 … _10 as usual.
+ */
+const ARC_MAINNET_CHAIN_ID = Number(process.env.ARC_MAINNET_CHAIN_ID) || 0;
+if (ARC_MAINNET_CHAIN_ID) {
+  CHAIN_RPC[ARC_MAINNET_CHAIN_ID] = {
+    prefix: "ARC_MAINNET",
+    publicRpc: process.env.ARC_MAINNET_PUBLIC_RPC || "",
+  };
+}
+
 /** The default chain for the legacy, non-parameterized exports below. */
 export const DEFAULT_CHAIN_ID = 4663;
 

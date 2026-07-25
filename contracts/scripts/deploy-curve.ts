@@ -86,6 +86,7 @@ const ENV_SUFFIX: Record<string, string> = {
   robinhoodMainnet: "ROBINHOOD",
   arcTestnet: "ARC",
   arcLocal: "ARC", // local rehearsal writes the same var the real deploy does
+  arcMainnet: "ARC_MAINNET",
 };
 
 const ANTI_SNIPE_DEFAULTS: Record<string, string> = {
@@ -93,6 +94,9 @@ const ANTI_SNIPE_DEFAULTS: Record<string, string> = {
   robinhoodTestnet: "1200",
   arcTestnet: "250",
   arcLocal: "250", // local rehearsal of the Arc deploy — same value as the real one
+  // Arc mainnet: 250 assumes mainnet keeps testnet's ~0.48s blocks. RE-CHECK
+  // against the live chain before deploying — this value is immutable per token.
+  arcMainnet: "250",
 };
 const ANTI_SNIPE_FALLBACK = "1200";
 

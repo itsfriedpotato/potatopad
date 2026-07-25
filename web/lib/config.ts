@@ -1,5 +1,6 @@
 import { defineChain, type Address, type Chain } from "viem";
 import { baseSepolia, hardhat } from "wagmi/chains";
+import { chainIconBackground, chainIconUrl } from "@/lib/chainIcons";
 
 /**
  * Robinhood Chain mainnet (Arbitrum Orbit L2, chainId 4663). Not in wagmi/chains
@@ -9,6 +10,11 @@ import { baseSepolia, hardhat } from "wagmi/chains";
 export const robinhoodChain = defineChain({
   id: 4663,
   name: "Robinhood Chain",
+  // Logo for RainbowKit's network switcher. Without these the modal renders a
+  // blank swatch beside each name, which is unreadable once there is more than
+  // one chain to pick from. See lib/chainIcons.ts.
+  iconUrl: chainIconUrl(4663),
+  iconBackground: chainIconBackground(4663),
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
   rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
   blockExplorers: {
@@ -44,6 +50,8 @@ export const robinhoodChain = defineChain({
 export const arcTestnetChain = defineChain({
   id: 5042002,
   name: "Arc Testnet",
+  iconUrl: chainIconUrl(5042002),
+  iconBackground: chainIconBackground(5042002),
   nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
   // Overridable so the Arc deploy can be rehearsed against a local node wearing
   // Arc's chain id (see the arcLocal network in contracts/hardhat.config.ts).
@@ -63,6 +71,54 @@ export const arcTestnetChain = defineChain({
   },
   testnet: true,
 });
+
+/**
+ * Arc MAINNET — pre-wired, INERT until Circle publishes it.
+ *
+ * Circle targets summer 2026. Everything about it is env-driven because the two
+ * facts we do not have are its chain id and its RPC; the rest of the plumbing
+ * (proxy pool, feed, pricing, switcher, badge) already works the moment those
+ * land, because every one of those systems is keyed off the CHAINS entry below.
+ *
+ * Uniswap: expect an OFFICIAL Uniswap V3 deployment at chain-specific (non
+ * canonical) addresses, arriving through the UAC governance process — that is
+ * how it landed on the other stablecoin-gas chain, Stable
+ * (https://docs.stable.xyz/en/reference/dexes). Our pads are V3 contracts, so
+ * that deployment is directly usable; drop its factory/NPM/router/quoter into
+ * the env vars below and no code changes at all.
+ *
+ * If Uniswap ships only v4 on Arc, the pads cannot target it (v4's singleton
+ * PoolManager is a different architecture), and we deploy our own V3 the same
+ * way we did for testnet — contracts/scripts/deploy-univ3.ts.
+ *
+ * To activate: set NEXT_PUBLIC_ARC_MAINNET_CHAIN_ID and NEXT_PUBLIC_ARC_MAINNET_RPC_URL.
+ * Until then this is `undefined` and Arc mainnet simply does not exist in the app.
+ */
+const ARC_MAINNET_CHAIN_ID = Number(process.env.NEXT_PUBLIC_ARC_MAINNET_CHAIN_ID) || 0;
+
+export const arcChain = ARC_MAINNET_CHAIN_ID
+  ? defineChain({
+      id: ARC_MAINNET_CHAIN_ID,
+      name: "Arc",
+      iconUrl: chainIconUrl(5042002), // same Arc mark as testnet
+      iconBackground: chainIconBackground(5042002),
+      nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
+      rpcUrls: {
+        default: { http: [process.env.NEXT_PUBLIC_ARC_MAINNET_RPC_URL as string] },
+      },
+      blockExplorers: {
+        default: {
+          name: "Arcscan",
+          url: process.env.NEXT_PUBLIC_ARC_MAINNET_EXPLORER || "https://arcscan.app",
+        },
+      },
+      contracts: {
+        // Canonical on both Robinhood and Arc testnet; verify with eth_getCode
+        // before trusting it on mainnet.
+        multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" },
+      },
+    })
+  : undefined;
 
 export const ZERO_ADDRESS =
   "0x0000000000000000000000000000000000000000" as Address;
@@ -317,6 +373,34 @@ export const CHAINS: ChainConfig[] = [
     quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_LOCALHOST),
     quoteUsd: "oracle",
   },
+  // Arc MAINNET. Present only once NEXT_PUBLIC_ARC_MAINNET_CHAIN_ID is set (see
+  // arcChain above), so this is a no-op until Circle ships. Every address is an
+  // env var: when the official Uniswap V3 lands, fill them in and rebuild.
+  ...(arcChain
+    ? [
+        {
+          chain: arcChain,
+          padAddress: undefined, // no legacy direct pad on Arc, and there never will be
+          curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ARC_MAINNET,
+          curvePadStartBlock: BigInt(
+            process.env.NEXT_PUBLIC_CURVE_PAD_START_BLOCK_ARC_MAINNET || 0,
+          ),
+          // The wrapped native Uniswap pairs against. If the official deployment
+          // brings its own WUSDC, use that address; otherwise it is ours from
+          // contracts/scripts/deploy-univ3.ts.
+          weth: envAddress(process.env.NEXT_PUBLIC_WRAPPED_NATIVE_ARC_MAINNET),
+          swapRouter: envAddressOpt(process.env.NEXT_PUBLIC_SWAP_ROUTER_ARC_MAINNET),
+          quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_ARC_MAINNET),
+          padStartBlock: 0n,
+          // Set these once Arc mainnet is actually indexed by each service.
+          // Leaving them unset hides the links rather than producing dead ones.
+          uniswapSlug: process.env.NEXT_PUBLIC_ARC_MAINNET_UNISWAP_SLUG,
+          geckoTerminalNetwork: process.env.NEXT_PUBLIC_ARC_MAINNET_GT_NETWORK,
+          dexscreenerSlug: process.env.NEXT_PUBLIC_ARC_MAINNET_DEXSCREENER_SLUG,
+          quoteUsd: "stable" as const, // quote asset is USDC, worth exactly $1
+        },
+      ]
+    : []),
 ];
 
 /** Look up a chain's config by id (undefined for unsupported chains). */
