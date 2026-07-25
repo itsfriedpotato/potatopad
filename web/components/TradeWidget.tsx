@@ -573,8 +573,8 @@ export function TradeWidget({
           <span>
             {isPoor
               ? poorTier === 1
-                ? "Give the Poor Mode — you're POOR tier: 2.5% wallet cap + holder fee rewards."
-                : "Give the Poor Mode — standard tier: 1% wallet cap, no holder fees."
+                ? "Give the Poor Mode — you're POOR tier: 2.5% wallet cap + holder fees at 9x weight."
+                : "Give the Poor Mode — standard tier: 1% wallet cap, holder fees at 1x weight (POOR wallets earn 9x)."
               : onCurve
                 ? `Bonding curve — every buy walks the price up until it fills, then migrates. Routes through Uniswap V3 (${feeTier / 10_000}% fee).`
                 : `Swaps route through Uniswap V3 (${feeTier / 10_000}% fee).`}

@@ -160,7 +160,7 @@ export default function TokenPageClient() {
             ancient
             imageURI={ancient.imageUrl}
           />
-          <TokenChart token={token} pool={pool} />
+          <TokenChart token={token} pool={pool} chainId={chainId} />
         </div>
 
         <div className="space-y-6">
@@ -245,6 +245,7 @@ export default function TokenPageClient() {
           onCurve={onCurve}
           progressBps={curve.progressBps}
           variant="strip"
+          chainId={chainId}
         />
         <TokenChart
           token={token}
@@ -252,6 +253,7 @@ export default function TokenPageClient() {
           isCurve={isCurve}
           bonded={resolved.bonded}
           progressBps={curve.progressBps}
+          chainId={chainId}
         />
         <ActivityTabs token={token} creator={creator} pool={pool} />
       </div>
@@ -279,6 +281,7 @@ export default function TokenPageClient() {
           token={token}
           symbol={symbol}
           pad={resolved.pad}
+          chainId={chainId}
         />
       </div>
     </div>

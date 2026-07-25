@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import { useAccount, useReadContract } from "wagmi";
 import { potatoFeeLockerAbi, potatoPadAbi } from "@/lib/abi";
-import { PAD_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
+import { PAD_ADDRESSES, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
 import { usePad, useTx } from "@/lib/hooks";
 import { formatEth } from "@/lib/format";
 import { useAccruedFees } from "@/lib/pool";
@@ -70,6 +70,7 @@ export function HarvestCard({
   token,
   symbol,
   pad,
+  chainId: viewChainId,
 }: {
   creator: Address;
   lpTokenId: bigint;
@@ -79,11 +80,15 @@ export function HarvestCard({
   symbol: string;
   /** The pad that launched this token (curve, primary, or legacy) — its locker holds the fees. */
   pad: Address;
+  /** The token's own chain. Defaults to the wallet's; the token page passes its ?chain=. */
+  chainId?: number;
 }) {
   // Lock-at-launch: the single-sided position is minted straight into the locker,
   // so its swap fees are collectable/claimable from block one — even pre-bond.
   const { address: user, isConnected } = useAccount();
-  const { weth, chainId } = usePad();
+  const { chainId: walletChainId, weth: walletWeth } = usePad();
+  const chainId = viewChainId ?? walletChainId;
+  const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? walletWeth) : walletWeth;
   const collectTx = useTx();
   const claimWethTx = useTx();
   const claimTokenTx = useTx();

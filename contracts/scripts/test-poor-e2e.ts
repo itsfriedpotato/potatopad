@@ -170,8 +170,8 @@ async function main() {
     if (bal > 0n) await token.connect(deployer).syncTier(addr);
     console.log(`  pushed ${name}: tier ${tier}${bal > 0n ? " + syncTier" : ""}`);
   }
-  check("alice included in rewards", (await token.rewardIncluded(alice.address)) === true);
-  check("bob not included", (await token.rewardIncluded(bob.address)) === false);
+  check("alice weighted 9x (POOR)", (await token.rewardWeight(alice.address)) === 9n);
+  check("bob weighted 1x (default)", (await token.rewardWeight(bob.address)) === 1n);
   check("alice cap is 2.5%", (await token.capFor(alice.address)) === (TOTAL_SUPPLY * 250n) / 10_000n);
   check("bob cap is 1%", (await token.capFor(bob.address)) === (TOTAL_SUPPLY * 100n) / 10_000n);
 
@@ -188,13 +188,26 @@ async function main() {
   }
   check("default wallet blocked above 1% (pool 'TF')", bobBlocked);
 
-  // ── rewards only for POOR ──
-  await buy(churner, tokenAddr, eth("0.02"), router, weth.target);
+  // ── both tiers earn; POOR earns ~9x per token ──
+  // Measure the DELTA across one churn window so each wallet's setup debt cancels
+  // and only the weighted per-token rate remains.
+  const aliceBal = await token.balanceOf(alice.address);
+  const bobBal = await token.balanceOf(bob.address);
+  const a0 = await token.pendingRewards(alice.address);
+  const b0 = await token.pendingRewards(bob.address);
+  await buy(churner, tokenAddr, eth("0.03"), router, weth.target);
   await sellAll(churner, token, tokenAddr, router, weth.target);
-  const alicePending = await token.pendingRewards(alice.address);
-  const bobPending = await token.pendingRewards(bob.address);
-  check("POOR wallet accrues holder fees", alicePending > 0n, `${ethers.formatEther(alicePending)} ETH pending`);
-  check("default wallet accrues nothing", bobPending === 0n);
+  const da = (await token.pendingRewards(alice.address)) - a0;
+  const db = (await token.pendingRewards(bob.address)) - b0;
+  check("POOR wallet accrues holder fees", da > 0n, `${ethers.formatEther(da)} ETH this window`);
+  check("default wallet also accrues (weight 1x)", db > 0n, `${ethers.formatEther(db)} ETH this window`);
+  // da/aliceBal should be ~9x db/bobBal → da·bobBal ≈ 9·db·aliceBal (±2%).
+  if (aliceBal > 0n && bobBal > 0n && db > 0n) {
+    const lhs = da * bobBal;
+    const rhs = 9n * db * aliceBal;
+    const diff = lhs > rhs ? lhs - rhs : rhs - lhs;
+    check("POOR earns ~9x per token vs default", diff * 50n <= rhs, `ratio within 2%`);
+  }
 
   if (failures > 0) throw new Error(`${failures} check(s) failed`);
   console.log("\nAll Give-the-Poor E2E checks passed.");

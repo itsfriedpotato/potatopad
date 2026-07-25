@@ -35,18 +35,27 @@ const CACHE_HEADERS = {
  * 0.48s), so a block-number sort would bucket all of one chain above the other
  * regardless of when anything actually launched.
  *
- * The merged `state` is the WORST of the parts: if one chain's scan was gappy,
- * the combined list is incomplete and the UI should treat it as such rather than
- * presenting a truncated feed as authoritative.
+ * State is degraded but NOT collapsed to the worst part. A plain worst-of rule
+ * looks right and behaves badly: one unreachable chain (a stale
+ * NEXT_PUBLIC_PAD_ADDRESS_LOCALHOST pointing at a node that is not running is
+ * enough) made the whole feed report "unavailable", which the Discover page
+ * treats as "still loading" and renders as skeletons — hiding a hundred
+ * perfectly good coins from the chains that answered.
+ *
+ * So: "unavailable" only when NOTHING came back from anywhere. If any chain
+ * produced rows while another failed, the list is genuinely partial, which is
+ * exactly what "stale" already means to the client — it renders the rows and
+ * shows a degraded-freshness note.
  */
 function mergeFeeds(payloads: FeedPayload[]): FeedPayload {
   const creations = payloads
     .flatMap((p) => p.creations)
     .sort((a, b) => b.timestamp - a.timestamp);
 
-  const state = payloads.some((p) => p.state === "unavailable")
-    ? "unavailable"
-    : payloads.some((p) => p.state === "stale")
+  const anyDegraded = payloads.some((p) => p.state !== "fresh");
+  const state = creations.length === 0
+    ? (anyDegraded ? "unavailable" : "fresh")
+    : anyDegraded
       ? "stale"
       : "fresh";
 
@@ -55,10 +64,13 @@ function mergeFeeds(payloads: FeedPayload[]): FeedPayload {
     chainId: 0,
     servedAt: Date.now(),
     // Oldest successful scan across the parts — the combined feed is only as
-    // fresh as its least-recently-scanned chain.
-    scanCompletedAt: payloads.length
-      ? Math.min(...payloads.map((p) => p.scanCompletedAt))
-      : 0,
+    // fresh as its least-recently-scanned chain. Chains that never scanned
+    // (scanCompletedAt 0) are excluded, or one dead chain would peg this to the
+    // epoch and make every timestamp in the UI read as ancient.
+    scanCompletedAt: (() => {
+      const stamps = payloads.map((p) => p.scanCompletedAt).filter((t) => t > 0);
+      return stamps.length ? Math.min(...stamps) : 0;
+    })(),
     state,
     creations,
     unavailable: state === "unavailable",

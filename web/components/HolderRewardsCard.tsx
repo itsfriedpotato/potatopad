@@ -75,6 +75,12 @@ export function HolderRewardsCard({
         functionName: "balanceOf",
         args: [address ?? "0x0000000000000000000000000000000000000000"],
       },
+      {
+        address: token,
+        abi: potatoRewardTokenAbi,
+        functionName: "rewardShares",
+        args: [address ?? "0x0000000000000000000000000000000000000000"],
+      },
     ],
     query: { enabled, refetchInterval: 15_000 },
   });
@@ -89,11 +95,16 @@ export function HolderRewardsCard({
   const unharvested = (data?.[2]?.result as bigint | undefined) ?? 0n;
   const pending = (data?.[3]?.result as bigint | undefined) ?? 0n;
   const balance = (data?.[4]?.result as bigint | undefined) ?? 0n;
+  // Weighted reward shares. On a Give-the-Poor token a POOR wallet's tokens count
+  // 9x, so its slice ≠ balance/supply — use the on-chain shares. Falls back to
+  // raw balance for reward tokens deployed before rewardShares() existed.
+  const shares =
+    data?.[5]?.status === "success" ? (data[5].result as bigint) : balance;
 
-  // Your slice of circulating supply — the exact ratio rewards accrue at.
+  // Your exact slice of the reward pool — the ratio fees actually accrue at.
   const sharePct =
-    eligibleSupply > 0n && balance > 0n
-      ? Number((balance * 1_000_000n) / eligibleSupply) / 10_000
+    eligibleSupply > 0n && shares > 0n
+      ? Number((shares * 1_000_000n) / eligibleSupply) / 10_000
       : 0;
 
   function onClaim() {
@@ -138,7 +149,7 @@ export function HolderRewardsCard({
         </p>
         {address && balance > 0n && (
           <p className="mt-1 font-mono text-[10px] tabular-nums text-neutral-500">
-            holding {sharePct < 0.01 ? "<0.01" : sharePct.toFixed(2)}% of circulating supply
+            earning {sharePct < 0.01 ? "<0.01" : sharePct.toFixed(2)}% of the holder fee pool
           </p>
         )}
         <button

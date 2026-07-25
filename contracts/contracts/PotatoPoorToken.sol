@@ -7,48 +7,73 @@ import {IPoorRegistry} from "./interfaces/IPoorRegistry.sol";
 /// @title PotatoPoorToken — "Give the Poor Mode" launch token.
 /// @notice A {PotatoRewardToken} with wallet tiers enforced on-chain:
 ///
-///         - **default (restricted) wallets** may hold at most 1% of supply
-///           and earn no holder fees;
-///         - **POOR wallets** (tier 1 in {PoorRegistry} — earned off-chain via
-///           an established history of weak trading PnL) may hold up to 2.5%
-///           and earn the holder fee share exactly like a reward token.
+///         - **default (restricted) wallets** may hold at most 1% of supply and
+///           earn holder fees at a 1x weight;
+///         - **POOR wallets** (tier 1 in {PoorRegistry} — earned off-chain via an
+///           established history of weak trading PnL) may hold up to 2.5% and
+///           earn holder fees at a 9x weight.
 ///
-///         The cap is a recipient balance cap checked on EVERY transfer —
-///         buys, wallet-to-wallet transfers, everything — so there is no
-///         router or UI path around it. Selling is never restricted: the pool
-///         is exempt, and a demoted wallet can always exit (it just can't grow
-///         back above its cap). The launch infrastructure (pad, pool, NPM,
-///         locker, DEAD) is exempt via the existing anti-snipe exempt set.
-///         The creator is NOT exempt: in this mode even the dev is capped.
+///         ## The reward split is weighted, not binary
 ///
-///         ## Reward inclusion is opt-in per wallet, synced by the keeper
+///         Every non-infrastructure holder earns from its first token; the tier
+///         only sets the RATE. A POOR-held token accrues 9x what a default-held
+///         token does, so the two tiers split the holder-fee pool 9:1 by weighted
+///         balance. When the tiers hold equal float that is a clean 90/10 to the
+///         poor; it tilts further to the poor as they hold more, and below 90% if
+///         default wallets hold more float. The number is emergent, not fixed.
 ///
-///         {PotatoRewardToken}'s accrual is denominator-based ({eligibleSupply}),
-///         so tier changes must settle, adjust the denominator, and reset the
-///         reward debt atomically — a lazy read is not enough. That is what
-///         {syncTier} does, callable only by the registry owner (the keeper):
+///         Mechanically this is the base accumulator with a weighted denominator:
+///         {eligibleSupply} is `9·(POOR float) + 1·(default float)` and each
+///         wallet's {rewardShares} is `weight · balance`. Accrual stays O(1) — no
+///         holder loop — because the weighting lives entirely in those two
+///         quantities.
 ///
-///         - promotion (default → POOR): the wallet's frozen debt is marked
-///           current, so it earns from inclusion onward and is NEVER paid the
-///           window it was excluded for;
-///         - demotion (POOR → default): the wallet settles at the current
-///           per-share first — it keeps everything it earned while POOR —
-///           then leaves the denominator and stops accruing.
+///         ## Caps
+///
+///         The cap is a recipient balance cap checked on EVERY transfer — buys,
+///         wallet-to-wallet, everything — so there is no router or UI path around
+///         it. Selling is never restricted: the pool is exempt, and a demoted
+///         wallet can always exit (it just can't grow back above its cap). The
+///         launch infrastructure (pad, pool, NPM, locker, DEAD) is exempt via the
+///         anti-snipe exempt set and earns nothing. The creator is NOT exempt: in
+///         this mode even the dev is capped and earns only at its tier weight.
+///
+///         ## Tier changes are settled atomically by the keeper
+///
+///         A wallet's weight is stored ({isPoorTier}), not read live, so the
+///         denominator it was added to always matches the one it is removed from.
+///         Only {syncTier} — callable by the registry owner (the keeper) — moves a
+///         wallet between weights, and it settles first so the change is exact:
+///
+///         - promotion (default → POOR): settles at 1x, then re-weights the
+///           wallet's float from 1x to 9x from this point onward. The window it
+///           spent at 1x is paid at 1x — never retroactively boosted.
+///         - demotion (POOR → default): settles at 9x first — it keeps everything
+///           it earned while POOR — then drops back to 1x.
+///
+///         The keeper can only change a wallet's cap and reward weight. It can
+///         never move tokens, block a sell, freeze a balance, or mint.
 contract PotatoPoorToken is PotatoRewardToken {
     /// @notice The tier source. Read on every non-exempt transfer (one
-    ///         `tierOf` staticcall, ~2.6k gas) — caps are always current.
+    ///         `tierOf` staticcall, ~2.6k gas) for the cap — caps are always current.
     IPoorRegistry public immutable poorRegistry;
 
-    /// @notice account => earns holder fees and counts toward {eligibleSupply}.
-    ///         Default false: a wallet earns nothing until the keeper includes
-    ///         it (its registry tier became POOR and {syncTier} ran).
-    mapping(address => bool) public rewardIncluded;
+    /// @notice account => currently weighted as POOR (9x) rather than default (1x).
+    ///         Stored, not derived from {poorRegistry} live, so the weighted
+    ///         {eligibleSupply} can never be corrupted by a tier that flips
+    ///         between an account's add and remove. Only {syncTier} changes it.
+    mapping(address => bool) public isPoorTier;
+
+    /// @notice Reward weights per tier. POOR balances accrue 9x default balances,
+    ///         so the two tiers split holder fees 9:1 by weighted float.
+    uint256 internal constant DEFAULT_WEIGHT = 1;
+    uint256 internal constant POOR_WEIGHT = 9;
 
     /// @notice Buy caps as a share of total supply, in bps.
     uint256 internal constant DEFAULT_CAP_BPS = 100; // 1%
     uint256 internal constant POOR_CAP_BPS = 250; // 2.5%
 
-    event TierSynced(address indexed account, bool included, uint256 balance);
+    event TierSynced(address indexed account, bool poor, uint256 balance);
 
     error PoorCapExceeded(address account, uint256 cap);
     error OnlyKeeper();
@@ -82,64 +107,82 @@ contract PotatoPoorToken is PotatoRewardToken {
         return (totalSupply() * (poorRegistry.tierOf(account) == 1 ? POOR_CAP_BPS : DEFAULT_CAP_BPS)) / BPS;
     }
 
-    /// @notice Syncs an account's reward inclusion with its registry tier.
-    ///         Keeper-only (the registry owner). Idempotent.
+    /// @notice The reward weight `account` currently accrues at: 0 for exempt
+    ///         infrastructure, 9 for POOR, 1 for default wallets.
+    function rewardWeight(address account) public view returns (uint256) {
+        return _weight(account);
+    }
+
+    /// @notice Syncs an account's reward weight (and, implicitly, everything it
+    ///         earns from here on) to its registry tier. Keeper-only (the registry
+    ///         owner). Idempotent.
     function syncTier(address account) external {
         if (msg.sender != poorRegistry.owner()) revert OnlyKeeper();
 
         _accrue();
-        // Settles only when the account is CURRENTLY included (the demotion
-        // path) — crystallizing what it earned while POOR. On promotion the
-        // early-return no-ops, which is correct: nothing was earned.
+        // Crystallize what `account` earned at its CURRENT weight before it moves.
         _settle(account);
 
-        bool include = poorRegistry.tierOf(account) == 1; // POOR
-        if (rewardIncluded[account] == include) return;
+        bool poor = poorRegistry.tierOf(account) == 1; // POOR
+        if (isPoorTier[account] == poor) return;
 
-        uint256 bal = balanceOf(account);
-        if (include) {
-            eligibleSupply += bal;
-            rewardIncluded[account] = true;
-            // Mark the debt current NOW so inclusion never pays the excluded window.
-            rewardDebtX128[account] = rewardPerShareX128;
-        } else {
-            eligibleSupply -= bal;
-            rewardIncluded[account] = false;
+        // Re-weight the wallet's float in the denominator: default (1x) <-> POOR
+        // (9x). Exempt or zero-balance wallets contribute nothing, so there is
+        // nothing to move; the flag still flips so a later buy weights correctly.
+        if (!rewardExcluded[account]) {
+            uint256 bal = balanceOf(account);
+            if (bal != 0) {
+                uint256 delta = (POOR_WEIGHT - DEFAULT_WEIGHT) * bal; // 8 * bal
+                if (poor) {
+                    eligibleSupply += delta;
+                } else {
+                    eligibleSupply -= delta;
+                }
+            }
         }
-        emit TierSynced(account, include, bal);
+
+        isPoorTier[account] = poor;
+        // _settle above marked the debt current for any non-exempt wallet; set it
+        // explicitly so future accrual starts clean at the new weight regardless.
+        rewardDebtX128[account] = rewardPerShareX128;
+        emit TierSynced(account, poor, balanceOf(account));
     }
 
-    /// @dev Non-included wallets see zero pending rewards — their debt is frozen
-    ///      by design, so the base view would otherwise show phantom earnings.
-    function pendingRewards(address account) public view override returns (uint256) {
-        if (rewardExcluded[account] || !rewardIncluded[account]) return 0;
-        return super.pendingRewards(account);
+    /// @dev The wallet's reward weight: infrastructure earns nothing, POOR earns
+    ///      9x, default earns 1x. Uses the STORED tier, never a live registry
+    ///      read, so it is identical at add-time and remove-time.
+    function _weight(address account) internal view returns (uint256) {
+        if (rewardExcluded[account]) return 0;
+        return isPoorTier[account] ? POOR_WEIGHT : DEFAULT_WEIGHT;
     }
 
-    /// @dev Only POOR-included wallets settle (and thereby earn).
-    function _settle(address account) internal override {
-        if (rewardExcluded[account] || !rewardIncluded[account]) return;
-        super._settle(account);
+    /// @dev Weighted reward shares: `weight · balance`. This is what the base
+    ///      accumulator multiplies by per-share growth, and what {eligibleSupply}
+    ///      sums, so POOR balances accrue 9x without any holder loop.
+    function _rewardShares(address account) internal view override returns (uint256) {
+        return _weight(account) * balanceOf(account);
     }
 
-    /// @dev {eligibleSupply} counts POOR-included balances only. Transfers
-    ///      between two non-included sides (e.g. pool → default buyer) leave it
-    ///      untouched; {syncTier} handles the tier-flip adjustments.
+    /// @dev Keeps the WEIGHTED {eligibleSupply} exact as tokens move. `value`
+    ///      tokens leave `from` (−weight(from)·value shares) and join `to`
+    ///      (+weight(to)·value shares); the net is applied here. Same-weight moves
+    ///      (incl. both-exempt mints/burns) net to zero. {syncTier} handles the
+    ///      orthogonal case where a wallet's weight itself changes.
     function _syncEligibleSupply(address from, address to, uint256 value) internal override {
-        bool fromIn = !rewardExcluded[from] && rewardIncluded[from];
-        bool toIn = !rewardExcluded[to] && rewardIncluded[to];
-        if (fromIn == toIn) return;
-        if (!fromIn) {
-            eligibleSupply += value;
+        uint256 wFrom = _weight(from);
+        uint256 wTo = _weight(to);
+        if (wFrom == wTo) return;
+        if (wTo > wFrom) {
+            eligibleSupply += (wTo - wFrom) * value;
         } else {
-            eligibleSupply -= value;
+            eligibleSupply -= (wFrom - wTo) * value;
         }
     }
 
-    /// @dev Runs the reward accrual + anti-snipe cap (super), then the tier cap
-    ///      on the recipient's post-move balance. The exempt check comes FIRST
-    ///      so the genesis mint to the pad (exempt) never touches the registry
-    ///      immutable before it is initialized.
+    /// @dev Runs the reward accrual + anti-snipe cap (super), then the tier cap on
+    ///      the recipient's post-move balance. The exempt check comes FIRST so the
+    ///      genesis mint to the pad (exempt) never touches the registry immutable
+    ///      before it is initialized.
     function _update(address from, address to, uint256 value) internal override {
         super._update(from, to, value);
         if (to != address(0) && !antiSnipeExempt[to]) {

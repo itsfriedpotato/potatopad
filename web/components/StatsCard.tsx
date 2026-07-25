@@ -16,6 +16,7 @@ export function StatsCard({
   onCurve = false,
   progressBps = 0n,
   variant = "card",
+  chainId: viewChainId,
 }: {
   token: Address;
   /** WETH per whole token (float) — from the pool, or the curve when onCurve */
@@ -30,9 +31,19 @@ export function StatsCard({
   progressBps?: bigint;
   /** "card": sidebar box with heading. "strip": horizontal row for the page top. */
   variant?: "card" | "strip";
+  /**
+   * The token's own chain. Defaults to the wallet's.
+   *
+   * This MUST be passed on the token page. Reading it from the wallet made an
+   * Arc coin viewed from a Robinhood wallet price its USDC-denominated FDV
+   * through the ETH oracle — a 2,401 USDC market cap rendered as $4.76M — and
+   * label everything "ETH".
+   */
+  chainId?: number;
 }) {
-  const chainId = useChainId();
-  const { holders, unavailable: holdersUnavailable } = useTokenHolders(token);
+  const walletChainId = useChainId();
+  const chainId = viewChainId ?? walletChainId;
+  const { holders, unavailable: holdersUnavailable } = useTokenHolders(token, chainId);
   // Price of the chain's QUOTE asset, not necessarily ETH: exactly 1 on Arc,
   // where the pool pairs against USDC. Using the ETH oracle there would inflate
   // every market cap by roughly the ETH price.

@@ -107,8 +107,9 @@ export default function CreatePage() {
 
   // Holder rewards: share the creator's half of the fees with everyone holding.
   const [rewardsOn, setRewardsOn] = useState(false);
-  // Give the Poor Mode: poor wallets hold 2.5% + earn the holder fees; everyone
-  // else is capped at 1% and earns nothing. Implies the holder-rewards fee split.
+  // Give the Poor Mode: poor wallets hold 2.5% and earn holder fees at a 9x
+  // weight; everyone else is capped at 1% and earns at 1x. Both tiers earn — the
+  // poor just earn 9x per token. Implies the holder-rewards fee split.
   const [poorOn, setPoorOn] = useState(false);
   // Pads that don't support Give-the-Poor must never have it selected.
   useEffect(() => {
@@ -547,7 +548,7 @@ export default function CreatePage() {
                     >
                       <span className="block text-xs font-bold text-neutral-100">Give the Poor</span>
                       <span className="mt-0.5 block text-[10px] leading-tight text-neutral-500">
-                        Poor wallets: 2.5% cap + fees. Rich: 1%, nothing.
+                        Poor: 2.5% cap, 9x fees. Rich: 1% cap, 1x fees.
                       </span>
                     </button>
                   )}

@@ -85,12 +85,14 @@ const ANCIENT_BANNED_ROBINHOOD = [
 const ENV_SUFFIX: Record<string, string> = {
   robinhoodMainnet: "ROBINHOOD",
   arcTestnet: "ARC",
+  arcLocal: "ARC", // local rehearsal writes the same var the real deploy does
 };
 
 const ANTI_SNIPE_DEFAULTS: Record<string, string> = {
   robinhoodMainnet: "1200",
   robinhoodTestnet: "1200",
   arcTestnet: "250",
+  arcLocal: "250", // local rehearsal of the Arc deploy — same value as the real one
 };
 const ANTI_SNIPE_FALLBACK = "1200";
 

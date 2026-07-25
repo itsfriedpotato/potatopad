@@ -218,46 +218,95 @@ describe("PotatoPoorToken (Give the Poor Mode)", () => {
     });
   });
 
-  describe("tiered holder rewards", () => {
-    it("default-tier holders accrue nothing; pool fees bank for included wallets", async () => {
+  describe("tiered holder rewards (weighted 9x)", () => {
+    it("default-tier holders earn at 1x from their first token", async () => {
       const ctx = await loadFixture(deployFixture);
       const { token, tokenAddr, alice } = await launchPoor(ctx);
       await mine(ANTI_SNIPE + 2);
 
       await buy(ctx, alice, tokenAddr, eth("0.02"));
+      const aliceBal = await token.balanceOf(alice.address);
+      // a default wallet is weighted 1x and counts toward the denominator
+      expect(await token.rewardWeight(alice.address)).to.equal(1n);
+      expect(await token.rewardShares(alice.address)).to.equal(aliceBal);
+      expect(await token.eligibleSupply()).to.equal(aliceBal);
+
       await churn(ctx, tokenAddr, eth("0.02"), 3);
-      // excluded from rewards: nothing pending, not in the denominator
-      expect(await token.pendingRewards(alice.address)).to.equal(0n);
-      expect(await token.eligibleSupply()).to.equal(0n);
-    });
-
-    it("promotion starts accrual WITHOUT paying the excluded window", async () => {
-      const ctx = await loadFixture(deployFixture);
-      const { token, tokenAddr, alice, bob } = await launchPoor(ctx);
-      await mine(ANTI_SNIPE + 2);
-
-      // bob is included first and earns alone through the first churn window
-      await buy(ctx, bob, tokenAddr, eth("0.02"));
-      await promote(ctx, token, bob.address);
-      await churn(ctx, tokenAddr, eth("0.02"), 3);
-      const bobEarnedBefore = await token.pendingRewards(bob.address);
-      expect(bobEarnedBefore).to.be.gt(0n);
-
-      // alice holds through a second window while still default-tier
-      await buy(ctx, alice, tokenAddr, eth("0.02"));
-      await churn(ctx, tokenAddr, eth("0.02"), 3);
-      expect(await token.pendingRewards(alice.address)).to.equal(0n);
-
-      // promote alice: she must start at zero, not back-paid for either window
-      await promote(ctx, token, alice.address);
-      expect(await token.pendingRewards(alice.address)).to.equal(0n);
-
-      // from here on she accrues normally
-      await churn(ctx, tokenAddr, eth("0.02"), 3);
+      // and it actually accrues (no longer earns nothing)
       expect(await token.pendingRewards(alice.address)).to.be.gt(0n);
     });
 
-    it("demotion settles past earnings, stops accrual, keeps them claimable", async () => {
+    it("weights are exact: POOR = 9x, default = 1x, denominator sums them", async () => {
+      const ctx = await loadFixture(deployFixture);
+      const { token, tokenAddr, alice, bob } = await launchPoor(ctx);
+      await mine(ANTI_SNIPE + 2);
+
+      await buy(ctx, alice, tokenAddr, eth("0.02")); // default
+      await buy(ctx, bob, tokenAddr, eth("0.02"));
+      await promote(ctx, token, bob.address); // POOR (9x)
+
+      const aliceBal = await token.balanceOf(alice.address);
+      const bobBal = await token.balanceOf(bob.address);
+      expect(await token.rewardWeight(alice.address)).to.equal(1n);
+      expect(await token.rewardWeight(bob.address)).to.equal(9n);
+      expect(await token.rewardShares(alice.address)).to.equal(aliceBal);
+      expect(await token.rewardShares(bob.address)).to.equal(9n * bobBal);
+      // weighted denominator = 1·alice + 9·bob (they are the only holders)
+      expect(await token.eligibleSupply()).to.equal(aliceBal + 9n * bobBal);
+    });
+
+    it("a POOR token earns ~9x a default token over the same window", async () => {
+      const ctx = await loadFixture(deployFixture);
+      const { token, tokenAddr, alice, bob } = await launchPoor(ctx);
+      await mine(ANTI_SNIPE + 2);
+
+      await buy(ctx, alice, tokenAddr, eth("0.02")); // default (1x)
+      await buy(ctx, bob, tokenAddr, eth("0.02"));
+      await promote(ctx, token, bob.address); // POOR (9x)
+      const aliceBal = await token.balanceOf(alice.address);
+      const bobBal = await token.balanceOf(bob.address);
+
+      // Isolate ONE clean window: measure the pending DELTA across the churn, so
+      // each wallet's frozen debt from setup cancels out and only the weighted
+      // per-token rate remains.
+      const a0 = await token.pendingRewards(alice.address);
+      const b0 = await token.pendingRewards(bob.address);
+      await churn(ctx, tokenAddr, eth("0.03"), 6);
+      const da = (await token.pendingRewards(alice.address)) - a0;
+      const db = (await token.pendingRewards(bob.address)) - b0;
+      expect(da).to.be.gt(0n);
+      expect(db).to.be.gt(0n);
+
+      // db/bobBal should be 9x da/aliceBal → db·aliceBal ≈ 9·da·bobBal (±1%).
+      const lhs = db * aliceBal;
+      const rhs = 9n * da * bobBal;
+      const diff = lhs > rhs ? lhs - rhs : rhs - lhs;
+      expect(diff * 100n <= rhs).to.equal(true);
+    });
+
+    it("promotion re-weights FORWARD only; the 1x window is never boosted", async () => {
+      const ctx = await loadFixture(deployFixture);
+      const { token, tokenAddr, alice } = await launchPoor(ctx);
+      await mine(ANTI_SNIPE + 2);
+
+      // alice holds a full window as a default (1x) wallet and earns something
+      await buy(ctx, alice, tokenAddr, eth("0.02"));
+      await churn(ctx, tokenAddr, eth("0.02"), 3);
+      const earned1x = await token.pendingRewards(alice.address);
+      expect(earned1x).to.be.gt(0n);
+
+      // promotion settles the 1x window into claimable — not retroactively 9x'd
+      await promote(ctx, token, alice.address);
+      const settled = await token.claimable(alice.address);
+      expect(settled).to.equal(earned1x); // exact: the past stays at 1x
+      expect(await token.rewardWeight(alice.address)).to.equal(9n);
+
+      // from here she accrues at 9x on top of what was banked
+      await churn(ctx, tokenAddr, eth("0.02"), 3);
+      expect(await token.pendingRewards(alice.address)).to.be.gt(settled);
+    });
+
+    it("demotion banks the 9x earnings, then keeps earning at 1x", async () => {
       const ctx = await loadFixture(deployFixture);
       const { token, tokenAddr, alice, bob } = await launchPoor(ctx);
       await mine(ANTI_SNIPE + 2);
@@ -265,58 +314,112 @@ describe("PotatoPoorToken (Give the Poor Mode)", () => {
       await buy(ctx, alice, tokenAddr, eth("0.02"));
       await promote(ctx, token, alice.address);
       await churn(ctx, tokenAddr, eth("0.02"), 3);
-      const earned = await token.pendingRewards(alice.address);
-      expect(earned).to.be.gt(0n);
+      const earned9x = await token.pendingRewards(alice.address);
+      expect(earned9x).to.be.gt(0n);
 
       await demote(ctx, token, alice.address);
-      // accrual stopped: hidden from pending, but crystallized in claimable
-      expect(await token.pendingRewards(alice.address)).to.equal(0n);
-      const claimable = await token.claimable(alice.address);
-      expect(claimable).to.be.gte(earned);
+      // the 9x window is crystallized into claimable, kept in full
+      const banked = await token.claimable(alice.address);
+      expect(banked).to.equal(earned9x);
+      expect(await token.rewardWeight(alice.address)).to.equal(1n);
 
+      // a demoted wallet is NOT excluded — it keeps earning, now at 1x
       await churn(ctx, tokenAddr, eth("0.02"), 3);
-      expect(await token.claimable(alice.address)).to.equal(claimable); // no growth while excluded
+      expect(await token.pendingRewards(alice.address)).to.be.gt(banked);
 
-      // ...and still withdrawable (demotion never forfeits what was earned)
-      await token.harvest(); // fund the contract from the locker
+      // ...and the banked 9x earnings remain fully withdrawable
+      await token.harvest();
       const before = await ethers.provider.getBalance(alice.address);
       const tx = await token.connect(alice).claim();
       const rcpt = await tx.wait();
       const gas = rcpt!.gasUsed * rcpt!.gasPrice;
       const after = await ethers.provider.getBalance(alice.address);
       expect(after - before + gas).to.be.gt(0n);
-
-      // bob never touched it; his own claimable is untouched by alice's claim
       expect(await token.claimable(bob.address)).to.equal(0n);
     });
 
-    it("eligibleSupply tracks included balances across buys, sells, flips", async () => {
+    it("weighted eligibleSupply is exact across buys, sells, and flips", async () => {
       const ctx = await loadFixture(deployFixture);
       const { token, tokenAddr, alice, bob } = await launchPoor(ctx);
       await mine(ANTI_SNIPE + 2);
 
-      // buys by non-included wallets don't move the denominator
+      // a default buyer enters at weight 1 immediately (no keeper needed)
       await buy(ctx, alice, tokenAddr, eth("0.02"));
-      expect(await token.eligibleSupply()).to.equal(0n);
-
-      await promote(ctx, token, alice.address);
       const aliceBal = await token.balanceOf(alice.address);
       expect(await token.eligibleSupply()).to.equal(aliceBal);
 
-      // included wallet buying more grows the denominator
-      await buy(ctx, bob, tokenAddr, eth("0.02"));
-      expect(await token.eligibleSupply()).to.equal(aliceBal); // bob not included
-      await promote(ctx, token, bob.address);
-      const bobBal = await token.balanceOf(bob.address);
-      expect(await token.eligibleSupply()).to.equal(aliceBal + bobBal);
+      // promotion re-weights alice's float 1x → 9x
+      await promote(ctx, token, alice.address);
+      expect(await token.eligibleSupply()).to.equal(9n * aliceBal);
 
-      // included wallet selling shrinks it
+      // a second default buyer adds at weight 1
+      await buy(ctx, bob, tokenAddr, eth("0.02"));
+      const bobBal = await token.balanceOf(bob.address);
+      expect(await token.eligibleSupply()).to.equal(9n * aliceBal + bobBal);
+
+      // promote bob → 9x
+      await promote(ctx, token, bob.address);
+      expect(await token.eligibleSupply()).to.equal(9n * aliceBal + 9n * bobBal);
+
+      // bob sells everything → his 9x float leaves
       await sellAll(ctx, bob, tokenAddr);
+      expect(await token.eligibleSupply()).to.equal(9n * aliceBal);
+
+      // demote alice → back to weight 1 (still holding, still earning)
+      await demote(ctx, token, alice.address);
       expect(await token.eligibleSupply()).to.equal(aliceBal);
 
-      // demotion removes the balance again
-      await demote(ctx, token, alice.address);
+      // alice sells out → denominator empties
+      await sellAll(ctx, alice, tokenAddr);
       expect(await token.eligibleSupply()).to.equal(0n);
+    });
+
+    it("invariant: eligibleSupply == Σ weight·balance after a long random walk", async () => {
+      const ctx = await loadFixture(deployFixture);
+      const { token, tokenAddr } = await launchPoor(ctx);
+      await mine(ANTI_SNIPE + 2);
+
+      const actors = [ctx.alice, ctx.bob, ctx.churner, ctx.treasury];
+      const all = [...actors, ctx.creator];
+
+      // Deterministic PRNG so any failure reproduces exactly.
+      let seed = 0x1234_5678;
+      const rnd = () => {
+        seed = (seed * 1_103_515_245 + 12_345) & 0x7fff_ffff;
+        return seed / 0x7fff_ffff;
+      };
+      const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
+
+      const sumShares = async () => {
+        let total = 0n;
+        for (const s of all) total += await token.rewardShares(s.address);
+        return total;
+      };
+
+      for (let i = 0; i < 45; i++) {
+        const op = Math.floor(rnd() * 5);
+        try {
+          if (op === 0) {
+            await buy(ctx, pick(actors), tokenAddr, eth("0.01"));
+          } else if (op === 1) {
+            await sellAll(ctx, pick(actors), tokenAddr);
+          } else if (op === 2) {
+            const from = pick(actors);
+            const bal = await token.balanceOf(from.address);
+            if (bal > 0n) await token.connect(from).transfer(pick(actors).address, bal / 3n);
+          } else if (op === 3) {
+            await promote(ctx, token, pick(actors).address);
+          } else {
+            await demote(ctx, token, pick(actors).address);
+          }
+        } catch {
+          // Cap-exceeded / slippage reverts roll back the whole op, so the
+          // invariant still holds — just move on.
+        }
+        // The invariant must hold after EVERY op, not just at the end: any drift
+        // would eventually underflow eligibleSupply and brick _update.
+        expect(await token.eligibleSupply()).to.equal(await sumShares());
+      }
     });
   });
 
@@ -340,7 +443,8 @@ describe("PotatoPoorToken (Give the Poor Mode)", () => {
         "OnlyKeeper",
       );
       await expect(token.connect(ctx.deployer).syncTier(alice.address)).to.not.be.reverted;
-      expect(await token.rewardIncluded(alice.address)).to.equal(true);
+      expect(await token.isPoorTier(alice.address)).to.equal(true);
+      expect(await token.rewardWeight(alice.address)).to.equal(9n);
     });
 
     it("pad rejects poor launches when the mode is disabled (registry = 0)", async () => {

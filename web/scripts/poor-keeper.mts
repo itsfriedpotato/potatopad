@@ -8,8 +8,10 @@
 //   2. watch Swap events on the known poor pools → touched wallets (tx.from);
 //   3. classify touched wallets (Alchemy if ALCHEMY_URL, else raw log scan)
 //      with the SECRET formula thresholds from env;
-//   4. push tier diffs on-chain: registry.setTiers(batch), then
-//      poorToken.syncTier(wallet) per changed wallet × held poor token;
+//   4. reconcile on-chain: registry.setTiers(batch) for tier changes, then
+//      poorToken.syncTier(wallet) for every HELD poor token whose synced weight
+//      lags the wallet's tier — a tier flip OR a first buy of a poor token, so a
+//      POOR wallet that buys later still gets its 9x weight (not just 1x);
 //   5. every REFRESH_MS, re-classify every tracked wallet (POOR wallets can
 //      get rich and must be demoted).
 //
@@ -149,6 +151,18 @@ db.exec(`
     creator TEXT,
     block INTEGER
   );
+  -- The reward WEIGHT a wallet is on-chain-synced to PER TOKEN. syncTier is
+  -- per (wallet, token): a wallet earns at its registry tier only on tokens it
+  -- has been synced for. Registry-tier CHANGES alone are not enough to trigger a
+  -- sync — a POOR wallet that buys a NEW poor token must also be synced for it,
+  -- or it sits at the 1x default weight forever. This table lets the keeper
+  -- converge every held (wallet, token) to the wallet's tier, idempotently.
+  CREATE TABLE IF NOT EXISTS synced_tiers(
+    wallet TEXT NOT NULL,
+    token TEXT NOT NULL,
+    tier INTEGER NOT NULL,
+    PRIMARY KEY(wallet, token)
+  );
   CREATE TABLE IF NOT EXISTS cursor(k TEXT PRIMARY KEY, v TEXT);
   CREATE TABLE IF NOT EXISTS tx_seen(hash TEXT PRIMARY KEY);
 `);
@@ -186,6 +200,18 @@ const touchClassified = db.prepare(
 // touchClassified already set to the real value this same tick).
 const setPushedTier = db.prepare(
   "INSERT INTO wallets(address, tier, classified_at) VALUES(?, ?, ?) ON CONFLICT(address) DO UPDATE SET tier = excluded.tier, classified_at = excluded.classified_at",
+);
+// Per (wallet, token) reward-weight sync state — the tier syncTier last applied
+// on-chain for that pair. 0 (absent) means default weight, matching a token the
+// wallet was never synced for.
+const getSyncedTier = (wallet: string, token: string): number => {
+  const row = db
+    .prepare("SELECT tier FROM synced_tiers WHERE wallet = ? AND token = ?")
+    .get(wallet, token) as { tier: number } | undefined;
+  return row?.tier ?? 0;
+};
+const setSyncedTier = db.prepare(
+  "INSERT INTO synced_tiers(wallet, token, tier) VALUES(?, ?, ?) ON CONFLICT(wallet, token) DO UPDATE SET tier = excluded.tier",
 );
 
 // --------------------------------------------------------------------------
@@ -356,7 +382,7 @@ async function watchSwaps(latest: bigint, pads: Address[]) {
   }
 
   const now = Date.now();
-  const tierChanges: { wallet: string; tier: number; balances: Map<string, bigint> }[] = [];
+  const classified: { wallet: string; tier: number; balances: Map<string, bigint> }[] = [];
   for (const wallet of touched) {
     // Debounce: a wallet that just churned N trades in a tick is scanned ONCE.
     if (now - getClassifiedAt(wallet) < DEBOUNCE_MS) continue;
@@ -368,53 +394,59 @@ async function watchSwaps(latest: bigint, pads: Address[]) {
       // Record the classification time on EVERY scan (so debounce also throttles
       // wallets whose tier didn't change), keeping the pushed tier untouched.
       touchClassified.run(wallet, stats.totalPnlWeth.toString(), Date.now());
-      if (tier !== getPushedTier(wallet)) tierChanges.push({ wallet, tier, balances: stats.balances });
+      // Reconcile ALL classified wallets, not only tier changes: a wallet whose
+      // registry tier is unchanged may still need a first-buy weight sync.
+      classified.push({ wallet, tier, balances: stats.balances });
     } catch (e) {
       console.error(`  classify ${wallet} failed:`, (e as Error).message.slice(0, 140));
     }
   }
-  await pushTiers(tierChanges);
+  await reconcile(classified);
   setCursor("swaps", latest);
 }
 
-/** Push tier diffs on-chain, then sync reward inclusion per held poor token.
- *  `balances` per change is reused from the caller's classify — no re-scan. */
-async function pushTiers(changes: { wallet: string; tier: number; balances?: Map<string, bigint> }[]) {
-  if (changes.length === 0) return;
-  const ok = await sendTx(
-    REGISTRY,
-    encodeFunctionData({
-      abi: REGISTRY_ABI,
-      functionName: "setTiers",
-      args: [changes.map((c) => c.wallet as Address), changes.map((c) => c.tier)],
-    }),
-    `setTiers(${changes.length})`,
-  );
-  if (!ok) return; // leave pushed tiers unchanged; retried next tick
+/** Converge on-chain state for a batch of freshly-classified wallets:
+ *   1. push the registry tier for any wallet whose tier moved (one batched setTiers);
+ *   2. sync the per-token reward WEIGHT for EVERY classified wallet — including
+ *      those whose registry tier did NOT change but who now hold a poor token they
+ *      have not been synced for. Without (2) a POOR wallet that buys a new poor
+ *      token would earn at the 1x default weight forever, never the 9x boost.
+ *  `balances` per wallet is reused from the caller's classify — no re-scan. */
+async function reconcile(
+  classified: { wallet: string; tier: number; balances: Map<string, bigint> }[],
+) {
+  if (classified.length === 0) return;
 
-  const pads = [CURVE_PAD];
+  // (1) Registry: only the wallets whose tier actually moved need a write.
+  const changes = classified.filter((c) => c.tier !== getPushedTier(c.wallet));
+  if (changes.length > 0) {
+    const ok = await sendTx(
+      REGISTRY,
+      encodeFunctionData({
+        abi: REGISTRY_ABI,
+        functionName: "setTiers",
+        args: [changes.map((c) => c.wallet as Address), changes.map((c) => c.tier)],
+      }),
+      `setTiers(${changes.length})`,
+    );
+    if (!ok) return; // registry stale → don't syncTier against it; retry next tick
+    for (const c of changes) setPushedTier.run(c.wallet, c.tier, Date.now());
+  }
+
+  // (2) Per-token weight sync. Fires when a HELD token's last-synced tier lags
+  //     the wallet's tier — a tier flip OR the first buy of a poor token. syncTier
+  //     is idempotent on-chain; the synced_tiers row just avoids a redundant tx.
   const poorTokens = allPoorTokens();
-  for (const { wallet, tier, balances: pre } of changes) {
-    // Reuse the balances from the caller's classify; only re-scan if a caller
-    // (e.g. a path that didn't keep them) passed none.
-    let balances = pre;
-    if (!balances) {
-      try {
-        const { stats } = await classify(wallet, pads, Number(await publicClient.getBlockNumber()));
-        balances = stats.balances;
-      } catch (e) {
-        console.error(`  post-push classify ${wallet} failed:`, (e as Error).message.slice(0, 120));
-        balances = new Map();
-      }
-    }
-    setPushedTier.run(wallet, tier, Date.now());
+  for (const { wallet, tier, balances } of classified) {
     for (const pt of poorTokens) {
-      if ((balances.get(pt.token) ?? 0n) <= 0n) continue;
-      await sendTx(
+      if ((balances.get(pt.token) ?? 0n) <= 0n) continue; // only tokens it holds
+      if (getSyncedTier(wallet, pt.token) === tier) continue; // already at target
+      const ok = await sendTx(
         pt.token as Address,
         encodeFunctionData({ abi: POOR_TOKEN_ABI, functionName: "syncTier", args: [wallet as Address] }),
-        `syncTier(${wallet.slice(0, 10)}… on ${pt.token.slice(0, 10)}…)`,
+        `syncTier(${wallet.slice(0, 10)}… on ${pt.token.slice(0, 10)}…) -> tier ${tier}`,
       );
+      if (ok) setSyncedTier.run(wallet, pt.token, tier);
     }
   }
 }
@@ -424,17 +456,17 @@ async function refreshAll(latest: bigint, pads: Address[]) {
   const wallets = trackedWallets();
   if (wallets.length === 0) return;
   console.log(`refresh: re-classifying ${wallets.length} wallets`);
-  const changes: { wallet: string; tier: number; balances: Map<string, bigint> }[] = [];
+  const classified: { wallet: string; tier: number; balances: Map<string, bigint> }[] = [];
   for (const wallet of wallets) {
     try {
       const { stats, tier } = await classify(wallet, pads, Number(latest));
       touchClassified.run(wallet, stats.totalPnlWeth.toString(), Date.now());
-      if (tier !== getPushedTier(wallet)) changes.push({ wallet, tier, balances: stats.balances });
+      classified.push({ wallet, tier, balances: stats.balances });
     } catch (e) {
       console.error(`  refresh ${wallet} failed:`, (e as Error).message.slice(0, 120));
     }
   }
-  await pushTiers(changes);
+  await reconcile(classified);
 }
 
 // --------------------------------------------------------------------------

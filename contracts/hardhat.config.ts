@@ -23,6 +23,10 @@ const config: HardhatUserConfig = {
       // Uniswap V3 pool creation is gas-heavy; keep generous limits for the demo.
       allowUnlimitedContractSize: false,
       blockGasLimit: 30_000_000,
+      // Lets `npx hardhat node` impersonate another chain's id, so a deploy can be
+      // rehearsed locally against the exact chain the frontend expects. See the
+      // arcLocal network below.
+      ...(process.env.HARDHAT_CHAIN_ID ? { chainId: Number(process.env.HARDHAT_CHAIN_ID) } : {}),
       // Opt-in mainnet forking for simulation scripts (e.g. prove-band-fix.ts):
       //   FORK_URL=<rpc> npx hardhat run scripts/... --network hardhat
       // Absent FORK_URL, tests run on a clean local chain exactly as before.
@@ -69,6 +73,18 @@ const config: HardhatUserConfig = {
       url: process.env.ARC_TESTNET_RPC_URL || "https://rpc.testnet.arc.io",
       chainId: 5042002,
       accounts: process.env.DEPLOYER_PRIVATE_KEY ? [process.env.DEPLOYER_PRIVATE_KEY] : [],
+    },
+    // A LOCAL chain wearing Arc's chain id, for rehearsing the Arc deploy without
+    // a funded key. Start the node with Arc's id, then run the same scripts:
+    //   HARDHAT_CHAIN_ID=5042002 npx hardhat node
+    //   npx hardhat run scripts/deploy-univ3.ts  --network arcLocal
+    //   npx hardhat run scripts/deploy-curve.ts  --network arcLocal
+    // Because it is NOT named "localhost", deploy-curve takes the real
+    // CANONICAL path rather than its self-provisioning local shortcut, so this
+    // exercises the actual Arc code path end to end.
+    arcLocal: {
+      url: "http://127.0.0.1:8545",
+      chainId: 5042002,
     },
   },
   etherscan: {

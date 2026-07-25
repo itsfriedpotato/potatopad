@@ -267,9 +267,8 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
     }
 
     /// @notice Everything `account` could claim right now, including fees earned
-    ///         since the last on-chain touch.
-    /// @dev `virtual` so {PotatoPoorToken} can hide accrual from non-included
-    ///      (default-tier) wallets — otherwise they'd see phantom earnings.
+    ///         since the last on-chain touch. Measured against {_rewardShares}, so
+    ///         a re-weighted token (see {PotatoPoorToken}) reports the right figure.
     function pendingRewards(address account) public view virtual returns (uint256) {
         if (rewardExcluded[account]) return 0;
 
@@ -280,8 +279,25 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
             if (holdersCut != 0) perShare += (holdersCut << 128) / supply;
         }
 
-        uint256 earned = (balanceOf(account) * (perShare - rewardDebtX128[account])) >> 128;
+        uint256 earned = (_rewardShares(account) * (perShare - rewardDebtX128[account])) >> 128;
         return claimable[account] + earned;
+    }
+
+    /// @notice The reward weight `account` accrues at, in the same share-units
+    ///         {eligibleSupply} is denominated in. One share per token here;
+    ///         {PotatoPoorToken} overrides this to weight POOR balances more
+    ///         heavily. Exposed so the UI can render an account's exact accrual
+    ///         share ({rewardShares} / {eligibleSupply}) for either token type.
+    function rewardShares(address account) external view returns (uint256) {
+        return _rewardShares(account);
+    }
+
+    /// @dev A hook, not a constant: the reward math multiplies THIS (not the raw
+    ///      balance) by the per-share growth, and {eligibleSupply} is the running
+    ///      sum of it over every non-excluded account. Overriding it re-weights
+    ///      rewards without touching the accumulator. Default: one share per token.
+    function _rewardShares(address account) internal view virtual returns (uint256) {
+        return balanceOf(account);
     }
 
     /// @notice ETH-wei earned by holders but not yet harvested out of the pool.
@@ -387,9 +403,9 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
         ok; // deliberately ignored
     }
 
-    /// @dev Crystallizes what `account` has earned at its CURRENT balance, then
-    ///      marks it current. Must run BEFORE the balance changes.
-    ///      `virtual` so {PotatoPoorToken} can skip non-included wallets.
+    /// @dev Crystallizes what `account` has earned at its CURRENT reward shares,
+    ///      then marks it current. Must run BEFORE the balance changes. Uses
+    ///      {_rewardShares}, so a re-weighted token settles at the right rate.
     function _settle(address account) internal virtual {
         if (rewardExcluded[account]) return;
 
@@ -399,15 +415,15 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
 
         rewardDebtX128[account] = perShare;
 
-        uint256 balance = balanceOf(account);
-        if (balance == 0) return; // nothing held over that window
-        claimable[account] += (balance * (perShare - debt)) >> 128;
+        uint256 shares = _rewardShares(account);
+        if (shares == 0) return; // no reward weight held over that window
+        claimable[account] += (shares * (perShare - debt)) >> 128;
     }
 
     /// @dev Keeps {eligibleSupply} exact as tokens cross the exclusion boundary.
     ///      Mints read as `from == address(0)` and burns as `to == address(0)`,
     ///      both excluded, so this one rule covers every case.
-    ///      `virtual` so {PotatoPoorToken} can count only included (POOR) wallets.
+    ///      `virtual` so {PotatoPoorToken} can maintain a WEIGHTED denominator.
     function _syncEligibleSupply(address from, address to, uint256 value) internal virtual {
         bool fromExcluded = rewardExcluded[from];
         if (fromExcluded == rewardExcluded[to]) return; // both sides, or neither: no net change

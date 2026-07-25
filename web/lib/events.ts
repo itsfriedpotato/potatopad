@@ -11,6 +11,7 @@ import { useWatchContractEvent } from "wagmi";
 import { potatoCurvePadAbi, potatoPadAbi } from "@/lib/abi";
 import {
   SUPPORTED_CHAINS,
+  isChainDeployed,
   allPadDeployments,
   isHiddenToken,
   ZERO_ADDRESS,
@@ -360,8 +361,13 @@ const EMPTY_HOLDERS: HoldersData = { holders: [], total: 0n, unavailable: false 
  * Balances per address, sorted descending. The Transfer-log scan runs
  * server-side (cached) at /api/holders.
  */
-export function useTokenHolders(token: Address | undefined) {
-  const { chainId, isDeployed } = usePad();
+export function useTokenHolders(token: Address | undefined, viewChainId?: number) {
+  const { chainId: walletChainId } = usePad();
+  // The token's chain, not the wallet's. A token page can be viewed while the
+  // wallet sits elsewhere (/token/<addr>?chain=), and asking the holders indexer
+  // for an Arc token on Robinhood returns an empty list rather than an error —
+  // which read as "0 holders" instead of a bug.
+  const chainId = viewChainId ?? walletChainId;
   const queryKey = useMemo(
     () => ["token-holders", chainId, token ?? "none"],
     [chainId, token],
@@ -369,13 +375,13 @@ export function useTokenHolders(token: Address | undefined) {
 
   const query = useQuery<HoldersData>({
     queryKey,
-    enabled: isDeployed && !!token,
+    enabled: isChainDeployed(chainId) && !!token,
     staleTime: 30_000,
     refetchInterval: 60_000,
     queryFn: async () => {
       if (!token) return EMPTY_HOLDERS;
       try {
-        const res = await fetch(`/api/holders?token=${token}`);
+        const res = await fetch(`/api/holders?token=${token}&chain=${chainId}`);
         if (!res.ok) return { ...EMPTY_HOLDERS, unavailable: true };
         const json = (await res.json()) as {
           holders: Array<{ address: Address; balance: string }>;

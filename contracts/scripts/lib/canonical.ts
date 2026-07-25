@@ -40,6 +40,13 @@ export const CANONICAL: Record<string, V3Stack> = {
     npm: process.env.ARC_V3_NPM || "",
     weth: process.env.ARC_WRAPPED_NATIVE || "",
   },
+  // Local rehearsal of the Arc deploy (see the arcLocal network in
+  // hardhat.config.ts). Same env vars, so the flow is identical to the real one.
+  arcLocal: {
+    factory: process.env.ARC_V3_FACTORY || "",
+    npm: process.env.ARC_V3_NPM || "",
+    weth: process.env.ARC_WRAPPED_NATIVE || "",
+  },
 };
 
 /**

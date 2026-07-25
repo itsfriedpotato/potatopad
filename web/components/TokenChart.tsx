@@ -26,6 +26,7 @@ export function TokenChart({
   isCurve = false,
   bonded = false,
   progressBps = 0n,
+  chainId: viewChainId,
 }: {
   token: Address;
   pool: Address;
@@ -35,8 +36,15 @@ export function TokenChart({
   bonded?: boolean;
   /** Curve progress toward bond, 0–10000 bps (100% once bonded). */
   progressBps?: bigint;
+  /**
+   * The token's own chain. Defaults to the wallet's. Decides the GeckoTerminal
+   * network for the embedded chart and whether the Uniswap link exists at all
+   * (Arc has no Uniswap interface entry, so it must stay hidden there).
+   */
+  chainId?: number;
 }) {
-  const { chainId } = usePad();
+  const { chainId: walletChainId } = usePad();
+  const chainId = viewChainId ?? walletChainId;
   const hasPool = pool !== ZERO_ADDRESS;
   // Only embed once GeckoTerminal has actually indexed the pool; a brand-new
   // pool would otherwise render GT's own 404 inside the iframe. Flips to the
