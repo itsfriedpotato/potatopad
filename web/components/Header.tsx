@@ -11,13 +11,12 @@ import { useSearch } from "@/components/SearchContext";
 import { ChainLogo } from "@/components/ChainBadge";
 import { SUPPORTED_CHAINS, isChainDeployed } from "@/lib/config";
 
-// The chain switcher is a real product surface now that the app runs on more
-// than one chain, so it ships in production too. It used to be dev-only, on the
-// reasoning that "production builds serve one chain" — which stopped being true
-// when Arc was added. It stays hidden while only one chain is actually launchable,
-// so a single-chain deploy is not cluttered with a switcher that does nothing.
+// Show the chain switcher ONLY when more than one chain is actually deployed.
+// The live product is Robinhood-only (Arc is gated off, see ENABLE_ARC in
+// config), so this is false and the switcher never renders — no dead selector in
+// dev or prod. Flip NEXT_PUBLIC_ENABLE_ARC=1 and it returns automatically.
 const SHOW_CHAIN_SWITCHER =
-  process.env.NODE_ENV === "development" || SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id)).length > 1;
+  SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id)).length > 1;
 
 export function Header() {
   const pathname = usePathname();
@@ -36,15 +35,15 @@ export function Header() {
   }, [connected]);
 
   return (
-    <header className="border-b border-neutral-800 bg-neutral-950/80 backdrop-blur-md">
+    <header className="border-b border-white/[0.08] bg-[#0C0A09]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-4 px-4 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2">
           <img src="/logo.png" alt="PotatoPad" className="h-11 w-auto" />
           <span className="flex flex-col leading-none">
-            <span className="text-lg font-bold tracking-tight text-neutral-100">
-              Potato <span className="text-amber-500">Pad</span>
+            <span className="text-lg font-bold tracking-tight text-[#E8E1DF]">
+              Potato <span className="text-[#F7BE1D]">Pad</span>
             </span>
-            <span className="mt-1 whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.15em] text-neutral-500">
+            <span className="mt-1 whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.15em] text-[#78716C]">
               People&apos;s launchpad
             </span>
           </span>
@@ -52,14 +51,14 @@ export function Header() {
 
         {/* Search — filters the Discover list client-side */}
         <div className="relative mx-auto hidden w-full max-w-md md:block">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-600" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
           <input
             type="search"
             aria-label="Search coins by name or symbol"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search coins by name or symbol…"
-            className="w-full rounded-lg border border-neutral-800 bg-neutral-900 py-2 pl-9 pr-3 text-sm text-neutral-200 placeholder-neutral-600 outline-none transition-colors focus:border-amber-500/60"
+            className="w-full rounded-full border border-white/[0.08] bg-[#221F1E] py-2 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
           />
         </div>
 
@@ -68,8 +67,8 @@ export function Header() {
             href="/"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
               pathname === "/"
-                ? "text-amber-500"
-                : "text-neutral-400 hover:text-neutral-100"
+                ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
+                : "text-[#A8A29E] hover:text-[#E8E1DF]"
             }`}
           >
             Discover
@@ -78,18 +77,16 @@ export function Header() {
             href="/feedback"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
               pathname === "/feedback"
-                ? "text-amber-500"
-                : "text-neutral-400 hover:text-neutral-100"
+                ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
+                : "text-[#A8A29E] hover:text-[#E8E1DF]"
             }`}
           >
             Feedback
           </Link>
           <Link
             href="/create"
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-bold transition-colors ${
-              pathname === "/create"
-                ? "text-amber-500"
-                : "text-neutral-200 hover:text-amber-400"
+            className={`whitespace-nowrap rounded-full bg-[#EAB308] px-4 py-2 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-colors hover:brightness-110 ${
+              pathname === "/create" ? "" : ""
             }`}
           >
             Plant a Coin
@@ -132,8 +129,8 @@ export function Header() {
                         href={myProfileHref}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
                           pathname.toLowerCase() === myProfileHref.toLowerCase()
-                            ? "text-amber-500"
-                            : "text-neutral-400 hover:text-neutral-100"
+                            ? "text-[#F7BE1D]"
+                            : "text-[#A8A29E] hover:text-[#E8E1DF]"
                         }`}
                         aria-label="My profile"
                       >
@@ -145,7 +142,7 @@ export function Header() {
                       <button
                         type="button"
                         onClick={openChainModal}
-                        className="hidden items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900 py-2 pl-1.5 pr-2.5 text-xs font-medium text-neutral-300 transition-colors hover:border-amber-500/40 sm:inline-flex"
+                        className="hidden items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#221F1E] py-2 pl-1.5 pr-2.5 text-xs font-medium text-[#A8A29E] transition-colors hover:border-amber-500/40 sm:inline-flex"
                       >
                         {/* Same mark the switcher modal uses, so the pill reads
                             as "which chain am I on" at a glance rather than
@@ -157,9 +154,9 @@ export function Header() {
                     <button
                       type="button"
                       onClick={openAccountModal}
-                      className="inline-flex items-center gap-2 rounded-lg border border-[#CCFF00]/40 bg-[#CCFF00]/10 px-3 py-2 font-mono text-xs font-semibold text-[#CCFF00] shadow-[0_0_12px_rgba(204,255,0,0.15)] transition-colors hover:bg-[#CCFF00]/15"
+                      className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-[#221F1E] px-3 py-2 font-mono text-xs font-semibold text-[#E8E1DF] transition-colors hover:border-amber-500/50"
                     >
-                      <Wallet className="h-3.5 w-3.5" />
+                      <Wallet className="h-3.5 w-3.5 text-[#F7BE1D]" />
                       {account.displayName}
                     </button>
                   </div>

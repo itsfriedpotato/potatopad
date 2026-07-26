@@ -28,11 +28,11 @@ export function BondCard({
   const bondTx = useTx();
   return (
     <div className="card border-amber-500/40 bg-amber-500/5 p-5">
-      <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-        <Lock className="h-4 w-4 text-amber-500" />
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <Lock className="h-4 w-4 text-[#EAB308]" />
         Ready to bond
       </h3>
-      <p className="mt-2 text-sm text-neutral-400">
+      <p className="mt-2 text-sm text-[#D3C5AC]">
         The curve crossed its bond price. Bonding is a milestone marker — the
         liquidity has been locked in the fee locker since launch, so nothing moves.
         Swap fees keep splitting 50/50 creator/treasury. Anyone can crank it.

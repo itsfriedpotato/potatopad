@@ -1,7 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { Manrope } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
+
+const manrope = Manrope({
+  subsets: ["latin"],
+  variable: "--font-manrope",
+  display: "swap",
+});
 import { Providers } from "./providers";
 import { ChainSync } from "@/components/ChainSync";
 import { DisclaimerGate } from "@/components/DisclaimerGate";
@@ -28,7 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   // client at build. Prod-only so localhost / dev traffic never hits analytics.
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
   return (
-    <html lang="en">
+    <html lang="en" className={manrope.variable}>
       <body>
         {/* Ambient screen-glow: a single faint, neutral top light for terminal
             depth. No warm tint — brand color is reserved for accents. */}

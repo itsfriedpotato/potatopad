@@ -64,19 +64,19 @@ export function TokenChart({
   return (
     <section className="card p-4 sm:p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="flex items-center gap-2 font-semibold text-neutral-100">
-          <CandlestickChart className="h-4 w-4 text-amber-500" />
+        <h2 className="flex items-center gap-2 font-semibold text-[#E8E1DF]">
+          <CandlestickChart className="h-4 w-4 text-[#F7BE1D]" />
           Price Chart
         </h2>
         {embedUrl && (
-          <span className="text-[11px] uppercase tracking-wider text-neutral-500">
+          <span className="text-[11px] uppercase tracking-wider text-[#78716C]">
             data by GeckoTerminal
           </span>
         )}
       </div>
 
       {embedUrl ? (
-        <div className="overflow-hidden rounded-lg border border-neutral-800">
+        <div className="overflow-hidden rounded-lg border border-white/[0.08]">
           <iframe
             title="GeckoTerminal pool chart"
             src={embedUrl}
@@ -92,9 +92,9 @@ export function TokenChart({
           />
         </div>
       ) : (
-        <div className="flex h-56 flex-col items-center justify-center gap-3 rounded-lg border border-neutral-800 bg-neutral-950 text-center">
+        <div className="flex h-56 flex-col items-center justify-center gap-3 rounded-lg border border-white/[0.08] bg-[#100E0D] text-center">
           <CandlestickChart className="h-8 w-8 text-amber-500/60" aria-hidden />
-          <p className="max-w-xs text-sm text-neutral-400">
+          <p className="max-w-xs text-sm text-[#D3C5AC]">
             {indexing
               ? "Fresh launch — GeckoTerminal is still indexing this pool. The chart appears here automatically within a few minutes. It's already live and tradable."
               : "This token trades live on Uniswap V3. A price chart isn't indexed on this network yet."}
@@ -117,18 +117,18 @@ export function TokenChart({
 
       {/* Bonding-curve progress — shown for every curve token, bonded or not. */}
       {isCurve && (
-        <div className="mt-4 rounded-lg border border-neutral-800 bg-neutral-950 p-3">
+        <div className="mt-4 rounded-lg border border-white/[0.08] bg-[#100E0D] p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-500">
               <Sprout className="h-3.5 w-3.5" />
               Bonding curve
             </span>
-            <span className="text-[11px] font-medium text-neutral-400">
+            <span className="text-[11px] font-medium text-[#D3C5AC]">
               {bonded ? "🎓 Bonded · LP locked" : "🌱 Bonding"}
             </span>
           </div>
           <ProgressBar bps={barBps} label={bpsToPercent(barBps)} />
-          <p className="mt-2 text-[11px] text-neutral-600">
+          <p className="mt-2 text-[11px] text-[#78716C]">
             {bonded
               ? "The curve filled and bonded — 100% of supply is a permanently locked Uniswap V3 position. Swap fees split 50/50 creator / treasury."
               : "It trades on Uniswap now; every buy walks the price up the curve. At 100% it bonds and the position stays locked forever."}

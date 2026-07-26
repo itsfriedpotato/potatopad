@@ -83,30 +83,44 @@ export function TokenHeaderCard({
             <button
               type="button"
               onClick={() => setZoomOpen(true)}
-              className="group relative shrink-0 cursor-zoom-in rounded-xl"
+              className="group relative shrink-0 cursor-zoom-in rounded-xl shadow-[0_0_15px_rgba(234,179,8,0.1)]"
               aria-label="Enlarge image"
               title="Click to enlarge"
             >
               <TokenAvatar address={token} symbol={symbol} imageURI={effectiveImage} size="lg" />
-              <span className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-transparent transition group-hover:ring-amber-500/50" />
+              <span className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-transparent transition group-hover:ring-[#EAB308]/50" />
             </button>
           ) : (
-            <TokenAvatar address={token} symbol={symbol} imageURI={effectiveImage} size="lg" />
+            <TokenAvatar
+              address={token}
+              symbol={symbol}
+              imageURI={effectiveImage}
+              size="lg"
+              className="shadow-[0_0_15px_rgba(234,179,8,0.1)]"
+            />
           )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <h1 className="text-xl font-bold text-neutral-100">{name}</h1>
-              <span className="font-mono text-lg text-amber-500">${symbol}</span>
+              <h1 className="text-xl font-bold text-[#E8E1DF]">{name}</h1>
+              <span className="font-mono text-lg text-[#EAB308]">${symbol}</span>
               {ancient && (
                 <span
-                  className="rounded-full border border-amber-700/40 bg-amber-900/25 px-2 py-0.5 text-xs font-semibold text-amber-500/90"
+                  className="rounded-full border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-xs font-semibold text-[#F7BE1D]"
                   title="Pre-existing Robinhood token, not a PotatoPad launch"
                 >
                   Ancient
                 </span>
               )}
+              {meta?.poor && (
+                <span
+                  className="rounded-full border border-[#CCFF00]/40 bg-[#CCFF00]/10 px-2 py-0.5 text-xs font-semibold text-[#CCFF00]"
+                  title="Give the Poor Mode: poor wallets hold up to 2.5% and earn holder fees at 9x weight; everyone else 1% at 1x."
+                >
+                  Give the Poor Mode
+                </span>
+              )}
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-neutral-500">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#78716C]">
               <span className="flex items-center gap-1.5">
                 Contract <AddressChip address={token} chainId={chainId} />
               </span>
@@ -116,7 +130,7 @@ export function TokenHeaderCard({
                   {isAddress(creator) && (
                     <Link
                       href={`/creator/${getAddress(creator)}`}
-                      className="text-xs text-amber-500/90 transition-colors hover:text-amber-400"
+                      className="text-xs text-[#EAB308] transition-colors hover:text-[#F7BE1D]"
                       title="Coins this wallet has planted on PotatoPad"
                     >
                       View planter
@@ -133,7 +147,7 @@ export function TokenHeaderCard({
                     href={s.href}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-neutral-800 bg-neutral-900 px-2.5 py-1 text-xs text-neutral-300 transition-colors hover:border-amber-500/40 hover:text-amber-300"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 text-xs text-[#D3C5AC] transition-colors hover:border-[#EAB308] hover:text-[#F7BE1D]"
                   >
                     {s.icon}
                     {s.label}
@@ -142,7 +156,7 @@ export function TokenHeaderCard({
               </div>
             )}
             {description && (
-              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-neutral-400">
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#D3C5AC]">
                 {description}
               </p>
             )}
@@ -161,14 +175,14 @@ export function TokenHeaderCard({
           <img
             src={zoomCandidates[zoomIdx]}
             alt={name}
-            className="max-h-[85vh] max-w-[85vw] rounded-2xl border border-neutral-800 object-contain shadow-2xl"
+            className="max-h-[85vh] max-w-[85vw] rounded-2xl border border-white/[0.08] object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
             onError={() => setZoomIdx((i) => i + 1)}
           />
           <button
             type="button"
             onClick={() => setZoomOpen(false)}
-            className="absolute right-4 top-4 rounded-full border border-neutral-700 bg-neutral-900/80 p-2 text-neutral-300 transition-colors hover:text-white"
+            className="absolute right-4 top-4 rounded-full border border-white/[0.08] bg-[#1C1917]/80 p-2 text-[#D3C5AC] transition-colors hover:text-[#E8E1DF]"
             aria-label="Close"
           >
             <X className="h-5 w-5" />

@@ -394,19 +394,19 @@ export function HarvestCard({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-        <Leaf className="h-4 w-4 text-amber-500" />
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <Leaf className="h-4 w-4 text-[#EAB308]" />
         Creator fees
       </h3>
-      <p className="mt-1 text-xs text-neutral-500">
+      <p className="mt-1 text-xs text-[#78716C]">
         Your 50% of WETH swap fees. Principal is locked forever and unruggable.
       </p>
 
-      <div className="mt-4 rounded-lg border border-neutral-800 bg-neutral-950 p-3">
+      <div className="mt-4 rounded-lg border border-white/[0.08] bg-[#100E0D] p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-neutral-500">Claimable (your 50%)</p>
-            <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-neutral-100">
+            <p className="text-xs text-[#78716C]">Claimable (your 50%)</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#E8E1DF]">
               {claimablesKnown ? `${formatEth(creatorWeth)} WETH` : "…"}
             </p>
           </div>
@@ -421,13 +421,13 @@ export function HarvestCard({
           </button>
         </div>
 
-        <p className="mt-2.5 text-[11px] text-neutral-600">
+        <p className="mt-2.5 text-[11px] text-[#78716C]">
           {isBurnPad
             ? `Fees accrue as people trade. Collecting splits the WETH 50/50 with the treasury; the ${symbol} side is burned.`
             : "Fees accrue as people trade. One click collects them into the locker and claims your share; the treasury auto-takes its 50%."}
         </p>
         {isConnected && !isCreator && (
-          <p className="mt-1 text-[11px] text-neutral-600">
+          <p className="mt-1 text-[11px] text-[#78716C]">
             Anyone can collect (it cranks fees in for everyone); only the creator wallet can
             claim its share.
           </p>

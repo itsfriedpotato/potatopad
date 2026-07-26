@@ -72,6 +72,11 @@ export interface CreationEvent {
   volume24Usd: number;
   /** "curve" (bonding curve) or "direct" (legacy direct-to-Uniswap). */
   kind: PadKind;
+  /** Launched in "Give the Poor Mode" — drives the badge. */
+  poor?: boolean;
+  /** Unix ms of the most-recent on-chain BUY (server scan); undefined if none
+   *  recently. Seeds the "Recent buys" sort; the live watch layers on top. */
+  lastBuyMs?: number;
 }
 
 export interface LaunchActivity {
@@ -152,12 +157,12 @@ export type FeedScope = number | "all";
  * PotatoPad launch feed — a SERVER scan, independent of the connected wallet
  * chain. Discover, the ticker, and creator profiles share it.
  *
- * This was hard-pinned to Robinhood. It now defaults to "all", so Discover shows
- * launches from every deployed chain merged into one timeline; pass a chain id
- * to scope it. The rows themselves carry `chainId` each, which is what makes a
- * mixed list safe to price and link.
+ * Defaults to Robinhood — the live product is single-chain. (The "all" cross-
+ * chain merge still exists for when Arc is enabled; pass a chain id or "all"
+ * explicitly. The rows carry `chainId` each, which keeps a mixed list safe to
+ * price and link.)
  */
-export function useLaunchActivity(scope: FeedScope = "all") {
+export function useLaunchActivity(scope: FeedScope = DEFAULT_ANALYTICS_CHAIN_ID) {
   // Pad addresses come from the CONNECTED chain purely to drive the live event
   // watches below; the feed itself is a server scan (see docstring) so profiles
   // and the ticker work no matter what chain the wallet is on.
@@ -249,6 +254,8 @@ export function useLaunchActivity(scope: FeedScope = "all") {
           pad: c.pad,
           volume24Usd: c.volume24Usd ?? 0,
           kind: c.kind ?? "direct", // backward-compat for any kind-less payload
+          poor: c.poor,
+          lastBuyMs: c.lastBuyMs,
         }));
         const state: FeedState =
           json.state ?? (json.unavailable ? "unavailable" : "fresh");

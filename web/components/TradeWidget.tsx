@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, TrendingUp } from "lucide-react";
+import { ArrowRightLeft, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { encodeFunctionData, formatEther, parseEther, parseAbi, type Address } from "viem";
 import { useAccount, useBalance, usePublicClient, useReadContract, useReadContracts } from "wagmi";
@@ -215,14 +215,14 @@ export function TradeWidget({
   // ---- Fallback: no in-app router on this chain -> Uniswap link -------------
   if (!inApp) {
     return (
-      <div className="card p-5">
-        <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-          <TrendingUp className="h-4 w-4 text-amber-500" />
+      <div className="card border-t-2 border-t-[#EAB308] p-5">
+        <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+          <ArrowRightLeft className="h-4 w-4 text-[#EAB308]" />
           Trade
         </h3>
         <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-center">
-          <p className="font-semibold text-amber-400">Live on Uniswap V3</p>
-          <p className="mt-1 text-xs text-neutral-400">
+          <p className="font-semibold text-[#F7BE1D]">Live on Uniswap V3</p>
+          <p className="mt-1 text-xs text-[#D3C5AC]">
             {uniswapSwapUrl(token, chainId)
               ? "In-app trading isn't wired for this network. Trade directly on Uniswap."
               : "In-app trading isn't wired for this network yet, and this network isn't listed on the Uniswap interface. The pool is live on chain and can be traded through any Uniswap V3 router."}
@@ -240,7 +240,7 @@ export function TradeWidget({
             </a>
           )}
           {pool !== ZERO_ADDRESS && (
-            <div className="mt-3 flex items-center justify-center gap-2 text-xs text-neutral-500">
+            <div className="mt-3 flex items-center justify-center gap-2 text-xs text-[#78716C]">
               Pool <AddressChip address={pool} chainId={chainId} />
             </div>
           )}
@@ -335,15 +335,15 @@ export function TradeWidget({
   const noQuote = hasAmount && !quoting && amountOut === 0n && !exceedsBalance;
 
   return (
-    <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-        <TrendingUp className="h-4 w-4 text-amber-500" />
+    <div className="card border-t-2 border-t-[#EAB308] p-5">
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <ArrowRightLeft className="h-4 w-4 text-[#EAB308]" />
         Trade
       </h3>
 
       <ConnectGate requireChainId={chainId}>
         {/* Buy / Sell segmented toggle */}
-        <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg border border-neutral-800 bg-neutral-950 p-1">
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#100E0D] p-1">
           <button
             type="button"
             onClick={() => {
@@ -352,8 +352,8 @@ export function TradeWidget({
             }}
             className={`rounded-md py-2 text-sm font-bold transition-colors ${
               mode === "buy"
-                ? "bg-amber-500 text-neutral-900"
-                : "text-neutral-400 hover:text-neutral-100"
+                ? "bg-[#EAB308] text-[#0C0A09]"
+                : "text-[#D3C5AC] hover:text-[#E8E1DF]"
             }`}
           >
             Buy
@@ -366,8 +366,8 @@ export function TradeWidget({
             }}
             className={`rounded-md py-2 text-sm font-bold transition-colors ${
               mode === "sell"
-                ? "bg-red-500/80 text-neutral-50"
-                : "text-neutral-400 hover:text-neutral-100"
+                ? "bg-red-500/80 text-white"
+                : "text-[#D3C5AC] hover:text-[#E8E1DF]"
             }`}
           >
             Sell
@@ -381,24 +381,26 @@ export function TradeWidget({
             </label>
             {mode === "buy"
               ? ethBalance && (
-                  <span className="font-mono text-xs text-neutral-500">
+                  <span className="font-mono text-xs text-[#78716C]">
                     Bal {formatEth(ethBalance.value)} ETH
                   </span>
                 )
               : tokenBalance !== undefined && (
-                  <span className="font-mono text-xs text-neutral-500">
+                  <span className="font-mono text-xs text-[#78716C]">
                     Bal {formatTokens(tokenBalance)}
                   </span>
                 )}
           </div>
-          <input
-            id={`trade-${token}`}
-            className="input font-mono"
-            placeholder="0.0"
-            inputMode="decimal"
-            value={amountIn}
-            onChange={(e) => setAmountIn(e.target.value)}
-          />
+          <div className="rounded-lg border border-[#373433] bg-[#100E0D] px-3.5 py-2.5 transition-colors focus-within:border-[#EAB308] focus-within:ring-1 focus-within:ring-[#EAB308]/40">
+            <input
+              id={`trade-${token}`}
+              className="w-full bg-transparent font-mono text-lg text-[#E8E1DF] placeholder-[#78716C] outline-none"
+              placeholder="0.0"
+              inputMode="decimal"
+              value={amountIn}
+              onChange={(e) => setAmountIn(e.target.value)}
+            />
+          </div>
 
           {/* quick-fill chips */}
           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -409,7 +411,7 @@ export function TradeWidget({
                     key={v}
                     type="button"
                     onClick={() => setAmountIn(v)}
-                    className="rounded-md border border-neutral-800 bg-neutral-900 px-2.5 py-1 font-mono text-xs text-neutral-400 transition-colors hover:border-amber-500/40 hover:text-amber-400"
+                    className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[#EAB308]/40 hover:text-[#F7BE1D]"
                   >
                     {v}
                   </button>
@@ -418,7 +420,7 @@ export function TradeWidget({
                   type="button"
                   onClick={fillBuyMax}
                   disabled={!ethBalance}
-                  className="rounded-md border border-neutral-800 bg-neutral-900 px-2.5 py-1 font-mono text-xs text-neutral-400 transition-colors hover:border-amber-500/40 hover:text-amber-400 disabled:opacity-50"
+                  className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[#EAB308]/40 hover:text-[#F7BE1D] disabled:opacity-50"
                 >
                   Max
                 </button>
@@ -436,7 +438,7 @@ export function TradeWidget({
                     type="button"
                     onClick={() => fillSellFraction(bps as bigint)}
                     disabled={tokenBalance === undefined}
-                    className="rounded-md border border-neutral-800 bg-neutral-900 px-2.5 py-1 font-mono text-xs text-neutral-400 transition-colors hover:border-amber-500/40 hover:text-amber-400 disabled:opacity-50"
+                    className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[#EAB308]/40 hover:text-[#F7BE1D] disabled:opacity-50"
                   >
                     {label as string}
                   </button>
@@ -454,10 +456,10 @@ export function TradeWidget({
         </div>
 
         {/* quote */}
-        <dl className="mt-4 space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950 p-3 text-sm">
+        <dl className="mt-4 space-y-1.5 rounded-lg border border-white/[0.08] bg-[#100E0D] p-3 text-sm">
           <div className="flex justify-between">
-            <dt className="text-neutral-500">You receive ≈</dt>
-            <dd className="font-mono text-neutral-100">
+            <dt className="text-[#78716C]">You receive ≈</dt>
+            <dd className="font-mono text-[#E8E1DF]">
               {!hasAmount || exceedsBalance
                 ? "-"
                 : quoting
@@ -468,17 +470,17 @@ export function TradeWidget({
             </dd>
           </div>
           <div className="flex items-center justify-between">
-            <dt className="text-neutral-500">Max slippage</dt>
+            <dt className="text-[#78716C]">Max slippage</dt>
             <dd className="flex gap-1">
               {SLIPPAGE_OPTIONS.map((o) => (
                 <button
                   key={o.label}
                   type="button"
                   onClick={() => setSlippageBps(o.bps)}
-                  className={`rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
                     slippageBps === o.bps
-                      ? "bg-amber-500/20 text-amber-300"
-                      : "text-neutral-500 hover:text-neutral-300"
+                      ? "border-[#EAB308]/30 bg-[#EAB308]/10 text-[#F7BE1D]"
+                      : "border-transparent text-[#78716C] hover:text-[#D3C5AC]"
                   }`}
                 >
                   {o.label}
@@ -487,8 +489,8 @@ export function TradeWidget({
             </dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-neutral-500">Min received</dt>
-            <dd className="font-mono text-neutral-400">
+            <dt className="text-[#78716C]">Min received</dt>
+            <dd className="font-mono text-[#D3C5AC]">
               {!hasAmount || exceedsBalance || amountOut === 0n
                 ? "-"
                 : mode === "buy"
@@ -499,13 +501,13 @@ export function TradeWidget({
         </dl>
 
         {noQuote && (
-          <p className="mt-2 text-xs text-amber-400/80">
+          <p className="mt-2 text-xs text-[#F7BE1D]/80">
             Couldn&apos;t fetch a live quote. Try a different amount or trade on Uniswap.
           </p>
         )}
 
         {isPoor && capLeft !== undefined && (
-          <p className={`mt-2 text-xs ${capBlocked || capLeft === 0n ? "text-red-400" : "text-neutral-500"}`}>
+          <p className={`mt-2 text-xs ${capBlocked || capLeft === 0n ? "text-red-400" : "text-[#78716C]"}`}>
             {capLeft === 0n
               ? `Wallet cap reached — ${poorTier === 1 ? "POOR tier holds up to 2.5% of supply" : "standard tier holds up to 1% of supply"}. Sell first to buy more.`
               : capBlocked
@@ -518,7 +520,7 @@ export function TradeWidget({
         {mode === "buy" ? (
           <button
             type="button"
-            className="btn-primary mt-4 w-full"
+            className="btn-primary mt-4 w-full font-bold"
             disabled={!hasAmount || quoting || minOut === 0n || exceedsBalance || capBlocked || buyTx.busy}
             onClick={onBuy}
           >
@@ -569,7 +571,7 @@ export function TradeWidget({
           </>
         )}
 
-        <div className="mt-3 flex items-center justify-between text-[11px] text-neutral-600">
+        <div className="mt-3 flex items-center justify-between text-[11px] text-[#78716C]">
           <span>
             {isPoor
               ? poorTier === 1
@@ -584,7 +586,7 @@ export function TradeWidget({
               href={uniswapSwapUrl(token, chainId)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 text-neutral-500 hover:text-amber-400"
+              className="inline-flex shrink-0 items-center gap-1 text-[#78716C] hover:text-[#F7BE1D]"
             >
               Uniswap
               <ExternalLink className="h-3 w-3" />

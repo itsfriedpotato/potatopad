@@ -1,12 +1,14 @@
-import { createPublicClient, parseAbiItem, type Address } from "viem";
+import { createPublicClient, parseAbiItem, type Address, type PublicClient } from "viem";
 import {
   CHAINS,
   GECKOTERMINAL_NETWORKS,
+  WETH_ADDRESSES,
   allPadDeployments,
   robinhoodChain,
   ZERO_ADDRESS,
   type PadKind,
 } from "@/lib/config";
+import { potatoPoorTokenAbi } from "@/lib/abi";
 import { serverTransport } from "@/lib/serverRpc";
 
 /**
@@ -20,6 +22,12 @@ import { serverTransport } from "@/lib/serverRpc";
 
 const tokenCreatedEvent = parseAbiItem(
   "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, address pool, string imageURI, string website, string twitter, string telegram)",
+);
+
+// Uniswap V3 Swap — scanned server-side to derive each token's most-recent BUY
+// time for the "Recent buys" sort (see scanRecentBuys).
+const swapEvent = parseAbiItem(
+  "event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
 );
 
 const LOG_CHUNK = 9_000n; // Alchemy on Robinhood caps eth_getLogs at 10k blocks.
@@ -70,6 +78,16 @@ export interface CreationDTO {
   volume24Usd: number;
   /** Which pad kind launched it: "curve" (bonding curve) or "direct" (legacy). */
   kind: PadKind;
+  /** Launched in "Give the Poor Mode" (tiered caps + weighted fee rewards). */
+  poor?: boolean;
+  /**
+   * Unix ms of this token's most-recent on-chain BUY, from a server-side Swap
+   * scan over a recent window (undefined if none in the window). Drives the
+   * "Recent buys" sort with a real order on first paint; the client's live Swap
+   * watch layers fresher buys on top. This is the accurate signal — volume24Usd
+   * is 0 for the many pools GeckoTerminal never indexes.
+   */
+  lastBuyMs?: number;
 }
 export type FeedState = "fresh" | "stale" | "unavailable";
 
@@ -83,6 +101,79 @@ export interface FeedPayload {
   creations: CreationDTO[];
   /** @deprecated prefer `state`; true iff state === "unavailable" */
   unavailable: boolean;
+}
+
+/**
+ * Most-recent BUY time per token (unix ms), scanned server-side across all pools
+ * ONCE per feed refresh (cached), so the "Recent buys" sort has a real order
+ * without every visitor re-scanning. A BUY sends the quote asset (WETH) INTO the
+ * pool — the quote-side amount is positive; a sell is ignored. Window is
+ * ~2 hours (8 * LOG_CHUNK blocks; Robinhood is ~0.1s/block): long enough to order
+ * freshly-traded coins, short enough that stale coins fall through to the
+ * newest-first tie-break. Best-effort — any failure yields an empty map.
+ */
+async function scanRecentBuys(
+  client: Pick<PublicClient, "getLogs" | "getBlock">,
+  chainId: number,
+  creations: CreationDTO[],
+  latest: bigint,
+): Promise<Map<string, number>> {
+  const weth = (WETH_ADDRESSES[chainId] ?? ZERO_ADDRESS).toLowerCase();
+  if (weth === ZERO_ADDRESS.toLowerCase()) return new Map();
+  const poolToToken = new Map<string, string>();
+  for (const c of creations) {
+    if (c.pool && c.pool !== ZERO_ADDRESS) {
+      poolToToken.set(c.pool.toLowerCase(), c.token.toLowerCase());
+    }
+  }
+  const pools = [...poolToToken.keys()] as Address[];
+  if (pools.length === 0) return new Map();
+
+  const WINDOWS = 8; // ~2 hours
+  const ranges: Array<{ from: bigint; to: bigint }> = [];
+  for (let i = 0; i < WINDOWS; i++) {
+    const to = latest - BigInt(i) * LOG_CHUNK;
+    if (to <= 0n) break;
+    ranges.push({ to, from: to > LOG_CHUNK ? to - LOG_CHUNK + 1n : 0n });
+  }
+  const windows = await Promise.all(
+    ranges.map((r) =>
+      client
+        .getLogs({ address: pools, event: swapEvent, fromBlock: r.from, toBlock: r.to })
+        .catch(() => []),
+    ),
+  );
+  const lastBuyBlock = new Map<string, bigint>();
+  for (const logs of windows) {
+    for (const log of logs) {
+      const token = poolToToken.get(log.address.toLowerCase());
+      if (!token) continue;
+      const a0 = (log.args as { amount0?: bigint }).amount0 ?? 0n;
+      const a1 = (log.args as { amount1?: bigint }).amount1 ?? 0n;
+      const quoteIn = BigInt(token) < BigInt(weth) ? a1 : a0; // WETH into pool = buy
+      if (quoteIn <= 0n) continue; // a sell sends WETH out
+      const blk = log.blockNumber;
+      if (blk === null) continue;
+      const prev = lastBuyBlock.get(token);
+      if (prev === undefined || blk > prev) lastBuyBlock.set(token, blk);
+    }
+  }
+  if (lastBuyBlock.size === 0) return new Map();
+  // Exact timestamps for the (few) distinct latest-buy blocks.
+  const blocks = [...new Set(lastBuyBlock.values())];
+  const tsByBlock = new Map<bigint, number>();
+  for (let i = 0; i < blocks.length; i += 20) {
+    const got = await Promise.all(
+      blocks.slice(i, i + 20).map((n) => client.getBlock({ blockNumber: n }).catch(() => null)),
+    );
+    for (const b of got) if (b) tsByBlock.set(b.number, Number(b.timestamp) * 1000);
+  }
+  const out = new Map<string, number>();
+  for (const [token, blk] of lastBuyBlock) {
+    const ms = tsByBlock.get(blk);
+    if (ms) out.set(token, ms);
+  }
+  return out;
 }
 
 /** Default chain when a caller does not specify one (keeps old call sites working). */
@@ -362,6 +453,34 @@ async function scan(chainId: number): Promise<FeedPayload> {
     for (const c of creations) c.volume24Usd = vols.get(c.token.toLowerCase()) ?? 0;
   } catch {
     /* leave volumes at 0 */
+  }
+  // Mark Give-the-Poor launches for the badge. One batched multicall; plain
+  // tokens revert isPoorToken (allowFailure) and just stay unflagged.
+  try {
+    const reads = await client.multicall({
+      allowFailure: true,
+      contracts: creations.map((c) => ({
+        address: c.token,
+        abi: potatoPoorTokenAbi,
+        functionName: "isPoorToken" as const,
+      })),
+    });
+    for (let i = 0; i < creations.length; i++) {
+      if (reads[i]?.status === "success" && reads[i].result === true) creations[i].poor = true;
+    }
+  } catch {
+    /* leave all unflagged */
+  }
+  // Recent-buys signal: scan recent Swaps ONCE (cached) so the client sort has a
+  // real order without every visitor re-scanning. Best-effort.
+  try {
+    const lastBuy = await scanRecentBuys(client, chainId, creations, latest);
+    for (const c of creations) {
+      const ms = lastBuy.get(c.token.toLowerCase());
+      if (ms) c.lastBuyMs = ms;
+    }
+  } catch {
+    /* leave lastBuyMs unset; Recent buys falls back to newest */
   }
   // A partial scan (some window failed) surfaces as "unavailable" so the client
   // shows a warm cache rather than treating a truncated list as complete.

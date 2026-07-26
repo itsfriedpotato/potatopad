@@ -4,13 +4,18 @@
 
 @layer base {
   body {
-    @apply bg-[#050505] text-neutral-200 antialiased selection:bg-amber-500/30;
+    @apply bg-[#0C0A09] text-[#E8E1DF] antialiased selection:bg-amber-500/30;
+    font-family: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
   }
 }
 
 @layer components {
   .card {
-    @apply rounded-xl border border-neutral-800 bg-neutral-900/50;
+    @apply rounded-xl border border-white/[0.08] bg-[#1C1917];
+  }
+
+  .card-level-1 {
+    @apply rounded-xl border border-white/[0.08] bg-[#1C1917];
   }
 
   .btn {
@@ -18,11 +23,11 @@
   }
 
   .btn-primary {
-    @apply btn bg-amber-500 text-neutral-900 hover:bg-amber-400;
+    @apply btn bg-[#EAB308] text-[#0C0A09] hover:bg-[#F7BE1D];
   }
 
   .btn-secondary {
-    @apply btn border border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-amber-500/40 hover:text-neutral-100;
+    @apply btn border border-white/[0.08] bg-[#1C1917] text-[#A8A29E] hover:border-amber-500/40 hover:text-[#E8E1DF];
   }
 
   .btn-danger {
@@ -30,7 +35,7 @@
   }
 
   .input {
-    @apply w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3.5 py-2.5 text-neutral-100 placeholder-neutral-600 outline-none transition-colors focus:border-amber-500/60;
+    @apply w-full rounded-lg border border-white/[0.08] bg-[#221F1E] px-3.5 py-2.5 text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60;
   }
 
   .label {
@@ -38,7 +43,7 @@
   }
 
   .skeleton {
-    @apply animate-pulse rounded-lg bg-neutral-800/80;
+    @apply animate-pulse rounded-lg bg-[#221F1E];
   }
 }
 

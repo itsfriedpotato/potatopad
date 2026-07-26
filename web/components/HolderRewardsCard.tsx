@@ -130,25 +130,25 @@ export function HolderRewardsCard({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-        <Coins className="h-4 w-4 text-emerald-500" />
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <Coins className="h-4 w-4 text-[#EAB308]" />
         Holder rewards
       </h3>
-      <p className="mt-1 text-[11px] leading-relaxed text-neutral-500">
+      <p className="mt-1 text-[11px] leading-relaxed text-[#78716C]">
         {pct(holderBps)} of every trade&apos;s fees goes to {symbol} holders, in ETH — pro-rata,
         credited as the swaps happen, so it tracks exactly what you held through.
       </p>
 
-      <div className="mt-4 rounded-lg border border-emerald-900/40 bg-emerald-950/10 p-3.5">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+      <div className="mt-4 rounded-lg border border-[#53EED8]/20 bg-[#100E0D] p-3.5">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
           Your claimable
         </p>
-        <p className="mt-1 font-mono text-2xl tabular-nums text-emerald-400">
+        <p className="mt-1 font-mono text-2xl tabular-nums text-[#53EED8]">
           {formatEth(pending)}
-          <span className="ml-1 text-sm text-neutral-500">ETH</span>
+          <span className="ml-1 text-sm text-[#78716C]">ETH</span>
         </p>
         {address && balance > 0n && (
-          <p className="mt-1 font-mono text-[10px] tabular-nums text-neutral-500">
+          <p className="mt-1 font-mono text-[10px] tabular-nums text-[#78716C]">
             earning {sharePct < 0.01 ? "<0.01" : sharePct.toFixed(2)}% of the holder fee pool
           </p>
         )}
@@ -158,14 +158,14 @@ export function HolderRewardsCard({
           disabled={!canAct}
           className={`mt-3 w-full rounded-lg py-2.5 text-xs font-bold uppercase tracking-widest transition-colors ${
             canAct
-              ? "bg-emerald-500 text-neutral-950 hover:bg-emerald-400"
-              : "cursor-not-allowed border border-neutral-800 bg-neutral-900 text-neutral-600"
+              ? "bg-[#EAB308] text-[#0C0A09] hover:bg-[#F7BE1D]"
+              : "cursor-not-allowed border border-white/[0.08] bg-[#221F1E] text-[#78716C]"
           }`}
         >
           {actionLabel}
         </button>
         {unharvested > 0n && (
-          <p className="mt-2 text-center text-[10px] leading-relaxed text-neutral-600">
+          <p className="mt-2 text-center text-[10px] leading-relaxed text-[#78716C]">
             Some of this is still in the pool. Claiming pulls it out for you —
             no separate step, and it never changes your share.
           </p>
@@ -178,12 +178,12 @@ export function HolderRewardsCard({
       </dl>
 
       {/* The immutable split this token launched with. */}
-      <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-neutral-900">
-        <div className="bg-neutral-700" style={{ width: `${(TREASURY_BPS / BPS) * 100}%` }} />
+      <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
+        <div className="bg-[#78716C]" style={{ width: `${(TREASURY_BPS / BPS) * 100}%` }} />
         <div className="bg-amber-500" style={{ width: `${(creatorBps / BPS) * 100}%` }} />
-        <div className="bg-emerald-500" style={{ width: `${(holderBps / BPS) * 100}%` }} />
+        <div className="bg-[#53EED8]" style={{ width: `${(holderBps / BPS) * 100}%` }} />
       </div>
-      <p className="mt-2 font-mono text-[10px] tabular-nums text-neutral-600">
+      <p className="mt-2 font-mono text-[10px] tabular-nums text-[#78716C]">
         treasury {pct(TREASURY_BPS)} · creator {pct(creatorBps)} · holders {pct(holderBps)} — fixed
         at launch
       </p>
@@ -195,11 +195,11 @@ export function HolderRewardsCard({
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5">
-      <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+    <div className="rounded-lg border border-white/[0.08] bg-[#100E0D] p-2.5">
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
         {label}
       </dt>
-      <dd className="mt-1 font-mono text-sm tabular-nums text-neutral-100">{value}</dd>
+      <dd className="mt-1 font-mono text-sm tabular-nums text-[#E8E1DF]">{value}</dd>
     </div>
   );
 }

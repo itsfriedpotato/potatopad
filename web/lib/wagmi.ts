@@ -5,7 +5,7 @@
 import { getDefaultConfig } from "@rainbow-me/rainbowkit";
 import { http, type Chain, type Transport } from "viem";
 import { hardhat } from "wagmi/chains";
-import { SUPPORTED_CHAINS, isChainDeployed } from "./config";
+import { SUPPORTED_CHAINS, arcChain, arcTestnetChain, isChainDeployed } from "./config";
 import { rpcChainIds, serverTransport } from "./serverRpc";
 
 /**
@@ -43,13 +43,24 @@ const orderedChains = [...SUPPORTED_CHAINS].sort(
   (a, b) => (isChainDeployed(b.id) ? 1 : 0) - (isChainDeployed(a.id) ? 1 : 0),
 );
 
+// Arc never appears in production: nothing is deployed for it there, so the
+// chain selector stays Robinhood-first without a dead option. Dev builds keep
+// it for testing; NODE_ENV=production hides it.
+const ARC_IDS = new Set<number>(
+  [arcTestnetChain.id, arcChain?.id].filter((id): id is number => typeof id === "number"),
+);
+const visibleChains =
+  process.env.NODE_ENV === "production"
+    ? orderedChains.filter((c) => !ARC_IDS.has(c.id))
+    : orderedChains;
+
 // getDefaultConfig wants a non-empty tuple. The array is built from a non-empty
 // module constant, so this is a shape assertion rather than a claim about
 // contents — hence one cast here instead of a hand-maintained tuple type.
-const chains = orderedChains as unknown as readonly [Chain, ...Chain[]];
+const chains = visibleChains as unknown as readonly [Chain, ...Chain[]];
 
 const transports = Object.fromEntries(
-  orderedChains.map((c) => [c.id, transportFor(c)]),
+  visibleChains.map((c) => [c.id, transportFor(c)]),
 ) as Record<number, Transport>;
 
 export const wagmiConfig = getDefaultConfig({

@@ -6,7 +6,6 @@ import { formatUsd, shortAddress, timeAgo } from "@/lib/format";
 import { useQuoteUsdPrice } from "@/lib/price";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 import { TokenAvatar } from "@/components/TokenAvatar";
-import { ChainBadge } from "@/components/ChainBadge";
 
 export interface TokenRow {
   address: Address;
@@ -45,6 +44,8 @@ export interface TokenRow {
   /** unix ms of the latest live-observed buy (pool Swap watch) — drives the
    *  "Recent buys" recency sort and the card's buy flash. */
   lastBuyAt?: number;
+  /** Launched in "Give the Poor Mode" — shows the lime badge. */
+  poor?: boolean;
 }
 
 function creatorHref(creator: Address): string | null {
@@ -57,7 +58,7 @@ function creatorHref(creator: Address): string | null {
 }
 
 const cardShell =
-  "group card-enter relative flex flex-col overflow-hidden rounded-xl border border-neutral-800/50 bg-neutral-900 shadow-[0_6px_16px_-4px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.02)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CCFF00]/30 hover:shadow-[0_14px_28px_-8px_rgba(0,0,0,0.6),0_0_18px_rgba(204,255,0,0.06),inset_0_1px_0_rgba(255,255,255,0.03)]";
+  "group card-enter relative flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.02)] transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-500/30 hover:shadow-[0_0_20px_rgba(234,179,8,0.15)]";
 
 /** A buy observed within this window renders the flash + "bought" chip. */
 const BUY_FLASH_WINDOW_MS = 10_000;
@@ -66,12 +67,9 @@ export function TokenCard({
   row,
   /** When true, omit the planter profile link (e.g. already on that profile). */
   hideCreatorLink = false,
-  /** Show the chain badge. Set by the combined feed, where rows span chains. */
-  showChain = false,
 }: {
   row: TokenRow;
   hideCreatorLink?: boolean;
-  showChain?: boolean;
 }) {
   const rowChainId = row.chainId ?? DEFAULT_ANALYTICS_CHAIN_ID;
   // Price of THIS row's quote asset — 1 for a stablecoin-gas chain like Arc.
@@ -104,22 +102,22 @@ export function TokenCard({
       >
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-neutral-900 via-neutral-900/40 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#1C1917] via-[#1C1917]/40 to-transparent" />
           <span className="absolute right-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-400/90 backdrop-blur-md">
             Ancient
           </span>
         </div>
         <div className="flex flex-1 flex-col justify-between gap-2 p-3">
           <div className="space-y-0.5">
-            <h3 className="truncate text-sm font-bold text-neutral-100">{row.name || row.symbol}</h3>
-            <div className="font-mono text-[11px] text-[#CCFF00]/70">${row.symbol}</div>
+            <h3 className="truncate text-sm font-bold text-[#E8E1DF]">{row.name || row.symbol}</h3>
+            <div className="font-mono text-[11px] text-[#EAB308]">${row.symbol}</div>
           </div>
           <div className="space-y-1 font-mono text-xs">
-            <p className="font-bold text-neutral-100">
-              {mc} <span className="text-[9px] font-normal text-neutral-500">MC</span>
+            <p className="font-bold text-[#E8E1DF]">
+              {mc} <span className="text-[9px] font-normal text-[#78716C]">MC</span>
             </p>
-            <p className="text-neutral-400">
-              {vol} <span className="text-[9px] font-normal text-neutral-600">VOL</span>
+            <p className="text-[#A8A29E]">
+              {vol} <span className="text-[9px] font-normal text-[#78716C]">VOL</span>
             </p>
           </div>
         </div>
@@ -156,16 +154,21 @@ export function TokenCard({
       >
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-neutral-900 via-neutral-900/40 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#1C1917] via-[#1C1917]/40 to-transparent" />
           {/* Only migration earns a badge; a bonding curve is already told by its
               progress bar, and "Live" said nothing at all. */}
           {migrated && (
-            <span className="absolute left-2 top-2 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-300 backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded bg-[#EAB308] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.3)]">
               🎓 Migrated
             </span>
           )}
+          {row.poor && (
+            <span className="absolute left-2 top-2 rounded border border-[#CCFF00]/40 bg-[#CCFF00]/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#CCFF00] backdrop-blur-md">
+              Give the Poor
+            </span>
+          )}
           {row.createdAt !== undefined && row.createdAt > 0 && (
-            <span className="absolute right-2 top-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[9px] text-neutral-300 backdrop-blur-md">
+            <span className="absolute right-2 top-2 rounded bg-[#2C2928]/90 px-2 py-1 font-mono text-[9px] text-[#E8E1DF] backdrop-blur-md">
               {timeAgo(row.createdAt)}
             </span>
           )}
@@ -177,35 +180,28 @@ export function TokenCard({
         </div>
         <div className="flex flex-1 flex-col justify-between gap-2.5 p-3 pb-1">
           <div className="space-y-0.5">
-            <h3 className="truncate text-sm font-bold text-neutral-100">{row.name}</h3>
+            <h3 className="truncate text-[15px] font-bold leading-tight text-[#E8E1DF]">{row.name}</h3>
             <div className="flex items-center gap-1.5">
-              <div className="truncate font-mono text-[11px] text-[#CCFF00]/70">${row.symbol}</div>
-              {/* Only in the combined feed, where cards span chains. On a
-                  single-chain view the badge would be the same on every card. */}
-              {showChain && <ChainBadge chainId={rowChainId} />}
+              <div className="truncate font-mono text-[11px] text-[#EAB308]">${row.symbol}</div>
             </div>
           </div>
           <div className="space-y-1">
-            <p className="font-mono text-sm font-bold text-neutral-100">
-              {mc} <span className="text-[10px] font-normal text-neutral-500">MC</span>
+            <p className="font-mono text-sm font-bold text-[#E8E1DF]">
+              {mc} <span className="text-[10px] font-normal text-[#78716C]">MC</span>
             </p>
             {/* Pre-bond curve token: show the bonding progress; otherwise the address. */}
             {onCurve ? (
               <div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#221F1E]">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                    className="h-full rounded-full bg-[#EAB308]"
                     style={{ width: `${Math.max(2, progress)}%` }}
                   />
                 </div>
-                <div className="mt-1 flex justify-between font-mono text-[10px] tabular-nums text-neutral-600">
-                  <span>🥔 Curve</span>
-                  <span>{progress.toFixed(0)}% to bond</span>
-                  <span>🎓 Bond</span>
-                </div>
+                <div className="mt-1 text-right font-mono text-[10px] tabular-nums text-[#78716C]">{progress.toFixed(0)}% to bond</div>
               </div>
             ) : (
-              <div className="truncate font-mono text-[9px] text-neutral-600">
+              <div className="truncate font-mono text-[9px] text-[#78716C]">
                 {shortAddress(row.address)}
               </div>
             )}
@@ -214,17 +210,17 @@ export function TokenCard({
       </Link>
       {/* Sibling link (not nested): open planter profile without leaving token nav. */}
       {profile ? (
-        <div className="border-t border-neutral-800/60 px-3 py-2">
+        <div className="border-t border-white/[0.06] px-3 py-2">
           <Link
             href={profile}
-            className="block truncate text-[10px] text-neutral-500 transition-colors hover:text-amber-400 focus-visible:text-amber-400 focus-visible:outline-none"
+            className="block truncate text-[10px] text-[#78716C] transition-colors hover:text-amber-400 focus-visible:text-amber-400 focus-visible:outline-none"
           >
             by {byLabel}
           </Link>
         </div>
       ) : (
-        <div className="border-t border-neutral-800/60 px-3 py-2">
-          <span className="block truncate text-[10px] text-neutral-600">
+        <div className="border-t border-white/[0.06] px-3 py-2">
+          <span className="block truncate text-[10px] text-[#78716C]">
             by {byLabel}
           </span>
         </div>

@@ -254,6 +254,15 @@ export interface ChainConfig {
 }
 
 /**
+ * The live product is Robinhood-only. Arc is pre-wired but OFF by default, so it
+ * never appears in the feed, the chain switcher, or the wallet's network list.
+ * Set NEXT_PUBLIC_ENABLE_ARC=1 to bring Arc (testnet, and mainnet once its id is
+ * set) back into the chain set. Everything downstream derives from CHAINS, so
+ * this one flag governs the feed merge, the switcher, and wagmi together.
+ */
+const ENABLE_ARC = process.env.NEXT_PUBLIC_ENABLE_ARC === "1";
+
+/**
  * SINGLE SOURCE OF TRUTH for supported chains. To add a chain, append one entry
  * here (and deploy the pad + wire contracts/ — see docs/ADDING_A_CHAIN.md). The
  * derived maps below need no edits.
@@ -263,10 +272,10 @@ export const CHAINS: ChainConfig[] = [
     chain: robinhoodChain,
     padAddress: process.env.NEXT_PUBLIC_PAD_ADDRESS_ROBINHOOD,
     curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ROBINHOOD,
-    // PotatoCurvePad 0x006238…194a (open 1.3 ETH / bond 23 ETH, adjustable treasury
-    // share) — deploy block 17543173. The prior curve pad 0x94085E…6069 is kept as a
-    // legacy CURVE pad below so its coins (VLAD etc.) keep resolving and trading.
-    curvePadStartBlock: 17_543_173n,
+    // PotatoCurvePad 0x165105…8241 (open 1.3 ETH / bond 23 ETH, Give-the-Poor
+    // launches) — deploy block 19264637. The prior curve pad 0x006238…194a is kept
+    // as a legacy CURVE pad below so its coins keep resolving and trading.
+    curvePadStartBlock: 19_264_637n,
     // Verified on-chain (a live Uniswap pool's token0) and in Robinhood's docs.
     weth: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
     // Only Robinhood is wired for in-app trading (router + quoter present).
@@ -277,14 +286,11 @@ export const CHAINS: ChainConfig[] = [
     // so its tokens resolve; older direct pads follow in legacyPads.
     padStartBlock: 14_984_800n, // deploy block of the direct pad 0x88bb90…Ca07
     legacyPads: [
-      // ⚠️ POOR-MODE REDEPLOY CHECKLIST: createPoorToken needs a NEW pad (the
-      // live 0x006238…194a has no poorTokenFactory). When you deploy it, you MUST
-      // move the CURRENT pad here as a legacy CURVE pad, or every coin launched on
-      // 0x006238 stops resolving. Uncomment and set its real deploy block:
-      //   { address: "0x00623884A6F2F2D07F805264D39b1c19e0F3194a", startBlock: 17_543_173n, kind: "curve" },
-      // …and repoint curvePadStartBlock + NEXT_PUBLIC_CURVE_PAD_ADDRESS_ROBINHOOD
-      // to the new pad (same repoint as the 0x94085E → 0x006238 move below).
-      //
+      // PRIOR CURVE pad 0x006238…194a — superseded by 0x165105…8241 (Give-the-Poor
+      // launches, deploy block 19264637). Tagged kind:"curve" so its coins keep
+      // resolving via curves() and trading. The stale-client guard blocks new
+      // launches here (the config endpoint now reports the new pad).
+      { address: "0x00623884A6F2F2D07F805264D39b1c19e0F3194a", startBlock: 17_543_173n, kind: "curve" },
       // PRIOR CURVE pad 0x94085E…6069 — superseded by 0x006238…194a (adjustable
       // treasury share). Tagged kind:"curve" so its coins resolve via curves() and
       // keep their bonding-curve behavior. UNCAPPED: it carries the owner + banned
@@ -321,33 +327,34 @@ export const CHAINS: ChainConfig[] = [
     // with "gas price too low, retry".
     feeBufferBps: 15_000n,
   },
-  {
-    // Arc testnet. THE QUOTE ASSET IS USDC, so `weth` here is our own
-    // WrappedNative deployed as WUSDC — Arc ships no wrapped native of its own.
-    //
-    // Arc also ships NO Uniswap: the canonical v3 factory/NPM/router/quoter and
-    // the canonical v4 PoolManager all have zero code there. The whole stack is
-    // ours, provisioned by contracts/scripts/deploy-univ3.ts, so these addresses
-    // come from that deploy rather than from an official deployments page.
-    //
-    // Leave the pad env vars unset until the pad is deployed; the UI then shows
-    // the normal "not deployed" state for this chain rather than breaking.
-    chain: arcTestnetChain,
-    padAddress: undefined, // no legacy direct pad on Arc, and there never will be
-    curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ARC,
-    // Set to the curve pad's deploy block after deploying, so the log scan does
-    // not walk the whole chain. Arc produces ~180k blocks/day at 0.48s.
-    curvePadStartBlock: BigInt(process.env.NEXT_PUBLIC_CURVE_PAD_START_BLOCK_ARC || 0),
-    weth: envAddress(process.env.NEXT_PUBLIC_WRAPPED_NATIVE_ARC),
-    swapRouter: envAddressOpt(process.env.NEXT_PUBLIC_SWAP_ROUTER_ARC),
-    quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_ARC),
-    padStartBlock: 0n,
-    // Our own V3 deployment is not indexed by anyone: no Uniswap interface entry,
-    // no GeckoTerminal, no Dexscreener. Those links stay hidden on Arc, and the
-    // in-app trade widget is the only venue. All three slugs are deliberately
-    // omitted rather than guessed.
-    quoteUsd: "stable", // quote asset is USDC, worth exactly $1
-  },
+  // Arc testnet. Gated off by default (ENABLE_ARC) so the live product stays
+  // Robinhood-only. THE QUOTE ASSET IS USDC, so `weth` here is our own
+  // WrappedNative deployed as WUSDC — Arc ships no wrapped native of its own.
+  //
+  // Arc also ships NO Uniswap: the canonical v3 factory/NPM/router/quoter and
+  // the canonical v4 PoolManager all have zero code there. The whole stack is
+  // ours, provisioned by contracts/scripts/deploy-univ3.ts, so these addresses
+  // come from that deploy rather than from an official deployments page.
+  ...(ENABLE_ARC
+    ? [
+        {
+          chain: arcTestnetChain,
+          padAddress: undefined, // no legacy direct pad on Arc, and there never will be
+          curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ARC,
+          // Set to the curve pad's deploy block after deploying, so the log scan
+          // does not walk the whole chain. Arc produces ~180k blocks/day at 0.48s.
+          curvePadStartBlock: BigInt(process.env.NEXT_PUBLIC_CURVE_PAD_START_BLOCK_ARC || 0),
+          weth: envAddress(process.env.NEXT_PUBLIC_WRAPPED_NATIVE_ARC),
+          swapRouter: envAddressOpt(process.env.NEXT_PUBLIC_SWAP_ROUTER_ARC),
+          quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_ARC),
+          padStartBlock: 0n,
+          // Our own V3 deployment is not indexed by anyone: no Uniswap interface
+          // entry, no GeckoTerminal, no Dexscreener. Those links stay hidden on
+          // Arc, and the in-app trade widget is the only venue.
+          quoteUsd: "stable" as const, // quote asset is USDC, worth exactly $1
+        },
+      ]
+    : []),
   {
     chain: baseSepolia,
     padAddress: process.env.NEXT_PUBLIC_PAD_ADDRESS_BASE_SEPOLIA,
@@ -373,10 +380,11 @@ export const CHAINS: ChainConfig[] = [
     quoter: envAddressOpt(process.env.NEXT_PUBLIC_QUOTER_LOCALHOST),
     quoteUsd: "oracle",
   },
-  // Arc MAINNET. Present only once NEXT_PUBLIC_ARC_MAINNET_CHAIN_ID is set (see
-  // arcChain above), so this is a no-op until Circle ships. Every address is an
-  // env var: when the official Uniswap V3 lands, fill them in and rebuild.
-  ...(arcChain
+  // Arc MAINNET. Present only when Arc is enabled (ENABLE_ARC) AND
+  // NEXT_PUBLIC_ARC_MAINNET_CHAIN_ID is set (see arcChain above), so this is a
+  // no-op until Circle ships. Every address is an env var: when the official
+  // Uniswap V3 lands, fill them in and rebuild.
+  ...(ENABLE_ARC && arcChain
     ? [
         {
           chain: arcChain,

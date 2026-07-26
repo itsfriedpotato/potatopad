@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { ChevronDown, Coins, HandHeart, ImageIcon, Loader2, Lock, Shield, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { bytesToHex, decodeEventLog } from "viem";
@@ -33,8 +33,13 @@ const CREATOR_HALF_PCT = 50;
 const MAX_CREATOR_CUT_PCT = CREATOR_HALF_PCT - 5;
 
 const inputCls =
-  "w-full rounded-lg border border-neutral-800 bg-black px-3 py-2.5 text-sm text-neutral-100 placeholder-neutral-700 outline-none transition-colors focus:border-neutral-600";
-const labelCls = "text-[10px] font-bold uppercase tracking-wider text-neutral-500";
+  "w-full rounded-lg border border-[#373433] bg-[#100E0D] px-4 py-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-[#EAB308] focus:ring-1 focus:ring-[#EAB308]/40";
+const labelCls =
+  "text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC] font-mono";
+
+// Give-the-Poor is hidden from the create form for now (the pad contract still
+// supports it — this only hides the option). Flip to true to re-expose it.
+const SHOW_POOR_OPTION = false;
 
 export default function CreatePage() {
   const router = useRouter();
@@ -98,6 +103,8 @@ export default function CreatePage() {
   const [website, setWebsite] = useState("");
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
+  // Social links live inside Basic Info as a collapsible, closed by default.
+  const [socialsOpen, setSocialsOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [devBuy, setDevBuy] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -283,7 +290,7 @@ export default function CreatePage() {
     };
     const common = { address: curvePad, abi: potatoCurvePadAbi, value: devBuyWei } as const;
     const trimmedName = name.trim();
-    const ticker = symbol.trim().toUpperCase();
+    const ticker = symbol.trim();
 
     // Both entry points launch identically — same locked LP, same treasury cut.
     // createRewardToken additionally splits the creator half with holders;
@@ -323,118 +330,84 @@ export default function CreatePage() {
           : "Plant token";
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="w-full">
       <ConnectGate>
-        <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-5">
-          {/* LEFT: input matrix */}
-          <div className="space-y-5 rounded-xl border border-neutral-800/60 bg-neutral-950 p-5 sm:p-6 md:col-span-3">
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-neutral-100">Plant token</h1>
-              <p className="mt-1 text-xs text-neutral-500">
-                Deploy a fixed-supply token straight into a permanently locked Uniswap V3 position.
-              </p>
-            </div>
+        <div className="mb-8">
+          <h1 className="text-3xl font-extrabold tracking-tight text-[#E8E1DF] md:text-4xl">
+            Plant Token
+          </h1>
+          <p className="mt-2 text-sm text-[#D3C5AC] md:text-base">
+            Deploy a fixed-supply token straight into permanently locked liquidity.
+          </p>
+        </div>
 
-            <form id="plant-form" onSubmit={onSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="name" className={labelCls}>
-                  Token name
-                </label>
-                <input
-                  id="name"
-                  className={`${inputCls} ${nameBlocked ? "border-rose-900/60 bg-rose-950/10 text-rose-300" : ""}`}
-                  placeholder="Mashed Potato"
-                  value={name}
-                  maxLength={48}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+          {/* LEFT: the form, split into section cards */}
+          <form id="plant-form" onSubmit={onSubmit} className="space-y-6 lg:col-span-8">
+            {/* SECTION 1: Basic Info */}
+            <section className="space-y-5 rounded-xl border border-[#373433]/60 bg-[#1D1B1A] p-6">
+              <h3 className="text-lg font-bold text-[#E8E1DF]">Basic Info</h3>
 
-              <div className="space-y-1.5">
-                <label htmlFor="symbol" className={labelCls}>
-                  Symbol / ticker
-                </label>
-                <input
-                  id="symbol"
-                  className={`${inputCls} font-mono uppercase ${symbolBlocked ? "border-rose-900/60 bg-rose-950/10 text-rose-300" : ""}`}
-                  placeholder="MASH"
-                  value={symbol}
-                  maxLength={12}
-                  onChange={(e) => setSymbol(e.target.value)}
-                />
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="name" className={labelCls}>
+                    Token name
+                  </label>
+                  <input
+                    id="name"
+                    className={`${inputCls} ${nameBlocked ? "border-rose-900/60 bg-rose-950/10 text-rose-300" : ""}`}
+                    placeholder="Mashed Potato"
+                    value={name}
+                    maxLength={48}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="symbol" className={labelCls}>
+                    Symbol / ticker
+                  </label>
+                  <input
+                    id="symbol"
+                    className={`${inputCls} font-mono ${symbolBlocked ? "border-rose-900/60 bg-rose-950/10 text-rose-300" : ""}`}
+                    placeholder="MASH"
+                    value={symbol}
+                    maxLength={12}
+                    onChange={(e) => setSymbol(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div className="space-y-1.5">
                 <label className={labelCls}>Logo art</label>
-                <div className="flex gap-3">
-                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-neutral-800 bg-black">
+                <label className="flex cursor-pointer items-center gap-4 rounded-xl border border-dashed border-[#373433] bg-[#100E0D] p-4 transition-colors hover:border-[#EAB308]/50">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#373433] bg-[#0C0A09]">
                     {previewSrc ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={previewSrc} alt="" className="h-full w-full object-cover" />
                     ) : uploading ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-neutral-500" />
+                      <Loader2 className="h-4 w-4 animate-spin text-[#78716C]" />
                     ) : (
-                      <span className="text-neutral-700">—</span>
+                      <ImageIcon className="h-5 w-5 text-[#4F4633]" />
                     )}
                   </div>
-                  <label className="flex flex-1 cursor-pointer items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800">
-                    {uploading ? "Uploading…" : "Upload image"}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
-                      className="hidden"
-                      disabled={uploading}
-                      onChange={handleUpload}
-                    />
-                  </label>
-                </div>
-                {uploadErr && <p className="text-xs text-rose-400">{uploadErr}</p>}
-                <p className="text-[11px] text-neutral-600">
-                  PNG, JPG, GIF, WebP or SVG · up to 10 MB · animated GIFs play.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label htmlFor="twitter" className={labelCls}>
-                    X / Twitter
-                  </label>
+                  <div className="min-w-0">
+                    <span className="block text-sm font-semibold text-[#E8E1DF]">
+                      {uploading ? "Uploading…" : "Upload image"}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-[#78716C]">
+                      PNG, JPG, GIF, WebP or SVG · up to 10 MB · animated GIFs play.
+                    </span>
+                  </div>
                   <input
-                    id="twitter"
-                    className={`${inputCls} text-[11px]`}
-                    placeholder="https://x.com/…"
-                    value={twitter}
-                    onChange={(e) => setTwitter(e.target.value)}
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+                    className="hidden"
+                    disabled={uploading}
+                    onChange={handleUpload}
                   />
-                </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="telegram" className={labelCls}>
-                    Telegram
-                  </label>
-                  <input
-                    id="telegram"
-                    className={`${inputCls} text-[11px]`}
-                    placeholder="https://t.me/…"
-                    value={telegram}
-                    onChange={(e) => setTelegram(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="website" className={labelCls}>
-                  Website (optional)
                 </label>
-                <input
-                  id="website"
-                  className={`${inputCls} text-[11px]`}
-                  placeholder="https://…"
-                  value={website}
-                  onChange={(e) => setWebsite(e.target.value)}
-                />
-                <p className="text-[9px] text-neutral-600">
-                  Leave blank and your coin links to {SITE_URL.replace(/^https?:\/\//, "")}.
-                </p>
+                {uploadErr && <p className="text-xs text-rose-400">{uploadErr}</p>}
               </div>
 
               <div className="space-y-1.5">
@@ -442,7 +415,7 @@ export default function CreatePage() {
                   <label htmlFor="description" className={labelCls}>
                     Description (optional)
                   </label>
-                  <span className="text-[9px] text-neutral-600">
+                  <span className="font-mono text-[10px] text-[#78716C]">
                     {description.length}/{DESCRIPTION_MAX}
                   </span>
                 </div>
@@ -455,18 +428,86 @@ export default function CreatePage() {
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
-                <p className="text-[9px] text-neutral-600">
+                <p className="text-[10px] leading-relaxed text-[#78716C]">
                   Shown on your coin&apos;s page. You&apos;ll sign a free message after launch to
                   save it (no gas).
                 </p>
               </div>
+
+              {/* Social links — collapsed by default to keep the form short. The
+                  values persist in state whether open or closed. */}
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setSocialsOpen((v) => !v)}
+                  aria-expanded={socialsOpen}
+                  className="flex w-full items-center justify-between rounded-lg border border-[#373433]/60 bg-[#100E0D] px-4 py-2.5 text-left transition-colors hover:border-[#4F4633]"
+                >
+                  <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC]">
+                    Social links (optional)
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-[#78716C] transition-transform ${socialsOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+                {socialsOpen && (
+                  <div className="space-y-4">
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label htmlFor="twitter" className={labelCls}>
+                          X / Twitter
+                        </label>
+                        <input
+                          id="twitter"
+                          className={inputCls}
+                          placeholder="x.com/yourhandle"
+                          value={twitter}
+                          onChange={(e) => setTwitter(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label htmlFor="telegram" className={labelCls}>
+                          Telegram
+                        </label>
+                        <input
+                          id="telegram"
+                          className={inputCls}
+                          placeholder="t.me/yourgroup"
+                          value={telegram}
+                          onChange={(e) => setTelegram(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="website" className={labelCls}>
+                        Website (optional)
+                      </label>
+                      <input
+                        id="website"
+                        className={inputCls}
+                        placeholder="yourproject.xyz"
+                        value={website}
+                        onChange={(e) => setWebsite(e.target.value)}
+                      />
+                      <p className="text-[10px] leading-relaxed text-[#78716C]">
+                        Leave blank and your coin links to {SITE_URL.replace(/^https?:\/\//, "")}.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* SECTION 2: Tokenomics */}
+            <section className="space-y-5 rounded-xl border border-[#373433]/60 bg-[#1D1B1A] p-6">
+              <h3 className="text-lg font-bold text-[#E8E1DF]">Tokenomics</h3>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label htmlFor="devbuy" className={labelCls}>
                     Initial dev buy (ETH)
                   </label>
-                  <span className="text-[9px] text-neutral-600">
+                  <span className="font-mono text-[10px] text-[#78716C]">
                     Max {maxDevBuyWei !== undefined ? formatEth(maxDevBuyWei) : "…"} ETH
                   </span>
                 </div>
@@ -496,23 +537,31 @@ export default function CreatePage() {
                 )}
               </div>
 
-              <div className="space-y-3 border-t border-neutral-800/60 pt-4">
+              <div className="space-y-3 border-t border-[#373433]/60 pt-5">
                 <label className={labelCls}>Fee model</label>
-                <div className={`grid gap-2 ${poorSupported ? "grid-cols-3" : "grid-cols-2"}`}>
+                <div className={`grid gap-3 ${poorSupported && SHOW_POOR_OPTION ? "grid-cols-3" : "grid-cols-2"}`}>
                   <button
                     type="button"
                     onClick={() => {
                       setRewardsOn(false);
                       setPoorOn(false);
                     }}
-                    className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    className={`relative rounded-xl border p-4 text-left transition-colors ${
                       !rewardsOn && !poorOn
-                        ? "border-amber-500/60 bg-amber-500/10"
-                        : "border-neutral-800 bg-black hover:border-neutral-700"
+                        ? "border-[#EAB308] bg-[#EAB308]/10"
+                        : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
                     }`}
                   >
-                    <span className="block text-xs font-bold text-neutral-100">Standard</span>
-                    <span className="mt-0.5 block text-[10px] leading-tight text-neutral-500">
+                    {!rewardsOn && !poorOn && (
+                      <span className="absolute right-2 top-2 rounded-full bg-[#EAB308] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#0C0A09]">
+                        Active
+                      </span>
+                    )}
+                    <Wallet
+                      className={`h-5 w-5 ${!rewardsOn && !poorOn ? "text-[#EAB308]" : "text-[#78716C]"}`}
+                    />
+                    <span className="mt-2 block text-sm font-bold text-[#E8E1DF]">Standard</span>
+                    <span className="mt-1 block text-[10px] leading-tight text-[#78716C]">
                       You keep the creator half of fees.
                     </span>
                   </button>
@@ -522,32 +571,52 @@ export default function CreatePage() {
                       setRewardsOn(true);
                       setPoorOn(false);
                     }}
-                    className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    className={`relative rounded-xl border p-4 text-left transition-colors ${
                       rewardsOn && !poorOn
-                        ? "border-amber-500/60 bg-amber-500/10"
-                        : "border-neutral-800 bg-black hover:border-neutral-700"
+                        ? "border-[#EAB308] bg-[#EAB308]/10"
+                        : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
                     }`}
                   >
-                    <span className="block text-xs font-bold text-neutral-100">Holder rewards</span>
-                    <span className="mt-0.5 block text-[10px] leading-tight text-neutral-500">
+                    {rewardsOn && !poorOn && (
+                      <span className="absolute right-2 top-2 rounded-full bg-[#EAB308] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#0C0A09]">
+                        Active
+                      </span>
+                    )}
+                    <Coins
+                      className={`h-5 w-5 ${rewardsOn && !poorOn ? "text-[#EAB308]" : "text-[#78716C]"}`}
+                    />
+                    <span className="mt-2 block text-sm font-bold text-[#E8E1DF]">
+                      Holder rewards
+                    </span>
+                    <span className="mt-1 block text-[10px] leading-tight text-[#78716C]">
                       Holders earn the fees, in ETH.
                     </span>
                   </button>
-                  {poorSupported && (
+                  {poorSupported && SHOW_POOR_OPTION && (
                     <button
                       type="button"
                       onClick={() => {
                         setRewardsOn(true);
                         setPoorOn(true);
                       }}
-                      className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      className={`relative rounded-xl border p-4 text-left transition-colors ${
                         poorOn
-                          ? "border-[#CCFF00]/60 bg-[#CCFF00]/10"
-                          : "border-neutral-800 bg-black hover:border-neutral-700"
+                          ? "border-[#CCFF00] bg-[#CCFF00]/10"
+                          : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
                       }`}
                     >
-                      <span className="block text-xs font-bold text-neutral-100">Give the Poor</span>
-                      <span className="mt-0.5 block text-[10px] leading-tight text-neutral-500">
+                      {poorOn && (
+                        <span className="absolute right-2 top-2 rounded-full bg-[#CCFF00] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#0C0A09]">
+                          Active
+                        </span>
+                      )}
+                      <HandHeart
+                        className={`h-5 w-5 ${poorOn ? "text-[#CCFF00]" : "text-[#78716C]"}`}
+                      />
+                      <span className="mt-2 block text-sm font-bold text-[#E8E1DF]">
+                        Give the Poor
+                      </span>
+                      <span className="mt-1 block text-[10px] leading-tight text-[#78716C]">
                         Poor: 2.5% cap, 9x fees. Rich: 1% cap, 1x fees.
                       </span>
                     </button>
@@ -555,12 +624,12 @@ export default function CreatePage() {
                 </div>
 
                 {rewardsOn && (
-                  <div className="space-y-3 rounded-lg border border-neutral-800/60 bg-black p-3.5">
+                  <div className="space-y-3 rounded-xl border border-[#373433]/60 bg-[#100E0D] p-4">
                     <div className="flex items-baseline justify-between">
                       <label htmlFor="creatorcut" className={labelCls}>
                         Your cut
                       </label>
-                      <span className="font-mono text-xs tabular-nums text-neutral-400">
+                      <span className="font-mono text-xs tabular-nums text-[#D3C5AC]">
                         {creatorCutPct}% of all fees
                       </span>
                     </div>
@@ -572,34 +641,34 @@ export default function CreatePage() {
                       step={5}
                       value={creatorCutPct}
                       onChange={(e) => setCreatorCutPct(Number(e.target.value))}
-                      className="w-full accent-amber-500"
+                      className="w-full accent-[#EAB308]"
                     />
 
                     {/* Live split preview: the three ways a fee can go. */}
-                    <div className="flex h-1.5 overflow-hidden rounded-full bg-neutral-900">
-                      <div className="bg-neutral-700" style={{ width: "50%" }} />
-                      <div className="bg-amber-500" style={{ width: `${creatorCutPct}%` }} />
+                    <div className="flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
+                      <div className="bg-[#78716C]" style={{ width: "50%" }} />
+                      <div className="bg-[#EAB308]" style={{ width: `${creatorCutPct}%` }} />
                       <div className="bg-emerald-500" style={{ width: `${holderCutPct}%` }} />
                     </div>
                     <dl className="grid grid-cols-3 gap-2 text-center">
                       {[
-                        ["Treasury", "50%", "bg-neutral-700"],
-                        ["You", `${creatorCutPct}%`, "bg-amber-500"],
+                        ["Treasury", "50%", "bg-[#78716C]"],
+                        ["You", `${creatorCutPct}%`, "bg-[#EAB308]"],
                         ["Holders", `${holderCutPct}%`, "bg-emerald-500"],
                       ].map(([label, pct, dot]) => (
                         <div key={label}>
-                          <dt className="flex items-center justify-center gap-1 text-[9px] uppercase tracking-wider text-neutral-500">
+                          <dt className="flex items-center justify-center gap-1 text-[9px] uppercase tracking-wider text-[#78716C]">
                             <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
                             {label}
                           </dt>
-                          <dd className="mt-0.5 font-mono text-xs tabular-nums text-neutral-200">
+                          <dd className="mt-0.5 font-mono text-xs tabular-nums text-[#E8E1DF]">
                             {pct}
                           </dd>
                         </div>
                       ))}
                     </dl>
 
-                    <p className="text-[10px] leading-relaxed text-neutral-600">
+                    <p className="text-[10px] leading-relaxed text-[#78716C]">
                       Holders earn pro-rata against circulating supply — hold 1%, earn 1% of the
                       holder share. Credit lands as each swap happens, so holders earn exactly the
                       volume they held through, and keep it even if they sell before anyone
@@ -608,11 +677,73 @@ export default function CreatePage() {
                   </div>
                 )}
               </div>
-            </form>
-          </div>
+            </section>
+          </form>
 
-          {/* RIGHT: shield + submit */}
-          <div className="space-y-4 md:col-span-2 md:sticky md:top-24">
+          {/* RIGHT: preview + submit, shield, stale-client, tx status */}
+          <div className="space-y-6 lg:col-span-4 lg:sticky lg:top-24">
+            {/* (a) Your Token preview + submit */}
+            <div className="space-y-5 rounded-xl border border-white/[0.08] bg-[#1C1917] p-6">
+              <h3 className="text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC] font-mono">
+                Your Token
+              </h3>
+
+              <div className="flex items-center gap-4">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#373433] bg-[#100E0D]">
+                  {previewSrc ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={previewSrc} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <ImageIcon className="h-5 w-5 text-[#4F4633]" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-base font-bold text-[#E8E1DF]">
+                    {name || "Your Token"}
+                  </div>
+                  <div className="truncate font-mono text-sm font-bold text-[#EAB308]">
+                    {symbol || "TICKER"}
+                  </div>
+                </div>
+              </div>
+
+              <dl className="space-y-2.5 border-t border-white/[0.06] pt-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#D3C5AC]">Fee model</dt>
+                  <dd className="font-medium text-[#E8E1DF]">
+                    {poorOn ? "Give the Poor" : rewardsOn ? "Holder rewards" : "Standard"}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#D3C5AC]">Liquidity</dt>
+                  <dd className="flex items-center gap-1 font-medium text-[#E8E1DF]">
+                    <Lock className="h-3.5 w-3.5 text-[#EAB308]" />
+                    Locked
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#D3C5AC]">Dev buy</dt>
+                  <dd className="font-mono font-medium text-[#E8E1DF]">
+                    {devBuy.trim() || "0"} ETH
+                  </dd>
+                </div>
+              </dl>
+
+              <button
+                type="submit"
+                form="plant-form"
+                disabled={!formValid || tx.busy || tx.confirmed || staleClient}
+                className={`w-full rounded-xl py-3.5 text-sm font-bold transition-all ${
+                  formValid && !tx.busy && !tx.confirmed && !staleClient
+                    ? "bg-[#EAB308] text-[#0C0A09] hover:bg-[#F7BE1D]"
+                    : "cursor-not-allowed border border-[#373433] bg-[#221F1E] text-[#78716C]"
+                }`}
+              >
+                {submitLabel}
+              </button>
+            </div>
+
+            {/* (b) Anti-vampire shield */}
             {vampBlocked ? (
               <div className="space-y-1.5 rounded-xl border border-rose-900/40 bg-rose-950/10 p-4">
                 <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-rose-400">
@@ -628,23 +759,25 @@ export default function CreatePage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-1.5 rounded-xl border border-neutral-800/60 bg-neutral-950 p-4">
-                <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-neutral-400">
+              <div className="space-y-2 rounded-xl border border-white/10 bg-[#1C1917] p-4">
+                <h4 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider text-[#EAB308]">
+                  <Shield className="h-4 w-4" />
                   Anti-vampire shield · active
                 </h4>
-                <p className="text-[11px] leading-relaxed text-neutral-500">
+                <p className="text-[11px] leading-relaxed text-[#78716C]">
                   Names and symbols are checked against curated ancient runners, on-chain and in this
                   form, so copycats can&apos;t vamp the originals.
                 </p>
               </div>
             )}
 
+            {/* (c) Stale-client warning */}
             {staleClient && (
               <div className="space-y-2 rounded-xl border border-amber-900/50 bg-amber-950/20 p-4">
                 <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">
                   New version available
                 </h4>
-                <p className="text-[11px] leading-relaxed text-neutral-400">
+                <p className="text-[11px] leading-relaxed text-[#D3C5AC]">
                   The launchpad contract was upgraded since this page loaded. Launching from this
                   tab would plant your token on the retired contract. Reload to launch on the
                   current one — your form entries will be lost, so copy anything you need first.
@@ -652,25 +785,14 @@ export default function CreatePage() {
                 <button
                   type="button"
                   onClick={() => window.location.reload()}
-                  className="w-full rounded-lg bg-amber-500 py-2 text-[11px] font-bold uppercase tracking-widest text-neutral-950 hover:bg-amber-400"
+                  className="w-full rounded-lg bg-amber-500 py-2 text-[11px] font-bold uppercase tracking-widest text-[#0C0A09] hover:bg-amber-400"
                 >
                   Reload page
                 </button>
               </div>
             )}
-            <button
-              type="submit"
-              form="plant-form"
-              disabled={!formValid || tx.busy || tx.confirmed || staleClient}
-              className={`w-full rounded-xl py-3.5 text-xs font-bold uppercase tracking-widest transition-all ${
-                formValid && !tx.busy && !tx.confirmed && !staleClient
-                  ? "bg-amber-500 text-neutral-950 hover:bg-amber-400"
-                  : "cursor-not-allowed border border-neutral-800 bg-neutral-900 text-neutral-600"
-              }`}
-            >
-              {submitLabel}
-            </button>
 
+            {/* (d) Tx status */}
             <TxStatus tx={tx} chainId={chainId} successLabel="Token planted, taking you to its page…" />
           </div>
         </div>

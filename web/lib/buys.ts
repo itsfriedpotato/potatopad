@@ -88,6 +88,11 @@ export function useRecentBuys(pairs: TokenPoolPair[], onBuys?: () => void) {
     onBuysRef.current = onBuys;
   });
 
+  // NOTE: the initial "recent buys" order is seeded by the SERVER feed
+  // (tokenFeed.scanRecentBuys → CreationEvent.lastBuyMs), so there is no
+  // client-side backfill here — every visitor would otherwise re-scan the chain.
+  // This hook only layers LIVE buys (observed forward from mount) on top.
+
   const handleLogs = useCallback((logs: readonly { address: string; args: unknown }[]) => {
     const now = Date.now();
     const fresh: Record<string, BuyTick> = {};

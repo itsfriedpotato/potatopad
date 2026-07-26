@@ -4,33 +4,33 @@ import { PROOF_OF_POTATO_URL } from "@/lib/config";
 
 export function Footer() {
   return (
-    <footer className="border-t border-neutral-800 py-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 px-4 text-xs text-neutral-500 sm:flex-row sm:px-6">
+    <footer className="border-t border-white/[0.08] py-6">
+      <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 px-4 text-xs text-[#78716C] sm:flex-row sm:px-6">
         <div className="flex flex-col items-center gap-1 sm:items-start">
           <p className="flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-amber-500/70" />
-            Potato Pad, open-source MVP, unaudited, demo only.
+            <ShieldCheck className="h-3.5 w-3.5 text-[#F7BE1D]/70" />
+            Potato Pad, open-source, launchpad where the community is welcome to contribute.
           </p>
           <p>
             Tokens listed here are created by third parties.{" "}
-            <span className="text-neutral-400">We do not endorse any token.</span>{" "}
+            <span className="text-[#A8A29E]">We do not endorse any token.</span>{" "}
             <Link
               href="/analytics"
-              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-neutral-200"
+              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
             >
               Analytics
             </Link>
             {" · "}
             <Link
               href="/privacy"
-              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-neutral-200"
+              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
             >
               Privacy
             </Link>
             {" · "}
             <Link
               href="/terms"
-              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-neutral-200"
+              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
             >
               Terms &amp; Disclaimers
             </Link>
@@ -41,9 +41,9 @@ export function Footer() {
             href="https://t.me/potatopad"
             target="_blank"
             rel="noreferrer noopener"
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-neutral-200"
+            className="inline-flex items-center gap-1.5 transition-colors hover:text-[#E8E1DF]"
           >
-            <Send className="h-3.5 w-3.5 text-amber-500/70" />
+            <Send className="h-3.5 w-3.5 text-[#F7BE1D]/70" />
             Community Telegram
           </a>
           {/* Attribution required by the project license — keep this credit visible. */}
@@ -51,7 +51,7 @@ export function Footer() {
             href={PROOF_OF_POTATO_URL}
             target="_blank"
             rel="noreferrer"
-            className="font-medium text-amber-500/90 transition-colors hover:text-amber-400"
+            className="font-medium text-[#EAB308]/90 transition-colors hover:text-[#F7BE1D]"
           >
             Made by proofofpotato.com
           </a>

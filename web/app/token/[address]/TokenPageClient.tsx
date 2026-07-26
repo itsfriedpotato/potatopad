@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink } from "lucide-react";
+import { ArrowLeftRight, BarChart3, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { getAddress, isAddress } from "viem";
@@ -87,8 +87,8 @@ export default function TokenPageClient() {
   if (!token) {
     return (
       <div className="card mx-auto max-w-lg p-8 text-center">
-        <h2 className="text-lg font-bold text-neutral-100">Invalid token address</h2>
-        <p className="mt-2 text-sm text-neutral-400">
+        <h2 className="text-lg font-bold text-[#E8E1DF]">Invalid token address</h2>
+        <p className="mt-2 text-sm text-[#D3C5AC]">
           The URL doesn&apos;t contain a valid address.
         </p>
         <Link href="/" className="btn-secondary mt-5">
@@ -101,8 +101,8 @@ export default function TokenPageClient() {
   if (isError) {
     return (
       <div className="card mx-auto max-w-lg p-8 text-center">
-        <h2 className="text-lg font-bold text-neutral-100">Token not found</h2>
-        <p className="mt-2 text-sm text-neutral-400">
+        <h2 className="text-lg font-bold text-[#E8E1DF]">Token not found</h2>
+        <p className="mt-2 text-sm text-[#D3C5AC]">
           This address isn&apos;t a Potato Pad launch or a known Robinhood token.
         </p>
         <Link href="/" className="btn-secondary mt-5">
@@ -168,8 +168,11 @@ export default function TokenPageClient() {
             <TradeWidget token={token} symbol={symbol} pool={pool} feeTier={ancient.feeTier} chainId={chainId} />
           ) : (
             <div className="card p-5">
-              <h3 className="font-bold text-neutral-100">Trade</h3>
-              <p className="mt-2 text-xs text-neutral-400">
+              <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+                <ArrowLeftRight className="h-4 w-4 text-[#EAB308]" />
+                Trade
+              </h3>
+              <p className="mt-2 text-xs text-[#D3C5AC]">
                 This token has no WETH pool for in-app trading. Trade it on DexScreener.
               </p>
               <a
@@ -185,23 +188,26 @@ export default function TokenPageClient() {
           )}
 
           <div className="card p-5">
-            <h3 className="font-bold text-neutral-100">Stats</h3>
+            <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+              <BarChart3 className="h-4 w-4 text-[#EAB308]" />
+              Stats
+            </h3>
             <dl className="mt-4 space-y-2.5 text-sm">
               <div className="flex items-center justify-between">
-                <dt className="text-neutral-500">Market Cap</dt>
-                <dd className="font-mono text-neutral-100">
+                <dt className="text-[#78716C]">Market Cap</dt>
+                <dd className="font-mono text-[#E8E1DF]">
                   {ancient.fdvUsd > 0 ? formatUsd(ancient.fdvUsd) : "—"}
                 </dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-neutral-500">24h Volume</dt>
-                <dd className="font-mono text-neutral-100">
+                <dt className="text-[#78716C]">24h Volume</dt>
+                <dd className="font-mono text-[#E8E1DF]">
                   {ancient.volume24Usd > 0 ? formatUsd(ancient.volume24Usd) : "—"}
                 </dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-neutral-500">Liquidity</dt>
-                <dd className="font-mono text-neutral-100">
+                <dt className="text-[#78716C]">Liquidity</dt>
+                <dd className="font-mono text-[#E8E1DF]">
                   {ancient.liquidityUsd > 0 ? formatUsd(ancient.liquidityUsd) : "—"}
                 </dd>
               </div>
@@ -210,12 +216,12 @@ export default function TokenPageClient() {
               href={dexUrl}
               target="_blank"
               rel="noreferrer"
-              className="mt-4 inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-amber-400"
+              className="mt-4 inline-flex items-center gap-1 text-xs text-[#78716C] hover:text-[#F7BE1D]"
             >
               View on DexScreener
               <ExternalLink className="h-3 w-3" />
             </a>
-            <p className="mt-3 text-[11px] text-neutral-600">
+            <p className="mt-3 text-[11px] text-[#78716C]">
               Data by GeckoTerminal. This is a pre-existing token, not a PotatoPad launch.
             </p>
           </div>

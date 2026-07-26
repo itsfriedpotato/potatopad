@@ -106,17 +106,17 @@ export function StatsCard({
   // Horizontal strip (exchange-style): one row of stats above the chart.
   if (variant === "strip") {
     return (
-      <div className="card grid grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-neutral-800/70">
+      <div className="card grid grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-white/[0.08]">
         {rows.map((row) => (
           <div key={row.label} className="px-4 py-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC]">
               {row.label}
             </p>
-            <p className="mt-1 font-mono text-base font-bold tabular-nums text-neutral-100">
+            <p className="mt-1 font-mono text-base font-bold tabular-nums text-[#E8E1DF]">
               {row.value}
             </p>
             {row.sub && (
-              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-neutral-600">{row.sub}</p>
+              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-[#78716C]">{row.sub}</p>
             )}
           </div>
         ))}
@@ -126,27 +126,27 @@ export function StatsCard({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-        <Activity className="h-4 w-4 text-amber-500" />
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <Activity className="h-4 w-4 text-[#F7BE1D]" />
         Stats
       </h3>
       <div className="mt-4 grid grid-cols-2 gap-2">
         {rows.map((row) => (
           <div
             key={row.label}
-            className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
+            className="rounded-lg border border-white/[0.08] bg-[#100E0D] p-2.5"
           >
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC]">
               {row.label}
             </p>
-            <p className="mt-1 font-mono text-sm tabular-nums text-neutral-100">{row.value}</p>
+            <p className="mt-1 font-mono text-sm tabular-nums text-[#E8E1DF]">{row.value}</p>
             {row.sub && (
-              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-neutral-500">{row.sub}</p>
+              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-[#78716C]">{row.sub}</p>
             )}
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[11px] text-neutral-600">
+      <p className="mt-3 text-[11px] text-[#78716C]">
         {onCurve
           ? `Live on Uniswap · ${bpsToPercent(progressBps)} of the curve sold toward bond.`
           : "Price & market cap from the Uniswap V3 pool. Live on Uniswap."}

@@ -249,11 +249,11 @@ export function LiquidityCard({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-neutral-100">
-        <Droplets className="h-4 w-4 text-amber-500" />
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <Droplets className="h-4 w-4 text-[#EAB308]" />
         Add LP
       </h3>
-      <p className="mt-2 text-[11px] leading-relaxed text-neutral-500">
+      <p className="mt-2 text-[11px] leading-relaxed text-[#78716C]">
         Pair ETH with ${symbol} in the {POOL_FEE_TIER / 10_000}% Uniswap V3 pool (full
         range) and earn fees on every trade. It&apos;s your own position NFT — separate
         from the locked pad liquidity.
@@ -262,42 +262,47 @@ export function LiquidityCard({
       <ConnectGate requireChainId={chainId}>
         <div className="mt-4">
           <div className="mb-1.5 flex items-center justify-between">
-            <label htmlFor={`lp-${token}`} className="label mb-0">
+            <label
+              htmlFor={`lp-${token}`}
+              className="text-xs font-semibold uppercase tracking-wider text-[#D3C5AC]"
+            >
               You add (ETH)
             </label>
             {ethBalance && (
-              <span className="font-mono text-xs text-neutral-500">
+              <span className="font-mono text-xs text-[#78716C]">
                 Bal {formatEth(ethBalance.value)} ETH
               </span>
             )}
           </div>
-          <input
-            id={`lp-${token}`}
-            className="input font-mono"
-            placeholder="0.0"
-            inputMode="decimal"
-            value={ethIn}
-            onChange={(e) => setEthIn(e.target.value)}
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {["0.1", "0.5", "1"].map((v) => (
+          <div className="rounded-lg border border-white/[0.08] bg-[#100E0D] p-3 transition-colors focus-within:border-[#EAB308] focus-within:ring-1 focus-within:ring-[rgba(234,179,8,0.4)]">
+            <input
+              id={`lp-${token}`}
+              className="w-full bg-transparent font-mono text-base text-[#E8E1DF] placeholder-[#78716C] outline-none"
+              placeholder="0.0"
+              inputMode="decimal"
+              value={ethIn}
+              onChange={(e) => setEthIn(e.target.value)}
+            />
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {["0.1", "0.5", "1"].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setEthIn(v)}
+                  className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[rgba(234,179,8,0.4)] hover:text-[#F7BE1D]"
+                >
+                  {v}
+                </button>
+              ))}
               <button
-                key={v}
                 type="button"
-                onClick={() => setEthIn(v)}
-                className="rounded-md border border-neutral-800 bg-neutral-900 px-2.5 py-1 font-mono text-xs text-neutral-400 transition-colors hover:border-amber-500/40 hover:text-amber-400"
+                onClick={fillMax}
+                disabled={!ethBalance}
+                className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[rgba(234,179,8,0.4)] hover:text-[#F7BE1D] disabled:opacity-50"
               >
-                {v}
+                Max
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={fillMax}
-              disabled={!ethBalance}
-              className="rounded-md border border-neutral-800 bg-neutral-900 px-2.5 py-1 font-mono text-xs text-neutral-400 transition-colors hover:border-amber-500/40 hover:text-amber-400 disabled:opacity-50"
-            >
-              Max
-            </button>
+            </div>
           </div>
 
           {ethIn.trim() !== "" && ethWei === undefined && (
@@ -310,22 +315,22 @@ export function LiquidityCard({
         </div>
 
         {/* pair quote */}
-        <dl className="mt-4 space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950 p-3 text-sm">
+        <dl className="mt-4 space-y-1.5 rounded-lg border border-white/[0.05] bg-[#100E0D] p-3 text-sm">
           <div className="flex justify-between">
-            <dt className="text-neutral-500">Pairing with ≈</dt>
-            <dd className="font-mono text-neutral-100">
+            <dt className="text-[#78716C]">Pairing with ≈</dt>
+            <dd className="font-mono text-[#E8E1DF]">
               {!hasAmount || exceedsBalance ? "-" : `${formatTokens(tokenWei)} ${symbol}`}
             </dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-neutral-500">Your ${symbol} balance</dt>
-            <dd className="font-mono text-neutral-400">
+            <dt className="text-[#78716C]">Your ${symbol} balance</dt>
+            <dd className="font-mono text-[#D3C5AC]">
               {tokenBalance !== undefined ? formatTokens(tokenBalance) : "…"}
             </dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-neutral-500">Range</dt>
-            <dd className="font-mono text-neutral-400">Full range</dd>
+            <dt className="text-[#78716C]">Range</dt>
+            <dd className="font-mono text-[#D3C5AC]">Full range</dd>
           </div>
         </dl>
 
@@ -346,7 +351,7 @@ export function LiquidityCard({
         ) : (
           <button
             type="button"
-            className="btn-primary mt-4 w-full"
+            className="btn mt-4 w-full border border-white/[0.08] bg-[#2C2928] text-[#E8E1DF] hover:border-[rgba(234,179,8,0.4)] hover:bg-[#373433]"
             disabled={!canAdd || addTx.busy}
             onClick={onAdd}
           >
@@ -362,12 +367,12 @@ export function LiquidityCard({
         <TxStatus tx={addTx} chainId={chainId} successLabel="Liquidity added — position NFT minted to your wallet!" />
 
         {/* positions in this pool */}
-        <div className="mt-5 border-t border-neutral-800/60 pt-4">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+        <div className="mt-5 border-t border-white/[0.08] pt-4">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-[#D3C5AC]">
             Your LP positions{mine.length > 0 ? ` (${mine.length})` : ""}
           </h4>
           {mine.length === 0 ? (
-            <p className="mt-2 text-xs text-neutral-600">No positions in this pool yet.</p>
+            <p className="mt-2 text-xs text-[#78716C]">No positions in this pool yet.</p>
           ) : (
             <div className="mt-3 space-y-3">
               {mine.map(({ id, p }) => (
@@ -386,7 +391,7 @@ export function LiquidityCard({
           )}
         </div>
 
-        <p className="mt-3 text-[11px] text-neutral-600">
+        <p className="mt-3 text-[11px] text-[#78716C]">
           Fees accrue to your position NFT and collect in WETH. Slippage floor 5% —
           unused ETH is refunded in the same transaction.
         </p>
@@ -462,16 +467,16 @@ function PositionRow({
   }
 
   return (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-3">
+    <div className="rounded-lg border border-white/[0.05] bg-[#100E0D] p-3">
       <div className="flex items-center justify-between">
-        <span className="font-mono text-xs text-neutral-400">#{id.toString()}</span>
+        <span className="font-mono text-xs text-[#D3C5AC]">#{id.toString()}</span>
         <span
           className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider ${
             fullRange
-              ? "bg-neutral-800 text-neutral-400"
+              ? "bg-[#221F1E] text-[#D3C5AC]"
               : inRange
-                ? "bg-emerald-500/15 text-emerald-400"
-                : "bg-amber-500/15 text-amber-400"
+                ? "bg-[rgba(83,238,216,0.15)] text-[#53EED8]"
+                : "bg-rose-500/15 text-rose-400"
           }`}
         >
           {fullRange ? "Full range" : inRange ? "In range" : "Out of range"}
@@ -479,14 +484,14 @@ function PositionRow({
       </div>
       <dl className="mt-2 space-y-1 text-xs">
         <div className="flex justify-between gap-2">
-          <dt className="shrink-0 text-neutral-500">Holdings</dt>
-          <dd className="truncate font-mono text-neutral-200">
+          <dt className="shrink-0 text-[#78716C]">Holdings</dt>
+          <dd className="truncate font-mono text-[#E8E1DF]">
             {formatEth(held.weth)} ETH · {formatTokens(held.token)} {symbol}
           </dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="shrink-0 text-neutral-500">Fees to claim</dt>
-          <dd className="truncate font-mono text-neutral-200">
+          <dt className="shrink-0 text-[#78716C]">Fees to claim</dt>
+          <dd className="truncate font-mono text-[#E8E1DF]">
             {hasFees
               ? `${formatEth(feeWeth)} WETH · ${formatTokens(feeToken)} ${symbol}`
               : "none yet"}

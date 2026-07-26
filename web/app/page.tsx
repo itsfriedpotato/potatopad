@@ -2,7 +2,7 @@
 
 import { Hourglass, Search, Sprout } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { useReadContracts } from "wagmi";
 import { potatoCurvePadAbi } from "@/lib/abi";
@@ -23,6 +23,7 @@ import { useFlipGrid } from "@/lib/useFlip";
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
+import { TrendingNow } from "@/components/TrendingNow";
 
 /**
  * True once more than one chain has a pad deployed. Drives the per-card chain
@@ -30,7 +31,6 @@ import { TokenCard, type TokenRow } from "@/components/TokenCard";
  * pure noise there.
  */
 const DEPLOYED_CHAINS = SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id));
-const MULTI_CHAIN = DEPLOYED_CHAINS.length > 1;
 /** Discover has something to show as long as ANY chain is deployed. */
 const ANY_CHAIN_DEPLOYED = DEPLOYED_CHAINS.length > 0;
 
@@ -52,7 +52,7 @@ type Slot0 = readonly [bigint, number, number, number, number, number, boolean];
 
 function CardSkeleton() {
   return (
-    <div className="overflow-hidden rounded-xl border border-neutral-800/50 bg-neutral-900">
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917]">
       <div className="skeleton aspect-square w-full rounded-none" />
       <div className="space-y-2 p-3">
         <div className="skeleton h-3 w-2/3" />
@@ -67,7 +67,18 @@ export default function DiscoverPage() {
   const { chainId } = usePad();
   const { query, setQuery } = useSearch();
   const [tab, setTab] = useState<TabId>("growing");
+  // Default to Recent buys: the server feed now supplies a real per-token last-buy
+  // time (lastBuyMs from an on-chain Swap scan), so this shows the genuinely
+  // most-recently-bought coins first, with newest-first as the tie-break for coins
+  // that have no recent buy — instead of the old frozen/arbitrary order.
   const [sort, setSort] = useState<SortId>("recent");
+  // Mount gate: the server has no localStorage so it renders the loading
+  // skeleton; the client's FIRST render must match that, then swap to the
+  // (possibly cached) feed after mount. Without this, the SSR-skeleton vs
+  // client-cached-cards mismatch forces React to throw away and rebuild the whole
+  // tree on every load — a heavy, jank-inducing regeneration.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const isAncientTab = tab === "ancient";
 
   // PotatoPad launches across EVERY deployed chain, spanning all pads (curve +
@@ -222,7 +233,10 @@ export default function DiscoverPage() {
           createdAt: c.timestamp,
           imageURI: c.imageURI,
           volume24Usd: c.volume24Usd,
-          lastBuyAt: lastBuyAt(c.token),
+          // Server-scanned last buy seeds the order on load; the live Swap watch
+          // layers fresher, real-time buys on top (whichever is newer wins).
+          lastBuyAt: Math.max(c.lastBuyMs ?? 0, lastBuyAt(c.token) ?? 0) || undefined,
+          poor: c.poor,
           curve: isCurveTok,
           bonded,
           curveProgressBps: onCurve ? (curveProg ?? 0n) : undefined,
@@ -276,7 +290,13 @@ export default function DiscoverPage() {
           const ba = a.lastBuyAt ?? 0;
           const bb = b.lastBuyAt ?? 0;
           if (bb !== ba) return bb - ba;
-          return (b.volume24Usd ?? 0) - (a.volume24Usd ?? 0);
+          const va = a.volume24Usd ?? 0;
+          const vb = b.volume24Usd ?? 0;
+          if (vb !== va) return vb - va;
+          // Final tie-break: newest first, so tokens with neither a live buy nor
+          // indexed 24h volume get a stable, sensible order instead of the raw
+          // feed order (which read as frozen "fixed positions" on refresh).
+          return (b.createdAt ?? 0) - (a.createdAt ?? 0);
         });
       case "new":
         return [...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
@@ -289,6 +309,20 @@ export default function DiscoverPage() {
         return list;
     }
   }, [activeRows, query, sort, isAncientTab]);
+
+  // "Trending now" rail: the top Growing launches BY MARKET CAP. Deliberately a
+  // DIFFERENT signal from the Recent-buys grid sort so it isn't a duplicate of the
+  // grid's top row — and, because it's value-ranked, low-value/test coins never
+  // surface as "trending" (24h volume is 0 for almost every pool since GT doesn't
+  // index them, so it can't be the signal). Only priced coins qualify, and it's
+  // stable across live buys so the rail doesn't jitter as trades come in.
+  const trending = useMemo(() => {
+    if (isAncientTab) return [];
+    return [...padRows]
+      .filter((r) => (r.marketCapEth ?? 0) > 0)
+      .sort((a, b) => (b.marketCapEth ?? 0) - (a.marketCapEth ?? 0))
+      .slice(0, 5);
+  }, [padRows, isAncientTab]);
 
   // FLIP reorder animation: whenever the visible order changes (a live buy
   // bumping a card, a sort switch, a new launch), moved cards glide instead of
@@ -308,29 +342,36 @@ export default function DiscoverPage() {
 
   // Treat a soft-degraded scan (unavailable) as "still loading", not "empty", so a
   // transient RPC / cold-cache blip never flashes the empty state.
-  const loading = isAncientTab
-    ? (ancientLoading || ancientUnavailable) && ancientTokens.length === 0
-    : (launchLoading || launchUnavailable) && creations.length === 0;
+  const loading =
+    !mounted ||
+    (isAncientTab
+      ? (ancientLoading || ancientUnavailable) && ancientTokens.length === 0
+      : (launchLoading || launchUnavailable) && creations.length === 0);
 
   const segBase = "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors";
 
   return (
     <div className="space-y-5">
+      {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
+          hidden while searching or before the feed has loaded. */}
+      {!isAncientTab && !query.trim() && !loading && trending.length >= 3 && (
+        <TrendingNow rows={trending} chainId={DEFAULT_ANALYTICS_CHAIN_ID} />
+      )}
       {/* Unified header + controls */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-neutral-800/60 bg-neutral-950 p-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight text-neutral-100">
+          <h1 className="text-2xl font-bold text-[#E8E1DF]">
             {isAncientTab ? "Ancient Heritage" : "Explore Sprouts"}
           </h1>
           {isAncientTab && (
-            <p className="mt-1 text-xs text-neutral-500">
+            <p className="mt-1 text-xs text-[#78716C]">
               Verified legacy runners from Noxa. Honored here, protected from copycats.
             </p>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-          <div className="flex gap-1 rounded-xl border border-neutral-800 bg-neutral-900 p-1">
+          <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#221F1E] p-1">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -338,28 +379,31 @@ export default function DiscoverPage() {
                 onClick={() => setTab(t.id)}
                 className={`${segBase} ${
                   tab === t.id
-                    ? "bg-amber-500 text-neutral-950"
-                    : "text-neutral-400 hover:text-neutral-200"
+                    ? "bg-amber-500 text-[#0C0A09]"
+                    : "text-[#A8A29E] hover:text-[#E8E1DF]"
                 }`}
               >
+                {t.id === "growing" && (
+                  <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#53EED8] align-middle" />
+                )}
                 {t.label}
               </button>
             ))}
           </div>
 
           {!isAncientTab && (
-            <div className="flex gap-1 rounded-xl border border-neutral-800 bg-neutral-900 p-1 font-mono">
+            <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#221F1E] p-1 font-mono">
               {SORTS.map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setSort(s.id)}
                   className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
-                    sort === s.id ? "bg-neutral-800 text-white" : "text-neutral-500 hover:text-neutral-300"
+                    sort === s.id ? "bg-[#2C2928] text-[#E8E1DF]" : "text-[#78716C] hover:text-[#A8A29E]"
                   }`}
                 >
                   {s.id === "recent" && (
-                    <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#CCFF00] align-middle shadow-[0_0_6px_#CCFF00] animate-pulse" />
+                    <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#FFB4AB] align-middle shadow-[0_0_6px_#FFB4AB] animate-pulse" />
                   )}
                   {s.label}
                 </button>
@@ -371,25 +415,19 @@ export default function DiscoverPage() {
 
       {/* Mobile search — the header search bar is desktop-only (md:block). */}
       <div className="relative md:hidden">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-600" />
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
         <input
           type="search"
           aria-label="Search coins by name or symbol"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search coins…"
-          className="w-full rounded-xl border border-neutral-800 bg-neutral-950 py-2.5 pl-9 pr-3 text-sm text-neutral-200 placeholder-neutral-600 outline-none focus:border-amber-500/60"
+          className="w-full rounded-xl border border-white/[0.08] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-amber-500/60"
         />
       </div>
 
       {/* Container panel: amber accent for Growing, stone-gray for Ancients */}
-      <div
-        className={`rounded-2xl border bg-neutral-950 p-5 sm:p-6 ${
-          isAncientTab
-            ? "border-neutral-700/40 shadow-[0_0_60px_-30px_rgba(255,255,255,0.08),inset_0_1px_0_rgba(255,255,255,0.03)]"
-            : "border-amber-500/25 shadow-[0_0_70px_-28px_rgba(245,158,11,0.35),inset_0_1px_0_rgba(255,255,255,0.04)]"
-        }`}
-      >
+      <div>
         {loading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {Array.from({ length: 10 }).map((_, i) => (
@@ -401,8 +439,8 @@ export default function DiscoverPage() {
             {isAncientTab ? (
               <>
                 <Hourglass className="mx-auto h-10 w-10 text-amber-600/70" aria-hidden />
-                <h2 className="mt-4 text-lg font-bold text-neutral-100">No ancient tokens yet</h2>
-                <p className="mt-2 text-sm text-neutral-400">
+                <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">No ancient tokens yet</h2>
+                <p className="mt-2 text-sm text-[#A8A29E]">
                   Couldn&apos;t load the pre-existing Robinhood runners right now. Try again in a
                   moment.
                 </p>
@@ -410,8 +448,8 @@ export default function DiscoverPage() {
             ) : (
               <>
                 <Sprout className="mx-auto h-10 w-10 text-green-500/70" aria-hidden />
-                <h2 className="mt-4 text-lg font-bold text-neutral-100">Nothing planted yet</h2>
-                <p className="mt-2 text-sm text-neutral-400">
+                <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">Nothing planted yet</h2>
+                <p className="mt-2 text-sm text-[#A8A29E]">
                   Be the first to plant a coin. It launches straight onto Uniswap V3, live from the
                   first block.
                 </p>
@@ -423,8 +461,8 @@ export default function DiscoverPage() {
           </div>
         ) : visible.length === 0 ? (
           <div className="mx-auto max-w-lg px-6 py-12 text-center">
-            <h2 className="text-lg font-bold text-neutral-100">No coins match</h2>
-            <p className="mt-2 text-sm text-neutral-400">
+            <h2 className="text-lg font-bold text-[#E8E1DF]">No coins match</h2>
+            <p className="mt-2 text-sm text-[#A8A29E]">
               {query.trim()
                 ? `Nothing matches “${query.trim()}” in this patch of the field.`
                 : "Nothing in this patch of the field yet."}
@@ -433,7 +471,7 @@ export default function DiscoverPage() {
         ) : (
           <div ref={gridRef} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {visible.map((row) => (
-              <TokenCard key={`${row.chainId}:${row.address}`} row={row} showChain={MULTI_CHAIN} />
+              <TokenCard key={`${row.chainId}:${row.address}`} row={row} />
             ))}
           </div>
         )}
