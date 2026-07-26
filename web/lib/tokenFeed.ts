@@ -136,15 +136,16 @@ async function scanRecentBuys(
     if (to <= 0n) break;
     ranges.push({ to, from: to > LOG_CHUNK ? to - LOG_CHUNK + 1n : 0n });
   }
-  const windows = await Promise.all(
-    ranges.map((r) =>
-      client
-        .getLogs({ address: pools, event: swapEvent, fromBlock: r.from, toBlock: r.to })
-        .catch(() => []),
-    ),
-  );
+  // Scan windows SEQUENTIALLY, not all at once: only ONE window's logs are held
+  // in memory at a time (then discarded), so a busy pool can't spike the
+  // container's memory. We keep only the tiny latest-buy-block map. Fetching all
+  // 8 windows in parallel held every window's logs at once — enough to OOM a
+  // small container.
   const lastBuyBlock = new Map<string, bigint>();
-  for (const logs of windows) {
+  for (const r of ranges) {
+    const logs = await client
+      .getLogs({ address: pools, event: swapEvent, fromBlock: r.from, toBlock: r.to })
+      .catch(() => []);
     for (const log of logs) {
       const token = poolToToken.get(log.address.toLowerCase());
       if (!token) continue;
@@ -472,15 +473,19 @@ async function scan(chainId: number): Promise<FeedPayload> {
     /* leave all unflagged */
   }
   // Recent-buys signal: scan recent Swaps ONCE (cached) so the client sort has a
-  // real order without every visitor re-scanning. Best-effort.
-  try {
-    const lastBuy = await scanRecentBuys(client, chainId, creations, latest);
-    for (const c of creations) {
-      const ms = lastBuy.get(c.token.toLowerCase());
-      if (ms) c.lastBuyMs = ms;
+  // real order without every visitor re-scanning. Best-effort, with a runtime
+  // kill switch (RECENT_BUYS_SCAN=0) to disable it without a code change if it
+  // ever proves too heavy for the container.
+  if (process.env.RECENT_BUYS_SCAN !== "0") {
+    try {
+      const lastBuy = await scanRecentBuys(client, chainId, creations, latest);
+      for (const c of creations) {
+        const ms = lastBuy.get(c.token.toLowerCase());
+        if (ms) c.lastBuyMs = ms;
+      }
+    } catch {
+      /* leave lastBuyMs unset; Recent buys falls back to newest */
     }
-  } catch {
-    /* leave lastBuyMs unset; Recent buys falls back to newest */
   }
   // A partial scan (some window failed) surfaces as "unavailable" so the client
   // shows a warm cache rather than treating a truncated list as complete.
