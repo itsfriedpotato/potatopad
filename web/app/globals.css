@@ -3,6 +3,15 @@
 @tailwind utilities;
 
 @layer base {
+  /* Mobile safety net: never let a wide child cause sideways page scroll on a
+     phone. `clip` (not `hidden`) so html/body don't become a block-axis
+     scrollport, which would break the sticky Header. Vertical page scroll and
+     the fixed ambient glow are unaffected. */
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     @apply bg-[#0C0A09] text-[#E8E1DF] antialiased selection:bg-amber-500/30;
     font-family: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;

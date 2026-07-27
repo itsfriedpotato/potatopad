@@ -156,7 +156,7 @@ export function TokenHeaderCard({
               </div>
             )}
             {description && (
-              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#D3C5AC]">
+              <p className="mt-3 whitespace-pre-line break-words text-sm leading-relaxed text-[#D3C5AC]">
                 {description}
               </p>
             )}

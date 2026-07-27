@@ -80,7 +80,7 @@ export function TokenChart({
           <iframe
             title="GeckoTerminal pool chart"
             src={embedUrl}
-            className="h-[420px] w-full"
+            className="h-[360px] w-full max-w-full sm:h-[420px]"
             // Warm-tint the GeckoTerminal embed so its default palette reads on the
             // amber/potato theme (dark bg + sepia/hue-shift toward amber).
             style={{

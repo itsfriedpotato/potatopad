@@ -539,7 +539,7 @@ export default function CreatePage() {
 
               <div className="space-y-3 border-t border-[#373433]/60 pt-5">
                 <label className={labelCls}>Fee model</label>
-                <div className={`grid gap-3 ${poorSupported && SHOW_POOR_OPTION ? "grid-cols-3" : "grid-cols-2"}`}>
+                <div className={`grid gap-3 ${poorSupported && SHOW_POOR_OPTION ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2"}`}>
                   <button
                     type="button"
                     onClick={() => {

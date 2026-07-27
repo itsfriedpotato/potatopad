@@ -322,19 +322,19 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
       <div className="mb-6 overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917]">
         <div className="h-28 bg-gradient-to-br from-[#2C2928] to-[#1C1917] md:h-32" />
         <div className="px-5 pb-5">
-          <div className="-mt-12 flex flex-wrap items-end justify-between gap-4">
+          <div className="-mt-12 flex flex-wrap items-end justify-start gap-4 sm:justify-between">
             <ProfileAvatar
               address={address}
               avatarUrl={profile?.avatarUrl}
               size="lg"
               className="ring-4 ring-[#1C1917]"
             />
-            <div className="flex flex-wrap items-center gap-2 pb-1">
+            <div className="flex w-full flex-wrap items-center gap-2 pb-1 sm:w-auto">
               {isYou && profile && (
                 <button
                   type="button"
                   onClick={() => setEditing(true)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308]"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308] sm:min-h-0"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                   Edit profile
@@ -343,7 +343,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
               <button
                 type="button"
                 onClick={shareProfile}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308]"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308] sm:min-h-0"
               >
                 <Share2 className="h-3.5 w-3.5" />
                 Share profile
@@ -448,7 +448,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
               type="button"
               disabled={safePage <= 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="rounded-lg border border-[#4F4633] px-3 py-1.5 text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-40 disabled:hover:border-[#4F4633]"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#4F4633] px-3 py-1.5 text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-40 disabled:hover:border-[#4F4633] sm:min-h-0"
             >
               Prev
             </button>
@@ -459,7 +459,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
               type="button"
               disabled={safePage >= pageCount - 1}
               onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-              className="rounded-lg border border-[#4F4633] px-3 py-1.5 text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-40 disabled:hover:border-[#4F4633]"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#4F4633] px-3 py-1.5 text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-40 disabled:hover:border-[#4F4633] sm:min-h-0"
             >
               Next
             </button>

@@ -41,7 +41,7 @@ export function Footer() {
             href="https://t.me/potatopad"
             target="_blank"
             rel="noreferrer noopener"
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-[#E8E1DF]"
+            className="inline-flex items-center gap-1.5 py-2 transition-colors hover:text-[#E8E1DF] sm:py-0"
           >
             <Send className="h-3.5 w-3.5 text-[#F7BE1D]/70" />
             Community Telegram
@@ -51,7 +51,7 @@ export function Footer() {
             href={PROOF_OF_POTATO_URL}
             target="_blank"
             rel="noreferrer"
-            className="font-medium text-[#EAB308]/90 transition-colors hover:text-[#F7BE1D]"
+            className="py-2 font-medium text-[#EAB308]/90 transition-colors hover:text-[#F7BE1D] sm:py-0"
           >
             Made by proofofpotato.com
           </a>

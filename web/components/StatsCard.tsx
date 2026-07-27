@@ -112,11 +112,13 @@ export function StatsCard({
             <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC]">
               {row.label}
             </p>
-            <p className="mt-1 font-mono text-base font-bold tabular-nums text-[#E8E1DF]">
+            <p className="mt-1 break-words font-mono text-base font-bold tabular-nums text-[#E8E1DF]">
               {row.value}
             </p>
             {row.sub && (
-              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-[#78716C]">{row.sub}</p>
+              <p className="mt-0.5 break-words font-mono text-[10px] tabular-nums text-[#78716C]">
+                {row.sub}
+              </p>
             )}
           </div>
         ))}
@@ -139,9 +141,13 @@ export function StatsCard({
             <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC]">
               {row.label}
             </p>
-            <p className="mt-1 font-mono text-sm tabular-nums text-[#E8E1DF]">{row.value}</p>
+            <p className="mt-1 break-words font-mono text-sm tabular-nums text-[#E8E1DF]">
+              {row.value}
+            </p>
             {row.sub && (
-              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-[#78716C]">{row.sub}</p>
+              <p className="mt-0.5 break-words font-mono text-[10px] tabular-nums text-[#78716C]">
+                {row.sub}
+              </p>
             )}
           </div>
         ))}

@@ -485,13 +485,13 @@ function PositionRow({
       <dl className="mt-2 space-y-1 text-xs">
         <div className="flex justify-between gap-2">
           <dt className="shrink-0 text-[#78716C]">Holdings</dt>
-          <dd className="truncate font-mono text-[#E8E1DF]">
+          <dd className="min-w-0 truncate font-mono text-[#E8E1DF]">
             {formatEth(held.weth)} ETH · {formatTokens(held.token)} {symbol}
           </dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt className="shrink-0 text-[#78716C]">Fees to claim</dt>
-          <dd className="truncate font-mono text-[#E8E1DF]">
+          <dd className="min-w-0 truncate font-mono text-[#E8E1DF]">
             {hasFees
               ? `${formatEth(feeWeth)} WETH · ${formatTokens(feeToken)} ${symbol}`
               : "none yet"}

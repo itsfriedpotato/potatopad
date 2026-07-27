@@ -143,7 +143,7 @@ export function HolderRewardsCard({
         <p className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
           Your claimable
         </p>
-        <p className="mt-1 font-mono text-2xl tabular-nums text-[#53EED8]">
+        <p className="mt-1 break-words font-mono text-2xl tabular-nums text-[#53EED8]">
           {formatEth(pending)}
           <span className="ml-1 text-sm text-[#78716C]">ETH</span>
         </p>
@@ -199,7 +199,7 @@ function Stat({ label, value }: { label: string; value: string }) {
       <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
         {label}
       </dt>
-      <dd className="mt-1 font-mono text-sm tabular-nums text-[#E8E1DF]">{value}</dd>
+      <dd className="mt-1 break-words font-mono text-sm tabular-nums text-[#E8E1DF]">{value}</dd>
     </div>
   );
 }
