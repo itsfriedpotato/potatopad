@@ -6,8 +6,9 @@
 // and minimum USD size client-side.
 
 import { ArrowLeftRight } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
-import type { Address } from "viem";
+import { getAddress, isAddress, type Address } from "viem";
 import { txUrl, ZERO_ADDRESS } from "@/lib/config";
 import { formatUsd, imageProxyCandidates, shortAddress, timeAgo } from "@/lib/format";
 import { useProfiles, type Profile } from "@/lib/profile/useProfile";
@@ -73,6 +74,20 @@ function AccountAvatar({ address, avatarUrl }: { address: string; avatarUrl?: st
 
 const TH = "px-3 py-2 text-left font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC] whitespace-nowrap";
 const TD = "px-3 py-2.5 whitespace-nowrap align-middle";
+
+/**
+ * A registered trader's account links to their planter/profile page. Guard
+ * getAddress so a malformed account can never throw: bail to null (plain text)
+ * when it isn't a valid address. Same route + guarding as TokenCard/TokenHeaderCard.
+ */
+function profileHref(account: string): string | null {
+  if (!isAddress(account)) return null;
+  try {
+    return `/creator/${getAddress(account)}`;
+  } catch {
+    return null;
+  }
+}
 
 export function TradesCard({
   token,
@@ -303,6 +318,9 @@ function TradeRow({
   // back to the short address for everyone else.
   const registered = !!profile?.isCustom;
   const displayName = registered ? profile!.username : shortAddress(t.account);
+  // Registered traders link to their profile; everyone else stays plain text.
+  // The guard means a bad address just yields null (no link), never a throw.
+  const href = registered ? profileHref(t.account) : null;
   // Badge the row when the trader is the token's creator. Guard against a
   // missing or zero-address creator so unknown-creator tokens never mis-badge.
   const isCreator =
@@ -313,10 +331,27 @@ function TradeRow({
     <tr className="border-b border-white/[0.04] transition-colors hover:bg-white/[0.02]">
       <td className={TD}>
         <span className="flex items-center gap-2" title={t.account}>
-          <AccountAvatar address={t.account} avatarUrl={profile?.avatarUrl} />
-          <span className="max-w-[140px] truncate font-mono text-xs text-[#D3C5AC]">
-            {displayName}
-          </span>
+          {(() => {
+            const identity = (
+              <>
+                <AccountAvatar address={t.account} avatarUrl={profile?.avatarUrl} />
+                <span
+                  className={`max-w-[140px] truncate font-mono text-xs text-[#D3C5AC]${
+                    href ? " transition-colors group-hover/acct:text-[#F7BE1D]" : ""
+                  }`}
+                >
+                  {displayName}
+                </span>
+              </>
+            );
+            return href ? (
+              <Link href={href} className="group/acct flex min-w-0 items-center gap-2">
+                {identity}
+              </Link>
+            ) : (
+              identity
+            );
+          })()}
           {isCreator && (
             <span className="ml-0.5 inline-flex shrink-0 items-center gap-0.5 rounded bg-[#53EED8]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#53EED8]">
               creator

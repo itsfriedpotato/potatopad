@@ -58,6 +58,13 @@ export function HolderRewardsCard({
   const enabled = rewardTerms?.[0] === true;
   const creatorBps = Number(rewardTerms?.[1] ?? 0);
 
+  // Fee split in rewards-pool terms, framed exactly like the /create form (the
+  // treasury's fixed 50% is hidden). creatorBps is the creator's cut of TOTAL
+  // WETH fees (0..<5000); the rewards pool is the other 50% (5000 bps), so the
+  // creator's slice of that pool is creatorBps / 50 (0..90). Whole percents.
+  const creatorPct = Math.round(creatorBps / 50);
+  const holderPct = 100 - creatorPct;
+
   const { data } = useReadContracts({
     contracts: [
       { address: token, abi: potatoRewardTokenAbi, functionName: "totalRewarded" },
@@ -139,7 +146,21 @@ export function HolderRewardsCard({
         credited as the swaps happen, so it tracks exactly what you held through.
       </p>
 
-      <div className="mt-4 rounded-lg border border-[#53EED8]/20 bg-[#100E0D] p-3.5">
+      {/* The rewards-pool split (treasury's fixed half hidden), same framing as /create. */}
+      <div className="mt-4 rounded-lg border border-[#373433]/60 bg-[#100E0D] p-3.5">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+          Fee split
+        </span>
+        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
+          <div className="bg-[#EAB308]" style={{ width: `${creatorPct}%` }} />
+          <div className="bg-emerald-500" style={{ width: `${holderPct}%` }} />
+        </div>
+        <p className="mt-2 font-mono text-[10px] tabular-nums text-[#78716C]">
+          {creatorPct > 0 ? `Holders ${holderPct}% · Creator ${creatorPct}%` : "Holders 100%"}
+        </p>
+      </div>
+
+      <div className="mt-3 rounded-lg border border-[#53EED8]/20 bg-[#100E0D] p-3.5">
         <p className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
           Your claimable
         </p>

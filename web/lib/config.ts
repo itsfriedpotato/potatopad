@@ -272,10 +272,10 @@ export const CHAINS: ChainConfig[] = [
     chain: robinhoodChain,
     padAddress: process.env.NEXT_PUBLIC_PAD_ADDRESS_ROBINHOOD,
     curvePadAddress: process.env.NEXT_PUBLIC_CURVE_PAD_ADDRESS_ROBINHOOD,
-    // PotatoCurvePad 0x165105…8241 (open 1.3 ETH / bond 23 ETH, Give-the-Poor
-    // launches) — deploy block 19264637. The prior curve pad 0x006238…194a is kept
-    // as a legacy CURVE pad below so its coins keep resolving and trading.
-    curvePadStartBlock: 19_264_637n,
+    // PotatoCurvePad 0xbE2aCD…9d4B (open 1.3 ETH / bond 23 ETH, Give-the-Poor now
+    // hard-locked at creator=0 on-chain). Deploy block 20461687. The prior curve pad
+    // 0x165105…8241 is kept as a legacy CURVE pad below so its coins keep resolving.
+    curvePadStartBlock: 20_461_687n,
     // Verified on-chain (a live Uniswap pool's token0) and in Robinhood's docs.
     weth: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
     // Only Robinhood is wired for in-app trading (router + quoter present).
@@ -286,6 +286,11 @@ export const CHAINS: ChainConfig[] = [
     // so its tokens resolve; older direct pads follow in legacyPads.
     padStartBlock: 14_984_800n, // deploy block of the direct pad 0x88bb90…Ca07
     legacyPads: [
+      // PRIOR CURVE pad 0x165105…8241 — superseded by 0xbE2aCD…9d4B (Give-the-Poor now
+      // hard-locked at creator=0 on-chain). Tagged kind:"curve" so its coins keep
+      // resolving via curves() and trading. UNCAPPED like the other retired curve
+      // pads; the stale-client guard blocks new launches here.
+      { address: "0x1651056D39141717179581fF5305b0EF45C68241", startBlock: 19_264_637n, kind: "curve" },
       // PRIOR CURVE pad 0x006238…194a — superseded by 0x165105…8241 (Give-the-Poor
       // launches, deploy block 19264637). Tagged kind:"curve" so its coins keep
       // resolving via curves() and trading. The stale-client guard blocks new
