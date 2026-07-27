@@ -46,7 +46,7 @@ export function Header() {
 
   return (
     <header className="relative z-50 border-b border-white/[0.08] bg-[#0C0A09]/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-4 px-4 sm:px-6">
+      <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-6 px-6 sm:px-8">
         <Link href="/" className="flex shrink-0 items-center gap-2">
           <img src="/logo.png" alt="PotatoPad" className="h-11 w-auto" />
           <span className="flex flex-col leading-none">
@@ -68,11 +68,11 @@ export function Header() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search coins by name or symbol…"
-            className="w-full rounded-full border border-white/[0.08] bg-[#221F1E] py-2 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
+            className="w-full rounded-full border border-white/[0.08] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
           />
         </div>
 
-        <nav className="ml-auto flex items-center gap-1 md:ml-0">
+        <div className="ml-auto flex items-center gap-3 md:ml-0">
           <Link
             href="/"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
@@ -91,9 +91,8 @@ export function Header() {
           >
             Create +
           </Link>
-        </nav>
 
-        <ConnectButton.Custom>
+          <ConnectButton.Custom>
           {({ account, chain, openAccountModal, openChainModal, openConnectModal, mounted }) => {
             const ready = mounted;
             const isConnected = ready && account && chain;
@@ -136,7 +135,8 @@ export function Header() {
               </div>
             );
           }}
-        </ConnectButton.Custom>
+          </ConnectButton.Custom>
+        </div>
       </div>
     </header>
   );
