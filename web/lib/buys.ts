@@ -6,11 +6,17 @@
 // front of the grid; sells are ignored by design.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Address } from "viem";
-import { useWatchContractEvent } from "wagmi";
+import { parseAbiItem, type Address } from "viem";
+import { usePublicClient } from "wagmi";
 import { SUPPORTED_CHAINS, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
-import { tokenIsToken0, uniswapV3SwapEventAbi } from "@/lib/pool";
+import { tokenIsToken0 } from "@/lib/pool";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
+
+// Uniswap V3 Swap — scanned by the getLogs poll below to detect buys (the quote
+// asset going INTO the pool).
+const swapEvent = parseAbiItem(
+  "event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
+);
 
 /** Faster than the global 30s wagmi poll so a buy feels live: one getLogs poll
  *  per interval per chain per visitor, independent of pool count. (The /api/rpc
@@ -119,15 +125,50 @@ export function useRecentBuys(pairs: TokenPoolPair[], onBuys?: () => void) {
     const key = poolsKeyByChain[chain.id] ?? "";
     /* eslint-disable react-hooks/rules-of-hooks */
     const pools = useMemo(() => (key ? (key.split(",") as Address[]) : []), [key]);
-    useWatchContractEvent({
-      address: pools,
-      abi: uniswapV3SwapEventAbi,
-      eventName: "Swap",
-      chainId: chain.id,
-      enabled: pools.length > 0,
-      pollingInterval: BUYS_POLL_MS,
-      onLogs: handleLogs as never,
-    });
+    const client = usePublicClient({ chainId: chain.id });
+    // Manual getLogs poll — NOT wagmi's watchContractEvent. That hook reads the
+    // head block via getBlockNumber(), which viem caches at the client's
+    // cacheTime; our wagmi client's cacheTime defaults to its 30s pollingInterval
+    // (load-bearing, kept as-is). So a buy only surfaced when that 30s-stale block
+    // advanced, no matter the poll interval — the "takes a while" lag. Here every
+    // tick fetches a FRESH head (cacheTime: 0) and scans the new range, so a buy
+    // shows within one BUYS_POLL_MS. On error it just no-ops and the server-scan
+    // seed (lastBuyMs) still drives the order, so this can only add freshness.
+    useEffect(() => {
+      if (!client || pools.length === 0) return;
+      let lastBlock: bigint | undefined;
+      let stopped = false;
+      const MAX_LOOKBACK = 9_000n; // one getLogs chunk; caps a backgrounded-tab gap
+      const tick = async () => {
+        if (stopped) return;
+        try {
+          const latest = await client.getBlockNumber({ cacheTime: 0 });
+          if (lastBlock === undefined) {
+            // Seed a short lookback so a buy just before mount still registers.
+            lastBlock = latest > 300n ? latest - 300n : 0n;
+          }
+          if (latest <= lastBlock) return; // no new blocks yet
+          let from = lastBlock + 1n;
+          if (latest - from > MAX_LOOKBACK) from = latest - MAX_LOOKBACK;
+          const logs = await client.getLogs({
+            address: pools,
+            event: swapEvent,
+            fromBlock: from,
+            toBlock: latest,
+          });
+          lastBlock = latest;
+          if (logs.length) handleLogs(logs as never);
+        } catch {
+          // transient RPC error — retry next tick without advancing lastBlock
+        }
+      };
+      void tick();
+      const id = setInterval(() => void tick(), BUYS_POLL_MS);
+      return () => {
+        stopped = true;
+        clearInterval(id);
+      };
+    }, [client, pools, handleLogs]);
     /* eslint-enable react-hooks/rules-of-hooks */
   }
 
