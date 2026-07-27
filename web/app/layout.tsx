@@ -17,13 +17,31 @@ import { Header } from "@/components/Header";
 import { SearchProvider } from "@/components/SearchContext";
 import { SITE_URL } from "@/lib/config";
 
+const SITE_TITLE = "PotatoPad: plant a coin, live on Uniswap V3";
+const SITE_DESCRIPTION =
+  "Launch a coin and it goes straight into a permanently locked Uniswap V3 position, live and tradable from the first block. Reward holders in ETH or give to the poor.";
+
 export const metadata: Metadata = {
-  // Absolute base for OG/Twitter image URLs (per-token cards live under
-  // /token/[address]/opengraph-image). Override via NEXT_PUBLIC_SITE_URL.
+  // Absolute base for OG/Twitter image URLs. The root social card lives at
+  // /opengraph-image (app/opengraph-image.tsx) and per-token cards under
+  // /token/[address]/opengraph-image. Override via NEXT_PUBLIC_SITE_URL.
   metadataBase: new URL(SITE_URL),
-  title: "PotatoPad: plant a coin, live on Uniswap V3",
-  description:
-    "Single-sided token launchpad: plant a coin and it launches straight into a locked Uniswap V3 position, live and tradable from the first block. Open-source MVP, demo only.",
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  // Next injects the file-based og/twitter images automatically; we only set
+  // the copy here (same convention as the token route's generateMetadata).
+  openGraph: {
+    type: "website",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    siteName: "PotatoPad",
+    url: SITE_URL,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
 };
 
 export const viewport: Viewport = {

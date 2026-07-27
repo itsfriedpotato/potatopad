@@ -92,6 +92,11 @@ export function LiquidityCard({
 
   // ---- add form state ----
   const [ethIn, setEthIn] = useState("");
+  // "grow" adds to the wallet's existing full-range position; "new" mints a
+  // fresh NFT. Defaults to growing (resolved to `willIncrease` once positions
+  // load) so repeatedly adding LP compounds ONE position instead of spawning
+  // more. Falls back to minting when the wallet has no position yet.
+  const [mode, setMode] = useState<"grow" | "new">("grow");
   const ethWei = tryParseEther(ethIn);
   const hasAmount = ethWei !== undefined && ethWei > 0n;
   const tokenWei =
@@ -170,6 +175,31 @@ export function LiquidityCard({
       return pairMatch && fee === POOL_FEE_TIER && (liquidity > 0n || owed0 > 0n || owed1 > 0n);
     });
 
+  // The wallet's existing FULL-RANGE position in this pool, if any. Adding more
+  // should GROW this NFT (increaseLiquidity) rather than mint another one. When
+  // the wallet already holds several (from earlier mint-only adds — the exact
+  // "it creates new pools" symptom), grow the one with the most liquidity so the
+  // deepest position keeps compounding.
+  //
+  // SAFETY: every id here comes from tokenOfOwnerByIndex(user, …) above, so it is
+  // provably owned by the connected wallet. `increaseLiquidity` has NO on-chain
+  // owner check, so adding to a stranger's id would silently donate liquidity —
+  // we therefore never expose an arbitrary tokenId. The pad's locked position is
+  // owned by the locker, so it can never appear in this list.
+  const existingId = mine
+    .filter(
+      ({ p }) =>
+        !!p && Number(p[5]) === FULL_RANGE.tickLower && Number(p[6]) === FULL_RANGE.tickUpper,
+    )
+    .sort((a, b) => {
+      const la = (a.p?.[7] as bigint | undefined) ?? 0n;
+      const lb = (b.p?.[7] as bigint | undefined) ?? 0n;
+      return la > lb ? -1 : la < lb ? 1 : 0;
+    })[0]?.id;
+  // Resolve intent for THIS render; both the button label and the tx path read
+  // this one value so they can never disagree.
+  const willIncrease = existingId !== undefined && mode === "grow";
+
   if (pool === ZERO_ADDRESS || pad === ZERO_ADDRESS) return null;
 
   /** Deadline vs the CHAIN's clock (block.timestamp), not the browser's — same
@@ -206,6 +236,37 @@ export function LiquidityCard({
     const deadline = await lpDeadline();
     const minEth = withSlippage(ethWei, LP_SLIPPAGE_BPS);
     const minToken = withSlippage(tokenWei, LP_SLIPPAGE_BPS);
+
+    // GROW the existing position. A full-range add needs BOTH sides in the pool's
+    // current ratio (tokenWei is quoted from live slot0); sending one side or a
+    // mismatched ratio is what reverts and makes wallets show a huge "network
+    // fee". ETH is wrapped inside the NPM (multicall + refundETH), so only the
+    // launched token needs an ERC20 approval — already gated above.
+    if (willIncrease && existingId !== undefined) {
+      const incParams = {
+        tokenId: existingId,
+        amount0Desired: wethIsToken0 ? ethWei : tokenWei,
+        amount1Desired: wethIsToken0 ? tokenWei : ethWei,
+        amount0Min: wethIsToken0 ? minEth : minToken,
+        amount1Min: wethIsToken0 ? minToken : minEth,
+        deadline,
+      };
+      const incData = encodeFunctionData({
+        abi: NPM_ABI,
+        functionName: "increaseLiquidity",
+        args: [incParams],
+      });
+      const refundInc = encodeFunctionData({ abi: NPM_ABI, functionName: "refundETH" });
+      addTx.writeContract({
+        address: npm,
+        abi: NPM_ABI,
+        functionName: "multicall",
+        args: [[incData, refundInc]],
+        value: ethWei,
+      });
+      return;
+    }
+
     const params = wethIsToken0
       ? {
           token0: weth,
@@ -329,6 +390,45 @@ export function LiquidityCard({
           </div>
         </dl>
 
+        {/* Destination: grow the existing position or mint a new one. Only shown
+            once the wallet actually has a position to grow. */}
+        {existingId !== undefined && (
+          <div className="mt-4">
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[#D3C5AC]">
+              Destination
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#100E0D] p-1">
+              <button
+                type="button"
+                onClick={() => setMode("grow")}
+                className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "grow"
+                    ? "bg-[#2C2928] text-[#F7BE1D]"
+                    : "text-[#78716C] hover:text-[#D3C5AC]"
+                }`}
+              >
+                Add to #{existingId.toString()}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("new")}
+                className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "new"
+                    ? "bg-[#2C2928] text-[#F7BE1D]"
+                    : "text-[#78716C] hover:text-[#D3C5AC]"
+                }`}
+              >
+                New position
+              </button>
+            </div>
+            <p className="mt-1.5 text-[11px] text-[#78716C]">
+              {willIncrease
+                ? "Grows your existing position, no new NFT."
+                : "Mints a separate position NFT."}
+            </p>
+          </div>
+        )}
+
         {/* CTA ladder */}
         {needsApproval ? (
           <button
@@ -354,12 +454,22 @@ export function LiquidityCard({
               ? "Confirm in wallet…"
               : addTx.isConfirming
                 ? "Adding liquidity…"
-                : "Add liquidity"}
+                : willIncrease && existingId !== undefined
+                  ? `Add to position #${existingId.toString()}`
+                  : "Add liquidity"}
           </button>
         )}
 
         <TxStatus tx={approveTx} chainId={chainId} successLabel="Approval confirmed, you can add now." />
-        <TxStatus tx={addTx} chainId={chainId} successLabel="Liquidity added — position NFT minted to your wallet!" />
+        <TxStatus
+          tx={addTx}
+          chainId={chainId}
+          successLabel={
+            willIncrease
+              ? "Liquidity added to your position!"
+              : "Liquidity added — position NFT minted to your wallet!"
+          }
+        />
 
         {/* positions in this pool */}
         <div className="mt-5 border-t border-white/[0.08] pt-4">

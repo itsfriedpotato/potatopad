@@ -9,6 +9,11 @@ import { parseAbi } from "viem";
 /** NonfungiblePositionManager surface used by the ADD LP card. */
 export const NPM_ABI = parseAbi([
   "function mint((address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)",
+  // Adds to an EXISTING position (grow the same NFT instead of minting a new
+  // one). Payable and, like mint, wraps native ETH for the WETH side inside the
+  // NPM via the periphery `pay()` path, so a `multicall([increaseLiquidity,
+  // refundETH])` with a `value` needs only the launched token's ERC20 approval.
+  "function increaseLiquidity((uint256 tokenId, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint128 liquidity, uint256 amount0, uint256 amount1)",
   "function multicall(bytes[] data) payable returns (bytes[] results)",
   "function refundETH() payable",
   // Reading a wallet's positions.
