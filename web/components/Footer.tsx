@@ -22,6 +22,13 @@ export function Footer() {
             </Link>
             {" · "}
             <Link
+              href="/feedback"
+              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
+            >
+              Feedback
+            </Link>
+            {" · "}
+            <Link
               href="/privacy"
               className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
             >

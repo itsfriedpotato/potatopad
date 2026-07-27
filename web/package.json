@@ -7,6 +7,7 @@
     "build": "next build",
     "migrate": "node scripts/migrate.mjs",
     "start": "node scripts/migrate.mjs && next start",
+    "typecheck:keeper": "tsc --noEmit -p tsconfig.keepercheck.json",
     "test": "tsx --test lib/padStats.test.ts lib/lp.test.ts lib/poor/pnl.test.ts"
   },
   "dependencies": {

@@ -3,6 +3,14 @@
 // Kept separate from lib/config.ts: RainbowKit's getDefaultConfig is
 // client-only, and config.ts is also imported by server components.
 import { getDefaultConfig } from "@rainbow-me/rainbowkit";
+import {
+  rabbyWallet,
+  metaMaskWallet,
+  rainbowWallet,
+  coinbaseWallet,
+  walletConnectWallet,
+  injectedWallet,
+} from "@rainbow-me/rainbowkit/wallets";
 import { http, type Chain, type Transport } from "viem";
 import { hardhat } from "wagmi/chains";
 import { SUPPORTED_CHAINS, arcChain, arcTestnetChain, isChainDeployed } from "./config";
@@ -66,6 +74,22 @@ const transports = Object.fromEntries(
 export const wagmiConfig = getDefaultConfig({
   appName: "PotatoPad",
   projectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "potatopad-demo",
+  // Explicit list so Rabby always shows in the Connect modal. Without a `wallets`
+  // param, getDefaultConfig only surfaces RainbowKit's default popular set plus
+  // EIP-6963-detected wallets, and Rabby wasn't guaranteed to appear.
+  wallets: [
+    {
+      groupName: "Popular",
+      wallets: [
+        rabbyWallet,
+        metaMaskWallet,
+        rainbowWallet,
+        coinbaseWallet,
+        walletConnectWallet,
+        injectedWallet,
+      ],
+    },
+  ],
   chains,
   transports,
   // Every browser RPC read tunnels through /api/rpc → the upstream pool. wagmi's

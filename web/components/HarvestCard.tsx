@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import { useAccount, useReadContract } from "wagmi";
 import { potatoFeeLockerAbi, potatoPadAbi } from "@/lib/abi";
-import { PAD_ADDRESSES, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
+import { WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
 import { usePad, useTx } from "@/lib/hooks";
 import { formatEth } from "@/lib/format";
 import { useAccruedFees } from "@/lib/pool";
@@ -85,7 +85,7 @@ export function HarvestCard({
 }) {
   // Lock-at-launch: the single-sided position is minted straight into the locker,
   // so its swap fees are collectable/claimable from block one — even pre-bond.
-  const { address: user, isConnected } = useAccount();
+  const { address: user } = useAccount();
   const { chainId: walletChainId, weth: walletWeth } = usePad();
   const chainId = viewChainId ?? walletChainId;
   const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? walletWeth) : walletWeth;
@@ -390,8 +390,6 @@ export function HarvestCard({
   // Creators realize WETH only — the launched-token side is burned on the current
   // pad. (Legacy-pad tokens still deliver their token share on claim, just not
   // shown; the card presents the WETH-only burn model everywhere.)
-  const isBurnPad = pad.toLowerCase() === (PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS).toLowerCase();
-
   return (
     <div className="card p-5">
       <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
@@ -405,7 +403,7 @@ export function HarvestCard({
       <div className="mt-4 rounded-lg border border-white/[0.08] bg-[#100E0D] p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-[#78716C]">Claimable (your 50%)</p>
+            <p className="text-xs text-[#78716C]">Claimable</p>
             <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#E8E1DF]">
               {claimablesKnown ? `${formatEth(creatorWeth)} WETH` : "…"}
             </p>
@@ -420,18 +418,6 @@ export function HarvestCard({
             {label}
           </button>
         </div>
-
-        <p className="mt-2.5 text-[11px] text-[#78716C]">
-          {isBurnPad
-            ? `Fees accrue as people trade. Collecting splits the WETH 50/50 with the treasury; the ${symbol} side is burned.`
-            : "Fees accrue as people trade. One click collects them into the locker and claims your share; the treasury auto-takes its 50%."}
-        </p>
-        {isConnected && !isCreator && (
-          <p className="mt-1 text-[11px] text-[#78716C]">
-            Anyone can collect (it cranks fees in for everyone); only the creator wallet can
-            claim its share.
-          </p>
-        )}
 
         <TxStatus tx={collectTx} chainId={chainId} successLabel="Collected fees into the locker." />
         <TxStatus tx={claimWethTx} chainId={chainId} successLabel="Claimed your WETH fees!" />

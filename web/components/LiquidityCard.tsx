@@ -253,11 +253,6 @@ export function LiquidityCard({
         <Droplets className="h-4 w-4 text-[#EAB308]" />
         Add LP
       </h3>
-      <p className="mt-2 text-[11px] leading-relaxed text-[#78716C]">
-        Pair ETH with ${symbol} in the {POOL_FEE_TIER / 10_000}% Uniswap V3 pool (full
-        range) and earn fees on every trade. It&apos;s your own position NFT — separate
-        from the locked pad liquidity.
-      </p>
 
       <ConnectGate requireChainId={chainId}>
         <div className="mt-4">

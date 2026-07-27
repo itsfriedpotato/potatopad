@@ -27,10 +27,24 @@ export function useFlipGrid<T extends HTMLElement>(orderKey: string) {
     if (!container) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+    const children = container.querySelectorAll<HTMLElement>("[data-flip-key]");
+
+    // Drop any transform left by a previous pass whose Play frame this re-run
+    // cancelled in its cleanup. Without this, when the order changes twice within
+    // one frame the measurement below reads the displaced (translated) position,
+    // poisons prevRects, and the next pass computes a zero delta and skips the
+    // card — stranding it translated out of its own grid cell. The cell stays
+    // reserved (a blank gap) while the card paints over a neighbour, and nothing
+    // ever releases the inline style, so it only heals on a full refresh.
+    children.forEach((el) => {
+      el.style.transition = "";
+      el.style.transform = "";
+    });
+
     // First + Last: measure every keyed child, diff against the previous pass.
     const next = new Map<string, { left: number; top: number }>();
     const moved: { el: HTMLElement; dx: number; dy: number }[] = [];
-    container.querySelectorAll<HTMLElement>("[data-flip-key]").forEach((el) => {
+    children.forEach((el) => {
       const key = el.dataset.flipKey;
       if (!key) return;
       const rect = el.getBoundingClientRect();

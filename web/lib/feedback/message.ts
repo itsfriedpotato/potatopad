@@ -9,7 +9,11 @@ export type FeedbackAction =
   | "edit"
   | "admin"
   | "profile"
-  | "token-description";
+  | "token-description"
+  | "follow"
+  | "unfollow"
+  | "set-narrative"
+  | "delete-narrative";
 
 export const FEEDBACK_DOMAIN = "potato.fm";
 

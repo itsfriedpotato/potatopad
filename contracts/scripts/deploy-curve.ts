@@ -244,7 +244,7 @@ async function main() {
     console.log(`\n── run the keeper against this local chain ──`);
     console.log(`  CHAIN_ID=31337 RPC_URL=http://127.0.0.1:8545 \\`);
     console.log(`  POOR_REGISTRY=${poorRegistry} CURVE_PAD=${pad.target} \\`);
-    console.log(`  KEEPER_PRIVATE_KEY=<the POOR_KEEPER account's private key> \\`);
+    console.log(`  POOR_KEEPER_PRIVATE_KEY=<the POOR_KEEPER account's private key> \\`);
     console.log(`  MIN_TRADES=1 MIN_AGE_BLOCKS=0 POOR_MAX_ETH=0.01 DRY_RUN=1 \\`);
     console.log(`  npx tsx web/scripts/poor-keeper.mts   # DRY_RUN=1 first, then drop it`);
   } else {

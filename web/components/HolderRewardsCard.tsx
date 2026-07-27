@@ -141,10 +141,6 @@ export function HolderRewardsCard({
         <Coins className="h-4 w-4 text-[#EAB308]" />
         Holder rewards
       </h3>
-      <p className="mt-1 text-[11px] leading-relaxed text-[#78716C]">
-        {pct(holderBps)} of every trade&apos;s fees goes to {symbol} holders, in ETH — pro-rata,
-        credited as the swaps happen, so it tracks exactly what you held through.
-      </p>
 
       {/* The rewards-pool split (treasury's fixed half hidden), same framing as /create. */}
       <div className="mt-4 rounded-lg border border-[#373433]/60 bg-[#100E0D] p-3.5">
@@ -197,17 +193,6 @@ export function HolderRewardsCard({
         <Stat label="Paid to holders" value={`${formatEth(totalRewarded)} ETH`} />
         <Stat label="Awaiting harvest" value={`${formatEth(unharvested)} ETH`} />
       </dl>
-
-      {/* The immutable split this token launched with. */}
-      <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
-        <div className="bg-[#78716C]" style={{ width: `${(TREASURY_BPS / BPS) * 100}%` }} />
-        <div className="bg-amber-500" style={{ width: `${(creatorBps / BPS) * 100}%` }} />
-        <div className="bg-[#53EED8]" style={{ width: `${(holderBps / BPS) * 100}%` }} />
-      </div>
-      <p className="mt-2 font-mono text-[10px] tabular-nums text-[#78716C]">
-        treasury {pct(TREASURY_BPS)} · creator {pct(creatorBps)} · holders {pct(holderBps)} — fixed
-        at launch
-      </p>
 
       <TxStatus tx={tx} chainId={chainId} successLabel="Rewards claimed." />
     </div>

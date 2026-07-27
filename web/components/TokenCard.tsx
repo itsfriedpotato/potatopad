@@ -115,7 +115,7 @@ export function TokenCard({
       <Link
         href={`/token/${row.address}?chain=${rowChainId}`}
         className={cardShell}
-        data-flip-key={row.address}
+        data-flip-key={`${rowChainId}:${row.address}`}
       >
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
@@ -160,7 +160,7 @@ export function TokenCard({
     row.lastBuyAt !== undefined && Date.now() - row.lastBuyAt < BUY_FLASH_WINDOW_MS;
 
   return (
-    <article className={cardShell} data-flip-key={row.address}>
+    <article className={cardShell} data-flip-key={`${rowChainId}:${row.address}`}>
       {freshBuy && <span key={`ring-${row.lastBuyAt}`} aria-hidden className="buy-flash-ring" />}
       {/* Carry the chain: a token address alone is ambiguous across chains, and
           without this an Arc coin opened from the combined feed would resolve

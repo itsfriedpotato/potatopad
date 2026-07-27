@@ -23,6 +23,7 @@ import { AddressChip } from "@/components/AddressChip";
 import { EditProfileModal } from "@/components/EditProfileModal";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { useProfile } from "@/lib/profile/useProfile";
+import { useFollow } from "@/lib/follow/useFollow";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
 import { TokenCardSkeleton } from "@/components/Skeletons";
 
@@ -195,6 +196,29 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
   const isYou =
     !!address && !!connected && connected.toLowerCase() === address.toLowerCase();
 
+  // Follower graph for this profile. Degrades to zeros when Supabase is down, so
+  // the header never depends on it rendering.
+  const {
+    followers,
+    following,
+    isFollowing,
+    isPending: followPending,
+    error: followError,
+    follow: doFollow,
+    unfollow: doUnfollow,
+  } = useFollow(address);
+  // Show the Follow control only to a connected wallet viewing someone else.
+  const canFollow = !!connected && !isYou;
+
+  async function toggleFollow() {
+    try {
+      if (isFollowing) await doUnfollow();
+      else await doFollow();
+    } catch {
+      /* surfaced via followError below; wallet-reject / offline is a no-op */
+    }
+  }
+
   async function shareProfile() {
     if (!address) return;
     const url = typeof window !== "undefined" ? window.location.href : "";
@@ -348,6 +372,20 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
                 <Share2 className="h-3.5 w-3.5" />
                 Share profile
               </button>
+              {canFollow && (
+                <button
+                  type="button"
+                  onClick={toggleFollow}
+                  disabled={followPending}
+                  className={
+                    isFollowing
+                      ? "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-50 sm:min-h-0"
+                      : "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#EAB308] bg-[#EAB308] px-4 py-2 text-sm font-semibold text-[#1C1917] transition-colors hover:bg-[#F7BE1D] disabled:opacity-50 sm:min-h-0"
+                  }
+                >
+                  {followPending ? "…" : isFollowing ? "Following" : "Follow"}
+                </button>
+              )}
             </div>
           </div>
 
@@ -365,9 +403,22 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
             {profile?.bio && (
               <p className="mt-1.5 max-w-prose text-sm text-[#D3C5AC]">{profile.bio}</p>
             )}
-            <div className="mt-3">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
               <AddressChip address={address} chainId={viewChainId} />
+              <div className="flex items-center gap-4 text-sm">
+                <span className="text-[#D3C5AC]">
+                  <span className="font-bold text-[#E8E1DF]">{followers.toLocaleString("en-US")}</span>{" "}
+                  {followers === 1 ? "follower" : "followers"}
+                </span>
+                <span className="text-[#D3C5AC]">
+                  <span className="font-bold text-[#E8E1DF]">{following.toLocaleString("en-US")}</span>{" "}
+                  following
+                </span>
+              </div>
             </div>
+            {canFollow && followError && (
+              <p className="mt-2 text-xs text-red-400">{followError.message}</p>
+            )}
           </div>
 
           <p className="sr-only" aria-live="polite">

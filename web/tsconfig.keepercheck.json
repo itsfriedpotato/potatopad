@@ -1,0 +1,20 @@
+{
+  // Type-checks the poor-keeper and its box-side diagnostics. The base tsconfig's
+  // include globs (`**/*.ts`) do NOT match `.mts`, so the sole PoorRegistry writer
+  // would otherwise ship unchecked. Run: `npm run typecheck:keeper`.
+  //
+  // `incremental: false` on purpose — a stale .tsbuildinfo from a different file set
+  // can make tsc skip work and exit 0 without checking anything.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "types": ["node"]
+  },
+  "include": [
+    "scripts/poor-keeper.mts",
+    "scripts/poor-check-wallet.mts",
+    "scripts/poor-pnl-run.mts",
+    "lib/poor/**/*.ts"
+  ]
+}

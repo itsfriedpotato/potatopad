@@ -571,28 +571,15 @@ export function TradeWidget({
           </>
         )}
 
-        <div className="mt-3 flex items-center justify-between text-[11px] text-[#78716C]">
-          <span>
+        {(isPoor || onCurve) && (
+          <p className="mt-3 text-[11px] text-[#78716C]">
             {isPoor
               ? poorTier === 1
                 ? "Give to the Poor Mode — you're POOR tier: 2.5% wallet cap + holder fees at 9x weight."
                 : "Give to the Poor Mode — standard tier: 1% wallet cap, holder fees at 1x weight (POOR wallets earn 9x)."
-              : onCurve
-                ? `Bonding curve — every buy walks the price up until it fills, then migrates. Routes through Uniswap V3 (${feeTier / 10_000}% fee).`
-                : `Swaps route through Uniswap V3 (${feeTier / 10_000}% fee).`}
-          </span>
-          {uniswapSwapUrl(token, chainId) && (
-            <a
-              href={uniswapSwapUrl(token, chainId)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 text-[#78716C] hover:text-[#F7BE1D]"
-            >
-              Uniswap
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-        </div>
+              : "Bonding curve — every buy walks the price up until it fills, then migrates."}
+          </p>
+        )}
       </ConnectGate>
     </div>
   );

@@ -15,11 +15,18 @@
 //   5. every REFRESH_MS, re-classify every tracked wallet (POOR wallets can
 //      get rich and must be demoted).
 //
-// State: SQLite at POOR_DB_PATH (Railway volume). No other infra — the
-// on-chain registry is the only thing the frontend reads.
+// State: SQLite at POOR_DB_PATH. This MUST live on a PERSISTENT Railway volume —
+// on ephemeral container storage the cursors reset on every deploy/restart and
+// the keeper re-scans from POOR_CHAIN_START each boot (slow) and, worse, loses
+// its "pushed"/"synced" bookkeeping so it can re-send or lag. See
+// scripts/POOR_KEEPER_STANDUP.md. No other infra — the on-chain registry is the
+// only thing the frontend reads.
 //
 // Env:
-//   KEEPER_PRIVATE_KEY  (required) the registry owner's EOA
+//   POOR_KEEPER_PRIVATE_KEY  (required) the registry owner's EOA. Named distinctly
+//                       from bond-keeper's disposable KEEPER_PRIVATE_KEY so the two
+//                       services can never share a key. (KEEPER_PRIVATE_KEY is still
+//                       read as a deprecated fallback, with a loud warning.)
 //   POOR_REGISTRY       (required) deployed PoorRegistry address
 //   CURVE_PAD           (required) the curve pad to discover launches from
 //   RPC_URL             a SINGLE node's RPC (never the round-robin proxy —
@@ -27,10 +34,25 @@
 //   ALCHEMY_URL         optional FAST RPC for the swap-decode scan's getLogs.
 //                       NOT a transfer source: Robinhood exposes no internal
 //                       traces, so getAssetTransfers would miss sell proceeds.
-//   DRY_RUN             1 = run the full loop but send NO transactions (log
-//                       intended writes). Shake it out on mainnet first.
+//   DRY_RUN             1 = run the full loop but send NO transactions AND write
+//                       NO "pushed"/"synced" bookkeeping (log intended writes).
+//                       Shake it out on mainnet first.
+//   POOR_CHAIN_START    default 14984902 on mainnet (the "potato-era" floor the
+//                       diagnostic tools use — see scripts/poor-check-wallet.mts),
+//                       0 on other chains. Floor for every per-wallet log scan so
+//                       classification never crawls from genesis. NOTE: this is a
+//                       GLOBAL history floor, NOT the pad deploy block — classify()
+//                       measures each wallet's whole-history trade PnL and age, so
+//                       the floor must sit well below head or pre-pad profit history
+//                       is dropped and old wallets read as too-new (misclassified).
+//   POOR_STALL_MINUTES  default 20. Dead-man's-switch: if there are un-landed (stuck)
+//                       write ops AND no setTiers/syncTier of any kind has landed in
+//                       this many minutes, alert loudly (exit unless POOR_STALL_EXIT=0).
+//                       A single stuck op amid other successes never trips it; the
+//                       heartbeat's `stuckOps` count surfaces per-op stuck state.
+//   POOR_GAS_FLOOR_ETH  default 0.005. Preflight exits if the signer holds less.
 //   POOR_DEBOUNCE_MS    default 60000 (min gap between re-classifying a wallet)
-//   POOR_DB_PATH        default ./poor-keeper.sqlite
+//   POOR_DB_PATH        default ./poor-keeper.sqlite (put it on a persistent volume!)
 //   CHAIN_ID            default 4663 (31337 for local E2E)
 //   POLL_MS             default 12000
 //   REFRESH_MS          default 21600000 (6h)
@@ -60,7 +82,20 @@ import { robinhoodChain } from "../lib/config";
 // env + clients
 // --------------------------------------------------------------------------
 
-const PK = process.env.KEEPER_PRIVATE_KEY as Hex | undefined;
+// Item 5: read the poor keeper's OWN key. Fall back to bond-keeper's
+// KEEPER_PRIVATE_KEY only with a loud deprecation warning, since sharing that
+// name lets the disposable bond key be pasted here by mistake (the preflight
+// owner() check is the backstop that catches a wrong key regardless).
+const RAW_PK = process.env.POOR_KEEPER_PRIVATE_KEY ?? process.env.KEEPER_PRIVATE_KEY;
+if (!process.env.POOR_KEEPER_PRIVATE_KEY && process.env.KEEPER_PRIVATE_KEY) {
+  console.warn(
+    "[deprecation] POOR_KEEPER_PRIVATE_KEY is unset; falling back to KEEPER_PRIVATE_KEY. " +
+      "Rename it to POOR_KEEPER_PRIVATE_KEY so it can never collide with bond-keeper's disposable key.",
+  );
+}
+// Normalize a Railway paste that omits the 0x prefix (bond-keeper.mjs does the
+// same) — otherwise privateKeyToAccount throws an opaque error at module scope.
+const PK = (RAW_PK ? (RAW_PK.startsWith("0x") ? RAW_PK : `0x${RAW_PK}`) : undefined) as Hex | undefined;
 const REGISTRY = (process.env.POOR_REGISTRY ?? "") as Address;
 const CURVE_PAD = (process.env.CURVE_PAD ?? "") as Address;
 const RPC_URL = process.env.RPC_URL ?? "https://rpc.mainnet.chain.robinhood.com";
@@ -68,6 +103,37 @@ const ALCHEMY_URL = process.env.ALCHEMY_URL;
 const CHAIN_ID = Number(process.env.CHAIN_ID ?? 4663);
 const POLL_MS = Number(process.env.POLL_MS ?? 12_000);
 const REFRESH_MS = Number(process.env.REFRESH_MS ?? 21_600_000);
+// The round-robin proxy — unsafe as a TX SENDER (nodes disagree on pending
+// nonce). Also the on-chain deploy address of the mainnet curve pad, used by the
+// preflight to catch a mis-set CURVE_PAD.
+const ROUND_ROBIN_RPC = "https://rpc.mainnet.chain.robinhood.com";
+const KNOWN_CURVE_PAD = "0xbE2aCD9044516399aa4C697c299571664fBe9d4B".toLowerCase();
+// Item 2: the block floor for per-wallet log scans. Genesis-relative scans take
+// minutes each, so we floor them — but classify() measures each wallet's GLOBAL
+// trade PnL and age (all its Transfer topics), NOT pad-scoped activity. The floor
+// must therefore be a "potato-era" history floor that leaves ample pre-pad history
+// and age headroom, NOT the pad deploy block. Using the deploy block (~8k below
+// head) would (a) drop pre-pad profit so a wallet rich before the pad reads POOR,
+// and (b) cap measured age at head-floor, so if MIN_AGE_BLOCKS exceeds that NO
+// wallet can ever qualify (total silent no-op). We reuse the SAME 14_984_902 floor
+// the diagnostic tools use (scripts/poor-check-wallet.mts, poor-pnl-run.mts) so
+// keeper classifications stay consistent with them. Chain-aware: only mainnet has a
+// meaningful floor — on a local/other chain default to 0 (a start past head would
+// classify every wallet as trades=0, a silent no-op the preflight now guards).
+const POOR_ERA_FLOOR = 14_984_902; // shared with scripts/poor-check-wallet.mts ("potato era")
+// Item 2 (empty-string guard): `process.env.X ?? default` only falls through on
+// undefined, NOT on a set-but-blank Railway var — and BigInt("") === 0n, so a
+// stray POOR_CHAIN_START="" would floor the mainnet scan at genesis (throughput
+// collapse). Treat empty/whitespace as unset so the era floor still applies.
+const rawStart = process.env.POOR_CHAIN_START?.trim();
+const POOR_CHAIN_START = rawStart
+  ? BigInt(rawStart)
+  : CHAIN_ID === robinhoodChain.id
+    ? BigInt(POOR_ERA_FLOOR)
+    : 0n;
+const STALL_MS = Number(process.env.POOR_STALL_MINUTES ?? 20) * 60_000;
+const STALL_EXIT = process.env.POOR_STALL_EXIT !== "0";
+const GAS_FLOOR_WEI = BigInt(Math.round(Number(process.env.POOR_GAS_FLOOR_ETH ?? 0.005) * 1e18));
 // Don't re-classify the same wallet more than once per this window, no matter
 // how many times it trades in it. A wallet's tier is not time-critical (buys use
 // whatever tier is current; the periodic REFRESH sweep catches everyone), so
@@ -77,8 +143,10 @@ const DEBOUNCE_MS = Number(process.env.POOR_DEBOUNCE_MS ?? 60_000);
 // Kill switch: with DRY_RUN=1 the keeper runs the FULL loop — discover, classify,
 // decide tier changes, log exactly what it WOULD write — but never sends a
 // transaction. Run it against mainnet for an hour first, read the log, then set
-// DRY_RUN=0 to enable writes. (The sqlite records intended tiers under dry-run,
-// so wipe POOR_DB_PATH before the first real run to avoid stale "pushed" state.)
+// DRY_RUN=0 to enable writes. Under DRY_RUN the sqlite records NO pushed/synced
+// rows — only classified_at/pnl (debounce state) and the scan cursors. That
+// debounce state still carries over, so use a SEPARATE POOR_DB_PATH for the
+// rehearsal (or wipe it) before the first real run. See scripts/POOR_KEEPER_STANDUP.md.
 const DRY_RUN = process.env.DRY_RUN === "1";
 const WETH = "0x0bd7d308f8e1639fab988df18a8011f41eacad73";
 const ROUTER = "0xcaf681a66d020601342297493863e78c959e5cb2";
@@ -91,7 +159,19 @@ const THRESHOLDS: TierThresholds = {
 };
 
 if (!PK || !REGISTRY || !CURVE_PAD) {
-  console.error("KEEPER_PRIVATE_KEY, POOR_REGISTRY and CURVE_PAD are required");
+  console.error("POOR_KEEPER_PRIVATE_KEY, POOR_REGISTRY and CURVE_PAD are required");
+  process.exit(1);
+}
+// On mainnet, POOR_DB_PATH must be set to a persistent-volume path. Without it the
+// default is ./poor-keeper.sqlite in the app dir — ephemeral container storage that
+// is wiped on every redeploy, silently resetting cursors and pushed/synced state.
+// Refuse to boot rather than "work" until the first redeploy erases everything.
+if (CHAIN_ID === robinhoodChain.id && !process.env.POOR_DB_PATH) {
+  console.error(
+    "POOR_DB_PATH is required on mainnet: point it at a persistent Railway volume " +
+      "(e.g. /data/poor-keeper.sqlite). Unset, the DB lands on ephemeral storage and is wiped on redeploy. " +
+      "See scripts/POOR_KEEPER_STANDUP.md.",
+  );
   process.exit(1);
 }
 
@@ -115,6 +195,7 @@ const walletClient = createWalletClient({ account, chain, transport: http(RPC_UR
 const REGISTRY_ABI = parseAbi([
   "function setTiers(address[] accounts, uint8[] tiers)",
   "function tierOf(address) view returns (uint8)",
+  "function owner() view returns (address)",
 ]);
 const POOR_TOKEN_ABI = parseAbi(["function syncTier(address account)"]);
 const POOR_LAUNCHED = parseAbiItem(
@@ -196,6 +277,18 @@ const getClassifiedAt = (addr: string): number => {
 const touchClassified = db.prepare(
   "INSERT INTO wallets(address, tier, pnl_wei, classified_at) VALUES(?, 0, ?, ?) ON CONFLICT(address) DO UPDATE SET pnl_wei = excluded.pnl_wei, classified_at = excluded.classified_at",
 );
+// Item 3: register a touched wallet as TRACKED *before* classify() runs, so a
+// wallet whose classify throws is not lost. It gets a row (tier 0, matching the
+// chain) and classified_at=now for debounce; refreshAll() then revisits it on the
+// next 6h sweep (bounded retry, no hot-loop). On conflict we STAMP classified_at
+// (only) — NOT tier/pnl, which are preserved — so the debounce also throttles
+// repeat FAILURES: without this, a wallet whose classify() throws every tick keeps
+// its old classified_at (touchClassified is skipped on a throw) and re-runs the
+// ~860-call scan every POLL_MS. The success path's touchClassified overwrites this
+// same classified_at moments later, so stamping here is harmless.
+const ensureTracked = db.prepare(
+  "INSERT INTO wallets(address, tier, classified_at) VALUES(?, 0, ?) ON CONFLICT(address) DO UPDATE SET classified_at = excluded.classified_at",
+);
 // Record the newly-PUSHED on-chain tier without clobbering pnl_wei (which
 // touchClassified already set to the real value this same tick).
 const setPushedTier = db.prepare(
@@ -252,7 +345,13 @@ async function poolOf(token: string, pads: Address[]): Promise<Address | null> {
 }
 
 async function fetchLegs(wallet: string): Promise<RawTransfer[]> {
-  const fromBlock = getCursor("chain_start") || 0n;
+  // Item 2: floor every scan at the potato-era history floor
+  // (POOR_CHAIN_START = 14_984_902), NOT the pad deploy block — classify() measures
+  // whole-history PnL+age, so the floor must sit well below head. getCursor returns
+  // 0n when unset; preflight() writes chain_start once, but fall back to
+  // POOR_CHAIN_START here too so a wallet scanned before preflight() ran still uses
+  // the floor, never 0.
+  const fromBlock = getCursor("chain_start") || POOR_CHAIN_START;
   // Robinhood Chain exposes NO internal-transaction traces, so Alchemy's
   // getAssetTransfers cannot see DEX sell proceeds (the router unwraps WETH and
   // sends native ETH via an internal tx). It reports only ETH spent, never ETH
@@ -286,6 +385,34 @@ async function classify(wallet: string, pads: Address[], latestBlock: number) {
   return { stats, tier };
 }
 
+// --------------------------------------------------------------------------
+// Item 6: heartbeat / dead-man's-switch state
+// --------------------------------------------------------------------------
+// lastWriteOkAt starts at boot so a keeper with nothing to do never false-stalls.
+// It advances ONLY on a real (non-DRY_RUN) successful setTiers/syncTier — the
+// single choke point for that is sendTx's success return, below. Because it moves
+// on ANY successful send, one stuck op amid healthy work keeps it fresh (so the
+// global stall below never fires on a lone bad token).
+let lastWriteOkAt = Date.now();
+// DURABLE per-op stuck map — the write ops that were ATTEMPTED and have not landed,
+// each mapped to the timestamp of its LAST attempt (Date.now()). Keyed per op:
+// `registry:<wallet>` for a tier push, `sync:<wallet>:<token>` for a weight sync.
+// SET (with now) on that op's failure, DELETE only when THAT SAME op later
+// succeeds — never cleared by a clean pass or by an UNRELATED op's success. The
+// timestamp lets the stall gate count only ops ATTEMPTED INSIDE the window: a moot
+// marker (its op is no longer even attempted — the wallet sold the token so it's
+// skipped before opKey, or reclassified back to an already-pushed tier so it drops
+// out of `changes`) ages out and can never false-fire the dead-man's-switch on a
+// routine quiet window. Its size feeds the heartbeat (`stuckOps`) for external
+// alerting; a non-empty map alone NEVER exits — only recently-attempted ops that
+// keep failing while NO send has succeeded for the whole stall window do.
+const stuckOps = new Map<string, number>();
+// Consecutive whole-tick failures (RPC unreachable etc). A blind keeper never
+// attempts a send, so stuckOps stays empty; this counter catches that hole.
+let consecutiveTickFailures = 0;
+// When poor-pool swaps were last observed — for heartbeat observability.
+let lastSwapSeenAt = 0;
+
 /**
  * Send one tx and wait for inclusion. Serialized by every caller's `await`, so
  * txs never overlap — but a node's pending-nonce count can briefly lag the tx
@@ -306,6 +433,7 @@ async function sendTx(to: Address, data: Hex, label: string, tries = 4): Promise
       const hash = await walletClient.sendTransaction({ to, data, chain, account });
       const rcpt = await publicClient.waitForTransactionReceipt({ hash });
       console.log(`  ${label}: ${hash.slice(0, 14)}… (${rcpt.status})`);
+      if (rcpt.status === "success") lastWriteOkAt = Date.now(); // feeds the dead-man's-switch
       return rcpt.status === "success";
     } catch (e) {
       const msg = (e as Error).message ?? "";
@@ -366,6 +494,7 @@ async function watchSwaps(latest: bigint, pads: Address[]) {
     setCursor("swaps", latest);
     return;
   }
+  lastSwapSeenAt = Date.now(); // poor-pool activity observed (heartbeat signal)
 
   const touched = new Set<string>();
   for (const log of logs) {
@@ -386,6 +515,13 @@ async function watchSwaps(latest: bigint, pads: Address[]) {
   for (const wallet of touched) {
     // Debounce: a wallet that just churned N trades in a tick is scanned ONCE.
     if (now - getClassifiedAt(wallet) < DEBOUNCE_MS) continue;
+    // Item 3: register the wallet as tracked BEFORE classify so a throw here does
+    // not consume it forever. The swaps cursor advances unconditionally below, but
+    // the wallet is now a tracked row that refreshAll() revisits on the next sweep
+    // (bounded retry). Debounce (classified_at set now) prevents a hot-loop on a
+    // permanently-bad wallet; ON CONFLICT re-stamps classified_at only (tier/pnl
+    // preserved), throttling repeat failures.
+    ensureTracked.run(wallet, Date.now());
     try {
       const { stats, tier } = await classify(wallet, pads, Number(latest));
       console.log(
@@ -415,7 +551,7 @@ async function watchSwaps(latest: bigint, pads: Address[]) {
 async function reconcile(
   classified: { wallet: string; tier: number; balances: Map<string, bigint> }[],
 ) {
-  if (classified.length === 0) return;
+  if (classified.length === 0) return; // no info this pass — leave stuckOps untouched
 
   // (1) Registry: only the wallets whose tier actually moved need a write.
   const changes = classified.filter((c) => c.tier !== getPushedTier(c.wallet));
@@ -429,8 +565,23 @@ async function reconcile(
       }),
       `setTiers(${changes.length})`,
     );
-    if (!ok) return; // registry stale → don't syncTier against it; retry next tick
-    for (const c of changes) setPushedTier.run(c.wallet, c.tier, Date.now());
+    if (!ok) {
+      // registry stale → don't syncTier against it; retry next tick. Mark each
+      // wallet's push as a durable stuck op so an external monitor sees it and the
+      // dead-man's-switch can escalate if NOTHING lands for the whole stall window.
+      for (const c of changes) stuckOps.set(`registry:${c.wallet}`, Date.now());
+      return;
+    }
+    // The batched push landed — clear these wallets' stuck markers (only these).
+    for (const c of changes) stuckOps.delete(`registry:${c.wallet}`);
+    // Item 4: under DRY_RUN, record NOTHING — a rehearsal must not leave "pushed"
+    // state that makes a later real run think the work is already done. Log the
+    // intent instead (sendTx already logged the would-send).
+    if (DRY_RUN) {
+      console.log(`  [DRY_RUN] would mark ${changes.length} wallet(s) pushed: ${changes.map((c) => `${c.wallet.slice(0, 10)}…→${c.tier}`).join(", ")}`);
+    } else {
+      for (const c of changes) setPushedTier.run(c.wallet, c.tier, Date.now());
+    }
   }
 
   // (2) Per-token weight sync. Fires when a HELD token's last-synced tier lags
@@ -441,12 +592,27 @@ async function reconcile(
     for (const pt of poorTokens) {
       if ((balances.get(pt.token) ?? 0n) <= 0n) continue; // only tokens it holds
       if (getSyncedTier(wallet, pt.token) === tier) continue; // already at target
+      const opKey = `sync:${wallet}:${pt.token}`;
       const ok = await sendTx(
         pt.token as Address,
         encodeFunctionData({ abi: POOR_TOKEN_ABI, functionName: "syncTier", args: [wallet as Address] }),
         `syncTier(${wallet.slice(0, 10)}… on ${pt.token.slice(0, 10)}…) -> tier ${tier}`,
       );
-      if (ok) setSyncedTier.run(wallet, pt.token, tier);
+      if (!ok) {
+        // Track THIS op as durably stuck; a normal retry (next tick / 6h refresh)
+        // re-attempts it. Do NOT abort the loop — other (wallet, token) syncs still
+        // proceed, and each of their successes advances lastWriteOkAt, so one bad
+        // token can never masquerade as a global stall.
+        stuckOps.set(opKey, Date.now());
+        continue;
+      }
+      stuckOps.delete(opKey); // this exact op landed — clear only its marker
+      // Item 4: same rule — no synced_tiers write under DRY_RUN.
+      if (DRY_RUN) {
+        console.log(`  [DRY_RUN] would mark synced ${wallet.slice(0, 10)}… on ${pt.token.slice(0, 10)}… -> tier ${tier}`);
+      } else {
+        setSyncedTier.run(wallet, pt.token, tier);
+      }
     }
   }
 }
@@ -470,6 +636,199 @@ async function refreshAll(latest: bigint, pads: Address[]) {
 }
 
 // --------------------------------------------------------------------------
+// Item 1: boot preflight. Runs ONCE before the loop. Any hard failure prints a
+// clear reason and process.exit(1) so Railway shows a CRASH (loud), never a
+// silent no-op. This is the layer that catches the failure that has kept this
+// keeper from ever working: a wrong/disposable signing key.
+// --------------------------------------------------------------------------
+async function preflight(): Promise<void> {
+  // (a) THE key check: the signer must be the registry owner, or every
+  //     setTiers/syncTier reverts and the keeper silently pushes nothing.
+  let owner: Address;
+  try {
+    owner = await publicClient.readContract({
+      address: REGISTRY, abi: REGISTRY_ABI, functionName: "owner",
+    });
+  } catch (e) {
+    console.error(
+      `preflight FAIL: could not read PoorRegistry.owner() at ${REGISTRY} ` +
+        `(${(e as Error).message.slice(0, 120)}). Is POOR_REGISTRY correct and deployed on chain ${CHAIN_ID}?`,
+    );
+    process.exit(1);
+  }
+  if (owner.toLowerCase() !== account.address.toLowerCase()) {
+    console.error(
+      `preflight FAIL: signer ${account.address} is NOT the registry owner ${owner}. ` +
+        `setTiers/syncTier would revert on every send. Point POOR_KEEPER_PRIVATE_KEY at the registry owner's key.`,
+    );
+    process.exit(1);
+  }
+
+  // (b) Gas floor — an unfunded signer can't write.
+  const bal = await publicClient.getBalance({ address: account.address });
+  if (bal < GAS_FLOOR_WEI) {
+    console.error(
+      `preflight FAIL: signer balance ${(Number(bal) / 1e18).toFixed(5)} ETH is below the gas floor ` +
+        `${Number(GAS_FLOOR_WEI) / 1e18} ETH. Fund ${account.address} (or lower POOR_GAS_FLOOR_ETH).`,
+    );
+    process.exit(1);
+  }
+
+  // (c) CURVE_PAD must have bytecode on THIS chain; on mainnet it should be the
+  //     known deploy address (warn, don't exit — a fork/redeploy is legitimate).
+  const code = await publicClient.getCode({ address: CURVE_PAD });
+  if (!code || code === "0x") {
+    console.error(
+      `preflight FAIL: CURVE_PAD ${CURVE_PAD} has NO bytecode on chain ${CHAIN_ID}. ` +
+        `Wrong address, wrong chain, or wrong RPC.`,
+    );
+    process.exit(1);
+  }
+  if (CHAIN_ID === robinhoodChain.id && CURVE_PAD.toLowerCase() !== KNOWN_CURVE_PAD) {
+    console.warn(
+      `preflight WARN: CURVE_PAD ${CURVE_PAD} differs from the known mainnet curve pad ` +
+        `0xbE2aCD9044516399aa4C697c299571664fBe9d4B. Proceeding — confirm this is intentional.`,
+    );
+  }
+
+  // (d) RPC sanity: the round-robin proxy is unsafe as a TX SENDER (nodes
+  //     disagree on the pending nonce → dropped bursts). Warn strongly; always
+  //     log which RPC is in use so the operator can see it in the boot line.
+  if (!DRY_RUN && RPC_URL.replace(/\/+$/, "") === ROUND_ROBIN_RPC) {
+    console.warn(
+      `preflight WARN: RPC_URL is the round-robin proxy ${ROUND_ROBIN_RPC}. Different nodes ` +
+        `disagree on the pending nonce, which can SILENTLY drop tx bursts. Point RPC_URL at a SINGLE dedicated node.`,
+    );
+  }
+
+  // (e) chain_start must be at/behind the head, or every scan yields an empty
+  //     range → trades=0 → tier 0 for everyone (a silent no-op).
+  const latest = await publicClient.getBlockNumber();
+  // Self-heal a stale persisted floor: the DB lives on a PERSISTENT volume, so a
+  // chain_start written by an OLDER build (e.g. the pad-deploy block 20461687)
+  // survives redeploys and would keep being used, silently ignoring the corrected
+  // POOR_CHAIN_START default. Adopt the floor whenever the persisted one is unset
+  // OR higher than POOR_CHAIN_START (never RAISE it — that would re-scan history we
+  // already have; only LOWER it toward the correct era floor). Still never 0/genesis.
+  const persisted = getCursor("chain_start");
+  const chainStart = persisted === 0n || persisted > POOR_CHAIN_START ? POOR_CHAIN_START : persisted;
+  // Item 2: a mainnet keeper must NEVER scan from genesis. An effective floor of 0n
+  // (e.g. POOR_CHAIN_START=0 explicitly set, defeating the era-floor default) would
+  // crawl every per-wallet scan from block 0 — minutes each, throughput collapse.
+  // Fail loudly rather than limp.
+  if (CHAIN_ID === robinhoodChain.id && chainStart <= 0n) {
+    console.error(
+      `preflight FAIL: effective chain_start is ${chainStart} (genesis) on mainnet. ` +
+        `A mainnet keeper must never scan from genesis (minutes per wallet, throughput collapse). ` +
+        `Unset POOR_CHAIN_START to use the era floor ${POOR_ERA_FLOOR}, or set a valid block.`,
+    );
+    process.exit(1);
+  }
+  if (chainStart > latest) {
+    console.error(
+      `preflight FAIL: chain_start ${chainStart} is PAST the chain head ${latest}. ` +
+        `Every wallet would scan an empty range and classify as trades=0 (silent no-op). Lower POOR_CHAIN_START.`,
+    );
+    process.exit(1);
+  }
+  // The floor is a GLOBAL history/age floor (classify() measures whole-history age),
+  // so if the entire scannable span is shorter than minAgeBlocks, NO wallet can ever
+  // be old enough → tier 0 for everyone forever (total silent no-op). On mainnet that
+  // is always a misconfig — fail loudly. Off mainnet (local rehearsal on a tiny chain
+  // where head < minAgeBlocks is normal) warn only, so a local keeper run isn't bricked.
+  if (latest - chainStart < BigInt(THRESHOLDS.minAgeBlocks)) {
+    const msg =
+      `chain_start ${chainStart} leaves only ${latest - chainStart} blocks below head ${latest}, ` +
+      `which is < MIN_AGE_BLOCKS ${THRESHOLDS.minAgeBlocks}: NO wallet can be old enough to qualify as POOR ` +
+      `(silent no-op). Lower MIN_AGE_BLOCKS or POOR_CHAIN_START.`;
+    if (CHAIN_ID === robinhoodChain.id) {
+      console.error(`preflight FAIL: ${msg}`);
+      process.exit(1);
+    }
+    console.warn(`preflight WARN: ${msg}`);
+  }
+  if (persisted !== chainStart) {
+    if (persisted !== 0n) console.warn(`preflight: lowering stale chain_start ${persisted} → ${chainStart} (era floor)`);
+    setCursor("chain_start", chainStart);
+  }
+
+  let rpcHost = RPC_URL;
+  try { rpcHost = new URL(RPC_URL).host; } catch { /* keep raw */ }
+  console.log(
+    `preflight OK: signer ${account.address} (owner ✓, ${(Number(bal) / 1e18).toFixed(4)} ETH), ` +
+      `pad ${CURVE_PAD}, rpc ${rpcHost}, chain_start ${getCursor("chain_start")}, head ${latest}` +
+      `${DRY_RUN ? ", DRY_RUN" : ""}`,
+  );
+}
+
+// --------------------------------------------------------------------------
+// Item 6: per-tick heartbeat + dead-man's-switch.
+//   Emits a structured line every tick (even faulted ones — it runs in the loop's
+//   `finally`). Then decides GLOBAL STALL vs PER-OP STUCK vs IDLE:
+//     - GLOBAL STALL (exit-worthy): the keeper is ATTEMPTING writes but NONE land.
+//       Signalled by an op ATTEMPTED WITHIN the stall window still failing (some
+//       stuckOps timestamp newer than now-STALL_MS) AND no successful send for the
+//       whole window (lastWriteOkAt stale > STALL_MS). This is the wrong-key /
+//       registry-paused / all-writes-revert case — the PRIMARY thing to catch.
+//       Because lastWriteOkAt advances on ANY successful send, a single stuck op amid
+//       other successes keeps it fresh and does NOT trip this.
+//     - PER-OP STUCK (monitor, never exit): stuckOps non-empty but writes ARE landing
+//       (lastWriteOkAt fresh) — e.g. one bad token whose syncTier reverts while
+//       everything else succeeds. Surfaced as `stuckOps` in the heartbeat for an
+//       external alert; the normal retry paths (next tick / 6h refresh) re-attempt.
+//     - MOOT MARKER: a stuck op that is no longer even attempted (wallet sold the
+//       token, or reclassified back to an already-pushed tier) leaks into stuckOps
+//       but its last-attempt timestamp ages past the window — HEALTHY, never a stall.
+//     - IDLE: stuckOps empty (nobody qualifies / nothing to do) — HEALTHY, never a
+//       stall. This and MOOT MARKER are the false-alarms the switch must avoid.
+//     - a separate consecutive-tick-failure counter catches the "blind" case (RPC
+//       unreachable → no send ever attempted → stuckOps stays empty) that the
+//       stuck-based gate alone would read as healthy-idle forever.
+// --------------------------------------------------------------------------
+const BLIND_TICKS = Math.max(3, Math.ceil(STALL_MS / POLL_MS)); // ~same time budget as a stall
+async function heartbeat(): Promise<void> {
+  let nonce = -1;
+  try {
+    nonce = await publicClient.getTransactionCount({ address: account.address });
+  } catch { /* a heartbeat RPC hiccup must not be mistaken for a tick failure */ }
+  const now = Date.now();
+  const hb = {
+    ts: new Date(now).toISOString(),
+    chain_start: getCursor("chain_start").toString(),
+    launches: getCursor("launches").toString(),
+    swaps: getCursor("swaps").toString(),
+    nonce,
+    stuckOps: stuckOps.size, // durable un-landed write ops (external monitor signal)
+    lastWriteOkAgoS: Math.round((now - lastWriteOkAt) / 1000),
+    lastSwapAgoS: lastSwapSeenAt ? Math.round((now - lastSwapSeenAt) / 1000) : null,
+    tickFails: consecutiveTickFailures,
+    dryRun: DRY_RUN,
+  };
+  console.log("heartbeat " + JSON.stringify(hb));
+
+  if (DRY_RUN) return; // writes never land under DRY_RUN by design — never stall on it
+  // GLOBAL stall only: an op ATTEMPTED WITHIN the window is still failing AND nothing
+  // has landed for the whole window. Gating on the last-attempt timestamp (not bare
+  // size) means a moot/old marker — an op no longer even attempted — ages out of the
+  // window and can't false-fire on a routine quiet stretch. A lone stuck op keeps
+  // lastWriteOkAt fresh (other sends succeed), so this stays false — per-op stuck is
+  // monitored via the heartbeat `stuckOps`, never exited.
+  const recentlyAttemptedFailing = [...stuckOps.values()].some((t) => now - t < STALL_MS);
+  const stalled = recentlyAttemptedFailing && now - lastWriteOkAt > STALL_MS;
+  const blind = consecutiveTickFailures >= BLIND_TICKS;
+  if (!stalled && !blind) return;
+  const why = stalled
+    ? `${stuckOps.size} write op(s) stuck with NO successful on-chain write in ` +
+      `${Math.round((now - lastWriteOkAt) / 60000)} min (limit ${STALL_MS / 60000})`
+    : `${consecutiveTickFailures} consecutive tick failures (RPC unreachable?)`;
+  console.error(`*** POOR-KEEPER STALL: ${why}. This is NOT a healthy idle state. ***`);
+  if (STALL_EXIT) {
+    console.error("exiting(1) so a restart-always policy recycles the process");
+    process.exit(1);
+  }
+}
+
+// --------------------------------------------------------------------------
 
 async function main() {
   console.log(`poor-keeper: registry ${REGISTRY}, pad ${CURVE_PAD}`);
@@ -478,10 +837,11 @@ async function main() {
   // proceeds — the swap-decoding log scan is the source; ALCHEMY_URL, if set,
   // is only a fast RPC for it. See fetchLegs().
   console.log(`  source: swap-decode log scan${ALCHEMY_URL ? " (via alchemy RPC)" : ""}`);
-  if (DRY_RUN) console.log(`  *** DRY_RUN: no transactions will be sent ***`);
+  if (DRY_RUN) console.log(`  *** DRY_RUN: no transactions AND no pushed/synced state will be written ***`);
   console.log(
     `  thresholds: trades≥${THRESHOLDS.minTrades}, pnl≤${Number(THRESHOLDS.poorMaxWethWei) / 1e18} ETH, age≥${THRESHOLDS.minAgeBlocks}`,
   );
+  await preflight(); // item 1: crash loudly on any misconfig, never silently no-op
   const pads = [CURVE_PAD];
   let lastRefresh = 0;
   for (;;) {
@@ -493,8 +853,14 @@ async function main() {
         await refreshAll(latest, pads);
         lastRefresh = Date.now();
       }
+      consecutiveTickFailures = 0; // a clean tick clears the blind-keeper counter
     } catch (e) {
-      console.error("tick failed:", (e as Error).message.slice(0, 200));
+      consecutiveTickFailures++;
+      console.error(`tick failed (#${consecutiveTickFailures}):`, (e as Error).message.slice(0, 200));
+    } finally {
+      // Heartbeat + stall evaluation must run on EVERY tick, including faulted
+      // ones, or the dead-man's-switch goes blind exactly when something is wrong.
+      await heartbeat();
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }

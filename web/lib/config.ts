@@ -124,6 +124,23 @@ export const ZERO_ADDRESS =
   "0x0000000000000000000000000000000000000000" as Address;
 
 /**
+ * Wallets allowed to manage site-wide operator content (token narratives shown on
+ * the Trending Now cards) from the /admin page. The ONLY entry is the treasury
+ * wallet 0xd3358b1F39A6a71911c6e33717D185F99d43e80d. Stored lowercased so lookups
+ * are a plain membership test. This is deliberately separate from the feedback
+ * board's ADMIN_ADDRESS (lib/feedback/types.ts): the two roles need not be the
+ * same wallet, so they stay independent.
+ */
+export const ADMIN_ADDRESSES: ReadonlySet<string> = new Set([
+  "0xd3358b1f39a6a71911c6e33717d185f99d43e80d", // treasury wallet
+]);
+
+/** True only for an allowlisted admin wallet. False for undefined / any other wallet. */
+export function isAdmin(address?: string): boolean {
+  return !!address && ADMIN_ADDRESSES.has(address.toLowerCase());
+}
+
+/**
  * Tokens shown as Migrated even though their on-chain `bonded` latch is false.
  *
  * bond() must be called WHILE price sits above the bond tick; the chain keeps
@@ -159,6 +176,25 @@ export const SOCIAL_OVERRIDES: Record<
     telegram: "https://telegram.me/Chipcto_rh",
   },
 };
+
+/**
+ * Curated one-line descriptions for tokens that have no creator-set on-chain/db
+ * description. These are DISPLAY fallbacks only: a real description saved by the
+ * creator always wins (see getTokenDescriptionOverride's callers). Keys MUST be
+ * lowercase — always look up by `token.toLowerCase()`.
+ */
+export const TOKEN_DESCRIPTION_OVERRIDES: Record<string, string> = {
+  "0x1e4d3243a287edb687a4cbf2a1223da54e8c835f": "first token on the launchpad",   // CHIP
+  "0x309de839225091181f4d12b18828488f9c33a234": "reward holders with ETH",        // HODL
+  "0x9241589b1cff5440298c64ecffeb142b3dd2cba7": "put the fries on the bag",        // FRIES
+  "0xebffb3843d3eb2e63225d56061637e7d1881c946": "Potato's alt",                    // CATITO
+  "0x0f4144954467ef961c0244ab4ab9e41f8d38a4f3": "is it a chip or a blue chip",     // BLUECHIP
+};
+
+/** Curated fallback description for a token, or "" when there is none. */
+export function getTokenDescriptionOverride(token: string): string {
+  return TOKEN_DESCRIPTION_OVERRIDES[token.toLowerCase()] ?? "";
+}
 
 function envAddress(value: string | undefined): Address {
   return value && /^0x[0-9a-fA-F]{40}$/.test(value)
