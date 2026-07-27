@@ -1,8 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAccount, useSignMessage } from "wagmi";
-import { signAction } from "@/lib/feedback/sign";
+import { useAccount } from "wagmi";
 
 interface FollowState {
   followers: number;
@@ -14,15 +13,14 @@ interface FollowState {
  * Follow state for one creator profile, plus follow()/unfollow() actions.
  *
  * The query key includes the connected viewer, so connecting/switching wallets
- * refetches `isFollowing` instead of serving a stale `false`. Actions sign a
- * gasless governance message (reusing the feedback board's signAction rail) whose
- * subject is the followee address, POST it, then invalidate the query.
+ * refetches `isFollowing` instead of serving a stale `false`. Follow/unfollow are
+ * a single one-click POST tied to the connected wallet (no signature), then a
+ * query invalidation.
  */
 export function useFollow(profileAddress?: string) {
   const key = profileAddress?.toLowerCase();
   const { address: connected } = useAccount();
   const viewer = connected?.toLowerCase();
-  const { signMessageAsync } = useSignMessage();
   const qc = useQueryClient();
 
   const query = useQuery({
@@ -51,17 +49,10 @@ export function useFollow(profileAddress?: string) {
       if (!key) throw new Error("No profile to follow");
       if (connected.toLowerCase() === key) throw new Error("You cannot follow yourself");
 
-      const { nonce, issuedAt, signature } = await signAction(
-        connected,
-        action,
-        key, // subject = followee address
-        (message) => signMessageAsync({ message }),
-      );
-
       const res = await fetch("/api/follow", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ address: connected, followee: key, action, nonce, issuedAt, signature }),
+        body: JSON.stringify({ address: connected, followee: key, action }),
       });
       const json = (await res.json()) as Partial<FollowState> & { error?: string };
       if (!res.ok) throw new Error(json.error ?? "Could not update follow");

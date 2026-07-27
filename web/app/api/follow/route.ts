@@ -1,6 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { isAddress } from "viem";
-import { verifyAction } from "@/lib/feedback/auth";
 import {
   follow,
   unfollow,
@@ -40,15 +39,12 @@ interface FollowBody {
   followee?: string;
   action?: string;
   address?: string;
-  nonce?: string;
-  issuedAt?: string;
-  signature?: string;
 }
 
-// POST /api/follow  — follow / unfollow a creator (gasless, wallet-signed).
-// The wallet signs a governance message whose action is "follow"|"unfollow" and
-// whose subject is the followee address, so the signature binds signer, intent,
-// target, and a single-use nonce. The recovered signer IS the follower.
+// POST /api/follow  — follow / unfollow a creator. One-click, no signature: the
+// follower is the connected wallet the client sends. Following is a low-stakes
+// social signal, so we trade the wallet-signature proof for a frictionless UX
+// (a direct API call could spoof a follow, which is acceptable here).
 export async function POST(req: NextRequest) {
   let payload: FollowBody;
   try {
@@ -57,35 +53,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "bad json" }, { status: 400 });
   }
 
-  const { address, nonce, issuedAt, signature } = payload;
   const action = payload.action;
+  const follower = (payload.address ?? "").toLowerCase();
   const followee = (payload.followee ?? "").toLowerCase();
 
-  if (!address || !isAddress(address)) return NextResponse.json({ error: "bad address" }, { status: 400 });
+  if (!isAddress(follower)) return NextResponse.json({ error: "bad address" }, { status: 400 });
   if (!isAddress(followee)) return NextResponse.json({ error: "bad followee" }, { status: 400 });
   if (action !== "follow" && action !== "unfollow")
     return NextResponse.json({ error: "bad action" }, { status: 400 });
-  if (!nonce || !issuedAt || !signature)
-    return NextResponse.json({ error: "missing signature" }, { status: 400 });
-
-  // Verify the signature recovers to the claimed follower, over this exact action
-  // + followee + fresh single-use nonce. Reuses the feedback/profile verifier.
-  const v = await verifyAction({
-    address,
-    action,
-    subject: followee,
-    nonce,
-    issuedAt,
-    signature,
-  });
-  if (!v.ok) return NextResponse.json({ error: v.error ?? "unauthorized" }, { status: 401 });
-
-  // v.address is the lowercased signer. Reject self-follow after normalization.
-  if (v.address === followee) return NextResponse.json({ error: "cannot follow yourself" }, { status: 400 });
+  if (follower === followee) return NextResponse.json({ error: "cannot follow yourself" }, { status: 400 });
 
   try {
-    if (action === "follow") await follow(v.address, followee);
-    else await unfollow(v.address, followee);
+    if (action === "follow") await follow(follower, followee);
+    else await unfollow(follower, followee);
 
     const [followers, following] = await Promise.all([
       getFollowerCount(followee),

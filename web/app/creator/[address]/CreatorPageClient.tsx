@@ -480,9 +480,6 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
             }
           />
         </div>
-          <p className="mt-3 text-[11px] text-[#78716C]">
-            Launch history only — not volume, holdings, fees, or rank. Sort is newest plant first.
-          </p>
         </div>
       </div>
 
