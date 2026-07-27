@@ -72,7 +72,7 @@ export function Header() {
           />
         </div>
 
-        <div className="ml-auto flex items-center gap-3 md:ml-0">
+        <div className="ml-auto flex items-center gap-6 md:ml-0">
           <Link
             href="/"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
