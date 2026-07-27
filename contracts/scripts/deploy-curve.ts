@@ -7,6 +7,7 @@ import NPMArtifact from "@uniswap/v3-periphery/artifacts/contracts/NonfungiblePo
 import QuoterV2Artifact from "@uniswap/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json";
 import SwapRouter02Artifact from "./vendor/SwapRouter02.json";
 import { requireV3Stack } from "./lib/canonical";
+import { verifyOnBlockscout } from "./lib/verify";
 
 /**
  * Deploys {PotatoCurvePad} — the bonding-curve launcher — and the fee locker it
@@ -191,6 +192,11 @@ async function main() {
   // Give-the-Poor tier registry: reuse an existing one (POOR_REGISTRY) or deploy
   // a fresh one with POOR_KEEPER (default: deployer) as the tier-writing keeper.
   let poorRegistry = process.env.POOR_REGISTRY || "";
+  // Track whether THIS run deployed the registry: only then do we know its keeper
+  // (the ctor arg), so only then can we verify it. A reused POOR_REGISTRY is left
+  // alone (it is presumably already verified from its own deploy).
+  let deployedRegistry = false;
+  let registryKeeper = "";
   if (poorRegistry) {
     console.log(`poorRegistry: ${poorRegistry} (existing)`);
   } else {
@@ -198,6 +204,8 @@ async function main() {
     const reg = await (await ethers.getContractFactory("PoorRegistry")).deploy(keeper);
     await reg.waitForDeployment();
     poorRegistry = reg.target as string;
+    deployedRegistry = true;
+    registryKeeper = keeper;
     console.log(`poorRegistry: ${poorRegistry} (new, keeper ${keeper})`);
   }
 
@@ -274,6 +282,31 @@ async function main() {
   const file = path.join(__dirname, `../deployments.curve.${network.name}.json`);
   fs.writeFileSync(file, JSON.stringify(out, null, 2));
   console.log(`\nwrote ${file}`);
+
+  // Self-verify on the chain's Blockscout, best-effort. Runs LAST and never
+  // throws (see verifyOnBlockscout), so a verify failure cannot undo a good
+  // deploy. Skipped automatically on local chains (no explorer). We pass the
+  // exact args each contract was constructed with, so these are full-match
+  // verifications with no manual pass.
+  if (!isLocal) {
+    console.log(`\nverifying on ${network.name} Blockscout (best-effort)...`);
+    await verifyOnBlockscout(tokenFactoryC.target as string, "contracts/PotatoTokenFactory.sol:PotatoTokenFactory", [
+      padAddr, npm, lockerAddr, weth, totalSupply, maxWallet, antiSnipeBlocks,
+    ]);
+    await verifyOnBlockscout(poorFactoryC.target as string, "contracts/PotatoPoorTokenFactory.sol:PotatoPoorTokenFactory", [
+      padAddr, npm, lockerAddr, weth, poorRegistry, totalSupply, maxWallet, antiSnipeBlocks,
+    ]);
+    await verifyOnBlockscout(pad.target as string, "contracts/PotatoCurvePad.sol:PotatoCurvePad", [
+      treasury, startFdv, bondFdv, antiSnipeBlocks, factory, npm, weth, owner, bannedSeed,
+      poorRegistry, tokenFactoryC.target, poorFactoryC.target,
+    ]);
+    await verifyOnBlockscout(locker as string, "contracts/PotatoFeeLocker.sol:PotatoFeeLocker", [
+      npm, weth, treasury,
+    ]);
+    if (deployedRegistry) {
+      await verifyOnBlockscout(poorRegistry, "contracts/PoorRegistry.sol:PoorRegistry", [registryKeeper]);
+    }
+  }
 }
 
 main().catch((e) => {

@@ -5,6 +5,7 @@ import * as path from "path";
 import FactoryArtifact from "@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json";
 import NPMArtifact from "@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json";
 import { hasV3Stack, requireV3Stack } from "./lib/canonical";
+import { verifyOnBlockscout } from "./lib/verify";
 
 /**
  * Deploys PotatoPad.
@@ -110,6 +111,20 @@ async function main() {
   const file = path.join(__dirname, `../deployments.${network.name}.json`);
   fs.writeFileSync(file, JSON.stringify(out, null, 2));
   console.log(`\nwrote ${file}`);
+
+  // Self-verify the pad and its locker on the chain's Blockscout, best-effort.
+  // Never throws (see verifyOnBlockscout) and skips local chains automatically.
+  // The pad creates its own tokenFactory internally, whose ctor args are not in
+  // hand here, so we verify what we constructed directly: the pad and the locker.
+  if (!isLocal) {
+    console.log(`\nverifying on ${network.name} Blockscout (best-effort)...`);
+    await verifyOnBlockscout(pad.target as string, "contracts/PotatoPad.sol:PotatoPad", [
+      treasury, startFdv, topFdv, antiSnipeBlocks, factory, npm, weth, owner, ANCIENT_BANNED,
+    ]);
+    await verifyOnBlockscout(locker as string, "contracts/PotatoFeeLocker.sol:PotatoFeeLocker", [
+      npm, weth, treasury,
+    ]);
+  }
 }
 
 main().catch((e) => {
