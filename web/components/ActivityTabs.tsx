@@ -15,10 +15,14 @@ export function ActivityTabs({
   token,
   creator,
   pool,
+  embedded = false,
 }: {
   token: Address;
   creator: Address;
   pool: Address;
+  // When embedded (e.g. inside TokenActivityPanel), drop the outer `.card`
+  // wrapper and the "Holders" heading; the host card + tab label supply those.
+  embedded?: boolean;
 }) {
   const { holders, total, unavailable, isLoading } = useTokenHolders(token);
   const topHolders = holders.slice(0, 10);
@@ -27,18 +31,13 @@ export function ActivityTabs({
     const a = address.toLowerCase();
     if (pool !== ZERO_ADDRESS && a === pool.toLowerCase())
       return { text: "Uniswap V3 Pool", emoji: "", tone: "pool" as const };
-    if (a === creator.toLowerCase())
+    if (creator !== ZERO_ADDRESS && a === creator.toLowerCase())
       return { text: "creator", emoji: "", tone: "creator" as const };
     return { text: "", emoji: "", tone: "clean" as const };
   }
 
-  return (
-    <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-        <Users className="h-4 w-4 text-[#F7BE1D]" />
-        Holders
-      </h3>
-
+  const body = (
+    <>
       {isLoading ? (
         <div className="mt-4 space-y-2">
           {Array.from({ length: 5 }).map((_, i) => (
@@ -103,6 +102,21 @@ export function ActivityTabs({
           </ul>
         </div>
       )}
+    </>
+  );
+
+  // Embedded: no card wrapper, no heading; the host panel supplies both.
+  if (embedded) {
+    return <div>{body}</div>;
+  }
+
+  return (
+    <div className="card p-5">
+      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+        <Users className="h-4 w-4 text-[#F7BE1D]" />
+        Holders
+      </h3>
+      {body}
     </div>
   );
 }

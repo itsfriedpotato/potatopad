@@ -219,13 +219,15 @@ export default function DiscoverPage() {
           const p = priceWethPerToken(sqrtPriceX96, tokenIsToken0(c.token, quote));
           priceWeth = Number.isFinite(p) && p > 0 ? p : null;
         }
+        const prof = creatorProfiles?.[c.creator.toLowerCase()];
         return {
           address: c.token,
           chainId: c.chainId,
           name: c.name,
           symbol: c.symbol,
           creator: c.creator,
-          creatorName: creatorProfiles?.[c.creator.toLowerCase()]?.username,
+          creatorName: prof?.username,
+          creatorAvatar: prof?.avatarUrl,
           // Curve tokens price from curves().pool; direct tokens from the event pool.
           pool: effectivePools[i],
           priceWeth,
@@ -237,6 +239,7 @@ export default function DiscoverPage() {
           // layers fresher, real-time buys on top (whichever is newer wins).
           lastBuyAt: Math.max(c.lastBuyMs ?? 0, lastBuyAt(c.token) ?? 0) || undefined,
           poor: c.poor,
+          rewards: c.rewards,
           curve: isCurveTok,
           bonded,
           curveProgressBps: onCurve ? (curveProg ?? 0n) : undefined,

@@ -304,7 +304,9 @@ contract PotatoCurvePad is ReentrancyGuard {
     ///         The creator is capped like everyone else: a dev buy above 1% of
     ///         supply reverts the whole launch.
     ///
-    /// @param creatorFeeBps same semantics as {createRewardToken}.
+    /// @param creatorFeeBps MUST be 0. Give-the-Poor is a cashback-only launch: the
+    ///        creator never earns fees, 100% of the holder-fee share goes to holders.
+    ///        A non-zero value reverts with {InvalidConfig}.
     function createPoorToken(
         string calldata name,
         string calldata symbol,
@@ -312,9 +314,12 @@ contract PotatoCurvePad is ReentrancyGuard {
         bytes32 salt,
         uint16 creatorFeeBps
     ) external payable nonReentrant returns (address token) {
-        if (creatorFeeBps >= locker.CREATOR_FEE_SHARE_BPS()) revert InvalidConfig();
+        // Cashback is enforced ON-CHAIN, not just in the UI: a Give-the-Poor token
+        // ALWAYS pays its creator zero, so no direct call can mint one that skims a
+        // cut. Holder-rewards (createRewardToken) keeps its adjustable creator cut.
+        if (creatorFeeBps != 0) revert InvalidConfig();
         if (address(poorRegistry) == address(0)) revert InvalidConfig();
-        return _launch(name, symbol, meta, salt, 2, creatorFeeBps);
+        return _launch(name, symbol, meta, salt, 2, 0);
     }
 
     /// @dev The whole launch, shared by all entry points. `kind` selects the

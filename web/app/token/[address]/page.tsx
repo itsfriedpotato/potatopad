@@ -17,8 +17,16 @@ export async function generateMetadata({
 
   // Pull the launch's name/symbol from the cached feed (best-effort; a cold cache
   // or an unknown address just yields generic metadata rather than failing).
+  // Cap the feed lookup so metadata never stalls a navigation on a cold cache:
+  // getCreation reads the (possibly cold) feed scan and generateMetadata sits on
+  // the render critical path. A warm cache resolves well under this; a slow cold
+  // scan just degrades to generic metadata (and still warms the cache for the
+  // client render). Browsers get the instant loading.tsx skeleton regardless.
   const creation = isAddress(address)
-    ? await getCreation(address).catch(() => undefined)
+    ? await Promise.race([
+        getCreation(address).catch(() => undefined),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
+      ])
     : undefined;
   const name = creation?.name?.trim();
   const symbol = creation?.symbol?.trim();

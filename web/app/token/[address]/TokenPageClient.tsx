@@ -3,6 +3,7 @@
 import { ArrowLeftRight, BarChart3, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 import { getAddress, isAddress } from "viem";
 import { useReadContracts } from "wagmi";
 import { potatoTokenAbi } from "@/lib/abi";
@@ -10,8 +11,10 @@ import { SUPPORTED_CHAINS, ZERO_ADDRESS, dexscreenerUrl, isChainDeployed } from 
 import { useAncientTokens } from "@/lib/ancient";
 import { usePad, useTokenPad } from "@/lib/hooks";
 import { useCurveStats, usePoolStats } from "@/lib/pool";
+import { useQuoteUsdPrice } from "@/lib/price";
 import { formatUsd } from "@/lib/format";
-import { ActivityTabs } from "@/components/ActivityTabs";
+import { TokenActivityPanel } from "@/components/TokenActivityPanel";
+import { BondingCurveCard } from "@/components/BondingCurveCard";
 import { HarvestCard } from "@/components/HarvestCard";
 import { BondCard } from "@/components/BondCard";
 import { HolderRewardsCard } from "@/components/HolderRewardsCard";
@@ -81,6 +84,27 @@ export default function TokenPageClient() {
   const priceWeth = poolStats.priceWeth;
   const marketCapEth = poolStats.marketCapEth;
   const liquidityProxy = poolStats.wethInPool;
+
+  // USD market cap, exactly as StatsCard computes it: the chain's quote-asset
+  // USD price times the pool-derived FDV. For pre-existing ("ancient") tokens
+  // the pool FDV may be unavailable, so fall back to their indexed FDV.
+  const { usd: quoteUsd } = useQuoteUsdPrice(chainId);
+  const marketCapUsd = quoteUsd !== null ? marketCapEth * quoteUsd : null;
+  const mcapUsd =
+    marketCapUsd && marketCapUsd > 0
+      ? marketCapUsd
+      : ancient?.fdvUsd && ancient.fdvUsd > 0
+        ? ancient.fdvUsd
+        : 0;
+
+  // Live browser-tab title: "{SYMBOL} {marketCap} | Potato" (e.g. "CHIP $76.4K
+  // | Potato"), falling back to "{SYMBOL} | Potato" when the cap is unknown.
+  // This is a client-side override of the server generateMetadata title.
+  useEffect(() => {
+    if (!symbol) return;
+    document.title =
+      mcapUsd > 0 ? `${symbol} ${formatUsd(mcapUsd)} | Potato` : `${symbol} | Potato`;
+  }, [symbol, mcapUsd]);
 
   if (!isDeployed) return <NotDeployed chainId={chainId} />;
 
@@ -161,6 +185,15 @@ export default function TokenPageClient() {
             imageURI={ancient.imageUrl}
           />
           <TokenChart token={token} pool={pool} chainId={chainId} />
+          {pool !== ZERO_ADDRESS && (
+            <TokenActivityPanel
+              token={token}
+              pool={pool}
+              chainId={chainId}
+              symbol={symbol}
+              creator={ZERO_ADDRESS}
+            />
+          )}
         </div>
 
         <div className="space-y-6">
@@ -241,8 +274,17 @@ export default function TokenPageClient() {
           symbol={symbol}
           creator={creator}
           chainId={chainId}
+          pad={resolved.pad}
         />
-        {/* Exchange-style stat strip: the numbers traders scan first, above the chart. */}
+        <TokenChart
+          token={token}
+          pool={pool}
+          isCurve={isCurve}
+          bonded={resolved.bonded}
+          progressBps={curve.progressBps}
+          chainId={chainId}
+        />
+        {/* Exchange-style stat strip: the numbers traders scan first, under the chart. */}
         <StatsCard
           token={token}
           priceWeth={priceWeth}
@@ -253,15 +295,13 @@ export default function TokenPageClient() {
           variant="strip"
           chainId={chainId}
         />
-        <TokenChart
+        <TokenActivityPanel
           token={token}
           pool={pool}
-          isCurve={isCurve}
-          bonded={resolved.bonded}
-          progressBps={curve.progressBps}
           chainId={chainId}
+          symbol={symbol}
+          creator={creator}
         />
-        <ActivityTabs token={token} creator={creator} pool={pool} />
       </div>
 
       {/* RIGHT (1/3) */}
@@ -277,6 +317,7 @@ export default function TokenPageClient() {
           bonded={resolved.bonded}
           chainId={chainId}
         />
+        {isCurve && <BondingCurveCard bonded={resolved.bonded} progressBps={curve.progressBps} />}
         <LiquidityCard token={token} symbol={symbol} pool={pool} pad={resolved.pad} chainId={chainId} />
         {/* Renders only for holder-rewards launches; a no-op otherwise. */}
         <HolderRewardsCard token={token} symbol={symbol} pad={resolved.pad} chainId={chainId} />

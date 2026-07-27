@@ -469,5 +469,22 @@ describe("PotatoPoorToken (Give the Poor Mode)", () => {
       // plain + reward launches still work on the same pad
       await expect(pad.createToken("Y", "Y", NO_META, salt("Y"))).to.not.be.reverted;
     });
+
+    it("createPoorToken rejects a non-zero creator cut; rewards still accept one", async () => {
+      const ctx = await loadFixture(deployFixture);
+      // Give-the-Poor is cashback-only: the creator never takes a cut, even via a
+      // direct contract call. Any non-zero creatorFeeBps reverts; only 0 is accepted.
+      await expect(
+        ctx.pad.connect(ctx.creator).createPoorToken("Cut", "CUT", NO_META, salt("Cut"), 1),
+      ).to.be.revertedWithCustomError(ctx.pad, "InvalidConfig");
+      // A 0 cut (the only valid poor cut) still launches.
+      await expect(
+        ctx.pad.connect(ctx.creator).createPoorToken("Zero", "ZERO", NO_META, salt("Zero"), 0),
+      ).to.not.be.reverted;
+      // Holder-rewards is UNCHANGED: a reward token can still set an adjustable cut.
+      await expect(
+        ctx.pad.connect(ctx.creator).createRewardToken("Reward", "RWD", NO_META, salt("Reward"), 1000),
+      ).to.not.be.reverted;
+    });
   });
 });

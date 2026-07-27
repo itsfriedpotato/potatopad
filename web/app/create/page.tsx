@@ -37,9 +37,11 @@ const inputCls =
 const labelCls =
   "text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC] font-mono";
 
-// Give-the-Poor is hidden from the create form for now (the pad contract still
-// supports it — this only hides the option). Flip to true to re-expose it.
-const SHOW_POOR_OPTION = false;
+// Give-the-Poor is hidden from the create form IN PRODUCTION (the pad contract
+// still supports it; this only hides the option). It IS shown on localhost / any
+// non-production build so it can be worked on. Force-expose it live by setting
+// this to `true`.
+const SHOW_POOR_OPTION = process.env.NODE_ENV !== "production";
 
 export default function CreatePage() {
   const router = useRouter();
@@ -298,8 +300,9 @@ export default function CreatePage() {
     if (poorOn) {
       tx.writeContract({
         ...common,
+        // Give to the Poor is locked: the creator always keeps 0, all fees to holders.
         functionName: "createPoorToken",
-        args: [trimmedName, ticker, meta, salt, creatorCutPct * 100],
+        args: [trimmedName, ticker, meta, salt, 0],
       });
       return;
     }
@@ -531,148 +534,145 @@ export default function CreatePage() {
                 )}
                 {poorOn && (
                   <p className="text-xs text-amber-400/90">
-                    Give the Poor: your dev buy is capped at 1% of supply — same as every
+                    Give to the Poor: your dev buy is capped at 1% of supply — same as every
                     other wallet in this mode.
                   </p>
                 )}
               </div>
 
               <div className="space-y-3 border-t border-[#373433]/60 pt-5">
-                <label className={labelCls}>Fee model</label>
-                <div className={`grid gap-3 ${poorSupported && SHOW_POOR_OPTION ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2"}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRewardsOn(false);
-                      setPoorOn(false);
-                    }}
-                    className={`relative rounded-xl border p-4 text-left transition-colors ${
-                      !rewardsOn && !poorOn
-                        ? "border-[#EAB308] bg-[#EAB308]/10"
-                        : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
-                    }`}
-                  >
-                    {!rewardsOn && !poorOn && (
-                      <span className="absolute right-2 top-2 rounded-full bg-[#EAB308] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#0C0A09]">
-                        Active
-                      </span>
-                    )}
-                    <Wallet
-                      className={`h-5 w-5 ${!rewardsOn && !poorOn ? "text-[#EAB308]" : "text-[#78716C]"}`}
-                    />
-                    <span className="mt-2 block text-sm font-bold text-[#E8E1DF]">Standard</span>
-                    <span className="mt-1 block text-[10px] leading-tight text-[#78716C]">
-                      You keep the creator half of fees.
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRewardsOn(true);
-                      setPoorOn(false);
-                    }}
-                    className={`relative rounded-xl border p-4 text-left transition-colors ${
-                      rewardsOn && !poorOn
-                        ? "border-[#EAB308] bg-[#EAB308]/10"
-                        : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
-                    }`}
-                  >
-                    {rewardsOn && !poorOn && (
-                      <span className="absolute right-2 top-2 rounded-full bg-[#EAB308] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#0C0A09]">
-                        Active
-                      </span>
-                    )}
-                    <Coins
-                      className={`h-5 w-5 ${rewardsOn && !poorOn ? "text-[#EAB308]" : "text-[#78716C]"}`}
-                    />
-                    <span className="mt-2 block text-sm font-bold text-[#E8E1DF]">
-                      Holder rewards
-                    </span>
-                    <span className="mt-1 block text-[10px] leading-tight text-[#78716C]">
-                      Holders earn the fees, in ETH.
-                    </span>
-                  </button>
+                <div className="flex items-baseline justify-between">
+                  <label className={labelCls}>Fee model</label>
+                  <span className="text-[10px] text-[#78716C]">Standard unless you pick one</span>
+                </div>
+
+                <div className="space-y-2">
+                  {/* Give to the Poor (dev-only): all fees to holders, locked, poor wallets earn 9x. */}
                   {poorSupported && SHOW_POOR_OPTION && (
                     <button
                       type="button"
                       onClick={() => {
-                        setRewardsOn(true);
-                        setPoorOn(true);
+                        const next = !poorOn;
+                        setPoorOn(next);
+                        if (next) setRewardsOn(false);
                       }}
-                      className={`relative rounded-xl border p-4 text-left transition-colors ${
+                      className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left transition-colors ${
                         poorOn
                           ? "border-[#CCFF00] bg-[#CCFF00]/10"
                           : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
                       }`}
                     >
-                      {poorOn && (
-                        <span className="absolute right-2 top-2 rounded-full bg-[#CCFF00] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#0C0A09]">
-                          Active
+                      <HandHeart className={`h-5 w-5 shrink-0 ${poorOn ? "text-[#CCFF00]" : "text-[#78716C]"}`} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-[#E8E1DF]">Give to the Poor</span>
+                        <span className="block text-[10px] leading-tight text-[#78716C]">
+                          All fees go to holders. Poor wallets earn 9x.
                         </span>
-                      )}
-                      <HandHeart
-                        className={`h-5 w-5 ${poorOn ? "text-[#CCFF00]" : "text-[#78716C]"}`}
-                      />
-                      <span className="mt-2 block text-sm font-bold text-[#E8E1DF]">
-                        Give the Poor
                       </span>
-                      <span className="mt-1 block text-[10px] leading-tight text-[#78716C]">
-                        Poor: 2.5% cap, 9x fees. Rich: 1% cap, 1x fees.
+                      <span
+                        aria-hidden
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                          poorOn ? "bg-[#CCFF00]" : "bg-[#373433]"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-[#0C0A09] transition-transform ${
+                            poorOn ? "translate-x-4" : "translate-x-0.5"
+                          }`}
+                        />
                       </span>
                     </button>
                   )}
+
+                  {/* Holder rewards: holders earn the fees; the creator can keep a cut (default 0). */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !(rewardsOn && !poorOn);
+                      setRewardsOn(next);
+                      if (next) setPoorOn(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left transition-colors ${
+                      rewardsOn && !poorOn
+                        ? "border-[#EAB308] bg-[#EAB308]/10"
+                        : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
+                    }`}
+                  >
+                    <Coins className={`h-5 w-5 shrink-0 ${rewardsOn && !poorOn ? "text-[#EAB308]" : "text-[#78716C]"}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-bold text-[#E8E1DF]">Holder rewards</span>
+                      <span className="block text-[10px] leading-tight text-[#78716C]">
+                        Holders earn the fees, in ETH. You can keep a cut.
+                      </span>
+                    </span>
+                    <span
+                      aria-hidden
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        rewardsOn && !poorOn ? "bg-[#EAB308]" : "bg-[#373433]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-[#0C0A09] transition-transform ${
+                          rewardsOn && !poorOn ? "translate-x-4" : "translate-x-0.5"
+                        }`}
+                      />
+                    </span>
+                  </button>
                 </div>
 
-                {rewardsOn && (
+                {/* Give to the Poor: fixed, all fees to holders. */}
+                {poorOn && (
+                  <div className="rounded-xl border border-[#373433]/60 bg-[#100E0D] p-4">
+                    <div className="flex items-center justify-between">
+                      <span className={labelCls}>Fee split</span>
+                      <span className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
+                        100% to holders
+                      </span>
+                    </div>
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-emerald-500" />
+                  </div>
+                )}
+
+                {/* Holder rewards: the creator sets their cut (default 0, all to holders). */}
+                {rewardsOn && !poorOn && (
                   <div className="space-y-3 rounded-xl border border-[#373433]/60 bg-[#100E0D] p-4">
                     <div className="flex items-baseline justify-between">
-                      <label htmlFor="creatorcut" className={labelCls}>
-                        Your cut
-                      </label>
+                      <label htmlFor="creatorcut" className={labelCls}>Your cut</label>
                       <span className="font-mono text-xs tabular-nums text-[#D3C5AC]">
-                        {creatorCutPct}% of all fees
+                        You keep {creatorCutPct * 2}%
                       </span>
                     </div>
                     <input
                       id="creatorcut"
                       type="range"
                       min={0}
-                      max={MAX_CREATOR_CUT_PCT}
-                      step={5}
-                      value={creatorCutPct}
-                      onChange={(e) => setCreatorCutPct(Number(e.target.value))}
+                      max={MAX_CREATOR_CUT_PCT * 2}
+                      step={10}
+                      value={creatorCutPct * 2}
+                      onChange={(e) => setCreatorCutPct(Number(e.target.value) / 2)}
                       className="w-full accent-[#EAB308]"
                     />
-
-                    {/* Live split preview: the three ways a fee can go. */}
                     <div className="flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
-                      <div className="bg-[#78716C]" style={{ width: "50%" }} />
-                      <div className="bg-[#EAB308]" style={{ width: `${creatorCutPct}%` }} />
-                      <div className="bg-emerald-500" style={{ width: `${holderCutPct}%` }} />
+                      <div className="bg-[#EAB308]" style={{ width: `${creatorCutPct * 2}%` }} />
+                      <div className="bg-emerald-500" style={{ width: `${100 - creatorCutPct * 2}%` }} />
                     </div>
-                    <dl className="grid grid-cols-3 gap-2 text-center">
+                    <dl className="grid grid-cols-2 gap-2 text-center">
                       {[
-                        ["Treasury", "50%", "bg-[#78716C]"],
-                        ["You", `${creatorCutPct}%`, "bg-[#EAB308]"],
-                        ["Holders", `${holderCutPct}%`, "bg-emerald-500"],
+                        ["You", `${creatorCutPct * 2}%`, "bg-[#EAB308]"],
+                        ["Holders", `${100 - creatorCutPct * 2}%`, "bg-emerald-500"],
                       ].map(([label, pct, dot]) => (
                         <div key={label}>
                           <dt className="flex items-center justify-center gap-1 text-[9px] uppercase tracking-wider text-[#78716C]">
                             <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
                             {label}
                           </dt>
-                          <dd className="mt-0.5 font-mono text-xs tabular-nums text-[#E8E1DF]">
-                            {pct}
-                          </dd>
+                          <dd className="mt-0.5 font-mono text-xs tabular-nums text-[#E8E1DF]">{pct}</dd>
                         </div>
                       ))}
                     </dl>
-
                     <p className="text-[10px] leading-relaxed text-[#78716C]">
-                      Holders earn pro-rata against circulating supply — hold 1%, earn 1% of the
-                      holder share. Credit lands as each swap happens, so holders earn exactly the
-                      volume they held through, and keep it even if they sell before anyone
-                      harvests. Fixed at launch; it can never be changed afterwards.
+                      Fixed at launch. Holders earn pro-rata as trades happen and keep it even if they
+                      sell before harvesting.
                     </p>
                   </div>
                 )}
@@ -711,7 +711,7 @@ export default function CreatePage() {
                 <div className="flex items-center justify-between">
                   <dt className="text-[#D3C5AC]">Fee model</dt>
                   <dd className="font-medium text-[#E8E1DF]">
-                    {poorOn ? "Give the Poor" : rewardsOn ? "Holder rewards" : "Standard"}
+                    {poorOn ? "Give to the Poor" : rewardsOn ? "Holder rewards" : "Standard"}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">

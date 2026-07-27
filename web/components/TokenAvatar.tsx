@@ -110,6 +110,14 @@ export function TokenAvatar({
         key={`${address.toLowerCase()}|${imageURI ?? ""}`}
         imageURI={imageURI}
       />
+      {/* Fill-mode only: a very subtle inset vignette so any image (esp. a
+          white-background one) has a soft, intentional edge instead of bleeding
+          flush into the card's faint border and reading as a harsh light sliver.
+          Painted last so it sits over the image; scoped to grid cards so the
+          small sm/md/lg avatar boxes are untouched. */}
+      {fill && (
+        <div className="pointer-events-none absolute inset-0 rounded-t-xl shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35),inset_0_0_24px_rgba(0,0,0,0.25)]" />
+      )}
     </div>
   );
 }

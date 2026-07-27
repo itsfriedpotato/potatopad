@@ -11,9 +11,11 @@ import { useChainId, usePublicClient, useReadContract, useReadContracts } from "
 import { potatoCurvePadAbi, potatoPadAbi } from "@/lib/abi";
 import { CURVE_PAD_ADDRESSES, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
 import { usePad } from "@/lib/hooks";
-
-/** Fixed launch supply: 1 billion whole tokens (18 decimals). */
-export const TOTAL_SUPPLY_WHOLE = 1_000_000_000;
+// Pure pool math + the supply constant live in a server-safe module (no
+// "use client") so server routes can use them too; re-exported here so every
+// existing `@/lib/pool` import is unchanged, and imported for use below.
+import { TOTAL_SUPPLY_WHOLE, tokenIsToken0, priceWethPerToken } from "@/lib/poolMath";
+export { TOTAL_SUPPLY_WHOLE, tokenIsToken0, priceWethPerToken };
 
 // ---------------------------------------------------------------------------
 // Inline Uniswap V3 ABIs (only the pieces the frontend touches)
@@ -194,26 +196,6 @@ export const quoterV2Abi = [
 // ---------------------------------------------------------------------------
 // Price math
 // ---------------------------------------------------------------------------
-
-const Q96 = 2 ** 96;
-
-/** True iff `token` sorts as token0 in a token/WETH pool (token address < weth). */
-export function tokenIsToken0(token: Address, weth: Address): boolean {
-  return BigInt(token) < BigInt(weth);
-}
-
-/**
- * WETH per whole token from a pool sqrtPriceX96. Uniswap's raw price is token1
- * per token0; both assets are 18-decimals, so the wei ratio equals the
- * whole-token ratio. Invert when the launched token is token1.
- */
-export function priceWethPerToken(sqrtPriceX96: bigint, isToken0: boolean): number {
-  if (sqrtPriceX96 <= 0n) return 0;
-  const ratio = Number(sqrtPriceX96) / Q96; // sqrt(token1/token0)
-  const p = ratio * ratio; // token1 per token0
-  if (!Number.isFinite(p) || p <= 0) return 0;
-  return isToken0 ? p : 1 / p;
-}
 
 export interface PoolStats {
   /** raw pool price */

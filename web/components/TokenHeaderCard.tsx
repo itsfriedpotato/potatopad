@@ -3,10 +3,13 @@ import { Globe, Send, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { getAddress, isAddress, type Address } from "viem";
-import { imageProxyCandidates, normalizeSocialUrl } from "@/lib/format";
-import { SOCIAL_OVERRIDES } from "@/lib/config";
+import { useReadContracts } from "wagmi";
+import { potatoPadAbi } from "@/lib/abi";
+import { imageProxyCandidates, normalizeSocialUrl, shortAddress, timeAgo } from "@/lib/format";
+import { SOCIAL_OVERRIDES, ZERO_ADDRESS } from "@/lib/config";
 import { useTokenDescription } from "@/lib/tokenMeta/useTokenDescription";
 import { useLaunchActivity } from "@/lib/events";
+import { useProfile } from "@/lib/profile/useProfile";
 import { AddressChip } from "@/components/AddressChip";
 import { TokenAvatar } from "@/components/TokenAvatar";
 
@@ -18,6 +21,7 @@ export function TokenHeaderCard({
   chainId,
   ancient = false,
   imageURI,
+  pad,
 }: {
   token: Address;
   name: string;
@@ -28,10 +32,38 @@ export function TokenHeaderCard({
   ancient?: boolean;
   /** Explicit logo (ancient tokens have no launch event to read imageURI from). */
   imageURI?: string;
+  /** The pad that launched this token. When present, drives the on-chain
+   *  holder-rewards read (rewardTerms) for the "Rewards holders" pill. */
+  pad?: Address;
 }) {
   const { creationByToken } = useLaunchActivity();
   const meta = creationByToken.get(token.toLowerCase());
   const description = useTokenDescription(ancient ? undefined : token);
+
+  // Creator identity: resolve the planter's profile (avatar + claimed username).
+  // Disabled for ancients / the zero-address placeholder — those show no planter.
+  const hasCreator = !ancient && creator !== ZERO_ADDRESS && isAddress(creator);
+  const { data: creatorProfile } = useProfile(hasCreator ? creator : undefined);
+  // isCustom === true means a REGISTERED user; otherwise the store synthesizes a
+  // derived name, so fall back to the short address for everyone else.
+  const creatorName =
+    creatorProfile?.isCustom && creatorProfile.username
+      ? creatorProfile.username
+      : shortAddress(creator);
+  // Launch timestamp from the feed's creation map (unix seconds); omit when absent.
+  const createdAt = meta?.timestamp;
+
+  // Holder-rewards pill: same on-chain read HolderRewardsCard uses —
+  // rewardTerms(token).enabled off the launching pad. Graceful: no pad, an
+  // ancient token, or a failed read simply yields no pill.
+  const { data: rewardTermsData } = useReadContracts({
+    contracts: [
+      { address: pad ?? ZERO_ADDRESS, abi: potatoPadAbi, functionName: "rewardTerms", args: [token], chainId },
+    ],
+    query: { enabled: !ancient && !!pad && pad !== ZERO_ADDRESS },
+  });
+  const rewardsEnabled =
+    (rewardTermsData?.[0]?.result as readonly [boolean, number] | undefined)?.[0] === true;
 
   // Click-to-enlarge: walk the same proxy-first candidate list the avatar uses,
   // so the enlarged view is cached too and a dead gateway falls through instead
@@ -114,9 +146,17 @@ export function TokenHeaderCard({
               {meta?.poor && (
                 <span
                   className="rounded-full border border-[#CCFF00]/40 bg-[#CCFF00]/10 px-2 py-0.5 text-xs font-semibold text-[#CCFF00]"
-                  title="Give the Poor Mode: poor wallets hold up to 2.5% and earn holder fees at 9x weight; everyone else 1% at 1x."
+                  title="Give to the Poor Mode: poor wallets hold up to 2.5% and earn holder fees at 9x weight; everyone else 1% at 1x."
                 >
-                  Give the Poor Mode
+                  Give to the Poor Mode
+                </span>
+              )}
+              {rewardsEnabled && meta && !meta.poor && (
+                <span
+                  className="rounded-full border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-xs font-semibold text-[#F7BE1D]"
+                  title="Holder rewards: the creator's fee share is paid to holders pro-rata."
+                >
+                  Rewards holders
                 </span>
               )}
             </div>
@@ -124,18 +164,24 @@ export function TokenHeaderCard({
               <span className="flex items-center gap-1.5">
                 Contract <AddressChip address={token} chainId={chainId} />
               </span>
-              {!ancient && (
-                <span className="flex flex-wrap items-center gap-1.5">
-                  Creator <AddressChip address={creator} chainId={chainId} />
-                  {isAddress(creator) && (
-                    <Link
-                      href={`/creator/${getAddress(creator)}`}
-                      className="text-xs text-[#EAB308] transition-colors hover:text-[#F7BE1D]"
-                      title="Coins this wallet has planted on PotatoPad"
-                    >
-                      View planter
-                    </Link>
-                  )}
+              {hasCreator && (
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-[#78716C]">Planted by</span>
+                  <Link
+                    href={`/creator/${getAddress(creator)}`}
+                    className="group inline-flex items-center gap-1.5"
+                    title={`${creatorName} — coins this wallet has planted on PotatoPad`}
+                  >
+                    <CreatorAvatar address={creator} avatarUrl={creatorProfile?.avatarUrl} />
+                    <span className="max-w-[180px] truncate font-medium text-[#D3C5AC] transition-colors group-hover:text-[#F7BE1D]">
+                      {creatorName}
+                    </span>
+                  </Link>
+                  {createdAt ? (
+                    <span className="text-[#78716C]" title={new Date(createdAt * 1000).toLocaleString()}>
+                      · {timeAgo(createdAt)}
+                    </span>
+                  ) : null}
                 </span>
               )}
             </div>
@@ -190,5 +236,58 @@ export function TokenHeaderCard({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The planter's avatar. Base layer is a deterministic warm-gold gradient (the
+ * identicon fallback); when the wallet is a registered user with a claimed
+ * picture, the avatar fades in over it, proxied through /api/img via
+ * imageProxyCandidates so a raw ipfs:// URI never hits an <img> directly.
+ */
+function CreatorAvatar({ address, avatarUrl }: { address: string; avatarUrl?: string | null }) {
+  const h = useMemo(() => {
+    let acc = 0;
+    const s = address.toLowerCase();
+    for (let i = 0; i < s.length; i++) acc = (acc * 31 + s.charCodeAt(i)) | 0;
+    return Math.abs(acc);
+  }, [address]);
+  const hue1 = 24 + (h % 26);
+  const hue2 = 24 + ((h >> 8) % 26);
+  const angle = h % 360;
+
+  const candidates = useMemo(() => imageProxyCandidates(avatarUrl), [avatarUrl]);
+  const [idx, setIdx] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const src = idx < candidates.length ? candidates[idx] : undefined;
+
+  return (
+    <span
+      className="relative inline-block h-5 w-5 shrink-0 overflow-hidden rounded-full border border-white/[0.08]"
+      style={{
+        background: `linear-gradient(${angle}deg, hsl(${hue1} 60% 40%), hsl(${hue2} 65% 22%))`,
+      }}
+      aria-hidden
+    >
+      {src && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          key={src}
+          src={src}
+          alt=""
+          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
+            loaded ? "opacity-100" : "opacity-0"
+          }`}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoaded(true)}
+          onError={() => {
+            setLoaded(false);
+            setIdx((i) => i + 1);
+          }}
+        />
+      )}
+    </span>
   );
 }

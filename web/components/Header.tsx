@@ -41,7 +41,7 @@ export function Header() {
           <img src="/logo.png" alt="PotatoPad" className="h-11 w-auto" />
           <span className="flex flex-col leading-none">
             <span className="text-lg font-bold tracking-tight text-[#E8E1DF]">
-              Potato <span className="text-[#F7BE1D]">Pad</span>
+              Potato<span className="text-[#F7BE1D]">.fm</span>
             </span>
             <span className="mt-1 whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.15em] text-[#78716C]">
               People&apos;s launchpad
@@ -89,7 +89,7 @@ export function Header() {
               pathname === "/create" ? "" : ""
             }`}
           >
-            Plant a Coin
+            Create +
           </Link>
         </nav>
 

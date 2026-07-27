@@ -5,7 +5,7 @@ import { useChainId } from "wagmi";
 import type { Address } from "viem";
 import { quoteSymbol } from "@/lib/config";
 import { useTokenHolders } from "@/lib/events";
-import { bpsToPercent, formatEth, formatFloatPrice, formatUsd, formatUsdPrice } from "@/lib/format";
+import { bpsToPercent, formatFloatPrice, formatUsd, formatUsdPrice } from "@/lib/format";
 import { useQuoteUsdPrice } from "@/lib/price";
 
 export function StatsCard({
@@ -51,7 +51,6 @@ export function StatsCard({
   // "ETH" on Robinhood, "USDC" on Arc. The wrapped form is the same symbol with
   // a W prefix, which holds for both.
   const sym = quoteSymbol(chainId);
-  const wrappedSym = `W${sym}`;
 
   const marketCapUsd = quoteUsd !== null ? marketCapEth * quoteUsd : null;
   const priceUsd = quoteUsd !== null && priceWeth > 0 ? priceWeth * quoteUsd : null;
@@ -84,20 +83,6 @@ export function StatsCard({
           : undefined,
     },
     {
-      label: onCurve ? "Collected" : "Liquidity",
-      // USD headline (matches Price / Market cap), raw quote amount as the subline.
-      value:
-        wethInPool === undefined
-          ? "…"
-          : quoteUsd !== null
-            ? formatUsd(Number(wethInPool) / 1e18 * quoteUsd)
-            : `${formatEth(wethInPool)} ${onCurve ? sym : wrappedSym}`,
-      sub:
-        wethInPool !== undefined && quoteUsd !== null
-          ? `${formatEth(wethInPool)} ${onCurve ? sym : wrappedSym}`
-          : undefined,
-    },
-    {
       label: "Holders",
       value: holdersUnavailable ? "n/a" : holders.length.toString(),
     },
@@ -106,7 +91,7 @@ export function StatsCard({
   // Horizontal strip (exchange-style): one row of stats above the chart.
   if (variant === "strip") {
     return (
-      <div className="card grid grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-white/[0.08]">
+      <div className="card grid grid-cols-2 sm:grid-cols-3 sm:divide-x sm:divide-white/[0.08]">
         {rows.map((row) => (
           <div key={row.label} className="px-4 py-3">
             <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC]">

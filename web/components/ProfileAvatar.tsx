@@ -5,6 +5,8 @@ import { imageProxyCandidates } from "@/lib/format";
 import { PotatoLogo } from "@/components/PotatoLogo";
 
 const SIZES = {
+  // Tiny footer/inline avatar (e.g. the planter chip on a Discover card).
+  xs: { box: "h-5 w-5", icon: "h-2.5 w-2.5" },
   sm: { box: "h-8 w-8", icon: "h-4 w-4" },
   md: { box: "h-12 w-12", icon: "h-6 w-6" },
   lg: { box: "h-20 w-20", icon: "h-10 w-10" },

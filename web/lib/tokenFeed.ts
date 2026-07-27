@@ -8,7 +8,7 @@ import {
   ZERO_ADDRESS,
   type PadKind,
 } from "@/lib/config";
-import { potatoPoorTokenAbi } from "@/lib/abi";
+import { potatoPadAbi, potatoPoorTokenAbi } from "@/lib/abi";
 import { serverTransport } from "@/lib/serverRpc";
 
 /**
@@ -80,6 +80,13 @@ export interface CreationDTO {
   kind: PadKind;
   /** Launched in "Give the Poor Mode" (tiered caps + weighted fee rewards). */
   poor?: boolean;
+  /**
+   * Holder-rewards launch (createRewardToken): the creator's fee share is paid
+   * to holders pro-rata. Read from the pad's `rewardTerms(token).enabled`. A
+   * Give-the-Poor token is also a reward token, so `poor` implies `rewards`; the
+   * UI shows the poor badge in that case.
+   */
+  rewards?: boolean;
   /**
    * Unix ms of this token's most-recent on-chain BUY, from a server-side Swap
    * scan over a recent window (undefined if none in the window). Drives the
@@ -455,19 +462,42 @@ async function scan(chainId: number): Promise<FeedPayload> {
   } catch {
     /* leave volumes at 0 */
   }
-  // Mark Give-the-Poor launches for the badge. One batched multicall; plain
-  // tokens revert isPoorToken (allowFailure) and just stay unflagged.
+  // Mark Give-the-Poor AND holder-rewards launches for their badges. ONE batched
+  // multicall covers both signals: the token's isPoorToken (plain tokens revert,
+  // allowFailure, and stay unflagged) followed by the pad's rewardTerms(token).
+  // rewardTerms lives on BOTH the direct and curve pads with the same
+  // (bool enabled, uint16) shape, so reading it via potatoPadAbi against c.pad
+  // decodes correctly regardless of which pad launched the token; a pad without
+  // it just reverts (allowFailure) and stays unflagged.
   try {
+    const n = creations.length;
     const reads = await client.multicall({
       allowFailure: true,
-      contracts: creations.map((c) => ({
-        address: c.token,
-        abi: potatoPoorTokenAbi,
-        functionName: "isPoorToken" as const,
-      })),
+      contracts: [
+        ...creations.map((c) => ({
+          address: c.token,
+          abi: potatoPoorTokenAbi,
+          functionName: "isPoorToken",
+        })),
+        ...creations.map((c) => ({
+          address: c.pad,
+          abi: potatoPadAbi,
+          functionName: "rewardTerms",
+          args: [c.token],
+        })),
+      ] as never[],
     });
-    for (let i = 0; i < creations.length; i++) {
+    for (let i = 0; i < n; i++) {
       if (reads[i]?.status === "success" && reads[i].result === true) creations[i].poor = true;
+      // rewardTerms returns (bool enabled, uint16). Viem hands multi-output
+      // reads back as a positional tuple, but tolerate a named-object shape too
+      // so a viem change can't silently unflag every token.
+      const rt = reads[n + i];
+      if (rt?.status === "success") {
+        const r = rt.result as unknown;
+        const enabled = Array.isArray(r) ? r[0] : (r as { enabled?: boolean } | undefined)?.enabled;
+        if (enabled === true) creations[i].rewards = true;
+      }
     }
   } catch {
     /* leave all unflagged */

@@ -74,6 +74,9 @@ export interface CreationEvent {
   kind: PadKind;
   /** Launched in "Give the Poor Mode" — drives the badge. */
   poor?: boolean;
+  /** Holder-rewards launch (creator's fee share paid to holders) — drives the
+   *  gold "Rewards holders" badge. Poor tokens are also reward tokens; poor wins. */
+  rewards?: boolean;
   /** Unix ms of the most-recent on-chain BUY (server scan); undefined if none
    *  recently. Seeds the "Recent buys" sort; the live watch layers on top. */
   lastBuyMs?: number;
@@ -255,6 +258,7 @@ export function useLaunchActivity(scope: FeedScope = DEFAULT_ANALYTICS_CHAIN_ID)
           volume24Usd: c.volume24Usd ?? 0,
           kind: c.kind ?? "direct", // backward-compat for any kind-less payload
           poor: c.poor,
+          rewards: c.rewards,
           lastBuyMs: c.lastBuyMs,
         }));
         const state: FeedState =

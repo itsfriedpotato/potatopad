@@ -512,7 +512,7 @@ export function TradeWidget({
               ? `Wallet cap reached — ${poorTier === 1 ? "POOR tier holds up to 2.5% of supply" : "standard tier holds up to 1% of supply"}. Sell first to buy more.`
               : capBlocked
                 ? `Over your wallet cap — ${formatTokens(capLeft)} $${symbol} of headroom left (${poorTier === 1 ? "2.5%" : "1%"} of supply).`
-                : `Give the Poor Mode — ${formatTokens(capLeft)} $${symbol} of headroom under your ${poorTier === 1 ? "2.5%" : "1%"} wallet cap.`}
+                : `Give to the Poor Mode — ${formatTokens(capLeft)} $${symbol} of headroom under your ${poorTier === 1 ? "2.5%" : "1%"} wallet cap.`}
           </p>
         )}
 
@@ -575,8 +575,8 @@ export function TradeWidget({
           <span>
             {isPoor
               ? poorTier === 1
-                ? "Give the Poor Mode — you're POOR tier: 2.5% wallet cap + holder fees at 9x weight."
-                : "Give the Poor Mode — standard tier: 1% wallet cap, holder fees at 1x weight (POOR wallets earn 9x)."
+                ? "Give to the Poor Mode — you're POOR tier: 2.5% wallet cap + holder fees at 9x weight."
+                : "Give to the Poor Mode — standard tier: 1% wallet cap, holder fees at 1x weight (POOR wallets earn 9x)."
               : onCurve
                 ? `Bonding curve — every buy walks the price up until it fills, then migrates. Routes through Uniswap V3 (${feeTier / 10_000}% fee).`
                 : `Swaps route through Uniswap V3 (${feeTier / 10_000}% fee).`}

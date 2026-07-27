@@ -21,10 +21,12 @@ import {
  * reads and must never share a cache entry.
  *
  * Two abuse guards:
- *   1. Method denylist — block only methods that could relay transactions or
- *      open subscriptions through our key. Everything else (all reads, incl. the
- *      event filters viem uses) passes. Wallet writes go through the user's own
- *      wallet RPC, never this proxy.
+ *   1. Method denylist, two tiers. RELAY/SUBSCRIBE methods (tx sends, signing,
+ *      eth_subscribe) HARD-block with HTTP 403 — they must never look supported.
+ *      Stateful FILTER methods (eth_newFilter and friends) SOFT-fail with HTTP
+ *      200 + a JSON-RPC { code: -32601, "method not supported" } body, so viem
+ *      cleanly falls back to getLogs polling instead of spamming red 403s. All
+ *      other reads pass. Wallet writes go through the user's own wallet RPC.
  *   2. A coarse in-memory per-IP rate limit — fine on a single Railway instance;
  *      for multi-instance or serious protection, put Cloudflare / a shared store
  *      in front.
@@ -63,14 +65,13 @@ function upstreamsFor(chainId: number): ChainUpstreams {
   return u;
 }
 
-// Denylist, not allowlist: block methods that could relay transactions or open
-// subscriptions through our key — plus ALL stateful filter methods. Filters
-// live on ONE upstream node, and this proxy round-robins a pool: a filter
-// created on node A is unknown to node B, so eth_getFilterChanges churns
-// "filter not found" forever. Rejecting eth_newFilter up front makes viem fall
-// back to its stateless getLogs polling strategy, which round-robins fine and
-// hits the read micro-cache.
-const BLOCKED_METHODS = new Set([
+// Denylist, not allowlist — split into two tiers by how we reject.
+//
+// HARD-BLOCK (HTTP 403): methods that could relay a transaction or open a
+// subscription through our key. These must NEVER look supported, so a caller
+// can't use the proxy as a free tx relay / sub endpoint. Any request containing
+// one 403s outright (whole request, as it always has).
+const HARD_BLOCKED_METHODS = new Set([
   "eth_sendRawTransaction",
   "eth_sendTransaction",
   "eth_sign",
@@ -80,6 +81,18 @@ const BLOCKED_METHODS = new Set([
   "personal_sign",
   "eth_subscribe",
   "eth_unsubscribe",
+]);
+
+// SOFT-UNSUPPORTED (HTTP 200 + JSON-RPC -32601): stateful filter methods.
+// Filters live on ONE upstream node, and this proxy round-robins a pool: a
+// filter created on node A is unknown to node B, so eth_getFilterChanges churns
+// "filter not found" forever. We don't relay these — but instead of a hard 403
+// (which viem can treat as a transport failure and which floods the network tab
+// with red errors), we answer with a clean "method not supported" JSON-RPC
+// error at HTTP 200. viem reads that as "unsupported" and cleanly falls back to
+// its stateless getLogs polling strategy, which round-robins fine and hits the
+// read micro-cache.
+const SOFT_UNSUPPORTED_METHODS = new Set([
   "eth_newFilter",
   "eth_newBlockFilter",
   "eth_newPendingTransactionFilter",
@@ -278,19 +291,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `batch too large (max ${MAX_BATCH})` }, { status: 413 });
   }
 
+  // Relay/subscribe methods hard-block the whole request with 403 (as always).
+  // Filter methods are handled per-call below with a soft "method not supported".
   for (const c of calls) {
     const method = (c as { method?: unknown })?.method;
-    if (typeof method === "string" && BLOCKED_METHODS.has(method)) {
+    if (typeof method === "string" && HARD_BLOCKED_METHODS.has(method)) {
       return NextResponse.json({ error: `method not allowed: ${method}` }, { status: 403 });
     }
   }
 
   // Resolve what we can from the read-cache first; only the misses cost anything.
   type Slot = { call: RpcCall; key: string | null; response?: unknown };
-  const slots: Slot[] = calls.map((c) => ({
-    call: c as RpcCall,
-    key: cacheKey(c as RpcCall, chainId),
-  }));
+  const slots: Slot[] = calls.map((c) => {
+    const call = c as RpcCall;
+    // Stateful filter methods: answer in place with a JSON-RPC "method not
+    // supported" error (HTTP 200) so viem falls back to getLogs polling without
+    // a red 403. Pre-populating `response` here means the slot is never counted
+    // as a miss, never charged to the limiter, never cached or coalesced (its
+    // cacheKey is null anyway), and flows through the single/batch assembly by id.
+    const response =
+      typeof call.method === "string" && SOFT_UNSUPPORTED_METHODS.has(call.method)
+        ? { jsonrpc: "2.0", id: call.id ?? null, error: { code: -32601, message: "method not supported" } }
+        : undefined;
+    return { call, key: cacheKey(call, chainId), response };
+  });
   const now = Date.now();
   for (const s of slots) {
     if (!s.key) continue;
