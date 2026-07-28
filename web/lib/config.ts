@@ -566,14 +566,12 @@ export function isHiddenToken(address: string): boolean {
 }
 
 /**
- * Give-the-Poor launches are hidden from the browse LISTS in production, mirroring
- * the /create SHOW_POOR_OPTION gate (poor mode is dev-only while live). In any
- * non-production build they still show so poor mode can be tested locally. Like
- * isHiddenToken, this hides from lists ONLY — the token's own page + in-app trade
- * still resolve by direct link. Force poor tokens back into the lists (e.g. once
- * the poor keeper runs) by flipping this to `true`.
+ * Give-the-Poor / cashback launches now show in the browse lists everywhere. The
+ * mode is live (it launches a flat cashback reward token — no broken keeper), so
+ * its tokens belong in Discover like any other launch. Flip back to
+ * `process.env.NODE_ENV !== "production"` to hide poor tokens in production again.
  */
-const SHOW_POOR_IN_LISTS = process.env.NODE_ENV !== "production";
+const SHOW_POOR_IN_LISTS = true;
 
 /** Browse-list visibility gate: address blocklist OR (in prod) a poor-mode launch. */
 export function isHiddenFromLists(c: { token: string; poor?: boolean }): boolean {
