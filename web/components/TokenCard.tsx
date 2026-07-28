@@ -176,7 +176,7 @@ export function TokenCard({
               progress bar, and "Live" said nothing at all. */}
           {migrated && (
             <span className="absolute left-2 top-2 rounded bg-[#EAB308] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.3)]">
-              🎓 Migrated
+              Migrated
             </span>
           )}
           {row.poor && (
