@@ -4,7 +4,7 @@ import Link from "next/link";
 import { TrendingUp } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { useQuoteUsdPrice } from "@/lib/price";
-import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
+import { DEFAULT_ANALYTICS_CHAIN_ID, tokenHref } from "@/lib/robinhoodPublicClient";
 import { TokenAvatar } from "@/components/TokenAvatar";
 import type { TokenRow } from "@/components/TokenCard";
 import { useTokenDescription } from "@/lib/tokenMeta/useTokenDescription";
@@ -69,7 +69,7 @@ function TrendingCard({
       : 0;
   return (
     <Link
-      href={`/token/${row.address}?chain=${rowChain}`}
+      href={tokenHref(row.address, rowChain)}
       className="group relative aspect-square overflow-hidden rounded-lg border border-white/[0.08] bg-[#1D1B1A] transition-transform hover:-translate-y-0.5"
     >
       <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />

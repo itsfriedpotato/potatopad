@@ -262,6 +262,7 @@ export function useLaunchActivity(scope: FeedScope = DEFAULT_ANALYTICS_CHAIN_ID)
           kind: c.kind ?? "direct", // backward-compat for any kind-less payload
           poor: c.poor,
           rewards: c.rewards,
+          cashback: c.cashback,
           lastBuyMs: c.lastBuyMs,
         }));
         const state: FeedState =

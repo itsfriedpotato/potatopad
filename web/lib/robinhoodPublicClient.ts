@@ -17,6 +17,17 @@ export const DEFAULT_ANALYTICS_CHAIN_ID = robinhoodChain.id; // 4663
 export const ANALYTICS_CHAIN_ID = DEFAULT_ANALYTICS_CHAIN_ID;
 
 /**
+ * Link to a token's page. The product is single-chain, so a token on the default
+ * (Robinhood) chain gets a clean `/token/<addr>` link with no `?chain=`. Other
+ * chains (localhost / Arc) keep the param so the token page still resolves.
+ */
+export function tokenHref(address: string, chainId?: number): string {
+  return chainId && chainId !== DEFAULT_ANALYTICS_CHAIN_ID
+    ? `/token/${address}?chain=${chainId}`
+    : `/token/${address}`;
+}
+
+/**
  * Browser-safe public clients for read RPCs (slot0, etc.), one per supported
  * chain. These use each chain's PUBLIC RPC — never embed private
  * Alchemy/Chainstack keys client-side.

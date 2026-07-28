@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getAddress, isAddress, type Address } from "viem";
 import { formatUsd, shortAddress, timeAgo } from "@/lib/format";
 import { useQuoteUsdPrice } from "@/lib/price";
-import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
+import { DEFAULT_ANALYTICS_CHAIN_ID, tokenHref } from "@/lib/robinhoodPublicClient";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { TokenAvatar } from "@/components/TokenAvatar";
 
@@ -116,7 +116,7 @@ export function TokenCard({
     const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "—";
     return (
       <Link
-        href={`/token/${row.address}?chain=${rowChainId}`}
+        href={tokenHref(row.address, rowChainId)}
         className={cardShell}
         data-flip-key={`${rowChainId}:${row.address}`}
       >
@@ -169,7 +169,7 @@ export function TokenCard({
           without this an Arc coin opened from the combined feed would resolve
           against the wallet's chain, find no contract, and render "not found". */}
       <Link
-        href={`/token/${row.address}?chain=${rowChainId}`}
+        href={tokenHref(row.address, rowChainId)}
         className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500/60"
       >
         <div className="relative">

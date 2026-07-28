@@ -10,6 +10,7 @@ import { potatoCurvePadAbi } from "@/lib/abi";
 import { SITE_URL, ZERO_ADDRESS } from "@/lib/config";
 import { usePad, useTx } from "@/lib/hooks";
 import { useAncientTokens } from "@/lib/ancient";
+import { tokenHref } from "@/lib/robinhoodPublicClient";
 import { DESCRIPTION_MAX, tokenDescriptionHash } from "@/lib/feedback/message";
 import { signAction } from "@/lib/feedback/sign";
 import { formatEth, normalizeSocialUrl, resolveImageUri, tryParseEther } from "@/lib/format";
@@ -201,10 +202,9 @@ export default function CreatePage() {
           topics: log.topics,
         });
         launchedToken = event.args.token as string;
-        // Carry the chain: without it the token page resolves against the default
-        // chain and a localhost/Arc launch would land on "not found" (looking like
-        // the redirect failed). Same param the Discover cards pass.
-        target = `/token/${launchedToken}?chain=${chainId}`;
+        // Carry the chain only for non-default chains (localhost/Arc), so a
+        // Robinhood launch gets a clean /token/<addr> and localhost still resolves.
+        target = tokenHref(launchedToken, chainId);
         break;
       } catch {
         // not a TokenCreated log (e.g. a dev-buy's Buy log) — keep scanning
