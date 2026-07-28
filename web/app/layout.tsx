@@ -72,6 +72,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </Script>
           </>
         )}
+        {/* Self-heal: an older build registered a service worker; the current app
+            does not. A stale SW keeps serving an outdated bundle even after deploys,
+            which pins users to old code. Unregister any SW and drop its caches on
+            load. Safe no-op when there's none. */}
+        <Script id="sw-kill" strategy="beforeInteractive">
+          {`if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister()})}).catch(function(){});if(self.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k)})}).catch(function(){})}}`}
+        </Script>
         <Providers>
           <ChainSync />
           <DisclaimerGate />
