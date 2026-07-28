@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useReadContracts } from "wagmi";
-import { potatoPadAbi } from "@/lib/abi";
+import { potatoPadAbi, potatoTokenAbi } from "@/lib/abi";
 import { imageProxyCandidates, normalizeSocialUrl, shortAddress, timeAgo } from "@/lib/format";
 import { SOCIAL_OVERRIDES, ZERO_ADDRESS } from "@/lib/config";
 import { useTokenDescription } from "@/lib/tokenMeta/useTokenDescription";
@@ -56,14 +56,21 @@ export function TokenHeaderCard({
   // Holder-rewards pill: same on-chain read HolderRewardsCard uses —
   // rewardTerms(token).enabled off the launching pad. Graceful: no pad, an
   // ancient token, or a failed read simply yields no pill.
-  const { data: rewardTermsData } = useReadContracts({
+  const DEAD = "0x000000000000000000000000000000000000dEaD" as Address;
+  const { data: headerReads } = useReadContracts({
     contracts: [
       { address: pad ?? ZERO_ADDRESS, abi: potatoPadAbi, functionName: "rewardTerms", args: [token], chainId },
+      { address: token, abi: potatoTokenAbi, functionName: "balanceOf", args: [DEAD], chainId },
     ],
     query: { enabled: !ancient && !!pad && pad !== ZERO_ADDRESS },
   });
   const rewardsEnabled =
-    (rewardTermsData?.[0]?.result as readonly [boolean, number] | undefined)?.[0] === true;
+    (headerReads?.[0]?.result as readonly [boolean, number] | undefined)?.[0] === true;
+  // Supply permanently burned to the dead address (the deflationary fee model on
+  // burn pads sends the launched-token side of fees there). Total supply is 1e9
+  // tokens * 1e18 = 1e27 wei; bps math keeps it exact for the 2-decimal display.
+  const burntBalance = (headerReads?.[1]?.result as bigint | undefined) ?? 0n;
+  const burntPct = burntBalance > 0n ? Number((burntBalance * 10_000n) / 10n ** 27n) / 100 : 0;
 
   // Click-to-enlarge: walk the same proxy-first candidate list the avatar uses,
   // so the enlarged view is cached too and a dead gateway falls through instead
@@ -157,6 +164,14 @@ export function TokenHeaderCard({
                   title="Holder rewards: the creator's fee share is paid to holders pro-rata."
                 >
                   Rewards holders
+                </span>
+              )}
+              {burntPct >= 0.01 && (
+                <span
+                  className="rounded-full border border-orange-500/40 bg-orange-500/10 px-2 py-0.5 text-xs font-semibold text-orange-400"
+                  title="Supply permanently burned to the dead address (deflationary fee model)."
+                >
+                  {burntPct.toLocaleString("en-US", { maximumFractionDigits: 2 })}% burnt
                 </span>
               )}
             </div>

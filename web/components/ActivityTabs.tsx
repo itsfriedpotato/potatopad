@@ -29,6 +29,8 @@ export function ActivityTabs({
 
   function holderStatus(address: Address) {
     const a = address.toLowerCase();
+    if (a === "0x000000000000000000000000000000000000dead")
+      return { text: "Burnt", emoji: "", tone: "burnt" as const };
     if (pool !== ZERO_ADDRESS && a === pool.toLowerCase())
       return { text: "Uniswap V3 Pool", emoji: "", tone: "pool" as const };
     if (creator !== ZERO_ADDRESS && a === creator.toLowerCase())
@@ -64,8 +66,15 @@ export function ActivityTabs({
                   ? "bg-[#EAB308]/10 text-[#F7BE1D]"
                   : st.tone === "creator"
                     ? "bg-[#53EED8]/10 text-[#53EED8]"
-                    : "bg-[#221F1E] text-[#78716C]";
-              const barFill = st.tone === "pool" ? "bg-[#EAB308]/80" : "bg-[#4F4633]";
+                    : st.tone === "burnt"
+                      ? "bg-orange-500/10 text-orange-400"
+                      : "bg-[#221F1E] text-[#78716C]";
+              const barFill =
+                st.tone === "pool"
+                  ? "bg-[#EAB308]/80"
+                  : st.tone === "burnt"
+                    ? "bg-orange-500/50"
+                    : "bg-[#4F4633]";
               return (
                 <li
                   key={h.address}

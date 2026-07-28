@@ -54,9 +54,18 @@ export function useRecentTrades(
     retry: 1,
     queryFn: async () => {
       const url = `/api/trades?token=${token}&pool=${pool}&chain=${chainId}`;
-      const res = await fetch(url);
-      if (!res.ok) return { trades: [], unavailable: true };
-      return (await res.json()) as TradesResponse;
+      try {
+        // Hard client-side ceiling. The server already bounds itself, but this
+        // guarantees the request resolves even if it were slow/unreachable: on
+        // timeout we return `unavailable`, which flips isLoading off and shows the
+        // graceful "try again shortly" copy instead of an endless skeleton. The
+        // 15s refetchInterval retries on its own.
+        const res = await fetch(url, { signal: AbortSignal.timeout(24_000) });
+        if (!res.ok) return { trades: [], unavailable: true };
+        return (await res.json()) as TradesResponse;
+      } catch {
+        return { trades: [], unavailable: true };
+      }
     },
   });
 

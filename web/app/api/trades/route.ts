@@ -47,6 +47,33 @@ const MAX_CACHED_POOLS = 300; // bound the per-pool cache; evict the oldest beyo
 const TX_CHUNK = 10; // tx.from lookups per Promise.all batch.
 const BLOCK_CHUNK = 20; // block-timestamp lookups per Promise.all batch.
 
+// ── Bounded on-chain scan (it can NEVER hang) ─────────────────────────────
+// The old scan used a fixed 9000-block window and a bare `.catch(() => [])` per
+// call. For a high-volume pool that window is a multi-MB payload and, on the
+// paid pool that caps log responses, it can ERROR — and a swallowed error left
+// `collected` empty, so the `>= TARGET` break never fired and ALL eight windows
+// ran, each another oversized request, with no time ceiling. That is the
+// volume-selective path to a request that never returns (the infinite skeleton).
+// Now: start SMALL (a busy pool fills TARGET from a tiny, instant window), widen
+// only when still short, HARD-TIMEOUT every RPC call, SHRINK-and-retry a slice on
+// a size-limit error, and cap the whole scan by wall clock — so it degrades to a
+// served result instead of an unbounded wait.
+const MIN_WINDOW = 1_500n; // first window; a high-volume pool fills TARGET here.
+const MAX_WINDOW = LOG_CHUNK; // 9000n — the paid pool's per-call block cap.
+const MAX_SPAN = BigInt(WINDOWS) * LOG_CHUNK; // total look-back (~2h) for a quiet pool.
+const MIN_LIMIT_WINDOW = 250n; // don't split a size-limited slice below this.
+const GETLOGS_TIMEOUT_MS = 5_000; // hard per-getLogs ceiling (Promise.race).
+const RPC_CALL_TIMEOUT_MS = 4_000; // hard per block/tx lookup ceiling.
+// Wall-clock cap for the widening window loop. The ANTI-HANG guarantee is the
+// per-call GETLOGS_TIMEOUT_MS above; this only bounds the pathological case where
+// EVERY call is slow. It must be generous enough that a genuinely QUIET pool can
+// still walk the full MAX_SPAN — ~10 widening calls at the measured ~0.4s each is
+// ~4s — so we don't truncate a healthy low-volume look-back the old code always
+// completed. A busy pool exits after one call and never reaches this.
+const WINDOW_BUDGET_MS = 10_000;
+const SCAN_BUDGET_MS = 12_000; // wall-clock cap for the whole scan (loop + enrichment).
+const LOAD_BUDGET_MS = 20_000; // GET never awaits loadTrades longer than this.
+
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const CACHE_HEADERS = {
   "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
@@ -142,49 +169,161 @@ interface RawSwap {
   sqrtPriceX96: bigint;
 }
 
+/** Reject `p` after `ms` so a single slow RPC call can never stall the scan. The
+ *  underlying request may keep running, but the scan stops awaiting it — a hard
+ *  ceiling regardless of viem's internal retry/fallback timing. */
+class TimeoutError extends Error {
+  constructor(label: string, ms: number) {
+    super(`${label} timed out after ${ms}ms`);
+    this.name = "TimeoutError";
+  }
+}
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TimeoutError(label, ms)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** An RPC "response too large / too many results" error, which we answer by
+ *  splitting the block range rather than discarding the whole window. Matches the
+ *  common Alchemy/Geth phrasings ("query returned more than 10000 results", "Log
+ *  response size exceeded", "block range … exceeds"). */
+function isLimitError(e: unknown): boolean {
+  const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  return (
+    msg.includes("more than") ||
+    msg.includes("too many results") ||
+    msg.includes("response size") ||
+    msg.includes("response is too large") ||
+    (msg.includes("range") && msg.includes("exceed"))
+  );
+}
+
+// Structural shape of a viem Swap log — enough to decode without importing the
+// full inferred type. blockNumber/logIndex/transactionHash are non-null for a
+// mined log but typed nullable, so we guard.
+type SwapLog = {
+  blockNumber: bigint | null;
+  logIndex: number | null;
+  transactionHash: `0x${string}` | null;
+  args: unknown;
+};
+function toRawSwap(log: SwapLog): RawSwap | null {
+  if (log.blockNumber === null || log.logIndex === null || log.transactionHash === null) return null;
+  const a = log.args as {
+    recipient?: Address;
+    amount0?: bigint;
+    amount1?: bigint;
+    sqrtPriceX96?: bigint;
+  };
+  return {
+    blockNumber: log.blockNumber,
+    logIndex: log.logIndex,
+    txHash: log.transactionHash,
+    recipient: a.recipient ?? ZERO_ADDRESS,
+    amount0: a.amount0 ?? 0n,
+    amount1: a.amount1 ?? 0n,
+    sqrtPriceX96: a.sqrtPriceX96 ?? 0n,
+  };
+}
+
+/**
+ * Decoded Swaps for [from,to], or `null` when the window truly FAILED (an RPC
+ * error or timeout that isn't a size limit). The null-vs-[] distinction is load
+ * bearing: it lets scanTrades tell "RPC unavailable" (throw → serve warm cache
+ * or `unavailable`) from "pool genuinely quiet" (empty → cache []). Each getLogs
+ * is hard-timed; on a size-limit error the range is split in half and retried
+ * (newest half first) so a busy pool still yields rows instead of losing the
+ * whole window. `deadline` bounds the recursion so a pathological split can't run
+ * away.
+ */
+async function getSwapLogs(
+  client: ReturnType<typeof clientFor>,
+  pool: Address,
+  from: bigint,
+  to: bigint,
+  deadline: number,
+): Promise<RawSwap[] | null> {
+  if (from > to) return [];
+  const budget = Math.min(GETLOGS_TIMEOUT_MS, deadline - Date.now());
+  if (budget <= 0) return null; // out of time — treat as a failed window
+  try {
+    const logs = await withTimeout(
+      client.getLogs({ address: pool, event: swapEvent, fromBlock: from, toBlock: to }),
+      budget,
+      "getLogs",
+    );
+    const out: RawSwap[] = [];
+    for (const log of logs) {
+      const r = toRawSwap(log as unknown as SwapLog);
+      if (r) out.push(r);
+    }
+    return out;
+  } catch (e) {
+    // Too many results / response too large: halve the range and retry each half
+    // (newest first) rather than discarding it. A recovered split counts as a
+    // SUCCESSFUL window (non-null return), so it feeds okWindows correctly.
+    if (isLimitError(e) && to - from + 1n > MIN_LIMIT_WINDOW && Date.now() < deadline) {
+      const mid = from + (to - from) / 2n;
+      const upper = await getSwapLogs(client, pool, mid + 1n, to, deadline);
+      if (upper === null) return null; // even the split failed non-recoverably
+      if (Date.now() >= deadline) return upper; // budget spent — return what we have
+      const lower = await getSwapLogs(client, pool, from, mid, deadline);
+      return lower === null ? upper : [...upper, ...lower];
+    }
+    return null; // timeout or non-limit error: the window failed
+  }
+}
+
 /** Scan the pool's recent Swaps and decode the newest ~40 into trade rows. */
 async function scanTrades(token: Address, pool: Address, chainId: number): Promise<TradeDTO[]> {
   const weth = WETH_ADDRESSES[chainId] ?? ZERO_ADDRESS;
   if (weth === ZERO_ADDRESS) return []; // no quote asset configured for this chain
 
   const client = clientFor(chainId);
-  const latest = await client.getBlockNumber();
+  const startedAt = Date.now();
+  const windowDeadline = startedAt + WINDOW_BUDGET_MS; // cap for the widening loop
+  const scanDeadline = startedAt + SCAN_BUDGET_MS; // cap for the whole scan (loop + enrichment)
 
-  // Windows walk BACKWARD from latest, non-overlapping (to = latest - i*CHUNK,
-  // from = to - CHUNK + 1), so no swap is counted twice. Stop early once we have
-  // enough. Only one window's logs are held at a time (then discarded).
+  const latest = await withTimeout(client.getBlockNumber(), RPC_CALL_TIMEOUT_MS, "getBlockNumber");
+
+  // Widening walk BACKWARD from latest. Start SMALL: a high-volume pool fills
+  // TARGET from a tiny (fast, small-payload) window, so we return almost
+  // instantly instead of pulling a multi-MB 9000-block window. Only a quiet pool
+  // widens (doubling up to MAX_WINDOW) and keeps walking until MAX_SPAN blocks or
+  // the time budget. Windows are non-overlapping (to = from - 1 each step), each
+  // getLogs is hard-timed and shrinks on a size-limit error, and nothing is held
+  // beyond `collected` — so no pool, however busy, can make this loop hang.
   const collected: RawSwap[] = [];
   let okWindows = 0; // successful getLogs calls — distinguishes "quiet" from "RPC down"
-  for (let i = 0; i < WINDOWS; i++) {
-    const to = latest - BigInt(i) * LOG_CHUNK;
-    if (to <= 0n) break;
-    const from = to > LOG_CHUNK ? to - LOG_CHUNK + 1n : 0n;
-    const logs = await client
-      .getLogs({ address: pool, event: swapEvent, fromBlock: from, toBlock: to })
-      .then((r) => {
-        okWindows++;
-        return r;
-      })
-      .catch(() => []);
-    for (const log of logs) {
-      if (log.blockNumber === null || log.logIndex === null) continue;
-      const a = log.args as {
-        recipient?: Address;
-        amount0?: bigint;
-        amount1?: bigint;
-        sqrtPriceX96?: bigint;
-      };
-      collected.push({
-        blockNumber: log.blockNumber,
-        logIndex: log.logIndex,
-        txHash: log.transactionHash,
-        recipient: a.recipient ?? ZERO_ADDRESS,
-        amount0: a.amount0 ?? 0n,
-        amount1: a.amount1 ?? 0n,
-        sqrtPriceX96: a.sqrtPriceX96 ?? 0n,
-      });
+  let to = latest;
+  let window = MIN_WINDOW;
+  let scanned = 0n;
+  while (
+    to > 0n &&
+    scanned < MAX_SPAN &&
+    collected.length < TARGET &&
+    Date.now() < windowDeadline
+  ) {
+    const from = to > window ? to - window + 1n : 0n;
+    const rows = await getSwapLogs(client, pool, from, to, windowDeadline);
+    if (rows !== null) {
+      okWindows++;
+      for (const r of rows) collected.push(r);
     }
-    if (collected.length >= TARGET) break;
+    scanned += to - from + 1n;
+    to = from - 1n;
+    window = window < MAX_WINDOW ? window * 2n : MAX_WINDOW;
   }
 
   // Every window failed: the RPC is down, not the pool quiet. Throw so GET flags
@@ -204,12 +343,20 @@ async function scanTrades(token: Address, pool: Address, chainId: number): Promi
   );
   const top = collected.slice(0, TARGET);
 
-  // Timestamps for the distinct blocks (batched; a miss just yields 0).
+  // Enrichment (timestamps + real trader) shares the scan's wall-clock budget:
+  // every call is hard-timed and, once the budget is spent, remaining batches are
+  // skipped and those rows degrade to ts=0 / recipient — never a hang.
   const blockNums = [...new Set(top.map((t) => t.blockNumber))];
   const tsByBlock = new Map<bigint, number>();
-  for (let i = 0; i < blockNums.length; i += BLOCK_CHUNK) {
+  for (let i = 0; i < blockNums.length && Date.now() < scanDeadline; i += BLOCK_CHUNK) {
     const got = await Promise.all(
-      blockNums.slice(i, i + BLOCK_CHUNK).map((n) => client.getBlock({ blockNumber: n }).catch(() => null)),
+      blockNums
+        .slice(i, i + BLOCK_CHUNK)
+        .map((n) =>
+          withTimeout(client.getBlock({ blockNumber: n }), RPC_CALL_TIMEOUT_MS, "getBlock").catch(
+            () => null,
+          ),
+        ),
     );
     for (const b of got) if (b) tsByBlock.set(b.number, Number(b.timestamp));
   }
@@ -218,11 +365,15 @@ async function scanTrades(token: Address, pool: Address, chainId: number): Promi
   // router for an in-app swap). Batched in small chunks; fall back to recipient.
   const txHashes = [...new Set(top.map((t) => t.txHash))];
   const fromByTx = new Map<string, Address>();
-  for (let i = 0; i < txHashes.length; i += TX_CHUNK) {
+  for (let i = 0; i < txHashes.length && Date.now() < scanDeadline; i += TX_CHUNK) {
     const got = await Promise.all(
       txHashes.slice(i, i + TX_CHUNK).map(async (h) => {
         try {
-          const tx = await client.getTransaction({ hash: h });
+          const tx = await withTimeout(
+            client.getTransaction({ hash: h }),
+            RPC_CALL_TIMEOUT_MS,
+            "getTransaction",
+          );
           return [h, tx.from] as const;
         } catch {
           return [h, null] as const;
@@ -371,28 +522,43 @@ export async function GET(req: Request) {
   }
 
   // Concurrent cold-cache callers for the same pool share ONE load (GT call
-  // included, so a viewer spike is one GT request, not one per viewer).
+  // included, so a viewer spike is one GT request, not one per viewer). Caching
+  // happens WHEN THE LOAD RESOLVES — not after our await below — so the
+  // per-request budget can bail early WITHOUT discarding the in-flight result:
+  // the load keeps running and the next caller gets the warm cache. (Racing the
+  // await without this would make coalescing worse: every timed-out caller would
+  // re-run the whole scan.)
   let p = scanning.get(key);
   if (!p) {
     p = loadTrades(token as Address, pool as Address, chainId);
     scanning.set(key, p);
-    void p.finally(() => {
-      if (scanning.get(key) === p) scanning.delete(key);
-    });
+    void p
+      .then(
+        (trades) => {
+          cache.set(key, { trades, expiresAt: Date.now() + CACHE_TTL_MS });
+          if (cache.size > MAX_CACHED_POOLS) {
+            const oldest = cache.keys().next().value;
+            if (oldest !== undefined) cache.delete(oldest);
+          }
+        },
+        () => {}, // load failed (GT down AND the on-chain fallback threw): leave any warm cache
+      )
+      .finally(() => {
+        if (scanning.get(key) === p) scanning.delete(key);
+      });
   }
 
   try {
-    const trades = await p;
-    cache.set(key, { trades, expiresAt: Date.now() + CACHE_TTL_MS });
-    if (cache.size > MAX_CACHED_POOLS) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
-    }
+    // The scan self-bounds, but this is the HARD ceiling that guarantees the
+    // request always returns promptly — the infinite skeleton came from an
+    // unbounded wait here. On timeout the coalesced load keeps running and warms
+    // the cache for the next caller (see the p.then above).
+    const trades = await withTimeout(p, LOAD_BUDGET_MS, "loadTrades");
     return NextResponse.json({ trades, servedAt: Date.now() }, { headers: CACHE_HEADERS });
   } catch {
-    // Both sources failed (GT unavailable AND the on-chain fallback threw on an
-    // RPC hiccup): serve a warm cache if we have one, else degrade softly.
-    // Always HTTP 200 so the client never sees a thrown 500.
+    // Load failed or exceeded the budget: serve a warm cache if we have one, else
+    // degrade softly. Always HTTP 200 so the client shows its graceful
+    // "unavailable, retry" state, never a thrown 500 or an endless skeleton.
     const stale = cache.get(key);
     if (stale) {
       return NextResponse.json({ trades: stale.trades, servedAt: Date.now() }, { headers: CACHE_HEADERS });
