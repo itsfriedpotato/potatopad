@@ -11,6 +11,7 @@ import { useAncientTokens } from "@/lib/ancient";
 import { useRecentBuys } from "@/lib/buys";
 import { useLaunchActivity } from "@/lib/events";
 import { usePad } from "@/lib/hooks";
+import { useMigratedTokens } from "@/lib/migrated/useMigratedTokens";
 import {
   priceWethPerToken,
   tokenIsToken0,
@@ -195,6 +196,12 @@ export default function DiscoverPage() {
   // ONE batched request resolves every planter name on this page, never one per card.
   const { data: creatorProfiles } = useProfiles(creatorAddresses);
 
+  // The durable "ever-migrated" set, fetched ONCE for the whole grid. A curve
+  // token in here shows Migrated forever, even after price retraces below the
+  // bond tick and the on-chain latch was never set. Empty set on error -> falls
+  // back to the on-chain flag + MIGRATED_OVERRIDES inside isMigrated().
+  const migratedSet = useMigratedTokens();
+
   const padRows = useMemo<TokenRow[]>(
     () =>
       creations.map((c, i) => {
@@ -203,7 +210,7 @@ export default function DiscoverPage() {
           | readonly [Address, Address, bigint, boolean]
           | undefined;
         const curveProg = curveReads?.[2 * i + 1]?.result as bigint | undefined;
-        const bonded = isCurveTok ? isMigrated(c.token, cv?.[3] ?? false) : true;
+        const bonded = isCurveTok ? isMigrated(c.token, cv?.[3] ?? false, migratedSet) : true;
         const onCurve = isCurveTok && !bonded;
 
         // Curve tokens have a live pool from block one, so every token prices
@@ -245,7 +252,7 @@ export default function DiscoverPage() {
           curveProgressBps: onCurve ? (curveProg ?? 0n) : undefined,
         };
       }),
-    [creations, curveReads, poolReads, effectivePools, creatorProfiles, lastBuyAt],
+    [creations, curveReads, poolReads, effectivePools, creatorProfiles, lastBuyAt, migratedSet],
   );
 
   const ancientRows = useMemo<TokenRow[]>(

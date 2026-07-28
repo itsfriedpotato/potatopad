@@ -158,9 +158,26 @@ export const MIGRATED_OVERRIDES: ReadonlySet<string> = new Set([
   "0xda54d66721d4190d6bfa2931e33e578458f0608a", // egg prices will soar $egg
 ]);
 
-/** On-chain bonded flag OR the display override above. */
-export function isMigrated(token: string, onchainBonded: boolean): boolean {
-  return onchainBonded || MIGRATED_OVERRIDES.has(token.toLowerCase());
+/**
+ * Whether a curve token should render as Migrated.
+ *
+ * True if ANY of: the on-chain `bonded` latch is set; the token is in the durable
+ * sticky "ever-crossed" set (`dbMigrated`, fetched once from /api/migrated — see
+ * lib/migrated/useMigratedTokens); or the hand-curated MIGRATED_OVERRIDES fallback.
+ *
+ * The `dbMigrated` set is the AUTO + STICKY-FOREVER + RETROACTIVE source: a token
+ * that has EVER crossed its bond tick is recorded there permanently by the
+ * bond-cron sweep, so it shows Migrated even after price retraces and even though
+ * bond() can never be latched. MIGRATED_OVERRIDES stays as the Supabase-down
+ * fallback seed so the badge still works when the DB set is empty/unavailable.
+ */
+export function isMigrated(
+  token: string,
+  onchainBonded: boolean,
+  dbMigrated?: ReadonlySet<string>,
+): boolean {
+  const key = token.toLowerCase();
+  return onchainBonded || (dbMigrated?.has(key) ?? false) || MIGRATED_OVERRIDES.has(key);
 }
 
 /**

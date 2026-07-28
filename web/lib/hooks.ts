@@ -21,6 +21,7 @@ import {
   feeBufferBps,
   isMigrated,
 } from "@/lib/config";
+import { useMigratedTokens } from "@/lib/migrated/useMigratedTokens";
 import { wagmiConfig } from "@/lib/wagmi";
 
 /**
@@ -289,6 +290,10 @@ export function useTokenPad(
   const chainId = viewChainId ?? walletChainId;
   const pads = useMemo(() => allPadDeployments(chainId), [chainId]);
   const curvePad = CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS;
+  // The durable "ever-migrated" set (fetched once, shared cache). ORs into the
+  // bonded flag so a curve token that crossed and retraced still resolves as
+  // migrated on its own page. Empty on error -> on-chain flag + overrides.
+  const migratedSet = useMigratedTokens();
 
   const { data, isLoading } = useReadContracts({
     allowFailure: true,
@@ -325,7 +330,7 @@ export function useTokenPad(
         // curves() => (creator, pool, positionId, bonded)
         const c = res.result as readonly [Address, Address, bigint, boolean];
         if (c[0] && c[0] !== ZERO_ADDRESS) {
-          const bonded = isMigrated(token ?? ZERO_ADDRESS, c[3]);
+          const bonded = isMigrated(token ?? ZERO_ADDRESS, c[3], migratedSet);
           return {
             kind: "curve",
             pad: pads[i].address,
@@ -360,5 +365,5 @@ export function useTokenPad(
       }
     }
     return fallback;
-  }, [data, pads, curvePad, isLoading]);
+  }, [data, pads, curvePad, isLoading, migratedSet]);
 }

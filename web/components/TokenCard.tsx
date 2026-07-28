@@ -175,17 +175,17 @@ export function TokenCard({
           {/* Only migration earns a badge; a bonding curve is already told by its
               progress bar, and "Live" said nothing at all. */}
           {migrated && (
-            <span className="absolute left-2 top-2 rounded bg-[#EAB308]/60 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#0C0A09] backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded border border-[#EAB308]/40 bg-black/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#F7BE1D] backdrop-blur-md">
               Migrated
             </span>
           )}
           {row.poor && (
-            <span className="absolute left-2 top-2 rounded border border-[#CCFF00]/40 bg-[#CCFF00]/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#CCFF00] backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded border border-[#CCFF00]/40 bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#CCFF00] backdrop-blur-md">
               Give to the Poor
             </span>
           )}
           {row.rewards && !row.poor && (
-            <span className="absolute left-2 top-2 rounded border border-[#EAB308]/25 bg-[#EAB308]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#F7BE1D]/80 backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded border border-[#EAB308]/35 bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#F7BE1D] backdrop-blur-md">
               Rewards holders
             </span>
           )}
