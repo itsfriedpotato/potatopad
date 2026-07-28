@@ -129,6 +129,18 @@ export function HarvestCard({
     query: { enabled: lockerReady && tokenReady },
   });
 
+  const { data: rewardTermsData } = useReadContract({
+    address: pad,
+    abi: potatoPadAbi,
+    functionName: "rewardTerms",
+    args: [token],
+    query: { enabled: pad !== ZERO_ADDRESS },
+  });
+  const rt = rewardTermsData as readonly [boolean, number] | undefined;
+  // Cashback launch (reward token, 0% creator): the creator collects nothing, so
+  // this "Creator fees" card is misleading — the HolderRewardsCard covers holders.
+  const isCashbackLaunch = rt?.[0] === true && Number(rt?.[1] ?? 0) === 0;
+
   const isCreator = !!user && user.toLowerCase() === creator.toLowerCase();
 
   const claimableWeth = (creatorClaimableWeth as bigint | undefined) ?? 0n;
@@ -390,6 +402,11 @@ export function HarvestCard({
   // Creators realize WETH only — the launched-token side is burned on the current
   // pad. (Legacy-pad tokens still deliver their token share on claim, just not
   // shown; the card presents the WETH-only burn model everywhere.)
+  //
+  // Cashback launches pay the creator nothing (creatorFeeBps=0), so this card —
+  // which frames fees as the creator's "50%" — is misleading. Hide it; holders'
+  // fees are shown by the HolderRewardsCard instead.
+  if (isCashbackLaunch) return null;
   return (
     <div className="card p-5">
       <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
