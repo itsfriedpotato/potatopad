@@ -510,9 +510,15 @@ export default function CreatePage() {
                   <label htmlFor="devbuy" className={labelCls}>
                     Initial dev buy (ETH)
                   </label>
-                  <span className="font-mono text-[10px] text-[#78716C]">
+                  <button
+                    type="button"
+                    disabled={maxDevBuyWei === undefined}
+                    onClick={() => maxDevBuyWei !== undefined && setDevBuy(formatEth(maxDevBuyWei))}
+                    className="font-mono text-[10px] text-[#78716C] transition-colors hover:text-[#F7BE1D] disabled:hover:text-[#78716C]"
+                    title="Fill the max dev buy"
+                  >
                     Max {maxDevBuyWei !== undefined ? formatEth(maxDevBuyWei) : "…"} ETH
-                  </span>
+                  </button>
                 </div>
                 <input
                   id="devbuy"
