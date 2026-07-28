@@ -37,11 +37,11 @@ const inputCls =
 const labelCls =
   "text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC] font-mono";
 
-// Give-the-Poor is hidden from the create form IN PRODUCTION (the pad contract
-// still supports it; this only hides the option). It IS shown on localhost / any
-// non-production build so it can be worked on. Force-expose it live by setting
-// this to `true`.
-const SHOW_POOR_OPTION = process.env.NODE_ENV !== "production";
+// "Give the Poor" now launches a flat CASHBACK token (holder-rewards with the
+// creator locked to 0 — no tiers, no 9x, no keeper), so it works without any
+// off-chain infrastructure and is safe to show live. Set this back to
+// `process.env.NODE_ENV !== "production"` to hide it in production again.
+const SHOW_POOR_OPTION = true;
 
 export default function CreatePage() {
   const router = useRouter();
