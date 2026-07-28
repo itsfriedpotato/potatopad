@@ -597,40 +597,8 @@ export default function CreatePage() {
                     </button>
                   )}
 
-                  {/* Holder rewards: holders earn the fees; the creator can keep a cut (default 0). */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !(rewardsOn && !poorOn);
-                      setRewardsOn(next);
-                      if (next) setPoorOn(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left transition-colors ${
-                      rewardsOn && !poorOn
-                        ? "border-[#EAB308] bg-[#EAB308]/10"
-                        : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
-                    }`}
-                  >
-                    <Coins className={`h-5 w-5 shrink-0 ${rewardsOn && !poorOn ? "text-[#EAB308]" : "text-[#78716C]"}`} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-bold text-[#E8E1DF]">Holder rewards</span>
-                      <span className="block text-[10px] leading-tight text-[#78716C]">
-                        Holders earn the fees, in ETH. You can keep a cut.
-                      </span>
-                    </span>
-                    <span
-                      aria-hidden
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                        rewardsOn && !poorOn ? "bg-[#EAB308]" : "bg-[#373433]"
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-[#0C0A09] transition-transform ${
-                          rewardsOn && !poorOn ? "translate-x-4" : "translate-x-0.5"
-                        }`}
-                      />
-                    </span>
-                  </button>
+                  {/* "Holder rewards" (creator-cut) mode removed from the form — the only
+                      special mode now is Give the Poor (flat cashback, 0% creator). */}
                 </div>
 
                 {/* Give to the Poor: fixed, all fees to holders. */}
