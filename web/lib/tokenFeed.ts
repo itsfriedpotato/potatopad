@@ -88,6 +88,12 @@ export interface CreationDTO {
    */
   rewards?: boolean;
   /**
+   * Cashback launch: a reward token with the creator locked to 0% (all fees to
+   * holders) — what "Give the Poor" launches now. Drives the "Give to the Poor"
+   * badge instead of the plain "Rewards holders" one.
+   */
+  cashback?: boolean;
+  /**
    * Unix ms of this token's most-recent on-chain BUY, from a server-side Swap
    * scan over a recent window (undefined if none in the window). Drives the
    * "Recent buys" sort with a real order on first paint; the client's live Swap
@@ -496,7 +502,15 @@ async function scan(chainId: number): Promise<FeedPayload> {
       if (rt?.status === "success") {
         const r = rt.result as unknown;
         const enabled = Array.isArray(r) ? r[0] : (r as { enabled?: boolean } | undefined)?.enabled;
-        if (enabled === true) creations[i].rewards = true;
+        const creatorFeeBps = Array.isArray(r)
+          ? Number(r[1] ?? 0)
+          : Number((r as { creatorFeeBps?: number } | undefined)?.creatorFeeBps ?? 0);
+        if (enabled === true) {
+          creations[i].rewards = true;
+          // creatorFeeBps == 0 = all fees to holders = the cashback / "Give the Poor"
+          // mode. Flag it so the card shows the poor badge, not "Rewards holders".
+          if (creatorFeeBps === 0) creations[i].cashback = true;
+        }
       }
     }
   } catch {

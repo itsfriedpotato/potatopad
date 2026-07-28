@@ -77,6 +77,9 @@ export interface CreationEvent {
   /** Holder-rewards launch (creator's fee share paid to holders) — drives the
    *  gold "Rewards holders" badge. Poor tokens are also reward tokens; poor wins. */
   rewards?: boolean;
+  /** Cashback launch: reward token with 0% creator (all fees to holders) — what
+   *  "Give the Poor" launches now; drives the "Give to the Poor" badge. */
+  cashback?: boolean;
   /** Unix ms of the most-recent on-chain BUY (server scan); undefined if none
    *  recently. Seeds the "Recent buys" sort; the live watch layers on top. */
   lastBuyMs?: number;

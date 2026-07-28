@@ -246,6 +246,7 @@ export default function DiscoverPage() {
           // layers fresher, real-time buys on top (whichever is newer wins).
           lastBuyAt: Math.max(c.lastBuyMs ?? 0, lastBuyAt(c.token) ?? 0) || undefined,
           poor: c.poor,
+          cashback: c.cashback,
           rewards: c.rewards,
           curve: isCurveTok,
           bonded,

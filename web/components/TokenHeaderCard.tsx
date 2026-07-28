@@ -64,8 +64,11 @@ export function TokenHeaderCard({
     ],
     query: { enabled: !ancient && !!pad && pad !== ZERO_ADDRESS },
   });
-  const rewardsEnabled =
-    (headerReads?.[0]?.result as readonly [boolean, number] | undefined)?.[0] === true;
+  const rewardTermsResult = headerReads?.[0]?.result as readonly [boolean, number] | undefined;
+  const rewardsEnabled = rewardTermsResult?.[0] === true;
+  // Cashback = a holder-rewards launch with 0% creator (all fees to holders) —
+  // what "Give the Poor" launches now. Shows the "Give to the Poor" pill.
+  const isCashback = rewardsEnabled && Number(rewardTermsResult?.[1] ?? 0) === 0;
   // Supply permanently burned to the dead address (the deflationary fee model on
   // burn pads sends the launched-token side of fees there). Total supply is 1e9
   // tokens * 1e18 = 1e27 wei; bps math keeps it exact for the 2-decimal display.
@@ -150,15 +153,15 @@ export function TokenHeaderCard({
                   Ancient
                 </span>
               )}
-              {meta?.poor && (
+              {(meta?.poor || isCashback) && (
                 <span
                   className="rounded-full border border-[#CCFF00]/40 bg-[#CCFF00]/10 px-2 py-0.5 text-xs font-semibold text-[#CCFF00]"
-                  title="Give to the Poor Mode: poor wallets hold up to 2.5% and earn holder fees at 9x weight; everyone else 1% at 1x."
+                  title="Give to the Poor: flat cashback — all trade fees go to holders, the creator takes nothing, everyone shares equally."
                 >
                   Give to the Poor Mode
                 </span>
               )}
-              {rewardsEnabled && meta && !meta.poor && (
+              {rewardsEnabled && !isCashback && meta && !meta.poor && (
                 <span
                   className="rounded-full border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-xs font-semibold text-[#F7BE1D]"
                   title="Holder rewards: the creator's fee share is paid to holders pro-rata."

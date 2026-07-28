@@ -51,8 +51,11 @@ export interface TokenRow {
   /** Launched in "Give the Poor Mode" — shows the lime badge. */
   poor?: boolean;
   /** Holder-rewards launch — shows the gold "Rewards holders" badge (unless it's
-   *  also a poor token, in which case the poor badge takes precedence). */
+   *  also a poor/cashback token, in which case the "Give to the Poor" badge wins). */
   rewards?: boolean;
+  /** Cashback launch (reward token, 0% creator, all fees to holders) — shows the
+   *  "Give to the Poor" badge instead of the plain "Rewards holders" one. */
+  cashback?: boolean;
 }
 
 function creatorHref(creator: Address): string | null {
@@ -179,12 +182,12 @@ export function TokenCard({
               Migrated
             </span>
           )}
-          {row.poor && (
+          {(row.poor || row.cashback) && (
             <span className="absolute left-2 top-2 rounded border border-[#CCFF00]/40 bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#CCFF00] backdrop-blur-md">
               Give to the Poor
             </span>
           )}
-          {row.rewards && !row.poor && (
+          {row.rewards && !row.poor && !row.cashback && (
             <span className="absolute left-2 top-2 rounded border border-[#EAB308]/35 bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#F7BE1D] backdrop-blur-md">
               Rewards holders
             </span>
