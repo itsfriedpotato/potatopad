@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Coins, HandHeart, ImageIcon, Loader2, Lock, Shield, Wallet } from "lucide-react";
+import { ChevronDown, Coins, HandHeart, ImageIcon, Loader2, Lock, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { bytesToHex, decodeEventLog } from "viem";
@@ -743,8 +743,8 @@ export default function CreatePage() {
               </button>
             </div>
 
-            {/* (b) Anti-vampire shield */}
-            {vampBlocked ? (
+            {/* (b) Anti-vampire shield — only surfaces when a name/symbol is blocked */}
+            {vampBlocked && (
               <div className="space-y-1.5 rounded-xl border border-rose-900/40 bg-rose-950/10 p-4">
                 <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-rose-400">
                   Anti-vampire shield · blocked
@@ -756,17 +756,6 @@ export default function CreatePage() {
                   </span>{" "}
                   matches a protected ancient runner. Duplicate launches are rejected on-chain — pick
                   an original.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2 rounded-xl border border-white/10 bg-[#1C1917] p-4">
-                <h4 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider text-[#EAB308]">
-                  <Shield className="h-4 w-4" />
-                  Anti-vampire shield · active
-                </h4>
-                <p className="text-[11px] leading-relaxed text-[#78716C]">
-                  Names and symbols are checked against curated ancient runners, on-chain and in this
-                  form, so copycats can&apos;t vamp the originals.
                 </p>
               </div>
             )}
