@@ -147,12 +147,15 @@ export function isAdmin(address?: string): boolean {
  * no memory of past crossings. Blue Chip crossed 100% before the bond keeper
  * existed, nobody latched it during the window, and price retraced, so the
  * flag can't be set until price returns. It DID break the line, and the
- * missed latch was our tooling gap, so it displays as Migrated. The keeper
- * (scripts/bond-keeper.mjs) latches all future crossings within seconds, so
- * this list should never grow.
+ * missed latch was our tooling gap, so it displays as Migrated. The bond keeper
+ * (scripts/bond-keeper.mjs) is meant to latch crossings within seconds, but only
+ * while it is actually running and quick enough; a missed window (keeper down or
+ * slow) lets price retrace and lands the token here by hand. This should be
+ * automated with a sticky "ever-crossed" flag so the list stops growing manually.
  */
 export const MIGRATED_OVERRIDES: ReadonlySet<string> = new Set([
   "0x0f4144954467ef961c0244ab4ab9e41f8d38a4f3", // Blue Chip $BLUECHIP
+  "0xda54d66721d4190d6bfa2931e33e578458f0608a", // egg prices will soar $egg
 ]);
 
 /** On-chain bonded flag OR the display override above. */
