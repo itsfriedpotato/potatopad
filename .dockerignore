@@ -1,0 +1,8 @@
+# Docker build context trim (poor-keeper service build only; potatopad uses Nixpacks).
+**/node_modules
+web/.next
+.git
+contracts
+docs
+*.mp3
+*.mp4
