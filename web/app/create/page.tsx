@@ -301,10 +301,14 @@ export default function CreatePage() {
     // createRewardToken additionally splits the creator half with holders;
     // createPoorToken does that plus tiered buy caps (Give the Poor Mode).
     if (poorOn) {
+      // "Give the Poor" now launches a FLAT cashback token: a holder-rewards launch
+      // with the creator locked to 0, so all fees go to holders and everyone is equal.
+      // This replaces the tiered poor token — its permanent 1% wallet cap is gone.
+      // Cashback tokens inherit the windowed anti-snipe cap (2% for the launch window,
+      // then unrestricted), with no tiers and no keeper.
       tx.writeContract({
         ...common,
-        // Give to the Poor is locked: the creator always keeps 0, all fees to holders.
-        functionName: "createPoorToken",
+        functionName: "createRewardToken",
         args: [trimmedName, ticker, meta, salt, 0],
       });
       return;
@@ -543,8 +547,8 @@ export default function CreatePage() {
                 )}
                 {poorOn && (
                   <p className="text-xs text-amber-400/90">
-                    Give to the Poor: your dev buy is capped at 1% of supply — same as every
-                    other wallet in this mode.
+                    Give to the Poor: all fees go to holders and everyone shares equally —
+                    no tiers, no wallet-status limits.
                   </p>
                 )}
               </div>
@@ -556,7 +560,7 @@ export default function CreatePage() {
                 </div>
 
                 <div className="space-y-2">
-                  {/* Give to the Poor (dev-only): all fees to holders, locked, poor wallets earn 9x. */}
+                  {/* Give to the Poor (dev-only): flat cashback — all fees to holders, creator locked at 0%, everyone equal (no tiers/9x). Launches a reward token, not the poor token. */}
                   {poorSupported && SHOW_POOR_OPTION && (
                     <button
                       type="button"
@@ -575,7 +579,7 @@ export default function CreatePage() {
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-bold text-[#E8E1DF]">Give to the Poor</span>
                         <span className="block text-[10px] leading-tight text-[#78716C]">
-                          All fees go to holders. Poor wallets earn 9x.
+                          All fees go to holders — flat cashback, everyone equal.
                         </span>
                       </span>
                       <span
