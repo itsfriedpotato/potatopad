@@ -3,7 +3,7 @@
 import { Coins } from "lucide-react";
 import type { Address } from "viem";
 import { useAccount, useReadContracts } from "wagmi";
-import { potatoPadAbi, potatoRewardTokenAbi } from "@/lib/abi";
+import { potatoPadAbi, potatoPoorTokenAbi, potatoRewardTokenAbi } from "@/lib/abi";
 import { formatEth } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
 import { TxStatus } from "@/components/TxStatus";
@@ -50,11 +50,18 @@ export function HolderRewardsCard({
   const tx = useTx();
 
   const { data: terms } = useReadContracts({
-    contracts: [{ address: pad, abi: potatoPadAbi, functionName: "rewardTerms", args: [token] }],
+    contracts: [
+      { address: pad, abi: potatoPadAbi, functionName: "rewardTerms", args: [token] },
+      // isPoorToken reverts on a non-poor reward token (allowFailure), so a failed
+      // read just means "not poor". A Give-the-Poor launch reframes this whole card
+      // as "Cashback" instead of "Holder rewards".
+      { address: token, abi: potatoPoorTokenAbi, functionName: "isPoorToken" },
+    ],
     query: { enabled: pad !== undefined },
   });
 
   const rewardTerms = terms?.[0]?.result as readonly [boolean, number] | undefined;
+  const isPoor = terms?.[1]?.status === "success" && terms[1].result === true;
   const enabled = rewardTerms?.[0] === true;
   const creatorBps = Number(rewardTerms?.[1] ?? 0);
 
@@ -132,14 +139,16 @@ export function HolderRewardsCard({
       : !address
         ? "Connect to claim"
         : pending > 0n
-          ? "Claim ETH"
+          ? isPoor
+            ? "Claim cashback"
+            : "Claim ETH"
           : "Nothing to claim yet";
 
   return (
     <div className="card p-5">
       <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
         <Coins className="h-4 w-4 text-[#EAB308]" />
-        Holder rewards
+        {isPoor ? "Cashback rewards" : "Holder rewards"}
       </h3>
 
       {/* The rewards-pool split (treasury's fixed half hidden), same framing as /create. */}
@@ -158,7 +167,7 @@ export function HolderRewardsCard({
 
       <div className="mt-3 rounded-lg border border-[#53EED8]/20 bg-[#100E0D] p-3.5">
         <p className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
-          Your claimable
+          {isPoor ? "Your cashback" : "Your claimable"}
         </p>
         <p className="mt-1 break-words font-mono text-2xl tabular-nums text-[#53EED8]">
           {formatEth(pending)}
@@ -166,7 +175,8 @@ export function HolderRewardsCard({
         </p>
         {address && balance > 0n && (
           <p className="mt-1 font-mono text-[10px] tabular-nums text-[#78716C]">
-            earning {sharePct < 0.01 ? "<0.01" : sharePct.toFixed(2)}% of the holder fee pool
+            earning {sharePct < 0.01 ? "<0.01" : sharePct.toFixed(2)}% of the{" "}
+            {isPoor ? "cashback" : "holder fee"} pool
           </p>
         )}
         <button
@@ -194,7 +204,7 @@ export function HolderRewardsCard({
         <Stat label="Awaiting harvest" value={`${formatEth(unharvested)} ETH`} />
       </dl>
 
-      <TxStatus tx={tx} chainId={chainId} successLabel="Rewards claimed." />
+      <TxStatus tx={tx} chainId={chainId} successLabel={isPoor ? "Cashback claimed." : "Rewards claimed."} />
     </div>
   );
 }

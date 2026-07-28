@@ -201,7 +201,10 @@ export default function CreatePage() {
           topics: log.topics,
         });
         launchedToken = event.args.token as string;
-        target = `/token/${launchedToken}`;
+        // Carry the chain: without it the token page resolves against the default
+        // chain and a localhost/Arc launch would land on "not found" (looking like
+        // the redirect failed). Same param the Discover cards pass.
+        target = `/token/${launchedToken}?chain=${chainId}`;
         break;
       } catch {
         // not a TokenCreated log (e.g. a dev-buy's Buy log) — keep scanning
@@ -250,7 +253,7 @@ export default function CreatePage() {
     // description/userAddress/signMessageAsync are read once at confirmation;
     // intentionally not deps so a later keystroke can't re-fire the save.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tx.confirmed, tx.receipt, router, queryClient]);
+  }, [tx.confirmed, tx.receipt, router, queryClient, chainId]);
 
   if (!canLaunch) {
     return <NotDeployed chainId={chainId} />;
