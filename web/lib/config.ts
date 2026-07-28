@@ -565,6 +565,21 @@ export function isHiddenToken(address: string): boolean {
   return HIDDEN_TOKENS.has(address.toLowerCase());
 }
 
+/**
+ * Give-the-Poor launches are hidden from the browse LISTS in production, mirroring
+ * the /create SHOW_POOR_OPTION gate (poor mode is dev-only while live). In any
+ * non-production build they still show so poor mode can be tested locally. Like
+ * isHiddenToken, this hides from lists ONLY — the token's own page + in-app trade
+ * still resolve by direct link. Force poor tokens back into the lists (e.g. once
+ * the poor keeper runs) by flipping this to `true`.
+ */
+const SHOW_POOR_IN_LISTS = process.env.NODE_ENV !== "production";
+
+/** Browse-list visibility gate: address blocklist OR (in prod) a poor-mode launch. */
+export function isHiddenFromLists(c: { token: string; poor?: boolean }): boolean {
+  return isHiddenToken(c.token) || (!SHOW_POOR_IN_LISTS && !!c.poor);
+}
+
 /** The chain's bonding-curve pad as a scannable deployment, or undefined if unset. */
 export function curvePadDeployment(chainId: number): PadDeployment | undefined {
   const address = CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS;

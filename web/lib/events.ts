@@ -13,7 +13,7 @@ import {
   SUPPORTED_CHAINS,
   isChainDeployed,
   allPadDeployments,
-  isHiddenToken,
+  isHiddenFromLists,
   ZERO_ADDRESS,
   type PadKind,
 } from "@/lib/config";
@@ -330,7 +330,7 @@ export function useLaunchActivity(scope: FeedScope = DEFAULT_ANALYTICS_CHAIN_ID)
     return map;
   }, [data.creations]);
   const creations = useMemo(
-    () => data.creations.filter((c) => !isHiddenToken(c.token)),
+    () => data.creations.filter((c) => !isHiddenFromLists(c)),
     [data.creations],
   );
 
