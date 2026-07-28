@@ -20,8 +20,10 @@ import * as path from "path";
  * Reset: TO=0x0000000000000000000000000000000000000000 sends the stream back to
  * the original creator.
  *
- * Run (as the pad-owner key):
- *   TOKEN=0xcoin  TO=0xdev \
+ * The signer must be the OWNER (your treasury wallet). hardhat's robinhoodMainnet
+ * is configured with the DEPLOYER key, so set OWNER_PRIVATE_KEY to sign as the
+ * owner for this run without touching the deployer config (the key stays local):
+ *   OWNER_PRIVATE_KEY=0x<treasury>  TOKEN=0xcoin  TO=0xdev \
  *     npx hardhat run scripts/redirect-fees.ts --network robinhoodMainnet
  */
 
@@ -44,7 +46,13 @@ async function main() {
     throw new Error("set TO=0x... (the new recipient; the zero address resets to the creator)");
   }
 
-  const [signer] = await ethers.getSigners();
+  // redirectFees is OWNER-only (your treasury wallet), but hardhat's
+  // robinhoodMainnet signs with the DEPLOYER key. OWNER_PRIVATE_KEY lets you sign
+  // as the owner for this run without changing the deployer config.
+  const [defaultSigner] = await ethers.getSigners();
+  const signer = process.env.OWNER_PRIVATE_KEY
+    ? new ethers.Wallet(process.env.OWNER_PRIVATE_KEY, ethers.provider)
+    : defaultSigner;
   const pad = await ethers.getContractAt(PAD_ABI, DEPLOY.curvePad);
   const owner: string = await pad.owner();
   if ((await signer.getAddress()).toLowerCase() !== owner.toLowerCase()) {
