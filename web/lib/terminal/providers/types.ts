@@ -63,7 +63,7 @@ export interface PoolRow {
   /** Swap count over the window (txns column). */
   txns: number;
 
-  /** 24h price change as a fraction (-0.05 = down 5%); drives sparkline color. */
+  /** Price change over the selected window as a fraction; drives sparkline color. */
   priceChangePct: number;
 
   /** Reconstructed price path oldest->newest for the trend sparkline. */

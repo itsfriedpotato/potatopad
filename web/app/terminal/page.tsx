@@ -280,10 +280,12 @@ export default function TerminalPage() {
                     <td className="py-2 pl-3 text-left">
                       <button
                         onClick={() => toggleFav(r.address)}
+                        aria-pressed={faved}
+                        aria-label={`${faved ? "Unfavorite" : "Favorite"} ${r.token0.symbol}/${r.token1.symbol}`}
                         title={faved ? "Unfavorite" : "Favorite"}
                         className={`text-sm leading-none transition-colors ${faved ? "text-amber-400" : "text-[#44403C] hover:text-[#78716C]"}`}
                       >
-                        ★
+                        <span aria-hidden>★</span>
                       </button>
                     </td>
                     <td className="py-2">
@@ -318,10 +320,11 @@ export default function TerminalPage() {
                     <td className="py-2 pr-3 text-right">
                       <button
                         disabled
+                        aria-label="Ape in — coming soon"
                         title="Swaps coming soon (Phase 4)"
                         className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]"
                       >
-                        ⚡ Soon
+                        <span aria-hidden>⚡</span> Soon
                       </button>
                     </td>
                   </tr>
@@ -353,14 +356,21 @@ function Th({
   onClick?: () => void;
 }) {
   return (
-    <th className={`whitespace-nowrap px-3 py-2 font-semibold ${className}`}>
+    <th
+      className={`whitespace-nowrap px-3 py-2 font-semibold ${className}`}
+      aria-sort={sortable ? (active ? (dir === "asc" ? "ascending" : "descending") : "none") : undefined}
+    >
       {sortable ? (
         <button
           onClick={onClick}
           className={`inline-flex items-center gap-1 transition-colors hover:text-[#E8E1DF] ${active ? "text-amber-400" : ""}`}
         >
           {children}
-          {active && <span className="text-[9px]">{dir === "asc" ? "▲" : "▼"}</span>}
+          {active && (
+            <span className="text-[9px]" aria-hidden>
+              {dir === "asc" ? "▲" : "▼"}
+            </span>
+          )}
         </button>
       ) : (
         children

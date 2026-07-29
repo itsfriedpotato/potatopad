@@ -110,20 +110,33 @@ function num(v: string | number | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Cumulative % change for the selected window (mirrors windowVolume/windowTxns). */
+function windowPriceChange(pc: GtPriceChange | undefined, w: Window): number {
+  if (!pc) return 0;
+  return num(w === "5m" ? pc.m5 : w === "1h" ? pc.h1 : w === "6h" ? pc.h6 : pc.h24);
+}
+
 /**
- * Reconstruct a coarse price path from GT's cumulative % changes, so the
- * screener gets a trend sparkline for free (no per-pool OHLCV calls). Each
- * window's change is relative to now, so price_ago = now / (1 + pct/100).
- * Ordered oldest -> newest: 24h, 6h, 1h, 30m, 15m, 5m, now.
+ * Reconstruct a coarse price path from GT's cumulative % changes, so the screener
+ * gets a trend sparkline for free (no per-pool OHLCV calls). Each window's change
+ * is relative to now (price_ago = now / (1 + pct/100)), so we keep only the points
+ * INSIDE the selected window — the trend then matches the Vol/Fees/Txns columns
+ * beside it. Ordered oldest -> newest. A degenerate window (<= -100%) yields [].
  */
-function sparklineFrom(priceNow: number, pc: GtPriceChange | undefined): number[] {
+function sparklineFrom(priceNow: number, pc: GtPriceChange | undefined, w: Window): number[] {
   if (!priceNow || !pc) return [];
-  const ago = (pctStr?: string) => {
-    const pct = num(pctStr);
-    return priceNow / (1 + pct / 100);
-  };
-  const series = [ago(pc.h24), ago(pc.h6), ago(pc.h1), ago(pc.m30), ago(pc.m15), ago(pc.m5), priceNow];
-  return series.every((n) => Number.isFinite(n) && n > 0) ? series : [];
+  const ago = (pctStr?: string) => priceNow / (1 + num(pctStr) / 100);
+  const points: (keyof GtPriceChange)[] =
+    w === "5m"
+      ? ["m5"]
+      : w === "1h"
+        ? ["h1", "m30", "m15", "m5"]
+        : w === "6h"
+          ? ["h6", "h1", "m30", "m15", "m5"]
+          : ["h24", "h6", "h1", "m30", "m15", "m5"];
+  const series = points.map((k) => ago(pc[k]));
+  series.push(priceNow);
+  return series.length >= 2 && series.every((n) => Number.isFinite(n) && n > 0) ? series : [];
 }
 
 function windowVolume(v: GtWindowed | undefined, w: Window): number {
@@ -193,8 +206,8 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       volumeUsd,
       volTvl: tvlUsd >= 1 ? volumeUsd / tvlUsd : 0,
       txns: windowTxns(a.transactions, window),
-      priceChangePct: num(a.price_change_percentage?.h24) / 100,
-      sparkline: sparklineFrom(num(a.base_token_price_usd), a.price_change_percentage),
+      priceChangePct: windowPriceChange(a.price_change_percentage, window) / 100,
+      sparkline: sparklineFrom(num(a.base_token_price_usd), a.price_change_percentage, window),
       window,
     };
   }
@@ -208,6 +221,7 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     // GT returns 20 rows/page. Page until we have `limit` (or a short/empty page).
     // The free host caps at page 10 (200); a Pro key goes deeper.
     const rows: PoolRow[] = [];
+    const seen = new Set<string>(); // dedup: a ranked pool can straddle a page boundary
     const maxPages = Math.min(Math.ceil(limit / 20), 25);
     for (let page = 1; page <= maxPages; page++) {
       let resp: GtListResponse;
@@ -217,12 +231,22 @@ export class GeckoTerminalProvider implements PoolDataProvider {
           include: "base_token,quote_token",
           sort: tab === "top" ? "h24_volume_usd_desc" : undefined,
         });
-      } catch {
-        break; // page cap (401) or transient error — return what we have
+      } catch (e) {
+        // A later-page failure (incl. the free host's page-cap 401) just stops
+        // pagination and returns what we already have. A page-1 failure is a real
+        // outage: rethrow so the route serves stale or a clean 502 instead of
+        // caching an empty list as success.
+        if (rows.length === 0) throw e;
+        break;
       }
       const data = resp.data ?? [];
       const tokens = buildTokenMap(resp.included);
-      for (const p of data) rows.push(this.toRow(p, window, tokens));
+      for (const p of data) {
+        const addr = (p.attributes.address ?? "").toLowerCase();
+        if (!addr || seen.has(addr)) continue;
+        seen.add(addr);
+        rows.push(this.toRow(p, window, tokens));
+      }
       if (data.length < 20) break;
       if (rows.length >= limit) break;
     }
