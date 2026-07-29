@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { erc20Abi, formatUnits, parseUnits } from "viem";
-import { useAccount, useReadContracts } from "wagmi";
-import type { PoolLiquidityView } from "@/lib/terminal/providers/types";
-import { computeMintAmounts, sidesForRange } from "@/lib/terminal/mintMath";
+import { erc20Abi, formatUnits, maxUint256, parseUnits, type Address } from "viem";
+import { useAccount, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { NPM_ABI } from "@/lib/lp";
+import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
+import { computeMintAmounts, sidesForRange, withSlippageFloor } from "@/lib/terminal/mintMath";
 import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/lib/terminal/v3math";
+
+/** Canonical NonfungiblePositionManager on Robinhood (same for every v3 pool). */
+const NPM = "0x73991a25c818bf1f1128deaab1492d45638de0d3" as Address;
+const SLIPPAGE_BPS = 500; // 5% floor on amount*Min, matching the existing LP card
 
 /**
  * Add-liquidity range picker (Phase 3b): drag two handles on the liquidity
@@ -31,11 +36,11 @@ function plain(n: number): string {
 
 export default function AddLiquidityPanel({
   pool,
-  priceUsd,
+  detail,
   onClose,
 }: {
   pool: string;
-  priceUsd?: number;
+  detail?: PoolDetail | null;
   onClose: () => void;
 }) {
   const [view, setView] = useState<PoolLiquidityView | null>(null);
@@ -90,13 +95,24 @@ export default function AddLiquidityPanel({
   const [amountStr, setAmountStr] = useState("");
   const t0 = view?.token0.address;
   const t1 = view?.token1.address;
-  const { data: balances } = useReadContracts({
+  const { data: reads, refetch: refetchReads } = useReadContracts({
     contracts: [
       { address: t0, abi: erc20Abi, functionName: "balanceOf", args: user ? [user] : undefined },
       { address: t1, abi: erc20Abi, functionName: "balanceOf", args: user ? [user] : undefined },
+      { address: t0, abi: erc20Abi, functionName: "allowance", args: user ? [user, NPM] : undefined },
+      { address: t1, abi: erc20Abi, functionName: "allowance", args: user ? [user, NPM] : undefined },
     ],
     query: { enabled: !!user && !!t0 && !!t1, refetchInterval: 15_000 },
   });
+  const { writeContract, data: hash, isPending, reset: resetWrite } = useWriteContract();
+  const { isLoading: confirming, isSuccess: confirmed } = useWaitForTransactionReceipt({ hash });
+  // when a tx confirms, re-read balances/allowances so the button advances
+  useEffect(() => {
+    if (confirmed) {
+      refetchReads();
+      resetWrite();
+    }
+  }, [confirmed, refetchReads, resetWrite]);
 
   if (state === "loading") return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-[#57534E]">reading ticks…</p></Shell>;
   if (state === "error" || !view || !geo || lower == null || upper == null)
@@ -108,9 +124,15 @@ export default function AddLiquidityPanel({
   const minPrice = tickToPrice(lower, dec0, dec1); // token1 per token0 (internal, exact)
   const maxPrice = tickToPrice(upper, dec0, dec1);
 
-  // Display in USD when we know token0's USD price, else the raw token1/token0
-  // ratio. usdMult = USD per token1 (e.g. WETH), derived from the current row.
-  const usdMult = priceUsd && view.currentPrice ? priceUsd / view.currentPrice : 0;
+  // Display in USD when we know on-chain token0's USD price. GT's base/quote are
+  // NOT the on-chain token0/1 order, so match by address: token0's USD is the
+  // GT base price if addresses match, else the quote price. usdMult = USD/token1.
+  const token0Usd = detail
+    ? view.token0.address.toLowerCase() === detail.token0.address.toLowerCase()
+      ? detail.priceUsd
+      : detail.quotePriceUsd
+    : 0;
+  const usdMult = token0Usd && view.currentPrice ? token0Usd / view.currentPrice : 0;
   const denomLabel = usdMult ? `USD per ${view.token0.symbol}` : `${view.token1.symbol} per ${view.token0.symbol}`;
   const toDisp = (wethPrice: number) => (usdMult ? wethPrice * usdMult : wethPrice);
   const fromDisp = (dispVal: number) => (usdMult ? dispVal / usdMult : dispVal);
@@ -133,9 +155,44 @@ export default function AddLiquidityPanel({
   };
   const disp0 = effSide === "token0" ? amountStr : trimAmt(mint.amount0, dec0);
   const disp1 = effSide === "token1" ? amountStr : trimAmt(mint.amount1, dec1);
-  const bal0 = (balances?.[0]?.result as bigint | undefined) ?? 0n;
-  const bal1 = (balances?.[1]?.result as bigint | undefined) ?? 0n;
+  const bal0 = (reads?.[0]?.result as bigint | undefined) ?? 0n;
+  const bal1 = (reads?.[1]?.result as bigint | undefined) ?? 0n;
+  const allow0 = (reads?.[2]?.result as bigint | undefined) ?? 0n;
+  const allow1 = (reads?.[3]?.result as bigint | undefined) ?? 0n;
   const badRatio = inputRaw > 0n && !mint.roundTripOk;
+  const amount0Desired = mint.amount0;
+  const amount1Desired = mint.amount1;
+  const needApprove0 = amount0Desired > 0n && allow0 < amount0Desired;
+  const needApprove1 = amount1Desired > 0n && allow1 < amount1Desired;
+  const insufficient = amount0Desired > bal0 || amount1Desired > bal1;
+  const hasAmount = amount0Desired + amount1Desired > 0n;
+  const busy = isPending || confirming;
+
+  const approve = (token: Address) =>
+    writeContract({ address: token, abi: erc20Abi, functionName: "approve", args: [NPM, maxUint256] });
+  const doMint = () => {
+    if (!user) return;
+    writeContract({
+      address: NPM,
+      abi: NPM_ABI,
+      functionName: "mint",
+      args: [
+        {
+          token0: view.token0.address,
+          token1: view.token1.address,
+          fee: view.fee,
+          tickLower: lower,
+          tickUpper: upper,
+          amount0Desired,
+          amount1Desired,
+          amount0Min: withSlippageFloor(amount0Desired, SLIPPAGE_BPS),
+          amount1Min: withSlippageFloor(amount1Desired, SLIPPAGE_BPS),
+          recipient: user,
+          deadline: BigInt(Math.floor(Date.now() / 1000) + 1200),
+        },
+      ],
+    });
+  };
 
   // pointer-capture drag: the captured handle keeps receiving move/up events.
   const onHandleDown = (which: "lower" | "upper") => (e: React.PointerEvent) => {
@@ -279,14 +336,28 @@ export default function AddLiquidityPanel({
         })}
 
         {badRatio && <div className="text-[10px] text-red-400">ratio check failed — adjust the range or amount</div>}
+        {confirmed && <div className="text-center text-[10px] text-emerald-400">position minted ✓</div>}
 
         {!isConnected ? (
           <div className="rounded-lg border border-white/[0.06] py-2 text-center text-[11px] text-[#78716C]">Connect your wallet (top right) to deposit</div>
+        ) : !hasAmount ? (
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Enter an amount</button>
+        ) : insufficient ? (
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Insufficient balance</button>
+        ) : needApprove0 ? (
+          <button onClick={() => approve(view.token0.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
+            {busy ? "Approving…" : `Approve ${view.token0.symbol}`}
+          </button>
+        ) : needApprove1 ? (
+          <button onClick={() => approve(view.token1.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
+            {busy ? "Approving…" : `Approve ${view.token1.symbol}`}
+          </button>
         ) : (
-          <button disabled title="Approve + mint — Phase 3c part b" className="w-full cursor-not-allowed rounded-lg bg-amber-500/20 py-2 text-xs font-semibold text-amber-300/60">
-            Review &amp; Add · write path next
+          <button onClick={doMint} disabled={busy || badRatio} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
+            {busy ? "Confirming…" : "Add Liquidity"}
           </button>
         )}
+        <div className="text-center text-[10px] text-[#57534E]">{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet</div>
       </div>
     </Shell>
   );

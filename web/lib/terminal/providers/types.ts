@@ -49,8 +49,10 @@ export interface PoolRow {
 
   /** Spot price of token0 denominated in token1, from slot0. Not USD. */
   priceToken1PerToken0: number;
-  /** Best-effort USD price of the pool's non-quote token (0 if unpriceable). */
+  /** Best-effort USD price of the pool's base (GT token0) token (0 if unpriceable). */
   priceUsd: number;
+  /** USD price of the pool's quote token — lets a consumer match USD to on-chain token0/1. */
+  quotePriceUsd: number;
 
   /** Total value locked in USD (token reserves x USD price). 0 if unpriceable. */
   tvlUsd: number;
@@ -160,6 +162,8 @@ export interface PoolLiquidityView {
   /** Decimal-adjusted current price (token1 per token0). */
   currentPrice: number;
   tickSpacing: number;
+  /** Pool fee tier (uint24), read on-chain — for the mint params. */
+  fee: FeeTier;
   token0: TokenMeta;
   token1: TokenMeta;
   bins: HistogramBin[];

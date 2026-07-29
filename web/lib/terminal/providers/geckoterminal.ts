@@ -44,6 +44,7 @@ interface GtPoolAttributes {
   name: string;
   pool_created_at?: string;
   base_token_price_usd?: string;
+  quote_token_price_usd?: string;
   base_token_price_quote_token?: string;
   reserve_in_usd?: string;
   volume_usd?: GtWindowed;
@@ -213,6 +214,7 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       ageMs: Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0,
       priceToken1PerToken0: num(a.base_token_price_quote_token),
       priceUsd: num(a.base_token_price_usd),
+      quotePriceUsd: num(a.quote_token_price_usd),
       tvlUsd,
       feesUsd: (volumeUsd * feeTier) / 1_000_000, // volume x fee fraction (feeTier/1e6)
       volumeUsd,
