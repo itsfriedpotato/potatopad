@@ -35,12 +35,11 @@ const DEPLOYED_CHAINS = SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id));
 /** Discover has something to show as long as ANY chain is deployed. */
 const ANY_CHAIN_DEPLOYED = DEPLOYED_CHAINS.length > 0;
 
-type TabId = "growing" | "migrated" | "ancient";
-type SortId = "recent" | "new" | "old" | "mcap";
+type TabId = "growing" | "ancient";
+type SortId = "recent" | "new" | "old" | "mcap" | "migrated";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "growing", label: "Growing" },
-  { id: "migrated", label: "Migrated" },
   { id: "ancient", label: "Ancients" },
 ];
 const SORTS: { id: SortId; label: string }[] = [
@@ -48,6 +47,7 @@ const SORTS: { id: SortId; label: string }[] = [
   { id: "new", label: "Newest" },
   { id: "old", label: "Oldest" },
   { id: "mcap", label: "Market Cap" },
+  { id: "migrated", label: "Migrated" },
 ];
 
 type Slot0 = readonly [bigint, number, number, number, number, number, boolean];
@@ -82,7 +82,6 @@ export default function DiscoverPage() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const isAncientTab = tab === "ancient";
-  const isMigratedTab = tab === "migrated";
 
   // PotatoPad launches across EVERY deployed chain, spanning all pads (curve +
   // direct/legacy). Each row carries its own chainId; see useLaunchActivity.
@@ -292,9 +291,9 @@ export default function DiscoverPage() {
           (isAddressQuery && r.address.toLowerCase().startsWith(q)),
       );
     }
-    // Migrated tab: only curve launches that have bonded (same rule the card uses
-    // for its "Migrated" badge). Sorted by the selected sort below.
-    if (isMigratedTab) {
+    // "Migrated" is a right-group filter (not a tab): only curve launches that have
+    // bonded (same rule as the card's badge), shown newest-first.
+    if (sort === "migrated" && !isAncientTab) {
       list = list.filter(
         (r) => !!r.curve && (r.bonded || Number(r.curveProgressBps ?? 0n) >= 10_000),
       );
@@ -303,6 +302,7 @@ export default function DiscoverPage() {
       return [...list].sort((a, b) => (b.marketCapUsd ?? 0) - (a.marketCapUsd ?? 0));
     }
     switch (sort) {
+      case "migrated": // already filtered above; order like recent buys
       case "recent":
         // Live buys first (most recent wins); tokens with no observed buy keep
         // the 24h-volume order so first paint matches the previous behavior.
@@ -328,7 +328,7 @@ export default function DiscoverPage() {
       default:
         return list;
     }
-  }, [activeRows, query, sort, isAncientTab, isMigratedTab]);
+  }, [activeRows, query, sort, isAncientTab]);
 
   // "Trending now" rail: the top Growing launches BY MARKET CAP. Deliberately a
   // DIFFERENT signal from the Recent-buys grid sort so it isn't a duplicate of the

@@ -175,9 +175,10 @@ export function TokenCard({
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#1C1917] via-[#1C1917]/40 to-transparent" />
-          {/* Only migration earns a badge; a bonding curve is already told by its
-              progress bar, and "Live" said nothing at all. */}
-          {migrated && (
+          {/* Badge priority: a Give-the-Poor/cashback launch shows its mode badge
+              even after it migrates (the Migrated tab already implies migration);
+              only non-poor tokens show the "Migrated" badge. */}
+          {migrated && !row.poor && !row.cashback && (
             <span className="absolute left-2 top-2 rounded border border-[#EAB308]/40 bg-black/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#F7BE1D] backdrop-blur-md">
               Migrated
             </span>

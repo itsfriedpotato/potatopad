@@ -156,6 +156,7 @@ export function isAdmin(address?: string): boolean {
 export const MIGRATED_OVERRIDES: ReadonlySet<string> = new Set([
   "0x0f4144954467ef961c0244ab4ab9e41f8d38a4f3", // Blue Chip $BLUECHIP
   "0xda54d66721d4190d6bfa2931e33e578458f0608a", // egg prices will soar $egg
+  "0x1d0a632cf332256ff26537b4d9583c74b4266896", // Give to the Poor $POOR
 ]);
 
 /**
