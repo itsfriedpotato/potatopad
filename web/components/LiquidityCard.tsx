@@ -222,12 +222,15 @@ export function LiquidityCard({
 
   function onApprove() {
     if (!npm || tokenWei === 0n) return;
-    // Exact-amount approval to the NPM (app convention — see TradeWidget).
+    // One-time INFINITE approval to Uniswap's official position manager, so a
+    // holder approves once and every later add is a single tx (no re-approve).
+    // Safe: the NPM is the canonical, immutable position manager — this is the
+    // same unlimited approval app.uniswap.org itself grants.
     approveTx.writeContract({
       address: token,
       abi: potatoTokenAbi,
       functionName: "approve",
-      args: [npm, tokenWei],
+      args: [npm, 2n ** 256n - 1n],
     });
   }
 
