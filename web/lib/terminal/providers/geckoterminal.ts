@@ -230,37 +230,38 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     const limit = opts?.limit ?? 100;
     const path = `/networks/${this.network}${PATH_BY_TAB[tab]}`;
 
-    // GT returns 20 rows/page. Page until we have `limit` (or a short/empty page).
-    // The free host caps at page 10 (200); a Pro key goes deeper.
+    // GT returns 20 rows/page. Fetch page 1 first (a page-1 failure is a real
+    // outage -> rethrow so the route serves stale / a clean 502, not an empty
+    // list cached as success), then the remaining pages CONCURRENTLY so first
+    // load is ~2 round-trips instead of ~8 sequential. The free host caps at
+    // page 10 (200); a Pro key goes deeper.
+    const maxPages = Math.min(Math.ceil(limit / 20), 25);
+    const fetchPage = (page: number) =>
+      cgGet<GtListResponse>(path, {
+        page,
+        include: "base_token,quote_token",
+        sort: tab === "top" ? "h24_volume_usd_desc" : undefined,
+      });
+
+    const first = await fetchPage(1); // throws on a real page-1 outage
+    const pages: GtListResponse[] = [first];
+    if ((first.data?.length ?? 0) === 20 && maxPages > 1) {
+      const rest = await Promise.allSettled(
+        Array.from({ length: maxPages - 1 }, (_, i) => fetchPage(i + 2)),
+      );
+      for (const r of rest) if (r.status === "fulfilled") pages.push(r.value); // order preserved
+    }
+
     const rows: PoolRow[] = [];
     const seen = new Set<string>(); // dedup: a ranked pool can straddle a page boundary
-    const maxPages = Math.min(Math.ceil(limit / 20), 25);
-    for (let page = 1; page <= maxPages; page++) {
-      let resp: GtListResponse;
-      try {
-        resp = await cgGet<GtListResponse>(path, {
-          page,
-          include: "base_token,quote_token",
-          sort: tab === "top" ? "h24_volume_usd_desc" : undefined,
-        });
-      } catch (e) {
-        // A later-page failure (incl. the free host's page-cap 401) just stops
-        // pagination and returns what we already have. A page-1 failure is a real
-        // outage: rethrow so the route serves stale or a clean 502 instead of
-        // caching an empty list as success.
-        if (rows.length === 0) throw e;
-        break;
-      }
-      const data = resp.data ?? [];
+    for (const resp of pages) {
       const tokens = buildTokenMap(resp.included);
-      for (const p of data) {
+      for (const p of resp.data ?? []) {
         const addr = (p.attributes.address ?? "").toLowerCase();
         if (!addr || seen.has(addr)) continue;
         seen.add(addr);
         rows.push(this.toRow(p, window, tokens));
       }
-      if (data.length < 20) break;
-      if (rows.length >= limit) break;
     }
     return rows.slice(0, limit);
   }
