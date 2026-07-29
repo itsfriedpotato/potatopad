@@ -121,6 +121,44 @@ export interface TickLiquidity {
 /** Candle resolution as TradingView passes it ("1","5","15","60","240","1D"). */
 export type Resolution = "1" | "5" | "15" | "60" | "240" | "1D";
 
+/** Live on-chain pool state for the pool-page header (from slot0/liquidity). */
+export interface PoolLiveState {
+  currentTick: number;
+  sqrtPriceX96: string;
+  liquidity: string;
+  tickSpacing: number;
+  fee: FeeTier;
+  token0: TokenMeta;
+  token1: TokenMeta;
+  /** Raw token reserves held by the pool (bigint strings). */
+  reserve0: string;
+  reserve1: string;
+}
+
+/** One bar of the liquidity-distribution histogram. */
+export interface HistogramBin {
+  tickLower: number;
+  tickUpper: number;
+  /** Decimal-adjusted price (token1 per token0) at the bin's lower edge. */
+  price: number;
+  /** Active in-range liquidity across this bin (uint128 as a decimal string). */
+  liquidity: string;
+  /** Which token this bin's liquidity is held in relative to the current price. */
+  side: "token0" | "token1" | "current";
+}
+
+/** The full liquidity distribution for a pool page's histogram. */
+export interface PoolLiquidityView {
+  pool: Address;
+  currentTick: number;
+  /** Decimal-adjusted current price (token1 per token0). */
+  currentPrice: number;
+  tickSpacing: number;
+  token0: TokenMeta;
+  token1: TokenMeta;
+  bins: HistogramBin[];
+}
+
 /** Which screener list to pull. Maps to GT's pools / trending_pools / new_pools. */
 export type PoolTab = "top" | "trending" | "new";
 
