@@ -35,11 +35,12 @@ const DEPLOYED_CHAINS = SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id));
 /** Discover has something to show as long as ANY chain is deployed. */
 const ANY_CHAIN_DEPLOYED = DEPLOYED_CHAINS.length > 0;
 
-type TabId = "growing" | "ancient";
+type TabId = "growing" | "migrated" | "ancient";
 type SortId = "recent" | "new" | "old" | "mcap";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "growing", label: "Growing" },
+  { id: "migrated", label: "Migrated" },
   { id: "ancient", label: "Ancients" },
 ];
 const SORTS: { id: SortId; label: string }[] = [
@@ -81,6 +82,7 @@ export default function DiscoverPage() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const isAncientTab = tab === "ancient";
+  const isMigratedTab = tab === "migrated";
 
   // PotatoPad launches across EVERY deployed chain, spanning all pads (curve +
   // direct/legacy). Each row carries its own chainId; see useLaunchActivity.
@@ -290,6 +292,13 @@ export default function DiscoverPage() {
           (isAddressQuery && r.address.toLowerCase().startsWith(q)),
       );
     }
+    // Migrated tab: only curve launches that have bonded (same rule the card uses
+    // for its "Migrated" badge). Sorted by the selected sort below.
+    if (isMigratedTab) {
+      list = list.filter(
+        (r) => !!r.curve && (r.bonded || Number(r.curveProgressBps ?? 0n) >= 10_000),
+      );
+    }
     if (isAncientTab) {
       return [...list].sort((a, b) => (b.marketCapUsd ?? 0) - (a.marketCapUsd ?? 0));
     }
@@ -319,7 +328,7 @@ export default function DiscoverPage() {
       default:
         return list;
     }
-  }, [activeRows, query, sort, isAncientTab]);
+  }, [activeRows, query, sort, isAncientTab, isMigratedTab]);
 
   // "Trending now" rail: the top Growing launches BY MARKET CAP. Deliberately a
   // DIFFERENT signal from the Recent-buys grid sort so it isn't a duplicate of the
@@ -365,7 +374,7 @@ export default function DiscoverPage() {
     <div className="space-y-5">
       {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
           hidden while searching or before the feed has loaded. */}
-      {!isAncientTab && !query.trim() && !loading && trending.length >= 3 && (
+      {tab === "growing" && !query.trim() && !loading && trending.length >= 3 && (
         <TrendingNow rows={trending} chainId={DEFAULT_ANALYTICS_CHAIN_ID} />
       )}
       {/* Unified header + controls */}
