@@ -1,0 +1,205 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { PoolLiquidityView } from "@/lib/terminal/providers/types";
+import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/lib/terminal/v3math";
+
+/**
+ * Add-liquidity range picker (Phase 3b): drag two handles on the liquidity
+ * histogram to set tickLower/tickUpper, snapped to the pool's tick spacing, with
+ * min/max price inputs and a full-range toggle kept in lockstep. The deposit +
+ * mint step (Phase 3c) plugs into the footer.
+ *
+ * Interaction pattern adapted from the reference terminal's limit-order drag:
+ * pointer-capture (so moves keep landing on the handle off-container) + a linear
+ * px<->value map — but on our own SVG (price on X), so no chart-lib API is needed.
+ */
+
+const W = 600;
+const H = 150;
+
+function fmtPrice(n: number): string {
+  if (!n || !isFinite(n)) return "0";
+  if (n >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  if (n >= 1) return n.toFixed(4);
+  if (n >= 0.0001) return n.toPrecision(4);
+  return n.toExponential(3);
+}
+
+export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onClose: () => void }) {
+  const [view, setView] = useState<PoolLiquidityView | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "error">("loading");
+  const [lower, setLower] = useState<number | null>(null);
+  const [upper, setUpper] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragRef = useRef<"lower" | "upper" | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setState("loading");
+    fetch(`/api/terminal/liquidity?pool=${pool}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (!live) return;
+        if (j.error || !j.histogram?.bins?.length) {
+          setState("error");
+          return;
+        }
+        const v: PoolLiquidityView = j.histogram;
+        setView(v);
+        // default range: roughly +/-15% around the current price, snapped
+        const delta = Math.round(Math.log(1.15) / Math.log(1.0001));
+        setLower(nearestUsableTick(v.currentTick - delta, v.tickSpacing));
+        setUpper(nearestUsableTick(v.currentTick + delta, v.tickSpacing));
+        setState("ok");
+      })
+      .catch(() => live && setState("error"));
+    return () => {
+      live = false;
+    };
+  }, [pool]);
+
+  const geo = useMemo(() => {
+    if (!view) return null;
+    const bins = view.bins;
+    const tMin = bins[0].tickLower;
+    const tMax = bins[bins.length - 1].tickUpper;
+    const span = tMax - tMin || 1;
+    const xForTick = (t: number) => Math.max(0, Math.min(W, ((t - tMin) / span) * W));
+    const tickForX = (x: number) => tMin + (x / W) * span;
+    const vals = bins.map((b) => Number(BigInt(b.liquidity)));
+    const maxL = Math.max(...vals, 1);
+    const bw = W / bins.length;
+    return { bins, tMin, tMax, xForTick, tickForX, maxL, bw };
+  }, [view]);
+
+  if (state === "loading") return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-[#57534E]">reading ticks…</p></Shell>;
+  if (state === "error" || !view || !geo || lower == null || upper == null)
+    return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-red-400">liquidity data unavailable</p></Shell>;
+
+  const spacing = view.tickSpacing;
+  const dec0 = view.token0.decimals;
+  const dec1 = view.token1.decimals;
+  const minPrice = tickToPrice(lower, dec0, dec1);
+  const maxPrice = tickToPrice(upper, dec0, dec1);
+
+  // pointer-capture drag: the captured handle keeps receiving move/up events.
+  const onHandleDown = (which: "lower" | "upper") => (e: React.PointerEvent) => {
+    (e.target as Element).setPointerCapture(e.pointerId);
+    dragRef.current = which;
+  };
+  const onHandleMove = (which: "lower" | "upper") => (e: React.PointerEvent) => {
+    if (dragRef.current !== which || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const vbX = Math.max(0, Math.min(W, ((e.clientX - rect.left) / rect.width) * W));
+    const tick = nearestUsableTick(geo.tickForX(vbX), spacing);
+    if (which === "lower") setLower(Math.min(tick, upper - spacing));
+    else setUpper(Math.max(tick, lower + spacing));
+  };
+  const onHandleUp = (e: React.PointerEvent) => {
+    (e.target as Element).releasePointerCapture(e.pointerId);
+    dragRef.current = null;
+  };
+
+  const setFromPrice = (which: "lower" | "upper", raw: string) => {
+    const v = parseFloat(raw);
+    if (!isFinite(v) || v <= 0) return;
+    const tick = nearestUsableTick(priceToTick(v, dec0, dec1), spacing);
+    if (which === "lower") setLower(Math.min(tick, upper - spacing));
+    else setUpper(Math.max(tick, lower + spacing));
+  };
+  const step = (which: "lower" | "upper", pct: number) => {
+    const base = which === "lower" ? minPrice : maxPrice;
+    const tick = nearestUsableTick(priceToTick(base * (1 + pct), dec0, dec1), spacing);
+    if (which === "lower") setLower(Math.min(tick, upper - spacing));
+    else setUpper(Math.max(tick, lower + spacing));
+  };
+  const setFullRange = () => {
+    const fr = fullRangeTicks(spacing);
+    setLower(fr.lower);
+    setUpper(fr.upper);
+  };
+
+  const xLo = geo.xForTick(lower);
+  const xHi = geo.xForTick(upper);
+  const xCur = geo.xForTick(view.currentTick);
+
+  return (
+    <Shell onClose={onClose}>
+      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full touch-none select-none" style={{ height: 170 }} preserveAspectRatio="none">
+        {/* bars */}
+        {geo.bins.map((b, i) => {
+          const h = Math.max(0, (Number(BigInt(b.liquidity)) / geo.maxL) * (H - 4));
+          const inRange = b.tickUpper > lower && b.tickLower < upper;
+          const fill = b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
+          return <rect key={i} x={i * geo.bw} y={H - h} width={Math.max(0.5, geo.bw - 0.4)} height={h} fill={fill} opacity={inRange ? 0.9 : 0.28} />;
+        })}
+        {/* selected band */}
+        <rect x={Math.min(xLo, xHi)} y={0} width={Math.abs(xHi - xLo)} height={H} fill="#E8E1DF" opacity={0.06} />
+        {/* current price */}
+        <line x1={xCur} y1={0} x2={xCur} y2={H} stroke="#E8E1DF" strokeWidth={1} strokeDasharray="3 2" opacity={0.5} />
+        {/* handles (wide invisible hit area + visible grip) */}
+        {(["lower", "upper"] as const).map((which) => {
+          const x = which === "lower" ? xLo : xHi;
+          return (
+            <g key={which} style={{ cursor: "ew-resize" }} onPointerDown={onHandleDown(which)} onPointerMove={onHandleMove(which)} onPointerUp={onHandleUp} onPointerCancel={onHandleUp}>
+              <rect x={x - 8} y={0} width={16} height={H} fill="transparent" />
+              <line x1={x} y1={0} x2={x} y2={H} stroke="#F59E0B" strokeWidth={1.5} />
+              <rect x={x - 3} y={H / 2 - 10} width={6} height={20} rx={1.5} fill="#F59E0B" />
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* min / max inputs */}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {(["lower", "upper"] as const).map((which) => (
+          <div key={which} className="rounded-lg border border-white/[0.08] bg-[#221F1E] p-2">
+            <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-[#78716C]">
+              <span>{which === "lower" ? "Min price" : "Max price"}</span>
+              <span className="flex gap-1">
+                <button onClick={() => step(which, -0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">−</button>
+                <button onClick={() => step(which, 0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">+</button>
+              </span>
+            </div>
+            <input
+              key={which === "lower" ? lower : upper}
+              defaultValue={fmtPrice(which === "lower" ? minPrice : maxPrice)}
+              inputMode="decimal"
+              onBlur={(e) => setFromPrice(which, e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && setFromPrice(which, (e.target as HTMLInputElement).value)}
+              className="w-full bg-transparent font-mono text-sm tabular-nums text-[#E8E1DF] outline-none"
+            />
+            <div className="text-[10px] text-[#57534E]">{view.token1.symbol} per {view.token0.symbol}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-2 flex items-center justify-between text-[11px]">
+        <button onClick={setFullRange} className="rounded-md border border-white/[0.08] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
+        <span className="text-[#78716C]">
+          current <span className="font-mono text-[#E8E1DF]">{fmtPrice(view.currentPrice)}</span>
+        </span>
+      </div>
+
+      {/* deposit + mint lands here in Phase 3c */}
+      <div className="mt-3 border-t border-white/[0.06] pt-3">
+        <button disabled title="Deposit + mint — Phase 3c" className="w-full cursor-not-allowed rounded-lg bg-amber-500/20 py-2 text-xs font-semibold text-amber-300/60">
+          Enter deposit amounts · next
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div className="rounded-xl border border-amber-500/20 bg-[#0C0A09] p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-semibold text-[#E8E1DF]">Add liquidity · select range</span>
+        <button onClick={onClose} className="text-xs text-[#78716C] hover:text-[#E8E1DF]">✕</button>
+      </div>
+      {children}
+    </div>
+  );
+}

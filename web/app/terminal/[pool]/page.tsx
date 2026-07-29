@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import type { PoolDetail } from "@/lib/terminal/providers/types";
 
@@ -57,6 +58,7 @@ export default function PoolPage() {
   const pool = String(params.pool ?? "").toLowerCase();
   const [detail, setDetail] = useState<PoolDetail | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
+  const [addMode, setAddMode] = useState(false);
 
   useEffect(() => {
     if (!pool) return;
@@ -112,7 +114,7 @@ export default function PoolPage() {
       <div className="grid gap-3 lg:grid-cols-[1fr_260px]">
         <div className="space-y-3">
           <CandleChart pool={pool} />
-          <LiquidityHistogram pool={pool} />
+          {addMode ? <AddLiquidityPanel pool={pool} onClose={() => setAddMode(false)} /> : <LiquidityHistogram pool={pool} />}
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
           <div className="mb-1 text-xs font-semibold text-[#E8E1DF]">Pool stats</div>
@@ -125,8 +127,15 @@ export default function PoolPage() {
               <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
               <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
               <div className="pt-3">
-                <button disabled title="Add liquidity — coming soon (Phase 3)" className="w-full cursor-not-allowed rounded-lg border border-white/[0.08] py-2 text-xs font-semibold text-[#57534E]">
-                  + Add Liquidity · Soon
+                <button
+                  onClick={() => setAddMode((v) => !v)}
+                  className={`w-full rounded-lg py-2 text-xs font-semibold transition-colors ${
+                    addMode
+                      ? "border border-white/[0.08] text-[#A8A29E] hover:text-[#E8E1DF]"
+                      : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                  }`}
+                >
+                  {addMode ? "Cancel" : "+ Add Liquidity"}
                 </button>
               </div>
             </>
