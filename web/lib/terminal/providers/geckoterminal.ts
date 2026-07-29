@@ -29,6 +29,14 @@ interface GtTxWindow {
   buys?: number;
   sells?: number;
 }
+interface GtPriceChange {
+  m5?: string;
+  m15?: string;
+  m30?: string;
+  h1?: string;
+  h6?: string;
+  h24?: string;
+}
 interface GtPoolAttributes {
   address: string;
   name: string;
@@ -37,6 +45,7 @@ interface GtPoolAttributes {
   base_token_price_quote_token?: string;
   reserve_in_usd?: string;
   volume_usd?: GtWindowed;
+  price_change_percentage?: GtPriceChange;
   transactions?: { m5?: GtTxWindow; h1?: GtTxWindow; h6?: GtTxWindow; h24?: GtTxWindow };
 }
 interface GtRelationshipRef {
@@ -46,8 +55,27 @@ interface GtPool {
   attributes: GtPoolAttributes;
   relationships?: { base_token?: GtRelationshipRef; quote_token?: GtRelationshipRef };
 }
+/** Included token object when ?include=base_token,quote_token is passed. */
+interface GtIncludedToken {
+  id: string;
+  type: string;
+  attributes: { address?: string; symbol?: string; decimals?: number; image_url?: string };
+}
 interface GtListResponse {
   data?: GtPool[];
+  included?: GtIncludedToken[];
+}
+interface GtOneResponse {
+  data?: GtPool;
+  included?: GtIncludedToken[];
+}
+
+/** id -> token metadata, built from a response's `included` array. */
+type TokenMap = Map<string, GtIncludedToken["attributes"]>;
+function buildTokenMap(included?: GtIncludedToken[]): TokenMap {
+  const m: TokenMap = new Map();
+  for (const t of included ?? []) if (t.type === "token") m.set(t.id, t.attributes);
+  return m;
 }
 
 // ---- helpers --------------------------------------------------------------
@@ -82,6 +110,22 @@ function num(v: string | number | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Reconstruct a coarse price path from GT's cumulative % changes, so the
+ * screener gets a trend sparkline for free (no per-pool OHLCV calls). Each
+ * window's change is relative to now, so price_ago = now / (1 + pct/100).
+ * Ordered oldest -> newest: 24h, 6h, 1h, 30m, 15m, 5m, now.
+ */
+function sparklineFrom(priceNow: number, pc: GtPriceChange | undefined): number[] {
+  if (!priceNow || !pc) return [];
+  const ago = (pctStr?: string) => {
+    const pct = num(pctStr);
+    return priceNow / (1 + pct / 100);
+  };
+  const series = [ago(pc.h24), ago(pc.h6), ago(pc.h1), ago(pc.m30), ago(pc.m15), ago(pc.m5), priceNow];
+  return series.every((n) => Number.isFinite(n) && n > 0) ? series : [];
+}
+
 function windowVolume(v: GtWindowed | undefined, w: Window): number {
   if (!v) return 0;
   return num(w === "5m" ? v.m5 : w === "1h" ? v.h1 : w === "6h" ? v.h6 : v.h24);
@@ -113,26 +157,44 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     this.network = net;
   }
 
-  private toRow(p: GtPool, window: Window): PoolRow {
+  private toRow(p: GtPool, window: Window, tokens: TokenMap): PoolRow {
     const a = p.attributes;
-    const { sym0, sym1, feeTier } = parseName(a.name ?? "");
+    const parsed = parseName(a.name ?? "");
+    const feeTier = parsed.feeTier;
+    // Prefer real token metadata (symbol/decimals/logo) from the included set;
+    // fall back to the symbols parsed out of the pool name.
+    const base = tokens.get(p.relationships?.base_token?.data?.id ?? "");
+    const quote = tokens.get(p.relationships?.quote_token?.data?.id ?? "");
     const volumeUsd = windowVolume(a.volume_usd, window);
+    const tvlUsd = num(a.reserve_in_usd);
     const createdMs = a.pool_created_at ? Date.parse(a.pool_created_at) : NaN;
     return {
       address: (a.address ?? "").toLowerCase() as Address,
-      token0: { address: addrFromRel(p.relationships?.base_token), symbol: sym0, decimals: 18 },
-      token1: { address: addrFromRel(p.relationships?.quote_token), symbol: sym1, decimals: 18 },
+      token0: {
+        address: addrFromRel(p.relationships?.base_token),
+        symbol: base?.symbol || parsed.sym0,
+        decimals: base?.decimals ?? 18,
+        logo: base?.image_url && base.image_url !== "missing.png" ? base.image_url : undefined,
+      },
+      token1: {
+        address: addrFromRel(p.relationships?.quote_token),
+        symbol: quote?.symbol || parsed.sym1,
+        decimals: quote?.decimals ?? 18,
+        logo: quote?.image_url && quote.image_url !== "missing.png" ? quote.image_url : undefined,
+      },
       feeTier,
       tickSpacing: TICK_SPACING[feeTier] ?? 200,
       createdBlock: 0, // GT does not expose the creation block; not needed for the screener
       ageMs: Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0,
       priceToken1PerToken0: num(a.base_token_price_quote_token),
       priceUsd: num(a.base_token_price_usd),
-      tvlUsd: num(a.reserve_in_usd),
+      tvlUsd,
       feesUsd: (volumeUsd * feeTier) / 1_000_000, // volume x fee fraction (feeTier/1e6)
       volumeUsd,
+      volTvl: tvlUsd >= 1 ? volumeUsd / tvlUsd : 0,
       txns: windowTxns(a.transactions, window),
-      sparkline: [], // Phase 1: batch OHLCV per pool; empty until then
+      priceChangePct: num(a.price_change_percentage?.h24) / 100,
+      sparkline: sparklineFrom(num(a.base_token_price_usd), a.price_change_percentage),
       window,
     };
   }
@@ -152,13 +214,15 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       try {
         resp = await cgGet<GtListResponse>(path, {
           page,
+          include: "base_token,quote_token",
           sort: tab === "top" ? "h24_volume_usd_desc" : undefined,
         });
       } catch {
         break; // page cap (401) or transient error — return what we have
       }
       const data = resp.data ?? [];
-      for (const p of data) rows.push(this.toRow(p, window));
+      const tokens = buildTokenMap(resp.included);
+      for (const p of data) rows.push(this.toRow(p, window, tokens));
       if (data.length < 20) break;
       if (rows.length >= limit) break;
     }
@@ -166,9 +230,11 @@ export class GeckoTerminalProvider implements PoolDataProvider {
   }
 
   async getPool(pool: Address, window: Window = "24h"): Promise<PoolDetail> {
-    const resp = await cgGet<{ data?: GtPool }>(`/networks/${this.network}/pools/${pool}`);
+    const resp = await cgGet<GtOneResponse>(`/networks/${this.network}/pools/${pool}`, {
+      include: "base_token,quote_token",
+    });
     if (!resp.data) throw new Error(`pool ${pool} not found on ${this.network}`);
-    const row = this.toRow(resp.data, window);
+    const row = this.toRow(resp.data, window, buildTokenMap(resp.included));
     // Live tick/reserves come from RpcProvider (slot0) on the pool page; GT does
     // not carry them. Zero-filled here so the type is satisfied for Phase 0.
     return { ...row, tick: 0, sqrtPriceX96: 0n, liquidity: 0n, reserve0: 0n, reserve1: 0n };

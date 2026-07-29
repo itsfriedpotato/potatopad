@@ -1,27 +1,41 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PoolRow, PoolTab, Window } from "@/lib/terminal/providers/types";
 
 /**
- * LP terminal — Phase 0 screener (bare). Proves the data path end-to-end:
- * CoinGecko (via /api/terminal/pools) -> ranked Robinhood pools with real
- * volume/TVL/fees/txns. No styling yet; Phase 1 turns this into the dense
- * Meteora-style table (sparklines, sorting, virtualization, Ape-In).
+ * LP terminal — Phase 1 screener. Dense Meteora-style table over CoinGecko-
+ * ranked Robinhood pools: token logos, fee badges, trend sparklines, sortable
+ * columns, token search, favorites (localStorage), and an Ape-In stub tagged
+ * SOON until swaps land in Phase 4. Data via /api/terminal/pools (Pro key
+ * server-side). Row count is the active set GT ranks, not all 211k pools.
  */
 
-const TABS: { id: PoolTab; label: string }[] = [
+// ---- tabs / windows -------------------------------------------------------
+
+const TABS: { id: PoolTab | "favorites"; label: string }[] = [
   { id: "top", label: "Top" },
   { id: "trending", label: "Trending" },
   { id: "new", label: "New" },
+  { id: "favorites", label: "★ Favorites" },
 ];
 const WINDOWS: Window[] = ["5m", "1h", "6h", "24h"];
 
-const usd = (n: number) =>
-  n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(2)}`;
-const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
-const feeLabel = (tier: number) => `${(tier / 10_000).toFixed(tier < 3000 ? 2 : tier < 10000 ? 1 : 0)}%`;
-const age = (ms: number) => {
+// ---- formatters -----------------------------------------------------------
+
+const compact = (n: number): string => {
+  const a = Math.abs(n);
+  if (a >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (a >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return n.toFixed(a >= 1 ? 0 : 2);
+};
+const usd = (n: number): string => `$${compact(n)}`;
+const pct = (frac: number): string => `${(frac * 100).toFixed(2)}%`;
+const feeLabel = (t: number): string => `${(t / 10_000).toFixed(t < 3000 ? 2 : t < 10_000 ? 1 : 0)}%`;
+const ratio = (n: number): string => `${n.toFixed(2)}x`;
+const ageStr = (ms: number): string => {
+  if (!ms) return "—";
   const d = ms / 86_400_000;
   if (d >= 1) return `${Math.floor(d)}d`;
   const h = ms / 3_600_000;
@@ -29,17 +43,116 @@ const age = (ms: number) => {
   return `${Math.max(1, Math.floor(ms / 60_000))}m`;
 };
 
+/** Price with DexScreener-style subscript notation for tiny memecoin prices. */
+function Price({ n }: { n: number }) {
+  if (!n) return <span className="text-[#57534E]">—</span>;
+  if (n >= 1) return <>${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</>;
+  if (n >= 0.01) return <>${n.toFixed(4)}</>;
+  const dec = n.toFixed(20).split(".")[1] ?? "";
+  let z = 0;
+  while (dec[z] === "0") z++;
+  const sig = dec.slice(z, z + 3).replace(/0+$/, "") || "0";
+  return (
+    <>
+      $0.0<sub className="text-[9px]">{z}</sub>
+      {sig}
+    </>
+  );
+}
+
+// ---- little components -----------------------------------------------------
+
+function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
+  const [err, setErr] = useState(false);
+  const cls = "h-5 w-5 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
+  if (logo && !err) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={logo} alt={symbol} onError={() => setErr(true)} className={cls} />;
+  }
+  return (
+    <div className={`${cls} flex items-center justify-center text-[9px] font-semibold text-[#A8A29E]`}>
+      {symbol?.[0]?.toUpperCase() ?? "?"}
+    </div>
+  );
+}
+
+function Sparkline({ data, changePct }: { data: number[]; changePct: number }) {
+  if (!data || data.length < 2) return <span className="text-[#3F3B39]">—</span>;
+  const w = 60;
+  const h = 20;
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const range = max - min || 1;
+  const pts = data
+    .map((v, i) => `${((i / (data.length - 1)) * w).toFixed(1)},${(h - ((v - min) / range) * h).toFixed(1)}`)
+    .join(" ");
+  const color = changePct > 0.0005 ? "#4ADE80" : changePct < -0.0005 ? "#F87171" : "#A8A29E";
+  return (
+    <svg width={w} height={h} className="overflow-visible" aria-hidden>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// ---- sorting --------------------------------------------------------------
+
+type SortKey = "age" | "price" | "tvl" | "fees" | "feesTvl" | "vol" | "volTvl" | "txns";
+const sortValue = (r: PoolRow, k: SortKey): number => {
+  switch (k) {
+    case "age": return r.ageMs;
+    case "price": return r.priceUsd;
+    case "tvl": return r.tvlUsd;
+    case "fees": return r.feesUsd;
+    case "feesTvl": return r.tvlUsd >= 1 ? r.feesUsd / r.tvlUsd : -1;
+    case "vol": return r.volumeUsd;
+    case "volTvl": return r.volTvl;
+    case "txns": return r.txns;
+  }
+};
+
+// ---- page -----------------------------------------------------------------
+
 export default function TerminalPage() {
-  const [tab, setTab] = useState<PoolTab>("top");
+  const [tab, setTab] = useState<PoolTab | "favorites">("top");
   const [win, setWin] = useState<Window>("24h");
   const [rows, setRows] = useState<PoolRow[]>([]);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [err, setErr] = useState("");
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" } | null>(null);
+  const [favs, setFavs] = useState<Set<string>>(new Set());
 
+  // load favorites once
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("terminal_favs");
+      if (raw) setFavs(new Set(JSON.parse(raw) as string[]));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const toggleFav = (addr: string) => {
+    setFavs((prev) => {
+      const next = new Set(prev);
+      if (next.has(addr)) next.delete(addr);
+      else next.add(addr);
+      try {
+        localStorage.setItem("terminal_favs", JSON.stringify([...next]));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  // fetch (favorites reuses the top list, then filters client-side)
   useEffect(() => {
     let live = true;
     setState("loading");
-    fetch(`/api/terminal/pools?tab=${tab}&window=${win}&limit=150`)
+    const serverTab: PoolTab = tab === "favorites" ? "top" : tab;
+    const limit = tab === "favorites" ? 300 : 150;
+    fetch(`/api/terminal/pools?tab=${serverTab}&window=${win}&limit=${limit}`)
       .then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
@@ -52,7 +165,7 @@ export default function TerminalPage() {
       })
       .catch((e) => {
         if (!live) return;
-        setErr(String(e.message ?? e));
+        setErr(String(e?.message ?? e));
         setState("error");
       });
     return () => {
@@ -60,77 +173,198 @@ export default function TerminalPage() {
     };
   }, [tab, win]);
 
-  return (
-    <div style={{ padding: 24, fontFamily: "ui-monospace, monospace", color: "#e5e5e5", background: "#0a0a0a", minHeight: "100vh" }}>
-      <h1 style={{ fontSize: 20, marginBottom: 4 }}>LP Terminal — Robinhood</h1>
-      <p style={{ color: "#888", fontSize: 12, marginBottom: 16 }}>
-        Phase 0 screener · data via CoinGecko on-chain · {rows.length} pools
-      </p>
+  const visible = useMemo(() => {
+    let list = rows;
+    if (tab === "favorites") list = list.filter((r) => favs.has(r.address));
+    const q = query.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (r) =>
+          r.token0.symbol.toLowerCase().includes(q) ||
+          r.token1.symbol.toLowerCase().includes(q) ||
+          r.address.toLowerCase().includes(q),
+      );
+    }
+    if (sort) {
+      const dir = sort.dir === "asc" ? 1 : -1;
+      list = [...list].sort((a, b) => (sortValue(a, sort.key) - sortValue(b, sort.key)) * dir);
+    }
+    return list;
+  }, [rows, tab, favs, query, sort]);
 
-      <div style={{ display: "flex", gap: 16, marginBottom: 16, alignItems: "center" }}>
-        <div style={{ display: "flex", gap: 8 }}>
+  const onSort = (key: SortKey) =>
+    setSort((s) => (s?.key === key ? { key, dir: s.dir === "desc" ? "asc" : "desc" } : { key, dir: "desc" }));
+
+  return (
+    <div className="min-h-screen bg-[#0C0A09] px-4 py-6 sm:px-6">
+      {/* header */}
+      <div className="mb-4">
+        <h1 className="text-lg font-bold text-[#E8E1DF]">LP Terminal</h1>
+        <p className="text-xs text-[#78716C]">
+          Uniswap v3 on Robinhood · ranked active pools via CoinGecko · {visible.length} shown
+        </p>
+      </div>
+
+      {/* controls */}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="flex gap-1 rounded-lg bg-[#1C1917] p-1">
           {TABS.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              style={{ padding: "4px 12px", background: tab === t.id ? "#e5a00d" : "#1a1a1a", color: tab === t.id ? "#000" : "#aaa", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                tab === t.id ? "bg-amber-500 text-[#0C0A09]" : "text-[#A8A29E] hover:text-[#E8E1DF]"
+              }`}
             >
               {t.label}
             </button>
           ))}
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+
+        <div className="flex gap-1">
           {WINDOWS.map((w) => (
             <button
               key={w}
               onClick={() => setWin(w)}
-              style={{ padding: "4px 8px", background: win === w ? "#333" : "transparent", color: win === w ? "#fff" : "#666", border: "1px solid #333", borderRadius: 4, cursor: "pointer", fontSize: 11 }}
+              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                win === w
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                  : "border-white/[0.08] text-[#78716C] hover:text-[#A8A29E]"
+              }`}
             >
               {w}
             </button>
           ))}
         </div>
+
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search symbol or address…"
+          className="ml-auto w-full max-w-[240px] rounded-lg border border-white/[0.08] bg-[#221F1E] px-3 py-1.5 text-xs text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-amber-500/60"
+        />
       </div>
 
-      {state === "loading" && <p style={{ color: "#888" }}>loading…</p>}
-      {state === "error" && <p style={{ color: "#f66" }}>error: {err}</p>}
-      {state === "ok" && (
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ borderCollapse: "collapse", fontSize: 12, width: "100%", minWidth: 900 }}>
+      {state === "loading" && <p className="py-10 text-center text-sm text-[#78716C]">loading pools…</p>}
+      {state === "error" && <p className="py-10 text-center text-sm text-red-400">error: {err}</p>}
+      {state === "ok" && visible.length === 0 && (
+        <p className="py-10 text-center text-sm text-[#78716C]">
+          {tab === "favorites" ? "no favorites yet — tap ★ on a pool" : "no pools match"}
+        </p>
+      )}
+
+      {state === "ok" && visible.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+          <table className="w-full min-w-[900px] border-collapse text-sm">
             <thead>
-              <tr style={{ color: "#888", textAlign: "right", borderBottom: "1px solid #333" }}>
-                <th style={{ textAlign: "left", padding: "6px 10px" }}>#</th>
-                <th style={{ textAlign: "left", padding: "6px 10px" }}>Pool</th>
-                <th style={{ padding: "6px 10px" }}>Age</th>
-                <th style={{ padding: "6px 10px" }}>Price</th>
-                <th style={{ padding: "6px 10px" }}>TVL</th>
-                <th style={{ padding: "6px 10px" }}>{win} Fees</th>
-                <th style={{ padding: "6px 10px" }}>Fees/TVL</th>
-                <th style={{ padding: "6px 10px" }}>{win} Vol</th>
-                <th style={{ padding: "6px 10px" }}>Txns</th>
+              <tr className="border-b border-white/[0.06] text-[11px] uppercase tracking-wider text-[#78716C]">
+                <Th className="w-8 pl-3 text-left">#</Th>
+                <Th className="text-left">Pool</Th>
+                <Th className="text-center">Trend</Th>
+                <Th sortable active={sort?.key === "age"} dir={sort?.dir} onClick={() => onSort("age")}>Age</Th>
+                <Th sortable active={sort?.key === "price"} dir={sort?.dir} onClick={() => onSort("price")}>Price</Th>
+                <Th sortable active={sort?.key === "tvl"} dir={sort?.dir} onClick={() => onSort("tvl")}>TVL</Th>
+                <Th sortable active={sort?.key === "fees"} dir={sort?.dir} onClick={() => onSort("fees")}>{win} Fees</Th>
+                <Th sortable active={sort?.key === "feesTvl"} dir={sort?.dir} onClick={() => onSort("feesTvl")}>Fees/TVL</Th>
+                <Th sortable active={sort?.key === "vol"} dir={sort?.dir} onClick={() => onSort("vol")}>{win} Vol</Th>
+                <Th sortable active={sort?.key === "volTvl"} dir={sort?.dir} onClick={() => onSort("volTvl")}>Vol/TVL</Th>
+                <Th sortable active={sort?.key === "txns"} dir={sort?.dir} onClick={() => onSort("txns")}>Txns</Th>
+                <Th className="pr-3 text-right">Ape</Th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
-                <tr key={r.address} style={{ borderBottom: "1px solid #1a1a1a", textAlign: "right" }}>
-                  <td style={{ textAlign: "left", padding: "6px 10px", color: "#666" }}>{i + 1}</td>
-                  <td style={{ textAlign: "left", padding: "6px 10px" }}>
-                    {r.token0.symbol} / {r.token1.symbol}{" "}
-                    <span style={{ color: "#e5a00d", fontSize: 10 }}>{feeLabel(r.feeTier)}</span>
-                  </td>
-                  <td style={{ padding: "6px 10px", color: "#aaa" }}>{age(r.ageMs)}</td>
-                  <td style={{ padding: "6px 10px" }}>{r.priceUsd ? usd(r.priceUsd) : "—"}</td>
-                  <td style={{ padding: "6px 10px" }}>{usd(r.tvlUsd)}</td>
-                  <td style={{ padding: "6px 10px", color: "#6c6" }}>{usd(r.feesUsd)}</td>
-                  <td style={{ padding: "6px 10px", color: "#aaa" }}>{r.tvlUsd >= 1 ? pct(r.feesUsd / r.tvlUsd) : "—"}</td>
-                  <td style={{ padding: "6px 10px" }}>{usd(r.volumeUsd)}</td>
-                  <td style={{ padding: "6px 10px", color: "#aaa" }}>{r.txns.toLocaleString()}</td>
-                </tr>
-              ))}
+              {visible.map((r, i) => {
+                const faved = favs.has(r.address);
+                return (
+                  <tr key={r.address} className="border-b border-white/[0.04] transition-colors hover:bg-white/[0.02]">
+                    <td className="py-2 pl-3 text-left">
+                      <button
+                        onClick={() => toggleFav(r.address)}
+                        title={faved ? "Unfavorite" : "Favorite"}
+                        className={`text-sm leading-none transition-colors ${faved ? "text-amber-400" : "text-[#44403C] hover:text-[#78716C]"}`}
+                      >
+                        ★
+                      </button>
+                    </td>
+                    <td className="py-2">
+                      <div className="flex items-center gap-2">
+                        <div className="flex -space-x-1.5">
+                          <Avatar symbol={r.token0.symbol} logo={r.token0.logo} />
+                          <Avatar symbol={r.token1.symbol} logo={r.token1.logo} />
+                        </div>
+                        <span className="font-medium text-[#E8E1DF]">
+                          {r.token0.symbol}
+                          <span className="text-[#57534E]">/</span>
+                          {r.token1.symbol}
+                        </span>
+                        <span className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-amber-400/90">
+                          {feeLabel(r.feeTier)}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2 text-center">
+                      <div className="inline-flex">
+                        <Sparkline data={r.sparkline} changePct={r.priceChangePct} />
+                      </div>
+                    </td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{ageStr(r.ageMs)}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]"><Price n={r.priceUsd} /></td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.tvlUsd)}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/90">{usd(r.feesUsd)}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.tvlUsd >= 1 ? pct(r.feesUsd / r.tvlUsd) : "—"}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.volumeUsd)}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.txns.toLocaleString()}</td>
+                    <td className="py-2 pr-3 text-right">
+                      <button
+                        disabled
+                        title="Swaps coming soon (Phase 4)"
+                        className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]"
+                      >
+                        ⚡ Soon
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
     </div>
+  );
+}
+
+// ---- table header cell ----------------------------------------------------
+
+function Th({
+  children,
+  className = "text-right",
+  sortable = false,
+  active = false,
+  dir,
+  onClick,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  sortable?: boolean;
+  active?: boolean;
+  dir?: "asc" | "desc";
+  onClick?: () => void;
+}) {
+  return (
+    <th className={`whitespace-nowrap px-3 py-2 font-semibold ${className}`}>
+      {sortable ? (
+        <button
+          onClick={onClick}
+          className={`inline-flex items-center gap-1 transition-colors hover:text-[#E8E1DF] ${active ? "text-amber-400" : ""}`}
+        >
+          {children}
+          {active && <span className="text-[9px]">{dir === "asc" ? "▲" : "▼"}</span>}
+        </button>
+      ) : (
+        children
+      )}
+    </th>
   );
 }

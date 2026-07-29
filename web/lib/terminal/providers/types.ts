@@ -58,10 +58,15 @@ export interface PoolRow {
   feesUsd: number;
   /** Swap volume over the window in USD. */
   volumeUsd: number;
+  /** volumeUsd / tvlUsd (capital efficiency; 0 if TVL ~0). */
+  volTvl: number;
   /** Swap count over the window (txns column). */
   txns: number;
 
-  /** ~24 window-bucketed closing prices for the trend sparkline. */
+  /** 24h price change as a fraction (-0.05 = down 5%); drives sparkline color. */
+  priceChangePct: number;
+
+  /** Reconstructed price path oldest->newest for the trend sparkline. */
   sparkline: number[];
 
   /** Which time window feesUsd/volumeUsd/txns/sparkline were computed for. */
