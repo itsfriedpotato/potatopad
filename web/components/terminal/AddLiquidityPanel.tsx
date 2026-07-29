@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { erc20Abi, formatUnits, maxUint256, parseUnits, type Address } from "viem";
+import { encodeFunctionData, erc20Abi, formatUnits, maxUint256, parseUnits, type Address } from "viem";
 import { useAccount, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { NPM_ABI } from "@/lib/lp";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { computeMintAmounts, sidesForRange, withSlippageFloor } from "@/lib/terminal/mintMath";
+import { computeStrategy, type Shape } from "@/lib/terminal/strategy";
 import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/lib/terminal/v3math";
 
 /** Canonical NonfungiblePositionManager on Robinhood (same for every v3 pool). */
@@ -105,6 +106,8 @@ export default function AddLiquidityPanel({
   const { address: user, isConnected } = useAccount();
   const [side, setSide] = useState<"token0" | "token1">("token0");
   const [amountStr, setAmountStr] = useState("");
+  const [mode, setMode] = useState<"single" | Shape>("single");
+  const [n, setN] = useState(8);
   const t0 = view?.token0.address;
   const t1 = view?.token1.address;
   const { data: reads, refetch: refetchReads } = useReadContracts({
@@ -162,19 +165,34 @@ export default function AddLiquidityPanel({
     /* mid-typing */
   }
   const mint = computeMintAmounts({ tickLower: lower, tickUpper: upper, sqrtPriceX96: BigInt(view.sqrtPriceX96), inputSide: effSide, inputRaw });
+  // Strategy mode splits the range into N weighted positions; single mode is one.
+  const strat =
+    mode === "single"
+      ? null
+      : computeStrategy({
+          tickLower: lower,
+          tickUpper: upper,
+          tickSpacing: spacing,
+          currentTick: view.currentTick,
+          sqrtPriceX96: BigInt(view.sqrtPriceX96),
+          shape: mode,
+          n,
+          inputSide: effSide,
+          inputRaw,
+        });
+  const amount0Desired = strat ? strat.total0 : mint.amount0;
+  const amount1Desired = strat ? strat.total1 : mint.amount1;
   const trimAmt = (raw: bigint, dec: number) => {
-    const n = Number(formatUnits(raw, dec));
-    return n === 0 ? "0" : n < 1e-6 ? n.toExponential(3) : n.toLocaleString(undefined, { maximumSignificantDigits: 6 });
+    const v = Number(formatUnits(raw, dec));
+    return v === 0 ? "0" : v < 1e-6 ? v.toExponential(3) : v.toLocaleString(undefined, { maximumSignificantDigits: 6 });
   };
-  const disp0 = effSide === "token0" ? amountStr : trimAmt(mint.amount0, dec0);
-  const disp1 = effSide === "token1" ? amountStr : trimAmt(mint.amount1, dec1);
+  const disp0 = effSide === "token0" ? amountStr : trimAmt(amount0Desired, dec0);
+  const disp1 = effSide === "token1" ? amountStr : trimAmt(amount1Desired, dec1);
   const bal0 = (reads?.[0]?.result as bigint | undefined) ?? 0n;
   const bal1 = (reads?.[1]?.result as bigint | undefined) ?? 0n;
   const allow0 = (reads?.[2]?.result as bigint | undefined) ?? 0n;
   const allow1 = (reads?.[3]?.result as bigint | undefined) ?? 0n;
-  const badRatio = inputRaw > 0n && !mint.roundTripOk;
-  const amount0Desired = mint.amount0;
-  const amount1Desired = mint.amount1;
+  const badRatio = inputRaw > 0n && (strat ? !strat.ok : !mint.roundTripOk);
   const needApprove0 = amount0Desired > 0n && allow0 < amount0Desired;
   const needApprove1 = amount1Desired > 0n && allow1 < amount1Desired;
   const insufficient = !!reads && (amount0Desired > bal0 || amount1Desired > bal1);
@@ -185,26 +203,30 @@ export default function AddLiquidityPanel({
     writeContract({ address: token, abi: erc20Abi, functionName: "approve", args: [NPM, maxUint256] });
   const doMint = () => {
     if (!user) return;
-    writeContract({
-      address: NPM,
-      abi: NPM_ABI,
-      functionName: "mint",
-      args: [
-        {
-          token0: view.token0.address,
-          token1: view.token1.address,
-          fee: view.fee,
-          tickLower: lower,
-          tickUpper: upper,
-          amount0Desired,
-          amount1Desired,
-          amount0Min: withSlippageFloor(amount0Desired, SLIPPAGE_BPS),
-          amount1Min: withSlippageFloor(amount1Desired, SLIPPAGE_BPS),
-          recipient: user,
-          deadline: BigInt(Math.floor(Date.now() / 1000) + 1200),
-        },
-      ],
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
+    const params = (tl: number, tu: number, a0: bigint, a1: bigint) => ({
+      token0: view.token0.address,
+      token1: view.token1.address,
+      fee: view.fee,
+      tickLower: tl,
+      tickUpper: tu,
+      amount0Desired: a0,
+      amount1Desired: a1,
+      amount0Min: withSlippageFloor(a0, SLIPPAGE_BPS),
+      amount1Min: withSlippageFloor(a1, SLIPPAGE_BPS),
+      recipient: user,
+      deadline,
     });
+    if (strat) {
+      // N positions in one tx: NPM.multicall dispatches each mint against the
+      // single approval (delegatecall preserves msg.sender — verified live).
+      const calls = strat.mints.map((m) =>
+        encodeFunctionData({ abi: NPM_ABI, functionName: "mint", args: [params(m.tickLower, m.tickUpper, m.amount0, m.amount1)] }),
+      );
+      writeContract({ address: NPM, abi: NPM_ABI, functionName: "multicall", args: [calls] });
+      return;
+    }
+    writeContract({ address: NPM, abi: NPM_ABI, functionName: "mint", args: [params(lower, upper, amount0Desired, amount1Desired)] });
   };
 
   // pointer-capture drag: the captured handle keeps receiving move/up events.
@@ -315,6 +337,32 @@ export default function AddLiquidityPanel({
 
       {/* deposit amounts */}
       <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3">
+        {/* strategy shape: single position, or split across N weighted positions */}
+        <div className="flex flex-wrap items-center gap-1">
+          {(["single", "spot", "curve", "bidask"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              title={m === "spot" ? "Uniform across the range" : m === "curve" ? "Concentrated at the current price" : m === "bidask" ? "Weighted to the range edges" : "One position"}
+              className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
+                mode === m ? "bg-amber-500 text-[#0C0A09]" : "bg-white/[0.06] text-[#A8A29E] hover:text-[#E8E1DF]"
+              }`}
+            >
+              {m === "single" ? "Single" : m === "spot" ? "Spot" : m === "curve" ? "Curve" : "Bid-Ask"}
+            </button>
+          ))}
+          {strat && (
+            <span className="ml-auto flex items-center gap-1.5 text-[11px] text-[#A8A29E]">
+              <button onClick={() => setN((v) => Math.max(2, v - 1))} className="rounded bg-white/[0.06] px-1.5 leading-none hover:text-[#E8E1DF]">−</button>
+              <span className="font-mono tabular-nums">{strat.binCount}</span>
+              <button onClick={() => setN((v) => Math.min(15, v + 1))} className="rounded bg-white/[0.06] px-1.5 leading-none hover:text-[#E8E1DF]">+</button>
+              <span className="text-[#78716C]">positions</span>
+            </span>
+          )}
+        </div>
+        {strat && n > strat.binCount && (
+          <div className="text-[10px] text-[#78716C]">range fits {strat.binCount} — widen it for more positions</div>
+        )}
         <div className="text-[10px] uppercase tracking-wide text-[#78716C]">Deposit</div>
         {(["token0", "token1"] as const).map((tk) => {
           const meta = tk === "token0" ? view.token0 : view.token1;
@@ -369,10 +417,12 @@ export default function AddLiquidityPanel({
           </button>
         ) : (
           <button onClick={doMint} disabled={busy || badRatio} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
-            {busy ? "Confirming…" : "Add Liquidity"}
+            {busy ? "Confirming…" : strat ? `Add ${strat.binCount} positions` : "Add Liquidity"}
           </button>
         )}
-        <div className="text-center text-[10px] text-[#57534E]">{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet</div>
+        <div className="text-center text-[10px] text-[#57534E]">
+          {strat ? `${strat.binCount} positions in one tx · ` : ""}{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet
+        </div>
       </div>
     </Shell>
   );

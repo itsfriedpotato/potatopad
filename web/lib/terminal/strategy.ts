@@ -1,0 +1,144 @@
+/**
+ * Strategy presets (Phase 5): split a range into N weighted sub-positions and
+ * mint them in one NPM.multicall. Three shapes:
+ *   - spot   : uniform liquidity across the range
+ *   - curve  : bell-weighted, concentrated at the current price
+ *   - bidask : U-shaped, weighted to the range edges (mean-reversion / stables)
+ *
+ * Money path, so the same rules as the single mint: exact bigint amounts off the
+ * pool's real sqrtPriceX96, and a validation pass (computeStrategy returns `ok`
+ * + the checks it ran). Positions mint DIRECTLY to the user's wallet; the perf-
+ * fee vault is a separate contract, not in this path.
+ */
+
+import { sqrtRatioAtTick } from "@/lib/lp";
+import { amountsForLiquidity, sidesForRange, type MintSide } from "@/lib/terminal/mintMath";
+
+export type Shape = "spot" | "curve" | "bidask";
+
+export interface SubMint {
+  tickLower: number;
+  tickUpper: number;
+  amount0: bigint;
+  amount1: bigint;
+}
+
+export interface StrategyResult {
+  mints: SubMint[]; // empty bins dropped
+  total0: bigint; // sum of amount0 across mints (<= input when input is token0)
+  total1: bigint;
+  side: MintSide; // which token(s) the range needs
+  requestedN: number;
+  binCount: number; // sub-ranges actually placed (after N clamp + empty-bin drop)
+  ok: boolean;
+  reason?: string;
+}
+
+/** Large relative-liquidity unit for precise intermediate amounts (not on-chain L). */
+const BASE = 10n ** 24n;
+
+function weights(shape: Shape, centers: number[], currentTick: number, tl: number, tu: number): number[] {
+  const mid = (tl + tu) / 2;
+  const halfW = Math.max(1, (tu - tl) / 2);
+  const sigma = Math.max(1, (tu - tl) / 4);
+  return centers.map((c) => {
+    if (shape === "spot") return 1;
+    if (shape === "curve") return Math.exp(-0.5 * ((c - currentTick) / sigma) ** 2);
+    // bidask: parabola, low in the middle, ~11x at the edges
+    return 0.1 + ((c - mid) / halfW) ** 2;
+  });
+}
+
+export function computeStrategy(params: {
+  tickLower: number;
+  tickUpper: number;
+  tickSpacing: number;
+  currentTick: number;
+  sqrtPriceX96: bigint;
+  shape: Shape;
+  n: number;
+  /** Which token the deposit amount is in. */
+  inputSide: "token0" | "token1";
+  inputRaw: bigint;
+}): StrategyResult {
+  const { tickLower, tickUpper, tickSpacing, currentTick, sqrtPriceX96, shape, n, inputSide, inputRaw } = params;
+
+  const empty: StrategyResult = { mints: [], total0: 0n, total1: 0n, side: "both", requestedN: n, binCount: 0, ok: false };
+  if (tickUpper <= tickLower) return { ...empty, reason: "empty range" };
+
+  const spacingsTotal = Math.round((tickUpper - tickLower) / tickSpacing);
+  if (spacingsTotal < 1) return { ...empty, reason: "range narrower than one tick spacing" };
+
+  // Clamp N so every sub-range is at least one spacing wide.
+  const clampedN = Math.max(1, Math.min(n, spacingsTotal));
+
+  // Exact tiling: distribute the spacings across N bins; the first `rem` bins get
+  // one extra spacing so the sub-ranges tile [tl, tu] with no gap or overlap.
+  const base = Math.floor(spacingsTotal / clampedN);
+  const rem = spacingsTotal - base * clampedN;
+  const bounds: number[] = [tickLower];
+  for (let i = 0; i < clampedN; i++) {
+    const w = (i < rem ? base + 1 : base) * tickSpacing;
+    bounds.push(bounds[i] + w);
+  }
+  // bounds[clampedN] must equal tickUpper by construction.
+
+  const centers = [];
+  for (let i = 0; i < clampedN; i++) centers.push((bounds[i] + bounds[i + 1]) / 2);
+  const w = weights(shape, centers, currentTick, tickLower, tickUpper);
+
+  // Relative amounts per bin at liquidity L_i = w_i * BASE.
+  const a0: bigint[] = [];
+  const a1: bigint[] = [];
+  let A0 = 0n;
+  let A1 = 0n;
+  for (let i = 0; i < clampedN; i++) {
+    const L = BigInt(Math.round(w[i] * 1e6)) * BASE / 1_000_000n;
+    const sa = sqrtRatioAtTick(bounds[i]);
+    const sb = sqrtRatioAtTick(bounds[i + 1]);
+    const { amount0, amount1 } = amountsForLiquidity(sqrtPriceX96, sa, sb, L);
+    a0.push(amount0);
+    a1.push(amount1);
+    A0 += amount0;
+    A1 += amount1;
+  }
+
+  const side = sidesForRange(currentTick, tickLower, tickUpper);
+  // Scale so the chosen input side sums to inputRaw. Guard the side the range
+  // can't use (division by zero).
+  const denom = inputSide === "token0" ? A0 : A1;
+  if (denom === 0n) {
+    return { ...empty, side, reason: `range needs ${side === "token0" ? "token0" : "token1"}; enter that amount instead` };
+  }
+
+  // Floor each scaled amount so the totals never exceed the approved input.
+  const mints: SubMint[] = [];
+  let total0 = 0n;
+  let total1 = 0n;
+  for (let i = 0; i < clampedN; i++) {
+    const s0 = (a0[i] * inputRaw) / denom;
+    const s1 = (a1[i] * inputRaw) / denom;
+    if (s0 === 0n && s1 === 0n) continue; // drop empty bins (e.g. far curve tails)
+    mints.push({ tickLower: bounds[i], tickUpper: bounds[i + 1], amount0: s0, amount1: s1 });
+    total0 += s0;
+    total1 += s1;
+  }
+
+  // Validation: tiling exact, at least one mint, chosen side sums to input within
+  // dust (floor loses at most binCount wei).
+  const tiles = bounds[0] === tickLower && bounds[clampedN] === tickUpper;
+  const summed = inputSide === "token0" ? total0 : total1;
+  const dust = summed <= inputRaw && inputRaw - summed <= BigInt(mints.length) + 2n;
+  const ok = tiles && mints.length > 0 && dust;
+
+  return {
+    mints,
+    total0,
+    total1,
+    side,
+    requestedN: n,
+    binCount: mints.length,
+    ok,
+    reason: ok ? undefined : !tiles ? "tiling error" : mints.length === 0 ? "no liquidity placed" : "sum mismatch",
+  };
+}
