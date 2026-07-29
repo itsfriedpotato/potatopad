@@ -73,16 +73,20 @@ export interface PoolRow {
   window: Window;
 }
 
-/** Detailed pool view for the pool page (extends the row with live reserves). */
+/**
+ * Detailed pool view for the pool page (extends the row with live reserves).
+ * The on-chain numeric fields are strings so the object is JSON-serializable
+ * over an API route (bigint is not); RpcProvider fills them, GT zero-fills them.
+ */
 export interface PoolDetail extends PoolRow {
   /** Current tick from slot0 (the histogram's current-price marker). */
   tick: number;
-  sqrtPriceX96: bigint;
+  sqrtPriceX96: string;
   /** In-range liquidity (pool.liquidity()). */
-  liquidity: bigint;
+  liquidity: string;
   /** Raw token reserves held by the pool contract. */
-  reserve0: bigint;
-  reserve1: bigint;
+  reserve0: string;
+  reserve1: string;
 }
 
 /** One OHLCV candle for the TradingView datafeed. `time` is unix ms. */

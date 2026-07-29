@@ -1,0 +1,138 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
+import type { PoolDetail } from "@/lib/terminal/providers/types";
+
+// Chart is canvas/DOM-only — load client-side to keep it out of SSR.
+const CandleChart = dynamic(() => import("@/components/terminal/CandleChart"), {
+  ssr: false,
+  loading: () => <div className="flex h-[404px] items-center justify-center rounded-xl border border-white/[0.06] text-xs text-[#57534E]">loading chart…</div>,
+});
+
+const compact = (n: number): string => {
+  const a = Math.abs(n);
+  if (a >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (a >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return n.toFixed(a >= 1 ? 0 : 2);
+};
+const usd = (n: number) => `$${compact(n)}`;
+const feeLabel = (t: number) => `${(t / 10_000).toFixed(t < 3000 ? 2 : t < 10_000 ? 1 : 0)}%`;
+
+function Price({ n }: { n: number }) {
+  if (!n) return <>—</>;
+  if (n >= 1) return <>${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</>;
+  if (n >= 0.01) return <>${n.toFixed(4)}</>;
+  const dec = n.toFixed(20).split(".")[1] ?? "";
+  let z = 0;
+  while (dec[z] === "0") z++;
+  return <>$0.0<sub className="text-[9px]">{z}</sub>{dec.slice(z, z + 3).replace(/0+$/, "") || "0"}</>;
+}
+
+function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
+  const [err, setErr] = useState(false);
+  const cls = "h-6 w-6 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
+  if (logo && !err) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={logo} alt={symbol} onError={() => setErr(true)} className={cls} />;
+  }
+  return <div className={`${cls} flex items-center justify-center text-[10px] font-semibold text-[#A8A29E]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
+}
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between border-b border-white/[0.04] py-2 text-xs">
+      <span className="text-[#78716C]">{label}</span>
+      <span className="font-mono tabular-nums text-[#E8E1DF]">{children}</span>
+    </div>
+  );
+}
+
+export default function PoolPage() {
+  const params = useParams();
+  const pool = String(params.pool ?? "").toLowerCase();
+  const [detail, setDetail] = useState<PoolDetail | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "error">("loading");
+
+  useEffect(() => {
+    if (!pool) return;
+    let live = true;
+    fetch(`/api/terminal/pool?pool=${pool}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (!live) return;
+        if (j.error || !j.pool) {
+          setState("error");
+          return;
+        }
+        setDetail(j.pool);
+        setState("ok");
+      })
+      .catch(() => live && setState("error"));
+    return () => {
+      live = false;
+    };
+  }, [pool]);
+
+  const change = detail ? detail.priceChangePct : 0;
+
+  return (
+    <div className="min-h-screen bg-[#0C0A09] px-4 py-5 sm:px-6">
+      <Link href="/terminal" className="mb-4 inline-flex items-center gap-1 text-xs text-[#78716C] hover:text-[#A8A29E]">
+        ← Back to screener
+      </Link>
+
+      {/* header */}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        {detail ? (
+          <>
+            <div className="flex -space-x-2">
+              <Avatar symbol={detail.token0.symbol} logo={detail.token0.logo} />
+              <Avatar symbol={detail.token1.symbol} logo={detail.token1.logo} />
+            </div>
+            <h1 className="text-lg font-bold text-[#E8E1DF]">
+              {detail.token0.symbol}<span className="text-[#57534E]">/</span>{detail.token1.symbol}
+            </h1>
+            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-amber-400/90">{feeLabel(detail.feeTier)}</span>
+            <span className="font-mono text-lg tabular-nums text-[#E8E1DF]"><Price n={detail.priceUsd} /></span>
+            <span className={`text-xs font-medium ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
+              {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
+            </span>
+          </>
+        ) : (
+          <h1 className="text-lg font-bold text-[#78716C]">{state === "error" ? "Pool not found" : "Loading pool…"}</h1>
+        )}
+      </div>
+
+      {/* chart + stats */}
+      <div className="grid gap-3 lg:grid-cols-[1fr_260px]">
+        <div className="space-y-3">
+          <CandleChart pool={pool} />
+          <LiquidityHistogram pool={pool} />
+        </div>
+        <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
+          <div className="mb-1 text-xs font-semibold text-[#E8E1DF]">Pool stats</div>
+          {detail && (
+            <>
+              <Stat label="TVL">{usd(detail.tvlUsd)}</Stat>
+              <Stat label="24h Volume">{usd(detail.volumeUsd)}</Stat>
+              <Stat label="24h Fees">{usd(detail.feesUsd)}</Stat>
+              <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "—"}</Stat>
+              <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
+              <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
+              <div className="pt-3">
+                <button disabled title="Add liquidity — coming soon (Phase 3)" className="w-full cursor-not-allowed rounded-lg border border-white/[0.08] py-2 text-xs font-semibold text-[#57534E]">
+                  + Add Liquidity · Soon
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

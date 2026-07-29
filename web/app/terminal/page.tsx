@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { PoolRow, PoolTab, Window } from "@/lib/terminal/providers/types";
 
@@ -289,7 +290,7 @@ export default function TerminalPage() {
                       </button>
                     </td>
                     <td className="py-2">
-                      <div className="flex items-center gap-2">
+                      <Link href={`/terminal/${r.address}`} className="flex items-center gap-2 hover:opacity-80">
                         <div className="flex -space-x-1.5">
                           <Avatar symbol={r.token0.symbol} logo={r.token0.logo} />
                           <Avatar symbol={r.token1.symbol} logo={r.token1.logo} />
@@ -302,7 +303,7 @@ export default function TerminalPage() {
                         <span className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-amber-400/90">
                           {feeLabel(r.feeTier)}
                         </span>
-                      </div>
+                      </Link>
                     </td>
                     <td className="py-2 text-center">
                       <div className="inline-flex">

@@ -1,11 +1,13 @@
 import type { Address } from "viem";
 import { cgGet, gtNetwork } from "@/lib/terminal/coingecko";
 import type {
+  Candle,
   ListPoolsOptions,
   PoolDataProvider,
   PoolDetail,
   PoolRow,
   PoolTab,
+  Resolution,
   Window,
 } from "./types";
 
@@ -157,6 +159,16 @@ const PATH_BY_TAB: Record<PoolTab, string> = {
   new: "/new_pools",
 };
 
+/** TradingView resolution -> GT ohlcv (timeframe, aggregate). */
+const OHLCV_TF: Record<Resolution, { timeframe: string; aggregate: number }> = {
+  "1": { timeframe: "minute", aggregate: 1 },
+  "5": { timeframe: "minute", aggregate: 5 },
+  "15": { timeframe: "minute", aggregate: 15 },
+  "60": { timeframe: "hour", aggregate: 1 },
+  "240": { timeframe: "hour", aggregate: 4 },
+  "1D": { timeframe: "day", aggregate: 1 },
+};
+
 // ---- provider -------------------------------------------------------------
 
 export class GeckoTerminalProvider implements PoolDataProvider {
@@ -260,7 +272,25 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     if (!resp.data) throw new Error(`pool ${pool} not found on ${this.network}`);
     const row = this.toRow(resp.data, window, buildTokenMap(resp.included));
     // Live tick/reserves come from RpcProvider (slot0) on the pool page; GT does
-    // not carry them. Zero-filled here so the type is satisfied for Phase 0.
-    return { ...row, tick: 0, sqrtPriceX96: 0n, liquidity: 0n, reserve0: 0n, reserve1: 0n };
+    // not carry them. Zero-filled here so the type is satisfied.
+    return { ...row, tick: 0, sqrtPriceX96: "0", liquidity: "0", reserve0: "0", reserve1: "0" };
+  }
+
+  /**
+   * Candles for the pool-page chart, from GT's pre-cleaned OHLCV feed (the same
+   * one DexScreener consumes), so no ghost-candle/decimals cleaning is needed.
+   * Returns up to 1000 candles ascending by time; `toSec` pages backward.
+   */
+  async getOhlcv(pool: Address, res: Resolution, fromSec = 0, toSec = 0): Promise<Candle[]> {
+    const tf = OHLCV_TF[res] ?? OHLCV_TF["60"];
+    const resp = await cgGet<{ data?: { attributes?: { ohlcv_list?: number[][] } } }>(
+      `/networks/${this.network}/pools/${pool}/ohlcv/${tf.timeframe}`,
+      { aggregate: tf.aggregate, limit: 1000, currency: "token", before_timestamp: toSec || undefined },
+    );
+    const list = resp.data?.attributes?.ohlcv_list ?? [];
+    return list
+      .map(([t, o, h, l, c, v]) => ({ time: t * 1000, open: o, high: h, low: l, close: c, volume: v }))
+      .filter((c) => (!fromSec || c.time >= fromSec * 1000) && (!toSec || c.time <= toSec * 1000))
+      .sort((a, b) => a.time - b.time);
   }
 }
