@@ -89,6 +89,17 @@ export default function CandleChart({ pool }: { pool: string }) {
           seen.add(t);
           data.push({ time: t as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close });
         }
+        // Price precision must adapt to magnitude: a $1900 pair wants 2 decimals,
+        // a 2e-5 memecoin wants ~8, or the whole axis reads "0.00". Base it on the
+        // smallest low so the tiniest bars stay legible (~4 significant figures).
+        const lows = data.map((d) => d.low).filter((x) => x > 0);
+        const ref = lows.length ? Math.min(...lows) : 0;
+        if (ref > 0) {
+          const precision = Math.min(12, Math.max(2, Math.ceil(-Math.log10(ref)) + 3));
+          seriesRef.current.applyOptions({
+            priceFormat: { type: "price", precision, minMove: Math.pow(10, -precision) },
+          });
+        }
         seriesRef.current.setData(data);
         chartRef.current?.timeScale().fitContent();
         setState(data.length ? "ok" : "empty");
