@@ -155,6 +155,8 @@ export interface HistogramBin {
 export interface PoolLiquidityView {
   pool: Address;
   currentTick: number;
+  /** Exact current sqrt price (Q96) from slot0, as a string — for mint amounts. */
+  sqrtPriceX96: string;
   /** Decimal-adjusted current price (token1 per token0). */
   currentPrice: number;
   tickSpacing: number;

@@ -151,7 +151,7 @@ export class RpcProvider {
     });
     initTicks.sort((a, b) => a - b);
     if (initTicks.length === 0) {
-      return { pool, currentTick: c.tick, currentPrice: priceAtTick(c.tick, dec0, dec1), tickSpacing: spacing, token0: meta.token0, token1: meta.token1, bins: [] };
+      return { pool, currentTick: c.tick, sqrtPriceX96: c.sqrtPriceX96.toString(), currentPrice: priceAtTick(c.tick, dec0, dec1), tickSpacing: spacing, token0: meta.token0, token1: meta.token1, bins: [] };
     }
 
     // 2) liquidityNet per initialized tick (batched by Multicall3)
@@ -214,6 +214,7 @@ export class RpcProvider {
     return {
       pool,
       currentTick: c.tick,
+      sqrtPriceX96: c.sqrtPriceX96.toString(),
       currentPrice: priceAtTick(c.tick, dec0, dec1),
       tickSpacing: spacing,
       token0: meta.token0,
