@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { erc20Abi, formatUnits, parseUnits } from "viem";
+import { useAccount, useReadContracts } from "wagmi";
 import type { PoolLiquidityView } from "@/lib/terminal/providers/types";
+import { computeMintAmounts, sidesForRange } from "@/lib/terminal/mintMath";
 import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/lib/terminal/v3math";
 
 /**
@@ -81,6 +84,20 @@ export default function AddLiquidityPanel({
     return { bins, tMin, tMax, xForTick, tickForX, maxL, bw };
   }, [view]);
 
+  // deposit state (hooks must precede the early returns)
+  const { address: user, isConnected } = useAccount();
+  const [side, setSide] = useState<"token0" | "token1">("token0");
+  const [amountStr, setAmountStr] = useState("");
+  const t0 = view?.token0.address;
+  const t1 = view?.token1.address;
+  const { data: balances } = useReadContracts({
+    contracts: [
+      { address: t0, abi: erc20Abi, functionName: "balanceOf", args: user ? [user] : undefined },
+      { address: t1, abi: erc20Abi, functionName: "balanceOf", args: user ? [user] : undefined },
+    ],
+    query: { enabled: !!user && !!t0 && !!t1, refetchInterval: 15_000 },
+  });
+
   if (state === "loading") return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-[#57534E]">reading ticks…</p></Shell>;
   if (state === "error" || !view || !geo || lower == null || upper == null)
     return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-red-400">liquidity data unavailable</p></Shell>;
@@ -98,6 +115,27 @@ export default function AddLiquidityPanel({
   const toDisp = (wethPrice: number) => (usdMult ? wethPrice * usdMult : wethPrice);
   const fromDisp = (dispVal: number) => (usdMult ? dispVal / usdMult : dispVal);
   const fmtDisp = (wethPrice: number) => (usdMult ? `$${plain(toDisp(wethPrice))}` : plain(wethPrice));
+
+  // deposit amounts: which token(s) the range needs, and the auto-filled pairing
+  const rangeSide = sidesForRange(view.currentTick, lower, upper);
+  const effSide = rangeSide === "both" ? side : rangeSide;
+  const inDec = effSide === "token0" ? dec0 : dec1;
+  let inputRaw = 0n;
+  try {
+    inputRaw = amountStr ? parseUnits(amountStr, inDec) : 0n;
+  } catch {
+    /* mid-typing */
+  }
+  const mint = computeMintAmounts({ tickLower: lower, tickUpper: upper, sqrtPriceX96: BigInt(view.sqrtPriceX96), inputSide: effSide, inputRaw });
+  const trimAmt = (raw: bigint, dec: number) => {
+    const n = Number(formatUnits(raw, dec));
+    return n === 0 ? "0" : n < 1e-6 ? n.toExponential(3) : n.toLocaleString(undefined, { maximumSignificantDigits: 6 });
+  };
+  const disp0 = effSide === "token0" ? amountStr : trimAmt(mint.amount0, dec0);
+  const disp1 = effSide === "token1" ? amountStr : trimAmt(mint.amount1, dec1);
+  const bal0 = (balances?.[0]?.result as bigint | undefined) ?? 0n;
+  const bal1 = (balances?.[1]?.result as bigint | undefined) ?? 0n;
+  const badRatio = inputRaw > 0n && !mint.roundTripOk;
 
   // pointer-capture drag: the captured handle keeps receiving move/up events.
   const onHandleDown = (which: "lower" | "upper") => (e: React.PointerEvent) => {
@@ -205,11 +243,50 @@ export default function AddLiquidityPanel({
         </span>
       </div>
 
-      {/* deposit + mint lands here in Phase 3c */}
-      <div className="mt-3 border-t border-white/[0.06] pt-3">
-        <button disabled title="Deposit + mint — Phase 3c" className="w-full cursor-not-allowed rounded-lg bg-amber-500/20 py-2 text-xs font-semibold text-amber-300/60">
-          Enter deposit amounts · next
-        </button>
+      {/* deposit amounts */}
+      <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3">
+        <div className="text-[10px] uppercase tracking-wide text-[#78716C]">Deposit</div>
+        {(["token0", "token1"] as const).map((tk) => {
+          const meta = tk === "token0" ? view.token0 : view.token1;
+          const disp = tk === "token0" ? disp0 : disp1;
+          const bal = tk === "token0" ? bal0 : bal1;
+          const d = tk === "token0" ? dec0 : dec1;
+          const disabled = rangeSide !== "both" && rangeSide !== tk;
+          return (
+            <div key={tk} className={`rounded-lg border border-white/[0.08] bg-[#221F1E] p-2 ${disabled ? "opacity-40" : ""}`}>
+              <div className="flex items-center gap-2">
+                <input
+                  disabled={disabled}
+                  value={disabled ? "0" : disp}
+                  inputMode="decimal"
+                  placeholder="0.0"
+                  onChange={(e) => {
+                    setSide(tk);
+                    setAmountStr(e.target.value);
+                  }}
+                  className="min-w-0 flex-1 bg-transparent font-mono text-base tabular-nums text-[#E8E1DF] outline-none"
+                />
+                <span className="shrink-0 text-sm font-medium text-[#E8E1DF]">{meta.symbol}</span>
+              </div>
+              {isConnected && !disabled && (
+                <div className="mt-0.5 flex justify-end gap-1 text-[10px] text-[#78716C]">
+                  <span>bal {trimAmt(bal, d)}</span>
+                  <button onClick={() => { setSide(tk); setAmountStr(formatUnits(bal, d)); }} className="text-amber-400/80 hover:text-amber-300">max</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {badRatio && <div className="text-[10px] text-red-400">ratio check failed — adjust the range or amount</div>}
+
+        {!isConnected ? (
+          <div className="rounded-lg border border-white/[0.06] py-2 text-center text-[11px] text-[#78716C]">Connect your wallet (top right) to deposit</div>
+        ) : (
+          <button disabled title="Approve + mint — Phase 3c part b" className="w-full cursor-not-allowed rounded-lg bg-amber-500/20 py-2 text-xs font-semibold text-amber-300/60">
+            Review &amp; Add · write path next
+          </button>
+        )}
       </div>
     </Shell>
   );
