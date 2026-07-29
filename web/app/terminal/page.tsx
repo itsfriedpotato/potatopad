@@ -36,6 +36,15 @@ const usd = (n: number): string => `$${compact(n)}`;
 const pct = (frac: number): string => `${(frac * 100).toFixed(2)}%`;
 const feeLabel = (t: number): string => `${(t / 10_000).toFixed(t < 3000 ? 2 : t < 10_000 ? 1 : 0)}%`;
 const ratio = (n: number): string => `${n.toFixed(2)}x`;
+/** Annualize a window's fee yield into an APR: 24h x365, 6h x1460, 1h x8760, 5m x105120. */
+const annualFactor = (w: Window): number => (w === "5m" ? 105_120 : w === "1h" ? 8760 : w === "6h" ? 1460 : 365);
+const aprPct = (feesUsd: number, tvlUsd: number, w: Window): string => {
+  if (tvlUsd < 1) return "—";
+  const apr = (feesUsd / tvlUsd) * annualFactor(w) * 100;
+  if (apr >= 1_000_000) return ">1M%";
+  if (apr >= 1000) return `${Math.round(apr).toLocaleString()}%`;
+  return `${apr.toFixed(1)}%`;
+};
 const ageStr = (ms: number): string => {
   if (!ms) return "—";
   const d = ms / 86_400_000;
@@ -268,7 +277,7 @@ export default function TerminalPage() {
                 <Th sortable active={sort?.key === "price"} dir={sort?.dir} onClick={() => onSort("price")}>Price</Th>
                 <Th sortable active={sort?.key === "tvl"} dir={sort?.dir} onClick={() => onSort("tvl")}>TVL</Th>
                 <Th sortable active={sort?.key === "fees"} dir={sort?.dir} onClick={() => onSort("fees")}>{win} Fees</Th>
-                <Th sortable active={sort?.key === "feesTvl"} dir={sort?.dir} onClick={() => onSort("feesTvl")}>Fees/TVL</Th>
+                <Th sortable active={sort?.key === "feesTvl"} dir={sort?.dir} onClick={() => onSort("feesTvl")} title={`${win} fee yield annualized`}>APR</Th>
                 <Th sortable active={sort?.key === "vol"} dir={sort?.dir} onClick={() => onSort("vol")}>{win} Vol</Th>
                 <Th sortable active={sort?.key === "volTvl"} dir={sort?.dir} onClick={() => onSort("volTvl")}>Vol/TVL</Th>
                 <Th sortable active={sort?.key === "txns"} dir={sort?.dir} onClick={() => onSort("txns")}>Txns</Th>
@@ -316,7 +325,7 @@ export default function TerminalPage() {
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]"><Price n={r.priceUsd} /></td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.tvlUsd)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/90">{usd(r.feesUsd)}</td>
-                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.tvlUsd >= 1 ? pct(r.feesUsd / r.tvlUsd) : "—"}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/80">{aprPct(r.feesUsd, r.tvlUsd, win)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.volumeUsd)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.txns.toLocaleString()}</td>
@@ -365,6 +374,7 @@ function Th({
   active = false,
   dir,
   onClick,
+  title,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -372,6 +382,7 @@ function Th({
   active?: boolean;
   dir?: "asc" | "desc";
   onClick?: () => void;
+  title?: string;
 }) {
   return (
     <th
@@ -381,6 +392,7 @@ function Th({
       {sortable ? (
         <button
           onClick={onClick}
+          title={title}
           className={`inline-flex items-center gap-1 transition-colors hover:text-[#E8E1DF] ${active ? "text-amber-400" : ""}`}
         >
           {children}
