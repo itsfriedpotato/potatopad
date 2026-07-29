@@ -114,7 +114,7 @@ export default function PoolPage() {
       <div className="grid gap-3 lg:grid-cols-[1fr_260px]">
         <div className="space-y-3">
           <CandleChart pool={pool} />
-          {addMode ? <AddLiquidityPanel pool={pool} onClose={() => setAddMode(false)} /> : <LiquidityHistogram pool={pool} />}
+          {addMode ? <AddLiquidityPanel pool={pool} priceUsd={detail?.priceUsd} onClose={() => setAddMode(false)} /> : <LiquidityHistogram pool={pool} />}
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
           <div className="mb-1 text-xs font-semibold text-[#E8E1DF]">Pool stats</div>

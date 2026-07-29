@@ -18,15 +18,23 @@ import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/l
 const W = 600;
 const H = 150;
 
-function fmtPrice(n: number): string {
+/** Plain editable decimal string with ~4 significant figures (no sci notation). */
+function plain(n: number): string {
   if (!n || !isFinite(n)) return "0";
-  if (n >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (n >= 1) return n.toFixed(4);
-  if (n >= 0.0001) return n.toPrecision(4);
-  return n.toExponential(3);
+  if (n >= 1) return n.toFixed(n >= 1000 ? 2 : 4);
+  const places = Math.min(18, Math.max(2, Math.ceil(-Math.log10(n)) + 3));
+  return n.toFixed(places);
 }
 
-export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onClose: () => void }) {
+export default function AddLiquidityPanel({
+  pool,
+  priceUsd,
+  onClose,
+}: {
+  pool: string;
+  priceUsd?: number;
+  onClose: () => void;
+}) {
   const [view, setView] = useState<PoolLiquidityView | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [lower, setLower] = useState<number | null>(null);
@@ -80,8 +88,16 @@ export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onC
   const spacing = view.tickSpacing;
   const dec0 = view.token0.decimals;
   const dec1 = view.token1.decimals;
-  const minPrice = tickToPrice(lower, dec0, dec1);
+  const minPrice = tickToPrice(lower, dec0, dec1); // token1 per token0 (internal, exact)
   const maxPrice = tickToPrice(upper, dec0, dec1);
+
+  // Display in USD when we know token0's USD price, else the raw token1/token0
+  // ratio. usdMult = USD per token1 (e.g. WETH), derived from the current row.
+  const usdMult = priceUsd && view.currentPrice ? priceUsd / view.currentPrice : 0;
+  const denomLabel = usdMult ? `USD per ${view.token0.symbol}` : `${view.token1.symbol} per ${view.token0.symbol}`;
+  const toDisp = (wethPrice: number) => (usdMult ? wethPrice * usdMult : wethPrice);
+  const fromDisp = (dispVal: number) => (usdMult ? dispVal / usdMult : dispVal);
+  const fmtDisp = (wethPrice: number) => (usdMult ? `$${plain(toDisp(wethPrice))}` : plain(wethPrice));
 
   // pointer-capture drag: the captured handle keeps receiving move/up events.
   const onHandleDown = (which: "lower" | "upper") => (e: React.PointerEvent) => {
@@ -102,9 +118,10 @@ export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onC
   };
 
   const setFromPrice = (which: "lower" | "upper", raw: string) => {
-    const v = parseFloat(raw);
+    const v = parseFloat(raw.replace(/[$,\s]/g, ""));
     if (!isFinite(v) || v <= 0) return;
-    const tick = nearestUsableTick(priceToTick(v, dec0, dec1), spacing);
+    const wethPrice = fromDisp(v); // display value (USD) -> token1/token0 for the tick
+    const tick = nearestUsableTick(priceToTick(wethPrice, dec0, dec1), spacing);
     if (which === "lower") setLower(Math.min(tick, upper - spacing));
     else setUpper(Math.max(tick, lower + spacing));
   };
@@ -130,7 +147,10 @@ export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onC
         {/* bars */}
         {geo.bins.map((b, i) => {
           const h = Math.max(0, (Number(BigInt(b.liquidity)) / geo.maxL) * (H - 4));
-          const inRange = b.tickUpper > lower && b.tickLower < upper;
+          // Highlight by x-center vs the handle x-positions so the bright/dim
+          // edge lands exactly at the handle line (not up to a bar off).
+          const cx = i * geo.bw + geo.bw / 2;
+          const inRange = cx >= Math.min(xLo, xHi) && cx <= Math.max(xLo, xHi);
           const fill = b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
           return <rect key={i} x={i * geo.bw} y={H - h} width={Math.max(0.5, geo.bw - 0.4)} height={h} fill={fill} opacity={inRange ? 0.9 : 0.28} />;
         })}
@@ -162,15 +182,18 @@ export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onC
                 <button onClick={() => step(which, 0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">+</button>
               </span>
             </div>
-            <input
-              key={which === "lower" ? lower : upper}
-              defaultValue={fmtPrice(which === "lower" ? minPrice : maxPrice)}
-              inputMode="decimal"
-              onBlur={(e) => setFromPrice(which, e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && setFromPrice(which, (e.target as HTMLInputElement).value)}
-              className="w-full bg-transparent font-mono text-sm tabular-nums text-[#E8E1DF] outline-none"
-            />
-            <div className="text-[10px] text-[#57534E]">{view.token1.symbol} per {view.token0.symbol}</div>
+            <div className="flex items-center">
+              {usdMult ? <span className="text-sm text-[#78716C]">$</span> : null}
+              <input
+                key={which === "lower" ? lower : upper}
+                defaultValue={plain(toDisp(which === "lower" ? minPrice : maxPrice))}
+                inputMode="decimal"
+                onBlur={(e) => setFromPrice(which, e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && setFromPrice(which, (e.target as HTMLInputElement).value)}
+                className="w-full bg-transparent font-mono text-sm tabular-nums text-[#E8E1DF] outline-none"
+              />
+            </div>
+            <div className="text-[10px] text-[#57534E]">{denomLabel}</div>
           </div>
         ))}
       </div>
@@ -178,7 +201,7 @@ export default function AddLiquidityPanel({ pool, onClose }: { pool: string; onC
       <div className="mt-2 flex items-center justify-between text-[11px]">
         <button onClick={setFullRange} className="rounded-md border border-white/[0.08] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
         <span className="text-[#78716C]">
-          current <span className="font-mono text-[#E8E1DF]">{fmtPrice(view.currentPrice)}</span>
+          current <span className="font-mono text-[#E8E1DF]">{fmtDisp(view.currentPrice)}</span>
         </span>
       </div>
 
