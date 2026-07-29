@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
+import PositionsPanel from "@/components/terminal/PositionsPanel";
 import type { PoolDetail } from "@/lib/terminal/providers/types";
 
 // Chart is canvas/DOM-only — load client-side to keep it out of SSR.
@@ -116,6 +117,7 @@ export default function PoolPage() {
           <CandleChart pool={pool} />
           {addMode ? <AddLiquidityPanel pool={pool} detail={detail} onClose={() => setAddMode(false)} /> : <LiquidityHistogram pool={pool} />}
         </div>
+        <div className="space-y-3">
         <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
           <div className="mb-1 text-xs font-semibold text-[#E8E1DF]">Pool stats</div>
           {detail && (
@@ -140,6 +142,8 @@ export default function PoolPage() {
               </div>
             </>
           )}
+        </div>
+        <PositionsPanel pool={pool} />
         </div>
       </div>
     </div>
