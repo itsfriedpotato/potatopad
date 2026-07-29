@@ -4,7 +4,9 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import type { Address } from "viem";
 import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
+import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
 import type { PoolDetail } from "@/lib/terminal/providers/types";
@@ -60,6 +62,7 @@ export default function PoolPage() {
   const [detail, setDetail] = useState<PoolDetail | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [addMode, setAddMode] = useState(false);
+  const [apeOpen, setApeOpen] = useState(false);
 
   useEffect(() => {
     if (!pool) return;
@@ -105,6 +108,14 @@ export default function PoolPage() {
             <span className={`text-xs font-medium ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
               {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
             </span>
+            {apeable(detail.token0, detail.token1).ok && (
+              <button
+                onClick={() => setApeOpen(true)}
+                className="ml-auto rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400"
+              >
+                ⚡ Ape
+              </button>
+            )}
           </>
         ) : (
           <h1 className="text-lg font-bold text-[#78716C]">{state === "error" ? "Pool not found" : "Loading pool…"}</h1>
@@ -146,6 +157,16 @@ export default function PoolPage() {
         <PositionsPanel pool={pool} />
         </div>
       </div>
+
+      {apeOpen && detail && (
+        <ApeInModal
+          pool={pool as Address}
+          token0={detail.token0}
+          token1={detail.token1}
+          feeTier={detail.feeTier}
+          onClose={() => setApeOpen(false)}
+        />
+      )}
     </div>
   );
 }

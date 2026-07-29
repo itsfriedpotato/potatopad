@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import type { PoolRow, PoolTab, Window } from "@/lib/terminal/providers/types";
 
 /**
@@ -122,6 +123,7 @@ export default function TerminalPage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" } | null>(null);
   const [favs, setFavs] = useState<Set<string>>(new Set());
+  const [apeRow, setApeRow] = useState<PoolRow | null>(null);
 
   // load favorites once
   useEffect(() => {
@@ -319,14 +321,19 @@ export default function TerminalPage() {
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.txns.toLocaleString()}</td>
                     <td className="py-2 pr-3 text-right">
-                      <button
-                        disabled
-                        aria-label="Ape in — coming soon"
-                        title="Swaps coming soon (Phase 4)"
-                        className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]"
-                      >
-                        <span aria-hidden>⚡</span> Soon
-                      </button>
+                      {apeable(r.token0, r.token1).ok ? (
+                        <button
+                          onClick={() => setApeRow(r)}
+                          aria-label={`Ape in ${r.token0.symbol}`}
+                          className="rounded-md bg-amber-500/90 px-2 py-1 text-[10px] font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400"
+                        >
+                          <span aria-hidden>⚡</span> Ape
+                        </button>
+                      ) : (
+                        <button disabled title="WETH-paired pools only" className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]">
+                          <span aria-hidden>⚡</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -334,6 +341,16 @@ export default function TerminalPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {apeRow && (
+        <ApeInModal
+          pool={apeRow.address}
+          token0={apeRow.token0}
+          token1={apeRow.token1}
+          feeTier={apeRow.feeTier}
+          onClose={() => setApeRow(null)}
+        />
       )}
     </div>
   );
