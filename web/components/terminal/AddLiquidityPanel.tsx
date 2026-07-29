@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { erc20Abi, formatUnits, maxUint256, parseUnits, type Address } from "viem";
 import { useAccount, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { NPM_ABI } from "@/lib/lp";
@@ -50,30 +50,42 @@ export default function AddLiquidityPanel({
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<"lower" | "upper" | null>(null);
 
+  // Load the histogram. `initial` sets the default range + loading/error state;
+  // later refreshes only update the pool state (sqrtPriceX96/bins) and preserve
+  // the user's selected range — so the mint ratio stays fresh across the
+  // approve->approve->mint gap (a minute+ on a 0.1s-block chain) without yanking
+  // the handles the user placed.
+  const loadHistogram = useCallback(
+    (initial: boolean) => {
+      if (initial) setState("loading");
+      fetch(`/api/terminal/liquidity?pool=${pool}`)
+        .then((r) => r.json())
+        .then((j) => {
+          if (j.error || !j.histogram?.bins?.length) {
+            if (initial) setState("error");
+            return;
+          }
+          const v: PoolLiquidityView = j.histogram;
+          setView(v);
+          if (initial) {
+            const delta = Math.round(Math.log(1.15) / Math.log(1.0001));
+            setLower(nearestUsableTick(v.currentTick - delta, v.tickSpacing));
+            setUpper(nearestUsableTick(v.currentTick + delta, v.tickSpacing));
+            setState("ok");
+          }
+        })
+        .catch(() => {
+          if (initial) setState("error");
+        });
+    },
+    [pool],
+  );
+
+  useEffect(() => loadHistogram(true), [loadHistogram]);
   useEffect(() => {
-    let live = true;
-    setState("loading");
-    fetch(`/api/terminal/liquidity?pool=${pool}`)
-      .then((r) => r.json())
-      .then((j) => {
-        if (!live) return;
-        if (j.error || !j.histogram?.bins?.length) {
-          setState("error");
-          return;
-        }
-        const v: PoolLiquidityView = j.histogram;
-        setView(v);
-        // default range: roughly +/-15% around the current price, snapped
-        const delta = Math.round(Math.log(1.15) / Math.log(1.0001));
-        setLower(nearestUsableTick(v.currentTick - delta, v.tickSpacing));
-        setUpper(nearestUsableTick(v.currentTick + delta, v.tickSpacing));
-        setState("ok");
-      })
-      .catch(() => live && setState("error"));
-    return () => {
-      live = false;
-    };
-  }, [pool]);
+    const id = setInterval(() => loadHistogram(false), 15_000);
+    return () => clearInterval(id);
+  }, [loadHistogram]);
 
   const geo = useMemo(() => {
     if (!view) return null;
@@ -111,8 +123,9 @@ export default function AddLiquidityPanel({
     if (confirmed) {
       refetchReads();
       resetWrite();
+      loadHistogram(false); // refresh sqrtPriceX96 for the next action
     }
-  }, [confirmed, refetchReads, resetWrite]);
+  }, [confirmed, refetchReads, resetWrite, loadHistogram]);
 
   if (state === "loading") return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-[#57534E]">reading ticks…</p></Shell>;
   if (state === "error" || !view || !geo || lower == null || upper == null)
@@ -164,7 +177,7 @@ export default function AddLiquidityPanel({
   const amount1Desired = mint.amount1;
   const needApprove0 = amount0Desired > 0n && allow0 < amount0Desired;
   const needApprove1 = amount1Desired > 0n && allow1 < amount1Desired;
-  const insufficient = amount0Desired > bal0 || amount1Desired > bal1;
+  const insufficient = !!reads && (amount0Desired > bal0 || amount1Desired > bal1);
   const hasAmount = amount0Desired + amount1Desired > 0n;
   const busy = isPending || confirming;
 
@@ -342,6 +355,8 @@ export default function AddLiquidityPanel({
           <div className="rounded-lg border border-white/[0.06] py-2 text-center text-[11px] text-[#78716C]">Connect your wallet (top right) to deposit</div>
         ) : !hasAmount ? (
           <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Enter an amount</button>
+        ) : badRatio ? (
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Adjust range or amount</button>
         ) : insufficient ? (
           <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Insufficient balance</button>
         ) : needApprove0 ? (
