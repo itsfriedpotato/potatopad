@@ -29,7 +29,8 @@ export interface StrategyResult {
   total1: bigint;
   side: MintSide; // which token(s) the range needs
   requestedN: number;
-  binCount: number; // sub-ranges actually placed (after N clamp + empty-bin drop)
+  capacity: number; // sub-ranges the range can hold at requested N (after clamp, BEFORE funding)
+  binCount: number; // sub-ranges actually FUNDED (after N clamp + empty-bin drop)
   ok: boolean;
   reason?: string;
 }
@@ -63,7 +64,7 @@ export function computeStrategy(params: {
 }): StrategyResult {
   const { tickLower, tickUpper, tickSpacing, currentTick, sqrtPriceX96, shape, n, inputSide, inputRaw } = params;
 
-  const empty: StrategyResult = { mints: [], total0: 0n, total1: 0n, side: "both", requestedN: n, binCount: 0, ok: false };
+  const empty: StrategyResult = { mints: [], total0: 0n, total1: 0n, side: "both", requestedN: n, capacity: 0, binCount: 0, ok: false };
   if (tickUpper <= tickLower) return { ...empty, reason: "empty range" };
 
   const spacingsTotal = Math.round((tickUpper - tickLower) / tickSpacing);
@@ -108,7 +109,7 @@ export function computeStrategy(params: {
   // can't use (division by zero).
   const denom = inputSide === "token0" ? A0 : A1;
   if (denom === 0n) {
-    return { ...empty, side, reason: `range needs ${side === "token0" ? "token0" : "token1"}; enter that amount instead` };
+    return { ...empty, side, capacity: clampedN, reason: `range needs ${side === "token0" ? "token0" : "token1"}; enter that amount instead` };
   }
 
   // Floor each scaled amount so the totals never exceed the approved input.
@@ -137,6 +138,7 @@ export function computeStrategy(params: {
     total1,
     side,
     requestedN: n,
+    capacity: clampedN,
     binCount: mints.length,
     ok,
     reason: ok ? undefined : !tiles ? "tiling error" : mints.length === 0 ? "no liquidity placed" : "sum mismatch",

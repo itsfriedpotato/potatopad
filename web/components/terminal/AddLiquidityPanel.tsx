@@ -354,14 +354,17 @@ export default function AddLiquidityPanel({
           {strat && (
             <span className="ml-auto flex items-center gap-1.5 text-[11px] text-[#A8A29E]">
               <button onClick={() => setN((v) => Math.max(2, v - 1))} className="rounded bg-white/[0.06] px-1.5 leading-none hover:text-[#E8E1DF]">−</button>
-              <span className="font-mono tabular-nums">{strat.binCount}</span>
+              <span className="font-mono tabular-nums">{strat.capacity}</span>
               <button onClick={() => setN((v) => Math.min(15, v + 1))} className="rounded bg-white/[0.06] px-1.5 leading-none hover:text-[#E8E1DF]">+</button>
               <span className="text-[#78716C]">positions</span>
             </span>
           )}
         </div>
-        {strat && n > strat.binCount && (
-          <div className="text-[10px] text-[#78716C]">range fits {strat.binCount} — widen it for more positions</div>
+        {strat && n > strat.capacity && (
+          <div className="text-[10px] text-[#78716C]">range fits {strat.capacity} · widen it for more positions</div>
+        )}
+        {strat && n <= strat.capacity && inputRaw === 0n && (
+          <div className="text-[10px] text-[#78716C]">enter a deposit to fund {strat.capacity} positions</div>
         )}
         <div className="text-[10px] uppercase tracking-wide text-[#78716C]">Deposit</div>
         {(["token0", "token1"] as const).map((tk) => {
@@ -421,7 +424,7 @@ export default function AddLiquidityPanel({
           </button>
         )}
         <div className="text-center text-[10px] text-[#57534E]">
-          {strat ? `${strat.binCount} positions in one tx · ` : ""}{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet
+          {strat ? `${hasAmount ? strat.binCount : strat.capacity} positions in one tx · ` : ""}{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet
         </div>
       </div>
     </Shell>
