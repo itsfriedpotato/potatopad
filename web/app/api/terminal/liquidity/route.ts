@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import { robinhoodChain } from "@/lib/config";
 import { RpcProvider } from "@/lib/terminal/providers/rpc";
+import { POOL_REF_RE } from "@/lib/terminal/providers/types";
 
 /**
  * Liquidity-distribution histogram for a pool page. Reads tick data on-chain
@@ -19,9 +20,10 @@ const cache = new Map<string, Cached>();
 
 export async function GET(req: NextRequest) {
   const pool = req.nextUrl.searchParams.get("pool");
-  if (!pool || !/^0x[0-9a-fA-F]{40}$/.test(pool)) {
+  if (!pool || !POOL_REF_RE.test(pool)) {
     return NextResponse.json({ error: "bad pool address" }, { status: 400 });
   }
+  const isV4 = pool.length === 66; // 32-byte PoolId -> StateView path; 20-byte address -> v3 pool contract
   const priceRange = Math.min(Math.max(Number(req.nextUrl.searchParams.get("range")) || 0.6, 0.05), 5);
   const key = `${pool.toLowerCase()}:${priceRange}`;
   const hit = cache.get(key);
@@ -30,7 +32,9 @@ export async function GET(req: NextRequest) {
   }
   try {
     const provider = new RpcProvider(TERMINAL_CHAIN_ID);
-    const histogram = await provider.getHistogram(pool as Address, { priceRange });
+    const histogram = isV4
+      ? await provider.getV4Histogram(pool as Hex, { priceRange })
+      : await provider.getHistogram(pool as Address, { priceRange });
     const body = { pool, histogram };
     cache.set(key, { at: Date.now(), body });
     return NextResponse.json(body, { headers: { "x-cache": "miss" } });
