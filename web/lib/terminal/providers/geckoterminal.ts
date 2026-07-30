@@ -1,6 +1,6 @@
 import type { Address } from "viem";
 import { cgGet, gtNetwork } from "@/lib/terminal/coingecko";
-import { protocolOf } from "./types";
+import { protocolOf, UNIV3_DEX, UNIV4_DEX } from "./types";
 import type {
   Candle,
   ListPoolsOptions,
@@ -241,7 +241,13 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     // list cached as success), then the remaining pages CONCURRENTLY so first
     // load is ~2 round-trips instead of ~8 sequential. The free host caps at
     // page 10 (200); a Pro key goes deeper.
-    const maxPages = Math.min(Math.ceil(limit / 20), 25);
+    // We keep ONLY Uniswap v3/v4 (concentrated-liquidity) pools, a fraction of
+    // every DEX GT ranks (~45-60% of a page; the rest are uniswap-v2, pons,
+    // dyorswap, clanker, etc). Over-fetch 3x the naive page count so the filtered
+    // list still fills ~limit, holding the 25-page fan-out cap the code already
+    // used; pages past GT's real depth just return empty/reject and get dropped.
+    const OVERFETCH = 3;
+    const maxPages = Math.min(Math.ceil(limit / 20) * OVERFETCH, 25);
     const fetchPage = (page: number) =>
       cgGet<GtListResponse>(path, {
         page,
@@ -265,6 +271,13 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       for (const p of resp.data ?? []) {
         const addr = (p.attributes.address ?? "").toLowerCase();
         if (!addr || seen.has(addr)) continue;
+        // Uniswap concentrated-liquidity ONLY (v3/v4), the sole DEXes with
+        // ticks/ranges to LP against. Exact-equality on the GT dex id drops
+        // uniswap-v2 and every non-Uniswap DEX (pons, dyorswap, clanker, ...);
+        // it is stricter than protocolOf, which would pass a hypothetical
+        // pancakeswap-v3 via its /v3/ match.
+        const dexId = p.relationships?.dex?.data?.id ?? "";
+        if (dexId !== UNIV3_DEX && dexId !== UNIV4_DEX) continue;
         seen.add(addr);
         rows.push(this.toRow(p, window, tokens));
       }

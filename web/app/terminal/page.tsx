@@ -233,7 +233,7 @@ export default function TerminalPage() {
       <div className="mb-4">
         <h1 className="text-lg font-bold text-[#E8E1DF]">LP Terminal</h1>
         <p className="text-xs text-[#78716C]">
-          Robinhood pools · Uniswap v2/v3/v4 &amp; more via CoinGecko · {visible.length} shown
+          Robinhood pools · Uniswap v3 &amp; v4 concentrated liquidity via CoinGecko · {visible.length} shown
         </p>
       </div>
 
