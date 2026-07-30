@@ -9,7 +9,7 @@ import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
 import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
-import type { PoolDetail } from "@/lib/terminal/providers/types";
+import { UNIV3_DEX, UNIV4_DEX, type PoolDetail } from "@/lib/terminal/providers/types";
 
 // Chart is canvas/DOM-only — load client-side to keep it out of SSR.
 const CandleChart = dynamic(() => import("@/components/terminal/CandleChart"), {
@@ -85,6 +85,13 @@ export default function PoolPage() {
   }, [pool]);
 
   const change = detail ? detail.priceChangePct : 0;
+  // Write paths (LP mint / swap) are wired for Uniswap v3 only; v4 is read-only
+  // for now (histogram via StateView); other DEXes get chart + stats.
+  const isUniV3 = detail?.dex === UNIV3_DEX;
+  const isUniV4 = detail?.dex === UNIV4_DEX;
+  const canShowHistogram = isUniV3 || isUniV4;
+  // Force histogram view (never the add-liquidity form) for non-v3 pools.
+  const showAddPanel = addMode && isUniV3;
 
   return (
     <div className="min-h-screen bg-[#0C0A09] px-4 py-5 sm:px-6">
@@ -108,7 +115,12 @@ export default function PoolPage() {
             <span className={`text-xs font-medium ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
               {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
             </span>
-            {apeable(detail.token0, detail.token1).ok && (
+            {detail.version === "v4" ? (
+              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">V4</span>
+            ) : detail.dex && detail.version !== "v3" ? (
+              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#A8A29E]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
+            ) : null}
+            {isUniV3 && apeable(detail.token0, detail.token1).ok && (
               <button
                 onClick={() => setApeOpen(true)}
                 className="ml-auto rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400"
@@ -126,7 +138,15 @@ export default function PoolPage() {
       <div className="grid gap-3 lg:grid-cols-[1fr_260px]">
         <div className="space-y-3">
           <CandleChart pool={pool} />
-          {addMode ? <AddLiquidityPanel pool={pool} detail={detail} onClose={() => setAddMode(false)} /> : <LiquidityHistogram pool={pool} />}
+          {showAddPanel ? (
+            <AddLiquidityPanel pool={pool} detail={detail} onClose={() => setAddMode(false)} />
+          ) : canShowHistogram ? (
+            <LiquidityHistogram pool={pool} />
+          ) : (
+            <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-4 text-center text-xs text-[#78716C]">
+              Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
+            </div>
+          )}
         </div>
         <div className="space-y-3">
         <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
@@ -140,16 +160,22 @@ export default function PoolPage() {
               <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
               <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
               <div className="pt-3">
-                <button
-                  onClick={() => setAddMode((v) => !v)}
-                  className={`w-full rounded-lg py-2 text-xs font-semibold transition-colors ${
-                    addMode
-                      ? "border border-white/[0.08] text-[#A8A29E] hover:text-[#E8E1DF]"
-                      : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
-                  }`}
-                >
-                  {addMode ? "Cancel" : "+ Add Liquidity"}
-                </button>
+                {isUniV3 ? (
+                  <button
+                    onClick={() => setAddMode((v) => !v)}
+                    className={`w-full rounded-lg py-2 text-xs font-semibold transition-colors ${
+                      addMode
+                        ? "border border-white/[0.08] text-[#A8A29E] hover:text-[#E8E1DF]"
+                        : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                    }`}
+                  >
+                    {addMode ? "Cancel" : "+ Add Liquidity"}
+                  </button>
+                ) : (
+                  <div className="rounded-lg border border-white/[0.08] py-2 text-center text-[11px] text-[#78716C]">
+                    {isUniV4 ? "v4 LP coming soon" : "LP available on Uniswap v3 pools"}
+                  </div>
+                )}
               </div>
             </>
           )}

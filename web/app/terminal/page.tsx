@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
-import type { PoolRow, PoolTab, Window } from "@/lib/terminal/providers/types";
+import { UNIV3_DEX, type PoolRow, type Protocol, type PoolTab, type Window } from "@/lib/terminal/providers/types";
 
 /**
  * LP terminal — Phase 1 screener. Dense Meteora-style table over CoinGecko-
@@ -86,6 +86,26 @@ function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
     </div>
   );
 }
+
+const VERSION_STYLE: Record<Protocol, string> = {
+  v4: "bg-violet-500/15 text-violet-300",
+  v3: "bg-sky-500/15 text-sky-300",
+  v2: "bg-white/[0.06] text-[#A8A29E]",
+  other: "bg-white/[0.06] text-[#78716C]",
+};
+/** Short protocol label; a non-Uniswap dex shows its family (pons, curve, …). */
+const shortDex = (dex: string): string => dex.replace(/-robinhood$/, "").slice(0, 12);
+function VersionBadge({ version, dex }: { version: Protocol; dex: string }) {
+  const label = version === "other" ? shortDex(dex) || "dex" : version.toUpperCase();
+  return (
+    <span className={`rounded px-1 py-0.5 text-[9px] font-semibold uppercase ${VERSION_STYLE[version]}`} title={dex || "unknown dex"}>
+      {label}
+    </span>
+  );
+}
+
+/** Which pools the terminal's write paths (LP mint, swap) are wired for. */
+const canTrade = (r: PoolRow): boolean => r.dex === UNIV3_DEX;
 
 function Sparkline({ data, changePct }: { data: number[]; changePct: number }) {
   if (!data || data.length < 2) return <span className="text-[#3F3B39]">—</span>;
@@ -213,7 +233,7 @@ export default function TerminalPage() {
       <div className="mb-4">
         <h1 className="text-lg font-bold text-[#E8E1DF]">LP Terminal</h1>
         <p className="text-xs text-[#78716C]">
-          Uniswap v3 on Robinhood · ranked active pools via CoinGecko · {visible.length} shown
+          Robinhood pools · Uniswap v2/v3/v4 &amp; more via CoinGecko · {visible.length} shown
         </p>
       </div>
 
@@ -314,6 +334,7 @@ export default function TerminalPage() {
                         <span className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-amber-400/90">
                           {feeLabel(r.feeTier)}
                         </span>
+                        <VersionBadge version={r.version} dex={r.dex} />
                       </Link>
                     </td>
                     <td className="py-2 text-center">
@@ -330,7 +351,7 @@ export default function TerminalPage() {
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.txns.toLocaleString()}</td>
                     <td className="py-2 pr-3 text-right">
-                      {apeable(r.token0, r.token1).ok ? (
+                      {apeable(r.token0, r.token1).ok && canTrade(r) ? (
                         <button
                           onClick={() => setApeRow(r)}
                           aria-label={`Ape in ${r.token0.symbol}`}
@@ -339,7 +360,11 @@ export default function TerminalPage() {
                           <span aria-hidden>⚡</span> Ape
                         </button>
                       ) : (
-                        <button disabled title="WETH-paired pools only" className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]">
+                        <button
+                          disabled
+                          title={!canTrade(r) ? (r.version === "v4" ? "Uniswap v4 pool — trading coming" : "Uniswap v3 pools only") : "WETH-paired pools only"}
+                          className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]"
+                        >
                           <span aria-hidden>⚡</span>
                         </button>
                       )}

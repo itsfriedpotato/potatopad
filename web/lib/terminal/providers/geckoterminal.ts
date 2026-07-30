@@ -1,5 +1,6 @@
 import type { Address } from "viem";
 import { cgGet, gtNetwork } from "@/lib/terminal/coingecko";
+import { protocolOf } from "./types";
 import type {
   Candle,
   ListPoolsOptions,
@@ -56,7 +57,7 @@ interface GtRelationshipRef {
 }
 interface GtPool {
   attributes: GtPoolAttributes;
-  relationships?: { base_token?: GtRelationshipRef; quote_token?: GtRelationshipRef };
+  relationships?: { base_token?: GtRelationshipRef; quote_token?: GtRelationshipRef; dex?: GtRelationshipRef };
 }
 /** Included token object when ?include=base_token,quote_token is passed. */
 interface GtIncludedToken {
@@ -194,6 +195,7 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     const volumeUsd = windowVolume(a.volume_usd, window);
     const tvlUsd = num(a.reserve_in_usd);
     const createdMs = a.pool_created_at ? Date.parse(a.pool_created_at) : NaN;
+    const dex = p.relationships?.dex?.data?.id ?? "";
     return {
       address: (a.address ?? "").toLowerCase() as Address,
       token0: {
@@ -210,6 +212,8 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       },
       feeTier,
       tickSpacing: TICK_SPACING[feeTier] ?? 200,
+      dex,
+      version: protocolOf(dex),
       createdBlock: 0, // GT does not expose the creation block; not needed for the screener
       ageMs: Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0,
       priceToken1PerToken0: num(a.base_token_price_quote_token),
@@ -241,7 +245,7 @@ export class GeckoTerminalProvider implements PoolDataProvider {
     const fetchPage = (page: number) =>
       cgGet<GtListResponse>(path, {
         page,
-        include: "base_token,quote_token",
+        include: "base_token,quote_token,dex",
         sort: tab === "top" ? "h24_volume_usd_desc" : undefined,
       });
 
@@ -270,7 +274,7 @@ export class GeckoTerminalProvider implements PoolDataProvider {
 
   async getPool(pool: Address, window: Window = "24h"): Promise<PoolDetail> {
     const resp = await cgGet<GtOneResponse>(`/networks/${this.network}/pools/${pool}`, {
-      include: "base_token,quote_token",
+      include: "base_token,quote_token,dex",
     });
     if (!resp.data) throw new Error(`pool ${pool} not found on ${this.network}`);
     const row = this.toRow(resp.data, window, buildTokenMap(resp.included));

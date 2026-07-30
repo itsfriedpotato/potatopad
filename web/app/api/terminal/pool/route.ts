@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Address } from "viem";
 import { robinhoodChain } from "@/lib/config";
 import { GeckoTerminalProvider } from "@/lib/terminal/providers/geckoterminal";
-import type { Window } from "@/lib/terminal/providers/types";
+import { POOL_REF_RE, type Window } from "@/lib/terminal/providers/types";
 
 /** Single-pool detail (GT row: symbols, TVL, volume, fees, fee tier) for the pool-page header + stats sidebar. */
 
@@ -18,7 +18,7 @@ const cache = new Map<string, Cached>();
 export async function GET(req: NextRequest) {
   const pool = req.nextUrl.searchParams.get("pool");
   const window = (req.nextUrl.searchParams.get("window") as Window) ?? "24h";
-  if (!pool || !/^0x[0-9a-fA-F]{40}$/.test(pool)) {
+  if (!pool || !POOL_REF_RE.test(pool)) {
     return NextResponse.json({ error: "bad pool address" }, { status: 400 });
   }
   if (!WINDOWS.includes(window)) return NextResponse.json({ error: "bad window" }, { status: 400 });

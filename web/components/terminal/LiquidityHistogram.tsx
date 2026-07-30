@@ -64,7 +64,17 @@ export default function LiquidityHistogram({ pool }: { pool: string }) {
   return (
     <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-semibold text-[#E8E1DF]">Liquidity distribution</span>
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-[#E8E1DF]">
+          Liquidity distribution
+          {view?.hooked && (
+            <span
+              className="rounded bg-violet-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase text-violet-300"
+              title="This v4 pool has a hooks contract — fees or behavior may be customized."
+            >
+              ⚓ hook
+            </span>
+          )}
+        </span>
         {view && (
           <span className="text-[10px] text-[#78716C]">
             <span className="text-[#34D399]">{view.token1.symbol}</span> ·{" "}

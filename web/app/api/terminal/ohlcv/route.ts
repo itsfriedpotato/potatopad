@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Address } from "viem";
 import { robinhoodChain } from "@/lib/config";
 import { GeckoTerminalProvider } from "@/lib/terminal/providers/geckoterminal";
-import type { Resolution } from "@/lib/terminal/providers/types";
+import { POOL_REF_RE, type Resolution } from "@/lib/terminal/providers/types";
 
 /**
  * Candles for the pool-page chart. Proxies GT's OHLCV (key server-side) with an
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   const res = (sp.get("res") as Resolution) ?? "60";
   const to = Number(sp.get("to")) || 0;
   const from = Number(sp.get("from")) || 0;
-  if (!pool || !/^0x[0-9a-fA-F]{40}$/.test(pool)) {
+  if (!pool || !POOL_REF_RE.test(pool)) {
     return NextResponse.json({ error: "bad pool address" }, { status: 400 });
   }
   if (!RESOLUTIONS.includes(res)) return NextResponse.json({ error: "bad res" }, { status: 400 });

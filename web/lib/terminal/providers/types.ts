@@ -20,6 +20,38 @@ import type { Address } from "viem";
 /** A fee tier in hundredths of a bip (Uniswap v3 `fee`): 100 = 0.01%, 3000 = 0.3%, 10000 = 1%. */
 export type FeeTier = number;
 
+/**
+ * AMM protocol family a pool belongs to, derived from GeckoTerminal's dex id.
+ * Robinhood is a multi-DEX chain (Uniswap v2/v3/v4, Pancake, Sushi, pons, …), so
+ * the screener returns a mix; `version` lets the UI badge them and, more
+ * importantly, decide which read/write paths apply to each.
+ */
+export type Protocol = "v2" | "v3" | "v4" | "other";
+
+/**
+ * The exact GeckoTerminal dex ids whose *write* paths the terminal is wired for.
+ * LP mint (NonfungiblePositionManager) and swaps (SwapRouter) are the canonical
+ * Uniswap-v3 contracts on Robinhood, so only `UNIV3_DEX` pools may LP/Ape today;
+ * `UNIV4_DEX` pools are read-only for now (histogram via StateView).
+ */
+export const UNIV3_DEX = "uniswap-v3-robinhood";
+export const UNIV4_DEX = "uniswap-v4-robinhood";
+
+/** Map a GT dex id (e.g. "uniswap-v4-robinhood") to its AMM family. */
+export function protocolOf(dexId: string): Protocol {
+  if (/v4/.test(dexId)) return "v4";
+  if (/v3/.test(dexId)) return "v3";
+  if (/v2/.test(dexId)) return "v2";
+  return "other";
+}
+
+/**
+ * A pool reference is either a 20-byte v3 pool address (40 hex) or a 32-byte v4
+ * PoolId (64 hex). GeckoTerminal hands back the PoolId as the v4 pool "address",
+ * and it plugs straight into StateView — so the API routes accept both widths.
+ */
+export const POOL_REF_RE = /^0x(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
+
 /** Time window for the volume/fees/txns columns and their sparklines. */
 export type Window = "5m" | "1h" | "6h" | "24h";
 
@@ -42,6 +74,11 @@ export interface PoolRow {
   token1: TokenMeta;
   feeTier: FeeTier;
   tickSpacing: number;
+
+  /** GeckoTerminal dex id, e.g. "uniswap-v3-robinhood" / "uniswap-v4-robinhood". */
+  dex: string;
+  /** AMM family derived from `dex` — drives the screener badge and read/write gating. */
+  version: Protocol;
 
   /** Block the pool was created in, and its age in ms (age column). */
   createdBlock: number;
@@ -167,6 +204,8 @@ export interface PoolLiquidityView {
   token0: TokenMeta;
   token1: TokenMeta;
   bins: HistogramBin[];
+  /** v4 only: true when the pool has a non-zero hooks contract (fees/behavior may be custom). */
+  hooked?: boolean;
 }
 
 /** Which screener list to pull. Maps to GT's pools / trending_pools / new_pools. */
