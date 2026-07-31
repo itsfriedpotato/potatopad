@@ -14,6 +14,7 @@ Four things are true of every PotatoPad coin, and they are enforced by the contr
 - **Fixed 1,000,000,000 supply, forever.** Every launch mints exactly one billion tokens (18 decimals) and that is the entire supply for all time. The token is a plain immutable ERC20: no owner, no mint function, no pause switch, no blacklist. Nobody can print more, freeze your wallet, or change the rules after the fact.
 - **Liquidity locked forever.** Essentially all of the supply is seeded into that one Uniswap V3 position at launch, and the position is held in a fee locker with no withdraw path and no way to pull liquidity back out. The creator literally cannot rug the pool. (Trading fees still accrue and can be collected; the liquidity itself stays put.)
 - **Fair launch, self-custody.** No presale and no team allocation quietly set aside. Everyone, including the creator, buys from the same pool on the same curve. The creator can make an optional buy at launch, but it goes through the open market like anyone else's, not a discounted private round. And PotatoPad never holds your coins or your funds. Everything lives in your own wallet and in the public Uniswap pool.
+- **You choose who earns the fees.** Every coin charges a 1% trading fee. At launch you decide how the creator half of that fee is handled: keep it yourself, share it with holders on a slider, or give it away entirely (Give-the-Poor). See Launch modes for the details.
 
 ### How a coin's life goes
 
@@ -44,7 +45,6 @@ Locked liquidity and an immutable token protect you from a rug and from a surpri
 
 - **Memecoins are volatile and can go to zero.** Nothing here guarantees a price, a floor, a return, or that anyone will be on the other side of your sell. A locked pool can still be a pool almost nobody is buying.
 - **Graduation is not a floor.** Reaching ~23 ETH FDV is a milestone the price crossed, not a support level. Price can (and often does) retrace afterward. The graduation flag is best-effort and mostly cosmetic.
-- **Some launch types add permanent wallet caps.** Give-to-the-Poor tokens keep a permanent per-wallet size cap, so a large buy or an incoming transfer can revert on those specific tokens at any time, not just during the launch window. That is by design (it keeps the coin spread out), and it never blocks selling.
 - **The creator can still sell.** A locked pool stops the creator from removing liquidity. It does not stop them (or anyone) from selling the tokens they bought. Look at how the supply is distributed.
 - **You are responsible for what you buy.** Verify the token address, look at the pool and the holders, and understand that a warm theme and a locked pool say nothing about whether a given coin is a good idea.
 
@@ -216,17 +216,23 @@ We say "by default" because the pad owner can set a different treasury share per
 
 **Worked example.** Someone buys with 1 WETH. The pool keeps 1%, so 0.01 WETH, as the fee. After a `collect`, that 0.01 WETH splits into 0.005 auto-sent to the treasury and 0.005 set aside for the creator to claim. A sell, by contrast, pays its 1% fee in the launched token, and that side is burned.
 
-## Give-to-the-Poor mode
+## Launch modes: who earns the fees
 
-Give-to-the-Poor is an optional launch type where the trading fees that would normally go to the creator go to the token's **holders** instead. The creator earns nothing from fees; the people actually holding and trading the coin share them. It is the Robin Hood idea written into the contract: the flow of fees goes to the crowd, not the dev.
+Every launch splits the 1% trading fee the same way at the top: the **treasury always takes 50%**, and the other 50% (the "creator half") is what a launch mode decides how to hand out. You pick this once at launch, and it is fixed for the life of the token. There are three ways to go.
 
-**How the split works.** A Give-to-the-Poor launch (`createPoorToken`) forces the creator's fee cut to **0** (the pad reverts if you try to set anything else). So of the WETH swap fees, the treasury still keeps its 50%, and the **entire other half is streamed to holders** rather than to the dev. Each holder earns a share in proportion to how much of the token they hold, and it accrues continuously as the token trades.
+**Standard.** The creator keeps the full creator half. Of total fees that is 50% creator, 50% treasury, and holders get nothing extra. This is the default.
 
-**A per-wallet cap.** These tokens also keep a permanent per-wallet size cap, so no single wallet can hoard the supply. The cap is checked on every transfer and only limits how much you can **hold**, never your ability to sell: the pool is exempt and a wallet can always exit its full position, it just cannot grow back above the cap. Even the creator is capped, with no special allocation.
+**Holder rewards.** Instead of keeping it all, the creator shares the creator half with everyone holding the token. A slider at launch sets how much the creator keeps (anywhere from 0 up to 45% of total fees); holders split the rest (5% up to 50% of total fees). This is the ability to give more fees away: the further you slide toward holders, the more of the trading fees flow to the people holding your coin, paid out continuously as it trades.
 
-**Claiming.** Holders pull their rewards with `claim()` on the token itself, paid out as native ETH, and `pendingRewards(yourAddress)` shows what you are owed before you claim. The "Creator fees" Harvest card is hidden on these launches (the creator has nothing to collect); a holder-rewards card surfaces the holders' side instead.
+**Give-the-Poor (Cashback).** The all-in version of holder rewards: the creator keeps **nothing**, and the entire creator half (a full 50% of every trading fee) streams to holders. Pure Robin Hood, the dev earns zero and the crowd earns it all.
 
-Holder rewards come from trading fees, so they depend entirely on how much the token trades. They are never a fixed yield and never guaranteed. None of this is financial advice.
+**How holders get paid.** On a holder-rewards or Give-the-Poor launch, each holder earns a share of the reward pool in proportion to how much of the token they hold, accruing as the token trades. You claim it as native ETH from the token page: `claim()` on the token pays you out, and `pendingRewards(yourAddress)` shows what you are owed. The "Creator fees" Harvest card is replaced by a holder-rewards card on these launches.
+
+**No extra wallet caps.** Reward tokens behave like every other PotatoPad token. The only transfer rule is the standard launch anti-snipe (max 2% per wallet for the first 1200 blocks, then a plain ERC20 forever). There is no permanent per-wallet cap.
+
+One more lever, separate from the mode you pick: on standard launches the pad owner can set a different treasury share for a specific token (for example, leaving a team 90% and keeping 10% for the treasury). That is an owner tool, not a launch option, and it only ever affects future fees, never the locked liquidity or fees already accrued.
+
+Rewards and creator earnings come from trading fees, so they depend entirely on how much the token trades. They are never a fixed yield and never guaranteed. None of this is financial advice.
 ## For developers (integration)
 
 This is the short version for teams building indexers, wallets, aggregators, or charts on top of PotatoPad. The full technical reference, with complete ABIs and exact event signatures, lives in `POTATOPAD_INTEGRATION.md` at the repo root, and every ABI plus a minimal Uniswap V3 pool ABI ships in `potatopad-abi.json`. When this summary and that doc disagree, the doc wins.
