@@ -9,6 +9,7 @@ import type {
   PoolRow,
   PoolTab,
   Resolution,
+  Trade,
   Window,
 } from "./types";
 
@@ -324,4 +325,41 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       .filter((c) => (!fromSec || c.time >= fromSec * 1000) && (!toSec || c.time <= toSec * 1000))
       .sort((a, b) => a.time - b.time);
   }
+
+  /**
+   * Recent trades for the pool-page Trades tab, from GT's trades feed (the same
+   * one DexScreener shows). `kind` is buy/sell of the base token; the base-token
+   * amount is derived from the USD volume and price so it needs no token metadata.
+   */
+  async getTrades(pool: Address, limit = 60): Promise<Trade[]> {
+    const resp = await cgGet<{
+      data?: {
+        attributes?: {
+          kind?: string;
+          volume_in_usd?: string;
+          price_to_in_usd?: string;
+          price_from_in_usd?: string;
+          block_timestamp?: string;
+          tx_hash?: string;
+          tx_from_address?: string;
+        };
+      }[];
+    }>(`/networks/${this.network}/pools/${pool}/trades`, {});
+    return (resp.data ?? []).slice(0, limit).map((t) => {
+      const a = t.attributes ?? {};
+      const priceUsd = num(a.price_to_in_usd) || num(a.price_from_in_usd);
+      const amountUsd = num(a.volume_in_usd);
+      return {
+        time: a.block_timestamp ? Date.parse(a.block_timestamp) : 0,
+        side: a.kind === "buy" ? "buy" : "sell",
+        amountToken: priceUsd > 0 ? amountUsd / priceUsd : 0,
+        amountUsd,
+        priceUsd,
+        txHash: (a.tx_hash ?? "0x0") as `0x${string}`,
+        maker: (a.tx_from_address ?? ZERO_ADDR) as Address,
+      } satisfies Trade;
+    });
+  }
 }
+
+const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as const;

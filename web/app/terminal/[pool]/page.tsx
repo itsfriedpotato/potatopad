@@ -9,6 +9,8 @@ import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
 import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
+import TradesPanel from "@/components/terminal/TradesPanel";
+import VolumeSpark from "@/components/terminal/VolumeSpark";
 import { UNIV3_DEX, UNIV4_DEX, type PoolDetail } from "@/lib/terminal/providers/types";
 
 // Chart is canvas/DOM-only — load client-side to keep it out of SSR.
@@ -63,6 +65,7 @@ export default function PoolPage() {
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [addMode, setAddMode] = useState(false);
   const [apeOpen, setApeOpen] = useState(false);
+  const [underTab, setUnderTab] = useState<"liquidity" | "trades">("liquidity");
 
   useEffect(() => {
     if (!pool) return;
@@ -140,12 +143,31 @@ export default function PoolPage() {
           <CandleChart pool={pool} />
           {showAddPanel ? (
             <AddLiquidityPanel pool={pool} detail={detail} onClose={() => setAddMode(false)} />
-          ) : canShowHistogram ? (
-            <LiquidityHistogram pool={pool} />
           ) : (
-            <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-4 text-center text-xs text-[#78716C]">
-              Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
-            </div>
+            <>
+              <div className="flex gap-1 rounded-lg bg-[#1C1917] p-1 text-xs">
+                {(["liquidity", "trades"] as const).map((t) => (
+                  <button
+                    key={t}
+                    onClick={() => setUnderTab(t)}
+                    className={`rounded-md px-3 py-1.5 font-semibold capitalize transition-colors ${
+                      underTab === t ? "bg-amber-500 text-[#0C0A09]" : "text-[#A8A29E] hover:text-[#E8E1DF]"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+              {underTab === "trades" ? (
+                <TradesPanel pool={pool} />
+              ) : canShowHistogram ? (
+                <LiquidityHistogram pool={pool} />
+              ) : (
+                <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-4 text-center text-xs text-[#78716C]">
+                  Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
+                </div>
+              )}
+            </>
           )}
         </div>
         <div className="space-y-3">
@@ -161,6 +183,7 @@ export default function PoolPage() {
               <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
               <Stat label="24h Traders">{detail.traders ? detail.traders.toLocaleString() : "—"}</Stat>
               <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
+              <VolumeSpark pool={pool} />
               <div className="pt-3">
                 {isUniV3 ? (
                   <button
