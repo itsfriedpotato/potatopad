@@ -31,6 +31,8 @@ interface GtWindowed {
 interface GtTxWindow {
   buys?: number;
   sells?: number;
+  buyers?: number;
+  sellers?: number;
 }
 interface GtPriceChange {
   m5?: string;
@@ -48,6 +50,8 @@ interface GtPoolAttributes {
   quote_token_price_usd?: string;
   base_token_price_quote_token?: string;
   reserve_in_usd?: string;
+  fdv_usd?: string;
+  market_cap_usd?: string;
   volume_usd?: GtWindowed;
   price_change_percentage?: GtPriceChange;
   transactions?: { m5?: GtTxWindow; h1?: GtTxWindow; h6?: GtTxWindow; h24?: GtTxWindow };
@@ -154,6 +158,11 @@ function windowTxns(
   const b = t?.[w === "5m" ? "m5" : w === "1h" ? "h1" : w === "6h" ? "h6" : "h24"];
   return (b?.buys ?? 0) + (b?.sells ?? 0);
 }
+/** Unique traders (buyers + sellers) over the window. */
+function windowTraders(t: GtPoolAttributes["transactions"], w: Window): number {
+  const b = t?.[w === "5m" ? "m5" : w === "1h" ? "h1" : w === "6h" ? "h6" : "h24"];
+  return (b?.buyers ?? 0) + (b?.sellers ?? 0);
+}
 
 const PATH_BY_TAB: Record<PoolTab, string> = {
   top: "/pools",
@@ -224,6 +233,8 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       volumeUsd,
       volTvl: tvlUsd >= 1 ? volumeUsd / tvlUsd : 0,
       txns: windowTxns(a.transactions, window),
+      traders: windowTraders(a.transactions, window),
+      mcapUsd: num(a.market_cap_usd) || num(a.fdv_usd),
       priceChangePct: windowPriceChange(a.price_change_percentage, window) / 100,
       sparkline: sparklineFrom(num(a.base_token_price_usd), a.price_change_percentage, window),
       window,

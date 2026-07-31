@@ -127,11 +127,13 @@ function Sparkline({ data, changePct }: { data: number[]; changePct: number }) {
 
 // ---- sorting --------------------------------------------------------------
 
-type SortKey = "age" | "price" | "tvl" | "fees" | "feesTvl" | "vol" | "volTvl" | "txns";
+type SortKey = "age" | "price" | "mcap" | "tvl" | "fees" | "feesTvl" | "vol" | "volTvl" | "txns" | "traders";
 const sortValue = (r: PoolRow, k: SortKey): number => {
   switch (k) {
     case "age": return r.ageMs;
     case "price": return r.priceUsd;
+    case "mcap": return r.mcapUsd;
+    case "traders": return r.traders;
     case "tvl": return r.tvlUsd;
     case "fees": return r.feesUsd;
     case "feesTvl": return r.tvlUsd >= 1 ? r.feesUsd / r.tvlUsd : -1;
@@ -287,7 +289,7 @@ export default function TerminalPage() {
 
       {state === "ok" && visible.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
-          <table className="w-full min-w-[900px] border-collapse text-sm">
+          <table className="w-full min-w-[1080px] border-collapse text-sm">
             <thead>
               <tr className="border-b border-white/[0.06] text-[11px] uppercase tracking-wider text-[#78716C]">
                 <Th className="w-8 pl-3 text-left">#</Th>
@@ -295,12 +297,14 @@ export default function TerminalPage() {
                 <Th className="text-center">Trend</Th>
                 <Th sortable active={sort?.key === "age"} dir={sort?.dir} onClick={() => onSort("age")}>Age</Th>
                 <Th sortable active={sort?.key === "price"} dir={sort?.dir} onClick={() => onSort("price")}>Price</Th>
+                <Th sortable active={sort?.key === "mcap"} dir={sort?.dir} onClick={() => onSort("mcap")}>MCap</Th>
                 <Th sortable active={sort?.key === "tvl"} dir={sort?.dir} onClick={() => onSort("tvl")}>TVL</Th>
                 <Th sortable active={sort?.key === "fees"} dir={sort?.dir} onClick={() => onSort("fees")}>{win} Fees</Th>
                 <Th sortable active={sort?.key === "feesTvl"} dir={sort?.dir} onClick={() => onSort("feesTvl")} title={`${win} fee yield annualized`}>APR</Th>
                 <Th sortable active={sort?.key === "vol"} dir={sort?.dir} onClick={() => onSort("vol")}>{win} Vol</Th>
                 <Th sortable active={sort?.key === "volTvl"} dir={sort?.dir} onClick={() => onSort("volTvl")}>Vol/TVL</Th>
                 <Th sortable active={sort?.key === "txns"} dir={sort?.dir} onClick={() => onSort("txns")}>Txns</Th>
+                <Th sortable active={sort?.key === "traders"} dir={sort?.dir} onClick={() => onSort("traders")} title={`unique traders (buyers + sellers), ${win}`}>Traders</Th>
                 <Th className="pr-3 text-right">Ape</Th>
               </tr>
             </thead>
@@ -343,13 +347,20 @@ export default function TerminalPage() {
                       </div>
                     </td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{ageStr(r.ageMs)}</td>
-                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]"><Price n={r.priceUsd} /></td>
+                    <td className="py-2 text-right">
+                      <div className="font-mono text-xs tabular-nums text-[#E8E1DF]"><Price n={r.priceUsd} /></div>
+                      <div className={`font-mono text-[10px] tabular-nums ${r.priceChangePct > 0.0005 ? "text-emerald-400/80" : r.priceChangePct < -0.0005 ? "text-red-400/80" : "text-[#57534E]"}`}>
+                        {r.priceChangePct > 0 ? "+" : ""}{(r.priceChangePct * 100).toFixed(1)}%
+                      </div>
+                    </td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{r.mcapUsd ? usd(r.mcapUsd) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.tvlUsd)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/90">{usd(r.feesUsd)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/80">{aprPct(r.feesUsd, r.tvlUsd, win)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.volumeUsd)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.txns.toLocaleString()}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.traders ? r.traders.toLocaleString() : "—"}</td>
                     <td className="py-2 pr-3 text-right">
                       {apeable(r.token0, r.token1).ok && canTrade(r) ? (
                         <button

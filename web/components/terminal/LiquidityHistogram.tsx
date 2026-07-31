@@ -83,6 +83,15 @@ export default function LiquidityHistogram({ pool }: { pool: string }) {
           </span>
         )}
       </div>
+      {view && view.protocolFeePct > 0 && (
+        <div className="mb-2 -mt-1 text-[10px] text-[#78716C]">
+          {view.fee / 10000}% pool fee · protocol keeps{" "}
+          {view.protocolFeePct % 1 ? view.protocolFeePct.toFixed(1) : view.protocolFeePct}% ·{" "}
+          <span className="text-[#FBBF24]/90">
+            ~{((view.fee / 10000) * (1 - view.protocolFeePct / 100)).toFixed(2)}% to LPs
+          </span>
+        </div>
+      )}
       {state === "loading" && <p className="py-8 text-center text-xs text-[#57534E]">reading ticks…</p>}
       {state === "error" && <p className="py-8 text-center text-xs text-red-400">histogram unavailable</p>}
       {state === "ok" && bars && (

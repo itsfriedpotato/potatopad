@@ -101,6 +101,10 @@ export interface PoolRow {
   volTvl: number;
   /** Swap count over the window (txns column). */
   txns: number;
+  /** Unique traders over the window (buyers + sellers). */
+  traders: number;
+  /** Market cap in USD (market_cap_usd, falling back to fdv_usd; 0 if unpriceable). */
+  mcapUsd: number;
 
   /** Price change over the selected window as a fraction; drives sparkline color. */
   priceChangePct: number;
@@ -201,6 +205,8 @@ export interface PoolLiquidityView {
   tickSpacing: number;
   /** Pool fee tier (uint24), read on-chain — for the mint params. */
   fee: FeeTier;
+  /** Protocol's cut of the LP fee as a percent (Uniswap fee switch; 0 = none). LPs net fee x (1 - this/100). */
+  protocolFeePct: number;
   token0: TokenMeta;
   token1: TokenMeta;
   bins: HistogramBin[];

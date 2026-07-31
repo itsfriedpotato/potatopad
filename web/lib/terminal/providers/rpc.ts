@@ -91,12 +91,27 @@ export class RpcProvider {
     return {
       sqrtPriceX96: slot0[0] as bigint,
       tick: Number(slot0[1]),
+      feeProtocol: Number(slot0[5]),
       liquidity: liquidity as bigint,
       tickSpacing: Number(tickSpacing),
       fee: Number(fee),
       token0: (token0 as string).toLowerCase() as Address,
       token1: (token1 as string).toLowerCase() as Address,
     };
+  }
+
+  /**
+   * Uniswap v3 packs the protocol fee switch into slot0.feeProtocol: two nibbles
+   * (one per token), each N meaning the protocol keeps 1/N of the swap fee (N in
+   * 4..10, or 0 = off). On Robinhood the switch IS on (e.g. 0x44 -> 25%, 0x66 ->
+   * ~16.7%), so LPs net less than the nominal fee. Returns the protocol's cut of
+   * the LP fee as a percent (0 = none).
+   */
+  private static protocolFeePct(feeProtocol: number): number {
+    const n0 = feeProtocol & 0xf;
+    const n1 = (feeProtocol >> 4) & 0xf;
+    const n = Math.max(n0, n1); // both are equal in practice; take the live side
+    return n > 0 ? 100 / n : 0;
   }
 
   private async tokenMeta(token0: Address, token1: Address, pool: Address) {
@@ -172,7 +187,7 @@ export class RpcProvider {
     };
     return buildHistogram(
       pool,
-      { tick: c.tick, sqrtPriceX96: c.sqrtPriceX96, liquidity: c.liquidity, tickSpacing: c.tickSpacing, fee: c.fee },
+      { tick: c.tick, sqrtPriceX96: c.sqrtPriceX96, liquidity: c.liquidity, tickSpacing: c.tickSpacing, fee: c.fee, protocolFeePct: RpcProvider.protocolFeePct(c.feeProtocol) },
       { token0: meta.token0, token1: meta.token1 },
       readBitmaps,
       readTicks,
@@ -271,7 +286,7 @@ export class RpcProvider {
     };
     const view = await buildHistogram(
       poolId,
-      { tick: Number(slot0[1]), sqrtPriceX96: slot0[0] as bigint, liquidity: liq as bigint, tickSpacing: p.tickSpacing, fee: Number(slot0[3]) },
+      { tick: Number(slot0[1]), sqrtPriceX96: slot0[0] as bigint, liquidity: liq as bigint, tickSpacing: p.tickSpacing, fee: Number(slot0[3]), protocolFeePct: 0 },
       { token0: meta.token0, token1: meta.token1 },
       readBitmaps,
       readTicks,
@@ -292,7 +307,7 @@ export class RpcProvider {
  */
 async function buildHistogram(
   ref: string,
-  core: { tick: number; sqrtPriceX96: bigint; liquidity: bigint; tickSpacing: number; fee: number },
+  core: { tick: number; sqrtPriceX96: bigint; liquidity: bigint; tickSpacing: number; fee: number; protocolFeePct: number },
   meta: { token0: TokenMeta; token1: TokenMeta },
   readBitmaps: (words: number[]) => Promise<(bigint | null)[]>,
   readTicks: (ticks: number[]) => Promise<Map<number, bigint>>,
@@ -312,6 +327,7 @@ async function buildHistogram(
     currentPrice: priceAtTick(core.tick, dec0, dec1),
     tickSpacing: spacing,
     fee: core.fee,
+    protocolFeePct: core.protocolFeePct,
     token0: meta.token0,
     token1: meta.token1,
     bins: [],
