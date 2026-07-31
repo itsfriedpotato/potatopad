@@ -163,7 +163,7 @@ blockquote p{margin:.4rem 0}
 <ul>
 <li><strong>Memecoins are volatile and can go to zero.</strong> Nothing here guarantees a price, a floor, a return, or that anyone will be on the other side of your sell. A locked pool can still be a pool almost nobody is buying.</li>
 <li><strong>Graduation is not a floor.</strong> Reaching ~23 ETH FDV is a milestone the price crossed, not a support level. Price can (and often does) retrace afterward. The graduation flag is best-effort and mostly cosmetic.</li>
-<li><strong>Some launch types add permanent wallet caps.</strong> Give-to-the-Poor tokens keep per-wallet limits forever (roughly 1% for a default wallet, 2.5% for a poor-tier wallet). That is by design (it spreads the coin around), but it means a large buy or sell can revert on those specific tokens at any time, not just during the launch window.</li>
+<li><strong>Some launch types add permanent wallet caps.</strong> Give-to-the-Poor tokens keep a permanent per-wallet size cap, so a large buy or an incoming transfer can revert on those specific tokens at any time, not just during the launch window. That is by design (it keeps the coin spread out), and it never blocks selling.</li>
 <li><strong>The creator can still sell.</strong> A locked pool stops the creator from removing liquidity. It does not stop them (or anyone) from selling the tokens they bought. Look at how the supply is distributed.</li>
 <li><strong>You are responsible for what you buy.</strong> Verify the token address, look at the pool and the holders, and understand that a warm theme and a locked pool say nothing about whether a given coin is a good idea.</li>
 </ul>
@@ -205,15 +205,13 @@ blockquote p{margin:.4rem 0}
 </tr>
 </tbody></table>
 <p>Connecting your wallet on potato.fm will usually offer to add or switch to the network for you.</p>
-<h3>2. Get ETH onto Robinhood Chain</h3>
-<p>Gas is paid in ETH, and trading is priced in ETH/WETH, so you need some ETH on Robinhood Chain before you launch or buy. Move ETH onto the chain first (through the chain&#39;s bridge), then you are ready. You do not need much: gas on an L2 is cheap.</p>
-<h3>3. Launch or trade</h3>
+<h3>2. Launch or trade</h3>
 <ul>
 <li><strong>Launch a coin.</strong> Go to <code>potato.fm/create</code>, fill in the name, symbol, image, and any socials, and sign one transaction. Launching costs only gas, plus whatever ETH you choose to put into an optional dev buy. There is no separate launch fee.</li>
 <li><strong>Trade or view a coin.</strong> Every token has a page at <code>potato.fm/token/&lt;tokenAddress&gt;</code> with a live chart and a built-in buy/sell widget. You can also trade through any Uniswap V3 compatible interface.</li>
 </ul>
 <h3>Where to get help</h3>
-<p>Questions, bug reports, and feature requests go to the feedback board at <code>potato.fm/feedback</code>. Community links live on potato.fm.</p>
+<p>The community lives on the Telegram linked from potato.fm. That is the place for questions, help, and updates.</p>
 
 </section>
 
@@ -339,24 +337,9 @@ blockquote p{margin:.4rem 0}
 
 <section id="give-to-the-poor-mode">
 <h2>Give-to-the-Poor mode</h2>
-<p>PotatoPad has a family of &quot;holder rewards&quot; launches, where the fees that would normally be the creator&#39;s are streamed to <strong>holders</strong> instead. Give-to-the-Poor is the headline version of that: the same holder rewards, but the small holders are rewarded the most. It is the Robin Hood idea written into the contract, take from the flow of fees and give more of it to the little wallets.</p>
-<p><strong>The creator earns nothing from fees here.</strong> A Give-to-the-Poor launch (<code>createPoorToken</code>) forces the creator&#39;s fee cut to <strong>0</strong> (the pad reverts if you try to set anything else). So of the WETH swap fees the treasury still keeps its 50%, and the <strong>entire other half streams to holders</strong> rather than to the dev.</p>
-<p><strong>Two tiers, set on-chain.</strong> Wallets are ranked in the PoorRegistry:</p>
-<ul>
-<li><strong>Default wallets</strong> earn holder fees at <strong>1x</strong> weight and may hold up to <strong>1% of supply</strong>.</li>
-<li><strong>POOR-tier wallets</strong> (tier 1 in the registry) earn at <strong>9x</strong> weight and may hold up to <strong>2.5% of supply</strong>.</li>
-</ul>
-<p>POOR status is recorded on-chain in the registry, but the ranking itself is assigned by the protocol: an operator (a keeper) scores wallets off-chain and writes the tier on-chain. It is meant to be earned, marking wallets with an established history of weak trading PnL, the small fish rather than the sharks. (Tier assignment is operator-driven, so a wallet earns the 9x weight only once its POOR tier has actually been written on-chain.)</p>
-<p><strong>It is a weighted rate, not a fixed 90/10.</strong> Every non-infrastructure holder earns from its very first token. The tier only sets the RATE: a token sitting in a POOR wallet earns <strong>9x</strong> what the same token earns in a default wallet. How the two tiers actually divide the holder pool is emergent, it depends on how much float each side holds. When the tiers hold equal float it works out to roughly 90/10 in the poor&#39;s favor. It tilts further to the poor as they hold more, and below that if default wallets hold the bulk. So the honest way to put it is &quot;9x per token,&quot; not &quot;90% to the poor.&quot;</p>
-<p>Under the hood there is no per-holder loop: each wallet&#39;s share is <code>weight x balance</code>, and the reward denominator is <code>9 x (POOR float) + 1 x (default float)</code>, so paying holders stays cheap no matter how many there are.</p>
-<p><strong>How a wallet actually becomes POOR.</strong> Two things move, and they move separately:</p>
-<ul>
-<li>The <strong>cap</strong> reads the registry live, so the moment your wallet is tier 1 you can hold up to 2.5%.</li>
-<li>The <strong>reward weight</strong> is stored, not read live, and only updates when the keeper (the registry owner) calls <code>syncTier</code> on your wallet. Until that sync lands you keep earning at 1x. Promotions settle your earnings at 1x first (the window you spent at 1x is paid at 1x, never boosted after the fact); demotions settle at 9x first (you keep everything you earned while POOR) and then drop you back to 1x.</li>
-</ul>
-<p>Importantly, the keeper can only ever change a wallet&#39;s cap and reward weight. It can never move your tokens, block a sale, freeze your balance, or mint.</p>
-<p><strong>The caps are permanent, and they only limit how much you can hold, never your ability to sell.</strong> Unlike the 2% anti-snipe window on a normal launch (which expires after 1200 blocks), the 1% and 2.5% caps here are checked on every transfer, forever, and any receipt that would push a wallet over its cap reverts (a large buy or an incoming transfer, not just market buys). But selling is never restricted: the pool is exempt, and a wallet can always exit its full position. It just cannot grow back above its cap. The cap limits how much you can accumulate, not your ability to leave.</p>
-<p><strong>Even the creator is capped.</strong> In Give-to-the-Poor mode the dev is not exempt: the creator wallet is capped like everyone else and earns only at its own tier weight. No special allocation, no special rate. That is the whole point.</p>
+<p>Give-to-the-Poor is an optional launch type where the trading fees that would normally go to the creator go to the token&#39;s <strong>holders</strong> instead. The creator earns nothing from fees; the people actually holding and trading the coin share them. It is the Robin Hood idea written into the contract: the flow of fees goes to the crowd, not the dev.</p>
+<p><strong>How the split works.</strong> A Give-to-the-Poor launch (<code>createPoorToken</code>) forces the creator&#39;s fee cut to <strong>0</strong> (the pad reverts if you try to set anything else). So of the WETH swap fees, the treasury still keeps its 50%, and the <strong>entire other half is streamed to holders</strong> rather than to the dev. Each holder earns a share in proportion to how much of the token they hold, and it accrues continuously as the token trades.</p>
+<p><strong>A per-wallet cap.</strong> These tokens also keep a permanent per-wallet size cap, so no single wallet can hoard the supply. The cap is checked on every transfer and only limits how much you can <strong>hold</strong>, never your ability to sell: the pool is exempt and a wallet can always exit its full position, it just cannot grow back above the cap. Even the creator is capped, with no special allocation.</p>
 <p><strong>Claiming.</strong> Holders pull their rewards with <code>claim()</code> on the token itself, paid out as native ETH, and <code>pendingRewards(yourAddress)</code> shows what you are owed before you claim. The &quot;Creator fees&quot; Harvest card is hidden on these launches (the creator has nothing to collect); a holder-rewards card surfaces the holders&#39; side instead.</p>
 <p>Holder rewards come from trading fees, so they depend entirely on how much the token trades. They are never a fixed yield and never guaranteed. None of this is financial advice.</p>
 
