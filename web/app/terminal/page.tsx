@@ -390,8 +390,8 @@ export default function TerminalPage() {
                     </td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{r.mcapUsd ? usd(r.mcapUsd) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.tvlUsd)}</td>
-                    <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/90">{usd(r.feesUsd)}</td>
-                    <td className="py-2 text-right font-mono text-xs tabular-nums text-emerald-400/80">{aprPct(r.feesUsd, r.tvlUsd, win)}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-teal-300">{usd(r.feesUsd)}</td>
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-amber-400/90">{aprPct(r.feesUsd, r.tvlUsd, win)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">{usd(r.volumeUsd)}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
                     <td className="py-2 text-right font-mono text-xs tabular-nums text-[#A8A29E]">{r.txns.toLocaleString()}</td>
@@ -442,7 +442,7 @@ function StatCard({ label, value, accent = false }: { label: string; value: stri
   return (
     <div className="rounded-lg border border-[#2a2119] bg-[#17120d] px-3 py-2">
       <div className="text-[10px] uppercase tracking-wider text-[#78716C]">{label}</div>
-      <div className={`mt-0.5 font-mono text-base font-semibold tabular-nums ${accent ? "text-emerald-400/90" : "text-[#E8E1DF]"}`}>
+      <div className={`mt-0.5 font-mono text-base font-semibold tabular-nums ${accent ? "text-teal-300" : "text-[#E8E1DF]"}`}>
         {value}
       </div>
     </div>

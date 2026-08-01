@@ -370,7 +370,7 @@ export default function AddLiquidityPanel({
           // calm neutral so the amber overlay reads cleanly instead of fighting a
           // muddy green/olive backdrop — the silhouette still shows where the
           // pool's liquidity sits.
-          const fill = preview ? "#57534E" : b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
+          const fill = preview ? "#57534E" : b.side === "token1" ? "#2DD4BF" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
           const op = preview ? (inRange ? 0.3 : 0.22) : inRange ? 0.9 : 0.28;
           return <rect key={i} x={i * geo.bw} y={H - h} width={Math.max(0.5, geo.bw - 0.4)} height={h} fill={fill} opacity={op} />;
         })}
@@ -573,7 +573,7 @@ function Shell({ children, onClose }: { children: React.ReactNode; onClose: () =
   return (
     <div className="rounded-2xl border border-amber-500/20 bg-[#17130f] p-4">
       <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-[#E8E1DF]">Add liquidity · select range</span>
+        <span className="text-sm font-bold text-teal-300">Add liquidity · select range</span>
         <button onClick={onClose} className="text-base text-[#78716C] hover:text-[#E8E1DF]">✕</button>
       </div>
       {children}

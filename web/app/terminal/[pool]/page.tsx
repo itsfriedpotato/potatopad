@@ -223,14 +223,14 @@ export default function PoolPage() {
         </div>
         <div className="space-y-4">
           <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5">
-            <div className="mb-3 text-sm font-bold text-[#E8E1DF]">Pool stats</div>
+            <div className="mb-3 text-sm font-bold text-teal-300">Pool stats</div>
             {detail && (
               <>
                 <Stat label="Market cap">{detail.mcapUsd ? usd(detail.mcapUsd) : "—"}</Stat>
                 <Stat label="TVL">{usd(detail.tvlUsd)}</Stat>
                 {isUniV3 && <PoolReserves pool={pool} />}
                 <Stat label="24h Volume">{usd(detail.volumeUsd)}</Stat>
-                <Stat label="24h Fees">{usd(detail.feesUsd)}</Stat>
+                <Stat label="24h Fees"><span className="text-teal-300">{usd(detail.feesUsd)}</span></Stat>
                 <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "—"}</Stat>
                 <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
                 <Stat label="24h Traders">{detail.traders ? detail.traders.toLocaleString() : "—"}</Stat>

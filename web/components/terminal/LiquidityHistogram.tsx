@@ -56,7 +56,7 @@ export default function LiquidityHistogram({ pool }: { pool: string }) {
     const rects = bins.map((b, i) => {
       const h = Math.max(0, (Number(BigInt(b.liquidity)) / max) * (H - 4));
       if (b.side === "current") currentX = i * bw + bw / 2;
-      const fill = b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
+      const fill = b.side === "token1" ? "#2DD4BF" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
       return <rect key={i} x={i * bw} y={H - h} width={Math.max(0.5, bw - 0.4)} height={h} fill={fill} opacity={0.85} />;
     });
     return { rects, currentX, first: bins[0], last: bins[bins.length - 1] };
@@ -78,7 +78,7 @@ export default function LiquidityHistogram({ pool }: { pool: string }) {
         </span>
         {view && (
           <span className="text-[10px] text-[#78716C]">
-            <span className="text-[#34D399]">{view.token1.symbol}</span> ·{" "}
+            <span className="text-[#2DD4BF]">{view.token1.symbol}</span> ·{" "}
             <span className="text-[#FBBF24]">{view.token0.symbol}</span> · price{" "}
             {fmtPrice(view.currentPrice)}
           </span>

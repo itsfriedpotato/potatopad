@@ -163,7 +163,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
   return (
     <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-4">
       <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-[#E8E1DF]">Your positions ({mine.length})</span>
+        <span className="text-sm font-bold text-teal-300">Your positions ({mine.length})</span>
         {withFees.length > 0 && (
           <button
             onClick={collectAll}
@@ -199,7 +199,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                 </div>
                 <span
                   title={inRange ? "Current price is inside this range — it holds both tokens and earns fees." : "Current price is outside this range — it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges."}
-                  className={`shrink-0 rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${inRange ? "bg-emerald-500/15 text-emerald-400" : "bg-[#241c14] text-[#8A8079]"}`}
+                  className={`shrink-0 rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${inRange ? "bg-teal-400/15 text-teal-300" : "bg-[#241c14] text-[#8A8079]"}`}
                 >
                   {inRange ? "In range" : "Out of range"}
                 </span>
