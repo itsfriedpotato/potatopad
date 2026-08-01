@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, formatUnits, type Address } from "viem";
 import { useAccount, useReadContract, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { robinhoodChain, WETH_ADDRESSES } from "@/lib/config";
 import { MAX_UINT128, NPM_ABI, sqrtRatioAtTick } from "@/lib/lp";
 import { amountsForLiquidity } from "@/lib/terminal/mintMath";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { tickToPrice } from "@/lib/terminal/v3math";
+
+const WETH = WETH_ADDRESSES[robinhoodChain.id];
 
 /**
  * The connected wallet's Uniswap v3 positions IN THIS POOL: range, current
@@ -121,8 +124,25 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
   const t1Usd = detail ? (same(view.token1.address, detail.token0.address) ? detail.priceUsd : detail.quotePriceUsd) : 0;
   const hasUsd = t0Usd > 0 || t1Usd > 0;
   const usdVal = (a0: bigint, a1: bigint) => Number(formatUnits(a0, dec0)) * t0Usd + Number(formatUnits(a1, dec1)) * t1Usd;
-  // A range boundary in USD-per-token0: tickPrice (token1/token0) * (USD/token1).
-  const priceUsdAt = (tick: number) => tickToPrice(tick, dec0, dec1) * t1Usd;
+  // Price the range in the MEMECOIN's USD price (the non-WETH token), regardless of
+  // on-chain token order, so a WETH-as-token0 pool doesn't show USD-per-WETH or
+  // inverted garbage. baseUsdAt(tick) = USD per the base token at that tick.
+  const baseIsToken0 = !same(view.token0.address, WETH);
+  const baseUsdAt = (tick: number): number => {
+    const p = tickToPrice(tick, dec0, dec1); // token1 per token0
+    if (p <= 0 || !isFinite(p)) return 0;
+    return baseIsToken0 ? p * t1Usd : t0Usd / p; // USD per token0, else USD per token1
+  };
+  // Full-range (whole-curve) positions span the tick extremes; show "Full range"
+  // instead of 1e-44 / 1e36 bounds.
+  const FULL_TICK = 880_000;
+  const rangeLabel = (tl: number, tu: number): string => {
+    if (!hasUsd) return `${fmtPrice(tickToPrice(tl, dec0, dec1))} – ${fmtPrice(tickToPrice(tu, dec0, dec1))}`;
+    if (tl <= -FULL_TICK && tu >= FULL_TICK) return "Full range";
+    const a = baseUsdAt(tl);
+    const b = baseUsdAt(tu);
+    return `${usd(Math.min(a, b))} – ${usd(Math.max(a, b))}`;
+  };
 
   const collectArgs = (id: bigint) => ({ tokenId: id, recipient: user, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 }) as const;
   const hasFee = (i: number) => {
@@ -166,34 +186,32 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
           const fee1 = fee?.[1] ?? 0n;
           const hasFees = fee0 > 0n || fee1 > 0n;
           return (
-            <div key={String(p.id)} className="rounded-lg border border-[#2a2119] bg-[#141110] p-2 text-xs">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="font-mono text-[#A8A29E]">
-                  {hasUsd
-                    ? `${usd(priceUsdAt(tl))} – ${usd(priceUsdAt(tu))}`
-                    : `${fmtPrice(tickToPrice(tl, dec0, dec1))} – ${fmtPrice(tickToPrice(tu, dec0, dec1))}`}
-                </span>
+            <div key={String(p.id)} className={`rounded-xl border border-[#2a2119] bg-[#1c1712] p-3 text-xs ${inRange ? "" : "opacity-80"}`}>
+              <div className="mb-2 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-[11px] text-[#8A8079]">{rangeLabel(tl, tu)}</div>
+                  <div
+                    className="mt-0.5 font-mono text-[15px] font-bold tabular-nums text-[#E8E1DF]"
+                    title={`${trim(amount0, dec0)} ${view.token0.symbol} + ${trim(amount1, dec1)} ${view.token1.symbol}`}
+                  >
+                    {hasUsd ? usd(usdVal(amount0, amount1)) : `${trim(amount0, dec0)} ${view.token0.symbol}`}
+                  </div>
+                </div>
                 <span
                   title={inRange ? "Current price is inside this range — it holds both tokens and earns fees." : "Current price is outside this range — it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges."}
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${inRange ? "bg-emerald-500/15 text-emerald-400" : "bg-[#241c14] text-[#78716C]"}`}
+                  className={`shrink-0 rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${inRange ? "bg-emerald-500/15 text-emerald-400" : "bg-[#241c14] text-[#8A8079]"}`}
                 >
-                  {inRange ? "in range" : "out of range"}
+                  {inRange ? "In range" : "Out of range"}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between font-mono tabular-nums">
-                <span className="text-[#E8E1DF]">{hasUsd ? usd(usdVal(amount0, amount1)) : `${trim(amount0, dec0)} ${view.token0.symbol}`}</span>
-                <span className="text-[10px] text-[#78716C]">
-                  {trim(amount0, dec0)} {view.token0.symbol} + {trim(amount1, dec1)} {view.token1.symbol}
-                </span>
-              </div>
-              <div className="mt-1 flex items-center justify-between">
+              <div className="flex items-center justify-between">
                 <span className="text-[10px] text-[#78716C]" title={`${trim(fee0, dec0)} ${view.token0.symbol} · ${trim(fee1, dec1)} ${view.token1.symbol}`}>
                   fees {hasUsd ? usd(usdVal(fee0, fee1)) : `${trim(fee0, dec0)} ${view.token0.symbol} · ${trim(fee1, dec1)} ${view.token1.symbol}`}
                 </span>
                 <button
                   disabled={!hasFees || isPending}
                   onClick={() => writeContract({ address: NPM, abi: NPM_ABI, functionName: "collect", args: [collectArgs(p.id)] })}
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${hasFees && !isPending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed bg-[#1e1810] text-[#57534E]"}`}
+                  className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${hasFees && !isPending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed text-[#57534E]"}`}
                 >
                   {isPending ? "…" : "Collect"}
                 </button>

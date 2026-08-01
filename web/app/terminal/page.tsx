@@ -147,7 +147,7 @@ const sortValue = (r: PoolRow, k: SortKey): number => {
 // ---- page -----------------------------------------------------------------
 
 export default function TerminalPage() {
-  const [tab, setTab] = useState<PoolTab | "favorites">("top");
+  const [tab, setTab] = useState<PoolTab | "favorites">("trending");
   const [win, setWin] = useState<Window>("24h");
   const [rows, setRows] = useState<PoolRow[]>([]);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
