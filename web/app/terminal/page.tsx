@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
+import { ScreenerSkeleton } from "@/components/terminal/Skeleton";
 import { UNIV3_DEX, type PoolRow, type Protocol, type PoolTab, type Window } from "@/lib/terminal/providers/types";
 
 /**
@@ -90,8 +91,8 @@ function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
 const VERSION_STYLE: Record<Protocol, string> = {
   v4: "bg-violet-500/15 text-violet-300",
   v3: "bg-sky-500/15 text-sky-300",
-  v2: "bg-white/[0.06] text-[#A8A29E]",
-  other: "bg-white/[0.06] text-[#78716C]",
+  v2: "bg-[#241c14] text-[#A8A29E]",
+  other: "bg-[#241c14] text-[#78716C]",
 };
 /** Short protocol label; a non-Uniswap dex shows its family (pons, curve, …). */
 const shortDex = (dex: string): string => dex.replace(/-robinhood$/, "").slice(0, 12);
@@ -289,7 +290,7 @@ export default function TerminalPage() {
               className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 win === w
                   ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
-                  : "border-white/[0.08] text-[#78716C] hover:text-[#A8A29E]"
+                  : "border-[#352a1f] text-[#78716C] hover:text-[#A8A29E]"
               }`}
             >
               {w}
@@ -301,11 +302,11 @@ export default function TerminalPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search symbol or address…"
-          className="ml-auto w-full max-w-[240px] rounded-lg border border-white/[0.08] bg-[#221F1E] px-3 py-1.5 text-xs text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-amber-500/60"
+          className="ml-auto w-full max-w-[240px] rounded-lg border border-[#352a1f] bg-[#221F1E] px-3 py-1.5 text-xs text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-amber-500/60"
         />
       </div>
 
-      {state === "loading" && <p className="py-10 text-center text-sm text-[#78716C]">loading pools…</p>}
+      {state === "loading" && <ScreenerSkeleton />}
       {state === "error" && <p className="py-10 text-center text-sm text-red-400">error: {err}</p>}
       {state === "ok" && visible.length === 0 && (
         <p className="py-10 text-center text-sm text-[#78716C]">
@@ -314,10 +315,10 @@ export default function TerminalPage() {
       )}
 
       {state === "ok" && visible.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+        <div className="overflow-x-auto rounded-xl border border-[#2a2119]">
           <table className="w-full min-w-[1080px] border-collapse text-sm">
             <thead>
-              <tr className="border-b border-white/[0.06] text-[11px] uppercase tracking-wider text-[#78716C]">
+              <tr className="border-b border-[#2a2119] text-[11px] uppercase tracking-wider text-[#78716C]">
                 <Th className="w-8 pl-3 text-left">#</Th>
                 <Th className="text-left">Pool</Th>
                 <Th className="text-center">Trend</Th>
@@ -338,7 +339,7 @@ export default function TerminalPage() {
               {visible.map((r, i) => {
                 const faved = favs.has(r.address);
                 return (
-                  <tr key={r.address} className="border-b border-white/[0.04] transition-colors hover:bg-white/[0.02]">
+                  <tr key={r.address} className="border-b border-[#221b14] transition-colors hover:bg-[#1a140e]">
                     <td className="py-2 pl-3 text-left">
                       <button
                         onClick={() => toggleFav(r.address)}
@@ -361,7 +362,7 @@ export default function TerminalPage() {
                           <span className="text-[#57534E]">/</span>
                           {r.token1.symbol}
                         </span>
-                        <span className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-amber-400/90">
+                        <span className="rounded bg-[#241c14] px-1 py-0.5 text-[10px] text-amber-400/90">
                           {feeLabel(r.feeTier)}
                         </span>
                         <VersionBadge version={r.version} dex={r.dex} />
@@ -400,7 +401,7 @@ export default function TerminalPage() {
                         <button
                           disabled
                           title={!canTrade(r) ? (r.version === "v4" ? "Uniswap v4 pool — trading coming" : "Uniswap v3 pools only") : "WETH-paired pools only"}
-                          className="cursor-not-allowed rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-semibold text-[#57534E]"
+                          className="cursor-not-allowed rounded-md border border-[#352a1f] px-2 py-1 text-[10px] font-semibold text-[#57534E]"
                         >
                           <span aria-hidden>⚡</span>
                         </button>
@@ -431,7 +432,7 @@ export default function TerminalPage() {
 
 function StatCard({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
   return (
-    <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+    <div className="rounded-lg border border-[#2a2119] bg-[#17120d] px-3 py-2">
       <div className="text-[10px] uppercase tracking-wider text-[#78716C]">{label}</div>
       <div className={`mt-0.5 font-mono text-base font-semibold tabular-nums ${accent ? "text-emerald-400/90" : "text-[#E8E1DF]"}`}>
         {value}

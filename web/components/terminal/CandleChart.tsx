@@ -113,8 +113,8 @@ export default function CandleChart({ pool }: { pool: string }) {
   }, [pool, res]);
 
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09]">
-      <div className="flex items-center gap-1 border-b border-white/[0.06] px-2 py-1.5">
+    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09]">
+      <div className="flex items-center gap-1 border-b border-[#2a2119] px-2 py-1.5">
         {RES.map((r) => (
           <button
             key={r.id}

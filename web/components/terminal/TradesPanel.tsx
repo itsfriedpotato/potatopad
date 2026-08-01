@@ -60,7 +60,7 @@ export default function TradesPanel({ pool }: { pool: string }) {
   }, [pool]);
 
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
+    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
       <div className="mb-2 text-xs font-semibold text-[#E8E1DF]">Recent trades</div>
       {state === "loading" && <p className="py-8 text-center text-xs text-[#57534E]">loading trades…</p>}
       {state === "error" && <p className="py-8 text-center text-xs text-red-400">trades unavailable</p>}
@@ -81,7 +81,7 @@ export default function TradesPanel({ pool }: { pool: string }) {
             </thead>
             <tbody className="font-mono tabular-nums">
               {trades.map((t, i) => (
-                <tr key={`${t.txHash}:${i}`} className="border-t border-white/[0.03]">
+                <tr key={`${t.txHash}:${i}`} className="border-t border-[#1f1811]">
                   <td className="py-1 pr-2 text-left text-[#78716C]">{ago(t.time)}</td>
                   <td className={`py-1 pr-2 text-left font-semibold ${t.side === "buy" ? "text-emerald-400" : "text-red-400"}`}>
                     {t.side}

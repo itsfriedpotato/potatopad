@@ -9,6 +9,7 @@ import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
 import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
+import { PairHeaderSkeleton, Sk } from "@/components/terminal/Skeleton";
 import TradesPanel from "@/components/terminal/TradesPanel";
 import VolumeSpark from "@/components/terminal/VolumeSpark";
 import { UNIV3_DEX, UNIV4_DEX, type PoolDetail } from "@/lib/terminal/providers/types";
@@ -16,7 +17,7 @@ import { UNIV3_DEX, UNIV4_DEX, type PoolDetail } from "@/lib/terminal/providers/
 // Chart is canvas/DOM-only — load client-side to keep it out of SSR.
 const CandleChart = dynamic(() => import("@/components/terminal/CandleChart"), {
   ssr: false,
-  loading: () => <div className="flex h-[404px] items-center justify-center rounded-xl border border-white/[0.06] text-xs text-[#57534E]">loading chart…</div>,
+  loading: () => <Sk className="h-[404px] w-full rounded-xl" />,
 });
 
 const compact = (n: number): string => {
@@ -51,7 +52,7 @@ function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
 
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/[0.04] py-2 text-xs">
+    <div className="flex items-center justify-between border-b border-[#221b14] py-2 text-xs">
       <span className="text-[#78716C]">{label}</span>
       <span className="font-mono tabular-nums text-[#E8E1DF]">{children}</span>
     </div>
@@ -150,18 +151,18 @@ export default function PoolPage() {
               <Avatar symbol={detail.token0.symbol} logo={detail.token0.logo} />
               <Avatar symbol={detail.token1.symbol} logo={detail.token1.logo} />
             </div>
-            <h1 className="text-lg font-bold text-[#E8E1DF]">
+            <h1 className="text-xl font-extrabold tracking-tight text-[#E8E1DF]">
               {detail.token0.symbol}<span className="text-[#57534E]">/</span>{detail.token1.symbol}
             </h1>
-            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-amber-400/90">{feeLabel(detail.feeTier)}</span>
-            <span className="font-mono text-lg tabular-nums text-[#E8E1DF]"><Price n={detail.priceUsd} /></span>
+            <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] text-amber-400/90">{feeLabel(detail.feeTier)}</span>
+            <span className="font-mono text-xl font-bold tabular-nums text-[#E8E1DF]"><Price n={detail.priceUsd} /></span>
             <span className={`text-xs font-medium ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
               {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
             </span>
             {detail.version === "v4" ? (
               <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">V4</span>
             ) : detail.dex && detail.version !== "v3" ? (
-              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#A8A29E]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
+              <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#A8A29E]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
             ) : null}
             {isUniV3 && apeable(detail.token0, detail.token1).ok && (
               <button
@@ -172,8 +173,10 @@ export default function PoolPage() {
               </button>
             )}
           </>
+        ) : state === "error" ? (
+          <h1 className="text-lg font-bold text-[#78716C]">Pool not found</h1>
         ) : (
-          <h1 className="text-lg font-bold text-[#78716C]">{state === "error" ? "Pool not found" : "Loading pool…"}</h1>
+          <PairHeaderSkeleton />
         )}
       </div>
 
@@ -203,7 +206,7 @@ export default function PoolPage() {
               ) : canShowHistogram ? (
                 <LiquidityHistogram pool={pool} />
               ) : (
-                <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-4 text-center text-xs text-[#78716C]">
+                <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-4 text-center text-xs text-[#78716C]">
                   Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
                 </div>
               )}
@@ -211,7 +214,7 @@ export default function PoolPage() {
           )}
         </div>
         <div className="space-y-3">
-        <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
+        <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
           <div className="mb-1 text-xs font-semibold text-[#E8E1DF]">Pool stats</div>
           {detail && (
             <>
@@ -231,14 +234,14 @@ export default function PoolPage() {
                     onClick={() => setAddMode((v) => !v)}
                     className={`w-full rounded-lg py-2 text-xs font-semibold transition-colors ${
                       addMode
-                        ? "border border-white/[0.08] text-[#A8A29E] hover:text-[#E8E1DF]"
+                        ? "border border-[#352a1f] text-[#A8A29E] hover:text-[#E8E1DF]"
                         : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
                     }`}
                   >
                     {addMode ? "Cancel" : "+ Add Liquidity"}
                   </button>
                 ) : (
-                  <div className="rounded-lg border border-white/[0.08] py-2 text-center text-[11px] text-[#78716C]">
+                  <div className="rounded-lg border border-[#352a1f] py-2 text-center text-[11px] text-[#78716C]">
                     {isUniV4 ? "v4 LP coming soon" : "LP available on Uniswap v3 pools"}
                   </div>
                 )}

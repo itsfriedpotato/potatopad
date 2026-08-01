@@ -68,7 +68,7 @@ export default function ApeInModal({
             chainId={robinhoodChain.id}
           />
         ) : (
-          <div className="rounded-xl border border-white/[0.08] bg-[#0C0A09] p-5 text-center text-xs text-[#78716C]">
+          <div className="rounded-xl border border-[#352a1f] bg-[#0C0A09] p-5 text-center text-xs text-[#78716C]">
             In-app swaps currently support WETH-paired pools only. {token0.symbol}/{token1.symbol} is quoted in a non-WETH
             asset, so trade it on the pool's DEX directly for now.
           </div>

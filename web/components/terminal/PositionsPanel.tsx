@@ -141,14 +141,14 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
   };
 
   return (
-    <div className="mt-3 rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
+    <div className="mt-3 rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-semibold text-[#E8E1DF]">Your positions ({mine.length})</span>
         {withFees.length > 0 && (
           <button
             onClick={collectAll}
             disabled={isPending}
-            className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${isPending ? "cursor-not-allowed bg-white/[0.04] text-[#57534E]" : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"}`}
+            className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${isPending ? "cursor-not-allowed bg-[#1e1810] text-[#57534E]" : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"}`}
           >
             {isPending ? "…" : `Collect all (${withFees.length})`}
           </button>
@@ -166,7 +166,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
           const fee1 = fee?.[1] ?? 0n;
           const hasFees = fee0 > 0n || fee1 > 0n;
           return (
-            <div key={String(p.id)} className="rounded-lg border border-white/[0.06] bg-[#141110] p-2 text-xs">
+            <div key={String(p.id)} className="rounded-lg border border-[#2a2119] bg-[#141110] p-2 text-xs">
               <div className="mb-1 flex items-center justify-between">
                 <span className="font-mono text-[#A8A29E]">
                   {hasUsd
@@ -175,7 +175,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                 </span>
                 <span
                   title={inRange ? "Current price is inside this range — it holds both tokens and earns fees." : "Current price is outside this range — it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges."}
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${inRange ? "bg-emerald-500/15 text-emerald-400" : "bg-white/[0.06] text-[#78716C]"}`}
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${inRange ? "bg-emerald-500/15 text-emerald-400" : "bg-[#241c14] text-[#78716C]"}`}
                 >
                   {inRange ? "in range" : "out of range"}
                 </span>
@@ -193,7 +193,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                 <button
                   disabled={!hasFees || isPending}
                   onClick={() => writeContract({ address: NPM, abi: NPM_ABI, functionName: "collect", args: [collectArgs(p.id)] })}
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${hasFees && !isPending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed bg-white/[0.04] text-[#57534E]"}`}
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${hasFees && !isPending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed bg-[#1e1810] text-[#57534E]"}`}
                 >
                   {isPending ? "…" : "Collect"}
                 </button>

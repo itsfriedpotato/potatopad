@@ -8,6 +8,7 @@ import { NPM_ABI } from "@/lib/lp";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { computeMintAmounts, sidesForRange, withSlippageFloor } from "@/lib/terminal/mintMath";
 import { computeStrategy, strategyPreview, type Shape } from "@/lib/terminal/strategy";
+import { Sk } from "@/components/terminal/Skeleton";
 import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/lib/terminal/v3math";
 
 /** Canonical NonfungiblePositionManager on Robinhood (same for every v3 pool). */
@@ -143,7 +144,19 @@ export default function AddLiquidityPanel({
     }
   }, [confirmed, refetchReads, resetWrite, loadHistogram]);
 
-  if (state === "loading") return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-[#57534E]">reading ticks…</p></Shell>;
+  if (state === "loading")
+    return (
+      <Shell onClose={onClose}>
+        <div className="space-y-3">
+          <Sk className="h-[170px] w-full rounded-xl" />
+          <div className="grid grid-cols-2 gap-2">
+            <Sk className="h-16 rounded-lg" />
+            <Sk className="h-16 rounded-lg" />
+          </div>
+          <Sk className="h-10 w-full rounded-lg" />
+        </div>
+      </Shell>
+    );
   if (state === "error" || !view || !geo || lower == null || upper == null)
     return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-red-400">liquidity data unavailable</p></Shell>;
 
@@ -388,12 +401,12 @@ export default function AddLiquidityPanel({
       {/* min / max inputs */}
       <div className="mt-3 grid grid-cols-2 gap-2">
         {(["lower", "upper"] as const).map((which) => (
-          <div key={which} className="rounded-lg border border-white/[0.08] bg-[#221F1E] p-2">
+          <div key={which} className="rounded-lg border border-[#352a1f] bg-[#221F1E] p-2">
             <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-[#78716C]">
               <span>{which === "lower" ? "Min" : "Max"} {showMcap ? "mcap" : "price"}</span>
               <span className="flex gap-1">
-                <button onClick={() => step(which, -0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">−</button>
-                <button onClick={() => step(which, 0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">+</button>
+                <button onClick={() => step(which, -0.01)} className="rounded bg-[#241c14] px-1 leading-none hover:text-[#E8E1DF]">−</button>
+                <button onClick={() => step(which, 0.01)} className="rounded bg-[#241c14] px-1 leading-none hover:text-[#E8E1DF]">+</button>
               </span>
             </div>
             <div className="flex items-center">
@@ -414,9 +427,9 @@ export default function AddLiquidityPanel({
 
       <div className="mt-2 flex items-center justify-between text-[11px]">
         <div className="flex items-center gap-2">
-          <button onClick={setFullRange} className="rounded-md border border-white/[0.08] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
+          <button onClick={setFullRange} className="rounded-md border border-[#352a1f] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
           {canMcap && (
-            <div className="flex overflow-hidden rounded-md border border-white/[0.08]">
+            <div className="flex overflow-hidden rounded-md border border-[#352a1f]">
               {(["mcap", "price"] as const).map((u) => (
                 <button
                   key={u}
@@ -435,7 +448,7 @@ export default function AddLiquidityPanel({
       </div>
 
       {/* deposit amounts */}
-      <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3">
+      <div className="mt-3 space-y-2 border-t border-[#2a2119] pt-3">
         {/* strategy shape: single position, or split across N weighted positions */}
         <div className="flex flex-wrap items-center gap-1">
           {(["single", "spot", "curve", "bidask", "optimize"] as const).map((m) => (
@@ -444,7 +457,7 @@ export default function AddLiquidityPanel({
               onClick={() => setMode(m)}
               title={m === "spot" ? "Uniform across the range" : m === "curve" ? "Concentrated at the current price" : m === "bidask" ? "Weighted to the range edges" : m === "optimize" ? "Mirrors the pool's live liquidity" : "One position"}
               className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
-                mode === m ? "bg-amber-500 text-[#0C0A09]" : "bg-white/[0.06] text-[#A8A29E] hover:text-[#E8E1DF]"
+                mode === m ? "bg-amber-500 text-[#0C0A09]" : "bg-[#241c14] text-[#A8A29E] hover:text-[#E8E1DF]"
               }`}
             >
               {m === "single" ? "Single" : m === "spot" ? "Spot" : m === "curve" ? "Curve" : m === "bidask" ? "Bid-Ask" : "Optimize"}
@@ -452,9 +465,9 @@ export default function AddLiquidityPanel({
           ))}
           {strat && (
             <span className="ml-auto flex items-center gap-1.5 text-[11px] text-[#A8A29E]">
-              <button onClick={() => setN((v) => Math.max(2, v - 1))} className="rounded bg-white/[0.06] px-1.5 leading-none hover:text-[#E8E1DF]">−</button>
+              <button onClick={() => setN((v) => Math.max(2, v - 1))} className="rounded bg-[#241c14] px-1.5 leading-none hover:text-[#E8E1DF]">−</button>
               <span className="font-mono tabular-nums">{strat.capacity}</span>
-              <button onClick={() => setN((v) => Math.min(15, v + 1))} className="rounded bg-white/[0.06] px-1.5 leading-none hover:text-[#E8E1DF]">+</button>
+              <button onClick={() => setN((v) => Math.min(15, v + 1))} className="rounded bg-[#241c14] px-1.5 leading-none hover:text-[#E8E1DF]">+</button>
               <span className="text-[#78716C]">positions</span>
             </span>
           )}
@@ -488,7 +501,7 @@ export default function AddLiquidityPanel({
           // "max" on the ETH side keeps a little back for gas (you can't spend it all).
           const maxRaw = useEthHere ? (ethBal > ETH_GAS_RESERVE ? ethBal - ETH_GAS_RESERVE : 0n) : shownBal;
           return (
-            <div key={tk} className={`rounded-lg border border-white/[0.08] bg-[#221F1E] p-2 ${disabled ? "opacity-40" : ""}`}>
+            <div key={tk} className={`rounded-lg border border-[#352a1f] bg-[#221F1E] p-2 ${disabled ? "opacity-40" : ""}`}>
               <div className="flex items-center gap-2">
                 <input
                   disabled={disabled}
@@ -505,7 +518,7 @@ export default function AddLiquidityPanel({
                   <button
                     onClick={() => setPayWithEth((v) => !v)}
                     title="Deposit native ETH (wrapped in the tx, no approval) or wrapped WETH"
-                    className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-sm font-medium text-[#E8E1DF] transition-colors hover:bg-white/[0.12]"
+                    className="shrink-0 rounded bg-[#241c14] px-1.5 py-0.5 text-sm font-medium text-[#E8E1DF] transition-colors hover:bg-[#2e251b]"
                   >
                     {useEthHere ? "ETH" : "WETH"} <span className="text-[9px] text-[#78716C]">⇄</span>
                   </button>
@@ -527,13 +540,13 @@ export default function AddLiquidityPanel({
         {confirmed && <div className="text-center text-[10px] text-emerald-400">position minted ✓</div>}
 
         {!isConnected ? (
-          <div className="rounded-lg border border-white/[0.06] py-2 text-center text-[11px] text-[#78716C]">Connect your wallet (top right) to deposit</div>
+          <div className="rounded-lg border border-[#2a2119] py-2 text-center text-[11px] text-[#78716C]">Connect your wallet (top right) to deposit</div>
         ) : !hasAmount ? (
-          <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Enter an amount</button>
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#1e1810] py-2 text-xs font-semibold text-[#57534E]">Enter an amount</button>
         ) : badRatio ? (
-          <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Adjust range or amount</button>
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#1e1810] py-2 text-xs font-semibold text-[#57534E]">Adjust range or amount</button>
         ) : insufficient ? (
-          <button disabled className="w-full cursor-not-allowed rounded-lg bg-white/[0.04] py-2 text-xs font-semibold text-[#57534E]">Insufficient balance</button>
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#1e1810] py-2 text-xs font-semibold text-[#57534E]">Insufficient balance</button>
         ) : needApprove0 ? (
           <button onClick={() => approve(view.token0.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
             {busy ? "Approving…" : `Approve ${view.token0.symbol}`}

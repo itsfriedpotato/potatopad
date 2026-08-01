@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { PoolLiquidityView } from "@/lib/terminal/providers/types";
+import { Sk } from "@/components/terminal/Skeleton";
 
 /**
  * Liquidity-distribution histogram (Meteora-style): one bar per price bin,
@@ -62,7 +63,7 @@ export default function LiquidityHistogram({ pool }: { pool: string }) {
   }, [view]);
 
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0C0A09] p-3">
+    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
       <div className="mb-2 flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-[#E8E1DF]">
           Liquidity distribution
@@ -92,7 +93,7 @@ export default function LiquidityHistogram({ pool }: { pool: string }) {
           </span>
         </div>
       )}
-      {state === "loading" && <p className="py-8 text-center text-xs text-[#57534E]">reading ticks…</p>}
+      {state === "loading" && <Sk className="h-[150px] w-full rounded-lg" />}
       {state === "error" && <p className="py-8 text-center text-xs text-red-400">histogram unavailable</p>}
       {state === "ok" && bars && (
         <>
