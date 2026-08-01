@@ -116,6 +116,8 @@ export default function AddLiquidityPanel({
   // which is what most people hold and removes the WETH approval. Default on.
   const [payWithEth, setPayWithEth] = useState(true);
   const { data: ethBalData } = useBalance({ address: user, query: { enabled: !!user, refetchInterval: 15_000 } });
+  // Show the range in market cap (memecoin-native) or per-token price.
+  const [unit, setUnit] = useState<"price" | "mcap">("mcap");
   const t0 = view?.token0.address;
   const t1 = view?.token1.address;
   const { data: reads, refetch: refetchReads } = useReadContracts({
@@ -173,6 +175,24 @@ export default function AddLiquidityPanel({
   const toDisp = (wethPrice: number) => (usdMult ? wethPrice * usdMult : wethPrice);
   const fromDisp = (dispVal: number) => (usdMult ? dispVal / usdMult : dispVal);
   const fmtDisp = (wethPrice: number) => (usdMult ? `$${plain(toDisp(wethPrice))}` : plain(wethPrice));
+
+  // Market cap = (USD per token0) * token0 supply. Valid only when token0 IS the
+  // pool's base token, so detail.mcapUsd is token0's cap; then mcap is a linear
+  // rescale of price and the picker can show either unit.
+  const isBaseToken0 = !!detail && same(view.token0.address, detail.token0.address);
+  const supply = isBaseToken0 && detail?.mcapUsd && token0Usd > 0 ? detail.mcapUsd / token0Usd : 0;
+  const canMcap = supply > 0;
+  const showMcap = unit === "mcap" && canMcap;
+  const compactNum = (v: number): string => {
+    const a = Math.abs(v);
+    if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+    if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+    if (a >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+    return v.toFixed(v >= 1 ? 0 : 2);
+  };
+  const mcapAt = (wethPrice: number) => toDisp(wethPrice) * supply;
+  const dispVal = (wethPrice: number) => (showMcap ? compactNum(mcapAt(wethPrice)) : plain(toDisp(wethPrice)));
+  const fmtHeadline = (wethPrice: number) => (showMcap ? `$${compactNum(mcapAt(wethPrice))}` : fmtDisp(wethPrice));
 
   // deposit amounts: which token(s) the range needs, and the auto-filled pairing
   const rangeSide = sidesForRange(view.currentTick, lower, upper);
@@ -285,10 +305,18 @@ export default function AddLiquidityPanel({
     dragRef.current = null;
   };
 
-  const setFromPrice = (which: "lower" | "upper", raw: string) => {
-    const v = parseFloat(raw.replace(/[$,\s]/g, ""));
+  // Parse a typed value, accepting k/m/b suffixes (for market caps like "2.3m").
+  const parseNum = (raw: string): number => {
+    const m = raw.replace(/[$,\s]/g, "").match(/^([\d.]+)\s*([kmb])?$/i);
+    if (!m) return NaN;
+    const mult = ({ k: 1e3, m: 1e6, b: 1e9 } as Record<string, number>)[(m[2] || "").toLowerCase()] ?? 1;
+    return parseFloat(m[1]) * mult;
+  };
+  const setFromValue = (which: "lower" | "upper", raw: string) => {
+    const v = parseNum(raw);
     if (!isFinite(v) || v <= 0) return;
-    const wethPrice = fromDisp(v); // display value (USD) -> token1/token0 for the tick
+    // In mcap mode divide by supply to get USD-per-token0; price mode is already it.
+    const wethPrice = fromDisp(showMcap ? v / supply : v);
     const tick = nearestUsableTick(priceToTick(wethPrice, dec0, dec1), spacing);
     if (which === "lower") setLower(Math.min(tick, upper - spacing));
     else setUpper(Math.max(tick, lower + spacing));
@@ -362,7 +390,7 @@ export default function AddLiquidityPanel({
         {(["lower", "upper"] as const).map((which) => (
           <div key={which} className="rounded-lg border border-white/[0.08] bg-[#221F1E] p-2">
             <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-[#78716C]">
-              <span>{which === "lower" ? "Min price" : "Max price"}</span>
+              <span>{which === "lower" ? "Min" : "Max"} {showMcap ? "mcap" : "price"}</span>
               <span className="flex gap-1">
                 <button onClick={() => step(which, -0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">−</button>
                 <button onClick={() => step(which, 0.01)} className="rounded bg-white/[0.06] px-1 leading-none hover:text-[#E8E1DF]">+</button>
@@ -371,23 +399,38 @@ export default function AddLiquidityPanel({
             <div className="flex items-center">
               {usdMult ? <span className="text-sm text-[#78716C]">$</span> : null}
               <input
-                key={which === "lower" ? lower : upper}
-                defaultValue={plain(toDisp(which === "lower" ? minPrice : maxPrice))}
+                key={`${which}-${which === "lower" ? lower : upper}-${unit}`}
+                defaultValue={dispVal(which === "lower" ? minPrice : maxPrice)}
                 inputMode="decimal"
-                onBlur={(e) => setFromPrice(which, e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && setFromPrice(which, (e.target as HTMLInputElement).value)}
+                onBlur={(e) => setFromValue(which, e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && setFromValue(which, (e.target as HTMLInputElement).value)}
                 className="w-full bg-transparent font-mono text-sm tabular-nums text-[#E8E1DF] outline-none"
               />
             </div>
-            <div className="text-[10px] text-[#57534E]">{denomLabel}</div>
+            <div className="text-[10px] text-[#57534E]">{showMcap ? `market cap · ${view.token0.symbol}` : denomLabel}</div>
           </div>
         ))}
       </div>
 
       <div className="mt-2 flex items-center justify-between text-[11px]">
-        <button onClick={setFullRange} className="rounded-md border border-white/[0.08] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
+        <div className="flex items-center gap-2">
+          <button onClick={setFullRange} className="rounded-md border border-white/[0.08] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
+          {canMcap && (
+            <div className="flex overflow-hidden rounded-md border border-white/[0.08]">
+              {(["mcap", "price"] as const).map((u) => (
+                <button
+                  key={u}
+                  onClick={() => setUnit(u)}
+                  className={`px-1.5 py-1 text-[10px] font-semibold transition-colors ${unit === u ? "bg-amber-500 text-[#0C0A09]" : "text-[#78716C] hover:text-[#A8A29E]"}`}
+                >
+                  {u === "mcap" ? "MCap" : "Price"}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <span className="text-[#78716C]">
-          current <span className="font-mono text-[#E8E1DF]">{fmtDisp(view.currentPrice)}</span>
+          current <span className="font-mono text-[#E8E1DF]">{fmtHeadline(view.currentPrice)}</span>
         </span>
       </div>
 
