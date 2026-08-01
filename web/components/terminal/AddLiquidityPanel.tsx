@@ -127,6 +127,9 @@ export default function AddLiquidityPanel({
       refetchReads();
       resetWrite();
       loadHistogram(false); // refresh sqrtPriceX96 for the next action
+      // Nudge PositionsPanel to re-read immediately so freshly-minted positions
+      // appear at once instead of waiting for its 20s poll.
+      window.dispatchEvent(new Event("pp:minted"));
     }
   }, [confirmed, refetchReads, resetWrite, loadHistogram]);
 

@@ -246,7 +246,7 @@ export default function PoolPage() {
             </>
           )}
         </div>
-        <PositionsPanel pool={pool} />
+        <PositionsPanel pool={pool} detail={detail} />
         </div>
       </div>
 
