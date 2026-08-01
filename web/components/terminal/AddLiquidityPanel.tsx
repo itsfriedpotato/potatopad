@@ -135,6 +135,9 @@ export default function AddLiquidityPanel({
     return <Shell onClose={onClose}><p className="py-10 text-center text-xs text-red-400">liquidity data unavailable</p></Shell>;
 
   const spacing = view.tickSpacing;
+  // Pool's live liquidity profile (bins), fed to the "optimize" shape so YOUR
+  // positions mirror where the pool's liquidity actually sits.
+  const profile = geo.bins.map((b) => ({ tickLower: b.tickLower, tickUpper: b.tickUpper, liquidity: Number(BigInt(b.liquidity)) }));
   const dec0 = view.token0.decimals;
   const dec1 = view.token1.decimals;
   const minPrice = tickToPrice(lower, dec0, dec1); // token1 per token0 (internal, exact)
@@ -179,6 +182,7 @@ export default function AddLiquidityPanel({
           n,
           inputSide: effSide,
           inputRaw,
+          profile,
         });
   const amount0Desired = strat ? strat.total0 : mint.amount0;
   const amount1Desired = strat ? strat.total1 : mint.amount1;
@@ -274,7 +278,7 @@ export default function AddLiquidityPanel({
   // Shape-only preview of how the chosen strategy spreads YOUR liquidity across
   // the range (amber overlay). Null for single/"one position". Renders before a
   // deposit is entered, so switching Spot/Curve/Bid-Ask visibly morphs the shape.
-  const preview = mode === "single" ? null : strategyPreview({ tickLower: lower, tickUpper: upper, tickSpacing: spacing, currentTick: view.currentTick, shape: mode, n });
+  const preview = mode === "single" ? null : strategyPreview({ tickLower: lower, tickUpper: upper, tickSpacing: spacing, currentTick: view.currentTick, shape: mode, n, profile });
 
   return (
     <Shell onClose={onClose}>
@@ -357,16 +361,16 @@ export default function AddLiquidityPanel({
       <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3">
         {/* strategy shape: single position, or split across N weighted positions */}
         <div className="flex flex-wrap items-center gap-1">
-          {(["single", "spot", "curve", "bidask"] as const).map((m) => (
+          {(["single", "spot", "curve", "bidask", "optimize"] as const).map((m) => (
             <button
               key={m}
               onClick={() => setMode(m)}
-              title={m === "spot" ? "Uniform across the range" : m === "curve" ? "Concentrated at the current price" : m === "bidask" ? "Weighted to the range edges" : "One position"}
+              title={m === "spot" ? "Uniform across the range" : m === "curve" ? "Concentrated at the current price" : m === "bidask" ? "Weighted to the range edges" : m === "optimize" ? "Mirrors the pool's live liquidity" : "One position"}
               className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
                 mode === m ? "bg-amber-500 text-[#0C0A09]" : "bg-white/[0.06] text-[#A8A29E] hover:text-[#E8E1DF]"
               }`}
             >
-              {m === "single" ? "Single" : m === "spot" ? "Spot" : m === "curve" ? "Curve" : "Bid-Ask"}
+              {m === "single" ? "Single" : m === "spot" ? "Spot" : m === "curve" ? "Curve" : m === "bidask" ? "Bid-Ask" : "Optimize"}
             </button>
           ))}
           {strat && (
@@ -384,7 +388,9 @@ export default function AddLiquidityPanel({
               ? "Spot: liquidity spread evenly across your whole range."
               : mode === "curve"
                 ? "Curve: concentrated near the current price — more fees while price stays put, tighter risk."
-                : "Bid-Ask: weighted to the range edges — for pairs you expect to swing or mean-revert."}
+                : mode === "bidask"
+                  ? "Bid-Ask: weighted to the range edges — for pairs you expect to swing or mean-revert."
+                  : "Optimize: mirrors the pool's live liquidity, so your deposit sits where the market's is."}
           </div>
         )}
         {strat && n > strat.capacity && (
