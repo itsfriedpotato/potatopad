@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeFunctionData, erc20Abi, formatUnits, maxUint256, parseUnits, type Address } from "viem";
-import { useAccount, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { useAccount, useBalance, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { robinhoodChain, WETH_ADDRESSES } from "@/lib/config";
 import { NPM_ABI } from "@/lib/lp";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { computeMintAmounts, sidesForRange, withSlippageFloor } from "@/lib/terminal/mintMath";
@@ -12,6 +13,9 @@ import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/l
 /** Canonical NonfungiblePositionManager on Robinhood (same for every v3 pool). */
 const NPM = "0x73991a25c818bf1f1128deaab1492d45638de0d3" as Address;
 const SLIPPAGE_BPS = 500; // 5% floor on amount*Min, matching the existing LP card
+const WETH = WETH_ADDRESSES[robinhoodChain.id];
+const ETH_GAS_RESERVE = 500_000_000_000_000n; // ~0.0005 ETH kept back for gas on "max"
+const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 /**
  * Add-liquidity range picker (Phase 3b): drag two handles on the liquidity
@@ -108,6 +112,10 @@ export default function AddLiquidityPanel({
   const [amountStr, setAmountStr] = useState("");
   const [mode, setMode] = useState<"single" | Shape>("single");
   const [n, setN] = useState(8);
+  // WETH-paired pools let the user deposit native ETH (wrapped inside the mint),
+  // which is what most people hold and removes the WETH approval. Default on.
+  const [payWithEth, setPayWithEth] = useState(true);
+  const { data: ethBalData } = useBalance({ address: user, query: { enabled: !!user, refetchInterval: 15_000 } });
   const t0 = view?.token0.address;
   const t1 = view?.token1.address;
   const { data: reads, refetch: refetchReads } = useReadContracts({
@@ -143,6 +151,12 @@ export default function AddLiquidityPanel({
   const profile = geo.bins.map((b) => ({ tickLower: b.tickLower, tickUpper: b.tickUpper, liquidity: Number(BigInt(b.liquidity)) }));
   const dec0 = view.token0.decimals;
   const dec1 = view.token1.decimals;
+  // Native-ETH deposit: which side is WETH, and whether the user is paying ETH.
+  const wethIsToken0 = same(view.token0.address, WETH);
+  const wethIsToken1 = same(view.token1.address, WETH);
+  const wethPaired = wethIsToken0 || wethIsToken1;
+  const payEth = wethPaired && payWithEth;
+  const ethBal = ethBalData?.value ?? 0n;
   const minPrice = tickToPrice(lower, dec0, dec1); // token1 per token0 (internal, exact)
   const maxPrice = tickToPrice(upper, dec0, dec1);
 
@@ -200,9 +214,14 @@ export default function AddLiquidityPanel({
   const allow0 = (reads?.[2]?.result as bigint | undefined) ?? 0n;
   const allow1 = (reads?.[3]?.result as bigint | undefined) ?? 0n;
   const badRatio = inputRaw > 0n && (strat ? !strat.ok : !mint.roundTripOk);
-  const needApprove0 = amount0Desired > 0n && allow0 < amount0Desired;
-  const needApprove1 = amount1Desired > 0n && allow1 < amount1Desired;
-  const insufficient = !!reads && (amount0Desired > bal0 || amount1Desired > bal1);
+  // Paying ETH for the WETH side needs no ERC-20 approval on that side.
+  const needApprove0 = amount0Desired > 0n && allow0 < amount0Desired && !(payEth && wethIsToken0);
+  const needApprove1 = amount1Desired > 0n && allow1 < amount1Desired && !(payEth && wethIsToken1);
+  // Balance check: the WETH side is covered by the ETH balance when paying ETH.
+  const eff0Bal = payEth && wethIsToken0 ? ethBal : bal0;
+  const eff1Bal = payEth && wethIsToken1 ? ethBal : bal1;
+  const balReady = !!reads && (!payEth || ethBalData !== undefined);
+  const insufficient = balReady && (amount0Desired > eff0Bal || amount1Desired > eff1Bal);
   const hasAmount = amount0Desired + amount1Desired > 0n;
   const busy = isPending || confirming;
 
@@ -224,12 +243,24 @@ export default function AddLiquidityPanel({
       recipient: user,
       deadline,
     });
+    const mintData = (tl: number, tu: number, a0: bigint, a1: bigint) =>
+      encodeFunctionData({ abi: NPM_ABI, functionName: "mint", args: [params(tl, tu, a0, a1)] });
+    const calls = strat
+      ? strat.mints.map((m) => mintData(m.tickLower, m.tickUpper, m.amount0, m.amount1))
+      : [mintData(lower, upper, amount0Desired, amount1Desired)];
+
+    if (payEth) {
+      // Send the WETH-side amount as native ETH; the NPM wraps it inside each mint
+      // (periphery `pay()` path) and refundETH returns any unused dust. Only the
+      // launched token needed an ERC-20 approval.
+      const value = wethIsToken0 ? amount0Desired : amount1Desired;
+      const refund = encodeFunctionData({ abi: NPM_ABI, functionName: "refundETH" });
+      writeContract({ address: NPM, abi: NPM_ABI, functionName: "multicall", args: [[...calls, refund]], value });
+      return;
+    }
     if (strat) {
       // N positions in one tx: NPM.multicall dispatches each mint against the
       // single approval (delegatecall preserves msg.sender — verified live).
-      const calls = strat.mints.map((m) =>
-        encodeFunctionData({ abi: NPM_ABI, functionName: "mint", args: [params(m.tickLower, m.tickUpper, m.amount0, m.amount1)] }),
-      );
       writeContract({ address: NPM, abi: NPM_ABI, functionName: "multicall", args: [calls] });
       return;
     }
@@ -406,9 +437,13 @@ export default function AddLiquidityPanel({
         {(["token0", "token1"] as const).map((tk) => {
           const meta = tk === "token0" ? view.token0 : view.token1;
           const disp = tk === "token0" ? disp0 : disp1;
-          const bal = tk === "token0" ? bal0 : bal1;
           const d = tk === "token0" ? dec0 : dec1;
           const disabled = rangeSide !== "both" && rangeSide !== tk;
+          const isWethSide = wethPaired && ((tk === "token0" && wethIsToken0) || (tk === "token1" && wethIsToken1));
+          const useEthHere = isWethSide && payEth;
+          const shownBal = useEthHere ? ethBal : tk === "token0" ? bal0 : bal1;
+          // "max" on the ETH side keeps a little back for gas (you can't spend it all).
+          const maxRaw = useEthHere ? (ethBal > ETH_GAS_RESERVE ? ethBal - ETH_GAS_RESERVE : 0n) : shownBal;
           return (
             <div key={tk} className={`rounded-lg border border-white/[0.08] bg-[#221F1E] p-2 ${disabled ? "opacity-40" : ""}`}>
               <div className="flex items-center gap-2">
@@ -423,12 +458,22 @@ export default function AddLiquidityPanel({
                   }}
                   className="min-w-0 flex-1 bg-transparent font-mono text-base tabular-nums text-[#E8E1DF] outline-none"
                 />
-                <span className="shrink-0 text-sm font-medium text-[#E8E1DF]">{meta.symbol}</span>
+                {isWethSide ? (
+                  <button
+                    onClick={() => setPayWithEth((v) => !v)}
+                    title="Deposit native ETH (wrapped in the tx, no approval) or wrapped WETH"
+                    className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-sm font-medium text-[#E8E1DF] transition-colors hover:bg-white/[0.12]"
+                  >
+                    {useEthHere ? "ETH" : "WETH"} <span className="text-[9px] text-[#78716C]">⇄</span>
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-sm font-medium text-[#E8E1DF]">{meta.symbol}</span>
+                )}
               </div>
               {isConnected && !disabled && (
                 <div className="mt-0.5 flex justify-end gap-1 text-[10px] text-[#78716C]">
-                  <span>bal {trimAmt(bal, d)}</span>
-                  <button onClick={() => { setSide(tk); setAmountStr(formatUnits(bal, d)); }} className="text-amber-400/80 hover:text-amber-300">max</button>
+                  <span>bal {trimAmt(shownBal, d)}</span>
+                  <button onClick={() => { setSide(tk); setAmountStr(formatUnits(maxRaw, d)); }} className="text-amber-400/80 hover:text-amber-300">max</button>
                 </div>
               )}
             </div>
@@ -461,6 +506,7 @@ export default function AddLiquidityPanel({
         )}
         <div className="text-center text-[10px] text-[#57534E]">
           {strat ? `${hasAmount ? strat.binCount : strat.capacity} positions in one tx · ` : ""}{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet
+          {payEth ? " · ETH wrapped in-tx, no WETH approval" : ""}
         </div>
       </div>
     </Shell>
