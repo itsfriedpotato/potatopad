@@ -229,14 +229,40 @@ export default function TerminalPage() {
   const onSort = (key: SortKey) =>
     setSort((s) => (s?.key === key ? { key, dir: s.dir === "desc" ? "asc" : "desc" } : { key, dir: "desc" }));
 
+  // Aggregate stats across the rows currently shown (respects search / favorites
+  // / window). TVL and fees are per-pool so summing is honest; we never sum mcap
+  // (it is per-token and repeats across a token's fee tiers).
+  const stats = useMemo(() => {
+    let tvl = 0;
+    let vol = 0;
+    let fees = 0;
+    for (const r of visible) {
+      tvl += r.tvlUsd || 0;
+      vol += r.volumeUsd || 0;
+      fees += r.feesUsd || 0;
+    }
+    return { count: visible.length, tvl, vol, fees };
+  }, [visible]);
+
   return (
-    <div className="min-h-screen bg-[#0C0A09] px-4 py-6 sm:px-6">
+    // The dense screener wants width, but the app layout boxes every page into
+    // max-w-6xl. Break out to a wider, viewport-centered band (capped at the
+    // viewport so it never forces a horizontal scrollbar) just for the terminal.
+    <div className="relative left-1/2 min-h-screen w-[min(1440px,100vw-1rem)] -translate-x-1/2 bg-[#0C0A09] px-3 py-6 sm:px-4">
       {/* header */}
-      <div className="mb-4">
+      <div className="mb-3">
         <h1 className="text-lg font-bold text-[#E8E1DF]">LP Terminal</h1>
         <p className="text-xs text-[#78716C]">
           Robinhood pools · Uniswap v3 &amp; v4 concentrated liquidity via CoinGecko · {visible.length} shown
         </p>
+      </div>
+
+      {/* aggregate stats bar */}
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <StatCard label="Pools shown" value={stats.count.toLocaleString()} />
+        <StatCard label="TVL · shown" value={usd(stats.tvl)} />
+        <StatCard label={`${win} Volume · shown`} value={usd(stats.vol)} />
+        <StatCard label={`${win} Fees · shown`} value={usd(stats.fees)} accent />
       </div>
 
       {/* controls */}
@@ -397,6 +423,19 @@ export default function TerminalPage() {
           onClose={() => setApeRow(null)}
         />
       )}
+    </div>
+  );
+}
+
+// ---- header stat card ------------------------------------------------------
+
+function StatCard({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+      <div className="text-[10px] uppercase tracking-wider text-[#78716C]">{label}</div>
+      <div className={`mt-0.5 font-mono text-base font-semibold tabular-nums ${accent ? "text-emerald-400/90" : "text-[#E8E1DF]"}`}>
+        {value}
+      </div>
     </div>
   );
 }

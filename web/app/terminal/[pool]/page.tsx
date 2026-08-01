@@ -58,6 +58,46 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+interface LiveState {
+  token0: { symbol: string; decimals: number };
+  token1: { symbol: string; decimals: number };
+  reserve0: string;
+  reserve1: string;
+}
+
+/** Live token0/token1 reserves held by the pool contract (v3 only). */
+function PoolReserves({ pool }: { pool: string }) {
+  const [st, setSt] = useState<LiveState | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/terminal/livestate?pool=${pool}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (live && j?.state) setSt(j.state as LiveState);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [pool]);
+  if (!st) return null;
+  // Number(bigint) is lossy above 2^53 but these are display magnitudes fed to
+  // the compact formatter, so the top few significant digits are all that show.
+  const amt = (raw: string, dec: number): string => {
+    try {
+      return compact(Number(BigInt(raw)) / 10 ** dec);
+    } catch {
+      return "—";
+    }
+  };
+  return (
+    <>
+      <Stat label={`${st.token0.symbol} reserve`}>{amt(st.reserve0, st.token0.decimals)}</Stat>
+      <Stat label={`${st.token1.symbol} reserve`}>{amt(st.reserve1, st.token1.decimals)}</Stat>
+    </>
+  );
+}
+
 export default function PoolPage() {
   const params = useParams();
   const pool = String(params.pool ?? "").toLowerCase();
@@ -177,6 +217,7 @@ export default function PoolPage() {
             <>
               <Stat label="Market cap">{detail.mcapUsd ? usd(detail.mcapUsd) : "—"}</Stat>
               <Stat label="TVL">{usd(detail.tvlUsd)}</Stat>
+              {isUniV3 && <PoolReserves pool={pool} />}
               <Stat label="24h Volume">{usd(detail.volumeUsd)}</Stat>
               <Stat label="24h Fees">{usd(detail.feesUsd)}</Stat>
               <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "—"}</Stat>
