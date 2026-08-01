@@ -50,6 +50,41 @@ function weights(shape: Shape, centers: number[], currentTick: number, tl: numbe
   });
 }
 
+export interface PreviewCell {
+  tickLower: number;
+  tickUpper: number;
+  weight: number; // 0..1, normalized so the tallest cell is 1
+}
+
+/**
+ * Shape-only preview: how a strategy spreads liquidity across the range,
+ * independent of any deposit amount (so the picker can render the shape before
+ * the user types a number). Same tiling + weight curves as computeStrategy.
+ */
+export function strategyPreview(p: {
+  tickLower: number;
+  tickUpper: number;
+  tickSpacing: number;
+  currentTick: number;
+  shape: Shape;
+  n: number;
+}): PreviewCell[] {
+  const { tickLower, tickUpper, tickSpacing, currentTick, shape, n } = p;
+  if (tickUpper <= tickLower) return [];
+  const spacingsTotal = Math.round((tickUpper - tickLower) / tickSpacing);
+  if (spacingsTotal < 1) return [];
+  const clampedN = Math.max(1, Math.min(n, spacingsTotal));
+  const base = Math.floor(spacingsTotal / clampedN);
+  const rem = spacingsTotal - base * clampedN;
+  const bounds: number[] = [tickLower];
+  for (let i = 0; i < clampedN; i++) bounds.push(bounds[i] + (i < rem ? base + 1 : base) * tickSpacing);
+  const centers: number[] = [];
+  for (let i = 0; i < clampedN; i++) centers.push((bounds[i] + bounds[i + 1]) / 2);
+  const w = weights(shape, centers, currentTick, tickLower, tickUpper);
+  const maxW = Math.max(...w, 1e-9);
+  return centers.map((_, i) => ({ tickLower: bounds[i], tickUpper: bounds[i + 1], weight: w[i] / maxW }));
+}
+
 export function computeStrategy(params: {
   tickLower: number;
   tickUpper: number;

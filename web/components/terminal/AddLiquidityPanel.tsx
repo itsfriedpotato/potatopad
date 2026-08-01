@@ -6,7 +6,7 @@ import { useAccount, useReadContracts, useWaitForTransactionReceipt, useWriteCon
 import { NPM_ABI } from "@/lib/lp";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { computeMintAmounts, sidesForRange, withSlippageFloor } from "@/lib/terminal/mintMath";
-import { computeStrategy, type Shape } from "@/lib/terminal/strategy";
+import { computeStrategy, strategyPreview, type Shape } from "@/lib/terminal/strategy";
 import { fullRangeTicks, nearestUsableTick, priceToTick, tickToPrice } from "@/lib/terminal/v3math";
 
 /** Canonical NonfungiblePositionManager on Robinhood (same for every v3 pool). */
@@ -271,6 +271,11 @@ export default function AddLiquidityPanel({
   const xHi = geo.xForTick(upper);
   const xCur = geo.xForTick(view.currentTick);
 
+  // Shape-only preview of how the chosen strategy spreads YOUR liquidity across
+  // the range (amber overlay). Null for single/"one position". Renders before a
+  // deposit is entered, so switching Spot/Curve/Bid-Ask visibly morphs the shape.
+  const preview = mode === "single" ? null : strategyPreview({ tickLower: lower, tickUpper: upper, tickSpacing: spacing, currentTick: view.currentTick, shape: mode, n });
+
   return (
     <Shell onClose={onClose}>
       <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full touch-none select-none" style={{ height: 170 }} preserveAspectRatio="none">
@@ -282,10 +287,20 @@ export default function AddLiquidityPanel({
           const cx = i * geo.bw + geo.bw / 2;
           const inRange = cx >= Math.min(xLo, xHi) && cx <= Math.max(xLo, xHi);
           const fill = b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
-          return <rect key={i} x={i * geo.bw} y={H - h} width={Math.max(0.5, geo.bw - 0.4)} height={h} fill={fill} opacity={inRange ? 0.9 : 0.28} />;
+          // When a strategy shape is previewed, drop the pool bars to a faint
+          // backdrop so the amber shape overlay reads clearly on top.
+          const op = preview ? (inRange ? 0.22 : 0.12) : inRange ? 0.9 : 0.28;
+          return <rect key={i} x={i * geo.bw} y={H - h} width={Math.max(0.5, geo.bw - 0.4)} height={h} fill={fill} opacity={op} />;
         })}
         {/* selected band */}
         <rect x={Math.min(xLo, xHi)} y={0} width={Math.abs(xHi - xLo)} height={H} fill="#E8E1DF" opacity={0.06} />
+        {/* strategy shape overlay: YOUR liquidity distribution across N positions */}
+        {preview?.map((c, i) => {
+          const x0 = geo.xForTick(c.tickLower);
+          const x1 = geo.xForTick(c.tickUpper);
+          const bh = Math.max(2, c.weight * (H - 10));
+          return <rect key={`pv${i}`} x={x0 + 0.4} y={H - bh} width={Math.max(1, x1 - x0 - 0.8)} height={bh} fill="#F59E0B" opacity={0.9} rx={0.5} />;
+        })}
         {/* current price */}
         <line x1={xCur} y1={0} x2={xCur} y2={H} stroke="#E8E1DF" strokeWidth={1} strokeDasharray="3 2" opacity={0.5} />
         {/* handles (wide invisible hit area + visible grip) */}
@@ -360,6 +375,15 @@ export default function AddLiquidityPanel({
             </span>
           )}
         </div>
+        {mode !== "single" && (
+          <div className="text-[10px] text-[#78716C]">
+            {mode === "spot"
+              ? "Spot: liquidity spread evenly across your whole range."
+              : mode === "curve"
+                ? "Curve: concentrated near the current price — more fees while price stays put, tighter risk."
+                : "Bid-Ask: weighted to the range edges — for pairs you expect to swing or mean-revert."}
+          </div>
+        )}
         {strat && n > strat.capacity && (
           <div className="text-[10px] text-[#78716C]">range fits {strat.capacity} · widen it for more positions</div>
         )}
