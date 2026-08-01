@@ -42,19 +42,19 @@ function Price({ n }: { n: number }) {
 
 function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
   const [err, setErr] = useState(false);
-  const cls = "h-6 w-6 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
+  const cls = "h-9 w-9 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
   if (logo && !err) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={logo} alt={symbol} onError={() => setErr(true)} className={cls} />;
   }
-  return <div className={`${cls} flex items-center justify-center text-[10px] font-semibold text-[#A8A29E]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
+  return <div className={`${cls} flex items-center justify-center text-xs font-semibold text-[#A8A29E]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
 }
 
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between border-b border-[#221b14] py-2 text-xs">
-      <span className="text-[#78716C]">{label}</span>
-      <span className="font-mono tabular-nums text-[#E8E1DF]">{children}</span>
+    <div className="flex items-center justify-between border-b border-[#221b14] py-2.5 text-[13px] last:border-b-0">
+      <span className="text-[#8A8079]">{label}</span>
+      <span className="font-mono font-semibold tabular-nums text-[#E8E1DF]">{children}</span>
     </div>
   );
 }
@@ -143,31 +143,37 @@ export default function PoolPage() {
         ← Back to screener
       </Link>
 
-      {/* header */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      {/* pair header */}
+      <div className="mb-6 flex flex-wrap items-center gap-4">
         {detail ? (
           <>
             <div className="flex -space-x-2">
               <Avatar symbol={detail.token0.symbol} logo={detail.token0.logo} />
               <Avatar symbol={detail.token1.symbol} logo={detail.token1.logo} />
             </div>
-            <h1 className="text-xl font-extrabold tracking-tight text-[#E8E1DF]">
-              {detail.token0.symbol}<span className="text-[#57534E]">/</span>{detail.token1.symbol}
-            </h1>
-            <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] text-amber-400/90">{feeLabel(detail.feeTier)}</span>
-            <span className="font-mono text-xl font-bold tabular-nums text-[#E8E1DF]"><Price n={detail.priceUsd} /></span>
-            <span className={`text-xs font-medium ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
-              {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
-            </span>
-            {detail.version === "v4" ? (
-              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">V4</span>
-            ) : detail.dex && detail.version !== "v3" ? (
-              <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#A8A29E]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
-            ) : null}
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-extrabold tracking-tight text-[#E8E1DF]">
+                  {detail.token0.symbol}<span className="text-[#57534E]">/</span>{detail.token1.symbol}
+                </h1>
+                <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold text-amber-400/90">{feeLabel(detail.feeTier)}</span>
+                {detail.version === "v4" ? (
+                  <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">V4</span>
+                ) : detail.dex && detail.version !== "v3" ? (
+                  <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#A8A29E]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
+                ) : null}
+              </div>
+              <div className="mt-1 flex items-center gap-3">
+                <span className="font-mono text-xl font-bold tabular-nums text-[#E8E1DF]"><Price n={detail.priceUsd} /></span>
+                <span className={`text-sm font-semibold ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
+                  {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
+                </span>
+              </div>
+            </div>
             {isUniV3 && apeable(detail.token0, detail.token1).ok && (
               <button
                 onClick={() => setApeOpen(true)}
-                className="ml-auto rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400"
+                className="ml-auto rounded-full bg-amber-500 px-5 py-2 text-sm font-bold text-[#0C0A09] transition-colors hover:bg-amber-400"
               >
                 ⚡ Ape
               </button>
@@ -181,19 +187,21 @@ export default function PoolPage() {
       </div>
 
       {/* chart + stats */}
-      <div className="grid gap-3 lg:grid-cols-[1fr_260px]">
-        <div className="space-y-3">
-          <CandleChart pool={pool} />
+      <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-3">
+            <CandleChart pool={pool} />
+          </div>
           {showAddPanel ? (
             <AddLiquidityPanel pool={pool} detail={detail} onClose={() => setAddMode(false)} />
           ) : (
             <>
-              <div className="flex gap-1 rounded-lg bg-[#1C1917] p-1 text-xs">
+              <div className="flex w-max gap-1 rounded-lg border border-[#2a2119] bg-[#17130f] p-1 text-xs">
                 {(["liquidity", "trades"] as const).map((t) => (
                   <button
                     key={t}
                     onClick={() => setUnderTab(t)}
-                    className={`rounded-md px-3 py-1.5 font-semibold capitalize transition-colors ${
+                    className={`rounded-md px-4 py-1.5 font-semibold capitalize transition-colors ${
                       underTab === t ? "bg-amber-500 text-[#0C0A09]" : "text-[#A8A29E] hover:text-[#E8E1DF]"
                     }`}
                   >
@@ -206,50 +214,52 @@ export default function PoolPage() {
               ) : canShowHistogram ? (
                 <LiquidityHistogram pool={pool} />
               ) : (
-                <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-4 text-center text-xs text-[#78716C]">
+                <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5 text-center text-xs text-[#78716C]">
                   Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
                 </div>
               )}
             </>
           )}
         </div>
-        <div className="space-y-3">
-        <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
-          <div className="mb-1 text-xs font-semibold text-[#E8E1DF]">Pool stats</div>
-          {detail && (
-            <>
-              <Stat label="Market cap">{detail.mcapUsd ? usd(detail.mcapUsd) : "—"}</Stat>
-              <Stat label="TVL">{usd(detail.tvlUsd)}</Stat>
-              {isUniV3 && <PoolReserves pool={pool} />}
-              <Stat label="24h Volume">{usd(detail.volumeUsd)}</Stat>
-              <Stat label="24h Fees">{usd(detail.feesUsd)}</Stat>
-              <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "—"}</Stat>
-              <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
-              <Stat label="24h Traders">{detail.traders ? detail.traders.toLocaleString() : "—"}</Stat>
-              <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
-              <VolumeSpark pool={pool} />
-              <div className="pt-3">
-                {isUniV3 ? (
-                  <button
-                    onClick={() => setAddMode((v) => !v)}
-                    className={`w-full rounded-lg py-2 text-xs font-semibold transition-colors ${
-                      addMode
-                        ? "border border-[#352a1f] text-[#A8A29E] hover:text-[#E8E1DF]"
-                        : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
-                    }`}
-                  >
-                    {addMode ? "Cancel" : "+ Add Liquidity"}
-                  </button>
-                ) : (
-                  <div className="rounded-lg border border-[#352a1f] py-2 text-center text-[11px] text-[#78716C]">
-                    {isUniV4 ? "v4 LP coming soon" : "LP available on Uniswap v3 pools"}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-        <PositionsPanel pool={pool} detail={detail} />
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5">
+            <div className="mb-3 text-sm font-bold text-[#E8E1DF]">Pool stats</div>
+            {detail && (
+              <>
+                <Stat label="Market cap">{detail.mcapUsd ? usd(detail.mcapUsd) : "—"}</Stat>
+                <Stat label="TVL">{usd(detail.tvlUsd)}</Stat>
+                {isUniV3 && <PoolReserves pool={pool} />}
+                <Stat label="24h Volume">{usd(detail.volumeUsd)}</Stat>
+                <Stat label="24h Fees">{usd(detail.feesUsd)}</Stat>
+                <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "—"}</Stat>
+                <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
+                <Stat label="24h Traders">{detail.traders ? detail.traders.toLocaleString() : "—"}</Stat>
+                <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
+                <div className="pt-3">
+                  <VolumeSpark pool={pool} />
+                </div>
+                <div className="pt-4">
+                  {isUniV3 ? (
+                    <button
+                      onClick={() => setAddMode((v) => !v)}
+                      className={`w-full rounded-xl py-2.5 text-sm font-bold transition-colors ${
+                        addMode
+                          ? "border border-[#352a1f] text-[#A8A29E] hover:text-[#E8E1DF]"
+                          : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                      }`}
+                    >
+                      {addMode ? "Cancel" : "+ Add Liquidity"}
+                    </button>
+                  ) : (
+                    <div className="rounded-xl border border-[#352a1f] py-2.5 text-center text-[11px] text-[#78716C]">
+                      {isUniV4 ? "v4 LP coming soon" : "LP available on Uniswap v3 pools"}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+          <PositionsPanel pool={pool} detail={detail} />
         </div>
       </div>
 

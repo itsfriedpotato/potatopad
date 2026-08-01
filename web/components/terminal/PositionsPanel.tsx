@@ -161,9 +161,9 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
   };
 
   return (
-    <div className="mt-3 rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-semibold text-[#E8E1DF]">Your positions ({mine.length})</span>
+    <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <span className="text-sm font-bold text-[#E8E1DF]">Your positions ({mine.length})</span>
         {withFees.length > 0 && (
           <button
             onClick={collectAll}

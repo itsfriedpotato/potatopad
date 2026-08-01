@@ -417,7 +417,7 @@ export default function AddLiquidityPanel({
                 inputMode="decimal"
                 onBlur={(e) => setFromValue(which, e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && setFromValue(which, (e.target as HTMLInputElement).value)}
-                className="w-full bg-transparent font-mono text-sm tabular-nums text-[#E8E1DF] outline-none"
+                className="w-full bg-transparent font-mono text-lg font-bold tabular-nums text-[#E8E1DF] outline-none"
               />
             </div>
             <div className="text-[10px] text-[#57534E]">{showMcap ? `market cap · ${view.token0.symbol}` : denomLabel}</div>
@@ -571,10 +571,10 @@ export default function AddLiquidityPanel({
 
 function Shell({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
-    <div className="rounded-xl border border-amber-500/20 bg-[#0C0A09] p-3">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-semibold text-[#E8E1DF]">Add liquidity · select range</span>
-        <button onClick={onClose} className="text-xs text-[#78716C] hover:text-[#E8E1DF]">✕</button>
+    <div className="rounded-2xl border border-amber-500/20 bg-[#17130f] p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <span className="text-sm font-bold text-[#E8E1DF]">Add liquidity · select range</span>
+        <button onClick={onClose} className="text-base text-[#78716C] hover:text-[#E8E1DF]">✕</button>
       </div>
       {children}
     </div>
