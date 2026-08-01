@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import { ScreenerSkeleton } from "@/components/terminal/Skeleton";
+import { useTerminalGate } from "@/components/terminal/TerminalGate";
 import { UNIV3_DEX, type PoolRow, type Protocol, type PoolTab, type Window } from "@/lib/terminal/providers/types";
 
 /**
@@ -76,7 +78,7 @@ function Price({ n }: { n: number }) {
 
 function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
   const [err, setErr] = useState(false);
-  const cls = "h-5 w-5 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
+  const cls = "h-7 w-7 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
   if (logo && !err) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={logo} alt={symbol} onError={() => setErr(true)} className={cls} />;
@@ -147,6 +149,8 @@ const sortValue = (r: PoolRow, k: SortKey): number => {
 // ---- page -----------------------------------------------------------------
 
 export default function TerminalPage() {
+  const router = useRouter();
+  const { ready, gate } = useTerminalGate();
   const [tab, setTab] = useState<PoolTab | "favorites">("trending");
   const [win, setWin] = useState<Window>("24h");
   const [rows, setRows] = useState<PoolRow[]>([]);
@@ -244,6 +248,9 @@ export default function TerminalPage() {
     }
     return { count: visible.length, tvl, vol, fees };
   }, [visible]);
+
+  if (!ready) return null; // wait for hydration before deciding access
+  if (gate) return gate; // not on the allowlist — show the private-beta screen
 
   return (
     // The dense screener wants width, but the app layout boxes every page into
@@ -347,10 +354,14 @@ export default function TerminalPage() {
               {visible.map((r, i) => {
                 const faved = favs.has(r.address);
                 return (
-                  <tr key={r.address} className="border-b border-[#221b14] transition-colors hover:bg-[#1a140e]">
+                  <tr
+                    key={r.address}
+                    onClick={() => router.push(`/terminal/${r.address}`)}
+                    className="cursor-pointer border-b border-[#221b14] transition-colors hover:bg-[#1a140e]"
+                  >
                     <td className="py-2 pl-3 text-left">
                       <button
-                        onClick={() => toggleFav(r.address)}
+                        onClick={(e) => { e.stopPropagation(); toggleFav(r.address); }}
                         aria-pressed={faved}
                         aria-label={`${faved ? "Unfavorite" : "Favorite"} ${r.token0.symbol}/${r.token1.symbol}`}
                         title={faved ? "Unfavorite" : "Favorite"}
@@ -399,7 +410,7 @@ export default function TerminalPage() {
                     <td className="py-2 pr-3 text-right">
                       {apeable(r.token0, r.token1).ok && canTrade(r) ? (
                         <button
-                          onClick={() => setApeRow(r)}
+                          onClick={(e) => { e.stopPropagation(); setApeRow(r); }}
                           aria-label={`Ape in ${r.token0.symbol}`}
                           className="rounded-md bg-amber-500/90 px-2 py-1 text-[10px] font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400"
                         >

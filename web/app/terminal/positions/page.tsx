@@ -6,6 +6,7 @@ import type { Address } from "viem";
 import { useAccount, useReadContract, useReadContracts } from "wagmi";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
 import { Sk } from "@/components/terminal/Skeleton";
+import { useTerminalGate } from "@/components/terminal/TerminalGate";
 import { NPM_ABI } from "@/lib/lp";
 import type { PoolDetail } from "@/lib/terminal/providers/types";
 
@@ -56,6 +57,7 @@ function PoolSection({ pool }: { pool: Address }) {
 }
 
 export default function MyPositionsPage() {
+  const { ready, gate } = useTerminalGate();
   const { address: user } = useAccount();
 
   // enumerate NPM positions -> unique (token0, token1, fee) -> factory.getPool
@@ -102,6 +104,9 @@ export default function MyPositionsPage() {
   ];
 
   const loading = !!user && (count === undefined || (n > 0 && !posReads) || (triplesArr.length > 0 && !poolReads));
+
+  if (!ready) return null;
+  if (gate) return gate;
 
   return (
     <div className="min-h-screen bg-[#0C0A09] px-4 py-6 sm:px-6">

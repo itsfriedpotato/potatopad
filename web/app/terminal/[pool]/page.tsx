@@ -10,6 +10,7 @@ import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
 import { PairHeaderSkeleton, Sk } from "@/components/terminal/Skeleton";
+import { useTerminalGate } from "@/components/terminal/TerminalGate";
 import TradesPanel from "@/components/terminal/TradesPanel";
 import VolumeSpark from "@/components/terminal/VolumeSpark";
 import { UNIV3_DEX, UNIV4_DEX, type PoolDetail } from "@/lib/terminal/providers/types";
@@ -100,6 +101,7 @@ function PoolReserves({ pool }: { pool: string }) {
 }
 
 export default function PoolPage() {
+  const { ready, gate } = useTerminalGate();
   const params = useParams();
   const pool = String(params.pool ?? "").toLowerCase();
   const [detail, setDetail] = useState<PoolDetail | null>(null);
@@ -136,6 +138,9 @@ export default function PoolPage() {
   const canShowHistogram = isUniV3 || isUniV4;
   // Force histogram view (never the add-liquidity form) for non-v3 pools.
   const showAddPanel = addMode && isUniV3;
+
+  if (!ready) return null;
+  if (gate) return gate;
 
   return (
     <div className="min-h-screen bg-[#0C0A09] px-4 py-5 sm:px-6">
