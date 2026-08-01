@@ -45,7 +45,7 @@ export function Header() {
   }, [connected]);
 
   return (
-    <header className="relative z-50 border-b border-white/[0.08] bg-[#0C0A09]/80 backdrop-blur-xl">
+    <header className="relative z-50 border-b border-[#352a1f] bg-[#0C0A09]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-6 px-6 sm:px-8">
         <Link href="/" className="flex shrink-0 items-center gap-2">
           <img src="/logo.png" alt="PotatoPad" className="h-11 w-auto" />
@@ -68,7 +68,7 @@ export function Header() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search coins by name or symbol…"
-            className="w-full rounded-full border border-white/[0.08] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
+            className="w-full rounded-full border border-[#352a1f] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
           />
         </div>
 
@@ -215,7 +215,7 @@ function ConnectedMenu({
   };
 
   const itemClass =
-    "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-[#E8E1DF] transition-colors hover:bg-white/[0.05]";
+    "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-[#E8E1DF] transition-colors hover:bg-[#241c14]";
 
   return (
     <div ref={ref} className="relative">
@@ -236,7 +236,7 @@ function ConnectedMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-lg border border-white/[0.08] bg-[#1C1917] py-1 shadow-xl shadow-black/40"
+          className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-lg border border-[#352a1f] bg-[#1C1917] py-1 shadow-xl shadow-black/40"
         >
           {myProfileHref && (
             <Link

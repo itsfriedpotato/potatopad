@@ -4,7 +4,7 @@ import { PROOF_OF_POTATO_URL } from "@/lib/config";
 
 export function Footer() {
   return (
-    <footer className="border-t border-white/[0.08] py-6">
+    <footer className="border-t border-[#352a1f] py-6">
       <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 px-4 text-xs text-[#78716C] sm:flex-row sm:px-6">
         <div className="flex flex-col items-center gap-1 sm:items-start">
           <p className="flex items-center gap-1.5">
