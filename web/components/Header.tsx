@@ -84,6 +84,16 @@ export function Header() {
             Discover
           </Link>
           <Link
+            href="/terminal"
+            className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              pathname.startsWith("/terminal")
+                ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
+                : "text-[#A8A29E] hover:text-[#E8E1DF]"
+            }`}
+          >
+            Terminal
+          </Link>
+          <Link
             href="/create"
             className={`whitespace-nowrap rounded-full bg-[#EAB308] px-4 py-2 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-colors hover:brightness-110 ${
               pathname === "/create" ? "" : ""

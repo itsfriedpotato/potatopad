@@ -251,11 +251,19 @@ export default function TerminalPage() {
     // viewport so it never forces a horizontal scrollbar) just for the terminal.
     <div className="relative left-1/2 min-h-screen w-[min(1440px,100vw-1rem)] -translate-x-1/2 bg-[#0C0A09] px-3 py-6 sm:px-4">
       {/* header */}
-      <div className="mb-3">
-        <h1 className="text-lg font-bold text-[#E8E1DF]">LP Terminal</h1>
-        <p className="text-xs text-[#78716C]">
-          Robinhood pools · Uniswap v3 &amp; v4 concentrated liquidity via CoinGecko · {visible.length} shown
-        </p>
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-[#E8E1DF]">LP Terminal</h1>
+          <p className="text-xs text-[#78716C]">
+            Robinhood pools · Uniswap v3 &amp; v4 concentrated liquidity via CoinGecko · {visible.length} shown
+          </p>
+        </div>
+        <Link
+          href="/terminal/positions"
+          className="shrink-0 rounded-lg border border-[#352a1f] bg-[#17130f] px-3 py-1.5 text-xs font-semibold text-[#A8A29E] transition-colors hover:text-[#E8E1DF]"
+        >
+          My positions →
+        </Link>
       </div>
 
       {/* aggregate stats bar */}
