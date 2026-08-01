@@ -286,10 +286,13 @@ export default function AddLiquidityPanel({
           // edge lands exactly at the handle line (not up to a bar off).
           const cx = i * geo.bw + geo.bw / 2;
           const inRange = cx >= Math.min(xLo, xHi) && cx <= Math.max(xLo, xHi);
-          const fill = b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
-          // When a strategy shape is previewed, drop the pool bars to a faint
-          // backdrop so the amber shape overlay reads clearly on top.
-          const op = preview ? (inRange ? 0.22 : 0.12) : inRange ? 0.9 : 0.28;
+          // Normally the pool bars are colored by side (green token1 / amber
+          // token0). While a strategy shape is previewed, recolor them to a single
+          // calm neutral so the amber overlay reads cleanly instead of fighting a
+          // muddy green/olive backdrop — the silhouette still shows where the
+          // pool's liquidity sits.
+          const fill = preview ? "#57534E" : b.side === "token1" ? "#34D399" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
+          const op = preview ? (inRange ? 0.3 : 0.22) : inRange ? 0.9 : 0.28;
           return <rect key={i} x={i * geo.bw} y={H - h} width={Math.max(0.5, geo.bw - 0.4)} height={h} fill={fill} opacity={op} />;
         })}
         {/* selected band */}
