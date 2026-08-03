@@ -79,28 +79,49 @@ function useTerminalEligibility(): { mounted: boolean; status: Status; access: T
 
   const key = address?.toLowerCase() ?? "";
   const cached = key ? results.get(key) : undefined;
-  const fresh = cached && Date.now() - cached.at < RESULT_TTL_MS ? cached.access : undefined;
 
   const [errored, setErrored] = useState(false);
+
+  // Load on mount and on address change, then revalidate a stale answer when the
+  // tab regains focus. Deliberately NOT on an interval: this gate is advisory
+  // (the /api/terminal/* data routes are public by design and every write still
+  // needs a signature), so a slightly stale verdict costs nothing, while polling
+  // from every open terminal tab would cost real RPC.
   useEffect(() => {
     setErrored(false);
     if (!mounted || !isConnected || !key) return;
-    const hit = results.get(key);
-    if (hit && Date.now() - hit.at < RESULT_TTL_MS) return;
     let live = true;
-    fetchAccess(key).catch(() => {
-      if (live) setErrored(true);
-    });
+    const load = () => {
+      const hit = results.get(key);
+      if (hit && Date.now() - hit.at < RESULT_TTL_MS) return;
+      fetchAccess(key).catch(() => {
+        if (live) setErrored(true);
+      });
+    };
+    load();
+    window.addEventListener("focus", load);
     return () => {
       live = false;
+      window.removeEventListener("focus", load);
     };
   }, [mounted, isConnected, key]);
 
   if (!mounted) return { mounted: false, status: "idle", access: null };
   if (!isConnected || !key) return { mounted: true, status: "idle", access: null };
+  // Render from the LAST KNOWN verdict even after the TTL lapses.
+  //
+  // This ordering is the fix for "stuck on Checking your bags": the old code
+  // derived a `fresh` value that went undefined at TTL and fell through to
+  // "checking", but the effect above only re-runs when mounted/isConnected/key
+  // change — none of which happen while you sit on the page. So an expired TTL
+  // was a permanent spinner that only a refresh could clear, for a wallet that
+  // had already passed. Age now controls REVALIDATION only, never what we show.
+  //
+  // A known verdict also beats `errored` on purpose: a failed background refresh
+  // must not evict someone who already qualified.
+  if (cached) return { mounted: true, status: cached.access.eligible ? "ok" : "denied", access: cached.access };
   if (errored) return { mounted: true, status: "error", access: null };
-  if (!fresh) return { mounted: true, status: "checking", access: null };
-  return { mounted: true, status: fresh.eligible ? "ok" : "denied", access: fresh };
+  return { mounted: true, status: "checking", access: null };
 }
 
 const usd = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -118,6 +139,19 @@ const usd = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigi
  * per-render API call. Its background is already near-#0C0A09, and the radial
  * mask feathers the remaining edge so it dissolves into the page.
  */
+/**
+ * The threshold figure, given its own colour so it reads as the one number that
+ * decides whether you get in.
+ *
+ * Teal rather than gold on purpose: gold is already carrying the eyebrow, the
+ * backdrop glow and the CTA, so a gold amount would dissolve into them. Teal is
+ * the secondary accent from the approved mockups, so the amount ends up the only
+ * thing on the screen wearing it, which is exactly the point.
+ */
+const Threshold = ({ children }: { children: ReactNode }) => (
+  <span className="font-semibold tabular-nums text-teal-300">{children}</span>
+);
+
 function GateScreen({ status, access }: { status: Status; access: TerminalAccess | null }) {
   const min = access?.minUsd ?? TERMINAL_MIN_USD;
   const denied = status === "denied";
@@ -145,17 +179,33 @@ function GateScreen({ status, access }: { status: Status; access: TerminalAccess
       </p>
 
       <h1 className="text-balance text-2xl font-bold tracking-tight text-[#E8E1DF] sm:text-3xl">
-        {status === "checking" ? "Checking your bags" : denied ? `Hold ${usd(min)} to enter` : "Members only"}
+        {status === "checking" ? (
+          "Checking your bags"
+        ) : denied ? (
+          <>
+            Hold <Threshold>{usd(min)}</Threshold> to enter
+          </>
+        ) : (
+          "Members only"
+        )}
       </h1>
 
       <p className="mt-3 text-pretty text-sm leading-relaxed text-[#8A8079]">
         {status === "checking" && "One moment while we read your wallet."}
         {status === "error" &&
           "We couldn't read your holdings just now. Refresh in a moment and it should sort itself out."}
-        {status === "idle" &&
-          `The terminal is open to anyone holding at least ${usd(min)} of a coin launched on potato.fm. Connect your wallet to check.`}
-        {denied &&
-          `The terminal is open to anyone holding at least ${usd(min)} of a coin launched on potato.fm. Any of them counts, at its current price.`}
+        {status === "idle" && (
+          <>
+            The terminal is open to anyone holding at least <Threshold>{usd(min)}</Threshold> of a coin launched on
+            potato.fm. Connect your wallet to check.
+          </>
+        )}
+        {denied && (
+          <>
+            The terminal is open to anyone holding at least <Threshold>{usd(min)}</Threshold> of a coin launched on
+            potato.fm. Any of them counts, at its current price.
+          </>
+        )}
       </p>
 
       {denied && (
