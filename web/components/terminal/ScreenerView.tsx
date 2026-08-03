@@ -14,10 +14,13 @@ import { type PoolRow, type Protocol, type PoolTab, type Window } from "@/lib/te
  * Robinhood pools: token logos, fee badges, trend sparklines, sortable columns,
  * token search and favorites (localStorage). Every row opens the pool's LP page.
  *
- * Deliberately LP-only: there is no swap/Ape control here. Mixing "buy this
- * coin" into a liquidity tool read as confusing, so trading lives on the token
- * page instead. Data via /api/terminal/pools (Pro key server-side). Row count is
- * the active set GT ranks, not all 211k pools.
+ * Rows themselves are LP-only (a row opens the pool's LP page, not a swap); the
+ * header carries a "Buy tokens" link out to the launchpad so someone who lands
+ * here without a bag has an obvious way to get one, which also happens to be
+ * what the $20 access gate asks for. Per-pool buying still lives on the pool and
+ * token pages, where ApeInModal has the pool it needs. Data via
+ * /api/terminal/pools (Pro key server-side). Row count is the active set GT
+ * ranks, not all 211k pools.
  *
  * Lives in a component (not app/terminal/page.tsx) so the view can be rendered
  * outside the wallet gate for visual QA, and so the page file stays a thin
@@ -425,8 +428,32 @@ export default function ScreenerView() {
               on the screener keeps the user's tab/search/sort state intact.
               /terminal/create still exists for deep links. */}
           {/* Two tiers on purpose: Portfolio is where you go back to, so it is the
-              solid gold one; Create pool is the rarer action and stays outlined.
-              Both were muted grey on near-black before, which read as disabled. */}
+              solid gold one; Create pool and Buy tokens are rarer and stay outlined.
+              All were muted grey on near-black before, which read as disabled.
+              Buy tokens carries the teal accent so trading reads as a different
+              kind of action from the gold LP ones. */}
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#28403c] bg-[#141a19] px-4 py-2.5 text-xs font-semibold text-[#E8E1DF] shadow-sm shadow-black/40 transition-all hover:border-teal-400/50 hover:bg-[#182220] hover:text-teal-300 active:scale-[0.98]"
+          >
+            <svg
+              width={13}
+              height={13}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+              className="text-teal-400"
+            >
+              <circle cx="9" cy="20" r="1.4" />
+              <circle cx="18" cy="20" r="1.4" />
+              <path d="M2 3h2.2l2.4 12h11.6l2.3-8H6" />
+            </svg>
+            Buy tokens
+          </Link>
           <button
             onClick={() => setCreateOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a2f22] bg-[#1C1714] px-4 py-2.5 text-xs font-semibold text-[#E8E1DF] shadow-sm shadow-black/40 transition-all hover:border-amber-500/50 hover:bg-[#241c14] hover:text-amber-300 active:scale-[0.98]"
