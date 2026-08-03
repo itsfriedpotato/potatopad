@@ -70,16 +70,12 @@ export function DisclaimerGate() {
 
         <div className="mt-3 space-y-2 text-sm leading-relaxed text-neutral-300">
           <p>
-            Potato Pad is{" "}
-            <strong className="text-neutral-100">unaudited, open-source demo software</strong>.
-            Tokens here are created by third parties. We don&apos;t vet, audit, or endorse any of
-            them.
+            Anyone can launch a token on Potato Pad, and the coins here are made by third
+            parties, so we don&apos;t vet or endorse any of them.
           </p>
           <p>
-            Crypto is extremely volatile and most tokens go to zero. Nothing here is financial
-            advice. You use this site{" "}
-            <strong className="text-neutral-100">entirely at your own risk</strong> and are
-            responsible for the security of your own wallet.
+            Crypto is volatile and nothing here is financial advice, so only trade what you can
+            afford to lose.
           </p>
         </div>
 
@@ -99,7 +95,7 @@ export function DisclaimerGate() {
             >
               Terms &amp; Disclaimers
             </Link>
-            , and I understand this is unaudited, high-risk software.
+            .
           </span>
         </label>
 

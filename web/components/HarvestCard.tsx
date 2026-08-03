@@ -105,6 +105,24 @@ export function HarvestCard({
   const lockerReady = lockerAddr !== ZERO_ADDRESS;
   const tokenReady = token !== ZERO_ADDRESS;
 
+  // Fee recipient = the wallet that receives this position's creator-fee stream.
+  // Defaults to the launch creator, but redirectFees points it elsewhere, so read
+  // it on-chain rather than assuming the creator (else a redirected token shows
+  // the wrong wallet's fees and nobody can claim).
+  const { data: feeRecipientData } = useReadContract({
+    address: lockerAddr,
+    abi: potatoFeeLockerAbi,
+    functionName: "feeRecipient",
+    args: [lpTokenId],
+    query: { enabled: lockerReady },
+  });
+  const fr = feeRecipientData as Address | undefined;
+  const recipient = (fr && fr !== ZERO_ADDRESS ? fr : creator).toLowerCase() as Address;
+  const isRecipient = !!user && user.toLowerCase() === recipient;
+
+  // The CONNECTED wallet's own claimable — what THEY can withdraw. claim() pays
+  // the caller, so this is correct for the current recipient (fresh fees) AND for
+  // a past creator holding fees that crystallized before a redirect.
   const {
     data: creatorClaimableWeth,
     dataUpdatedAt: wethUpdatedAt,
@@ -113,8 +131,8 @@ export function HarvestCard({
     address: lockerAddr,
     abi: potatoFeeLockerAbi,
     functionName: "claimable",
-    args: [weth, creator],
-    query: { enabled: lockerReady && weth !== ZERO_ADDRESS },
+    args: [weth, user ?? ZERO_ADDRESS],
+    query: { enabled: lockerReady && !!user && weth !== ZERO_ADDRESS },
   });
 
   const {
@@ -125,8 +143,18 @@ export function HarvestCard({
     address: lockerAddr,
     abi: potatoFeeLockerAbi,
     functionName: "claimable",
-    args: [token, creator],
-    query: { enabled: lockerReady && tokenReady },
+    args: [token, user ?? ZERO_ADDRESS],
+    query: { enabled: lockerReady && tokenReady && !!user },
+  });
+
+  // The recipient's WETH claimable — the headline fee value shown to any visitor
+  // (even one who isn't the recipient), so the card still reflects the token's fees.
+  const { data: recipientClaimableWethData } = useReadContract({
+    address: lockerAddr,
+    abi: potatoFeeLockerAbi,
+    functionName: "claimable",
+    args: [weth, recipient],
+    query: { enabled: lockerReady && weth !== ZERO_ADDRESS },
   });
 
   const { data: rewardTermsData } = useReadContract({
@@ -141,15 +169,16 @@ export function HarvestCard({
   // this "Creator fees" card is misleading — the HolderRewardsCard covers holders.
   const isCashbackLaunch = rt?.[0] === true && Number(rt?.[1] ?? 0) === 0;
 
-  const isCreator = !!user && user.toLowerCase() === creator.toLowerCase();
-
-  const claimableWeth = (creatorClaimableWeth as bigint | undefined) ?? 0n;
-  const claimableToken = (creatorClaimableToken as bigint | undefined) ?? 0n;
+  const claimableWeth = (creatorClaimableWeth as bigint | undefined) ?? 0n; // connected user's own
+  const claimableToken = (creatorClaimableToken as bigint | undefined) ?? 0n; // connected user's own
+  const recipientWeth = (recipientClaimableWethData as bigint | undefined) ?? 0n;
   const claimablesKnown =
     creatorClaimableWeth !== undefined && creatorClaimableToken !== undefined;
-  const hasClaimable = claimableWeth > 0n || claimableToken > 0n;
+  const userHasClaimable = claimableWeth > 0n || claimableToken > 0n;
   const hasUncollected =
     (accrued.wethAmount ?? 0n) > 0n || (accrued.tokenAmount ?? 0n) > 0n;
+  // Redirected when the on-chain recipient differs from the launch creator.
+  const isRedirected = recipient !== creator.toLowerCase();
 
   // Live claimable snapshot for timeout callbacks (avoid stale closures).
   const claimableRef = useRef({ weth: claimableWeth, token: claimableToken, known: claimablesKnown });
@@ -197,7 +226,7 @@ export function HarvestCard({
     flow.kind === "await_claimables" ||
     flow.kind === "claiming";
 
-  const nothingToDo = !hasUncollected && !(isCreator && hasClaimable);
+  const nothingToDo = !hasUncollected && !userHasClaimable;
   const disabled = !lockerReady || busy || nothingToDo;
 
   const writeClaim = useCallback(
@@ -270,7 +299,9 @@ export function HarvestCard({
   }
 
   function handleClick() {
-    if (isCreator && !hasUncollected && hasClaimable) {
+    // Claim your own balance, unless you're the recipient with uncollected pool
+    // fees — then collect-then-claim sweeps both in one flow.
+    if (userHasClaimable && !(isRecipient && hasUncollected)) {
       claimStanding();
       return;
     }
@@ -280,7 +311,7 @@ export function HarvestCard({
   // Collect confirmed → wait for a fresh post-collect claimable snapshot.
   // Only the creator who owns the current context may auto-claim.
   useEffect(() => {
-    if (!collectTx.confirmed || !collectTx.hash || !isCreator) return;
+    if (!collectTx.confirmed || !collectTx.hash || !isRecipient) return;
     const f = flowRef.current;
     if (
       (f.kind === "await_claimables" && f.collectHash === collectTx.hash) ||
@@ -298,7 +329,7 @@ export function HarvestCard({
       minUpdatedAt: Date.now(),
       ctx: bound,
     });
-  }, [collectTx.confirmed, collectTx.hash, isCreator]);
+  }, [collectTx.confirmed, collectTx.hash, isRecipient]);
 
   // Fresh claimables ready → freeze WETH-then-token queue.
   useEffect(() => {
@@ -389,16 +420,19 @@ export function HarvestCard({
   else if (flow.kind === "await_claimables") label = "Preparing claim…";
   else if (claimWethTx.busy || claimTokenTx.busy || flow.kind === "claiming") label = "Claiming…";
   else if (nothingToDo) label = "No fees yet";
-  else if (!isCreator) label = "Collect fees";
-  else if (hasUncollected) label = "Collect & claim";
-  else if (claimableWeth > 0n && claimableToken > 0n) label = "Claim fees";
-  else if (claimableToken > 0n) label = `Claim ${symbol}`;
-  else label = "Claim WETH";
+  else if (userHasClaimable && !(isRecipient && hasUncollected))
+    label = claimableWeth > 0n && claimableToken > 0n ? "Claim fees" : claimableToken > 0n ? `Claim ${symbol}` : "Claim WETH";
+  else if (isRecipient && hasUncollected) label = "Collect & claim";
+  else label = "Collect fees";
 
-  // Creator's realizable fees = already set-aside (claimable) + their 50% of what
-  // is still uncollected in the pool. One figure so it never reads "0 WETH" while
-  // fees sit uncollected in the position.
-  const creatorWeth = claimableWeth + (accrued.wethAmount ?? 0n) / 2n;
+  // Headline figure: the connected wallet's OWN realizable when it has fees (its
+  // claimable + its 50% of uncollected if it's the recipient), else the current
+  // recipient's realizable so a visitor still sees the token's fee value. One
+  // figure so it never reads "0 WETH" while fees sit uncollected in the position.
+  const headlineWeth = userHasClaimable
+    ? claimableWeth + (isRecipient ? (accrued.wethAmount ?? 0n) / 2n : 0n)
+    : recipientWeth + (accrued.wethAmount ?? 0n) / 2n;
+  const headlineKnown = userHasClaimable ? claimablesKnown : recipientClaimableWethData !== undefined;
   // Creators realize WETH only — the launched-token side is burned on the current
   // pad. (Legacy-pad tokens still deliver their token share on claim, just not
   // shown; the card presents the WETH-only burn model everywhere.)
@@ -416,13 +450,18 @@ export function HarvestCard({
       <p className="mt-1 text-xs text-[#78716C]">
         Your 50% of WETH swap fees. Principal is locked forever and unruggable.
       </p>
+      {isRedirected && (
+        <p className="mt-1 text-[11px] text-amber-400/80">
+          Fees redirected to {recipient.slice(0, 6)}…{recipient.slice(-4)} — that wallet claims here.
+        </p>
+      )}
 
       <div className="mt-4 rounded-lg border border-white/[0.08] bg-[#100E0D] p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-[#78716C]">Claimable</p>
             <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#E8E1DF]">
-              {claimablesKnown ? `${formatEth(creatorWeth)} WETH` : "…"}
+              {headlineKnown ? `${formatEth(headlineWeth)} WETH` : "…"}
             </p>
           </div>
           <button

@@ -22,3 +22,15 @@ web/next-env.d.ts
 # OMC local artifacts
 .omc/
 web/public/photo_2026-07-18_22-51-24.jpg
+
+# build artifacts outside web/ (stray Next traces)
+/.next/
+contracts/.next/
+
+# local media: teaser renders, source video and music (video/ alone is ~500MB)
+video/
+*.mp4
+*.mp3
+
+# agent worktrees / local session state
+.claude/

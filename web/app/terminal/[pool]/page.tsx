@@ -1,25 +1,20 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import type { Address } from "viem";
+import { useCallback, useEffect, useState } from "react";
 import AddLiquidityPanel from "@/components/terminal/AddLiquidityPanel";
-import ApeInModal, { apeable } from "@/components/terminal/ApeInModal";
 import LiquidityHistogram from "@/components/terminal/LiquidityHistogram";
 import PositionsPanel from "@/components/terminal/PositionsPanel";
-import { PairHeaderSkeleton, Sk } from "@/components/terminal/Skeleton";
+import TerminalMetrics from "@/components/terminal/TerminalMetrics";
+import { PairHeaderSkeleton } from "@/components/terminal/Skeleton";
 import { useTerminalGate } from "@/components/terminal/TerminalGate";
-import TradesPanel from "@/components/terminal/TradesPanel";
+// TVChartLazy is itself the client-only lazy boundary (it wraps the TradingView
+// widget in dynamic(ssr:false)), so a plain import is correct here.
+// (CandleChart.tsx is kept on disk as a fallback if we need to revert.)
+import TVChartLazy from "@/components/terminal/TVChartLazy";
 import VolumeSpark from "@/components/terminal/VolumeSpark";
 import { UNIV3_DEX, UNIV4_DEX, type PoolDetail } from "@/lib/terminal/providers/types";
-
-// Chart is canvas/DOM-only — load client-side to keep it out of SSR.
-const CandleChart = dynamic(() => import("@/components/terminal/CandleChart"), {
-  ssr: false,
-  loading: () => <Sk className="h-[404px] w-full rounded-xl" />,
-});
 
 const compact = (n: number): string => {
   const a = Math.abs(n);
@@ -107,8 +102,14 @@ export default function PoolPage() {
   const [detail, setDetail] = useState<PoolDetail | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [addMode, setAddMode] = useState(false);
-  const [apeOpen, setApeOpen] = useState(false);
-  const [underTab, setUnderTab] = useState<"liquidity" | "trades">("liquidity");
+  // Selected LP range in the chart's price unit, lifted from AddLiquidityPanel so
+  // CandleChart can draw it as gold min/max lines. Cleared when the panel closes.
+  const [range, setRange] = useState<{ min: number; max: number } | null>(null);
+  // Range as produced by DRAGGING the gold lines on the chart (raw candle unit).
+  // Flows the other way: chart → panel via `externalRange`, which snaps it to
+  // ticks and re-emits, closing the two-way loop. Stable identity per drag emit.
+  const [chartRange, setChartRange] = useState<{ min: number; max: number } | null>(null);
+  const onChartRange = useCallback((min: number, max: number) => setChartRange({ min, max }), []);
 
   useEffect(() => {
     if (!pool) return;
@@ -175,14 +176,6 @@ export default function PoolPage() {
                 </span>
               </div>
             </div>
-            {isUniV3 && apeable(detail.token0, detail.token1).ok && (
-              <button
-                onClick={() => setApeOpen(true)}
-                className="ml-auto rounded-full bg-amber-500 px-5 py-2 text-sm font-bold text-[#0C0A09] transition-colors hover:bg-amber-400"
-              >
-                ⚡ Ape
-              </button>
-            )}
           </>
         ) : state === "error" ? (
           <h1 className="text-lg font-bold text-[#78716C]">Pool not found</h1>
@@ -191,39 +184,47 @@ export default function PoolPage() {
         )}
       </div>
 
-      {/* chart + stats */}
+      {/* chart + stats — hidden for v4 pools (write paths not wired); "coming soon" card instead */}
+      {detail && isUniV4 ? (
+        <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-10 text-center">
+          <div className="mb-3 text-3xl">🦄</div>
+          <h2 className="text-lg font-bold text-violet-300">Uniswap v4 — coming soon</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#8A8079]">
+            v4 pools use a different architecture (a shared PoolManager plus hooks), so providing
+            liquidity works differently than v3. The terminal is v3-only for now — v4 support is on the way.
+          </p>
+          <Link href="/terminal" className="mt-4 inline-block text-xs text-amber-400 hover:text-amber-300">
+            ← Back to screener
+          </Link>
+        </div>
+      ) : (
       <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
         <div className="space-y-4">
           <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-3">
-            <CandleChart pool={pool} />
+            <TVChartLazy
+              pool={pool}
+              rangeLines={showAddPanel ? range : null}
+              onRangeChange={showAddPanel ? onChartRange : undefined}
+            />
           </div>
           {showAddPanel ? (
-            <AddLiquidityPanel pool={pool} detail={detail} onClose={() => setAddMode(false)} />
+            <AddLiquidityPanel
+              pool={pool}
+              detail={detail}
+              onClose={() => {
+                setAddMode(false);
+                setRange(null);
+                setChartRange(null);
+              }}
+              onRangeChange={setRange}
+              externalRange={chartRange}
+            />
+          ) : canShowHistogram ? (
+            <LiquidityHistogram pool={pool} detail={detail} />
           ) : (
-            <>
-              <div className="flex w-max gap-1 rounded-lg border border-[#2a2119] bg-[#17130f] p-1 text-xs">
-                {(["liquidity", "trades"] as const).map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setUnderTab(t)}
-                    className={`rounded-md px-4 py-1.5 font-semibold capitalize transition-colors ${
-                      underTab === t ? "bg-amber-500 text-[#0C0A09]" : "text-[#A8A29E] hover:text-[#E8E1DF]"
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-              {underTab === "trades" ? (
-                <TradesPanel pool={pool} />
-              ) : canShowHistogram ? (
-                <LiquidityHistogram pool={pool} />
-              ) : (
-                <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5 text-center text-xs text-[#78716C]">
-                  Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
-                </div>
-              )}
-            </>
+            <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5 text-center text-xs text-[#78716C]">
+              Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
+            </div>
           )}
         </div>
         <div className="space-y-4">
@@ -264,18 +265,10 @@ export default function PoolPage() {
               </>
             )}
           </div>
+          {detail && <TerminalMetrics pool={pool} detail={detail} />}
           <PositionsPanel pool={pool} detail={detail} />
         </div>
       </div>
-
-      {apeOpen && detail && (
-        <ApeInModal
-          pool={pool as Address}
-          token0={detail.token0}
-          token1={detail.token1}
-          feeTier={detail.feeTier}
-          onClose={() => setApeOpen(false)}
-        />
       )}
     </div>
   );

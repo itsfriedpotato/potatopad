@@ -107,6 +107,12 @@ export const erc20BalanceAbi = [
  * `block.timestamp > deadline`, so a signed-but-unmined swap can't be held in
  * the mempool and executed later at a sandwich-profitable moment. `multicall` is
  * `payable` and delegatecalls each entry, so native-ETH buys behave identically.
+ *
+ * Also carries both payout tails a sell can end in: plain `unwrapWETH9` and the
+ * fee-splitting `unwrapWETH9WithFee` (see SELL_FEE_BPS below). Only the 4-arg
+ * `unwrapWETH9WithFee` overload is listed; the router ships a 3-arg one too, but
+ * it pays the remainder to msg.sender rather than an explicit recipient and the
+ * frontend never uses it.
  */
 export const swapRouter02Abi = [
   {
@@ -151,6 +157,18 @@ export const swapRouter02Abi = [
     stateMutability: "payable",
     type: "function",
   },
+  {
+    inputs: [
+      { internalType: "uint256", name: "amountMinimum", type: "uint256" },
+      { internalType: "address", name: "recipient", type: "address" },
+      { internalType: "uint256", name: "feeBips", type: "uint256" },
+      { internalType: "address", name: "feeRecipient", type: "address" },
+    ],
+    name: "unwrapWETH9WithFee",
+    outputs: [],
+    stateMutability: "payable",
+    type: "function",
+  },
 ] as const;
 
 /**
@@ -159,6 +177,52 @@ export const swapRouter02Abi = [
  * native ETH.
  */
 export const ROUTER_ADDRESS_THIS = "0x0000000000000000000000000000000000000002" as const;
+
+// ---------------------------------------------------------------------------
+// Terminal sell fee
+// ---------------------------------------------------------------------------
+
+/**
+ * Fee taken on the ETH side of a SELL, in bps.
+ *
+ * SwapRouter02 collects it for us: `unwrapWETH9WithFee` withdraws the WETH the
+ * swap parked in the router, pays `feeBips` of it to `feeRecipient` and the rest
+ * to the user, all inside the same multicall. The router hard-caps this at 1%
+ * (`require(feeBips > 0 && feeBips <= 100)`), so 100 is both our number and the
+ * ceiling — and 0 REVERTS, which is why a fee-exempt sell must call plain
+ * `unwrapWETH9` rather than passing zero here.
+ *
+ * Sells only. Buys pay nothing, and the fee never touches a PotatoPad launch
+ * (those already pay the protocol through the locked-LP fee split, so charging
+ * here would be a second cut on the same trade).
+ */
+export const SELL_FEE_BPS = 100n;
+
+/**
+ * Where the sell fee lands: the PotatoPad treasury wallet.
+ *
+ * NOTE: this literal duplicates the treasury entry in ADMIN_ADDRESSES
+ * (lib/config.ts). config.ts has no exported treasury Address to import — its
+ * only copy is inside that lowercased admin Set, which is a different concept
+ * (who may edit site content) and must not become the money path by accident.
+ * If a `TREASURY_ADDRESS` export is ever added to config.ts, point this at it
+ * and delete the literal.
+ */
+export const SELL_FEE_RECIPIENT = "0xd3358b1F39A6a71911c6e33717D185F99d43e80d" as Address;
+
+/**
+ * What the user actually walks away with once the sell fee is skimmed.
+ *
+ * Mirrors the router's arithmetic exactly (`feeAmount = balance * feeBips /
+ * 10_000`, floor-divided, then `balance - feeAmount`), so a displayed figure can
+ * never overstate the payout by a wei. Display only: the on-chain minimums stay
+ * GROSS, because the router checks its WETH balance BEFORE skimming and the
+ * swap's own `amountOutMinimum` guards the same number.
+ */
+export function afterSellFee(amount: bigint): bigint {
+  if (amount <= 0n) return 0n;
+  return amount - (amount * SELL_FEE_BPS) / 10_000n;
+}
 
 /**
  * QuoterV2 quoteExactInputSingle. Marked `view` here so wagmi's read hooks

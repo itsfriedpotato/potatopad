@@ -4,8 +4,10 @@ import {
   CandlestickSeries,
   ColorType,
   createChart,
+  LineStyle,
   type CandlestickData,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
@@ -26,12 +28,27 @@ const RES: { id: Resolution; label: string }[] = [
   { id: "1D", label: "1D" },
 ];
 
-export default function CandleChart({ pool }: { pool: string }) {
+export default function CandleChart({
+  pool,
+  rangeLines,
+}: {
+  pool: string;
+  /**
+   * Optional LP range to overlay as gold min/max price lines (Meteora-style),
+   * in the chart's own price unit (quote per base = token1 per token0). Lifted
+   * from the add-liquidity panel; null/undefined draws nothing. DISPLAY ONLY.
+   */
+  rangeLines?: { min: number; max: number } | null;
+}) {
   const boxRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const [res, setRes] = useState<Resolution>("60");
   const [state, setState] = useState<"loading" | "ok" | "error" | "empty">("loading");
+  // Plotted price extent (min low / max high) so a range line far outside the
+  // visible data (e.g. a full-range pick at ~1e38) can be skipped before it
+  // hijacks the price-scale autoscale and flattens every candle.
+  const [bounds, setBounds] = useState<{ lo: number; hi: number } | null>(null);
 
   // create the chart once
   useEffect(() => {
@@ -93,6 +110,8 @@ export default function CandleChart({ pool }: { pool: string }) {
         // a 2e-5 memecoin wants ~8, or the whole axis reads "0.00". Base it on the
         // smallest low so the tiniest bars stay legible (~4 significant figures).
         const lows = data.map((d) => d.low).filter((x) => x > 0);
+        const highs = data.map((d) => d.high).filter((x) => x > 0);
+        setBounds(lows.length && highs.length ? { lo: Math.min(...lows), hi: Math.max(...highs) } : null);
         const ref = lows.length ? Math.min(...lows) : 0;
         if (ref > 0) {
           const precision = Math.min(12, Math.max(2, Math.ceil(-Math.log10(ref)) + 3));
@@ -112,6 +131,45 @@ export default function CandleChart({ pool }: { pool: string }) {
     };
   }, [pool, res]);
 
+  // Overlay the LP range as gold price lines while the add-liquidity panel is
+  // open. Skip any line that is non-finite, non-positive, or more than ~1 order
+  // of magnitude outside the plotted candles — otherwise a full-range pick would
+  // dominate autoscale. Off-screen lines carry no information, so omitting them
+  // silently is the correct behavior.
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
+    const inScale = (p: number) =>
+      isFinite(p) && p > 0 && (!bounds || (p >= bounds.lo / 10 && p <= bounds.hi * 10));
+    const lines: IPriceLine[] = [];
+    if (rangeLines) {
+      const add = (price: number, title: string) => {
+        if (!inScale(price)) return;
+        lines.push(
+          series.createPriceLine({
+            price,
+            color: "#EAB308",
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title,
+          }),
+        );
+      };
+      add(rangeLines.max, "Max");
+      add(rangeLines.min, "Min");
+    }
+    return () => {
+      // On unmount the create-chart effect's cleanup disposes the series first
+      // and nulls seriesRef; skip removePriceLine on a dead series.
+      if (seriesRef.current !== series) return;
+      for (const l of lines) series.removePriceLine(l);
+    };
+    // Depend on the primitive min/max (not the object identity) so an unrelated
+    // re-render carrying the same range doesn't rebuild the lines; `bounds`
+    // re-runs it when the plotted candle data (and thus the scale) changes.
+  }, [rangeLines?.min, rangeLines?.max, bounds]);
+
   return (
     <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09]">
       <div className="flex items-center gap-1 border-b border-[#2a2119] px-2 py-1.5">
@@ -130,7 +188,7 @@ export default function CandleChart({ pool }: { pool: string }) {
         {state === "error" && <span className="ml-2 text-[10px] text-red-400">chart unavailable</span>}
         {state === "empty" && <span className="ml-2 text-[10px] text-[#57534E]">no candles yet</span>}
       </div>
-      <div ref={boxRef} className="h-[360px] w-full" />
+      <div ref={boxRef} className="h-[520px] w-full" />
     </div>
   );
 }

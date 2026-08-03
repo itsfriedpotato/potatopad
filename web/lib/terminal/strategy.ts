@@ -1,9 +1,10 @@
 /**
  * Strategy presets (Phase 5): split a range into N weighted sub-positions and
- * mint them in one NPM.multicall. Three shapes:
+ * mint them in one NPM.multicall. Shapes:
  *   - spot   : uniform liquidity across the range
  *   - curve  : bell-weighted, concentrated at the current price
  *   - bidask : U-shaped, weighted to the range edges (mean-reversion / stables)
+ *   - skew   : one-sided ladder, weighted toward spot or toward the far edge
  *
  * Money path, so the same rules as the single mint: exact bigint amounts off the
  * pool's real sqrtPriceX96, and a validation pass (computeStrategy returns `ok`
@@ -14,7 +15,7 @@
 import { sqrtRatioAtTick } from "@/lib/lp";
 import { amountsForLiquidity, sidesForRange, type MintSide } from "@/lib/terminal/mintMath";
 
-export type Shape = "spot" | "curve" | "bidask" | "optimize";
+export type Shape = "spot" | "curve" | "bidask" | "optimize" | "skew";
 
 /** One slice of the pool's live liquidity profile (for the "optimize" shape). */
 export interface LiquidityCell {
@@ -65,11 +66,18 @@ function weights(
   tl: number,
   tu: number,
   bounds: number[],
+  skew: number,
   profile?: LiquidityCell[],
 ): number[] {
   const mid = (tl + tu) / 2;
   const halfW = Math.max(1, (tu - tl) / 2);
   const sigma = Math.max(1, (tu - tl) / 4);
+  const span = Math.max(1, tu - tl);
+  // Ladder orientation: which end of the range is the one nearest the current
+  // price. A range entirely ABOVE spot fills from its low end as price rises; a
+  // range below spot fills from its high end as price falls. (For a two-sided
+  // range tl < currentTick, so this reads as "below" and u still resolves.)
+  const aboveSpot = tl >= currentTick;
   if (shape === "optimize") {
     // Mirror the pool's real liquidity: weight each sub-range by the pool's
     // liquidity mass there. Falls back to uniform if the range sits outside all
@@ -80,6 +88,17 @@ function weights(
   return centers.map((c) => {
     if (shape === "spot") return 1;
     if (shape === "curve") return Math.exp(-0.5 * ((c - currentTick) / sigma) ** 2);
+    if (shape === "skew") {
+      // One-sided ladder. t is the sub-range's normalized position across the
+      // range (0..1); u re-expresses it as distance FROM spot, so the same
+      // parameter means the same thing on either side of the price.
+      //   skew < 0 -> weight piles up NEAR spot  (fills sooner)
+      //   skew = 0 -> every weight is exactly 1  (identical to "spot")
+      //   skew > 0 -> weight piles up FAR from spot (fills only at better prices)
+      const t = (c - tl) / span;
+      const u = aboveSpot ? t : 1 - t;
+      return Math.exp(skew * 3 * (u - 0.5));
+    }
     // bidask: parabola, low in the middle, ~11x at the edges
     return 0.1 + ((c - mid) / halfW) ** 2;
   });
@@ -103,9 +122,11 @@ export function strategyPreview(p: {
   currentTick: number;
   shape: Shape;
   n: number;
+  /** Ladder bias in [-1, 1] for the "skew" shape; 0 (even) is the default. */
+  skew?: number;
   profile?: LiquidityCell[];
 }): PreviewCell[] {
-  const { tickLower, tickUpper, tickSpacing, currentTick, shape, n, profile } = p;
+  const { tickLower, tickUpper, tickSpacing, currentTick, shape, n, skew = 0, profile } = p;
   if (tickUpper <= tickLower) return [];
   const spacingsTotal = Math.round((tickUpper - tickLower) / tickSpacing);
   if (spacingsTotal < 1) return [];
@@ -116,7 +137,7 @@ export function strategyPreview(p: {
   for (let i = 0; i < clampedN; i++) bounds.push(bounds[i] + (i < rem ? base + 1 : base) * tickSpacing);
   const centers: number[] = [];
   for (let i = 0; i < clampedN; i++) centers.push((bounds[i] + bounds[i + 1]) / 2);
-  const w = weights(shape, centers, currentTick, tickLower, tickUpper, bounds, profile);
+  const w = weights(shape, centers, currentTick, tickLower, tickUpper, bounds, skew, profile);
   const maxW = Math.max(...w, 1e-9);
   return centers.map((_, i) => ({ tickLower: bounds[i], tickUpper: bounds[i + 1], weight: w[i] / maxW }));
 }
@@ -129,13 +150,15 @@ export function computeStrategy(params: {
   sqrtPriceX96: bigint;
   shape: Shape;
   n: number;
+  /** Ladder bias in [-1, 1] for the "skew" shape; 0 (even) is the default. */
+  skew?: number;
   /** Which token the deposit amount is in. */
   inputSide: "token0" | "token1";
   inputRaw: bigint;
   /** Pool liquidity profile — required for the "optimize" shape, ignored otherwise. */
   profile?: LiquidityCell[];
 }): StrategyResult {
-  const { tickLower, tickUpper, tickSpacing, currentTick, sqrtPriceX96, shape, n, inputSide, inputRaw, profile } = params;
+  const { tickLower, tickUpper, tickSpacing, currentTick, sqrtPriceX96, shape, n, skew = 0, inputSide, inputRaw, profile } = params;
 
   const empty: StrategyResult = { mints: [], total0: 0n, total1: 0n, side: "both", requestedN: n, capacity: 0, binCount: 0, ok: false };
   if (tickUpper <= tickLower) return { ...empty, reason: "empty range" };
@@ -159,7 +182,7 @@ export function computeStrategy(params: {
 
   const centers = [];
   for (let i = 0; i < clampedN; i++) centers.push((bounds[i] + bounds[i + 1]) / 2);
-  const w = weights(shape, centers, currentTick, tickLower, tickUpper, bounds, profile);
+  const w = weights(shape, centers, currentTick, tickLower, tickUpper, bounds, skew, profile);
 
   // Relative amounts per bin at liquidity L_i = w_i * BASE.
   const a0: bigint[] = [];

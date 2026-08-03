@@ -19,7 +19,7 @@ import { SITE_URL } from "@/lib/config";
 
 const SITE_TITLE = "PotatoPad: plant a coin, live on Uniswap V3";
 const SITE_DESCRIPTION =
-  "Launch a coin and it goes straight into a permanently locked Uniswap V3 position, live and tradable from the first block. Reward holders in ETH or give to the poor.";
+  "Launch a coin and it goes straight into a permanently locked Uniswap V3 position, live and tradable from the first block. Give to the poor.";
 
 export const metadata: Metadata = {
   // Absolute base for OG/Twitter image URLs. The root social card lives at

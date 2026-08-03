@@ -22,6 +22,12 @@ export const NPM_ABI = parseAbi([
   "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
   // Claiming fees (a static call with MAX_UINT128 maxes is the live fee read).
   "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
+  // Withdrawing (closing) a position: decreaseLiquidity moves the principal into
+  // tokensOwed, then `collect` sweeps principal + fees to the owner. Run as a
+  // single `multicall([decreaseLiquidity, collect])` so one signature exits.
+  // `burn` destroys the now-empty NFT (only after liquidity AND tokensOwed are 0).
+  "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function burn(uint256 tokenId) payable",
 ]);
 
 export const MAX_UINT128 = 2n ** 128n - 1n;

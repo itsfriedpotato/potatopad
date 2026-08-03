@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Coins, HandHeart, ImageIcon, Loader2, Lock, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
-import { bytesToHex, decodeEventLog } from "viem";
+import { decodeEventLog } from "viem";
 import { useAccount, useReadContracts, useSignMessage } from "wagmi";
 import { potatoCurvePadAbi } from "@/lib/abi";
 import { SITE_URL, ZERO_ADDRESS } from "@/lib/config";
@@ -14,6 +14,7 @@ import { tokenHref } from "@/lib/robinhoodPublicClient";
 import { DESCRIPTION_MAX, tokenDescriptionHash } from "@/lib/feedback/message";
 import { signAction } from "@/lib/feedback/sign";
 import { formatEth, normalizeSocialUrl, resolveImageUri, tryParseEther } from "@/lib/format";
+import { useVanitySalt, type LaunchKind } from "@/lib/vanity/useVanitySalt";
 import { ConnectGate } from "@/components/ConnectGate";
 import { NotDeployed } from "@/components/NotDeployed";
 import { TxStatus } from "@/components/TxStatus";
@@ -129,6 +130,20 @@ export default function CreatePage() {
   const [staleClient, setStaleClient] = useState(false);
   const [creatorCutPct, setCreatorCutPct] = useState(0);
   const holderCutPct = CREATOR_HALF_PCT - creatorCutPct;
+
+  // Vanity address. Both special modes launch through createRewardToken, which
+  // deploys different bytecode than createToken, and the token's initcode hash
+  // (so its address) depends on that choice as well as on name/symbol. Derive
+  // the kind once here so the miner and the submit branch below cannot drift.
+  const launchKind: LaunchKind = poorOn || rewardsOn ? "reward" : "plain";
+  const vanity = useVanitySalt({
+    pad: curvePad,
+    creator: userAddress,
+    name,
+    symbol,
+    kind: launchKind,
+    enabled: canLaunch,
+  });
 
   async function handleUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -279,9 +294,13 @@ export default function CreatePage() {
     } catch {
       // config check unavailable — proceed, the wallet still simulates the tx
     }
-    // Random CREATE2 salt: makes the token address unpredictable so a griefer
-    // can't pre-initialize its Uniswap pool to brick the launch.
-    const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+    // CREATE2 salt. Mined so the token lands on a 0x7a70 address when the grind
+    // has caught up with the form, otherwise a fresh random value. Either way it
+    // is unpredictable until this tx hits the mempool, which is the property the
+    // pad needs: a griefer can't pre-initialize the token's Uniswap pool and
+    // brick the launch. A mined salt is bound to THIS wallet, name, symbol and
+    // fee model, so resolveSalt falls back rather than submitting a stale one.
+    const salt = vanity.resolveSalt();
     const meta = {
       imageURI: image.trim(),
       // Normalize creator-typed links BEFORE they're baked immutably on-chain:

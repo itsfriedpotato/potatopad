@@ -276,18 +276,27 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       for (const r of rest) if (r.status === "fulfilled") pages.push(r.value); // order preserved
     }
 
+    return this.rowsFrom(pages, window, limit);
+  }
+
+  /**
+   * Flatten GT list responses into screener rows: dedupe by pool address and keep
+   * Uniswap concentrated-liquidity ONLY (v3/v4), the sole DEXes with ticks/ranges
+   * to LP against. Exact-equality on the GT dex id drops uniswap-v2 and every
+   * non-Uniswap DEX (pons, dyorswap, clanker, ...); it is stricter than
+   * protocolOf, which would pass a hypothetical pancakeswap-v3 via its /v3/ match.
+   *
+   * Shared by listPools / searchPools / getPoolRows so every consumer of this
+   * provider gets shape-identical rows out of the same mapper.
+   */
+  private rowsFrom(pages: GtListResponse[], window: Window, limit: number): PoolRow[] {
     const rows: PoolRow[] = [];
-    const seen = new Set<string>(); // dedup: a ranked pool can straddle a page boundary
+    const seen = new Set<string>(); // dedup: a pool can straddle a page boundary, and search repeats hits
     for (const resp of pages) {
       const tokens = buildTokenMap(resp.included);
       for (const p of resp.data ?? []) {
-        const addr = (p.attributes.address ?? "").toLowerCase();
+        const addr = (p.attributes?.address ?? "").toLowerCase();
         if (!addr || seen.has(addr)) continue;
-        // Uniswap concentrated-liquidity ONLY (v3/v4), the sole DEXes with
-        // ticks/ranges to LP against. Exact-equality on the GT dex id drops
-        // uniswap-v2 and every non-Uniswap DEX (pons, dyorswap, clanker, ...);
-        // it is stricter than protocolOf, which would pass a hypothetical
-        // pancakeswap-v3 via its /v3/ match.
         const dexId = p.relationships?.dex?.data?.id ?? "";
         if (dexId !== UNIV3_DEX && dexId !== UNIV4_DEX) continue;
         seen.add(addr);
@@ -295,6 +304,53 @@ export class GeckoTerminalProvider implements PoolDataProvider {
       }
     }
     return rows.slice(0, limit);
+  }
+
+  /**
+   * Free-text pool search (symbol / name / address) across this network, via GT's
+   * /search/pools. This is what lets the screener find a pool that is NOT in the
+   * ranked page it loaded — the ranked list is the ~150 most active pools, and
+   * everything else was previously invisible to the search box.
+   *
+   * Coverage caveat, measured live: GT's search index is NARROWER than its pool
+   * index. Searching "ASTROCAT" returns only that token's pons-dot-family pools,
+   * never its Uniswap v3 one, even though /pools/multi has the v3 pool with full
+   * stats. So a miss here is expected and callers must have a fallback (see
+   * lib/terminal/poolSearch.ts, which matches the PotatoPad launch feed).
+   */
+  async searchPools(query: string, opts?: { window?: Window; limit?: number }): Promise<PoolRow[]> {
+    const window: Window = opts?.window ?? "24h";
+    const limit = opts?.limit ?? 50;
+    const resp = await cgGet<GtListResponse>("/search/pools", {
+      query,
+      network: this.network,
+      include: "base_token,quote_token,dex",
+    });
+    return this.rowsFrom([resp], window, limit);
+  }
+
+  /**
+   * Rows for a known set of pool addresses (GT's /pools/multi). Unlike the ranked
+   * lists this reaches ANY indexed pool, however cold — which is how a PotatoPad
+   * launch that the search index has never heard of still gets real volume/TVL
+   * numbers instead of an on-chain-only husk. Chunked at 20 per call (the
+   * endpoint's cap is 30, but the URL is address-heavy) and best-effort per
+   * chunk: a failed chunk drops its pools rather than sinking the whole lookup.
+   */
+  async getPoolRows(pools: Address[], window: Window = "24h"): Promise<PoolRow[]> {
+    if (pools.length === 0) return [];
+    const chunks: Address[][] = [];
+    for (let i = 0; i < pools.length; i += 20) chunks.push(pools.slice(i, i + 20));
+    const settled = await Promise.allSettled(
+      chunks.map((c) =>
+        cgGet<GtListResponse>(`/networks/${this.network}/pools/multi/${c.join(",")}`, {
+          include: "base_token,quote_token,dex",
+        }),
+      ),
+    );
+    const pages: GtListResponse[] = [];
+    for (const r of settled) if (r.status === "fulfilled") pages.push(r.value);
+    return this.rowsFrom(pages, window, pools.length);
   }
 
   async getPool(pool: Address, window: Window = "24h"): Promise<PoolDetail> {

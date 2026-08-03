@@ -197,6 +197,14 @@ export const SOCIAL_OVERRIDES: Record<
     twitter: "https://x.com/chip_potatopad",
     telegram: "https://telegram.me/Chipcto_rh",
   },
+  // 0x7a70 - the vanity-prefix curve launch. Its launch metadata pointed at
+  // potato.fm and a single X post rather than the project's own accounts.
+  // http://0x7a70.wiki/ 308-redirects to https, so the https form is stored.
+  "0x7a701d2ca3274fa1a3bed634d5e9fcd8e041693f": {
+    website: "https://0x7a70.wiki/",
+    twitter: "https://x.com/0x7a70",
+    telegram: "https://t.me/tg0x7a70",
+  },
 };
 
 /**
@@ -211,6 +219,7 @@ export const TOKEN_DESCRIPTION_OVERRIDES: Record<string, string> = {
   "0x9241589b1cff5440298c64ecffeb142b3dd2cba7": "put the fries on the bag",        // FRIES
   "0xebffb3843d3eb2e63225d56061637e7d1881c946": "Potato's alt",                    // CATITO
   "0x0f4144954467ef961c0244ab4ab9e41f8d38a4f3": "is it a chip or a blue chip",     // BLUECHIP
+  "0x7a701d2ca3274fa1a3bed634d5e9fcd8e041693f": "enter the potato patch.",         // 0x7a70
 };
 
 /** Curated fallback description for a token, or "" when there is none. */

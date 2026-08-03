@@ -1,10 +1,13 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { ImageResponse } from "next/og";
 
 // The ROOT social card for potato.fm — the preview shown when the homepage is
-// shared. Fully self-contained (no network fetch, no file read): the potato mark
-// is inlined as a data URI, everything else is drawn with CSS, so it renders
-// identically offline and can't SSRF. Palette mirrors the per-token card
-// (token/[address]/opengraph-image.tsx) so both previews read as one family.
+// shared. No network fetch: the logo is read once from the local public/ asset
+// (a trusted bundled file, not a remote URL, so there's no SSRF surface) and
+// everything else is drawn with CSS, so the card renders identically offline.
+// Palette mirrors the per-token card (token/[address]/opengraph-image.tsx) so
+// both previews read as one family.
 export const runtime = "nodejs";
 export const alt = "PotatoPad: plant a coin, live on Uniswap V3";
 export const size = { width: 1200, height: 630 };
@@ -17,12 +20,23 @@ const AMBER = "#f59e0b";
 const TEXT = "#fafafa";
 const MUTED = "#a3a3a3";
 
-// The potato mark (app/icon.svg), inlined so the card has no runtime file read.
+// The real site logo (public/logo.png), read once at module load and inlined as
+// a data URI so Satori never has to fetch it. If the read ever fails we fall back
+// to the drawn potato mark (app/icon.svg) so the card can't 500.
 const POTATO_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#1c1917"/><path d="M15.5 4C19.5 4.5 22 8 21.5 13C21 18 17.5 21 12 20.5C6.5 20 2 16.5 2.5 11.5C3 6.5 7.5 3.5 15.5 4Z" fill="#f59e0b"/><circle cx="8" cy="10" r="1" fill="#171717" opacity="0.6"/><circle cx="15" cy="14" r="1.5" fill="#171717" opacity="0.6"/><circle cx="12" cy="7" r="0.75" fill="#171717" opacity="0.6"/><circle cx="18" cy="9" r="1" fill="#171717" opacity="0.6"/><circle cx="9" cy="15" r="1.25" fill="#171717" opacity="0.6"/></svg>';
 const POTATO_DATA_URI = `data:image/svg+xml;base64,${Buffer.from(POTATO_SVG).toString("base64")}`;
 
-const PILLS = ["Locked LP forever", "Holder rewards in ETH", "Give to the poor"];
+const LOGO_DATA_URI = (() => {
+  try {
+    const bytes = readFileSync(join(process.cwd(), "public", "logo.png"));
+    return `data:image/png;base64,${bytes.toString("base64")}`;
+  } catch {
+    return POTATO_DATA_URI;
+  }
+})();
+
+const PILLS = ["Locked LP forever", "Give to the poor"];
 
 export default function Image() {
   return new ImageResponse(
@@ -41,8 +55,9 @@ export default function Image() {
       >
         {/* Header: wordmark */}
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+          {/* logo.png is portrait (456x712 ~ 0.64); height-fit to preserve ratio */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={POTATO_DATA_URI} width={80} height={80} alt="" />
+          <img src={LOGO_DATA_URI} width={61} height={96} alt="" />
           <div style={{ display: "flex", fontSize: 46, fontWeight: 800, color: TEXT }}>
             PotatoPad
           </div>

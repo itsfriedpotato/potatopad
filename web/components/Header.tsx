@@ -7,9 +7,11 @@ import {
   ChevronDown,
   Copy,
   LogOut,
+  Menu,
   Search,
   User,
   Wallet,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,6 +21,7 @@ import { useAccount, useDisconnect } from "wagmi";
 import { useSearch } from "@/components/SearchContext";
 import { SUPPORTED_CHAINS, isChainDeployed } from "@/lib/config";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
+import { useTerminalAccess } from "@/components/terminal/TerminalGate";
 import { useProfile } from "@/lib/profile/useProfile";
 
 // Show the chain switcher ONLY when more than one chain is actually deployed.
@@ -28,10 +31,26 @@ import { useProfile } from "@/lib/profile/useProfile";
 const SHOW_CHAIN_SWITCHER =
   SUPPORTED_CHAINS.filter((c) => isChainDeployed(c.id)).length > 1;
 
+/** Row style for a link inside the mobile nav panel. Active gets the gold left rule. */
+const mobileNavLink = (active: boolean) =>
+  `flex min-h-[44px] items-center rounded-lg border-l-2 px-3 text-[15px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 ${
+    active
+      ? "border-[#F7BE1D] bg-[#1C1917] text-[#F7BE1D]"
+      : "border-transparent text-[#A8A29E] hover:bg-[#17130f] hover:text-[#E8E1DF]"
+  }`;
+
 export function Header() {
   const pathname = usePathname();
   const { query, setQuery } = useSearch();
   const { address: connected } = useAccount();
+  // Terminal is a private beta, so its nav link is shown only to allowlisted wallets.
+  const terminalAccess = useTerminalAccess();
+  // Below `md` the nav links + Create collapse behind this. The wallet button stays
+  // in the bar at every width, so connecting is always one tap.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(false);
   // EVERY connected wallet has a profile now (auto-named until claimed, editable
   // there), so this no longer waits on the launch feed or requires having planted
   // a coin — that older gate left non-planters with no way to reach their profile.
@@ -44,13 +63,53 @@ export function Header() {
     }
   }, [connected]);
 
+  // Close when the route changes — same pattern as the profile dropdown below.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  // While the overlay is up: Escape closes it, and the page behind it must not
+  // scroll. Same body-overflow lock the other full-screen surfaces use
+  // (DisclaimerGate, ApeInModal, CreatePoolCard) — one pattern, restored on close.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // Rotating to a tablet/desktop width hides the panel via `md:hidden`; drop the
+    // state too so the scroll lock can never outlive the menu that set it.
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onWidth = () => {
+      if (mq.matches) setMenuOpen(false);
+    };
+    onWidth();
+    mq.addEventListener("change", onWidth);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      mq.removeEventListener("change", onWidth);
+    };
+  }, [menuOpen]);
+
+  // Move focus into the panel on open and hand it back to the toggle on close, so
+  // Escape never strands a keyboard user on <body> at the top of the document.
+  useEffect(() => {
+    if (menuOpen) panelRef.current?.focus();
+    else if (wasOpen.current) menuBtnRef.current?.focus();
+    wasOpen.current = menuOpen;
+  }, [menuOpen]);
+
   return (
+    <>
     <header className="relative z-50 border-b border-[#352a1f] bg-[#0C0A09]/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-6 px-6 sm:px-8">
+      <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
         <Link href="/" className="flex shrink-0 items-center gap-2">
-          <img src="/logo.png" alt="PotatoPad" className="h-11 w-auto" />
+          <img src="/logo.png" alt="PotatoPad" className="h-9 w-auto md:h-11" />
           <span className="flex flex-col leading-none">
-            <span className="text-lg font-bold tracking-tight text-[#E8E1DF]">
+            <span className="text-base font-bold tracking-tight text-[#E8E1DF] md:text-lg">
               Potato<span className="text-[#F7BE1D]">.fm</span>
             </span>
             <span className="mt-1 whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.15em] text-[#78716C]">
@@ -72,7 +131,10 @@ export function Header() {
           />
         </div>
 
-        <div className="ml-auto flex items-center gap-6 md:ml-0">
+        <div className="ml-auto flex items-center gap-3 md:ml-0 md:gap-6">
+          {/* Desktop nav. Hidden below `md`, where the same three destinations live
+              in the slide-down panel at the bottom of this header. */}
+          <nav className="hidden items-center gap-6 md:flex">
           <Link
             href="/"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
@@ -83,6 +145,20 @@ export function Header() {
           >
             Discover
           </Link>
+          {/* Private beta: only allowlisted wallets see this, so the public is not
+              pointed at a locked screen. Make it unconditional when the beta opens. */}
+          {terminalAccess && (
+            <Link
+              href="/terminal"
+              className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+                pathname.startsWith("/terminal")
+                  ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
+                  : "text-[#A8A29E] hover:text-[#E8E1DF]"
+              }`}
+            >
+              Pools
+            </Link>
+          )}
           <Link
             href="/create"
             className={`whitespace-nowrap rounded-full bg-[#EAB308] px-4 py-2 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-colors hover:brightness-110 ${
@@ -91,6 +167,7 @@ export function Header() {
           >
             Create +
           </Link>
+          </nav>
 
           <ConnectButton.Custom>
           {({ account, chain, openAccountModal, openChainModal, openConnectModal, mounted }) => {
@@ -136,9 +213,74 @@ export function Header() {
             );
           }}
           </ConnectButton.Custom>
+
+          {/* Menu toggle — last in the DOM so it sits to the right of the wallet on a
+              phone, and `md:hidden` so the desktop row is untouched. */}
+          <button
+            ref={menuBtnRef}
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-nav"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#352a1f] bg-[#1C1917] text-[#A8A29E] transition-colors hover:border-amber-500/40 hover:text-[#E8E1DF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 md:hidden"
+          >
+            {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
       </div>
+
+      {/* Mobile nav panel. Kept mounted so it can animate; `invisible` while closed
+          takes it out of the tab order and the accessibility tree, and lets the
+          fade-out finish before it disappears. */}
+      <div
+        id="mobile-nav"
+        ref={panelRef}
+        tabIndex={-1}
+        className={`absolute inset-x-0 top-full border-b border-[#352a1f] bg-[#100e0d] px-4 pb-4 pt-3 shadow-2xl shadow-black/50 outline-none transition-[opacity,transform,visibility] duration-150 ease-out sm:px-8 md:hidden ${
+          menuOpen ? "visible translate-y-0 opacity-100" : "invisible -translate-y-2 opacity-0"
+        }`}
+      >
+        <nav aria-label="Main" className="flex flex-col gap-1">
+          <Link
+            href="/"
+            onClick={() => setMenuOpen(false)}
+            className={mobileNavLink(pathname === "/")}
+          >
+            Discover
+          </Link>
+          {/* Same private-beta gate as the desktop row, off the one hook call above. */}
+          {terminalAccess && (
+            <Link
+              href="/terminal"
+              onClick={() => setMenuOpen(false)}
+              className={mobileNavLink(pathname.startsWith("/terminal"))}
+            >
+              Pools
+            </Link>
+          )}
+        </nav>
+        <Link
+          href="/create"
+          onClick={() => setMenuOpen(false)}
+          className="mt-3 flex min-h-[44px] items-center justify-center rounded-xl bg-[#EAB308] px-4 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#100e0d]"
+        >
+          Create +
+        </Link>
+      </div>
     </header>
+
+    {/* Scrim. Sibling of <header>, NOT a child: the header's backdrop-blur makes it
+        a containing block for fixed descendants, which would pin this to the 80px
+        bar instead of the viewport. z-40 keeps it under the header's z-50. */}
+    <div
+      aria-hidden
+      onClick={() => setMenuOpen(false)}
+      className={`fixed inset-0 z-40 bg-black/60 transition-[opacity,visibility] duration-150 md:hidden ${
+        menuOpen ? "visible opacity-100" : "invisible opacity-0"
+      }`}
+    />
+    </>
   );
 }
 

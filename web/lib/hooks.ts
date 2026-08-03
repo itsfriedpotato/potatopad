@@ -263,6 +263,14 @@ export interface ResolvedToken {
   /** True once some pad claimed the token (non-zero creator). */
   resolved: boolean;
   isLoading: boolean;
+  /**
+   * The pad reads themselves failed (transport error / rate limit), so nothing
+   * was learned. `resolved: false` alone cannot distinguish "no pad claims this
+   * token" from "we couldn't ask" — anything that gates MONEY on ownership
+   * (e.g. the sell-fee exemption in TradeWidget) must treat this as unknown and
+   * fail open rather than charging a PotatoPad launch.
+   */
+  isError: boolean;
 }
 
 /**
@@ -295,7 +303,7 @@ export function useTokenPad(
   // migrated on its own page. Empty on error -> on-chain flag + overrides.
   const migratedSet = useMigratedTokens();
 
-  const { data, isLoading } = useReadContracts({
+  const { data, isLoading, isError } = useReadContracts({
     allowFailure: true,
     // Heterogeneous ABIs (curve `curves()` vs direct `tokens()`); wagmi's array
     // inference wants one ABI, so the contract list is built untyped and each
@@ -321,6 +329,7 @@ export function useTokenPad(
       onUniswap: false,
       resolved: false,
       isLoading,
+      isError,
     };
     if (!data) return fallback;
     for (let i = 0; i < pads.length; i++) {
@@ -343,6 +352,7 @@ export function useTokenPad(
             onUniswap: true, // curve tokens trade on Uniswap from block one
             resolved: true,
             isLoading,
+            isError: false,
           };
         }
       } else {
@@ -360,10 +370,11 @@ export function useTokenPad(
             onUniswap: true,
             resolved: true,
             isLoading,
+            isError: false,
           };
         }
       }
     }
     return fallback;
-  }, [data, pads, curvePad, isLoading, migratedSet]);
+  }, [data, pads, curvePad, isLoading, isError, migratedSet]);
 }
