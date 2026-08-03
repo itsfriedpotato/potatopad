@@ -54,12 +54,18 @@ export type GroupProps = {
   onToggle: () => void;
   /** True when the group has fees claimable in ONE batched NPM multicall. */
   hasFees: boolean;
+  /** How many of this group's fee-bearing positions ONE click actually claims. */
+  collectCount: number;
   /**
-   * Every fee-bearing member claims through the fee router, which has no batch
-   * entrypoint — so there is nothing to batch here and the rows must be claimed
-   * individually. Explains a disabled Collect all instead of it doing nothing.
+   * How many are left over afterwards, needing a second click. Non-zero when the
+   * group exceeds the router's per-batch cap, or when it mixes WETH-paired
+   * positions (which route through the fee router) with ones that do not.
+   *
+   * This replaced a `routedOnly` flag that was dead on arrival: it read
+   * `anyFees && feePos.length === 0`, and since both sides used the same
+   * predicate that is `X && !X`, so the explanation it gated never rendered.
    */
-  routedOnly: boolean;
+  collectRemaining: number;
   canClose: boolean;
   pending: boolean;
   onCollectAll: () => void;
@@ -101,7 +107,7 @@ function Toggle({ memberCount, closedCount, expanded, onToggle }: Pick<GroupProp
 }
 
 /** Collect all + Close all for the whole group (Close keeps the two step confirm). */
-function GroupActions({ hasFees, routedOnly, canClose, pending, onCollectAll, onCloseAll }: Pick<GroupProps, "hasFees" | "routedOnly" | "canClose" | "pending" | "onCollectAll" | "onCloseAll">) {
+function GroupActions({ hasFees, collectCount, collectRemaining, canClose, pending, onCollectAll, onCloseAll }: Pick<GroupProps, "hasFees" | "collectCount" | "collectRemaining" | "canClose" | "pending" | "onCollectAll" | "onCloseAll">) {
   const [confirming, setConfirming] = useState(false);
   const stop = (e: MouseEvent) => e.stopPropagation();
 
@@ -150,10 +156,14 @@ function GroupActions({ hasFees, routedOnly, canClose, pending, onCollectAll, on
           stop(e);
           onCollectAll();
         }}
-        title={routedOnly ? "These positions claim one at a time through the fee router. Use Collect on each row." : "Claim every position in this group in one transaction"}
+        title={
+          collectRemaining > 0
+            ? `Claims ${collectCount} of ${collectCount + collectRemaining} positions in this transaction. Click again for the remaining ${collectRemaining}.`
+            : "Claim every position in this group in one transaction"
+        }
         className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${hasFees && !pending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed text-[#57534E]"}`}
       >
-        {pending ? "…" : "Collect all"}
+        {pending ? "…" : collectRemaining > 0 ? `Collect ${collectCount} of ${collectCount + collectRemaining}` : "Collect all"}
       </button>
     </div>
   );
@@ -240,7 +250,8 @@ export function PortfolioGroupRow(p: GroupProps) {
       <td className="whitespace-nowrap py-2.5 pl-3 pr-3 text-right align-middle">
         <GroupActions
           hasFees={p.hasFees}
-          routedOnly={p.routedOnly}
+          collectCount={p.collectCount}
+          collectRemaining={p.collectRemaining}
           canClose={p.canClose}
           pending={p.pending}
           onCollectAll={p.onCollectAll}
@@ -300,7 +311,8 @@ export default function PortfolioGroupCard(p: GroupProps) {
         <Toggle memberCount={p.memberCount} closedCount={p.closedCount} expanded={p.expanded} onToggle={p.onToggle} />
         <GroupActions
           hasFees={p.hasFees}
-          routedOnly={p.routedOnly}
+          collectCount={p.collectCount}
+          collectRemaining={p.collectRemaining}
           canClose={p.canClose}
           pending={p.pending}
           onCollectAll={p.onCollectAll}

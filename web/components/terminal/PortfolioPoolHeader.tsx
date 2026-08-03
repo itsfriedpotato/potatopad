@@ -37,7 +37,15 @@ type BandProps = {
   /** The POOL's 24h fee APR, pre-formatted; null when it cannot be derived. */
   aprLabel?: string | null;
   positionCount: number;
+  /** How many positions ONE click of Collect all actually claims. */
   collectCount: number;
+  /**
+   * How many are left for a second click: the router claims at most 20 per
+   * transaction, and a pool mixing WETH-paired positions with non-WETH ones
+   * claims the routed set first. Labelling from the untruncated count is what
+   * let "Collect all (25)" claim 20 and still report success.
+   */
+  collectRemaining?: number;
   /** How many positions in this pool still hold liquidity (are closable). */
   closeCount?: number;
   pending: boolean;
@@ -101,7 +109,7 @@ function PoolIdentity({ pool, symbol0, symbol1, logo0, logo1, feeTier, aprLabel,
 }
 
 /** Close all (two step) + Collect all for one pool. */
-function PoolActions({ collectCount, closeCount, pending, onCollectAll, onCloseAll }: Pick<BandProps, "collectCount" | "closeCount" | "pending" | "onCollectAll" | "onCloseAll">) {
+function PoolActions({ collectCount, collectRemaining, closeCount, pending, onCollectAll, onCloseAll }: Pick<BandProps, "collectCount" | "collectRemaining" | "closeCount" | "pending" | "onCollectAll" | "onCloseAll">) {
   const [confirmClose, setConfirmClose] = useState(false);
   return (
     <div className="flex shrink-0 items-center justify-end gap-1.5">
@@ -137,12 +145,16 @@ function PoolActions({ collectCount, closeCount, pending, onCollectAll, onCloseA
         <button
           onClick={onCollectAll}
           disabled={pending}
-          title={`Claim fees from ${collectCount} position${collectCount === 1 ? "" : "s"} in this pool`}
+          title={
+            collectRemaining
+              ? `Claims ${collectCount} of ${collectCount + collectRemaining} positions in this transaction. Click again for the remaining ${collectRemaining}.`
+              : `Claim fees from ${collectCount} position${collectCount === 1 ? "" : "s"} in this pool`
+          }
           className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${
             pending ? "cursor-not-allowed bg-[#1e1810] text-[#57534E]" : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
           }`}
         >
-          {pending ? "…" : `Collect all (${collectCount})`}
+          {pending ? "…" : collectRemaining ? `Collect ${collectCount} of ${collectCount + collectRemaining}` : `Collect all (${collectCount})`}
         </button>
       )}
     </div>
@@ -179,7 +191,7 @@ export function PortfolioPoolBandRow(p: BandProps) {
         )}
       </td>
       <td className="whitespace-nowrap py-2.5 pl-3 pr-3 text-right align-middle">
-        <PoolActions collectCount={p.collectCount} closeCount={p.closeCount} pending={p.pending} onCollectAll={p.onCollectAll} onCloseAll={p.onCloseAll} />
+        <PoolActions collectCount={p.collectCount} collectRemaining={p.collectRemaining} closeCount={p.closeCount} pending={p.pending} onCollectAll={p.onCollectAll} onCloseAll={p.onCloseAll} />
       </td>
     </tr>
   );
@@ -215,7 +227,7 @@ export default function PortfolioPoolHeader(p: BandProps) {
             </div>
           )}
         </div>
-        <PoolActions collectCount={p.collectCount} closeCount={p.closeCount} pending={p.pending} onCollectAll={p.onCollectAll} onCloseAll={p.onCloseAll} />
+        <PoolActions collectCount={p.collectCount} collectRemaining={p.collectRemaining} closeCount={p.closeCount} pending={p.pending} onCollectAll={p.onCollectAll} onCloseAll={p.onCloseAll} />
       </div>
     </div>
   );

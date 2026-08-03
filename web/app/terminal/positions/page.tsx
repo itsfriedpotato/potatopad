@@ -103,6 +103,26 @@ const tripleKey = (t0: string, t1: string, fee: number) => `${t0.toLowerCase()}-
 const routesThroughRouter = (p: { token0: Address; token1: Address }) => hasLpRouter && (same(p.token0, WETH) || same(p.token1, WETH));
 
 /**
+ * What ONE click of "Collect all" will ACTUALLY claim, and what it leaves behind.
+ *
+ * Mirrors `collectPositions` exactly, and exists so it cannot drift from it: when
+ * anything in the list is router-routable the click sends `collectFeesMany` with
+ * the ROUTED ids only, capped at ROUTER_MAX_POSITIONS, and everything else waits
+ * for a second click. Only when nothing is routable does a single NPM multicall
+ * take the whole list.
+ *
+ * The buttons used to label themselves from the full fee list instead, so a wallet
+ * with 25 routed positions was offered "Collect all (25)" and got 20 — reporting
+ * success for a claim that silently left 5 behind. Two ladder mints reach 40
+ * positions, so that was routine rather than a corner case.
+ */
+const collectPlan = (list: readonly { token0: Address; token1: Address }[]) => {
+  const routed = list.filter(routesThroughRouter);
+  const collectCount = routed.length > 0 ? Math.min(routed.length, ROUTER_MAX_POSITIONS) : list.length;
+  return { collectCount, collectRemaining: list.length - collectCount };
+};
+
+/**
  * The USD label for a tick range in a pool. Shared by one position and by a
  * GROUP's outer bounds, so a group's summary line can never disagree with the
  * rows folded inside it.
@@ -680,7 +700,7 @@ export default function PortfolioPage() {
       expanded: openGroups.has(c.key),
       onToggle: () => toggleGroup(c.key),
       hasFees: feePos.length > 0,
-      routedOnly: anyFees && feePos.length === 0,
+      ...collectPlan(feePos),
       canClose: closeItems.length > 0,
       pending: busy && (active === `collect:group:${c.key}` || active === `close:group:${c.key}`),
       onCollectAll: () => collectPositions(feePos, `collect:group:${c.key}`),
@@ -720,7 +740,7 @@ export default function PortfolioPage() {
       // (hidden) whenever it isn't derivable, never guessed.
       aprLabel: poolAprPct(g.bundle?.detail?.feesUsd, g.bundle?.detail?.tvlUsd),
       positionCount: g.list.length,
-      collectCount: g.feePos.length,
+      ...collectPlan(g.feePos),
       closeCount: g.closeItems.length,
       pending: busy && (active === `collect:${g.pool}` || active === `close:${g.pool}`),
       onCollectAll: () => collectPositions(g.feePos, `collect:${g.pool}`),
