@@ -53,7 +53,10 @@ async function main() {
   const signer = process.env.OWNER_PRIVATE_KEY
     ? new ethers.Wallet(process.env.OWNER_PRIVATE_KEY, ethers.provider)
     : defaultSigner;
-  const pad = await ethers.getContractAt(PAD_ABI, DEPLOY.curvePad);
+  // Defaults to the current curve pad. Set PAD=0x... to target a LEGACY pad
+  // (older launches live on their own pad + locker, e.g. Blue Chip on 0x94085E…).
+  const padAddr = process.env.PAD || DEPLOY.curvePad;
+  const pad = await ethers.getContractAt(PAD_ABI, padAddr);
   const owner: string = await pad.owner();
   if ((await signer.getAddress()).toLowerCase() !== owner.toLowerCase()) {
     throw new Error(`signer ${await signer.getAddress()} is not the pad owner ${owner}`);
@@ -62,7 +65,7 @@ async function main() {
 
   const c = await pad.curves(token);
   if (c.creator === ethers.ZeroAddress) {
-    throw new Error(`${token} is not a launch on this curve pad (${DEPLOY.curvePad})`);
+    throw new Error(`${token} is not a launch on this pad (${padAddr})`);
   }
   const posId: bigint = c.positionId;
 

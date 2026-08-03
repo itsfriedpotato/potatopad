@@ -46,10 +46,24 @@ const swapEvent = parseAbiItem(
   "event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
 );
 
-const LOG_CHUNK = 9_000n; // Alchemy on Robinhood caps eth_getLogs at 10k blocks.
+const LOG_CHUNK = 9_000n; // Chainstack (Robinhood RPC) caps eth_getLogs at ~10k blocks (probed); 9k stays safely under.
 const SCAN_CONCURRENCY = 6; // windows fetched at once
 const TICK_MIN = -887272; // Uniswap v3 tick bounds — the seeds for the running extreme.
 const TICK_MAX = 887272;
+
+/**
+ * Per-pool retroactive-scan checkpoint: how far we've scanned (gap-free) and the
+ * running extreme tick. RPC-usage fix — without it, every sweep re-scanned each
+ * unresolved token's ENTIRE Swap history from launch to head (never-crossed
+ * tokens never early-exit, so on ~0.1s blocks that was thousands of getLogs per
+ * token, per sweep). With it, a sweep resumes at lastBlock+1 → head, i.e. only
+ * the ~blocks-since-last-sweep. In-memory: a process restart re-scans once, then
+ * it's cheap again. `lastBlock` only ever advances past a gap-free prefix, so a
+ * failed window is retried next sweep rather than skipped forever (preserving the
+ * original "a false negative self-heals next sweep" guarantee). Keyed by pool.
+ */
+type ScanCheckpoint = { lastBlock: bigint; extreme: number };
+const scanCheckpoints = new Map<string, ScanCheckpoint>();
 
 /** Shape of one `multicall({ allowFailure: true })` entry. The contracts array is
  *  built untyped (`as never[]`) because the pads carry heterogeneous calls, so the
@@ -229,33 +243,55 @@ async function poolEverCrossed(
   tokenIs0: boolean,
   tickCeil: number,
 ): Promise<boolean> {
+  const key = pool.toLowerCase();
+  const ck = scanCheckpoints.get(key);
+  // Resume from the last gap-free block (+1), carrying the persisted extreme, so a
+  // never-crossed token only re-reads NEW blocks each sweep — not its whole history.
+  let extreme = ck ? ck.extreme : tokenIs0 ? TICK_MIN : TICK_MAX;
+  const start = ck ? ck.lastBlock + 1n : fromBlock;
+  // token0: crossed once max >= tickCeil. token1: crossed once min <= -tickCeil.
+  const crossed = () => (tokenIs0 ? extreme >= tickCeil : extreme <= -tickCeil);
+  if (crossed()) return true; // already latched by the stored extreme
+  if (start > head) return false; // nothing new since the last sweep
+
   const windows: { from: bigint; to: bigint }[] = [];
-  for (let s = fromBlock; s <= head; s += LOG_CHUNK + 1n) {
+  for (let s = start; s <= head; s += LOG_CHUNK + 1n) {
     const e = s + LOG_CHUNK <= head ? s + LOG_CHUNK : head;
     windows.push({ from: s, to: e });
   }
-  let extreme = tokenIs0 ? TICK_MIN : TICK_MAX;
+  // `watermark` only advances through the contiguous run of SUCCEEDED windows from
+  // `start`; the first failed window freezes it (that gap is retried next sweep),
+  // while later windows still update `extreme` (safe — the extreme is monotonic and
+  // idempotent under the re-scan of the gap).
+  let watermark = start - 1n;
+  let contiguous = true;
   for (let i = 0; i < windows.length; i += SCAN_CONCURRENCY) {
     const batch = windows.slice(i, i + SCAN_CONCURRENCY);
     const results = await Promise.all(
       batch.map((w) =>
         client
           .getLogs({ address: pool, event: swapEvent, fromBlock: w.from, toBlock: w.to })
-          .catch(() => [] as { args: { tick?: number | bigint } }[]),
+          .then((logs) => ({ w, ok: true, logs: logs as { args: { tick?: number | bigint } }[] }))
+          .catch(() => ({ w, ok: false, logs: [] as { args: { tick?: number | bigint } }[] })),
       ),
     );
-    for (const logs of results) {
-      for (const l of logs) {
+    for (const r of results) {
+      for (const l of r.logs) {
         const t = Number((l.args as { tick?: number | bigint }).tick ?? 0);
         if (tokenIs0) {
           if (t > extreme) extreme = t;
         } else if (t < extreme) extreme = t;
       }
+      if (!r.ok) contiguous = false;
+      else if (contiguous) watermark = r.w.to;
     }
-    // token0: crossed once max >= tickCeil. token1: crossed once min <= -tickCeil.
-    if (tokenIs0 ? extreme >= tickCeil : extreme <= -tickCeil) return true;
+    if (crossed()) {
+      scanCheckpoints.set(key, { lastBlock: watermark, extreme });
+      return true;
+    }
   }
-  return tokenIs0 ? extreme >= tickCeil : extreme <= -tickCeil;
+  scanCheckpoints.set(key, { lastBlock: watermark, extreme });
+  return crossed();
 }
 
 /**

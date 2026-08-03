@@ -11,11 +11,19 @@ import {
   SWAP_ROUTER_ADDRESSES,
   WETH_ADDRESSES,
   ZERO_ADDRESS,
+  allPadDeployments,
   uniswapSwapUrl,
 } from "@/lib/config";
-import { ROUTER_ADDRESS_THIS, quoterV2Abi, swapRouter02Abi } from "@/lib/pool";
-import { usePad, useTx } from "@/lib/hooks";
-import { formatEth, formatTokens, tryParseEther, withSlippage } from "@/lib/format";
+import {
+  ROUTER_ADDRESS_THIS,
+  SELL_FEE_BPS,
+  SELL_FEE_RECIPIENT,
+  afterSellFee,
+  quoterV2Abi,
+  swapRouter02Abi,
+} from "@/lib/pool";
+import { usePad, useTokenPad, useTx } from "@/lib/hooks";
+import { bpsToPercent, formatEth, formatTokens, tryParseEther, withSlippage } from "@/lib/format";
 import { AddressChip } from "@/components/AddressChip";
 import { ConnectGate } from "@/components/ConnectGate";
 import { TxStatus } from "@/components/TxStatus";
@@ -212,6 +220,31 @@ export function TradeWidget({
   // blocked here (and enforced on-chain regardless).
   const capBlocked = mode === "buy" && isPoor && capLeft !== undefined && amountOut > capLeft;
 
+  // ---- Terminal sell fee ---------------------------------------------------
+  // Third-party pools (the ones the terminal surfaces) pay SELL_FEE_BPS on the
+  // ETH side of a sell, skimmed by SwapRouter02 itself. PotatoPad's OWN launches
+  // are exempt: their locked LP already pays the protocol half of the WETH-side
+  // swap fees, so charging here would be a second cut on the same trade.
+  //
+  // Detection reuses the app's existing pad resolver — `curves()` on the curve
+  // pads, `tokens()` on the direct/legacy ones, one multicall for the lot. It is
+  // the right question to ask even from the terminal: our launches are ordinary
+  // v3 pools and show up in the screener too, and the widget's `isCurve` prop is
+  // only ever passed by the token page.
+  const launch = useTokenPad(token, chainId);
+  // FAIL OPEN. Only charge when we positively know the token is not ours: while
+  // the pad reads are in flight, when they FAILED outright (rate-limited proxy,
+  // dead RPC — `isError`, which `resolved: false` alone can't distinguish from
+  // "no pad claims it"), or on a chain with no pads to ask, the answer is
+  // "unknown" and the sell stays free. A failed read is not a licence to charge
+  // a PotatoPad launch a second time.
+  const launchUnknown = launch.isLoading || launch.isError || allPadDeployments(chainId).length === 0;
+  const sellFeeApplies = mode === "sell" && !launch.resolved && !launchUnknown;
+  // Payout net of the fee, for DISPLAY only — the amounts signed on-chain stay
+  // gross (see afterSellFee).
+  const netOut = sellFeeApplies ? afterSellFee(amountOut) : amountOut;
+  const netMinOut = sellFeeApplies ? afterSellFee(minOut) : minOut;
+
   // ---- Fallback: no in-app router on this chain -> Uniswap link -------------
   if (!inApp) {
     return (
@@ -318,11 +351,21 @@ export function TradeWidget({
         },
       ],
     });
-    const unwrapData = encodeFunctionData({
-      abi: swapRouter02Abi,
-      functionName: "unwrapWETH9",
-      args: [minOut, user],
-    });
+    // The payout tail. `minOut` stays GROSS in both: the router checks its WETH
+    // balance BEFORE skimming, so the net figure would only weaken the bound the
+    // swap's own amountOutMinimum already enforces. A fee-exempt sell must take
+    // the plain branch rather than pass feeBips 0 — the router reverts on zero.
+    const unwrapData = sellFeeApplies
+      ? encodeFunctionData({
+          abi: swapRouter02Abi,
+          functionName: "unwrapWETH9WithFee",
+          args: [minOut, user, SELL_FEE_BPS, SELL_FEE_RECIPIENT],
+        })
+      : encodeFunctionData({
+          abi: swapRouter02Abi,
+          functionName: "unwrapWETH9",
+          args: [minOut, user],
+        });
     // Wrap in the deadline-checked multicall so the tx can't be mined late.
     sellTx.writeContract({
       address: router,
@@ -466,7 +509,7 @@ export function TradeWidget({
                   ? "…"
                   : mode === "buy"
                     ? `${formatTokens(amountOut)} ${symbol}`
-                    : `${formatEth(amountOut)} ETH`}
+                    : `${formatEth(netOut)} ETH`}
             </dd>
           </div>
           <div className="flex items-center justify-between">
@@ -495,10 +538,17 @@ export function TradeWidget({
                 ? "-"
                 : mode === "buy"
                   ? `${formatTokens(minOut)} ${symbol}`
-                  : `${formatEth(minOut)} ETH`}
+                  : `${formatEth(netMinOut)} ETH`}
             </dd>
           </div>
         </dl>
+
+        {sellFeeApplies && (
+          <p className="mt-2 text-[11px] text-[#78716C]">
+            Terminal fee: {bpsToPercent(SELL_FEE_BPS)} of the ETH you receive. PotatoPad
+            launches are exempt.
+          </p>
+        )}
 
         {noQuote && (
           <p className="mt-2 text-xs text-[#F7BE1D]/80">

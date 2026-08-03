@@ -30,7 +30,7 @@ const swapEvent = parseAbiItem(
   "event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
 );
 
-const LOG_CHUNK = 9_000n; // Alchemy on Robinhood caps eth_getLogs at 10k blocks.
+const LOG_CHUNK = 9_000n; // Chainstack (Robinhood RPC) caps eth_getLogs at ~10k blocks (probed); 9k stays safely under.
 const SCAN_CONCURRENCY = 6; // windows fetched at once — fast without a CU spike.
 const CACHE_TTL_MS = 90_000;
 const CHUNK_RETRIES = 3; // a window survives transient RPC blips instead of aborting the scan.
@@ -226,6 +226,13 @@ interface ChainFeedState {
   unavailableUntil: number;
   /** Legacy pads are immutable history: scanned once, kept for the process lifetime. */
   legacyTagged: PadTag[] | null;
+  /**
+   * Active-pad TokenCreated scan checkpoint, per pad: the accumulated tokens
+   * (deduped) plus the gap-free block we've scanned through. Lets each refresh
+   * scan only NEW blocks instead of re-reading the pad's whole history from
+   * startBlock every 90s — which, on ~0.1s blocks, was a primary RPC-usage source.
+   */
+  activeScan: Map<string, { byToken: Map<string, PadTag>; scannedTo: bigint }>;
   /** Concurrent cold-cache callers share ONE scan. */
   inFlight: Promise<FeedPayload> | null;
 }
@@ -235,7 +242,7 @@ const feedState = new Map<number, ChainFeedState>();
 function stateFor(chainId: number): ChainFeedState {
   let s = feedState.get(chainId);
   if (!s) {
-    s = { cache: null, unavailableUntil: 0, legacyTagged: null, inFlight: null };
+    s = { cache: null, unavailableUntil: 0, legacyTagged: null, activeScan: new Map(), inFlight: null };
     feedState.set(chainId, s);
   }
   return s;
@@ -404,16 +411,34 @@ async function scan(chainId: number): Promise<FeedPayload> {
     else unavailable = true; // gappy legacy scan — don't lock it in; retry next round
   }
 
-  // Active pad(s): always fresh.
+  // Active pad(s): INCREMENTAL. TokenCreated is append-only, so each refresh scans
+  // only blocks since the last scan and carries the accumulated (deduped) tokens
+  // forward — instead of re-reading the pad's ENTIRE history from startBlock every
+  // 90s, which on ~0.1s blocks was a primary RPC-usage source. The checkpoint only
+  // advances on a gap-free incremental scan; a failed window leaves it put so the
+  // (tiny) range is retried next refresh, and byToken dedups any overlap.
   const activeRound: PadTag[] = [];
   {
     let failed = 0;
     let total = 0;
     for (const p of activePads) {
-      const r = await scanPadRange(chainId, p.address, p.startBlock, latest);
-      activeRound.push(...r.tagged);
-      failed += r.failed;
-      total += r.total;
+      const key = p.address.toLowerCase();
+      const prev = st.activeScan.get(key);
+      const acc = new Map(prev?.byToken ?? []);
+      const from = prev ? prev.scannedTo + 1n : p.startBlock;
+      let scannedTo = prev?.scannedTo ?? p.startBlock - 1n;
+      if (from <= latest) {
+        const r = await scanPadRange(chainId, p.address, from, latest);
+        failed += r.failed;
+        total += r.total;
+        for (const t of r.tagged) {
+          const token = t.log.args.token?.toLowerCase();
+          if (token && !acc.has(token)) acc.set(token, t);
+        }
+        if (r.failed === 0) scannedTo = latest; // advance only when gap-free
+      }
+      st.activeScan.set(key, { byToken: acc, scannedTo });
+      activeRound.push(...acc.values());
     }
     if (total > 0 && failed / total > MAX_FAILED_FRACTION) unavailable = true;
   }
