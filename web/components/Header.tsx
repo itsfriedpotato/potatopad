@@ -21,7 +21,6 @@ import { useAccount, useDisconnect } from "wagmi";
 import { useSearch } from "@/components/SearchContext";
 import { SUPPORTED_CHAINS, isChainDeployed } from "@/lib/config";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
-import { useTerminalAccess } from "@/components/terminal/TerminalGate";
 import { useProfile } from "@/lib/profile/useProfile";
 
 // Show the chain switcher ONLY when more than one chain is actually deployed.
@@ -44,7 +43,6 @@ export function Header() {
   const { query, setQuery } = useSearch();
   const { address: connected } = useAccount();
   // Terminal is a private beta, so its nav link is shown only to allowlisted wallets.
-  const terminalAccess = useTerminalAccess();
   // Below `md` the nav links + Create collapse behind this. The wallet button stays
   // in the bar at every width, so connecting is always one tap.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -145,20 +143,19 @@ export function Header() {
           >
             Discover
           </Link>
-          {/* Private beta: only allowlisted wallets see this, so the public is not
-              pointed at a locked screen. Make it unconditional when the beta opens. */}
-          {terminalAccess && (
-            <Link
-              href="/terminal"
-              className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
-                pathname.startsWith("/terminal")
-                  ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
-                  : "text-[#A8A29E] hover:text-[#E8E1DF]"
-              }`}
-            >
-              Pools
-            </Link>
-          )}
+          {/* Always visible. Access is a holdings check now, not an allowlist, and
+              the gate screen explains the $20 rule and links out to buy — so pointing
+              an ineligible visitor at it is the funnel, not a dead end. */}
+          <Link
+            href="/terminal"
+            className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              pathname.startsWith("/terminal")
+                ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
+                : "text-[#A8A29E] hover:text-[#E8E1DF]"
+            }`}
+          >
+            Pools
+          </Link>
           <Link
             href="/create"
             className={`whitespace-nowrap rounded-full bg-[#EAB308] px-4 py-2 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-colors hover:brightness-110 ${
@@ -249,16 +246,13 @@ export function Header() {
           >
             Discover
           </Link>
-          {/* Same private-beta gate as the desktop row, off the one hook call above. */}
-          {terminalAccess && (
-            <Link
-              href="/terminal"
-              onClick={() => setMenuOpen(false)}
-              className={mobileNavLink(pathname.startsWith("/terminal"))}
-            >
-              Pools
-            </Link>
-          )}
+          <Link
+            href="/terminal"
+            onClick={() => setMenuOpen(false)}
+            className={mobileNavLink(pathname.startsWith("/terminal"))}
+          >
+            Pools
+          </Link>
         </nav>
         <Link
           href="/create"
