@@ -152,6 +152,19 @@ const DEFAULT_TTL_MS = 2_000;
 const TTL_MS: Record<string, number> = {
   eth_chainId: 3_600_000, // immutable per chain
   eth_getCode: 60_000, // contracts don't change bytecode
+  // Long enough to span one buys-poll window (lib/buys.ts BUYS_POLL_MS).
+  //
+  // The default 2s only collapsed visitors who happened to poll within the same
+  // 2s of each other, which is a fifth of the cycle. Now that the buys poll snaps
+  // its range to a shared block grid, every visitor in a given window asks for
+  // identical params, so a TTL matching the window collapses ALL of them into one
+  // upstream call instead of a fifth of them.
+  //
+  // Safe because every getLogs range we issue ends at or below a floored grid
+  // block, never at head: the result is already final and cannot change. The
+  // server-side scans (indexer, holders, migrated) query historical ranges, which
+  // are immutable too.
+  eth_getLogs: 10_000,
 };
 type CachedRead = { at: number; ttl: number; result: unknown };
 const readCache = new Map<string, CachedRead>();

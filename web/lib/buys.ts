@@ -25,6 +25,27 @@ const swapEvent = parseAbiItem(
  *  and identical polls from concurrent visitors collapse in the proxy's cache.) */
 const BUYS_POLL_MS = 10_000;
 
+/**
+ * Blocks per SHARED polling window. Robinhood mines ~10 blocks/s, so 100 blocks
+ * is about one BUYS_POLL_MS.
+ *
+ * This is the whole point of the optimisation. The poll used to walk its own
+ * `lastBlock` cursor, which drifts per visitor, so no two tabs ever asked for
+ * the same fromBlock/toBlock. The proxy caches and coalesces on method+params,
+ * so the hit rate was effectively zero and every open tab cost a full upstream
+ * eth_getLogs every 10s — on the busiest page on the site. Snapping the range to
+ * a shared grid makes concurrent visitors send byte-identical params, so N tabs
+ * collapse into ONE upstream call.
+ */
+const BLOCK_QUANTUM = 100n;
+
+/**
+ * How far back each poll looks. Wider than the quantum on purpose so consecutive
+ * windows overlap and a tick that lands late still sees everything in between.
+ * Overlap is safe because of the `seen` dedupe below, not by accident.
+ */
+const BUYS_LOOKBACK = 300n;
+
 export interface BuyTick {
   /** unix ms when the buy was observed locally */
   at: number;
@@ -136,30 +157,48 @@ export function useRecentBuys(pairs: TokenPoolPair[], onBuys?: () => void) {
     // seed (lastBuyMs) still drives the order, so this can only add freshness.
     useEffect(() => {
       if (!client || pools.length === 0) return;
-      let lastBlock: bigint | undefined;
+      let lastTo: bigint | undefined;
       let stopped = false;
-      const MAX_LOOKBACK = 9_000n; // one getLogs chunk; caps a backgrounded-tab gap
+      // Logs already handled, as `${txHash}:${logIndex}` -> blockNumber.
+      //
+      // Load-bearing, not defensive: the shared window above deliberately
+      // RE-FETCHES recent blocks every tick, and handleLogs stamps `at: Date.now()`
+      // (observation time, not block time). Without this dedupe every poll would
+      // restamp the same swap, so an old buy would keep bubbling to the top of the
+      // "Recent buys" sort forever. Pruned to the window below, so it stays small.
+      const seen = new Map<string, bigint>();
       const tick = async () => {
         if (stopped) return;
         try {
           const latest = await client.getBlockNumber({ cacheTime: 0 });
-          if (lastBlock === undefined) {
-            // Seed a short lookback so a buy just before mount still registers.
-            lastBlock = latest > 300n ? latest - 300n : 0n;
-          }
-          if (latest <= lastBlock) return; // no new blocks yet
-          let from = lastBlock + 1n;
-          if (latest - from > MAX_LOOKBACK) from = latest - MAX_LOOKBACK;
-          const logs = await client.getLogs({
+          // Snap to the shared grid so concurrent visitors send identical params.
+          const to = (latest / BLOCK_QUANTUM) * BLOCK_QUANTUM;
+          if (to <= 0n || to === lastTo) return; // grid hasn't advanced yet
+          const from = to > BUYS_LOOKBACK ? to - BUYS_LOOKBACK : 0n;
+          const logs = (await client.getLogs({
             address: pools,
             event: swapEvent,
             fromBlock: from,
-            toBlock: latest,
+            toBlock: to,
+          })) as unknown as readonly {
+            address: string;
+            args: unknown;
+            blockNumber: bigint;
+            transactionHash: string;
+            logIndex: number;
+          }[];
+          lastTo = to;
+          // Anything below the window can never come back, so this stays bounded.
+          for (const [id, bn] of seen) if (bn < from) seen.delete(id);
+          const unseen = logs.filter((l) => {
+            const id = `${l.transactionHash}:${l.logIndex}`;
+            if (seen.has(id)) return false;
+            seen.set(id, l.blockNumber);
+            return true;
           });
-          lastBlock = latest;
-          if (logs.length) handleLogs(logs as never);
+          if (unseen.length) handleLogs(unseen as never);
         } catch {
-          // transient RPC error — retry next tick without advancing lastBlock
+          // transient RPC error — retry next tick without advancing lastTo
         }
       };
       void tick();
