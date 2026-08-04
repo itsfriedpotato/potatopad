@@ -14,6 +14,15 @@ export function Footer() {
           <p>
             Tokens listed here are created by third parties.{" "}
             <span className="text-[#A8A29E]">We do not endorse any token.</span>{" "}
+            {/* Docs leads the row on purpose: it is the "how does any of this work"
+                entry point, and the rest of these are secondary or legal. */}
+            <Link
+              href="/docs"
+              className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
+            >
+              Docs
+            </Link>
+            {" · "}
             <Link
               href="/analytics"
               className="underline decoration-neutral-700 underline-offset-2 transition-colors hover:text-[#E8E1DF]"
