@@ -18,6 +18,7 @@ import {
   uniswapV3PoolAbi,
   TOTAL_SUPPLY_WHOLE,
 } from "@/lib/pool";
+import { clPoolAbi } from "@/lib/venue";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 import { useProfiles } from "@/lib/profile/useProfile";
 import { useFlipGrid } from "@/lib/useFlip";
@@ -155,7 +156,11 @@ export default function DiscoverPage() {
     () =>
       effectivePools.map((address, i) => ({
         address,
-        abi: uniswapV3PoolAbi,
+        // Per ROW, not per chain: Robinhood carries both venues at once and their
+        // `slot0` shapes differ. Reading an up. pool with the Uniswap ABI does not
+        // surface an error under `allowFailure`, it just yields no result, so the
+        // row would silently price at zero.
+        abi: creations[i]?.dex === "slipstream" ? clPoolAbi : uniswapV3PoolAbi,
         functionName: "slot0" as const,
         chainId: creations[i]?.chainId ?? DEFAULT_ANALYTICS_CHAIN_ID,
       })),

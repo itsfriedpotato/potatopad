@@ -13,9 +13,16 @@ import {
   ZERO_ADDRESS,
   allPadDeployments,
   uniswapSwapUrl,
+  venueFor,
 } from "@/lib/config";
+import type { Dex } from "@/lib/config";
 import {
-  ROUTER_ADDRESS_THIS,
+  higherFeeRouterAbi,
+  keepInRouterRecipient,
+  slipstreamQuoterAbi,
+  slipstreamSwapRouterAbi,
+} from "@/lib/venue";
+import {
   SELL_FEE_BPS,
   SELL_FEE_RECIPIENT,
   afterSellFee,
@@ -32,11 +39,14 @@ import { TxStatus } from "@/components/TxStatus";
 const GAS_BUFFER = parseEther("0.01");
 
 /**
- * How long a signed swap stays valid, in seconds. SwapRouter02's
- * `exactInputSingle` struct has no deadline, so a signed-but-unmined swap would
- * otherwise linger in the mempool indefinitely (bounded only by slippage) and
- * be executed later when it's sandwich-profitable. We wrap the call in the
- * router's `multicall(deadline, [...])`, which reverts once the deadline passes.
+ * How long a signed swap stays valid, in seconds. Without a deadline a
+ * signed-but-unmined swap lingers in the mempool indefinitely (bounded only by
+ * slippage) and can be executed later, when it is sandwich-profitable.
+ *
+ * Both venues get the same guarantee by different routes. up.'s router carries
+ * `deadline` inside the `exactInputSingle` struct, so a plain call is already
+ * bounded. Uniswap's SwapRouter02 dropped the field, so that path wraps the call
+ * in `multicall(deadline, [...])`, which reverts once the deadline passes.
  */
 const SWAP_DEADLINE_SECONDS = 600n; // 10 minutes
 
@@ -78,7 +88,8 @@ export function TradeWidget({
   token,
   symbol,
   pool,
-  feeTier = POOL_FEE_TIER,
+  feeTier,
+  dex = "univ3",
   isCurve = false,
   bonded = false,
   chainId: viewChainId,
@@ -86,8 +97,18 @@ export function TradeWidget({
   token: Address;
   symbol: string;
   pool: Address;
-  /** Uniswap pool fee tier (bps). Defaults to PotatoPad's 1% tier; ancient tokens pass their own. */
+  /**
+   * The pool's third identity field, when the caller knows better than the venue
+   * default: a FEE TIER on Uniswap, a TICK SPACING on up. Ancient tokens pass
+   * their own Uniswap tier. Omit to use the venue's own 1%-tier key, which is
+   * 10000 on Uniswap and 2000 on up.
+   */
   feeTier?: number;
+  /**
+   * Which AMM the pool lives on. Robinhood hosts both, so this cannot be derived
+   * from the chain; the token page passes what the launching pad recorded.
+   */
+  dex?: Dex;
   /** True when the token launched on the bonding-curve pad. */
   isCurve?: boolean;
   /** True once a curve token has bonded (its position locked into the fee locker). */
@@ -108,7 +129,12 @@ export function TradeWidget({
   const approveTx = useTx();
   const sellTx = useTx();
 
-  const router = SWAP_ROUTER_ADDRESSES[chainId];
+  // The venue decides the router, the quoter, the pool key AND the call shapes.
+  // Falling back to the chain-level Uniswap addresses for an up. token would
+  // point the swap at a router that cannot see the pool, so an unknown venue
+  // disables in-app trading instead.
+  const venue = venueFor(chainId, dex);
+  const router = venue?.swapRouter ?? (dex === "univ3" ? SWAP_ROUTER_ADDRESSES[chainId] : undefined);
   // Chain clock for the swap deadline, read ON DEMAND at submit rather than
   // polled. A poller would add a recurring hit to the rate-limited /api/rpc proxy
   // on every open token page, and the value is only ever needed at the moment a
@@ -121,7 +147,41 @@ export function TradeWidget({
       return undefined; // fall back to wall-clock inside swapDeadline()
     }
   }
-  const quoter = QUOTER_ADDRESSES[chainId];
+  const quoter = venue?.quoter ?? (dex === "univ3" ? QUOTER_ADDRESSES[chainId] : undefined);
+  const isSlipstream = dex === "slipstream";
+  const venueLabel = venue?.label ?? "Uniswap V3";
+
+  // OUR buy-side fee router, when this venue has one. The pool fee belongs to the
+  // venue and can be retuned by its governance; this one cannot, because it is
+  // skimmed from the input before the swap. Unset means buys go straight to the
+  // venue router with no fee, which is the Uniswap path and must stay that way.
+  const buyFeeRouter = dex === "slipstream" ? venue?.buyFeeRouter : undefined;
+  const { data: buyFeeBps } = useReadContract({
+    address: buyFeeRouter ?? ZERO_ADDRESS,
+    abi: higherFeeRouterAbi,
+    functionName: "buyFeeBps",
+    chainId,
+    query: { enabled: !!buyFeeRouter },
+  });
+  // Read on-chain rather than configured, because it is owner-settable and a
+  // stale client-side copy would mis-quote every buy.
+  const buyFee = buyFeeRouter && buyFeeBps !== undefined ? BigInt(buyFeeBps) : 0n;
+  // The rate is read on-chain, so there is a window where the router is
+  // configured but its fee has not arrived yet. During it the fee reads as 0, the
+  // quote would be taken against the GROSS amount, and the resulting minimum could
+  // not be met by a swap of the post-fee amount: the buy would revert. Quoting is
+  // withheld until the real rate is known, which leaves the button disabled rather
+  // than armed with a bad number.
+  const buyFeeUnknown = !!buyFeeRouter && buyFeeBps === undefined;
+  // The venue's own interface link. Uniswap keeps its chain-slug helper because
+  // that map also covers chains with no venue table.
+  const externalTradeUrl = venue?.tradeUrl
+    ? venue.tradeUrl(token)
+    : dex === "univ3"
+      ? uniswapSwapUrl(token, chainId)
+      : undefined;
+  // 10000 (fee) on Uniswap, 2000 (tick spacing) on up. Both name the 1% tier.
+  const poolKey = feeTier ?? venue?.poolKey ?? POOL_FEE_TIER;
   // Every token — curve (pre- and post-migration), direct, ancient — trades
   // through Uniswap: the single-sided-v3 curve is a live Uniswap pool from
   // block one. Curve buys just walk the price up the range.
@@ -130,6 +190,7 @@ export function TradeWidget({
   const inApp = !!router && weth !== ZERO_ADDRESS;
 
   const [mode, setMode] = useState<"buy" | "sell">("buy");
+  const buyFeeApplies = mode === "buy" && !!buyFeeRouter && buyFee > 0n;
   const [amountIn, setAmountIn] = useState("");
   const [slippageBps, setSlippageBps] = useState<bigint>(500n);
   const amount = tryParseEther(amountIn);
@@ -191,21 +252,46 @@ export function TradeWidget({
       ? tokenBalance !== undefined && amount > tokenBalance
       : ethBalance !== undefined && amount > ethBalance.value);
 
+  // What the SWAP actually receives. The fee comes off the input before the pool
+  // is touched, so quoting the gross amount would produce an `amountOutMinimum`
+  // the swap cannot reach and every buy would revert. Mirrors
+  // HigherFeeRouter.previewFee exactly.
+  const quoteAmountIn =
+    buyFeeApplies && amount !== undefined ? amount - (amount * buyFee) / 10_000n : amount;
+
   // Accurate quote from QuoterV2 (accounts for the pool's impact).
+  //
+  // On up. the quoter is not merely a convenience: its swap fee is DYNAMIC, read
+  // per-swap from a replaceable module and bounded base <= live <= cap. There is
+  // no constant rate to fall back to, so a quote is the only honest source for
+  // the output figure and for `minOut`.
   const { data: quote, isFetching: quoting } = useReadContract({
     address: quoter ?? ZERO_ADDRESS,
-    abi: quoterV2Abi,
+    // Same field order on both venues; up. names the third field `tickSpacing`
+    // where Uniswap names it `fee`, so the structs are not interchangeable.
+    abi: (isSlipstream ? slipstreamQuoterAbi : quoterV2Abi) as typeof quoterV2Abi,
     functionName: "quoteExactInputSingle",
     args: [
-      {
-        tokenIn: mode === "buy" ? weth : token,
-        tokenOut: mode === "buy" ? token : weth,
-        amountIn: amount ?? 0n,
-        fee: feeTier,
-        sqrtPriceLimitX96: 0n,
-      },
+      (isSlipstream
+        ? {
+            tokenIn: mode === "buy" ? weth : token,
+            tokenOut: mode === "buy" ? token : weth,
+            amountIn: quoteAmountIn ?? 0n,
+            tickSpacing: poolKey,
+            sqrtPriceLimitX96: 0n,
+          }
+        : {
+            tokenIn: mode === "buy" ? weth : token,
+            tokenOut: mode === "buy" ? token : weth,
+            amountIn: quoteAmountIn ?? 0n,
+            fee: poolKey,
+            sqrtPriceLimitX96: 0n,
+          }) as never,
     ],
-    query: { enabled: inApp && !!quoter && hasAmount && !exceedsBalance },
+    query: {
+      enabled:
+        inApp && !!quoter && hasAmount && !exceedsBalance && !(mode === "buy" && buyFeeUnknown),
+    },
   });
 
   const amountOut = quote ? (quote[0] as bigint) : 0n;
@@ -254,21 +340,23 @@ export function TradeWidget({
           Trade
         </h3>
         <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-center">
-          <p className="font-semibold text-[#F7BE1D]">Live on Uniswap V3</p>
+          <p className="font-semibold text-[#F7BE1D]">Live on {venueLabel}</p>
           <p className="mt-1 text-xs text-[#D3C5AC]">
-            {uniswapSwapUrl(token, chainId)
-              ? "In-app trading isn't wired for this network. Trade directly on Uniswap."
-              : "In-app trading isn't wired for this network yet, and this network isn't listed on the Uniswap interface. The pool is live on chain and can be traded through any Uniswap V3 router."}
+            {externalTradeUrl
+              ? `In-app trading isn't wired for this network. Trade directly on ${venueLabel}.`
+              : `In-app trading isn't wired for this network yet, and this pool isn't listed on the ${venueLabel} interface. The pool is live on chain and can be traded through any router that speaks its AMM.`}
           </p>
-          {/* Hidden rather than dead when the chain has no Uniswap interface entry. */}
-          {uniswapSwapUrl(token, chainId) && (
+          {/* Hidden rather than dead when the venue has no interface entry. Never
+              falls back to the Uniswap link: an up. pool does not exist there, so
+              the link would 404 on a token that trades perfectly well. */}
+          {externalTradeUrl && (
             <a
-              href={uniswapSwapUrl(token, chainId)}
+              href={externalTradeUrl}
               target="_blank"
               rel="noreferrer"
               className="btn-primary mt-4 w-full"
             >
-              Trade on Uniswap
+              Trade on {venueLabel}
               <ExternalLink className="h-4 w-4" />
             </a>
           )}
@@ -295,6 +383,49 @@ export function TradeWidget({
 
   async function onBuy() {
     if (amount === undefined || !user || minOut === 0n || !router || exceedsBalance) return;
+    const deadline = swapDeadline(await chainNow());
+
+    // up. ships the ORIGINAL SwapRouter, whose struct carries the deadline, so a
+    // plain call is already protected against being held in the mempool and
+    // mined late. Uniswap's SwapRouter02 dropped the field, which is why that
+    // branch has to wrap the call in `multicall(deadline, [...])` to get the
+    // same guarantee.
+    // Through OUR router when this venue has one: it trims the fee in ETH and
+    // forwards the rest into the SAME up. pool, so the market is unchanged and
+    // only the input is smaller. `minOut` already reflects the post-fee quote.
+    if (buyFeeRouter && isSlipstream) {
+      buyTx.writeContract({
+        address: buyFeeRouter,
+        abi: higherFeeRouterAbi,
+        functionName: "buy",
+        args: [token, poolKey, minOut, deadline, user],
+        value: amount,
+      });
+      return;
+    }
+
+    if (isSlipstream) {
+      buyTx.writeContract({
+        address: router,
+        abi: slipstreamSwapRouterAbi,
+        functionName: "exactInputSingle",
+        args: [
+          {
+            tokenIn: weth,
+            tokenOut: token,
+            tickSpacing: poolKey,
+            recipient: user,
+            deadline,
+            amountIn: amount,
+            amountOutMinimum: minOut,
+            sqrtPriceLimitX96: 0n,
+          },
+        ],
+        value: amount,
+      });
+      return;
+    }
+
     const swapData = encodeFunctionData({
       abi: swapRouter02Abi,
       functionName: "exactInputSingle",
@@ -302,7 +433,7 @@ export function TradeWidget({
         {
           tokenIn: weth,
           tokenOut: token,
-          fee: feeTier,
+          fee: poolKey,
           recipient: user,
           amountIn: amount,
           amountOutMinimum: minOut,
@@ -315,7 +446,7 @@ export function TradeWidget({
       address: router,
       abi: swapRouter02Abi,
       functionName: "multicall",
-      args: [swapDeadline(await chainNow()), [swapData]],
+      args: [deadline, [swapData]],
       value: amount,
     });
   }
@@ -336,6 +467,51 @@ export function TradeWidget({
     // Swap output stays IN the router (ADDRESS_THIS sentinel), then unwrapWETH9
     // in the same multicall pays the user native ETH instead of the WETH ERC-20
     // they'd otherwise have to unwrap by hand.
+    const deadline = swapDeadline(await chainNow());
+
+    // up.'s router keeps the ADDRESS_THIS sentinel and both unwrap tails, but its
+    // `multicall` takes only `bytes[]` because the deadline already rides inside
+    // the swap struct. The two-step swap-then-unwrap shape is otherwise identical.
+    if (isSlipstream) {
+      const swapCall = encodeFunctionData({
+        abi: slipstreamSwapRouterAbi,
+        functionName: "exactInputSingle",
+        args: [
+          {
+            tokenIn: token,
+            tokenOut: weth,
+            tickSpacing: poolKey,
+            // "Keep it in the router" — spelled address(0) here and address(2)
+            // on SwapRouter02. See {keepInRouterRecipient}; the two are NOT
+            // interchangeable and getting it wrong breaks every sell.
+            recipient: keepInRouterRecipient("slipstream"),
+            deadline,
+            amountIn: amount,
+            amountOutMinimum: minOut,
+            sqrtPriceLimitX96: 0n,
+          },
+        ],
+      });
+      const unwrapCall = sellFeeApplies
+        ? encodeFunctionData({
+            abi: slipstreamSwapRouterAbi,
+            functionName: "unwrapWETH9WithFee",
+            args: [minOut, user, SELL_FEE_BPS, SELL_FEE_RECIPIENT],
+          })
+        : encodeFunctionData({
+            abi: slipstreamSwapRouterAbi,
+            functionName: "unwrapWETH9",
+            args: [minOut, user],
+          });
+      sellTx.writeContract({
+        address: router,
+        abi: slipstreamSwapRouterAbi,
+        functionName: "multicall",
+        args: [[swapCall, unwrapCall]],
+      });
+      return;
+    }
+
     const swapData = encodeFunctionData({
       abi: swapRouter02Abi,
       functionName: "exactInputSingle",
@@ -343,8 +519,8 @@ export function TradeWidget({
         {
           tokenIn: token,
           tokenOut: weth,
-          fee: feeTier,
-          recipient: ROUTER_ADDRESS_THIS,
+          fee: poolKey,
+          recipient: keepInRouterRecipient("univ3"),
           amountIn: amount,
           amountOutMinimum: minOut,
           sqrtPriceLimitX96: 0n,
@@ -371,7 +547,7 @@ export function TradeWidget({
       address: router,
       abi: swapRouter02Abi,
       functionName: "multicall",
-      args: [swapDeadline(await chainNow()), [swapData, unwrapData]],
+      args: [deadline, [swapData, unwrapData]],
     });
   }
 
@@ -547,6 +723,13 @@ export function TradeWidget({
           <p className="mt-2 text-[11px] text-[#78716C]">
             Terminal fee: {bpsToPercent(SELL_FEE_BPS)} of the ETH you receive. PotatoPad
             launches are exempt.
+          </p>
+        )}
+
+        {buyFeeApplies && (
+          <p className="mt-2 text-[11px] text-[#78716C]">
+            {venueLabel} fee: {bpsToPercent(buyFee)} of the ETH you spend. The
+            quote above is what the rest buys.
           </p>
         )}
 

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "
 import { decodeEventLog } from "viem";
 import { useAccount, useReadContracts, useSignMessage } from "wagmi";
 import { potatoCurvePadAbi } from "@/lib/abi";
-import { SITE_URL, ZERO_ADDRESS } from "@/lib/config";
+import { CURVE_PAD_DEX, ZERO_ADDRESS, brandFor } from "@/lib/config";
 import { usePad, useTx } from "@/lib/hooks";
 import { useAncientTokens } from "@/lib/ancient";
 import { tokenHref } from "@/lib/robinhoodPublicClient";
@@ -51,6 +51,10 @@ export default function CreatePage() {
   // Curve pad is the PRIMARY launcher: every new launch (plain or holder-rewards)
   // goes here. The direct pad stays read-only for coins already launched on it.
   const { curvePad, chainId, canLaunch } = usePad();
+  // The brand a launch from THIS pad belongs to: potato.fm for a Uniswap pad,
+  // higher.fm for the up. one. Read from the chain's primary curve pad, which is
+  // the only pad this page ever writes to.
+  const brand = brandFor(chainId, CURVE_PAD_DEX[chainId] ?? "univ3");
   const tx = useTx();
   const { tokens: ancientTokens } = useAncientTokens();
   const { address: userAddress } = useAccount();
@@ -306,9 +310,13 @@ export default function CreatePage() {
       // Normalize creator-typed links BEFORE they're baked immutably on-chain:
       // bare domains gain https://, handles become profile URLs, protocol typos
       // are repaired, junk becomes "". A coin with no (usable) site of its own
-      // gets Potato Pad as its website, so explorers and aggregators reading
+      // gets its own PAD as its website, so explorers and aggregators reading
       // this launch metadata link somewhere real instead of rendering a blank.
-      website: normalizeSocialUrl(website, "website") ?? SITE_URL,
+      //
+      // It has to be the pad's brand rather than a site-wide constant: this value
+      // is written into the launch event and can never be changed, so a higher.fm
+      // coin stamped with potato.fm would carry the wrong home forever.
+      website: normalizeSocialUrl(website, "website") ?? brand.url,
       twitter: normalizeSocialUrl(twitter, "twitter") ?? "",
       telegram: normalizeSocialUrl(telegram, "telegram") ?? "",
     };
@@ -519,7 +527,8 @@ export default function CreatePage() {
                         onChange={(e) => setWebsite(e.target.value)}
                       />
                       <p className="text-[10px] leading-relaxed text-[#78716C]">
-                        Leave blank and your coin links to {SITE_URL.replace(/^https?:\/\//, "")}.
+                        Leave blank and your coin links to{" "}
+                        {brand.url.replace(/^https?:\/\//, "")}.
                       </p>
                     </div>
                   </div>

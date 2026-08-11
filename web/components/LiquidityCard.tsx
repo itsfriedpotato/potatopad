@@ -19,6 +19,7 @@ import {
 } from "wagmi";
 import { potatoPadAbi, potatoTokenAbi } from "@/lib/abi";
 import { POOL_FEE_TIER, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
+import type { Dex } from "@/lib/config";
 import { usePad, useTx } from "@/lib/hooks";
 import { FULL_RANGE, MAX_UINT128, NPM_ABI, positionAmounts, tokenForWeth } from "@/lib/lp";
 import { tokenIsToken0, uniswapV3PoolAbi } from "@/lib/pool";
@@ -48,12 +49,19 @@ export function LiquidityCard({
   pool,
   pad,
   chainId: viewChainId,
+  dex = "univ3",
 }: {
   token: Address;
   symbol: string;
   pool: Address;
   /** The pad that launched the token — the NPM address is read from it. */
   pad: Address;
+  /**
+   * The AMM the pool lives on. Everything below is written against Uniswap V3's
+   * position manager, so a non-Uniswap venue renders the unsupported notice
+   * rather than a form that cannot work. See the guard in the body.
+   */
+  dex?: Dex;
   /**
    * The token's own chain. Defaults to the wallet's. The token page passes its
    * `?chain=` value so addresses come from the coin's chain; the ConnectGate
@@ -63,6 +71,16 @@ export function LiquidityCard({
 }) {
   const { address: user } = useAccount();
   const { chainId: walletChainId, weth: walletWeth } = usePad();
+  // Add-LP is a potato.fm (Uniswap) feature BY DESIGN. higher.fm launches tokens
+  // and nothing else, so this card is deliberately not ported to up. rather than
+  // pending a port.
+  //
+  // It would also not fail gracefully if it were: Slipstream's `MintParams`
+  // replaces `fee` with `tickSpacing` and appends `sqrtPriceX96`, its NPM is at a
+  // different address, and full-range bounds must be multiples of 2000 rather
+  // than 200. A Uniswap-shaped mint sent to up. would at best revert and at worst
+  // land in the wrong fee tier.
+  const unsupportedVenue = dex !== "univ3";
   const chainId = viewChainId ?? walletChainId;
   const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? walletWeth) : walletWeth;
   const approveTx = useTx();
@@ -309,6 +327,24 @@ export function LiquidityCard({
       args: [[mintData, refundData]],
       value: ethWei,
     });
+  }
+
+  // Rendered instead of the form on a venue this card cannot mint into. Placed
+  // after every hook so the hook order stays stable across venues.
+  if (unsupportedVenue) {
+    return (
+      <div className="card p-5">
+        <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
+          <Droplets className="h-4 w-4 text-[#EAB308]" />
+          Add LP
+        </h3>
+        <p className="mt-2 text-xs text-[#D3C5AC]">
+          Adding liquidity from here is a potato.fm feature. This coin&apos;s pool
+          is live and trading normally, and you can add liquidity to it directly
+          on the exchange it launched on.
+        </p>
+      </div>
+    );
   }
 
   return (

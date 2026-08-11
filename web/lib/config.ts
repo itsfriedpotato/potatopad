@@ -247,6 +247,88 @@ function envAddressOpt(value: string | undefined): Address | undefined {
 /** Whether a pad is the bonding-curve launcher or the direct-to-Uniswap one. */
 export type PadKind = "curve" | "direct";
 
+/**
+ * Which AMM a pool lives on.
+ *
+ *   "univ3"      — Uniswap V3, and any fork that is ABI-identical to it.
+ *   "slipstream" — up.'s concentrated-liquidity engine (Velodrome's Slipstream).
+ *
+ * This is NOT a cosmetic label. The two venues disagree about the shape of
+ * `slot0` (7 fields vs 6), the shape of `ticks` (8 vs 10), whether a pool is
+ * keyed by fee or by tick spacing, and which router struct a swap takes. Any
+ * code that touches a pool, a quote, or a position has to branch on it, which is
+ * why it rides on the PAD rather than on the chain: both venues are live on
+ * Robinhood at the same time, so chain id cannot tell them apart.
+ */
+export type Dex = "univ3" | "slipstream";
+
+/** Everything venue-specific about one AMM deployment on one chain. */
+export interface VenueConfig {
+  dex: Dex;
+  /** Human label for the venue, e.g. "Uniswap V3" or "up." */
+  label: string;
+  /**
+   * The pool's third identity field: a FEE TIER (uint24, hundredths of a bip) on
+   * Uniswap, a TICK SPACING (int24) on Slipstream. Both are 3 bytes and both sit
+   * in the same slot of a multi-hop path, which is exactly why conflating them is
+   * so easy and so costly: 10000 means 1% on Uniswap, and 2000 means 1% on up.
+   * while 200 there means 0.3%.
+   */
+  poolKey: number;
+  /** Pool factory. Needed to resolve a token's pool address without an indexer. */
+  factory?: Address;
+  /** ERC-721 position manager, for LP reads and mints. */
+  positionManager?: Address;
+  /** Router for in-app buy/sell. Omit to disable in-app trading on this venue. */
+  swapRouter?: Address;
+  /** Quoter for buy/sell estimates. Omit to disable in-app quotes on this venue. */
+  quoter?: Address;
+  /**
+   * OUR fee-taking router for BUYS, if this venue has one (see HigherFeeRouter).
+   *
+   * Present only where the venue's own router cannot take the fee we want. up.'s
+   * `unwrapWETH9WithFee`/`sweepTokenWithFee` hard-cap at 1% and, on a buy, would
+   * take the fee in the launched token rather than ETH, so higher.fm routes buys
+   * through its own thin contract instead. The swap still executes against up.'s
+   * pool; only the input is trimmed first.
+   *
+   * Unset means buys go straight to the venue router with no fee, which is the
+   * Uniswap path's behavior and must stay that way.
+   */
+  buyFeeRouter?: Address;
+  /**
+   * Uniswap's router is SwapRouter02, whose `exactInputSingle` struct carries NO
+   * deadline (the frontend wraps it in `multicall(deadline, [...])` so a signed
+   * swap cannot be held in the mempool and executed later). up. ships the ORIGINAL
+   * SwapRouter, which takes `deadline` inside the struct and needs no wrapper.
+   * True means "deadline lives in the struct".
+   */
+  routerHasDeadline: boolean;
+  /** GeckoTerminal dex id, for filtering charts to this venue. */
+  geckoTerminalDex?: string;
+  /** External trade link for a token on this venue, or undefined to hide it. */
+  tradeUrl?: (token: string) => string;
+  /**
+   * The PRODUCT a launch on this venue belongs to. The Uniswap pad is potato.fm;
+   * the up. pad is higher.fm. They are separate brands sharing one codebase, one
+   * chain and one deployment, so this cannot be a build-time constant — a single
+   * page can list tokens from both and each has to name its own home.
+   *
+   * Anything user-facing that currently hardcodes "PotatoPad" or potato.fm and
+   * can render an up. token must read this instead.
+   */
+  brand: BrandConfig;
+}
+
+/** The product identity a launch presents under. */
+export interface BrandConfig {
+  /** Display name, e.g. "PotatoPad" or "higher.fm". */
+  name: string;
+  /** Canonical origin, and the fallback website stamped on a launch whose
+   *  creator leaves the field blank. */
+  url: string;
+}
+
 /** A single pad deployment: its address, the block to scan logs from, and kind. */
 export interface PadDeployment {
   address: Address;
@@ -257,6 +339,12 @@ export interface PadDeployment {
   endBlock?: bigint;
   /** Defaults to "direct" when omitted (e.g. legacy pad literals). */
   kind?: PadKind;
+  /**
+   * The AMM this pad launches into. Defaults to "univ3" when omitted, which is
+   * correct for every pad deployed before up. existed — that default is what
+   * keeps all ten legacy pads resolving and trading with no edit.
+   */
+  dex?: Dex;
 }
 
 /**
@@ -281,6 +369,21 @@ export interface ChainConfig {
   curvePadAddress?: string;
   /** Block to start scanning the curve pad's event logs from (its deploy block). */
   curvePadStartBlock?: bigint;
+  /**
+   * The AMM the PRIMARY curve pad launches into. Defaults to "univ3".
+   *
+   * Set this to "slipstream" to send NEW launches to up. Doing so does NOT touch
+   * anything already launched: every legacy pad keeps its own `dex` (defaulting
+   * to "univ3"), so existing tokens go on resolving, charting and trading on
+   * Uniswap exactly as before. The two venues are live side by side.
+   */
+  curvePadDex?: Dex;
+  /**
+   * Every AMM this chain can read from, keyed by {Dex}. A chain needs an entry
+   * for each venue any of its pads point at, including retired ones, or those
+   * pads' tokens lose their pool reads.
+   */
+  venues?: Partial<Record<Dex, VenueConfig>>;
   /** Canonical WETH the single-sided LP pairs against (locker pays fees in WETH). */
   weth: Address;
   /** Uniswap SwapRouter02 for in-app buy/sell. Omit to disable the in-app router. */
@@ -343,11 +446,57 @@ export const CHAINS: ChainConfig[] = [
     // hard-locked at creator=0 on-chain). Deploy block 20461687. The prior curve pad
     // 0x165105…8241 is kept as a legacy CURVE pad below so its coins keep resolving.
     curvePadStartBlock: 20_461_687n,
+    // Which AMM NEW launches open into. Flip to "slipstream" to move the pad to
+    // up.; every already-launched token is unaffected because its own pad entry
+    // carries the venue it was launched on.
+    curvePadDex: (process.env.NEXT_PUBLIC_CURVE_PAD_DEX_ROBINHOOD as Dex) || "univ3",
     // Verified on-chain (a live Uniswap pool's token0) and in Robinhood's docs.
+    // Shared by BOTH venues: up. pairs against the same canonical WETH.
     weth: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
     // Only Robinhood is wired for in-app trading (router + quoter present).
+    // Mirrors venues.univ3 below; kept because the legacy top-level fields are
+    // still read by the Uniswap-only paths that have not been made venue-aware.
     swapRouter: "0xcaf681a66d020601342297493863e78c959e5cb2",
     quoter: "0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7",
+    venues: {
+      univ3: {
+        dex: "univ3",
+        label: "Uniswap V3",
+        poolKey: 10_000, // the 1% FEE TIER
+        swapRouter: "0xcaf681a66d020601342297493863e78c959e5cb2",
+        quoter: "0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7",
+        // SwapRouter02: no deadline in the struct, so swaps go through
+        // multicall(deadline, [...]).
+        routerHasDeadline: false,
+        geckoTerminalDex: "uniswap-v3-robinhood",
+        tradeUrl: (token) =>
+          `https://app.uniswap.org/swap?outputCurrency=${token}&chain=robinhood`,
+        brand: { name: "PotatoPad", url: "https://potato.fm" },
+      },
+      // up. — a ve(3,3) DEX on Robinhood whose v3 engine is Slipstream. Addresses
+      // from https://up33.xyz/docs/security, each verified live via eth_call
+      // (CLFactory.tickSpacingToFee(2000) == 10000).
+      slipstream: {
+        dex: "slipstream",
+        label: "up.",
+        // TICK SPACING, not a fee tier. 2000 is up.'s 1% tier; 200 is its 0.3%
+        // tier, which is what a careless copy of the Uniswap value would select.
+        poolKey: 2000,
+        factory: "0x1ac9dB4a2608ba45D6127B1737949b51Bb54B7F3",
+        positionManager: "0x07F44c47743A2f36414A82b9F558ECFCf0EEdCEf",
+        swapRouter: "0xC062b870E813fcA720f1e002c234369Ab3aB9415",
+        quoter: "0x03983AB2C057a2eac211ff01738a1e49ff325B49",
+        // The original SwapRouter: deadline is a struct field, no multicall wrapper.
+        routerHasDeadline: true,
+        // higher.fm's own buy-side fee router. Unset until deployed, which leaves
+        // buys routing directly to up. with no fee rather than breaking.
+        buyFeeRouter: envAddressOpt(process.env.NEXT_PUBLIC_BUY_FEE_ROUTER_ROBINHOOD),
+        // GeckoTerminal indexes up. as its own dex, so charts work from launch.
+        geckoTerminalDex: "up-v3",
+        tradeUrl: (token) => `https://up33.xyz/trade?outputCurrency=${token}`,
+        brand: { name: "higher.fm", url: "https://higher.fm" },
+      },
+    },
     // The DIRECT pad is read-only now: the curve pad above is the primary launcher.
     // Points at the newest direct deploy (0x88bb90…Ca07, the collectAndClaim locker)
     // so its tokens resolve; older direct pads follow in legacyPads.
@@ -503,10 +652,51 @@ export const CURVE_PAD_ADDRESSES: Record<number, Address> = byChain((c) => envAd
 export const WETH_ADDRESSES: Record<number, Address> = byChain((c) => c.weth);
 
 /**
- * Uniswap V3 1% fee tier — the tier every PotatoPad pool is launched into.
- * Buys/sells and quotes must target this exact tier.
+ * Uniswap V3 1% fee tier — the tier every UNISWAP-venue pool is launched into.
+ * Buys/sells and quotes on that venue must target this exact tier.
+ *
+ * DO NOT reach for this when the venue might be up. A Slipstream pool is keyed by
+ * tick spacing, and its 1% tier is 2000; passing 10000 there selects no pool at
+ * all, while passing 200 (the Uniswap spacing for 1%) silently selects the 0.3%
+ * tier. Venue-aware code must read {VenueConfig.poolKey} via {venueFor} instead.
+ * This constant remains only for the Uniswap-only paths that have not been
+ * converted yet.
  */
 export const POOL_FEE_TIER = 10_000;
+
+/** Every venue a chain can read from, keyed by {Dex}. */
+export const CHAIN_VENUES: Record<number, Partial<Record<Dex, VenueConfig>>> =
+  byChain((c) => c.venues ?? {});
+
+/**
+ * The AMM this chain's PRIMARY (write) curve pad launches into. Defaults to
+ * "univ3" so a chain that never opts in keeps its historical behavior exactly.
+ */
+export const CURVE_PAD_DEX: Record<number, Dex> = byChain((c) => c.curvePadDex ?? "univ3");
+
+/**
+ * A chain's venue config for one AMM, or undefined when that chain has no such
+ * venue. Callers MUST handle undefined rather than defaulting to the Uniswap
+ * entry: silently falling back would point an up. token's swap at a Uniswap
+ * router, which finds no pool and reverts with nothing useful.
+ */
+export function venueFor(chainId: number, dex: Dex = "univ3"): VenueConfig | undefined {
+  return CHAIN_VENUES[chainId]?.[dex];
+}
+
+/** The venue a given pad launches into. Pads with no `dex` are Uniswap, by age. */
+export function venueForPad(chainId: number, pad: Pick<PadDeployment, "dex">): VenueConfig | undefined {
+  return venueFor(chainId, pad.dex ?? "univ3");
+}
+
+/**
+ * The brand a launch on `dex` belongs to. potato.fm for Uniswap launches,
+ * higher.fm for up. launches. Falls back to the site-wide brand for a chain with
+ * no venue table, which is every chain except Robinhood today.
+ */
+export function brandFor(chainId: number, dex: Dex = "univ3"): BrandConfig {
+  return venueFor(chainId, dex)?.brand ?? { name: "PotatoPad", url: SITE_URL };
+}
 
 /**
  * Uniswap SwapRouter02 per chain, for in-app buy/sell. Only Robinhood is wired
@@ -593,7 +783,14 @@ export function isHiddenFromLists(c: { token: string; poor?: boolean }): boolean
 export function curvePadDeployment(chainId: number): PadDeployment | undefined {
   const address = CURVE_PAD_ADDRESSES[chainId] ?? ZERO_ADDRESS;
   if (address === ZERO_ADDRESS) return undefined;
-  return { address, startBlock: CURVE_PAD_START_BLOCK[chainId] ?? 0n, kind: "curve" };
+  return {
+    address,
+    startBlock: CURVE_PAD_START_BLOCK[chainId] ?? 0n,
+    kind: "curve",
+    // The PRIMARY pad is the only one whose venue is configurable; every legacy
+    // pad below is pinned to the venue it actually launched on.
+    dex: CURVE_PAD_DEX[chainId] ?? "univ3",
+  };
 }
 
 /**
@@ -605,7 +802,13 @@ export function curvePadDeployment(chainId: number): PadDeployment | undefined {
 export function allPadDeployments(chainId: number): PadDeployment[] {
   const curve = curvePadDeployment(chainId);
   // Preserve an explicit kind (e.g. a legacy CURVE pad) — default to "direct".
-  const rest: PadDeployment[] = padDeployments(chainId).map((p) => ({ ...p, kind: p.kind ?? "direct" }));
+  // `dex` defaults to "univ3" for the same reason: every pad in this list predates
+  // up., so anything without an explicit venue launched on Uniswap.
+  const rest: PadDeployment[] = padDeployments(chainId).map((p) => ({
+    ...p,
+    kind: p.kind ?? "direct",
+    dex: p.dex ?? "univ3",
+  }));
   const all: PadDeployment[] = curve ? [curve, ...rest] : rest;
   const seen = new Set<string>();
   const out: PadDeployment[] = [];

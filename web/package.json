@@ -8,13 +8,14 @@
     "migrate": "node scripts/migrate.mjs",
     "start": "node scripts/migrate.mjs && next start",
     "typecheck:keeper": "tsc --noEmit -p tsconfig.keepercheck.json",
-    "test": "tsx --test lib/padStats.test.ts lib/lp.test.ts lib/poor/pnl.test.ts lib/vanity/mine.test.ts"
+    "test": "tsx --test lib/padStats.test.ts lib/lp.test.ts lib/poor/pnl.test.ts lib/vanity/mine.test.ts lib/hooks/graph.test.ts lib/hooks/scenario.test.ts lib/venue.test.ts"
   },
   "dependencies": {
     "@noble/hashes": "^1.8.0",
     "@rainbow-me/rainbowkit": "^2.2.0",
     "@supabase/supabase-js": "^2.110.7",
     "@tanstack/react-query": "^5.51.0",
+    "@xyflow/react": "^12.11.2",
     "better-sqlite3": "^13.0.1",
     "lightweight-charts": "^5.2.0",
     "lucide-react": "^1.24.0",

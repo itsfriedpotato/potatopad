@@ -7,6 +7,7 @@ import {
   robinhoodChain,
   ZERO_ADDRESS,
   type PadKind,
+  type Dex,
 } from "@/lib/config";
 import { potatoPadAbi, potatoPoorTokenAbi } from "@/lib/abi";
 import { serverTransport } from "@/lib/serverRpc";
@@ -78,6 +79,15 @@ export interface CreationDTO {
   volume24Usd: number;
   /** Which pad kind launched it: "curve" (bonding curve) or "direct" (legacy). */
   kind: PadKind;
+  /**
+   * Which AMM its pool lives on, from the pad that launched it.
+   *
+   * Robinhood hosts Uniswap V3 and up. at once, so the feed can carry rows from
+   * both. Their `slot0` shapes differ, so a row priced with the wrong ABI reads
+   * as no price at all rather than as an error. Absent means "univ3", which is
+   * correct for every pad that predates up.
+   */
+  dex?: Dex;
   /** Launched in "Give the Poor Mode" (tiered caps + weighted fee rewards). */
   poor?: boolean;
   /**
@@ -460,6 +470,7 @@ async function scan(chainId: number): Promise<FeedPayload> {
 
   // A token belongs to exactly one pad; dedupe by token address.
   const kindByPad = new Map(pads.map((p) => [p.address.toLowerCase(), p.kind ?? "direct"] as const));
+  const dexByPad = new Map(pads.map((p) => [p.address.toLowerCase(), p.dex ?? "univ3"] as const));
   const byToken = new Map<string, CreationDTO>();
   for (const { log, pad } of tagged) {
     const token = log.args.token;
@@ -483,6 +494,7 @@ async function scan(chainId: number): Promise<FeedPayload> {
       pad,
       volume24Usd: 0,
       kind: kindByPad.get(pad.toLowerCase()) ?? "direct",
+      dex: dexByPad.get(pad.toLowerCase()) ?? "univ3",
     });
   }
   // Enrich with 24h volume (best-effort) so the client can offer a "Recent buys" sort.

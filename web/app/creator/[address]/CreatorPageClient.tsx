@@ -36,11 +36,13 @@ const SLOT0_ABI = [
     outputs: [
       { name: "sqrtPriceX96", type: "uint160" },
       { name: "tick", type: "int24" },
-      { name: "observationIndex", type: "uint16" },
-      { name: "observationCardinality", type: "uint16" },
-      { name: "observationCardinalityNext", type: "uint16" },
-      { name: "feeProtocol", type: "uint8" },
-      { name: "unlocked", type: "bool" },
+      // Two fields ON PURPOSE, and this is what makes the read venue-agnostic.
+      // Robinhood carries Uniswap V3 pools (7-field slot0) and up. pools (6-field,
+      // no `feeProtocol`) at the same time. A static tuple decode only needs the
+      // returndata to be at least the size it wants, so asking for two words
+      // succeeds against either and ignores the rest, and `sqrtPriceX96`/`tick`
+      // are slots 0 and 1 on both. Listing all seven fields reverts on every up.
+      // pool; listing six reverts on every Uniswap one. Do not "complete" this.
     ],
     stateMutability: "view",
     type: "function",

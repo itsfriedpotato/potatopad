@@ -10,6 +10,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useChainId, usePublicClient, useReadContract, useReadContracts } from "wagmi";
 import { potatoCurvePadAbi, potatoPadAbi } from "@/lib/abi";
 import { CURVE_PAD_ADDRESSES, WETH_ADDRESSES, ZERO_ADDRESS } from "@/lib/config";
+import type { Dex } from "@/lib/config";
+import { clPoolAbi } from "@/lib/venue";
 import { usePad } from "@/lib/hooks";
 // Pure pool math + the supply constant live in a server-safe module (no
 // "use client") so server routes can use them too; re-exported here so every
@@ -175,6 +177,13 @@ export const swapRouter02Abi = [
  * SwapRouter02's sentinel recipient meaning "keep the output in the router",
  * so a follow-up call in the same multicall (unwrapWETH9) can pay it out as
  * native ETH.
+ *
+ * DO NOT reach for this directly. It is only half the story: up. ships the
+ * ORIGINAL SwapRouter, which spells the same intent as `address(0)` and would
+ * send the output to 0x…02 if handed this value. Use
+ * {keepInRouterRecipient} from lib/venue.ts, which picks the right sentinel per
+ * venue and is covered by lib/venue.test.ts. Kept exported only so this constant
+ * has one documented home rather than being re-derived from memory.
  */
 export const ROUTER_ADDRESS_THIS = "0x0000000000000000000000000000000000000002" as const;
 
@@ -303,19 +312,29 @@ export function usePoolStats(
   token: Address | undefined,
   pool: Address | undefined,
   viewChainId?: number,
+  dex: Dex = "univ3",
 ): PoolStats {
   const { chainId: walletChainId, weth: walletWeth } = usePad();
   const chainId = viewChainId ?? walletChainId;
   const weth = viewChainId ? (WETH_ADDRESSES[viewChainId] ?? ZERO_ADDRESS) : walletWeth;
   const enabled = !!pool && pool !== "0x0000000000000000000000000000000000000000" && !!token;
 
+  // `slot0` is the ONE read here whose shape differs by venue: Uniswap returns
+  // seven fields, Slipstream six. Decoding an up. pool with the Uniswap ABI does
+  // not throw visibly under `allowFailure` — it just yields no result, so the
+  // token would render as "price unavailable" forever with nothing to debug.
+  // `liquidity` and `balanceOf` are identical on both and need no branch.
+  const poolAbi = dex === "slipstream" ? clPoolAbi : uniswapV3PoolAbi;
+
   const { data, isLoading, isError } = useReadContracts({
     allowFailure: true,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     contracts: [
-      { address: pool, abi: uniswapV3PoolAbi, functionName: "slot0", chainId },
-      { address: pool, abi: uniswapV3PoolAbi, functionName: "liquidity", chainId },
+      { address: pool, abi: poolAbi, functionName: "slot0", chainId },
+      { address: pool, abi: poolAbi, functionName: "liquidity", chainId },
       { address: weth, abi: erc20BalanceAbi, functionName: "balanceOf", args: [pool ?? weth], chainId },
-    ],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ] as any,
     query: { enabled },
   });
 
@@ -324,12 +343,12 @@ export function usePoolStats(
     if (isLoading) return { ...ZERO_STATS, isLoading: true, unavailable: false };
     if (!data) return ZERO_STATS;
 
-    const slot0 = data[0]?.result as
-      | readonly [bigint, number, number, number, number, number, boolean]
-      | undefined;
+    // Read positionally rather than by tuple type: `sqrtPriceX96` and `tick` are
+    // slots 0 and 1 on both venues, and only the tail differs.
+    const slot0 = data[0]?.result as readonly unknown[] | undefined;
     const liquidity = data[1]?.result as bigint | undefined;
     const wethInPool = data[2]?.result as bigint | undefined;
-    const sqrtPriceX96 = slot0?.[0];
+    const sqrtPriceX96 = slot0?.[0] as bigint | undefined;
 
     if (sqrtPriceX96 === undefined) {
       return { ...ZERO_STATS, liquidity, wethInPool, unavailable: isError || !slot0 };

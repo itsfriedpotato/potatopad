@@ -14,6 +14,7 @@ import {
 import { potatoCurvePadAbi, potatoPadAbi } from "@/lib/abi";
 import {
   CURVE_PAD_ADDRESSES,
+  CURVE_PAD_DEX,
   PAD_ADDRESSES,
   WETH_ADDRESSES,
   ZERO_ADDRESS,
@@ -21,6 +22,7 @@ import {
   feeBufferBps,
   isMigrated,
 } from "@/lib/config";
+import type { Dex } from "@/lib/config";
 import { useMigratedTokens } from "@/lib/migrated/useMigratedTokens";
 import { wagmiConfig } from "@/lib/wagmi";
 
@@ -260,6 +262,16 @@ export interface ResolvedToken {
   onCurve: boolean;
   /** Tradeable on the Uniswap SwapRouter now. True for every resolved token. */
   onUniswap: boolean;
+  /**
+   * The AMM this token's pool lives on, taken from the pad that launched it.
+   *
+   * Robinhood runs both Uniswap V3 and up. at once, so this cannot be inferred
+   * from the chain. Anything that reads `pool` or builds a swap MUST branch on it:
+   * the two venues disagree on `slot0`'s shape, on whether a pool is keyed by fee
+   * or tick spacing, and on which router struct a swap takes. Defaults to
+   * "univ3", which is correct for every pad that predates up.
+   */
+  dex: Dex;
   /** True once some pad claimed the token (non-zero creator). */
   resolved: boolean;
   isLoading: boolean;
@@ -327,6 +339,9 @@ export function useTokenPad(
       bonded: false,
       onCurve: false,
       onUniswap: false,
+      // Unresolved, so nothing is known about the venue. "univ3" is the safe
+      // default only because an unresolved token is never traded in-app anyway.
+      dex: (CURVE_PAD_DEX[chainId] ?? "univ3") as Dex,
       resolved: false,
       isLoading,
       isError,
@@ -349,7 +364,10 @@ export function useTokenPad(
             lpTokenId: c[2],
             bonded,
             onCurve: !bonded,
-            onUniswap: true, // curve tokens trade on Uniswap from block one
+            // Curve tokens trade on their venue's AMM from block one: the
+            // single-sided position IS the curve, so there is no pre-listing phase.
+            onUniswap: true,
+            dex: pads[i].dex ?? "univ3",
             resolved: true,
             isLoading,
             isError: false,
@@ -368,6 +386,8 @@ export function useTokenPad(
             bonded: true,
             onCurve: false,
             onUniswap: true,
+            // Every DIRECT pad predates up. and launched straight into Uniswap.
+            dex: pads[i].dex ?? "univ3",
             resolved: true,
             isLoading,
             isError: false,

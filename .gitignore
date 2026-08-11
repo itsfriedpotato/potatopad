@@ -34,3 +34,7 @@ video/
 
 # agent worktrees / local session state
 .claude/
+
+# TradingView charting library — 26MB of third-party vendor code with its own
+# redistribution terms. Fetched locally, never committed to a public repo.
+web/public/charting_library/

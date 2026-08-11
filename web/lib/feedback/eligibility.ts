@@ -68,7 +68,7 @@ const transferEvent = parseAbiItem(
 );
 type TransferLog = { args: { from?: Address; to?: Address; value?: bigint } };
 
-// Uniswap V3 slot0 ABI + price helpers, inlined here on purpose. They must NOT be
+// Venue-agnostic slot0 ABI + price helpers, inlined here on purpose. They must NOT be
 // imported from lib/pool.ts (a "use client" module) — in the server/RSC bundle those
 // exports become client-reference stubs, and viem's abi.filter(...) throws
 // "o.filter is not a function" at runtime, silently zeroing every token.
@@ -79,11 +79,13 @@ const slot0Abi = [
     outputs: [
       { name: "sqrtPriceX96", type: "uint160" },
       { name: "tick", type: "int24" },
-      { name: "observationIndex", type: "uint16" },
-      { name: "observationCardinality", type: "uint16" },
-      { name: "observationCardinalityNext", type: "uint16" },
-      { name: "feeProtocol", type: "uint8" },
-      { name: "unlocked", type: "bool" },
+      // Two fields ON PURPOSE, and this is what makes the read venue-agnostic.
+      // Robinhood carries Uniswap V3 pools (7-field slot0) and up. pools (6-field,
+      // no `feeProtocol`) at the same time. A static tuple decode only needs the
+      // returndata to be at least the size it wants, so asking for two words
+      // succeeds against either and ignores the rest, and `sqrtPriceX96`/`tick`
+      // are slots 0 and 1 on both. Listing all seven fields reverts on every up.
+      // pool; listing six reverts on every Uniswap one. Do not "complete" this.
     ],
     stateMutability: "view",
     type: "function",

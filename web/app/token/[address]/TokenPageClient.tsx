@@ -77,10 +77,20 @@ export default function TokenPageClient() {
   const name = data?.[0] as string | undefined;
   const symbol = data?.[1] as string | undefined;
 
-  // Price / market cap / liquidity from the Uniswap pool. Curve tokens have a
-  // live pool from block one, so this is continuous across migration; {curve}
-  // only supplies the migration flag + progress for the curve UI.
-  const poolStats = usePoolStats(token, pool !== ZERO_ADDRESS ? pool : undefined, chainId);
+  // Price / market cap / liquidity from the pool. Curve tokens have a live pool
+  // from block one, so this is continuous across migration; {curve} only supplies
+  // the migration flag + progress for the curve UI.
+  //
+  // The venue comes from the pad that launched the token, not from the chain:
+  // Robinhood runs Uniswap V3 and up. side by side, and their `slot0` shapes
+  // differ. An "ancient" token was found on Uniswap by definition (it predates
+  // both pads), so it keeps the default.
+  const poolStats = usePoolStats(
+    token,
+    pool !== ZERO_ADDRESS ? pool : undefined,
+    chainId,
+    isAncient ? "univ3" : resolved.dex,
+  );
   const priceWeth = poolStats.priceWeth;
   const marketCapEth = poolStats.marketCapEth;
   const liquidityProxy = poolStats.wethInPool;
@@ -316,9 +326,17 @@ export default function TokenPageClient() {
           isCurve={isCurve}
           bonded={resolved.bonded}
           chainId={chainId}
+          dex={resolved.dex}
         />
         {isCurve && <BondingCurveCard bonded={resolved.bonded} progressBps={curve.progressBps} />}
-        <LiquidityCard token={token} symbol={symbol} pool={pool} pad={resolved.pad} chainId={chainId} />
+        <LiquidityCard
+          token={token}
+          symbol={symbol}
+          pool={pool}
+          pad={resolved.pad}
+          chainId={chainId}
+          dex={resolved.dex}
+        />
         {/* Renders only for holder-rewards launches; a no-op otherwise. */}
         <HolderRewardsCard token={token} symbol={symbol} pad={resolved.pad} chainId={chainId} />
         <HarvestCard

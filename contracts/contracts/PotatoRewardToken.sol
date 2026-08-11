@@ -372,15 +372,21 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
     /// @dev `feeGrowthInside` for the WETH side of the locked range, in Q128.128.
     ///      Standard Uniswap V3 derivation: global growth minus the growth that
     ///      happened below the range and above it. All of it wraps by design.
+    ///
+    ///      The DERIVATION is venue-independent — every Uniswap V3 fork tracks fee
+    ///      growth this way — but the two reads it stands on are not, because forks
+    ///      reshape `slot0` and `ticks`. Those two live behind {_poolCurrentTick}
+    ///      and {_poolFeeGrowthOutside} so a fork only has to restate the decodes,
+    ///      never this arithmetic. See {HigherRewardToken}.
     function _feeGrowthInsideWeth() internal view returns (uint256) {
         IUniswapV3Pool p = IUniswapV3Pool(pool);
         bool isToken0 = wethIsToken0;
 
-        (, int24 tickCurrent,,,,,) = p.slot0();
+        int24 tickCurrent = _poolCurrentTick();
         uint256 growthGlobal = isToken0 ? p.feeGrowthGlobal0X128() : p.feeGrowthGlobal1X128();
 
-        (,, uint256 lower0, uint256 lower1,,,,) = p.ticks(positionTickLower);
-        (,, uint256 upper0, uint256 upper1,,,,) = p.ticks(positionTickUpper);
+        (uint256 lower0, uint256 lower1) = _poolFeeGrowthOutside(positionTickLower);
+        (uint256 upper0, uint256 upper1) = _poolFeeGrowthOutside(positionTickUpper);
         uint256 lowerOutside = isToken0 ? lower0 : lower1;
         uint256 upperOutside = isToken0 ? upper0 : upper1;
 
@@ -391,6 +397,30 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
                 tickCurrent < positionTickUpper ? upperOutside : growthGlobal - upperOutside;
             return growthGlobal - below - above;
         }
+    }
+
+    /// @dev The pool's current tick. Overridable because forks reshape `slot0`:
+    ///      Uniswap V3 returns seven fields, Slipstream six (it carries no
+    ///      `feeProtocol`), and a mismatched destructure reverts on decode.
+    function _poolCurrentTick() internal view virtual returns (int24 tickCurrent) {
+        (, tickCurrent,,,,,) = IUniswapV3Pool(pool).slot0();
+    }
+
+    /// @dev Fee growth recorded on the far side of `tick`, for token0 and token1.
+    ///      Overridable because forks reshape `ticks`: Slipstream inserts two
+    ///      fields ahead of `feeGrowthOutside1X128`, moving both values two slots
+    ///      later. Unlike the `slot0` shift, reading the wrong slots here does not
+    ///      revert — it returns liquidity in place of fee growth and misprices
+    ///      every holder's rewards in silence. Any override MUST bind these two by
+    ///      name off its own interface rather than copying a positional
+    ///      destructure from here.
+    function _poolFeeGrowthOutside(int24 tick)
+        internal
+        view
+        virtual
+        returns (uint256 feeGrowthOutside0X128, uint256 feeGrowthOutside1X128)
+    {
+        (,, feeGrowthOutside0X128, feeGrowthOutside1X128,,,,) = IUniswapV3Pool(pool).ticks(tick);
     }
 
     /// @dev Best-effort harvest. Never bubbles a revert: the locker's collect is

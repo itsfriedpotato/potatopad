@@ -16,6 +16,7 @@ import {
   isHiddenFromLists,
   ZERO_ADDRESS,
   type PadKind,
+  type Dex,
 } from "@/lib/config";
 import { usePad } from "@/lib/hooks";
 import type { FeedState } from "@/lib/tokenFeed";
@@ -72,6 +73,12 @@ export interface CreationEvent {
   volume24Usd: number;
   /** "curve" (bonding curve) or "direct" (legacy direct-to-Uniswap). */
   kind: PadKind;
+  /**
+   * Which AMM its pool lives on. See {CreationDTO.dex}: the feed mixes venues on
+   * one chain, and pricing a row with the wrong pool ABI yields no price rather
+   * than an error. Absent means "univ3".
+   */
+  dex?: Dex;
   /** Launched in "Give the Poor Mode" — drives the badge. */
   poor?: boolean;
   /** Holder-rewards launch (creator's fee share paid to holders) — drives the
@@ -260,6 +267,9 @@ export function useLaunchActivity(scope: FeedScope = DEFAULT_ANALYTICS_CHAIN_ID)
           pad: c.pad,
           volume24Usd: c.volume24Usd ?? 0,
           kind: c.kind ?? "direct", // backward-compat for any kind-less payload
+          // Same backward-compat: a payload from before the venue axis existed
+          // describes Uniswap launches, because that is all there was.
+          dex: c.dex ?? "univ3",
           poor: c.poor,
           rewards: c.rewards,
           cashback: c.cashback,
