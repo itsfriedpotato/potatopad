@@ -46,7 +46,6 @@ button{cursor:pointer}
 
 /* ── header ─────────────────────────────── */
 header{position:sticky;top:0;z-index:50;background:rgba(0,0,0,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-.hright{display:flex;align-items:center;gap:12px;height:100%}
 /* launch is an action, not a destination, so it rides the header rail
    beside connect rather than sitting in the page nav. It keeps data-p
    so the existing page switcher still routes it. */
@@ -68,7 +67,10 @@ nav button:hover{color:#fff}
 nav button.on{color:var(--yel)}
 nav button.on::before{content:'[ '}
 nav button.on::after{content:' ]'}
-.hright{display:flex;gap:8px;align-items:stretch;align-self:stretch}
+.hright{display:flex;gap:12px;align-items:stretch;align-self:stretch}
+/* CONNECT is full-bleed and stretches; launch is a pill, so it opts out of
+   the stretch and centres against the header instead of hanging from its top. */
+#navLaunch{align-self:center}
 .chainpill{border:1px solid var(--line);color:var(--mut);padding:5px 10px;font-size:11px;white-space:nowrap}
 .chainpill b{color:var(--grn);font-weight:400}
 #btnConnect{position:relative;color:#031008;border:none;height:100%;padding:0 26px;display:flex;align-items:center;font-family:var(--disp);font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap;text-transform:uppercase;overflow:hidden;
@@ -128,7 +130,14 @@ main{position:relative;z-index:1}
 .tid{min-width:0}
 .tname{font-family:var(--disp);font-weight:900;font-size:20px}
 .tname .dim{font-family:var(--mono);font-weight:400;font-size:12px}
-.taddr{font-size:11px}
+.taddr{font-size:11px;display:flex;align-items:center;gap:8px}
+/* The contract address is the one thing on this page people need to move to
+   another app, and truncating it to 0x6FC3..6d84 makes it unselectable. The
+   button copies the FULL address, never the shortened label. */
+#tCopy{background:none;border:1px solid var(--line);color:var(--mut);font-size:10px;
+letter-spacing:.5px;padding:2px 7px;cursor:pointer;transition:.15s;text-transform:uppercase}
+#tCopy:hover{border-color:var(--grn);color:var(--grn)}
+#tCopy.ok{border-color:var(--grn);color:var(--grn)}
 .tlinks{display:flex;gap:10px;margin-left:6px}
 .tlinks a{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid var(--line);color:#fff}
 .tlinks a:hover{border-color:var(--mag);background:rgba(62,207,90,.08)}
@@ -588,7 +597,7 @@ footer{border-top:1px solid var(--line);margin-top:40px}
     <span class="tico big" id="tLogo"></span>
     <div class="tid">
       <div class="tname"><span id="tName">-</span> <span class="dim" id="tSym"></span></div>
-      <div class="taddr"><a id="tAddr" target="_blank" class="dim"></a></div>
+      <div class="taddr"><a id="tAddr" target="_blank" class="dim"></a><button id="tCopy" type="button" title="copy contract address" aria-label="copy contract address">copy</button></div>
     </div>
     <div class="tlinks" id="tLinks"></div>
     <div class="tstats">
@@ -2006,6 +2015,36 @@ function moveSwap(toTokenPage) {
   if (toTokenPage) $('tokenSwapSlot').appendChild(card);
   else if (card.parentElement !== swapHomeEl()) swapHomeEl().insertBefore(card, swapHomeEl().firstChild);
 }
+/* Copy-to-clipboard that degrades instead of failing silently.
+   navigator.clipboard is undefined on any non-secure origin, which includes the
+   plain-http box this gets previewed on, so the execCommand path is not legacy
+   cruft here — it is the branch that actually runs during local testing. */
+function wireCopy(btn, text) {
+  if (!btn) return;
+  btn.onclick = async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch (_) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+    btn.textContent = ok ? 'copied' : 'press ctrl+c';
+    btn.classList.toggle('ok', ok);
+    if (!ok) window.prompt('copy the contract address', text);
+    setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('ok'); }, 1600);
+  };
+}
+
 async function openTokenPage(addr) {
   let t = tokByAddr(addr);
   if (!t) {
@@ -2030,6 +2069,7 @@ async function openTokenPage(addr) {
   $('tSym').textContent = t.symbol;
   $('tAddr').textContent = short(t.address);
   $('tAddr').href = CONFIG.EXPLORER + '/token/' + t.address;
+  wireCopy($('tCopy'), t.address);
   $('tChartTitle').textContent = t.symbol.toLowerCase() + ' / usd';
   $('tLinks').innerHTML = '';
   $('tPrice').textContent = '-'; $('tVol').textContent = '-'; $('tMcap').textContent = '-';
