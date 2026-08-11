@@ -382,6 +382,16 @@ footer{border-top:1px solid var(--line);margin-top:40px}
 .spin{display:inline-block;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 </style>
+<!-- Google Analytics (GA4). Loaded async so a blocked or slow tagmanager never
+     delays first paint — the app talks to a chain, and a stalled analytics script
+     must not sit in front of that. -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-G4PKV2KS02"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-G4PKV2KS02');
+</script>
 </head>
 <body>
 
@@ -702,6 +712,19 @@ const CONFIG = {
   CHAIN_HEX: '0x1237',
   CHAIN_NAME: 'Robinhood Chain',
   RPC: 'https://rpc.mainnet.chain.robinhood.com',
+  /* Read endpoints, tried in order. Measured on the public one: 150 concurrent
+     eth_blockNumber all returned 200 in 244ms, and a full pad log scan is ~120ms,
+     so throughput is not the reason this list exists — SURVIVAL is. One hardcoded
+     endpoint means the entire site is dead for as long as that host is, and a
+     launchpad that cannot read the chain cannot show a balance, a price, or a
+     curve.
+
+     Add a private endpoint here to put one in front of the public one; nothing
+     else needs to change. Keys must NOT go here — this file ships to every
+     visitor. A keyed endpoint belongs behind the nginx proxy, like /api/upload. */
+  RPCS: [
+    'https://rpc.mainnet.chain.robinhood.com'
+  ],
   EXPLORER: 'https://robinhoodchain.blockscout.com',
   // up. protocol contracts on robinhood chain mainnet (public, verified onchain)
   C: {
@@ -894,7 +917,24 @@ const ABI = {
 };
 
 /* ═══════════ STATE ═══════════ */
-const roProvider = new E.JsonRpcProvider(CONFIG.RPC, CONFIG.CHAIN_ID);
+/* FallbackProvider when there is more than one endpoint, plain provider when
+   there is one. quorum 1 so a single healthy endpoint answers rather than
+   waiting on agreement — these are reads of public state, and consensus between
+   RPCs is not the property worth paying latency for. */
+const roProvider = (() => {
+  const urls = (CONFIG.RPCS && CONFIG.RPCS.length ? CONFIG.RPCS : [CONFIG.RPC]);
+  if (urls.length === 1) return new E.JsonRpcProvider(urls[0], CONFIG.CHAIN_ID);
+  return new E.FallbackProvider(
+    urls.map((u, i) => ({
+      provider: new E.JsonRpcProvider(u, CONFIG.CHAIN_ID),
+      priority: i + 1,   // earlier entries preferred
+      stallTimeout: 2000,
+      weight: 1,
+    })),
+    CONFIG.CHAIN_ID,
+    { quorum: 1 },
+  );
+})();
 let wallet = { provider: null, signer: null, addr: null };
 let TOKENS = [
   { address: ZERO, symbol: 'ETH', name: 'Ether', decimals: 18, native: true },
@@ -1105,7 +1145,6 @@ LOGO_MAP[CONFIG.C.UP.toLowerCase()] = KITE_LOGO;
    Resolved from the chain and cached per address. The scan is bounded to the
    pad's own deploy block, and one indexed topic per token, so it is a single
    cheap query rather than a walk. */
-const padImgCache = {};
 const IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
 
 /** ipfs://CID -> a gateway URL a browser can actually render. */
@@ -1116,23 +1155,41 @@ function resolveMediaUri(uri) {
   return null;
 }
 
-/** The launch image for a pad token, or null. Never throws; art is not critical. */
-async function padImage(addr) {
-  const k = (addr || '').toLowerCase();
-  if (!k) return null;
-  if (k in padImgCache) return padImgCache[k];
-  padImgCache[k] = (async () => {
+/* ONE log query for every launch image on the page, not one per token.
+   Explore renders N coins, and a per-token queryFilter made N round trips to
+   fetch data that arrives in a single response — the pad has emitted every
+   TokenCreated to the same address, so filtering by token buys nothing and
+   costs a request each. Measured: the whole unfiltered scan is ~120ms.
+
+   The promise is memoised, not the result, so N concurrent callers on first
+   paint share one in-flight request rather than starting N identical ones. */
+let padImgMapP = null;
+
+function padImageMap() {
+  if (padImgMapP) return padImgMapP;
+  padImgMapP = (async () => {
+    const map = {};
     try {
       await padReady;
-      if (!PAD_OK) return null;
+      if (!PAD_OK) return map;
       const pad = new E.Contract(CONFIG.C.higherPad, ABI.higherPad, roProvider);
-      const ev = pad.filters.TokenCreated(E.getAddress(addr));
-      const logs = await pad.queryFilter(ev, CONFIG.PAD_START_BLOCK || 0, 'latest');
-      const uri = logs.length ? logs[logs.length - 1].args.imageURI : null;
-      return resolveMediaUri(uri);
-    } catch (_) { return null; }
+      const logs = await pad.queryFilter(pad.filters.TokenCreated(), CONFIG.PAD_START_BLOCK || 0, 'latest');
+      // Ascending order, so a later event for the same token wins.
+      for (const l of logs) {
+        const url = resolveMediaUri(l.args.imageURI);
+        if (url) map[l.args.token.toLowerCase()] = url;
+      }
+    } catch (_) { /* art is not critical; placeholders stay */ }
+    return map;
   })();
-  return padImgCache[k];
+  return padImgMapP;
+}
+
+/** The launch image for a pad token, or null. Never throws. */
+async function padImage(addr) {
+  if (!addr) return null;
+  const m = await padImageMap();
+  return m[addr.toLowerCase()] || null;
 }
 
 /** Swaps a rendered placeholder for the real artwork once the chain answers. */

@@ -263,6 +263,16 @@ h2{font-family:var(--disp);font-weight:900;font-size:clamp(30px,4.4vw,52px);line
   .pill{padding:6px}
 }
 </style>
+<!-- Google Analytics (GA4). Loaded async so a blocked or slow tagmanager never
+     delays first paint — the app talks to a chain, and a stalled analytics script
+     must not sit in front of that. -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-G4PKV2KS02"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-G4PKV2KS02');
+</script>
 </head>
 <body>
 
