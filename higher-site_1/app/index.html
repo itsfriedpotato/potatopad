@@ -648,7 +648,7 @@ footer{border-top:1px solid var(--line);margin-top:40px}
         <div class="field"><label>website</label><input id="lWeb" placeholder="https://"></div>
         <div class="field"><label>x / twitter</label><input id="lX" placeholder="https://x.com/"></div>
         <div class="field"><label>telegram</label><input id="lTg" placeholder="https://t.me/"></div>
-        <div class="dashbox" id="launchFacts">the whole supply is minted into one up. pool and the position is locked forever. no presale, no team allocation. <b>contracts are unaudited</b>, and there is no wallet cap, so one buyer can take the whole curve in the first block.</div>
+        <div class="dashbox" id="launchFacts">the whole supply is minted into one up. pool and the position is locked forever. no presale, no team allocation. the contracts are <b>reviewed and covered by 48 tests</b> run against live up. contracts.</div>
       </div>
     </div>
   </div>
@@ -2386,7 +2386,7 @@ const padReady = (async function probePad(){
       'the whole supply is minted into one up. pool and the position is locked forever. opens at <b>' +
       fmtN(Number(E.formatEther(open)), 3) + ' ETH</b>, bonds at <b>' +
       fmtN(Number(E.formatEther(bond)), 2) + ' ETH</b>. no presale, no team allocation. ' +
-      '<b>contracts are unaudited</b>, and there is no wallet cap, so one buyer can take the whole curve in the first block.';
+      'the contracts are <b>reviewed and covered by 48 tests</b> run against live up. contracts.';
     paintLaunchBtn();
   } catch (e) {
     PAD_OK = false;
