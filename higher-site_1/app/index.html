@@ -634,7 +634,15 @@ footer{border-top:1px solid var(--line);margin-top:40px}
         </div>
       </div>
     </div>
-    <div id="tokenSwapSlot"></div>
+    <div>
+      <div id="tokenSwapSlot"></div>
+      <!-- Creator-only. Hidden for everyone else rather than shown disabled: a
+           claim button a visitor can never use reads as a broken page. -->
+      <div class="panel" id="tCreatorFee" style="display:none;margin-top:20px">
+        <div class="phead"><span>your creator fees</span><span class="dim">this coin</span></div>
+        <div class="pbody" id="tCreatorFeeBody"></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1073,6 +1081,10 @@ async function connect(prov) {
     paintLaunchBtn();
     refreshBalances();
     loadLocks();
+    // The card is creator-gated, so it can only be decided once a wallet is
+    // known. Connecting while already on a token page has to re-run it.
+    if (curToken) renderTokenCreatorFee(curToken.address);
+    renderRewards();
     inj.on?.('accountsChanged', () => location.reload());
     inj.on?.('chainChanged', () => location.reload());
   } catch (e) { console.warn(e); }
@@ -1927,9 +1939,9 @@ async function lockerWrite() {
   return new E.Contract(await pad.locker(), ABI.higherLocker, wallet.signer);
 }
 
-async function collectAndClaim(positionId) {
+async function collectAndClaim(positionId, statusId) {
   if (!wallet.signer) { await connect(); if (!wallet.signer) return; }
-  const st = $('rwStatus');
+  const st = $(statusId || 'rwStatus');
   try {
     const locker = await lockerWrite();
     setStatus(st, 'confirm in wallet...');
@@ -2254,6 +2266,63 @@ function wireCopy(btn, text) {
   };
 }
 
+/* .......... CREATOR FEES, ON THE COIN'S OWN PAGE ..........
+   The rewards tab lists every coin you launched; this is the same claim for the
+   ONE coin being looked at. Worth duplicating because a creator arrives here
+   from a share link, not from a menu, and a fee they have to go hunting for is
+   one they leave sitting in the pool.
+
+   Shown only to the creator. Hidden — not disabled — for everyone else: a claim
+   button a stranger can never use reads as a broken page rather than as someone
+   else's. */
+async function renderTokenCreatorFee(token) {
+  const card = $('tCreatorFee'), body = $('tCreatorFeeBody');
+  if (!card || !body) return;
+  card.style.display = 'none';
+  if (!wallet.addr) return;
+  try { await padReady; } catch (_) {}
+  if (!PAD_OK) return;
+
+  try {
+    const pad = new E.Contract(CONFIG.C.higherPad, ABI.higherPad, roProvider);
+    const c = await pad.curves(token);
+    if (!c || !c.creator || c.creator.toLowerCase() !== wallet.addr.toLowerCase()) return;
+
+    card.style.display = '';
+    body.innerHTML = '<div class="dim">reading fees...</div>';
+
+    const locker = new E.Contract(await pad.locker(), ABI.higherLocker, roProvider);
+    const credited = await locker.claimable(CONFIG.C.WETH, wallet.addr).catch(() => 0n);
+
+    // Simulated, not assumed: collect() returns the GROSS pool fee before the
+    // treasury cut, so showing that would overstate the creator's take by half.
+    // collectAndClaim's paid leg is the exact ETH this wallet walks away with.
+    let pending = 0n, failed = '';
+    try {
+      const res = await locker.collectAndClaim.staticCall(c.positionId, { from: wallet.addr });
+      const wethIsToken0 = CONFIG.C.WETH.toLowerCase() < token.toLowerCase();
+      const paid = wethIsToken0 ? res[2] : res[3];
+      pending = paid > credited ? paid - credited : 0n;
+    } catch (e) { failed = e.shortMessage || e.reason || e.message || 'simulation failed'; }
+
+    const eth = v => fmtN(Number(E.formatUnits(v, 18)), 6);
+    body.innerHTML = failed
+      ? '<div class="dim">could not read fees: ' + failed + '</div>'
+      : '<div>uncollected in pool: <b style="color:var(--yel)">' + eth(pending) + ' ETH</b></div>'
+        + (credited > 0n ? '<div class="dim">plus ' + eth(credited) + ' ETH already credited to you</div>' : '')
+        + '<div class="acts" style="margin-top:12px">'
+        + '<button class="smallbtn y" id="tClaimFee"' + (pending === 0n && credited === 0n ? ' disabled' : '') + '>collect + claim</button>'
+        + '</div><div class="status" id="tFeeStatus"></div>'
+        + '<div class="notice">half of every swap fee on this coin is yours, forever. collecting is permissionless; the payout is only ever to you.</div>';
+
+    const b = $('tClaimFee');
+    if (b) b.onclick = async () => {
+      await collectAndClaim(c.positionId, 'tFeeStatus');
+      renderTokenCreatorFee(token);
+    };
+  } catch (_) { card.style.display = 'none'; }
+}
+
 async function openTokenPage(addr) {
   let t = tokByAddr(addr);
   if (!t) {
@@ -2301,7 +2370,8 @@ async function openTokenPage(addr) {
   });
   $('tabTx').classList.add('on'); $('tabHold').classList.remove('on');
   $('tTxTable').style.display=''; $('tHoldTable').style.display='none';
-  loadTokenTx(t); 
+  loadTokenTx(t);
+  renderTokenCreatorFee(t.address);
 }
 $('tokBack').onclick = () => { moveSwap(false); document.querySelector('[data-p="explore"]').click(); };
 // The brand returns to explore, which is this app's home now that trade is gone.
