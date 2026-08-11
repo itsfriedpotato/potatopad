@@ -445,7 +445,13 @@ export const CHAINS: ChainConfig[] = [
     // PotatoCurvePad 0xbE2aCD…9d4B (open 1.3 ETH / bond 23 ETH, Give-the-Poor now
     // hard-locked at creator=0 on-chain). Deploy block 20461687. The prior curve pad
     // 0x165105…8241 is kept as a legacy CURVE pad below so its coins keep resolving.
-    curvePadStartBlock: 20_461_687n,
+    // Hardcoded default is the UNISWAP pad's deploy block. higher.fm points at a
+    // different pad entirely, and starting its log scan 13.5M blocks early is the
+    // difference between a page load and a timeout — so it is overridable, and
+    // the default is what keeps potato.fm scanning from the right place.
+    curvePadStartBlock: BigInt(
+      process.env.NEXT_PUBLIC_CURVE_PAD_START_BLOCK_ROBINHOOD || 20_461_687,
+    ),
     // Which AMM NEW launches open into. Flip to "slipstream" to move the pad to
     // up.; every already-launched token is unaffected because its own pad entry
     // carries the venue it was launched on.
@@ -502,6 +508,11 @@ export const CHAINS: ChainConfig[] = [
     // so its tokens resolve; older direct pads follow in legacyPads.
     padStartBlock: 14_984_800n, // deploy block of the direct pad 0x88bb90…Ca07
     legacyPads: [
+      // The RETIRED higher.fm pad 0x8665c5…5C5C is deliberately NOT listed. It was
+      // a test deploy carrying reward mode, poor mode and a max-wallet cap that
+      // the current contracts removed, so its coins do not behave the way this
+      // site describes its launches. Adding it here is all it would take to bring
+      // them back, and nothing else needs to change.
       // PRIOR CURVE pad 0x165105…8241 — superseded by 0xbE2aCD…9d4B (Give-the-Poor now
       // hard-locked at creator=0 on-chain). Tagged kind:"curve" so its coins keep
       // resolving via curves() and trading. UNCAPPED like the other retired curve

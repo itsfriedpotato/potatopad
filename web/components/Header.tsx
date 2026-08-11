@@ -22,6 +22,7 @@ import { useSearch } from "@/components/SearchContext";
 import { SUPPORTED_CHAINS, isChainDeployed } from "@/lib/config";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { useProfile } from "@/lib/profile/useProfile";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 // Show the chain switcher ONLY when more than one chain is actually deployed.
 // The live product is Robinhood-only (Arc is gated off, see ENABLE_ARC in
@@ -105,7 +106,7 @@ export function Header() {
     <header className="relative z-50 border-b border-[#352a1f] bg-[#0C0A09]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
         <Link href="/" className="flex shrink-0 items-center gap-2">
-          <img src="/logo.png" alt="PotatoPad" className="h-9 w-auto md:h-11" />
+          <img src="/logo.png" alt={SITE_NAME} className="h-9 w-auto md:h-11" />
           <span className="flex flex-col leading-none">
             <span className="text-base font-bold tracking-tight text-[#E8E1DF] md:text-lg">
               Potato<span className="text-[#F7BE1D]">.fm</span>

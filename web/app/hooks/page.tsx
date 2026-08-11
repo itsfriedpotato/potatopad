@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { HookCanvas } from "@/components/hooks/HookCanvas";
 import { MAX_CUT_BPS, MAX_FEE_PIPS } from "@/lib/hooks/graph";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 export const metadata: Metadata = {
-  title: "Hook Lab — PotatoPad",
+  title: `Hook Lab — ${SITE_NAME}`,
   description: "Wire up how your coin's pool behaves, then launch it.",
 };
 

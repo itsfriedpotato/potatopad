@@ -26,6 +26,7 @@ import { useProfile } from "@/lib/profile/useProfile";
 import { useFollow } from "@/lib/follow/useFollow";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
 import { TokenCardSkeleton } from "@/components/Skeletons";
+import { SITE_NAME, SITE_VERB_PAST } from "@/lib/siteBrand";
 
 const PAGE_SIZE = 50;
 
@@ -326,7 +327,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
             <Sprout className="mx-auto h-10 w-10 text-green-500/70" aria-hidden />
             <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">No coins planted yet</h2>
             <p className="mt-2 text-sm text-[#D3C5AC]">
-              {shortAddress(address)} hasn&apos;t planted a coin on PotatoPad yet.
+              {shortAddress(address)} hasn&apos;t {SITE_VERB_PAST} a coin on {SITE_NAME} yet.
               Anything they launch will show up here.
             </p>
             <Link href="/" className="btn-secondary mt-6 inline-flex">

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { isAddress } from "viem";
 import { getCreation } from "@/lib/tokenFeed";
 import TokenPageClient from "./TokenPageClient";
+import { SITE_NAME, SITE_VENUE_LABEL } from "@/lib/siteBrand";
 
 /**
  * Server wrapper: the page UI is a client component (`TokenPageClient`), but the
@@ -33,14 +34,14 @@ export async function generateMetadata({
   const isCurve = creation?.kind === "curve";
 
   const title = name
-    ? `${name}${symbol ? ` ($${symbol})` : ""} · PotatoPad`
-    : "Token · PotatoPad";
+    ? `${name}${symbol ? ` ($${symbol})` : ""} · ${SITE_NAME}`
+    : `Token · ${SITE_NAME}`;
   const label = symbol ? ` ($${symbol})` : "";
   const description = name
     ? isCurve
-      ? `Trade ${name}${label} on PotatoPad — a bonding-curve launch, live on Uniswap V3 with liquidity locked forever.`
-      : `Trade ${name}${label} on PotatoPad — launched direct-to-Uniswap V3, single-sided liquidity locked forever.`
-    : "A token on PotatoPad — bonding-curve launch, live on Uniswap V3, liquidity locked forever.";
+      ? `Trade ${name}${label} on ${SITE_NAME} — a bonding-curve launch, live on ${SITE_VENUE_LABEL} with liquidity locked forever.`
+      : `Trade ${name}${label} on ${SITE_NAME} — launched direct-to-${SITE_VENUE_LABEL}, single-sided liquidity locked forever.`
+    : `A token on ${SITE_NAME} — bonding-curve launch, live on ${SITE_VENUE_LABEL}, liquidity locked forever.`;
 
   return {
     title,

@@ -25,6 +25,7 @@ import { LineSkeleton } from "@/components/Skeletons";
 import { StatsCard } from "@/components/StatsCard";
 import { TokenHeaderCard } from "@/components/TokenHeaderCard";
 import { TradeWidget } from "@/components/TradeWidget";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 export default function TokenPageClient() {
   const params = useParams<{ address: string }>();
@@ -265,7 +266,7 @@ export default function TokenPageClient() {
               <ExternalLink className="h-3 w-3" />
             </a>
             <p className="mt-3 text-[11px] text-[#78716C]">
-              Data by GeckoTerminal. This is a pre-existing token, not a PotatoPad launch.
+              Data by GeckoTerminal. This is a pre-existing token, not a {SITE_NAME} launch.
             </p>
           </div>
         </div>

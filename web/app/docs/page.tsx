@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { DocsScrollspy } from "./DocsScrollspy";
 import { DOCS_BODY, DOCS_CSS, DOCS_NAV } from "./docsData";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 export const metadata: Metadata = {
-  title: "Docs · PotatoPad",
+  title: `Docs · ${SITE_NAME}`,
   description:
-    "How PotatoPad works: launching, trading, graduation, fees, Give-to-the-Poor, and developer integration.",
+    `How ${SITE_NAME} works: launching, trading, graduation, fees, Give-to-the-Poor, and developer integration.`,
 };
 
 /**

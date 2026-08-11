@@ -1,8 +1,9 @@
 import { ImageResponse } from "next/og";
 import { isAddress, getAddress } from "viem";
+import { SITE_NAME, SITE_VERB_PAST } from "@/lib/siteBrand";
 
 export const runtime = "edge";
-export const alt = "PotatoPad creator profile";
+export const alt = `${SITE_NAME} creator profile`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -44,7 +45,7 @@ export default async function Image({ params }: Props) {
           </div>
         </div>
         <div style={{ fontSize: 24, color: "#737373" }}>
-          Coins planted on PotatoPad · existence metrics only
+          Coins {SITE_VERB_PAST} on {SITE_NAME} · existence metrics only
         </div>
       </div>
     ),

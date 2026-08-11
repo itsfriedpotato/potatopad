@@ -1,6 +1,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { ImageResponse } from "next/og";
+import { SITE_NAME, SITE_TITLE } from "@/lib/siteBrand";
 
 // The ROOT social card for potato.fm — the preview shown when the homepage is
 // shared. No network fetch: the logo is read once from the local public/ asset
@@ -9,7 +10,7 @@ import { ImageResponse } from "next/og";
 // Palette mirrors the per-token card (token/[address]/opengraph-image.tsx) so
 // both previews read as one family.
 export const runtime = "nodejs";
-export const alt = "PotatoPad: plant a coin, live on Uniswap V3";
+export const alt = SITE_TITLE;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -59,7 +60,7 @@ export default function Image() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={LOGO_DATA_URI} width={61} height={96} alt="" />
           <div style={{ display: "flex", fontSize: 46, fontWeight: 800, color: TEXT }}>
-            PotatoPad
+            {SITE_NAME}
           </div>
         </div>
 

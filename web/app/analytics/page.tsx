@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity, BarChart3, Coins, Lock, Rocket, TrendingUp, Users } from "lucide-react";
 import { formatUsd } from "@/lib/format";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 interface SiteStats {
   tokensLaunched: number;
@@ -54,7 +55,7 @@ export default function AnalyticsPage() {
     {
       label: "Tokens launched",
       value: data ? fmtNum(data.tokensLaunched) : "…",
-      hint: data ? `${fmtNum(data.activeTokens)} traded in the last 24h` : "on PotatoPad",
+      hint: data ? `${fmtNum(data.activeTokens)} traded in the last 24h` : `on ${SITE_NAME}`,
       icon: Rocket,
       accent: "text-amber-400",
     },
@@ -104,7 +105,7 @@ export default function AnalyticsPage() {
       <div>
         <h1 className="text-xl font-bold tracking-tight text-neutral-100">Analytics</h1>
         <p className="mt-1 text-xs text-neutral-500">
-          Live across every token launched on PotatoPad. All-time volume + trades are summed on-chain;
+          Live across every token launched on {SITE_NAME}. All-time volume + trades are summed on-chain;
           24h figures and market data are by GeckoTerminal.
         </p>
       </div>

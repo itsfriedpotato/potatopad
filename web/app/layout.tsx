@@ -16,10 +16,9 @@ import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { SearchProvider } from "@/components/SearchContext";
 import { SITE_URL } from "@/lib/config";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE } from "@/lib/siteBrand";
 
-const SITE_TITLE = "PotatoPad: plant a coin, live on Uniswap V3";
-const SITE_DESCRIPTION =
-  "Launch a coin and it goes straight into a permanently locked Uniswap V3 position, live and tradable from the first block. Give to the poor.";
+
 
 export const metadata: Metadata = {
   // Absolute base for OG/Twitter image URLs. The root social card lives at
@@ -34,7 +33,7 @@ export const metadata: Metadata = {
     type: "website",
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
-    siteName: "PotatoPad",
+    siteName: SITE_NAME,
     url: SITE_URL,
   },
   twitter: {
