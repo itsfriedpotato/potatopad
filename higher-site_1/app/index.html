@@ -668,9 +668,7 @@ footer{border-top:1px solid var(--line);margin-top:40px}
   <div class="fwrap">
     <span><span class="mono-brackets">higher.</span> only one direction on robinhood chain</span>
     <span>
-      <a href="https://robinhoodchain.blockscout.com" target="_blank">explorer</a> ·
-      <a href="https://rpc.mainnet.chain.robinhood.com" target="_blank">rpc</a> ·
-      chain 4663
+      <a href="https://x.com/higherdotfm" target="_blank" rel="noopener noreferrer">X</a>
     </span>
   </div>
 </footer>
@@ -752,6 +750,9 @@ const CONFIG = {
     gauges: 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-gauges-mainnet/0.1.0/gn'
   },
   TICK_SPACINGS: [1, 50, 100, 200, 2000],
+  // The pad's deploy block. The launch-image log scan starts here rather than at
+  // genesis; Robinhood produces blocks every 0.1s, so the difference is real.
+  PAD_START_BLOCK: 34032559,
   DEADLINE_MIN: 20
 };
 
@@ -1093,6 +1094,61 @@ const LOGO_MAP = {
   [CONFIG.C.USDG.toLowerCase()]: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xe343167631d89B6Ffc58B88d6b7fB0228795491D/logo.png',
 };
 LOGO_MAP[CONFIG.C.UP.toLowerCase()] = KITE_LOGO;
+/* .......... LAUNCH IMAGES ..........
+   A launch's artwork is pinned to IPFS and its URI written into the TokenCreated
+   event, which is the ONLY permanent record of it — there is no database here.
+   Nothing was reading it. Every coin fell through to the DexScreener CDN, which
+   has no picture of a token minted minutes ago and likely never will, so every
+   launch wore a generated three-letter placeholder no matter what its creator
+   uploaded.
+
+   Resolved from the chain and cached per address. The scan is bounded to the
+   pad's own deploy block, and one indexed topic per token, so it is a single
+   cheap query rather than a walk. */
+const padImgCache = {};
+const IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
+
+/** ipfs://CID -> a gateway URL a browser can actually render. */
+function resolveMediaUri(uri) {
+  if (!uri) return null;
+  if (/^ipfs:\/\//i.test(uri)) return IPFS_GATEWAY + uri.replace(/^ipfs:\/\//i, '').replace(/^ipfs\//, '');
+  if (/^https?:\/\//i.test(uri)) return uri;
+  return null;
+}
+
+/** The launch image for a pad token, or null. Never throws; art is not critical. */
+async function padImage(addr) {
+  const k = (addr || '').toLowerCase();
+  if (!k) return null;
+  if (k in padImgCache) return padImgCache[k];
+  padImgCache[k] = (async () => {
+    try {
+      await padReady;
+      if (!PAD_OK) return null;
+      const pad = new E.Contract(CONFIG.C.higherPad, ABI.higherPad, roProvider);
+      const ev = pad.filters.TokenCreated(E.getAddress(addr));
+      const logs = await pad.queryFilter(ev, CONFIG.PAD_START_BLOCK || 0, 'latest');
+      const uri = logs.length ? logs[logs.length - 1].args.imageURI : null;
+      return resolveMediaUri(uri);
+    } catch (_) { return null; }
+  })();
+  return padImgCache[k];
+}
+
+/** Swaps a rendered placeholder for the real artwork once the chain answers. */
+function hydratePicos(root) {
+  (root || document).querySelectorAll('.pico[data-tok]').forEach(el => {
+    if (el.dataset.hydrated) return;
+    el.dataset.hydrated = '1';
+    padImage(el.dataset.tok).then(url => {
+      if (!url) return;
+      const img = el.querySelector('img');
+      if (img) { img.src = url; return; }
+      el.insertAdjacentHTML('beforeend', `<img loading="lazy" src="${url}" onerror="this.remove()" alt="">`);
+    }).catch(() => {});
+  });
+}
+
 function tokLogoUrl(addr, sym) {
   if (isHigherAddr(addr)) return KITE_LOGO;
   if ((sym||'').toUpperCase() === 'HIGHER') return KITE_LOGO;
@@ -1101,7 +1157,8 @@ function tokLogoUrl(addr, sym) {
   return LOGO_MAP[a] || `https://dd.dexscreener.com/ds-data/tokens/robinhood/${a}.png?size=lg`;
 }
 function pico(addr, sym) {
-  return `<span class="pico" style="background:${icoColor(sym||'?')}"><i>${(sym||'?').slice(0,3)}</i><img loading="lazy" src="${tokLogoUrl(addr,sym)}" onerror="this.remove()" alt=""></span>`;
+  const tag = addr && addr !== 'native' ? ` data-tok="${addr}"` : '';
+  return `<span class="pico"${tag} style="background:${icoColor(sym||'?')}"><i>${(sym||'?').slice(0,3)}</i><img loading="lazy" src="${tokLogoUrl(addr,sym)}" onerror="this.remove()" alt=""></span>`;
 }
 
 
@@ -1931,6 +1988,7 @@ async function renderStats() {
         tr.style.cursor = 'pointer';
         tr.onclick = () => openTokenPage(tr.dataset.x);
       });
+      hydratePicos(tb);
     }
   } catch (e) {
     if (tb) tb.innerHTML = '<tr><td colspan="4" class="dim">could not read stats: ' + (e.shortMessage || e.message) + '</td></tr>';
@@ -1958,6 +2016,9 @@ function paintTok(icoId, symId, t) {
 function paintSelectors() {
   paintTok('icoIn','symIn',tokIn); paintTok('icoOut','symOut',tokOut);
   paintTok('icoSend','symSend',tokSend);
+  // The selector icons are re-created by paintTok on every repaint, so hydration
+  // has to run after each one rather than once at load.
+  hydratePicos(document);
 }
 
 $('selIn').onclick = () => openTokModal(t => setTok('in', t));
@@ -2035,6 +2096,22 @@ async function gtj(url, tries) {
   } catch (e) { return null; }
 }
 const gtPoolAttrCache = {};
+/* GeckoTerminal lists a pool under /tokens/{addr}/pools only once it has priced
+   it, which needs volume. A pad launch has a real pool from its first block, so
+   until then GT answers [] and the page said "no indexed pool for this token
+   yet" about a pool that plainly exists. The pad knows the address; ask it.
+   The GT-derived answer still wins when there is one, since it also carries the
+   reserve and transaction figures the stats page reads. */
+async function padPoolOf(addr) {
+  try {
+    await padReady;
+    if (!PAD_OK) return null;
+    const pad = new E.Contract(CONFIG.C.higherPad, ABI.higherPad, roProvider);
+    const c = await pad.curves(addr);
+    return c && c.pool && c.pool !== E.ZeroAddress ? c.pool.toLowerCase() : null;
+  } catch (_) { return null; }
+}
+
 async function gtTopPool(addr) {
   const k = addr.toLowerCase();
   if (k in gtPoolCache) return gtPoolCache[k];
@@ -2045,7 +2122,10 @@ async function gtTopPool(addr) {
   // them saves a second round trip per launch, which is what was tipping the
   // stats page over the rate limit and blanking its totals.
   if (pools[0]) gtPoolAttrCache[pools[0].id] = pools[0].at;
-  return gtPoolCache[k] = pools[0]?.id || null;
+  if (pools[0]) return gtPoolCache[k] = pools[0].id;
+  // Not indexed yet: fall back to the pool the pad opened. Deliberately NOT
+  // cached, so the richer GT record is picked up as soon as it appears.
+  return await padPoolOf(addr);
 }
 async function gtStats(addr) {
   const k = addr.toLowerCase();
@@ -2137,6 +2217,7 @@ async function openTokenPage(addr) {
   paintSelectors(); refreshBalances(); refreshQuote();
   // header
   $('tLogo').innerHTML = pico(t.native ? 'native' : t.address, t.symbol);
+  hydratePicos($('tLogo').parentElement || document);
   $('tName').textContent = t.name;
   $('tSym').textContent = t.symbol;
   $('tAddr').textContent = short(t.address);
@@ -2308,6 +2389,7 @@ async function loadLaunches() {
     tb.innerHTML = rest.map((t, i) => `<tr data-x="${t.id}"><td>${i+4}</td><td><span class="tcell">${pico(t.id, t.symbol)}<b>${t.symbol}</b> <span class="dim">${t.name}</span></span></td><td class="r">${t.price ? fmtUsd(t.price) : '-'}</td><td class="r">${t.vol ? fmtUsd(t.vol) : '-'}</td><td class="r">${t.bonded ? 'bonded' : (t.prog/100).toFixed(1) + '%'}</td></tr>`).join('')
       || '<tr><td colspan="5" class="dim">every launch is on the podium</td></tr>';
     $('expTable').querySelectorAll('tr[data-x]').forEach(tr => { tr.onclick = () => openTokenPage(tr.dataset.x); });
+    hydratePicos($('page-explore'));
   } catch (e) {
     tb.innerHTML = '<tr><td colspan="5" class="dim">could not read launches: ' + (e.shortMessage || e.message) + '</td></tr>';
   }
