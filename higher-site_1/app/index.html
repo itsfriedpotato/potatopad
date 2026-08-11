@@ -728,12 +728,24 @@ const CONFIG = {
     // UPDATE THIS AFTER EVERY PAD REDEPLOY. The launch tab reads the address's
     // code and its own view functions on load, so a stale value shows the tab as
     // unavailable rather than sending a transaction into nothing.
-    higherPad:     '0xB7bdFF8f7D3C4a44Bea5e9445bdC68344bc238a2'
+    higherPad:     '0xB7bdFF8f7D3C4a44Bea5e9445bdC68344bc238a2',
+    // higher.fm's OWN buy-side fee, charged on ETH before the swap. Separate from
+    // the pool's swap fee, which belongs to up. and already flows to the locker.
+    //
+    // Only earns on buys made HERE. A buy on up33.xyz or an aggregator goes
+    // straight to the pool and pays this nothing, which is why deploying the
+    // contract is only half of it — this address is the other half.
+    //
+    // Empty = buys route direct with no fee, which is the safe default.
+    feeRouter:     '' 
   },
   // Launch images are pinned to IPFS. There is no backend here, so this posts to
   // potato.fm's existing pinning endpoint rather than shipping a Pinata key to
   // the browser. A pasted https:// or ipfs:// URL skips it entirely.
-  UPLOAD: 'https://potato.fm/api/upload',
+  // Same-origin on purpose: nginx proxies this to the pinning service. A direct
+  // cross-origin POST is what produced "image upload unreachable" — the browser
+  // blocked it before it ever left. See nginx.conf.template.
+  UPLOAD: '/api/upload',
   SUB: {
     v2: 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-v2-mainnet/0.1.0/gn',
     cl: 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-v3-mainnet/0.1.1/gn',
@@ -839,6 +851,11 @@ const ABI = {
   quoter: [
     'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, int24 tickSpacing, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)',
     'function quoteExactInput(bytes path, uint256 amountIn) returns (uint256 amountOut, uint160[] sqrtPriceX96AfterList, uint32[] initializedTicksCrossedList, uint256 gasEstimate)'
+  ],
+  feeRouter: [
+    'function buy(address token,int24 tickSpacing,uint256 amountOutMinimum,uint256 deadline,address recipient) payable returns (uint256)',
+    'function previewFee(uint256 ethIn) view returns (uint256 fee,uint256 swapIn)',
+    'function buyFeeBps() view returns (uint16)'
   ],
   swapRouterCL: [
     'function exactInputSingle((address tokenIn, address tokenOut, int24 tickSpacing, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',
@@ -1208,6 +1225,43 @@ async function getBestQuote(a, b, amountIn) {
 
 /* ═══════════ SWAP UI ═══════════ */
 let quoteSeq = 0;
+/* .......... BUY FEE ..........
+   The router charges a fee on the ETH going IN, then swaps the remainder. Two
+   consequences the UI has to respect or every buy reverts:
+
+     the quote must be taken against the POST-fee amount, because that is what
+     up.'s router actually swaps and what amountOutMinimum is checked against.
+     Quoting the gross figure produces a minimum the swap can never reach.
+
+     the buyer must SEE the fee. Quoting post-fee does that on its own: the
+     output shown is the output they receive, fee already deducted.
+
+   Only single-hop CL buys with native ETH qualify — that is the shape the
+   router's buy() implements. Anything else falls through to a direct swap with
+   no fee rather than being blocked. */
+let buyFeeBpsCache = null;
+
+function feeRouterAddr() {
+  const a = CONFIG.C.feeRouter;
+  return a && /^0x[0-9a-fA-F]{40}$/.test(a) && a !== E.ZeroAddress ? a : null;
+}
+
+async function buyFeeBps() {
+  if (buyFeeBpsCache !== null) return buyFeeBpsCache;
+  const a = feeRouterAddr();
+  if (!a) return (buyFeeBpsCache = 0);
+  try {
+    const c = new E.Contract(a, ABI.feeRouter, roProvider);
+    buyFeeBpsCache = Number(await c.buyFeeBps());
+  } catch (_) { buyFeeBpsCache = 0; }
+  return buyFeeBpsCache;
+}
+
+/** Routes through the fee router only when the router's own buy() can serve it. */
+function isRouterBuy(q) {
+  return !!feeRouterAddr() && tokIn.native && !tokOut.native && q && q.kind === 'clSingle';
+}
+
 async function refreshQuote() {
   const raw = $('amtIn').value.trim();
   const btn = $('btnSwap');
@@ -1218,15 +1272,27 @@ async function refreshQuote() {
   try { amountIn = E.parseUnits(raw, tokIn.decimals); } catch (e) { return; }
   const seq = ++quoteSeq;
   btn.disabled = true; btn.textContent = 'quoting...';
-  const q = await getBestQuote(tokIn, tokOut, amountIn);
+  // Probe with the GROSS amount first, purely to learn the route shape; the fee
+  // only applies to one of them, and asking that question needs a quote.
+  let q = await getBestQuote(tokIn, tokOut, amountIn);
+  let feeWei = 0n, swapIn = amountIn;
+  if (isRouterBuy(q)) {
+    const bps = await buyFeeBps();
+    if (bps > 0) {
+      feeWei = (amountIn * BigInt(bps)) / 10000n;   // mirrors previewFee exactly
+      swapIn = amountIn - feeWei;
+      const q2 = await getBestQuote(tokIn, tokOut, swapIn);
+      if (q2 && q2.kind === 'clSingle') q = q2; else { feeWei = 0n; swapIn = amountIn; }
+    }
+  }
   if (seq !== quoteSeq) return;
   if (!q) { $('amtOut').value = ''; $('qinfo').classList.remove('on');
     btn.textContent = 'no route found'; return; }
-  bestQuote = { ...q, amountIn };
+  bestQuote = { ...q, amountIn, swapIn, feeWei, viaFeeRouter: feeWei > 0n };
   const outF = Number(E.formatUnits(q.out, tokOut.decimals));
   $('amtOut').value = fmtN(outF, 8).replace(/,/g,'');
   const inF = Number(raw);
-  $('qRoute').textContent = q.label;
+  $('qRoute').textContent = q.label + (feeWei > 0n ? ' · ' + (Number(await buyFeeBps())/100) + '% fee' : '');
   $('qRate').textContent = `1 ${tokIn.symbol} = ${fmtN(outF/inF, 6)} ${tokOut.symbol}`;
   // price impact from indexed usd prices, fails soft
   const usdIn = inF * priceOf(tokIn), usdOut = outF * priceOf(tokOut);
@@ -1278,7 +1344,13 @@ async function doSwap() {
       if (!tokIn.native) await ensureApproval(tokIn, CONFIG.C.swapRouterCL, q.amountIn, st);
       setStatus(st, 'confirm swap in wallet...');
       const val = tokIn.native ? q.amountIn : 0n;
-      if (q.kind === 'clSingle') {
+      if (q.viaFeeRouter) {
+        // The fee is taken from msg.value and the REMAINDER is swapped, so the
+        // value sent is the gross amount the buyer typed. minOut was quoted
+        // against the post-fee amount above, which is what up.'s router checks.
+        const fr = new E.Contract(CONFIG.C.feeRouter, ABI.feeRouter, wallet.signer);
+        tx = await fr.buy(wrapAddr(tokOut), q.ts, q.minOut, deadline, wallet.addr, { value: q.amountIn });
+      } else if (q.kind === 'clSingle') {
         tx = await r.exactInputSingle({ tokenIn: wrapAddr(tokIn), tokenOut: wrapAddr(tokOut), tickSpacing: q.ts,
           recipient: wallet.addr, deadline, amountIn: q.amountIn, amountOutMinimum: q.minOut, sqrtPriceLimitX96: 0n }, { value: val });
       } else {
