@@ -1,0 +1,28 @@
+server {
+    listen ${PORT};
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # /app must resolve to app/index.html WITHOUT redirecting to /app/ — the
+    # trailing-slash redirect is what makes a URL look like a directory listing,
+    # and every link on the landing page points at bare /app.
+    location = /app {
+        try_files /app/index.html =404;
+    }
+
+    location / {
+        try_files $uri $uri/index.html $uri/ =404;
+    }
+
+    # The pages are edited far more often than they are cached usefully, and a
+    # stale app.html pointed at an old pad address is the exact failure that
+    # would look like "the launchpad is down". Revalidate every time.
+    location ~* \.html$ {
+        add_header Cache-Control "no-cache, must-revalidate";
+    }
+
+    gzip on;
+    gzip_types text/html text/css application/javascript;
+    gzip_min_length 1024;
+}
