@@ -731,6 +731,35 @@ export const CURVE_PAD_START_BLOCK: Record<number, bigint> = byChain((c) => c.cu
 export const LEGACY_PADS: Record<number, PadDeployment[]> = byChain((c) => c.legacyPads ?? []);
 
 /**
+ * Restricts EVERY pad this site reads to a single venue.
+ *
+ * One codebase serves two products. potato.fm is the Uniswap pad plus ten
+ * retired ones; higher.fm is the up. pad and nothing else. Without this they
+ * would be the same site with different logos: `padDeployments` returns the
+ * primary pad AND all of `legacyPads`, so a higher.fm deploy would list every
+ * potato.fm coin ever launched in Discover, in the ticker, and in token
+ * resolution.
+ *
+ * UNSET IS "EVERY VENUE", which is exactly potato.fm's behaviour today — this
+ * is inert until a deployment opts in, so it cannot change the live site.
+ * higher.fm sets NEXT_PUBLIC_SITE_DEX=slipstream.
+ *
+ * Scoping by VENUE rather than by pad address is deliberate: a future higher.fm
+ * pad redeploy lands in scope automatically, where an address allowlist would
+ * silently drop every coin from the previous one.
+ */
+export const SITE_DEX: Dex | undefined =
+  (process.env.NEXT_PUBLIC_SITE_DEX as Dex) || undefined;
+
+/** A pad's venue, applying the same "omitted means Uniswap" default as everywhere else. */
+const dexOf = (p: PadDeployment): Dex => p.dex ?? "univ3";
+
+/** Drops pads from other venues when this deployment is scoped to one. */
+function inSiteScope(pads: PadDeployment[]): PadDeployment[] {
+  return SITE_DEX ? pads.filter((p) => dexOf(p) === SITE_DEX) : pads;
+}
+
+/**
  * Every pad to READ for a chain when discovering / resolving tokens: the primary
  * (write) pad first, then legacy pads. Deduped by address and stripped of the
  * zero address, so if the primary env pad still equals a legacy one we never
@@ -749,7 +778,7 @@ export function padDeployments(chainId: number): PadDeployment[] {
     seen.add(key);
     out.push(p);
   }
-  return out;
+  return inSiteScope(out);
 }
 
 /**
@@ -818,7 +847,7 @@ export function allPadDeployments(chainId: number): PadDeployment[] {
     seen.add(key);
     out.push(p);
   }
-  return out;
+  return inSiteScope(out);
 }
 
 /** True if the chain can launch (curve pad set) OR has any legacy/direct token to show. */

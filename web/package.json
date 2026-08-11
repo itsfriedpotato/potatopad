@@ -8,7 +8,7 @@
     "migrate": "node scripts/migrate.mjs",
     "start": "node scripts/migrate.mjs && next start",
     "typecheck:keeper": "tsc --noEmit -p tsconfig.keepercheck.json",
-    "test": "tsx --test lib/padStats.test.ts lib/lp.test.ts lib/poor/pnl.test.ts lib/vanity/mine.test.ts lib/hooks/graph.test.ts lib/hooks/scenario.test.ts lib/venue.test.ts"
+    "test": "tsx --test lib/padStats.test.ts lib/lp.test.ts lib/poor/pnl.test.ts lib/vanity/mine.test.ts lib/hooks/graph.test.ts lib/hooks/scenario.test.ts lib/venue.test.ts lib/siteScope.test.ts"
   },
   "dependencies": {
     "@noble/hashes": "^1.8.0",
