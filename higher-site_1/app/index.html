@@ -1008,7 +1008,16 @@ async function loadPrices() {
   ]);
   const e2 = Number(v2?.bundles?.[0]?.ethPrice || 0);
   const e3 = Number(cl?.bundles?.[0]?.ethPriceUSD || 0);
-  ethUsd = e3 || e2 || ethUsd;
+  /* Relay first. Both subgraph bundles come from indexers of a chain that is
+     days old, and GeckoTerminal — the other obvious source — rate-limits hard
+     enough to 429 during an ordinary session, which is what left the ticker
+     showing "—" for every market cap. Relay is a price oracle rather than an
+     indexer of this chain, so it is not affected by either.
+     ETH is ETH: chainId 1 with the zero address is mainnet ether, the same
+     asset WETH wraps here. */
+  const relay = await fetch('https://api.relay.link/currencies/token/price?address=0x0000000000000000000000000000000000000000&chainId=1')
+    .then(r => r.ok ? r.json() : null).then(d => Number(d?.price || 0)).catch(() => 0);
+  ethUsd = relay || e3 || e2 || ethUsd;
   const ingest = (list, eth) => (list||[]).forEach(t => {
     const p = Number(t.derivedETH || 0) * eth;
     const k = t.id.toLowerCase();
@@ -2696,6 +2705,8 @@ let expLoaded = false;
    Price and volume still come from GeckoTerminal where it has them, and are left
    blank rather than faked when it does not. */
 /** Renders cached names/order instantly, leaving live figures blank. */
+const CACHE_FRESH_MS = 10 * 60 * 1000;
+
 function paintLaunchesFromCache() {
   try {
     const cache = loadLaunchCache();
@@ -2703,6 +2714,14 @@ function paintLaunchesFromCache() {
     if (!Array.isArray(order) || !order.length) return;
     const rows = order.map(a => ({ id: a, ...(cache[a] || {}) })).filter(r => r.symbol);
     if (!rows.length) return;
+    // Ranked the way the live render ranks, so the instant paint is not a
+    // different order that visibly reshuffles a second later.
+    rows.sort((x, y) => (y.sizeEth || 0) - (x.sizeEth || 0)
+      || (y.prog || 0) - (x.prog || 0)
+      || String(x.id).localeCompare(String(y.id)));
+    const fresh = r => r.t && (Date.now() - r.t) < CACHE_FRESH_MS;
+    const cap = r => (fresh(r) && r.mcap) ? fmtUsd(r.mcap) : '-';
+    const sub = r => (fresh(r) && r.prog) ? (r.prog / 100).toFixed(1) + '% to bond' : 'updating...';
 
     [1, 2, 3].forEach(r => {
       const el = $('pod' + r), t = rows[r - 1];
@@ -2712,7 +2731,7 @@ function paintLaunchesFromCache() {
       el.innerHTML = '<div class="pinner"><span class="rank r' + r + '">' + r + '</span>'
         + pico(t.id, t.symbol)
         + '<span class="tk"><div class="s">' + t.symbol + '</div><div class="n">' + (t.name || '') + '</div></span>'
-        + '<span class="nums"><div class="pr dim">-</div><div class="vo dim">updating...</div></span></div>';
+        + '<span class="nums"><div class="pr">' + cap(t) + '</div><div class="vo dim">' + sub(t) + '</div></span></div>';
     });
 
     const tb = $('expTable').querySelector('tbody');
@@ -2720,7 +2739,8 @@ function paintLaunchesFromCache() {
     if (rest.length) {
       tb.innerHTML = rest.map((t, i) => '<tr data-x="' + t.id + '"><td>' + (i + 4) + '</td>'
         + '<td><span class="tcell">' + pico(t.id, t.symbol) + '<b>' + t.symbol + '</b> <span class="dim">' + (t.name || '') + '</span></span></td>'
-        + '<td class="r dim">-</td><td class="r dim">-</td><td class="r dim">-</td></tr>').join('');
+        + '<td class="r">' + cap(t) + '</td><td class="r dim">-</td>'
+        + '<td class="r dim">' + ((fresh(t) && t.prog) ? (t.prog / 100).toFixed(1) + '%' : '-') + '</td></tr>').join('');
     }
     $('expCount').textContent = order.length + (order.length === 1 ? ' launch' : ' launches');
     hydratePicos($('page-explore'));
@@ -2801,11 +2821,23 @@ async function loadLaunches() {
         if (isFinite(e) && e > 0) ethPerToken = e;
       }
       const price = ethUsd ? ethPerToken * ethUsd : 0;
+      const sizeEth = ethPerToken * 1e9;
       // Volume genuinely needs an indexer; a single eth_call cannot sum trades.
       const st = await gtStats(a).catch(() => null);
-      // Immutable facts only. Never a price.
+      /* Cached: the immutable facts AND the last good figures, stamped.
+         Names alone were not enough — the instant paint had no way to ORDER the
+         coins, so it fell back to insertion order and put the three newest on
+         the podium. Size is what ranks them, so size has to be remembered too.
+         Figures show only while fresh (CACHE_FRESH_MS); past that they are
+         dropped rather than presented as current. */
       if (sym !== '?' && name !== '?') {
-        cache[a.toLowerCase()] = { symbol: sym, name, pool: pool || c.pool || null };
+        cache[a.toLowerCase()] = {
+          symbol: sym, name, pool: pool || c.pool || null,
+          sizeEth: sizeEth || c.sizeEth || 0,
+          mcap: (price ? price * 1e9 : 0) || 0,
+          prog: prog || 0,
+          t: Date.now(),
+        };
       }
       return { id: a, symbol: sym, name, pool: pool || c.pool || null,
                bonded: curve ? curve.bonded : false, prog,
@@ -2813,7 +2845,7 @@ async function loadLaunches() {
                mcap: price ? price * 1e9 : (st ? st.mcap : 0),
                // Ranking key. Present whenever the pool answered, regardless of
                // whether a USD rate ever arrived.
-               sizeEth: ethPerToken * 1e9,
+               sizeEth: sizeEth,
                vol: st ? st.vol : 0 };
     }));
     cache.__order = addrs.map(x => x.toLowerCase());
@@ -2850,7 +2882,19 @@ async function loadLaunches() {
     $('expTable').querySelectorAll('tr[data-x]').forEach(tr => { tr.onclick = () => openTokenPage(tr.dataset.x); });
     hydratePicos($('page-explore'));
   } catch (e) {
-    tb.innerHTML = '<tr><td colspan="5" class="dim">could not read launches: ' + (e.shortMessage || e.message) + '</td></tr>';
+    /* A failed refresh must not erase a good render. The page had already
+       painted every coin from cache by this point, and replacing that with
+       "could not read launches: Failed to fetch" threw away correct data to
+       show an error about a retry. The cached view stays; the message only
+       appears when there was nothing to show in the first place. */
+    const painted = tb.querySelector('tr[data-x]');
+    if (!painted) {
+      tb.innerHTML = '<tr><td colspan="5" class="dim">could not read launches: '
+        + (e.shortMessage || e.message) + '</td></tr>';
+    } else {
+      const el = $('expSrc');
+      if (el) el.textContent = 'showing last known - refresh failed';
+    }
   }
 }
 

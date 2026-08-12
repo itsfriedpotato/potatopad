@@ -603,12 +603,24 @@ function pico(a,sym){ return `<span class="pico" style="background:${icoColor(sy
     } catch (_) {}
 
     // 5. ETH price, for the USD figure only — never for the ordering.
+    /* Relay, not GeckoTerminal. GT 429s during an ordinary session — it did
+       while this was being built — and when it does every mcap on the strip
+       reads "—". Relay is a price oracle rather than an indexer of this chain,
+       so a busy minute here does not affect it. chainId 1 + the zero address is
+       mainnet ether, the same asset WETH wraps. */
     let ethUsd = 0;
     try {
-      const d = await fetch('https://api.geckoterminal.com/api/v2/networks/robinhood/tokens/' + WETH.toLowerCase())
+      const d = await fetch('https://api.relay.link/currencies/token/price?address=0x0000000000000000000000000000000000000000&chainId=1')
         .then(r => r.ok ? r.json() : null);
-      ethUsd = Number(d?.data?.attributes?.price_usd || 0);
+      ethUsd = Number(d?.price || 0);
     } catch (_) {}
+    if (!ethUsd) {
+      try {
+        const d = await fetch('https://api.geckoterminal.com/api/v2/networks/robinhood/tokens/' + WETH.toLowerCase())
+          .then(r => r.ok ? r.json() : null);
+        ethUsd = Number(d?.data?.attributes?.price_usd || 0);
+      } catch (_) {}
+    }
 
     const list = addrs.map((a, i) => {
       const sqrt = decUint(slotRes[i]);
