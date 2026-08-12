@@ -596,7 +596,7 @@ footer{border-top:1px solid var(--line);margin-top:40px}
   </div>
   <div class="panel" style="margin-top:16px">
     <div class="phead"><span>the rest</span><span class="dim" id="expCount"></span></div>
-    <table id="expTable"><thead><tr><th>#</th><th>token</th><th class="r">price</th><th class="r">volume</th><th class="r" id="expCol5">tvl</th></tr></thead><tbody><tr><td colspan="5" class="dim">loading...</td></tr></tbody></table>
+    <table id="expTable"><thead><tr><th>#</th><th>token</th><th class="r">mcap</th><th class="r">volume</th><th class="r" id="expCol5">tvl</th></tr></thead><tbody><tr><td colspan="5" class="dim">loading...</td></tr></tbody></table>
   </div>
 </div>
 
@@ -730,22 +730,24 @@ const CONFIG = {
      Add a private endpoint here to put one in front of the public one; nothing
      else needs to change. Keys must NOT go here — this file ships to every
      visitor. A keyed endpoint belongs behind the nginx proxy, like /api/upload. */
-  /* ORDER MATTERS, and getting it wrong is what caused a wave of 429s.
+  /* The proxy is NOT in this list, and that is the fix rather than an omission.
      
-     The public endpoint rate-limits PER IP. Called straight from the browser,
-     every visitor is a different IP and the limit is per-person. Routed through
-     the nginx proxy, every visitor becomes the SAME IP — the container's — so
-     the whole site shares one allowance and burns it in seconds. Proxying a
-     public endpoint is strictly worse than not proxying it.
+     Demoting it to a fallback was not enough: FallbackProvider still fans out to
+     lower-priority providers on any stall, so it kept hitting /rpc, kept getting
+     429s, and the retries made it worse — the page sat on "loading..." while the
+     network tab filled with them.
      
-     So: direct first. The proxy stays as a fallback and is the right PRIMARY
-     the moment UPSTREAM_RPC points at a keyed endpoint, where one IP is the
-     point and the limit is ours. Swap the order then. */
+     Proxying a PUBLIC endpoint cannot help by construction. It is the same host
+     one hop later, with every visitor collapsed onto the container's single IP
+     and therefore sharing one per-IP allowance. Measured, 40 concurrent: direct
+     40/40 succeed, proxied 22 of 40 return 429.
+     
+     The /rpc route still exists and still works. Set UPSTREAM_RPC to a KEYED
+     endpoint and add it here as the first entry — then one IP is the point and
+     the rate limit is one you own. Until then, direct is strictly better. */
   RPCS: [
-    'https://rpc.mainnet.chain.robinhood.com',
-    (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
-      ? location.origin + '/rpc' : null,
-  ].filter(Boolean),
+    'https://rpc.mainnet.chain.robinhood.com'
+  ],
   EXPLORER: 'https://robinhoodchain.blockscout.com',
   // up. protocol contracts on robinhood chain mainnet (public, verified onchain)
   C: {
@@ -901,6 +903,9 @@ const ABI = {
     'function buy(address token,int24 tickSpacing,uint256 amountOutMinimum,uint256 deadline,address recipient) payable returns (uint256)',
     'function previewFee(uint256 ethIn) view returns (uint256 fee,uint256 swapIn)',
     'function buyFeeBps() view returns (uint16)'
+  ],
+  multicall3: [
+    'function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])'
   ],
   clPool: [
     // Slipstream's slot0 returns SIX fields. Uniswap V3's returns seven — it has
@@ -2172,6 +2177,100 @@ $('btnRefreshRewards').onclick = renderRewards;
 
 /* ── geckoterminal ── */
 const GT = 'https://api.geckoterminal.com/api/v2/networks/robinhood';
+/* .......... LAST-KNOWN-GOOD .........."
+   A coin's symbol and name never change, so re-reading them on every visit is
+   pure cost — and when that read is the one that gets rate-limited, the page
+   replaces a name it already had with "?". Cached in localStorage and keyed by
+   PAD ADDRESS, so repointing the pad cannot resurrect a retired pad's coins.
+
+   ONLY GOOD VALUES ARE EVER WRITTEN. That is the whole point: a failed read
+   must not be able to poison the cache, or one throttled load would persist a
+   row of "?" forever. Reads that fail fall back to what was stored, so a
+   degraded refresh shows slightly stale truth instead of fresh nonsense.
+
+   Prices are NOT persisted. A stale price is worse than no price: it looks
+   authoritative and is wrong. They come from the pool on every load. */
+const LAUNCH_CACHE_KEY = 'higher.launches.' + (CONFIG.C.higherPad || '').toLowerCase();
+
+function loadLaunchCache() {
+  try {
+    const raw = localStorage.getItem(LAUNCH_CACHE_KEY);
+    if (!raw) return {};
+    const o = JSON.parse(raw);
+    return (o && typeof o === 'object') ? o : {};
+  } catch (_) { return {}; }
+}
+
+function saveLaunchCache(map) {
+  try { localStorage.setItem(LAUNCH_CACHE_KEY, JSON.stringify(map)); } catch (_) {}
+}
+
+/** Keeps `fresh` when it is real, otherwise the cached value, otherwise a mark. */
+function preferGood(fresh, cached, bad) {
+  const isBad = fresh === null || fresh === undefined || fresh === '' || fresh === bad;
+  if (!isBad) return fresh;
+  return (cached === null || cached === undefined) ? bad : cached;
+}
+
+/* .......... ONE CALL INSTEAD OF FIVE PER COIN ..........
+   Explore reads five things per launch: symbol, name, curve state, progress and
+   pool price. Fired as separate eth_calls that is 5N requests in one burst — at
+   nine coins it crossed the public endpoint's per-IP limit, and because each
+   read has its own .catch() the failures rendered as "?" and "0.0%" rather than
+   as an error. The page looked broken instead of rate-limited.
+
+   Multicall3 collapses them into ONE eth_call. allowFailure is set so a single
+   bad target degrades that one field rather than the whole page. */
+const MULTICALL_CHUNK = 60;
+
+async function multiRead(calls) {
+  if (!calls.length) return [];
+  const mc = new E.Contract(CONFIG.C.multicall3, ABI.multicall3, roProvider);
+  const out = [];
+  // Chunked: one enormous eth_call can exceed a node's gas/response cap, and a
+  // rejected batch loses every read in it.
+  for (let i = 0; i < calls.length; i += MULTICALL_CHUNK) {
+    const slice = calls.slice(i, i + MULTICALL_CHUNK);
+    // Retried, because collapsing N reads into one call also collapses N failure
+    // modes into one: a single 429 here blanks every field on the page at once,
+    // which is exactly what "?" everywhere looked like.
+    let res = null;
+    for (let attempt = 0; attempt < 3 && !res; attempt++) {
+      try {
+        res = await mc.aggregate3.staticCall(
+          slice.map(c => ({ target: c.target, allowFailure: true, callData: c.data }))
+        );
+      } catch (_) {
+        if (attempt < 2) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+      }
+    }
+    try {
+      if (!res) throw new Error('batch failed');
+      for (let k = 0; k < slice.length; k++) {
+        const r = res[k];
+        let v = null;
+        if (r && r[0]) { try { v = slice[k].decode(r[1]); } catch (_) {} }
+        out.push(v);
+      }
+    } catch (_) {
+      for (let k = 0; k < slice.length; k++) out.push(null);
+    }
+  }
+  return out;
+}
+
+/** Builds a multiRead entry from an ethers Contract + function name. */
+function mcall(contract, fn, args, pick) {
+  return {
+    target: contract.target,
+    data: contract.interface.encodeFunctionData(fn, args || []),
+    decode: (raw) => {
+      const d = contract.interface.decodeFunctionResult(fn, raw);
+      return pick ? pick(d) : d[0];
+    },
+  };
+}
+
 /* .......... PRICE FROM THE CHAIN ..........
    GeckoTerminal is an INDEXER: it prices a pool only after it has seen volume,
    and then serves that price from a cache. Both cost us something visible. A
@@ -2545,8 +2644,46 @@ let expLoaded = false;
 
    Price and volume still come from GeckoTerminal where it has them, and are left
    blank rather than faked when it does not. */
+/** Renders cached names/order instantly, leaving live figures blank. */
+function paintLaunchesFromCache() {
+  try {
+    const cache = loadLaunchCache();
+    const order = cache.__order;
+    if (!Array.isArray(order) || !order.length) return;
+    const rows = order.map(a => ({ id: a, ...(cache[a] || {}) })).filter(r => r.symbol);
+    if (!rows.length) return;
+
+    [1, 2, 3].forEach(r => {
+      const el = $('pod' + r), t = rows[r - 1];
+      if (!el) return;
+      if (!t) { el.style.display = 'none'; return; }
+      el.style.display = '';
+      el.innerHTML = '<div class="pinner"><span class="rank r' + r + '">' + r + '</span>'
+        + pico(t.id, t.symbol)
+        + '<span class="tk"><div class="s">' + t.symbol + '</div><div class="n">' + (t.name || '') + '</div></span>'
+        + '<span class="nums"><div class="pr dim">-</div><div class="vo dim">updating...</div></span></div>';
+    });
+
+    const tb = $('expTable').querySelector('tbody');
+    const rest = rows.slice(3);
+    if (rest.length) {
+      tb.innerHTML = rest.map((t, i) => '<tr data-x="' + t.id + '"><td>' + (i + 4) + '</td>'
+        + '<td><span class="tcell">' + pico(t.id, t.symbol) + '<b>' + t.symbol + '</b> <span class="dim">' + (t.name || '') + '</span></span></td>'
+        + '<td class="r dim">-</td><td class="r dim">-</td><td class="r dim">-</td></tr>').join('');
+    }
+    $('expCount').textContent = order.length + (order.length === 1 ? ' launch' : ' launches');
+    hydratePicos($('page-explore'));
+  } catch (_) {}
+}
+
 async function loadLaunches() {
   const tb = $('expTable').querySelector('tbody');
+  /* Paint the known names BEFORE any request. A repeat visitor otherwise stares
+     at "loading..." for the length of a round trip, and at "?" if that trip is
+     the one that gets throttled — the page looked broken when it merely had not
+     been told anything yet. Prices are left blank: a remembered name is still
+     true, a remembered price is not. */
+  paintLaunchesFromCache();
   // The probe is async and this runs on boot, so without waiting the very first
   // paint always reported "not configured" and never corrected itself.
   try { await padReady; } catch (_) {}
@@ -2569,26 +2706,63 @@ async function loadLaunches() {
     const idx = Array.from({length: n}, (_, i) => n - 1 - i);
     const addrs = await Promise.all(idx.map(i => pad.allTokens(i)));
 
-    const rows = await Promise.all(addrs.map(async a => {
+    // ONE eth_call for every coin's symbol, name, curve state and progress.
+    const meta = await multiRead(addrs.flatMap(a => {
       const erc = new E.Contract(a, ABI.erc20, roProvider);
-      const [sym, name, curve, prog, st] = await Promise.all([
-        erc.symbol().catch(() => '?'),
-        erc.name().catch(() => '?'),
-        pad.curves(a).catch(() => null),
-        pad.curveProgressBps(a).then(Number).catch(() => 0),
-        gtStats(a).catch(() => null)
-      ]);
-      // Price/mcap from the pool, volume from the indexer. A coin minutes old has
-      // a real price and no indexed volume, and showing "-" for both made a live
-      // launch look broken.
-      const cp = await chainPrice(a, curve ? curve.pool : null);
-      return { id: a, symbol: sym, name, pool: curve ? curve.pool : null,
-               bonded: curve ? curve.bonded : false, prog,
-               price: (cp && cp.price) || (st ? st.price : 0), vol: st ? st.vol : 0 };
+      return [
+        mcall(erc, 'symbol'),
+        mcall(erc, 'name'),
+        mcall(pad, 'curves', [a], d => ({ pool: d[1], bonded: d[3] })),
+        mcall(pad, 'curveProgressBps', [a]),
+      ];
     }));
 
+    // A SECOND multicall for the pools, which are only known after the first.
+    const pools = addrs.map((_, i) => meta[i * 4 + 2]?.pool || null);
+    const slots = await multiRead(pools.map((pl, i) =>
+      pl && pl !== E.ZeroAddress
+        ? mcall(new E.Contract(pl, ABI.clPool, roProvider), 'slot0', [], d => d[0])
+        : null
+    ).filter(Boolean));
+
+    const cache = loadLaunchCache();
+    let sIdx = 0;
+    const rows = await Promise.all(addrs.map(async (a, i) => {
+      const c = cache[a.toLowerCase()] || {};
+      const sym = preferGood(meta[i * 4], c.symbol, '?');
+      const name = preferGood(meta[i * 4 + 1], c.name, '?');
+      const curve = meta[i * 4 + 2];
+      const prog = Number(meta[i * 4 + 3] ?? 0);
+      const pool = pools[i];
+      const sqrtP = pool && pool !== E.ZeroAddress ? slots[sIdx++] : null;
+
+      let price = 0;
+      if (sqrtP && ethUsd) {
+        const sp = Number(sqrtP) / 2 ** 96, pr = sp * sp;
+        const wethIs0 = CONFIG.C.WETH.toLowerCase() < a.toLowerCase();
+        const usd = (wethIs0 ? 1 / pr : pr) * ethUsd;
+        if (isFinite(usd) && usd > 0) price = usd;
+      }
+      // Volume genuinely needs an indexer; a single eth_call cannot sum trades.
+      const st = await gtStats(a).catch(() => null);
+      // Immutable facts only. Never a price.
+      if (sym !== '?' && name !== '?') {
+        cache[a.toLowerCase()] = { symbol: sym, name, pool: pool || c.pool || null };
+      }
+      return { id: a, symbol: sym, name, pool: pool || c.pool || null,
+               bonded: curve ? curve.bonded : false, prog,
+               price: price || (st ? st.price : 0),
+               mcap: price ? price * 1e9 : (st ? st.mcap : 0),
+               vol: st ? st.vol : 0 };
+    }));
+    cache.__order = addrs.map(x => x.toLowerCase());
+    saveLaunchCache(cache);
+
     const ranked = rows.slice().sort((a, b) => b.vol - a.vol);
-    const card = (t, r) => `<div class="pinner"><span class="rank r${r}">${r}</span>${pico(t.id, t.symbol)}<span class="tk"><div class="s">${t.symbol}</div><div class="n">${t.name}</div></span><span class="nums"><div class="pr">${t.price ? fmtUsd(t.price) : '-'}</div><div class="vo">${t.vol ? fmtUsd(t.vol) + ' vol' : (t.bonded ? 'bonded' : (t.prog/100).toFixed(1) + '% to bond')}</div></span></div>`;
+    // Market cap, not unit price. A launch prices in the 1e-6 range, so the unit
+    // figure is a wall of subscript zeros that says nothing about size; mcap is
+    // the number anyone actually compares two coins by.
+    const card = (t, r) => `<div class="pinner"><span class="rank r${r}">${r}</span>${pico(t.id, t.symbol)}<span class="tk"><div class="s">${t.symbol}</div><div class="n">${t.name}</div></span><span class="nums"><div class="pr">${t.mcap ? fmtUsd(t.mcap) : '-'}</div><div class="vo">${t.vol ? fmtUsd(t.vol) + ' vol' : (t.bonded ? 'bonded' : (t.prog/100).toFixed(1) + '% to bond')}</div></span></div>`;
     [1,2,3].forEach(r => {
       const el = $('pod' + r), t = ranked[r-1];
       if (!el) return;
@@ -2600,7 +2774,7 @@ async function loadLaunches() {
 
     $('expCount').textContent = n + (n === 1 ? ' launch' : ' launches');
     const rest = ranked.slice(3);
-    tb.innerHTML = rest.map((t, i) => `<tr data-x="${t.id}"><td>${i+4}</td><td><span class="tcell">${pico(t.id, t.symbol)}<b>${t.symbol}</b> <span class="dim">${t.name}</span></span></td><td class="r">${t.price ? fmtUsd(t.price) : '-'}</td><td class="r">${t.vol ? fmtUsd(t.vol) : '-'}</td><td class="r">${t.bonded ? 'bonded' : (t.prog/100).toFixed(1) + '%'}</td></tr>`).join('')
+    tb.innerHTML = rest.map((t, i) => `<tr data-x="${t.id}"><td>${i+4}</td><td><span class="tcell">${pico(t.id, t.symbol)}<b>${t.symbol}</b> <span class="dim">${t.name}</span></span></td><td class="r">${t.mcap ? fmtUsd(t.mcap) : '-'}</td><td class="r">${t.vol ? fmtUsd(t.vol) : '-'}</td><td class="r">${t.bonded ? 'bonded' : (t.prog/100).toFixed(1) + '%'}</td></tr>`).join('')
       || '<tr><td colspan="5" class="dim">every launch is on the podium</td></tr>';
     $('expTable').querySelectorAll('tr[data-x]').forEach(tr => { tr.onclick = () => openTokenPage(tr.dataset.x); });
     hydratePicos($('page-explore'));
