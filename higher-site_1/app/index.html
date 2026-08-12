@@ -586,7 +586,7 @@ footer{border-top:1px solid var(--line);margin-top:40px}
 <div class="page on" id="page-explore">
   <div class="crumb">explore</div>
   <h1>The field,<br>ranked.</h1>
-  <p class="sub" id="expSub">every coin launched on higher, newest first. the podium takes the top three by volume.</p>
+  <p class="sub" id="expSub">every coin launched on higher, newest first. the podium takes the top three by market cap.</p>
   <div id="podium">
     <div class="pcard p1 gold" id="pod1"><div class="pinner"><span class="rank r1">1</span><span class="dim">loading...</span></div></div>
     <div class="prow">
@@ -1181,15 +1181,41 @@ LOGO_MAP[CONFIG.C.UP.toLowerCase()] = KITE_LOGO;
    Resolved from the chain and cached per address. The scan is bounded to the
    pad's own deploy block, and one indexed topic per token, so it is a single
    cheap query rather than a walk. */
-const IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
+/* Gateways in preference order, Pinata FIRST because that is where these are
+   pinned — it is the one host guaranteed to have the bytes. Public gateways are
+   best-effort and do time out: ipfs.io returned 504 for two live launches while
+   Pinata and dweb served both, which is why a single gateway left coins with
+   blank circles. */
+const IPFS_GATEWAYS = [
+  'https://gateway.pinata.cloud/ipfs/',
+  'https://ipfs.io/ipfs/',
+  'https://dweb.link/ipfs/',
+];
 
 /** ipfs://CID -> a gateway URL a browser can actually render. */
+function ipfsCid(uri) {
+  if (!uri || !/^ipfs:\/\//i.test(uri)) return null;
+  return uri.replace(/^ipfs:\/\//i, '').replace(/^ipfs\//, '');
+}
+
+/** First-choice URL. Failures roll to the next gateway via the img onerror. */
 function resolveMediaUri(uri) {
   if (!uri) return null;
-  if (/^ipfs:\/\//i.test(uri)) return IPFS_GATEWAY + uri.replace(/^ipfs:\/\//i, '').replace(/^ipfs\//, '');
+  const cid = ipfsCid(uri);
+  if (cid) return IPFS_GATEWAYS[0] + cid;
   if (/^https?:\/\//i.test(uri)) return uri;
   return null;
 }
+
+/* Rolls a broken image on to the next gateway instead of removing it. Attached
+   globally rather than inline so it survives every re-render. */
+window.__ipfsRetry = function (img) {
+  const cid = img.dataset.cid;
+  let i = Number(img.dataset.gw || 0) + 1;
+  if (!cid || i >= IPFS_GATEWAYS.length) { img.remove(); return; }
+  img.dataset.gw = String(i);
+  img.src = IPFS_GATEWAYS[i] + cid;
+};
 
 /* ONE log query for every launch image on the page, not one per token.
    Explore renders N coins, and a per-token queryFilter made N round trips to
@@ -1213,7 +1239,7 @@ function padImageMap() {
       // Ascending order, so a later event for the same token wins.
       for (const l of logs) {
         const url = resolveMediaUri(l.args.imageURI);
-        if (url) map[l.args.token.toLowerCase()] = url;
+        if (url) map[l.args.token.toLowerCase()] = { url: url, cid: ipfsCid(l.args.imageURI) };
       }
     } catch (_) { /* art is not critical; placeholders stay */ }
     return map;
@@ -1233,11 +1259,14 @@ function hydratePicos(root) {
   (root || document).querySelectorAll('.pico[data-tok]').forEach(el => {
     if (el.dataset.hydrated) return;
     el.dataset.hydrated = '1';
-    padImage(el.dataset.tok).then(url => {
-      if (!url) return;
+    padImage(el.dataset.tok).then(m => {
+      if (!m) return;
+      const cidAttr = m.cid ? ` data-cid="${m.cid}" data-gw="0"` : '';
+      const onerr = m.cid ? 'window.__ipfsRetry(this)' : 'this.remove()';
       const img = el.querySelector('img');
-      if (img) { img.src = url; return; }
-      el.insertAdjacentHTML('beforeend', `<img loading="lazy" src="${url}" onerror="this.remove()" alt="">`);
+      if (img) img.remove();
+      el.insertAdjacentHTML('beforeend',
+        `<img loading="lazy" src="${m.url}"${cidAttr} onerror="${onerr}" alt="">`);
     }).catch(() => {});
   });
 }
@@ -2037,6 +2066,7 @@ async function renderStats() {
       // $0 locked liquidity — indistinguishable from an empty pool, and wrong.
       // A total is only shown when every launch it covers reported.
       let liq = 0, tx24 = 0, traders = 0, ok = false;
+      const poolAddr = await padPoolOf(a);
       if (poolId) {
         let at = gtPoolAttrCache[poolId];
         if (!at) {
@@ -2052,7 +2082,19 @@ async function renderStats() {
         }
       }
       const cp = await chainPrice(a);
-      return { id: a, sym: sym,
+      // Locked liquidity read from the POOL, not from an indexer. Every launch
+      // puts its whole supply in one position and the WETH accumulates there as
+      // people buy, so the pool's WETH balance IS the locked ETH side. This is
+      // the number GT could not supply for a coin it had never seen.
+      let liqChain = 0;
+      if (poolAddr && ethUsd) {
+        try {
+          const w = new E.Contract(CONFIG.C.WETH, ABI.erc20, roProvider);
+          const bal = await w.balanceOf(poolAddr);
+          liqChain = Number(E.formatUnits(bal, 18)) * ethUsd;
+        } catch (_) {}
+      }
+      return { id: a, sym: sym, liqChain: liqChain,
                price: (cp && cp.price) || (st ? st.price : 0),
                vol: st ? st.vol : 0,
                mcap: (cp && cp.mcap) || (st ? st.mcap : 0),
@@ -2063,17 +2105,26 @@ async function renderStats() {
     }));
 
     const sum = k => rows.reduce((acc, r) => acc + (Number(r[k]) || 0), 0);
-    const poolsOk = rows.every(r => r.ok);
-    const statsOk = rows.every(r => r.statsOk);
-    const total = (k, live) => live ? fmtUsd(sum(k)) : '-';
-    setv('stVol', total('vol', statsOk));
-    setv('stMcap', total('mcap', statsOk));
-    setv('stTvl', total('liq', poolsOk));
-    setv('stActive', statsOk ? String(rows.filter(r => r.vol > 0).length) : '-');
-    setv('stTrades', poolsOk ? fmtN(sum('tx24'), 0) : '-');
+    /* Report what IS known. The previous rule was all-or-nothing — every launch
+       had to report or the figure showed "-" — which was right when the concern
+       was a rate limit faking a $0, and wrong once there were thirteen coins and
+       the indexer had genuinely never seen most of them. Three real numbers were
+       being suppressed by ten absent ones.
+
+       So: sum what answered, and only fall back to "-" when NOTHING did. Volume
+       and trades are honestly floors rather than totals; liquidity is exact,
+       because it now comes from the pools instead. */
+    const anyStats = rows.some(r => r.statsOk);
+    const anyPools = rows.some(r => r.ok);
+
+    setv('stVol', anyStats ? fmtUsd(sum('vol')) : '-');
+    setv('stMcap', fmtUsd(sum('mcap')));      // from the pool; always available
+    setv('stTvl', fmtUsd(sum('liqChain') || sum('liq')));
+    setv('stActive', String(rows.filter(r => r.vol > 0 || r.mcap > 0).length));
+    setv('stTrades', anyPools ? fmtN(sum('tx24'), 0) : '-');
     // Sum of per-pool uniques: a wallet trading two launches counts twice, which
-    // is why this is labelled an approximation rather than a distinct count.
-    setv('stTraders', poolsOk ? fmtN(sum('traders'), 0) : '-');
+    // is why this is an approximation rather than a distinct count.
+    setv('stTraders', anyPools ? fmtN(sum('traders'), 0) : '-');
 
     if (tb) {
       const top = rows.slice().sort((a, b) => b.vol - a.vol).slice(0, 25);
@@ -2081,7 +2132,7 @@ async function renderStats() {
         + '<td><span class="tcell">' + pico(r.id, r.sym) + '<b>' + r.sym + '</b></span></td>'
         + '<td class="r">' + (r.price ? fmtUsd(r.price) : '-') + '</td>'
         + '<td class="r">' + (r.vol ? fmtUsd(r.vol) : '-') + '</td>'
-        + '<td class="r">' + (r.liq ? fmtUsd(r.liq) : '-') + '</td></tr>').join('')
+        + '<td class="r">' + ((r.liqChain || r.liq) ? fmtUsd(r.liqChain || r.liq) : '-') + '</td></tr>').join('')
         || '<tr><td colspan="4" class="dim">no launches yet</td></tr>';
       tb.querySelectorAll('tr[data-x]').forEach(tr => {
         tr.style.cursor = 'pointer';
@@ -2736,13 +2787,20 @@ async function loadLaunches() {
       const pool = pools[i];
       const sqrtP = pool && pool !== E.ZeroAddress ? slots[sIdx++] : null;
 
-      let price = 0;
-      if (sqrtP && ethUsd) {
+      /* SIZE IS COMPUTED IN ETH, ALWAYS. The USD conversion is a display concern
+         and must never gate it: ethUsd is fetched separately, and while it was
+         missing every mcap came out 0, the sort became a no-op, and the podium
+         silently fell back to insertion order — a coin at $72k sat twelfth.
+         ETH price is a common multiplier, so ranking by ETH-denominated size is
+         identical to ranking by USD, and it cannot fail. */
+      let ethPerToken = 0;
+      if (sqrtP) {
         const sp = Number(sqrtP) / 2 ** 96, pr = sp * sp;
         const wethIs0 = CONFIG.C.WETH.toLowerCase() < a.toLowerCase();
-        const usd = (wethIs0 ? 1 / pr : pr) * ethUsd;
-        if (isFinite(usd) && usd > 0) price = usd;
+        const e = wethIs0 ? 1 / pr : pr;
+        if (isFinite(e) && e > 0) ethPerToken = e;
       }
+      const price = ethUsd ? ethPerToken * ethUsd : 0;
       // Volume genuinely needs an indexer; a single eth_call cannot sum trades.
       const st = await gtStats(a).catch(() => null);
       // Immutable facts only. Never a price.
@@ -2753,12 +2811,25 @@ async function loadLaunches() {
                bonded: curve ? curve.bonded : false, prog,
                price: price || (st ? st.price : 0),
                mcap: price ? price * 1e9 : (st ? st.mcap : 0),
+               // Ranking key. Present whenever the pool answered, regardless of
+               // whether a USD rate ever arrived.
+               sizeEth: ethPerToken * 1e9,
                vol: st ? st.vol : 0 };
     }));
     cache.__order = addrs.map(x => x.toLowerCase());
     saveLaunchCache(cache);
 
-    const ranked = rows.slice().sort((a, b) => b.vol - a.vol);
+    /* Ranked by MARKET CAP, not volume. Volume comes from an indexer that has
+       not seen most of these yet, so every entry read 0 and the sort did
+       nothing — a coin at $63.78k and fully bonded sat in twelfth place below
+       ten coins at $2.6k. Mcap comes from the pool, so it is always present and
+       always ranks. */
+    const ranked = rows.slice().sort((a, b) =>
+      (b.sizeEth || 0) - (a.sizeEth || 0)
+      // Deterministic tiebreak, so two coins of equal size never swap places
+      // between renders.
+      || (b.prog || 0) - (a.prog || 0)
+      || a.id.localeCompare(b.id));
     // Market cap, not unit price. A launch prices in the 1e-6 range, so the unit
     // figure is a wall of subscript zeros that says nothing about size; mcap is
     // the number anyone actually compares two coins by.
