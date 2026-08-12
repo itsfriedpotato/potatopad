@@ -12,6 +12,9 @@ FROM nginx:1.27-alpine
 # nginx's entrypoint runs envsubst over /etc/nginx/templates/*.template and
 # writes the result into conf.d, which is the supported way to parameterise it.
 ENV PORT=8080
+# Default upstream. Override on the service with a keyed endpoint; nginx's
+# entrypoint substitutes it into the config at boot.
+ENV UPSTREAM_RPC=https://rpc.mainnet.chain.robinhood.com
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
 COPY index.html      /usr/share/nginx/html/index.html

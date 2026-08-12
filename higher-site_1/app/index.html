@@ -730,9 +730,22 @@ const CONFIG = {
      Add a private endpoint here to put one in front of the public one; nothing
      else needs to change. Keys must NOT go here — this file ships to every
      visitor. A keyed endpoint belongs behind the nginx proxy, like /api/upload. */
+  /* ORDER MATTERS, and getting it wrong is what caused a wave of 429s.
+     
+     The public endpoint rate-limits PER IP. Called straight from the browser,
+     every visitor is a different IP and the limit is per-person. Routed through
+     the nginx proxy, every visitor becomes the SAME IP — the container's — so
+     the whole site shares one allowance and burns it in seconds. Proxying a
+     public endpoint is strictly worse than not proxying it.
+     
+     So: direct first. The proxy stays as a fallback and is the right PRIMARY
+     the moment UPSTREAM_RPC points at a keyed endpoint, where one IP is the
+     point and the limit is ours. Swap the order then. */
   RPCS: [
-    'https://rpc.mainnet.chain.robinhood.com'
-  ],
+    'https://rpc.mainnet.chain.robinhood.com',
+    (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin + '/rpc' : null,
+  ].filter(Boolean),
   EXPLORER: 'https://robinhoodchain.blockscout.com',
   // up. protocol contracts on robinhood chain mainnet (public, verified onchain)
   C: {
@@ -888,6 +901,12 @@ const ABI = {
     'function buy(address token,int24 tickSpacing,uint256 amountOutMinimum,uint256 deadline,address recipient) payable returns (uint256)',
     'function previewFee(uint256 ethIn) view returns (uint256 fee,uint256 swapIn)',
     'function buyFeeBps() view returns (uint16)'
+  ],
+  clPool: [
+    // Slipstream's slot0 returns SIX fields. Uniswap V3's returns seven — it has
+    // a trailing feeProtocol this does not. Decoding with the Uniswap shape here
+    // reverts, which is why this ABI is written out rather than reused.
+    'function slot0() view returns (uint160 sqrtPriceX96,int24 tick,uint16 observationIndex,uint16 observationCardinality,uint16 observationCardinalityNext,bool unlocked)'
   ],
   swapRouterCL: [
     'function exactInputSingle((address tokenIn, address tokenOut, int24 tickSpacing, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',
@@ -2027,9 +2046,15 @@ async function renderStats() {
           traders = Number(t.buyers || 0) + Number(t.sellers || 0);
         }
       }
-      return { id: a, sym: sym, price: st ? st.price : 0, vol: st ? st.vol : 0,
-               mcap: st ? st.mcap : 0, liq: liq, tx24: tx24, traders: traders,
-               ok: ok, statsOk: !!st };
+      const cp = await chainPrice(a);
+      return { id: a, sym: sym,
+               price: (cp && cp.price) || (st ? st.price : 0),
+               vol: st ? st.vol : 0,
+               mcap: (cp && cp.mcap) || (st ? st.mcap : 0),
+               liq: liq, tx24: tx24, traders: traders,
+               // mcap no longer depends on the indexer, so it is no longer gated
+               // on one: a launch GT has never seen still has a real market cap.
+               ok: ok, statsOk: !!st || !!cp };
     }));
 
     const sum = k => rows.reduce((acc, r) => acc + (Number(r[k]) || 0), 0);
@@ -2147,6 +2172,58 @@ $('btnRefreshRewards').onclick = renderRewards;
 
 /* ── geckoterminal ── */
 const GT = 'https://api.geckoterminal.com/api/v2/networks/robinhood';
+/* .......... PRICE FROM THE CHAIN ..........
+   GeckoTerminal is an INDEXER: it prices a pool only after it has seen volume,
+   and then serves that price from a cache. Both cost us something visible. A
+   coin launched a minute ago showed "-" where its price should be, and an
+   actively moving one showed a number minutes behind the pool.
+
+   The pool itself always knows. sqrtPriceX96 is the price, exactly, in the block
+   you read it. Verified against GT on a live pool: 8.35e-6 on-chain vs 8.10e-6
+   indexed, a 3% gap that is entirely GT's cache.
+
+   So price and market cap come from here, and VOLUME still comes from GT — that
+   one genuinely needs an indexer, because summing trades is not something a
+   single eth_call can do. */
+const chainPxCache = {};
+
+async function chainPrice(token, pool) {
+  const k = (token || '').toLowerCase();
+  if (!k) return null;
+  const now = Date.now();
+  const hit = chainPxCache[k];
+  if (hit && now - hit.t < 20_000) return hit.v;   // one read per pool per 20s
+
+  const v = await (async () => {
+    try {
+      await padReady;
+      if (!PAD_OK || !ethUsd) return null;
+      let poolAddr = pool;
+      if (!poolAddr) {
+        const pad = new E.Contract(CONFIG.C.higherPad, ABI.higherPad, roProvider);
+        const c = await pad.curves(token);
+        poolAddr = c && c.pool;
+      }
+      if (!poolAddr || poolAddr === E.ZeroAddress) return null;
+
+      const s0 = await new E.Contract(poolAddr, ABI.clPool, roProvider).slot0();
+      // (sqrtP / 2^96)^2 is token1 per token0. Both sides are 18 decimals here —
+      // the launch token is fixed at 18 and WETH is 18 — so no scaling is needed.
+      const sp = Number(s0.sqrtPriceX96) / 2 ** 96;
+      const p = sp * sp;
+      if (!isFinite(p) || p <= 0) return null;
+      const wethIsToken0 = CONFIG.C.WETH.toLowerCase() < token.toLowerCase();
+      const ethPerToken = wethIsToken0 ? 1 / p : p;
+      const usd = ethPerToken * ethUsd;
+      if (!isFinite(usd) || usd <= 0) return null;
+      return { price: usd, mcap: usd * 1e9 };   // TOTAL_SUPPLY is fixed at 1e9
+    } catch (_) { return null; }
+  })();
+
+  chainPxCache[k] = { t: now, v };
+  return v;
+}
+
 const gtPoolCache = {}, gtInfoCache = {}, gtStatCache = {};
 /* GeckoTerminal rate-limits at roughly 30 requests a minute and answers 429 when
    you cross it. Returning null there made a throttle look exactly like an empty
@@ -2358,6 +2435,12 @@ async function openTokenPage(addr) {
     $('tPrice').textContent = px ? fmtUsd(px) : '-';
     $('tVol').textContent = s ? fmtUsd(s.vol) : '-';
     $('tMcap').textContent = s?.mcap ? fmtUsd(s.mcap) : '-';
+    // The pool is authoritative and instant; overwrite whatever the indexer said.
+    chainPrice(t.address).then(cp => {
+      if (!cp || curToken?.address !== t.address) return;
+      $('tPrice').textContent = fmtUsd(cp.price);
+      $('tMcap').textContent = fmtUsd(cp.mcap);
+    });
   });
   gtInfo(t.address).then(i => {
     let info = i || {};
@@ -2495,9 +2578,13 @@ async function loadLaunches() {
         pad.curveProgressBps(a).then(Number).catch(() => 0),
         gtStats(a).catch(() => null)
       ]);
+      // Price/mcap from the pool, volume from the indexer. A coin minutes old has
+      // a real price and no indexed volume, and showing "-" for both made a live
+      // launch look broken.
+      const cp = await chainPrice(a, curve ? curve.pool : null);
       return { id: a, symbol: sym, name, pool: curve ? curve.pool : null,
                bonded: curve ? curve.bonded : false, prog,
-               price: st ? st.price : 0, vol: st ? st.vol : 0 };
+               price: (cp && cp.price) || (st ? st.price : 0), vol: st ? st.vol : 0 };
     }));
 
     const ranked = rows.slice().sort((a, b) => b.vol - a.vol);

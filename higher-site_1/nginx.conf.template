@@ -35,6 +35,32 @@ server {
         proxy_read_timeout 120s;
     }
 
+
+    # Private RPC, proxied so its key never reaches a browser.
+    #
+    # The page CANNOT hold a keyed endpoint: app/index.html ships to every
+    # visitor, so a key in CONFIG.RPCS is a key you have given away. Routing
+    # through nginx keeps it in an env var on the service, and the browser only
+    # ever sees a same-origin /rpc.
+    #
+    # UPSTREAM_RPC is set on the Railway service. Unset, this proxies to the
+    # public endpoint, so the path works either way and switching providers is
+    # an env change rather than a deploy.
+    location = /rpc {
+        resolver 1.1.1.1 8.8.8.8 valid=300s ipv6=off;
+        set $rpc_upstream "${UPSTREAM_RPC}";
+        proxy_pass $rpc_upstream;
+        proxy_ssl_server_name on;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Content-Type application/json;
+        # Reads only. A browser never needs to send cookies or auth to an RPC,
+        # and forwarding them would leak them to the provider.
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 30s;
+        client_max_body_size 256k;
+    }
+
     location / {
         try_files $uri $uri/index.html $uri/ =404;
     }
