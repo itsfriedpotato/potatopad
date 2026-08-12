@@ -500,50 +500,160 @@ function icoColor(s){ const cs=['#3ecf5a','#aee637','#6fe08f','#2aa348','#8ee08a
 function tokLogoUrl(a,sym){ if (a.toLowerCase()===UPADDR) return KITE_LOGO; return `https://dd.dexscreener.com/ds-data/tokens/robinhood/${a.toLowerCase()}.png?size=lg`; }
 function pico(a,sym){ return `<span class="pico" style="background:${icoColor(sym)}"><i>${(sym||'?').slice(0,3)}</i><img loading="lazy" src="${tokLogoUrl(a,sym)}" onerror="this.remove()" alt=""></span>`; }
 (async function tokenCarousel(){
-  const gq = async (url, query) => {
-    try { const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ query }) }); return (await r.json()).data; } catch(e){ return null; }
+  /* The hero ticker shows coins launched HERE, and only those.
+
+     It used to query up.'s exchange subgraphs, so the strip under the hero
+     scrolled AAPL, TSLA, GME and NVDA — the whole Robinhood Chain book. On a
+     launchpad's front page that reads as somebody else's product.
+
+     Raw JSON-RPC rather than a library: this is the marketing page, and pulling
+     130KB of ethers in front of the hero to make eight calls is not a trade
+     worth making. Selectors are hardcoded because computing them needs keccak,
+     which is the only thing that library would have been for. */
+  const PAD  = '0xB7bdFF8f7D3C4a44Bea5e9445bdC68344bc238a2';
+  const WETH = '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73';
+  const RPC  = 'https://rpc.mainnet.chain.robinhood.com';
+  const PAD_BLOCK = 34032559;
+  const SEL = {
+    tokenCount: '0x9f181b5e',
+    allTokens:  '0x634282af',
+    symbol:     '0x95d89b41',
+    name:       '0x06fdde03',
+    curves:     '0x2cc3dc6e',
+    slot0:      '0x3850c7bd',
   };
-  const V2 = 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-v2-mainnet/0.1.0/gn';
-  const CL = 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-v3-mainnet/0.1.1/gn';
-  const [v2, cl] = await Promise.all([
-    gq(V2, `{ bundles(first:1){ ethPrice } tokens(first:120, orderBy: tradeVolumeUSD, orderDirection: desc){ id symbol name decimals derivedETH tradeVolumeUSD totalLiquidity } }`),
-    gq(CL, `{ bundles(first:1){ ethPriceUSD } tokens(first:120, orderBy: volumeUSD, orderDirection: desc){ id symbol name decimals derivedETH volumeUSD totalValueLockedUSD } }`)
-  ]);
-  const e2 = Number(v2?.bundles?.[0]?.ethPrice||0), e3 = Number(cl?.bundles?.[0]?.ethPriceUSD||0);
-  const skip = new Set(['0x0bd7d308f8e1639fab988df18a8011f41eacad73','0x5fc5360d0400a0fd4f2af552add042d716f1d168']);
-  const map = {};
-  (cl?.tokens||[]).forEach(t => {
-    const k = t.id.toLowerCase(); if (skip.has(k)) return;
-    let sym = t.symbol; if (k===UPADDR || (sym||'').toUpperCase()==='UP') sym='HIGHER';
-    map[k] = { id:t.id, symbol:sym, name: k===UPADDR?'higher':(t.name||sym), price: Number(t.derivedETH||0)*e3, vol: Number(t.volumeUSD||0), tvl: Number(t.totalValueLockedUSD||0) };
-  });
-  (v2?.tokens||[]).forEach(t => {
-    const k = t.id.toLowerCase(); if (skip.has(k)) return;
-    let sym = t.symbol; if (k===UPADDR || (sym||'').toUpperCase()==='UP') sym='HIGHER';
-    const px = Number(t.derivedETH||0)*e2;
-    if (!map[k]) map[k] = { id:t.id, symbol:sym, name: k===UPADDR?'higher':(t.name||sym), price:px, vol:0, tvl:0 };
-    map[k].vol += Number(t.tradeVolumeUSD||0);
-    map[k].tvl += Number(t.totalLiquidity||0)*px;
-    if (!map[k].price) map[k].price = px;
-  });
-  const list = Object.values(map).filter(t => t.vol>0 && t.price>0 && t.tvl>=1000 && t.vol<1e10).sort((a,b)=>b.vol-a.vol).slice(0,24);
-  const card = t => `<a class="tcard" href="/app#token=${t.id}" data-a="${t.id}">${pico(t.id,t.symbol)}<span class="ti"><b>${t.symbol}</b><span>${t.name}</span></span><span class="tn"><div><span>mcap</span><b class="mc">—</b></div><div><span>vol</span>${fmtUsd(t.vol)}</div></span></a>`;
-  const r1 = list.filter((_,i)=>i%3===0), r2 = list.filter((_,i)=>i%3===1), r3 = list.filter((_,i)=>i%3===2);
-  // Each row is rendered TWICE: the marquee translates by -50%, so the second
-  // copy is what makes the loop seamless rather than snapping back.
-  document.getElementById('trow1').innerHTML = r1.map(card).join('') + r1.map(card).join('');
-  document.getElementById('trow2').innerHTML = r2.map(card).join('') + r2.map(card).join('');
-  document.getElementById('trow3').innerHTML = r3.map(card).join('') + r3.map(card).join('');
-  // mcap from geckoterminal, patched in as it arrives
-  for (const t of list) {
-    fetch(`https://api.geckoterminal.com/api/v2/networks/robinhood/tokens/${t.id.toLowerCase()}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => {
-        const a = d?.data?.attributes;
-        const mc = a ? Number(a.market_cap_usd || a.fdv_usd || 0) : 0;
-        if (mc) document.querySelectorAll(`.tcard[data-a="${t.id}"] .mc`).forEach(el => el.textContent = fmtUsd(mc));
-      }).catch(()=>{});
-    await new Promise(r => setTimeout(r, 260));
+  const TOPIC_CREATED = '0x875522b092d9e19a1de359e4bd218090d582fa521c9733889acf1a5ff1941255';
+
+  const pad32 = h => h.replace(/^0x/, '').padStart(64, '0');
+  const encAddr = a => pad32(a.toLowerCase());
+  const encUint = n => pad32(BigInt(n).toString(16));
+
+  let id = 0;
+  async function rpcBatch(calls) {
+    if (!calls.length) return [];
+    const body = calls.map(c => ({ jsonrpc: '2.0', id: ++id, method: c.method, params: c.params }));
+    const r = await fetch(RPC, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error('rpc ' + r.status);
+    const j = await r.json();
+    const byId = {};
+    (Array.isArray(j) ? j : [j]).forEach(x => { byId[x.id] = x.result; });
+    return body.map(b => byId[b.id] ?? null);
+  }
+  const call = (to, data) => ({ method: 'eth_call', params: [{ to, data }, 'latest'] });
+
+  // ---- decoders. Only the three shapes this needs. ------------------------
+  const decUint = h => (h && h !== '0x') ? BigInt(h.slice(0, 66)) : 0n;
+  const decAddrAt = (h, i) => h && h.length >= 2 + (i + 1) * 64
+    ? '0x' + h.slice(2 + i * 64 + 24, 2 + (i + 1) * 64) : null;
+  function decString(h) {
+    if (!h || h.length < 130) return null;
+    const body = h.slice(2);
+    const off = Number(BigInt('0x' + body.slice(0, 64))) * 2;
+    const len = Number(BigInt('0x' + body.slice(off, off + 64)));
+    let out = '';
+    const hex = body.slice(off + 64, off + 64 + len * 2);
+    for (let i = 0; i < hex.length; i += 2) out += String.fromCharCode(parseInt(hex.substr(i, 2), 16));
+    try { return decodeURIComponent(escape(out)); } catch (_) { return out; }
+  }
+
+  try {
+    // 1. how many, then their addresses — one batch each.
+    const [cntHex] = await rpcBatch([call(PAD, SEL.tokenCount)]);
+    const n = Number(decUint(cntHex));
+    if (!n) return;
+    const idx = Array.from({ length: n }, (_, i) => n - 1 - i);   // newest first
+    const addrRes = await rpcBatch(idx.map(i => call(PAD, SEL.allTokens + encUint(i))));
+    const addrs = addrRes.map(h => decAddrAt(h, 0)).filter(Boolean);
+    if (!addrs.length) return;
+
+    // 2. symbol + name + curve state for every coin, in ONE batch.
+    const metaRes = await rpcBatch(addrs.flatMap(a => [
+      call(a, SEL.symbol),
+      call(a, SEL.name),
+      call(PAD, SEL.curves + encAddr(a)),
+    ]));
+
+    // 3. pool prices, in one more.
+    const pools = addrs.map((_, i) => decAddrAt(metaRes[i * 3 + 2], 1));
+    const slotRes = await rpcBatch(
+      pools.map(p => p && !/^0x0{40}$/.test(p) ? call(p, SEL.slot0) : call(PAD, SEL.tokenCount))
+    );
+
+    // 4. artwork, straight from the launch event.
+    let images = {};
+    try {
+      const [logs] = await rpcBatch([{
+        method: 'eth_getLogs',
+        params: [{ address: PAD, topics: [TOPIC_CREATED], fromBlock: '0x' + PAD_BLOCK.toString(16), toBlock: 'latest' }],
+      }]);
+      (logs || []).forEach(l => {
+        const tok = '0x' + l.topics[1].slice(26);
+        // imageURI is the 4th dynamic field in the non-indexed tail.
+        const d = l.data.slice(2);
+        const off = Number(BigInt('0x' + d.slice(3 * 64, 4 * 64))) * 2;   // 4th slot = imageURI offset
+        const len = Number(BigInt('0x' + d.slice(off, off + 64)));
+        let str = '';
+        const hex = d.slice(off + 64, off + 64 + len * 2);
+        for (let i = 0; i < hex.length; i += 2) str += String.fromCharCode(parseInt(hex.substr(i, 2), 16));
+        if (/^ipfs:\/\//i.test(str)) images[tok.toLowerCase()] = 'https://gateway.pinata.cloud/ipfs/' + str.replace(/^ipfs:\/\//i, '');
+        else if (/^https?:\/\//i.test(str)) images[tok.toLowerCase()] = str;
+      });
+    } catch (_) {}
+
+    // 5. ETH price, for the USD figure only — never for the ordering.
+    let ethUsd = 0;
+    try {
+      const d = await fetch('https://api.geckoterminal.com/api/v2/networks/robinhood/tokens/' + WETH.toLowerCase())
+        .then(r => r.ok ? r.json() : null);
+      ethUsd = Number(d?.data?.attributes?.price_usd || 0);
+    } catch (_) {}
+
+    const list = addrs.map((a, i) => {
+      const sqrt = decUint(slotRes[i]);
+      let sizeEth = 0;
+      if (sqrt > 0n) {
+        const sp = Number(sqrt) / 2 ** 96, pr = sp * sp;
+        const wethIs0 = WETH.toLowerCase() < a.toLowerCase();
+        const e = wethIs0 ? 1 / pr : pr;
+        if (isFinite(e) && e > 0) sizeEth = e * 1e9;   // supply is fixed at 1e9
+      }
+      return {
+        id: a,
+        symbol: decString(metaRes[i * 3]) || '?',
+        name: decString(metaRes[i * 3 + 1]) || '',
+        sizeEth,
+        mcap: sizeEth * ethUsd,
+        img: images[a.toLowerCase()] || null,
+      };
+    })
+    // Ranked in ETH so a missing USD rate cannot flatten every entry to zero
+    // and silently leave the strip in insertion order.
+    .filter(t => t.symbol !== '?')
+    .sort((x, y) => y.sizeEth - x.sizeEth)
+    .slice(0, 24);
+
+    if (!list.length) return;
+
+    const card = t => `<a class="tcard" href="/app#token=${t.id}" data-a="${t.id}">`
+      + (t.img
+          ? `<span class="pico"><img loading="lazy" src="${t.img}" onerror="this.remove()" alt=""></span>`
+          : pico(t.id, t.symbol))
+      + `<span class="ti"><b>${t.symbol}</b><span>${t.name}</span></span>`
+      + `<span class="tn"><div><span>mcap</span><b class="mc">${t.mcap ? fmtUsd(t.mcap) : '—'}</b></div></span></a>`;
+
+    const r1 = list.filter((_, i) => i % 3 === 0);
+    const r2 = list.filter((_, i) => i % 3 === 1);
+    const r3 = list.filter((_, i) => i % 3 === 2);
+    // Each row renders TWICE: the marquee translates by -50%, so the second copy
+    // is what makes the loop seamless rather than snapping back.
+    document.getElementById('trow1').innerHTML = r1.map(card).join('') + r1.map(card).join('');
+    document.getElementById('trow2').innerHTML = r2.map(card).join('') + r2.map(card).join('');
+    document.getElementById('trow3').innerHTML = r3.map(card).join('') + r3.map(card).join('');
+  } catch (e) {
+    // A dead ticker is a cosmetic failure on a marketing page. Leaving the rows
+    // empty is better than leaving somebody else's tokens in them.
   }
 })();
 
@@ -564,28 +674,10 @@ function pico(a,sym){ return `<span class="pico" style="background:${icoColor(sy
 })();
 
 /* live stats */
-(async function stats(){
-  const gq = async (url, query) => {
-    try {
-      const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ query }) });
-      return (await r.json()).data;
-    } catch(e){ return null; }
-  };
-  const V2 = 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-v2-mainnet/0.1.0/gn';
-  const CL = 'https://api.goldsky.com/api/public/project_cmhef02640198x7p2cz2w70u8/subgraphs/up-robinhood-v3-mainnet/0.1.1/gn';
-  const UP = '0x57c0e45cb534413d1c20a4240955d6bb250bb4f1';
-  const [v2, cl] = await Promise.all([
-    gq(V2, `{ pairs(first:300, orderBy: reserveUSD, orderDirection: desc){ reserveUSD volumeUSD } tokens(first:200, orderBy: tradeVolumeUSD, orderDirection: desc){ id tradeVolumeUSD } }`),
-    gq(CL, `{ pools(first:300, orderBy: totalValueLockedUSD, orderDirection: desc){ totalValueLockedUSD volumeUSD } tokens(first:200, orderBy: volumeUSD, orderDirection: desc){ id volumeUSD } }`)
-  ]);
-  let tvl = 0, vol = 0;
-  (v2?.pairs||[]).forEach(p => { tvl += +p.reserveUSD; vol += +p.volumeUSD; });
-  (cl?.pools||[]).forEach(p => { tvl += +p.totalValueLockedUSD; vol += +p.volumeUSD; });
-  const toks = new Set();
-  (v2?.tokens||[]).forEach(t => { if (+t.tradeVolumeUSD > 0) toks.add(t.id); });
-  (cl?.tokens||[]).forEach(t => { if (+t.volumeUSD > 0) toks.add(t.id); });
-
-})();
+/* The exchange-wide stats block that used to sit here has been removed. It
+   summed TVL and volume across every pool on up., then wrote none of it to the
+   page — two subgraph requests on every visit for numbers nobody saw, about a
+   book that is not ours. */
 </script>
 </body>
 </html>
