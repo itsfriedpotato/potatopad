@@ -24,14 +24,25 @@ import * as path from "path";
  * Env:
  *   TREASURY    fee recipient        (default: the deployer)
  *   OWNER       blacklist admin      (default: TREASURY)
- *   START_FDV   opening FDV in HYPE  (default 32, ~$2.5k)
- *   BOND_FDV    bond FDV in HYPE     (default 526, ~$41k)
+ *   START_FDV_USD  opening FDV in DOLLARS (default 2500)
+ *   BOND_FDV_USD   bond FDV in DOLLARS    (default 41000)
+ *   START_FDV / BOND_FDV  raw HYPE overrides, skipping the conversion
  *
- * The defaults are denominated in HYPE and were NOT carried over from the
- * Uniswap pads. potato.fm opens at 1.383 ETH, which is ~$2,600; reusing "1.3"
- * here bought ~$102, because HYPE is ~$78 and ETH is ~$1,880. Same number,
- * twentieth of the market cap. If HYPE moves a lot, move these — the FDVs are
- * immutable once the pad is deployed.
+ * ## Why the targets are in dollars
+ *
+ * The pad stores FDV in the QUOTE ASSET and it is immutable once constructed.
+ * Copying potato.fm's "1.383" here opened coins at ~$102 rather than ~$2,600,
+ * because that number is denominated in ETH at ~$1,880 and this pad quotes in
+ * HYPE at ~$78. Same figure, a twentieth of the market cap.
+ *
+ * Taking the target in dollars and converting at deploy time removes the whole
+ * class of mistake: the intent ("open around $2.5k") is stated in the unit the
+ * intent is actually in, and the HYPE figure is derived. It also means a pad
+ * deployed when HYPE is $78 and one deployed when HYPE is $150 open at the same
+ * market cap rather than drifting apart by a factor of two.
+ *
+ * The conversion is a DEPLOY-TIME snapshot, not an oracle. Nothing re-prices
+ * afterwards, so a large move in HYPE still means a new pad.
  *
  * Run: npx hardhat run scripts/deploy-stockfun.ts --network hyperEvm
  */
@@ -53,6 +64,55 @@ const POOL_FEE = 10_000;
 const EXPECTED_TICK_SPACING = 200n;
 const TOTAL_SUPPLY = ethers.parseEther("1000000000");
 const ANTI_SNIPE_BLOCKS = 20n;
+
+/**
+ * Turns a dollar target into a HYPE amount, or passes a raw HYPE override through.
+ *
+ * Fails LOUDLY when the price is unavailable rather than falling back to a
+ * hardcoded rate. A wrong rate here does not error — it silently deploys a pad
+ * whose coins open at the wrong market cap, permanently, and that is precisely
+ * the failure this function exists to prevent.
+ */
+async function resolveFdvs(): Promise<{ startFdv: bigint; bondFdv: bigint; hypeUsd: number | null }> {
+  const rawStart = process.env.START_FDV;
+  const rawBond = process.env.BOND_FDV;
+  if (rawStart && rawBond) {
+    return { startFdv: ethers.parseEther(rawStart), bondFdv: ethers.parseEther(rawBond), hypeUsd: null };
+  }
+
+  const startUsd = Number(process.env.START_FDV_USD || 2500);
+  const bondUsd = Number(process.env.BOND_FDV_USD || 41000);
+  if (!(startUsd > 0) || !(bondUsd > startUsd)) {
+    throw new Error(`bad USD targets: open ${startUsd}, bond ${bondUsd}`);
+  }
+
+  const hypeUsd = await hypePrice();
+  if (!hypeUsd) {
+    throw new Error(
+      "could not price HYPE, and refusing to guess. " +
+        "Pass explicit HYPE amounts instead: START_FDV=32 BOND_FDV=526",
+    );
+  }
+  // parseEther on a fixed-point string keeps this exact rather than routing a
+  // token amount through a float.
+  const toHype = (usdTarget: number) => ethers.parseEther((usdTarget / hypeUsd).toFixed(18));
+  return { startFdv: toHype(startUsd), bondFdv: toHype(bondUsd), hypeUsd };
+}
+
+/** Relay first: it is a price oracle rather than an indexer of this chain, so a
+ *  busy minute on HyperEVM does not rate-limit it the way GeckoTerminal does. */
+async function hypePrice(): Promise<number | null> {
+  const relay = await fetch(
+    "https://api.relay.link/currencies/token/price?address=0x0000000000000000000000000000000000000000&chainId=999",
+  ).then((r) => (r.ok ? r.json() : null)).then((d: any) => Number(d?.price) || 0).catch(() => 0);
+  if (relay > 0) return relay;
+
+  const gt = await fetch(
+    `https://api.geckoterminal.com/api/v2/networks/hyperevm/tokens/${HS.weth}`,
+  ).then((r) => (r.ok ? r.json() : null))
+    .then((d: any) => Number(d?.data?.attributes?.price_usd) || 0).catch(() => 0);
+  return gt > 0 ? gt : null;
+}
 
 async function main() {
   const net = await ethers.provider.getNetwork();
@@ -81,8 +141,7 @@ async function main() {
 
   const treasury = process.env.TREASURY || deployer.address;
   const owner = process.env.OWNER || treasury;
-  const startFdv = ethers.parseEther(process.env.START_FDV || "32");
-  const bondFdv = ethers.parseEther(process.env.BOND_FDV || "526");
+  const { startFdv, bondFdv, hypeUsd } = await resolveFdvs();
   const maxWallet = TOTAL_SUPPLY / 50n;
 
   const bal = await ethers.provider.getBalance(deployer.address);
@@ -90,7 +149,9 @@ async function main() {
   console.log(`deployer  : ${deployer.address}  (${ethers.formatEther(bal)} HYPE, big blocks ON)`);
   console.log(`treasury  : ${treasury}`);
   console.log(`owner     : ${owner}`);
-  console.log(`curve     : open ${ethers.formatEther(startFdv)} HYPE -> bond ${ethers.formatEther(bondFdv)} HYPE`);
+  const usd = (v: bigint) => hypeUsd ? ` ($${(Number(ethers.formatEther(v)) * hypeUsd).toFixed(0)})` : "";
+  console.log(`curve     : open ${ethers.formatEther(startFdv)} HYPE${usd(startFdv)} -> bond ${ethers.formatEther(bondFdv)} HYPE${usd(bondFdv)}`);
+  if (hypeUsd) console.log(`            converted at HYPE = $${hypeUsd}`);
   console.log(`venue     : HyperSwap V3, fee ${POOL_FEE} (spacing ${spacing})\n`);
 
   // The pad is the deployer's FOURTH transaction from here (registry,
