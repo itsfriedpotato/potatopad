@@ -479,6 +479,24 @@ contract PotatoCurvePad is ReentrancyGuard {
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data)
         external
     {
+        _handleSwapCallback(amount0Delta, amount1Delta, data);
+    }
+
+    /// @dev The callback body, factored out so a venue that renamed the entry
+    ///      point can reuse it verbatim rather than copy it.
+    ///
+    ///      Forks do rename this. HyperSwap's pools call `hyperswapV3SwapCallback`
+    ///      (selector 0xfa85398b) and carry no `uniswapV3SwapCallback` at all, so a
+    ///      pad that only exposes the Uniswap name COMPILES AND THEN REVERTS the
+    ///      first time it swaps — the pool calls a selector the pad does not have.
+    ///      {StockFunPad} adds the other name and routes it straight here.
+    ///
+    ///      The guard is what makes that safe to expose twice: only the pool this
+    ///      pad is mid-swap with can reach it, so a second entry point is a second
+    ///      door into the same locked room, not a second lock.
+    function _handleSwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data)
+        internal
+    {
         if (msg.sender != _expectedPoolCallback || _expectedPoolCallback == address(0)) {
             revert UnexpectedCallback();
         }

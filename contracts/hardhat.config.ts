@@ -50,6 +50,25 @@ const config: HardhatUserConfig = {
       chainId: 4663,
       accounts: process.env.DEPLOYER_PRIVATE_KEY ? [process.env.DEPLOYER_PRIVATE_KEY] : [],
     },
+    // HyperEVM mainnet (chainId 999) — stock.fun's venue, against HyperSwap V3.
+    //
+    // HyperSwap V3 is a straight Uniswap V3 fork: the factory is fee-keyed
+    // (`feeAmountTickSpacing`, and `tickSpacingToFee` reverts), the canonical
+    // tiers are present with the 1% tier at spacing 200, and `slot0()` returns
+    // the Uniswap 7 fields. All verified on-chain, not read from docs — see
+    // scripts/preflight-stockfun.ts, which re-proves every one of those before a
+    // deploy is allowed to spend gas.
+    //
+    // NOTE HyperEVM runs a dual small/big-block system, and this provider's
+    // `/evm` and `/nanoreth` endpoints return DIFFERENT state for the same block
+    // number. Pick one and stay on it; forking against a mixture is incoherent.
+    hyperEvm: {
+      url: process.env.HYPEREVM_RPC_URL || "https://rpc.hyperliquid.xyz/evm",
+      chainId: 999,
+      accounts: process.env.HYPER_DEPLOYER_PRIVATE_KEY
+        ? [process.env.HYPER_DEPLOYER_PRIVATE_KEY]
+        : [],
+    },
     // Robinhood Chain TESTNET (chainId 46630). NOTE: there is no canonical Uniswap
     // V3 deployment here, and no script in scripts/ currently provisions one, so a
     // Uniswap stack (WETH + factory + NPM + router) must be deployed to this network
@@ -110,10 +129,19 @@ const config: HardhatUserConfig = {
     // entry or `hardhat verify` fails outright.
     apiKey: {
       robinhoodMainnet: process.env.ETHERSCAN_API_KEY || "blockscout",
+      hyperEvm: process.env.HYPEREVM_ETHERSCAN_API_KEY || "blockscout",
       arcTestnet: process.env.ETHERSCAN_API_KEY || "blockscout",
       arcMainnet: process.env.ETHERSCAN_API_KEY || "blockscout",
     },
     customChains: [
+      {
+        network: "hyperEvm",
+        chainId: 999,
+        urls: {
+          apiURL: "https://api.hyperevmscan.io/api",
+          browserURL: "https://hyperevmscan.io",
+        },
+      },
       {
         network: "robinhoodMainnet",
         chainId: 4663,
