@@ -201,20 +201,8 @@ contract HigherFeeRouter is ReentrancyGuard {
         // Native ETH is forwarded: up.'s router wraps it internally when
         // `tokenIn` is WETH and it holds the balance, so no approval is involved
         // and this contract never holds WETH.
-        amountOut = upRouter.exactInputSingle{value: swapIn}(
-            IUpSwapRouter.ExactInputSingleParams({
-                tokenIn: weth,
-                tokenOut: token,
-                tickSpacing: tickSpacing,
-                // Straight to the buyer: the pool pays them directly and this
-                // contract never custodies the purchased token.
-                recipient: recipient,
-                deadline: deadline,
-                amountIn: swapIn,
-                amountOutMinimum: amountOutMinimum,
-                sqrtPriceLimitX96: 0
-            })
-        );
+        amountOut =
+            _routeSwap(token, tickSpacing, recipient, deadline, swapIn, amountOutMinimum);
 
         // A buy larger than the pool's in-range liquidity fills PARTIALLY: up.'s
         // router takes only what the pool can absorb and returns the rest here.
@@ -296,6 +284,39 @@ contract HigherFeeRouter is ReentrancyGuard {
     }
 
     // - admin --
+
+    /// @dev Performs the swap. Overridable because the POOL KEY is not portable:
+    ///      up. keys pools by tick spacing (2000 for its 1% tier) while Uniswap
+    ///      and its faithful forks key by fee (10000 for theirs). The two structs
+    ///      are otherwise identical, so a subclass re-shapes this one call rather
+    ///      than duplicating the fee accounting around it — which is the part
+    ///      worth not copying.
+    ///
+    ///      `poolKey` is carried as int24 because it holds either value; the
+    ///      override narrows it.
+    function _routeSwap(
+        address token,
+        int24 poolKey,
+        address recipient,
+        uint256 deadline,
+        uint256 swapIn,
+        uint256 amountOutMinimum
+    ) internal virtual returns (uint256) {
+        return upRouter.exactInputSingle{value: swapIn}(
+            IUpSwapRouter.ExactInputSingleParams({
+                tokenIn: weth,
+                tokenOut: token,
+                tickSpacing: poolKey,
+                // Straight to the buyer: the pool pays them directly and this
+                // contract never custodies the purchased token.
+                recipient: recipient,
+                deadline: deadline,
+                amountIn: swapIn,
+                amountOutMinimum: amountOutMinimum,
+                sqrtPriceLimitX96: 0
+            })
+        );
+    }
 
     /// @notice Update the fee. Bounded by {MAX_FEE_BPS}, which is a constant.
     function setBuyFeeBps(uint16 newBps) external onlyOwner {
