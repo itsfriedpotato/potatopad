@@ -225,7 +225,7 @@ contract PotatoCurvePad is ReentrancyGuard {
         actualStartFdv = _fdvFromSqrtPriceX96(TickMath.getSqrtRatioAtTick(floor_));
         actualTopFdv = _fdvFromSqrtPriceX96(TickMath.getSqrtRatioAtTick(ceil_));
 
-        locker = new PotatoFeeLocker(positionManager_, weth_, treasury_);
+        locker = _deployLocker(positionManager_, weth_, treasury_);
         // The factories are deployed EXTERNALLY (the pad's own initcode cannot
         // carry theirs — EIP-3860) and wired here with full verification, so a
         // mis-wired deployment reverts instead of launching broken tokens. The
@@ -594,6 +594,24 @@ contract PotatoCurvePad is ReentrancyGuard {
     }
 
     // - internals --
+
+    /// @dev Creates the pad's fee locker. Overridable for one reason only: a
+    ///      verified contract's NAME is permanent on the block explorer, and the
+    ///      locker is the contract a buyer opens to check that liquidity really
+    ///      is locked. A stock.fun launch whose locker introduces itself as
+    ///      "PotatoFeeLocker" looks like it came from somewhere else — which is
+    ///      exactly the doubt a launchpad cannot afford.
+    ///
+    ///      Safe to call from the constructor because it reads nothing but its
+    ///      arguments; an override must keep that property, since derived state
+    ///      does not exist yet at this point.
+    function _deployLocker(
+        INonfungiblePositionManager positionManager_,
+        IWETH9 weth_,
+        address treasury_
+    ) internal virtual returns (PotatoFeeLocker) {
+        return new PotatoFeeLocker(positionManager_, weth_, treasury_);
+    }
 
     /// @dev The single-sided curve position.
     function _rangeFor(bool tokenIs0)

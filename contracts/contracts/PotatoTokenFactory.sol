@@ -97,6 +97,7 @@ contract PotatoTokenFactory {
     function _initCode(string calldata name, string calldata symbol, bool isReward)
         internal
         view
+        virtual
         returns (bytes memory)
     {
         if (isReward) {

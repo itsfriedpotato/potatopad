@@ -37,6 +37,12 @@ const HS = {
   weth: "0x5555555555555555555555555555555555555555", // WHYPE
 } as const;
 
+/* What holders get paid in, and the router that can actually trade it.
+   Deliberately NOT a HyperSwap address: wNVDAx has no HyperSwap pool at any fee
+   tier, and its liquidity lives on Kittenswap (Algebra Integral) and nest. */
+const REFLECTED = process.env.REFLECTED || "0xa8ddb5cd96b5222afe198316e9a57caa642850d5"; // wNVDAx
+const REFLECTED_ROUTER = process.env.REFLECTED_ROUTER || "0x4e73e421480a7e0c24fb3c11019254ede194f736";
+
 const POOL_FEE = 10_000;
 const EXPECTED_TICK_SPACING = 200n;
 const TOTAL_SUPPLY = ethers.parseEther("1000000000");
@@ -91,11 +97,12 @@ async function main() {
   await registry.waitForDeployment();
   console.log(`PoorRegistry           ${await registry.getAddress()}`);
 
-  const tokenFactory = await (await ethers.getContractFactory("PotatoTokenFactory")).deploy(
+  const tokenFactory = await (await ethers.getContractFactory("StockFunTokenFactory")).deploy(
     padAddr, HS.positionManager, lockerAddr, HS.weth, TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS,
+    REFLECTED, REFLECTED_ROUTER,
   );
   await tokenFactory.waitForDeployment();
-  console.log(`PotatoTokenFactory     ${await tokenFactory.getAddress()}`);
+  console.log(`StockFunTokenFactory   ${await tokenFactory.getAddress()}`);
 
   const poorFactory = await (await ethers.getContractFactory("PotatoPoorTokenFactory")).deploy(
     padAddr, HS.positionManager, lockerAddr, HS.weth, await registry.getAddress(),
@@ -115,7 +122,7 @@ async function main() {
     throw new Error(`pad landed at ${padAddress}, predicted ${padAddr} — factories point at the wrong pad`);
   }
   console.log(`StockFunPad            ${padAddress}`);
-  console.log(`PotatoFeeLocker        ${await pad.locker()}`);
+  console.log(`StockFunFeeLocker      ${await pad.locker()}`);
 
   const [actualStart, actualTop] = await Promise.all([pad.actualStartFdv(), pad.actualTopFdv()]);
   const deployBlock = (await pad.deploymentTransaction()?.wait())?.blockNumber ?? 0;
@@ -130,6 +137,8 @@ async function main() {
     pad: padAddress,
     locker: await pad.locker(),
     tokenFactory: await tokenFactory.getAddress(),
+    reflected: REFLECTED,
+    reflectedRouter: REFLECTED_ROUTER,
     poorTokenFactory: await poorFactory.getAddress(),
     poorRegistry: await registry.getAddress(),
     deployBlock,

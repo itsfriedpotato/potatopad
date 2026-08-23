@@ -31,6 +31,10 @@ const HS = {
   weth: "0x5555555555555555555555555555555555555555", // WHYPE, a canonical WETH9
 } as const;
 
+/** wNVDAx, and the Algebra router that can actually trade it. */
+const NVDA = "0xa8ddb5cd96b5222afe198316e9a57caa642850d5";
+const KITTEN_ROUTER = "0x4e73e421480a7e0c24fb3c11019254ede194f736";
+
 /** HyperSwap's 1% tier. Spacing 200 here — the Uniswap number, unlike up. */
 const POOL_FEE = 10_000;
 const TICK_SPACING = 200;
@@ -98,8 +102,9 @@ describe("StockFunPad — holder rewards on live HyperSwap", function () {
     const lockerAddr = ethers.getCreateAddress({ from: padAddr, nonce: 1 });
     const maxWallet = TOTAL_SUPPLY / 50n;
 
-    const tokenFactory = await (await ethers.getContractFactory("PotatoTokenFactory")).deploy(
+    const tokenFactory = await (await ethers.getContractFactory("StockFunTokenFactory")).deploy(
       padAddr, HS.positionManager, lockerAddr, HS.weth, TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS,
+      NVDA, KITTEN_ROUTER,
     );
     await tokenFactory.waitForDeployment();
     const poorFactory = await (await ethers.getContractFactory("PotatoPoorTokenFactory")).deploy(
@@ -314,11 +319,13 @@ describe("StockFunPad — holder rewards on live HyperSwap", function () {
       const pending = await reward.pendingRewards(ctx.alice.address);
       expect(pending).to.be.greaterThan(baseline);
 
-      const before = await ethers.provider.getBalance(ctx.alice.address);
-      const rc = await (await (reward.connect(ctx.alice) as any).claim()).wait();
-      const gas = rc!.gasUsed * rc!.gasPrice;
-      const after = await ethers.provider.getBalance(ctx.alice.address);
-      expect(after + gas - before).to.be.greaterThan(0n);
+      // claim() now delivers the REFLECTED asset, so the payout shows up in
+      // wNVDAx rather than in HYPE. Asserting a HYPE increase here would be
+      // asserting the old behaviour.
+      const nvda = new ethers.Contract(NVDA, ERC20_ABI, ethers.provider);
+      const nvdaBefore = await (nvda as any).balanceOf(ctx.alice.address);
+      await (await (reward.connect(ctx.alice) as any).claim()).wait();
+      expect(await (nvda as any).balanceOf(ctx.alice.address)).to.be.greaterThan(nvdaBefore);
     });
 
     it("splits pro-rata: twice the balance earns twice the rewards", async () => {
@@ -369,6 +376,62 @@ describe("StockFunPad — holder rewards on live HyperSwap", function () {
       const ratio = (a * 10_000n) / b;
       expect(ratio).to.be.greaterThan(19_800n);
       expect(ratio).to.be.lessThan(20_200n);
+    });
+
+    it("pays the claimer in wNVDAx, not in the fee currency", async () => {
+      const ctx = await loadFixture(deployPad);
+      const { token } = await launchReward(ctx, 2_500);
+      const reward = await ethers.getContractAt("StockFunToken", token);
+      const nvda = new ethers.Contract(NVDA, ERC20_ABI, ethers.provider);
+      await mine(Number(ANTI_SNIPE_BLOCKS) + 1);
+
+      // The token is wired to the reflected asset, and to a router on a
+      // DIFFERENT dex — wNVDAx has no HyperSwap pool at any tier.
+      expect(await reward.reflected()).to.equal(ethers.getAddress(NVDA));
+      expect(await reward.reflectedRouter()).to.equal(ethers.getAddress(KITTEN_ROUTER));
+
+      await buy(ctx, ctx.alice, token, ethers.parseEther("0.5"));
+      for (let i = 0; i < 3; i++) {
+        await buy(ctx, ctx.bob, token, ethers.parseEther("0.5"));
+        await sell(ctx, ctx.bob, token, (await reward.balanceOf(ctx.bob.address)) / 2n);
+      }
+      expect(await reward.pendingRewards(ctx.alice.address)).to.be.greaterThan(0n);
+
+      const nvdaBefore = await (nvda as any).balanceOf(ctx.alice.address);
+      const hypeBefore = await ethers.provider.getBalance(ctx.alice.address);
+      const rc = await (await (reward.connect(ctx.alice) as any).claim()).wait();
+      const nvdaAfter = await (nvda as any).balanceOf(ctx.alice.address);
+      const hypeAfter = await ethers.provider.getBalance(ctx.alice.address);
+
+      // The whole point: NVDA arrived, and no HYPE did.
+      expect(nvdaAfter).to.be.greaterThan(nvdaBefore);
+      expect(hypeAfter).to.equal(hypeBefore - rc!.gasUsed * rc!.gasPrice);
+    });
+
+    it("claimMin reverts rather than accepting a bad fill, and keeps the balance", async () => {
+      const ctx = await loadFixture(deployPad);
+      const { token } = await launchReward(ctx, 2_500);
+      const reward = await ethers.getContractAt("StockFunToken", token);
+      await mine(Number(ANTI_SNIPE_BLOCKS) + 1);
+
+      await buy(ctx, ctx.alice, token, ethers.parseEther("0.5"));
+      for (let i = 0; i < 3; i++) {
+        await buy(ctx, ctx.bob, token, ethers.parseEther("0.5"));
+        await sell(ctx, ctx.bob, token, (await reward.balanceOf(ctx.bob.address)) / 2n);
+      }
+      const owed = await reward.pendingRewards(ctx.alice.address);
+      expect(owed).to.be.greaterThan(0n);
+
+      // An unreachable floor must not consume the claim.
+      await expect((reward.connect(ctx.alice) as any).claimMin(ethers.parseEther("1000000")))
+        .to.be.reverted;
+      expect(await reward.pendingRewards(ctx.alice.address)).to.be.greaterThanOrEqual(owed);
+
+      // And the escape hatch still pays out in the fee currency.
+      const before = await ethers.provider.getBalance(ctx.alice.address);
+      const rc = await (await (reward.connect(ctx.alice) as any).claimRaw()).wait();
+      const after = await ethers.provider.getBalance(ctx.alice.address);
+      expect(after + rc!.gasUsed * rc!.gasPrice).to.be.greaterThan(before);
     });
 
     it("the locked position keeps its principal: the pad cannot be rugged", async () => {

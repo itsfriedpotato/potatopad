@@ -2,6 +2,8 @@
 pragma solidity 0.8.24;
 
 import {PotatoCurvePad} from "./PotatoCurvePad.sol";
+import {PotatoFeeLocker} from "./PotatoFeeLocker.sol";
+import {StockFunFeeLocker} from "./StockFunFeeLocker.sol";
 import {IUniswapV3Factory, INonfungiblePositionManager, IWETH9} from "./interfaces/IUniswapV3.sol";
 import {IPoorRegistry} from "./interfaces/IPoorRegistry.sol";
 import {PotatoTokenFactory} from "./PotatoTokenFactory.sol";
@@ -84,6 +86,17 @@ contract StockFunPad is PotatoCurvePad {
             poorTokenFactory_
         )
     {}
+
+    /// @inheritdoc PotatoCurvePad
+    /// @dev Brand only. The locker is what a buyer opens to verify the liquidity
+    ///      is locked, so it should not introduce itself as another product.
+    function _deployLocker(
+        INonfungiblePositionManager positionManager_,
+        IWETH9 weth_,
+        address treasury_
+    ) internal override returns (PotatoFeeLocker) {
+        return new StockFunFeeLocker(positionManager_, weth_, treasury_);
+    }
 
     /// @notice HyperSwap's swap callback. Identical in effect to the inherited
     ///         `uniswapV3SwapCallback`; only the name the pool calls differs.

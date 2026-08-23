@@ -224,6 +224,13 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
     ///      simply pays out whatever is already funded, so a claim can never be
     ///      blocked by the locker.
     function claim() external nonReentrant returns (uint256 amount) {
+        return _claim();
+    }
+
+    /// @dev The claim body, factored out so a subclass can wrap it — see
+    ///      {StockFunToken.claimMin}, which needs to set a slippage floor for the
+    ///      duration of one claim. Callers must hold the reentrancy guard.
+    function _claim() internal returns (uint256 amount) {
         _accrue();
         _settle(msg.sender);
 
@@ -252,11 +259,23 @@ contract PotatoRewardToken is PotatoToken, ReentrancyGuard {
         claimable[msg.sender] -= amount;
         totalClaimed += amount;
 
-        weth.withdraw(amount);
-        (bool ok,) = msg.sender.call{value: amount}("");
-        if (!ok) revert EthTransferFailed();
+        _payout(msg.sender, amount);
 
         emit RewardsClaimed(msg.sender, amount);
+    }
+
+    /// @dev Hands `amount` of accrued WETH to `to`. Overridable so a pad can pay
+    ///      holders in something other than the fee currency — {StockFunToken}
+    ///      swaps it into a reflected asset first.
+    ///
+    ///      Accrual stays denominated in WETH either way. That is deliberate: it
+    ///      is what keeps attribution exact, because a holder is settled against
+    ///      fee growth at the instant it happens rather than against whatever a
+    ///      swap happened to return later.
+    function _payout(address to, uint256 amount) internal virtual {
+        weth.withdraw(amount);
+        (bool ok,) = to.call{value: amount}("");
+        if (!ok) revert EthTransferFailed();
     }
 
     /// @notice Harvests the locked position so this contract holds the ETH it has
