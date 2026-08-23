@@ -1,6 +1,7 @@
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
+import { gasOverrides, gasNote } from "./lib/bigBlockGas";
 
 /**
  * Deploys stock.fun — {StockFunPad} plus its token factories and fee locker —
@@ -165,20 +166,20 @@ async function main() {
   const padAddr = ethers.getCreateAddress({ from: deployer.address, nonce: nonce + 3 });
   const lockerAddr = ethers.getCreateAddress({ from: padAddr, nonce: 1 });
 
-  const registry = await (await ethers.getContractFactory("PoorRegistry")).deploy(owner);
+  const registry = await (await ethers.getContractFactory("PoorRegistry")).deploy(owner, await gasOverrides(deployer.address));
   await registry.waitForDeployment();
   console.log(`PoorRegistry           ${await registry.getAddress()}`);
 
   const tokenFactory = await (await ethers.getContractFactory("StockFunTokenFactory")).deploy(
     padAddr, HS.positionManager, lockerAddr, HS.weth, TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS,
-    REFLECTED, REFLECTED_ROUTER,
+    REFLECTED, REFLECTED_ROUTER, await gasOverrides(deployer.address),
   );
   await tokenFactory.waitForDeployment();
   console.log(`StockFunTokenFactory   ${await tokenFactory.getAddress()}`);
 
   const poorFactory = await (await ethers.getContractFactory("PotatoPoorTokenFactory")).deploy(
     padAddr, HS.positionManager, lockerAddr, HS.weth, await registry.getAddress(),
-    TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS,
+    TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS, await gasOverrides(deployer.address),
   );
   await poorFactory.waitForDeployment();
   console.log(`PotatoPoorTokenFactory ${await poorFactory.getAddress()}`);
@@ -187,6 +188,7 @@ async function main() {
     treasury, startFdv, bondFdv, ANTI_SNIPE_BLOCKS,
     HS.factory, HS.positionManager, HS.weth, owner, [],
     await registry.getAddress(), await tokenFactory.getAddress(), await poorFactory.getAddress(),
+    await gasOverrides(deployer.address),
   );
   await pad.waitForDeployment();
   const padAddress = await pad.getAddress();

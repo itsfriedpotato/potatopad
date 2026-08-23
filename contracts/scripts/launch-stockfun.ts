@@ -1,6 +1,7 @@
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
+import { gasOverrides, gasNote } from "./lib/bigBlockGas";
 
 /**
  * Launches a holder-rewards token on stock.fun.
@@ -65,6 +66,7 @@ async function main() {
   const meta = { imageURI: process.env.IMAGE || "", website: "", twitter: "", telegram: "" };
   const tx = await pad.createRewardToken(name, symbol, meta, ethers.ZeroHash, creatorBps, {
     value: devBuy,
+    ...(await gasOverrides(signer.address)),
   });
   console.log(`sent ${tx.hash}, waiting...`);
   const rc = await tx.wait();

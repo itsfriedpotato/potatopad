@@ -46,6 +46,9 @@ import * as path from "path";
 const QUOTER = "0x03A918028f22D9E1473B7959C927AD7425A45C7C";
 const POOL_FEE = 10_000;
 
+/** Attempts per wallet. Each one re-quotes; see the loop for why. */
+const ATTEMPTS = 3;
+
 interface WalletSpec {
   key: string;
   hype?: string;
@@ -182,8 +185,17 @@ async function main() {
       continue;
     }
 
-    const before = await token.balanceOf(w.address);
-    const deadline = (await ethers.provider.getBlock("latest"))!.timestamp + 600;
+    const before: bigint = (await token.balanceOf(w.address)) as bigint;
+    /* Retried with a FRESH quote, not a fresh send of the same numbers.
+       A launch pool is thin and moving: every wallet ahead of this one has just
+       shifted the price, and a quote that was accurate when it was taken can be
+       stale by the time it lands. Re-sending identical calldata would simply
+       fail the same way, so each attempt re-reads the pool. Observed live: a buy
+       that reverted in a bundle succeeded unchanged seconds later. */
+    let attempt = 0;
+    while (attempt < ATTEMPTS) {
+      attempt++;
+      const deadline = (await ethers.provider.getBlock("latest"))!.timestamp + 600;
     try {
       if (useRouter) {
         const r = await ethers.getContractAt("StockFunFeeRouter", dep.feeRouter, w);
@@ -198,17 +210,25 @@ async function main() {
           deadline, amountIn: spend, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n,
         })).wait();
       }
-      const got = (await token.balanceOf(w.address)) - before;
+      const got: bigint = ((await token.balanceOf(w.address)) as bigint) - before;
       spentTotal += spend;
       boughtTotal += got;
       results.push(
         `  ${label.padEnd(22)} ${ethers.formatEther(spend).padStart(10)} HYPE -> ` +
           `${ethers.formatEther(got).padStart(18)} ${symbol}  ` +
-          `(${(Number(got) / Number(supply) * 100).toFixed(3)}% of supply)`,
+          `(${(Number(got) / Number(supply) * 100).toFixed(3)}% of supply)` +
+          (attempt > 1 ? `  [attempt ${attempt}]` : ""),
       );
+      break;
     } catch (e: any) {
       const msg = String(e.shortMessage ?? e.message ?? e).slice(0, 90);
-      results.push(`  ${label.padEnd(22)} FAILED ${msg}`);
+      if (attempt >= ATTEMPTS) {
+        results.push(`  ${label.padEnd(22)} FAILED after ${attempt} attempts: ${msg}`);
+        break;
+      }
+      // Back off a beat and let the next block land before re-quoting.
+      await new Promise((r) => setTimeout(r, 2000));
+    }
     }
     console.log(results[results.length - 1]);
   }
