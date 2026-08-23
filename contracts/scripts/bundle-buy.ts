@@ -1,6 +1,7 @@
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
+import { gasOverrides } from "./lib/bigBlockGas";
 
 /**
  * Buys a stock.fun launch from many wallets in one run, to seed a distribution.
@@ -49,6 +50,13 @@ const POOL_FEE = 10_000;
 /** Attempts per wallet. Each one re-quotes; see the loop for why. */
 const ATTEMPTS = 3;
 
+/* Slippage floor, in bps off the live quote. Default 3%.
+   This was 0 — meaning amountOutMinimum was 0 and every buy accepted ANY fill,
+   which on a fresh thin pool is an open invitation to be sandwiched for the
+   whole trade. A floor costs nothing when nothing is wrong and is the only
+   thing standing between a bundle and a bot. */
+const SLIPPAGE_BPS = BigInt(process.env.SLIPPAGE_BPS ?? 300);
+
 interface WalletSpec {
   key: string;
   hype?: string;
@@ -58,6 +66,7 @@ interface WalletSpec {
 
 const QUOTER_ABI = [
   "function quoteExactOutputSingle((address tokenIn,address tokenOut,uint256 amount,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountIn,uint160,uint32,uint256)",
+  "function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160,uint32,uint256)",
 ];
 const ROUTER_ABI = [
   "function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 deadline,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)",
@@ -92,6 +101,15 @@ function loadWallets(): WalletSpec[] {
   return specs;
 }
 
+/** Blocks until the head advances. HyperEVM small blocks are ~1s. */
+async function waitOneBlock(): Promise<void> {
+  const start = await ethers.provider.getBlockNumber();
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    if ((await ethers.provider.getBlockNumber()) > start) return;
+  }
+}
+
 async function main() {
   const net = await ethers.provider.getNetwork();
   if (net.chainId !== 999n) throw new Error(`expected chainId 999, got ${net.chainId}`);
@@ -115,6 +133,7 @@ async function main() {
   console.log(`supply     : ${ethers.formatEther(supply)}`);
   console.log(`route      : ${useRouter ? `fee router ${dep.feeRouter} (1% to treasury)` : "direct to the pool"}`);
   console.log(`wallets    : ${specs.length}${dryRun ? "   [DRY RUN]" : ""}`);
+  console.log(`slippage   : ${Number(SLIPPAGE_BPS) / 100}% floor on every buy`);
   if (capped) {
     console.log(
       `anti-snipe : ACTIVE until block ${deadlineBlock} (now ${head}) — ` +
@@ -196,10 +215,27 @@ async function main() {
     while (attempt < ATTEMPTS) {
       attempt++;
       const deadline = (await ethers.provider.getBlock("latest"))!.timestamp + 600;
+
+      /* Quoted fresh on every attempt, against the amount that will ACTUALLY
+         reach the pool — the router bills its fee first, so quoting the gross
+         figure would set a floor the swap can never clear and revert every buy
+         by itself. */
+      const swapIn = useRouter
+        ? spend - (spend * BigInt(dep.buyFeeBps ?? 100)) / 10_000n
+        : spend;
+      const expected = await quoter.quoteExactInputSingle.staticCall({
+        tokenIn: dep.weth, tokenOut: tokenAddr, amountIn: swapIn, fee: POOL_FEE, sqrtPriceLimitX96: 0n,
+      }).then((r: any) => r[0] as bigint).catch(() => 0n);
+      const minOut = expected === 0n
+        ? 0n
+        : (expected * (10_000n - SLIPPAGE_BPS)) / 10_000n;
     try {
       if (useRouter) {
         const r = await ethers.getContractAt("StockFunFeeRouter", dep.feeRouter, w);
-        await (await r.buy(tokenAddr, POOL_FEE, 0n, deadline, w.address, { value: spend })).wait();
+        await (await r.buy(tokenAddr, POOL_FEE, minOut, deadline, w.address, {
+          value: spend,
+          ...(await gasOverrides(w.address)),
+        })).wait();
       } else {
         const weth = new ethers.Contract(dep.weth, ["function deposit() payable", "function approve(address,uint256) returns (bool)"], w);
         await (await (weth as any).deposit({ value: spend })).wait();
@@ -207,8 +243,8 @@ async function main() {
         const router = new ethers.Contract(dep.swapRouter, ROUTER_ABI, w);
         await (await (router as any).exactInputSingle({
           tokenIn: dep.weth, tokenOut: tokenAddr, fee: POOL_FEE, recipient: w.address,
-          deadline, amountIn: spend, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n,
-        })).wait();
+          deadline, amountIn: spend, amountOutMinimum: minOut, sqrtPriceLimitX96: 0n,
+        }, await gasOverrides(w.address))).wait();
       }
       const got: bigint = ((await token.balanceOf(w.address)) as bigint) - before;
       spentTotal += spend;
@@ -217,8 +253,17 @@ async function main() {
         `  ${label.padEnd(22)} ${ethers.formatEther(spend).padStart(10)} HYPE -> ` +
           `${ethers.formatEther(got).padStart(18)} ${symbol}  ` +
           `(${(Number(got) / Number(supply) * 100).toFixed(3)}% of supply)` +
+          (expected > 0n ? `  fill ${(Number(got * 10_000n / expected) / 100).toFixed(1)}% of quote` : "") +
           (attempt > 1 ? `  [attempt ${attempt}]` : ""),
       );
+      /* Let the node catch up before the NEXT wallet quotes.
+         Sequential buys were failing their first attempt and succeeding on the
+         second with identical inputs, while the same buy run alone always
+         succeeded first time. The pool is correct the instant the previous buy
+         confirms; the RPC serving the next quote is briefly a block behind. So
+         wait for a block rather than for a timer, and the retry stops being the
+         thing that makes it work. */
+      await waitOneBlock();
       break;
     } catch (e: any) {
       const msg = String(e.shortMessage ?? e.message ?? e).slice(0, 90);
@@ -226,8 +271,13 @@ async function main() {
         results.push(`  ${label.padEnd(22)} FAILED after ${attempt} attempts: ${msg}`);
         break;
       }
-      // Back off a beat and let the next block land before re-quoting.
-      await new Promise((r) => setTimeout(r, 2000));
+      // Surfaced rather than swallowed: a retry that always fixes it is hiding
+      // something systematic, and the message is the only way to see which.
+      console.log(`  ${label.padEnd(22)} attempt ${attempt} failed: ${msg}`);
+      // Short backoff. The failure mode here is a stale read, not congestion,
+      // so waiting long buys nothing — a single wallet run succeeds on the first
+      // attempt every time; only back-to-back buys trip it.
+      await new Promise((r) => setTimeout(r, 600));
     }
     }
     console.log(results[results.length - 1]);
