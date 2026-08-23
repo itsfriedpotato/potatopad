@@ -65,9 +65,14 @@ const config: HardhatUserConfig = {
     hyperEvm: {
       url: process.env.HYPEREVM_RPC_URL || "https://rpc.hyperliquid.xyz/evm",
       chainId: 999,
+      // Falls back to the shared DEPLOYER_PRIVATE_KEY so a funded wallet works
+      // without a second env var; set HYPER_DEPLOYER_PRIVATE_KEY only to use a
+      // DIFFERENT key here than on Robinhood.
       accounts: process.env.HYPER_DEPLOYER_PRIVATE_KEY
         ? [process.env.HYPER_DEPLOYER_PRIVATE_KEY]
-        : [],
+        : process.env.DEPLOYER_PRIVATE_KEY
+          ? [process.env.DEPLOYER_PRIVATE_KEY]
+          : [],
     },
     // Robinhood Chain TESTNET (chainId 46630). NOTE: there is no canonical Uniswap
     // V3 deployment here, and no script in scripts/ currently provisions one, so a
