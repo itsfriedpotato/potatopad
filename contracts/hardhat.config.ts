@@ -134,7 +134,10 @@ const config: HardhatUserConfig = {
     // entry or `hardhat verify` fails outright.
     apiKey: {
       robinhoodMainnet: process.env.ETHERSCAN_API_KEY || "blockscout",
-      hyperEvm: process.env.HYPEREVM_ETHERSCAN_API_KEY || "blockscout",
+      // Etherscan V2 uses ONE key across every chain it serves, so this is the
+      // same key as mainnet's. There is no free-tier-less path: unlike
+      // Blockscout, V2 rejects a placeholder outright.
+      hyperEvm: process.env.ETHERSCAN_API_KEY || "",
       arcTestnet: process.env.ETHERSCAN_API_KEY || "blockscout",
       arcMainnet: process.env.ETHERSCAN_API_KEY || "blockscout",
     },
@@ -143,7 +146,12 @@ const config: HardhatUserConfig = {
         network: "hyperEvm",
         chainId: 999,
         urls: {
-          apiURL: "https://api.hyperevmscan.io/api",
+          // Etherscan V2, NOT hyperevmscan's own host. hyperevmscan is served by
+          // Etherscan's unified V2 API and its V1 endpoint now answers every
+          // request with "deprecated endpoint" — including verification, which
+          // fails as a confusing NOTOK rather than as anything about the source.
+          // Chain 999 is listed in the V2 chainlist with status 1.
+          apiURL: "https://api.etherscan.io/v2/api?chainid=999",
           browserURL: "https://hyperevmscan.io",
         },
       },

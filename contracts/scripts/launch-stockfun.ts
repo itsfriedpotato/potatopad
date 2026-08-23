@@ -26,6 +26,9 @@ import { gasOverrides, gasNote } from "./lib/bigBlockGas";
  *   NAME, SYMBOL   token identity            (default "test" / "TEST")
  *   CREATOR_BPS    creator cut of total fees (default 0, i.e. all to holders)
  *   DEV_BUY        HYPE spent buying at launch (default 0.02; capped by MAX_WALLET)
+ *   DEV_BUY_PCT    ...or a target % of supply, quoted against the opening price.
+ *                  Takes precedence over DEV_BUY. Above MAX_WALLET (2%) the
+ *                  launch reverts with DevBuyExceedsCap.
  *   IMAGE          image URI
  *
  * Run: npx hardhat run scripts/launch-stockfun.ts --network hyperEvm
@@ -51,10 +54,30 @@ async function main() {
   const name = process.env.NAME || "test";
   const symbol = process.env.SYMBOL || "TEST";
   const creatorBps = Number(process.env.CREATOR_BPS ?? 0);
-  const devBuy = ethers.parseEther(process.env.DEV_BUY || "0.02");
-
   const pad = await ethers.getContractAt("StockFunPad", dep.pad, signer);
   const [openFdv, bondFdv] = await Promise.all([pad.actualStartFdv(), pad.actualTopFdv()]);
+
+  /* A dev buy is denominated in HYPE, but "give me 1.5% of supply" is the
+     question people actually ask — and the answer changes with the curve's
+     opening price, so it cannot be a fixed number. Quoted here against the pool
+     the launch is ABOUT to open at, which is deterministic: the pad always
+     initialises at actualStartFdv, so the price is known before the pool exists. */
+  let devBuy = ethers.parseEther(process.env.DEV_BUY || "0.02");
+  if (process.env.DEV_BUY_PCT) {
+    const pct = Number(process.env.DEV_BUY_PCT);
+    if (!(pct > 0)) throw new Error(`DEV_BUY_PCT must be positive, got ${process.env.DEV_BUY_PCT}`);
+    if (pct >= 2) {
+      throw new Error(
+        `DEV_BUY_PCT ${pct}% is at or above the 2% MAX_WALLET anti-snipe cap; the launch would revert.`,
+      );
+    }
+    // Along a constant-liquidity curve the cost of the first `pct` of supply is
+    // very close to pct x openFdv. Rounded UP a touch so the quote does not land
+    // just short of the target on the tick it sits on.
+    devBuy = (openFdv * BigInt(Math.round(pct * 10_000)) * 102n) / (1_000_000n * 100n);
+    console.log(`dev buy   : targeting ${pct}% of supply`);
+  }
+
 
   console.log(`pad       : ${dep.pad}`);
   console.log(`creator   : ${signer.address}  (${ethers.formatEther(await ethers.provider.getBalance(signer.address))} HYPE)`);
