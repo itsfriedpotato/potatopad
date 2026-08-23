@@ -1,0 +1,153 @@
+import { ethers, network } from "hardhat";
+import * as fs from "fs";
+import * as path from "path";
+
+/**
+ * Deploys stock.fun — {StockFunPad} plus its token factories and fee locker —
+ * onto HyperEVM against HyperSwap V3.
+ *
+ * ## Read this before running it
+ *
+ * Three of the four deploys exceed HyperEVM's 3M small-block gas cap on their
+ * own (PotatoTokenFactory ~3.61M, PotatoPoorTokenFactory ~3.10M, StockFunPad
+ * ~5M). They are only includable in a BIG block, and eligibility is a per-address
+ * HyperCore flag that no EVM transaction can request. If the deployer does not
+ * have it, these transactions are not rejected — they simply never land.
+ *
+ * So this refuses to start without it. `scripts/enable-big-blocks.ts` sets it,
+ * and note the flag needs the address to exist on HyperCore first: an EVM
+ * balance is not an account, and a fresh wallet returns role "missing" until it
+ * has received a deposit there.
+ *
+ * Gas is not the constraint — the whole deploy is roughly 0.01 HYPE.
+ *
+ * Env:
+ *   TREASURY    fee recipient        (default: the deployer)
+ *   OWNER       blacklist admin      (default: TREASURY)
+ *   START_FDV   opening FDV in HYPE  (default 1.3)
+ *   BOND_FDV    bond FDV in HYPE     (default 23)
+ *
+ * Run: npx hardhat run scripts/deploy-stockfun.ts --network hyperEvm
+ */
+
+const HS = {
+  factory: "0xb1c0fa0b789320044a6f623cfe5ebda9562602e3",
+  positionManager: "0x6eDA206207c09e5428F281761DdC0D300851fBC8",
+  swapRouter: "0x4e2960a8cd19b467b82d26d83facb0fae26b094d",
+  weth: "0x5555555555555555555555555555555555555555", // WHYPE
+} as const;
+
+const POOL_FEE = 10_000;
+const EXPECTED_TICK_SPACING = 200n;
+const TOTAL_SUPPLY = ethers.parseEther("1000000000");
+const ANTI_SNIPE_BLOCKS = 20n;
+
+async function main() {
+  const net = await ethers.provider.getNetwork();
+  if (net.chainId !== 999n) throw new Error(`expected chainId 999, got ${net.chainId}`);
+
+  const [deployer] = await ethers.getSigners();
+  if (!deployer) throw new Error("no signer — set DEPLOYER_PRIVATE_KEY in contracts/.env");
+
+  // --- the two gates -------------------------------------------------------
+  const bigBlocks = await ethers.provider.send("eth_usingBigBlocks", [deployer.address]);
+  if (!bigBlocks) {
+    throw new Error(
+      `${deployer.address} does not have big blocks enabled.\n` +
+        `  Three of these deploys exceed the 3M small-block cap and would never be included.\n` +
+        `  Run: npx hardhat run scripts/enable-big-blocks.ts --network hyperEvm`,
+    );
+  }
+  const spacing = await new ethers.Contract(
+    HS.factory,
+    ["function feeAmountTickSpacing(uint24) view returns (int24)"],
+    ethers.provider,
+  ).feeAmountTickSpacing(POOL_FEE);
+  if (spacing !== EXPECTED_TICK_SPACING) {
+    throw new Error(`fee ${POOL_FEE} maps to spacing ${spacing}, expected ${EXPECTED_TICK_SPACING}`);
+  }
+
+  const treasury = process.env.TREASURY || deployer.address;
+  const owner = process.env.OWNER || treasury;
+  const startFdv = ethers.parseEther(process.env.START_FDV || "1.3");
+  const bondFdv = ethers.parseEther(process.env.BOND_FDV || "23");
+  const maxWallet = TOTAL_SUPPLY / 50n;
+
+  const bal = await ethers.provider.getBalance(deployer.address);
+  console.log(`network   : ${network.name} (999)`);
+  console.log(`deployer  : ${deployer.address}  (${ethers.formatEther(bal)} HYPE, big blocks ON)`);
+  console.log(`treasury  : ${treasury}`);
+  console.log(`owner     : ${owner}`);
+  console.log(`curve     : open ${ethers.formatEther(startFdv)} HYPE -> bond ${ethers.formatEther(bondFdv)} HYPE`);
+  console.log(`venue     : HyperSwap V3, fee ${POOL_FEE} (spacing ${spacing})\n`);
+
+  // The pad is the deployer's FOURTH transaction from here (registry,
+  // tokenFactory, poorFactory, pad), and the locker is the pad's first CREATE.
+  const nonce = await deployer.getNonce();
+  const padAddr = ethers.getCreateAddress({ from: deployer.address, nonce: nonce + 3 });
+  const lockerAddr = ethers.getCreateAddress({ from: padAddr, nonce: 1 });
+
+  const registry = await (await ethers.getContractFactory("PoorRegistry")).deploy(owner);
+  await registry.waitForDeployment();
+  console.log(`PoorRegistry           ${await registry.getAddress()}`);
+
+  const tokenFactory = await (await ethers.getContractFactory("PotatoTokenFactory")).deploy(
+    padAddr, HS.positionManager, lockerAddr, HS.weth, TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS,
+  );
+  await tokenFactory.waitForDeployment();
+  console.log(`PotatoTokenFactory     ${await tokenFactory.getAddress()}`);
+
+  const poorFactory = await (await ethers.getContractFactory("PotatoPoorTokenFactory")).deploy(
+    padAddr, HS.positionManager, lockerAddr, HS.weth, await registry.getAddress(),
+    TOTAL_SUPPLY, maxWallet, ANTI_SNIPE_BLOCKS,
+  );
+  await poorFactory.waitForDeployment();
+  console.log(`PotatoPoorTokenFactory ${await poorFactory.getAddress()}`);
+
+  const pad = await (await ethers.getContractFactory("StockFunPad")).deploy(
+    treasury, startFdv, bondFdv, ANTI_SNIPE_BLOCKS,
+    HS.factory, HS.positionManager, HS.weth, owner, [],
+    await registry.getAddress(), await tokenFactory.getAddress(), await poorFactory.getAddress(),
+  );
+  await pad.waitForDeployment();
+  const padAddress = await pad.getAddress();
+  if (padAddress.toLowerCase() !== padAddr.toLowerCase()) {
+    throw new Error(`pad landed at ${padAddress}, predicted ${padAddr} — factories point at the wrong pad`);
+  }
+  console.log(`StockFunPad            ${padAddress}`);
+  console.log(`PotatoFeeLocker        ${await pad.locker()}`);
+
+  const [actualStart, actualTop] = await Promise.all([pad.actualStartFdv(), pad.actualTopFdv()]);
+  const deployBlock = (await pad.deploymentTransaction()?.wait())?.blockNumber ?? 0;
+  console.log(`\nACTUAL open FDV : ${ethers.formatEther(actualStart)} HYPE (asked ${ethers.formatEther(startFdv)})`);
+  console.log(`ACTUAL bond FDV : ${ethers.formatEther(actualTop)} HYPE (asked ${ethers.formatEther(bondFdv)})`);
+  console.log(`deploy block    : ${deployBlock}`);
+
+  const out = {
+    network: network.name,
+    chainId: 999,
+    venue: "hyperswap",
+    pad: padAddress,
+    locker: await pad.locker(),
+    tokenFactory: await tokenFactory.getAddress(),
+    poorTokenFactory: await poorFactory.getAddress(),
+    poorRegistry: await registry.getAddress(),
+    deployBlock,
+    treasury,
+    owner,
+    poolFee: POOL_FEE,
+    tickSpacing: Number(spacing),
+    actualStartFdv: actualStart.toString(),
+    actualTopFdv: actualTop.toString(),
+    ...HS,
+  };
+  const file = path.join(__dirname, "..", `deployments.stockfun.${network.name}.json`);
+  fs.writeFileSync(file, JSON.stringify(out, null, 2));
+  console.log(`\nwrote ${file}`);
+  console.log(`\nLaunch a token:  PAD=${padAddress} npx hardhat run scripts/launch-stockfun.ts --network hyperEvm`);
+}
+
+main().catch((e) => {
+  console.error(String(e.message ?? e).slice(0, 600));
+  process.exitCode = 1;
+});
