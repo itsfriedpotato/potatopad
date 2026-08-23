@@ -24,8 +24,14 @@ import * as path from "path";
  * Env:
  *   TREASURY    fee recipient        (default: the deployer)
  *   OWNER       blacklist admin      (default: TREASURY)
- *   START_FDV   opening FDV in HYPE  (default 1.3)
- *   BOND_FDV    bond FDV in HYPE     (default 23)
+ *   START_FDV   opening FDV in HYPE  (default 32, ~$2.5k)
+ *   BOND_FDV    bond FDV in HYPE     (default 526, ~$41k)
+ *
+ * The defaults are denominated in HYPE and were NOT carried over from the
+ * Uniswap pads. potato.fm opens at 1.383 ETH, which is ~$2,600; reusing "1.3"
+ * here bought ~$102, because HYPE is ~$78 and ETH is ~$1,880. Same number,
+ * twentieth of the market cap. If HYPE moves a lot, move these — the FDVs are
+ * immutable once the pad is deployed.
  *
  * Run: npx hardhat run scripts/deploy-stockfun.ts --network hyperEvm
  */
@@ -75,8 +81,8 @@ async function main() {
 
   const treasury = process.env.TREASURY || deployer.address;
   const owner = process.env.OWNER || treasury;
-  const startFdv = ethers.parseEther(process.env.START_FDV || "1.3");
-  const bondFdv = ethers.parseEther(process.env.BOND_FDV || "23");
+  const startFdv = ethers.parseEther(process.env.START_FDV || "32");
+  const bondFdv = ethers.parseEther(process.env.BOND_FDV || "526");
   const maxWallet = TOTAL_SUPPLY / 50n;
 
   const bal = await ethers.provider.getBalance(deployer.address);
