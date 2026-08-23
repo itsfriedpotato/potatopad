@@ -21,9 +21,14 @@ import * as path from "path";
  *
  * Gas is not the constraint — the whole deploy is roughly 0.01 HYPE.
  *
- * Env:
- *   TREASURY    fee recipient        (default: the deployer)
- *   OWNER       blacklist admin      (default: TREASURY)
+ * Env, in precedence order:
+ *   STOCKFUN_TREASURY -> TREASURY -> the deployer   fee recipient
+ *   STOCKFUN_OWNER    -> OWNER    -> treasury       blacklist admin
+ *
+ * The STOCKFUN_ prefix exists so this pad can be pointed somewhere else without
+ * touching potato.fm or higher.fm. Those read the bare TREASURY / OWNER from the
+ * same .env, so changing one for stock.fun would silently move the next
+ * Robinhood deploy's fees as well.
  *   START_FDV_USD  opening FDV in DOLLARS (default 2500)
  *   BOND_FDV_USD   bond FDV in DOLLARS    (default 41000)
  *   START_FDV / BOND_FDV  raw HYPE overrides, skipping the conversion
@@ -139,8 +144,8 @@ async function main() {
     throw new Error(`fee ${POOL_FEE} maps to spacing ${spacing}, expected ${EXPECTED_TICK_SPACING}`);
   }
 
-  const treasury = process.env.TREASURY || deployer.address;
-  const owner = process.env.OWNER || treasury;
+  const treasury = process.env.STOCKFUN_TREASURY || process.env.TREASURY || deployer.address;
+  const owner = process.env.STOCKFUN_OWNER || process.env.OWNER || treasury;
   const { startFdv, bondFdv, hypeUsd } = await resolveFdvs();
   const maxWallet = TOTAL_SUPPLY / 50n;
 

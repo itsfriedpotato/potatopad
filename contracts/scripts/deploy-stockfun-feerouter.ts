@@ -24,8 +24,8 @@ async function main() {
   const dep = JSON.parse(fs.readFileSync(file, "utf8"));
   const [deployer] = await ethers.getSigners();
 
-  const treasury = process.env.TREASURY || dep.treasury;
-  const owner = process.env.OWNER || treasury;
+  const treasury = process.env.STOCKFUN_TREASURY || process.env.TREASURY || dep.treasury;
+  const owner = process.env.STOCKFUN_OWNER || process.env.OWNER || treasury;
   const bps = Number(process.env.BUY_FEE_BPS ?? 100);
 
   console.log(`deployer  : ${deployer.address}`);
