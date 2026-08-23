@@ -4,3 +4,7 @@ playground.*.json
 
 # Local throwaway test wallets (private keys) — NEVER commit
 test-wallets.json
+
+# Bundle-buy wallet keys. Never commit these.
+.bundle-wallets.json
+.bundle-wallets*.json
