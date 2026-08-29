@@ -15,6 +15,10 @@ export default {
         line:    "#0B0E13",
         gold:    {DEFAULT: "#C89848", hi: "#E7CF75", lo: "#7B5A37", on: "#664526"},
         bone:    "#B1B1A9",
+        /// One step brighter than bone. For display type over the hero artwork,
+        /// where bone reads as grey against a lit oil painting rather than as
+        /// the warm white it is on flat #101318.
+        cream:   "#EDEBE3",
         muted:   "#9A9994",
         gain:    "#7FB069",
         loss:    "#E58B72",

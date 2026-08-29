@@ -1,0 +1,64 @@
+import Image from "next/image";
+import Link from "next/link";
+
+export const metadata = {
+  title: "You missed the boat | The Ark",
+};
+
+/// 404.
+///
+/// The art is the painting's own crying emoji, standing on the shore while the
+/// gangplank is still up. It is the one frame in the source that already means
+/// "did not make it", so nothing had to be invented for it.
+///
+/// Aiming for funny rather than apologetic: a 404 is a dead end either way, and
+/// the brand's whole line is that everyone gets aboard, so the joke writes
+/// itself when a page does not. The escape routes stay obvious regardless -
+/// nobody should have to enjoy the joke to find their way out.
+export default function NotFound() {
+  return (
+    <main className="mx-auto max-w-[1180px] px-10 py-10">
+      <div className="relative overflow-hidden rounded-[12px] border border-line">
+        <Image
+          src="/brand/ark-404.jpg"
+          alt="The meme procession boarding the ark, with a crying emoji left behind on the shore"
+          width={1440}
+          height={831}
+          priority
+          className="h-[380px] w-full object-cover object-[62%_46%] sm:h-[440px]"
+        />
+
+        <div
+          className="absolute inset-0 flex flex-col justify-end px-6 pb-8 sm:justify-center sm:px-12 sm:pb-0"
+          style={{textShadow: "0 2px 18px rgba(10,12,16,0.95), 0 1px 3px rgba(10,12,16,0.9)"}}
+        >
+          <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-gold">Error 404</p>
+
+          <h1 className="max-w-[16ch] font-display text-[34px] leading-[1.03] tracking-[-0.01em] text-cream sm:text-[46px] lg:text-[54px]">
+            You missed the boat.
+          </h1>
+
+          <p className="mt-4 max-w-[46ch] font-display text-[16px] leading-relaxed text-bone sm:text-[19px]">
+            This page never boarded. Whatever was here is somewhere under forty days of
+            water by now.
+          </p>
+
+          <div className="mt-7 flex flex-wrap gap-3">
+            <Link
+              href="/"
+              className="rounded-[6px] bg-gold px-[22px] py-[11px] text-[14px] font-medium text-gold-on transition-colors hover:bg-gold-hi"
+            >
+              Back to the board
+            </Link>
+            <Link
+              href="/launches"
+              className="rounded-[6px] border border-gold-lo px-[22px] py-[11px] text-[14px] text-bone transition-colors hover:border-gold hover:text-cream"
+            >
+              See what did board
+            </Link>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

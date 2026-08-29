@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {GraduatedSeal} from "@/components/GraduatedSeal";
 import {ProgressBar} from "@/components/ProgressBar";
 import {formatCompactUsd} from "@/lib/arc";
@@ -17,7 +18,14 @@ type BoardToken = {
   /// Bare symbol, no leading $. The $ is presentation and belongs in the view.
   ticker: string;
   marketCapUsdc6: bigint;
+  /// Traded value over 24h, both sides, 6dp. Derivable from the pool's Swap
+  /// events without an indexer, which matters because GeckoTerminal does not
+  /// index Arc.
+  volume24hUsdc6: bigint;
   change24hBps: number;
+  /// Unix seconds. Sorting by "newest" needs a launch time, and boardingBps is
+  /// not a proxy for it: a slow launch can sit below a fast one for days.
+  launchedAt: number;
   /// Bonding-curve fill, 0 to 10_000.
   boardingBps: number;
   /// Derivable from boardingBps === 10_000, but a real read returns it on its
@@ -39,6 +47,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Cubit",
     ticker: "CUBIT",
     marketCapUsdc6: 1_284_500_000_000n,
+    volume24hUsdc6: 398195000000n,
+    launchedAt: 1788026400,
     change24hBps: 624,
     boardingBps: 10_000,
     graduated: true,
@@ -48,6 +58,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Gopher Wood",
     ticker: "GOPHER",
     marketCapUsdc6: 61_400_000_000n,
+    volume24hUsdc6: 47278000000n,
+    launchedAt: 1787943600,
     change24hBps: -318,
     boardingBps: 8_740,
     graduated: false,
@@ -57,6 +69,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Ararat",
     ticker: "ARARAT",
     marketCapUsdc6: 38_900_000_000n,
+    volume24hUsdc6: 5446000000n,
+    launchedAt: 1788022800,
     change24hBps: 1_842,
     boardingBps: 6_120,
     graduated: false,
@@ -66,6 +80,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Olive Dove",
     ticker: "DOVE",
     marketCapUsdc6: 27_450_000_000n,
+    volume24hUsdc6: 14274000000n,
+    launchedAt: 1787770800,
     change24hBps: 405,
     boardingBps: 4_980,
     graduated: false,
@@ -75,6 +91,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Raven",
     ticker: "RAVEN",
     marketCapUsdc6: 412_000_000_000n,
+    volume24hUsdc6: 24720000000n,
+    launchedAt: 1788028200,
     change24hBps: -472,
     boardingBps: 10_000,
     graduated: true,
@@ -84,6 +102,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Wojak Afloat",
     ticker: "WOJAK",
     marketCapUsdc6: 19_800_000_000n,
+    volume24hUsdc6: 18612000000n,
+    launchedAt: 1787425200,
     change24hBps: -1_104,
     boardingBps: 3_660,
     graduated: false,
@@ -93,6 +113,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Missed The Boat",
     ticker: "UNICORN",
     marketCapUsdc6: 14_200_000_000n,
+    volume24hUsdc6: 3266000000n,
+    launchedAt: 1787986800,
     change24hBps: 12_480,
     boardingBps: 2_870,
     graduated: false,
@@ -102,6 +124,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Rain Check",
     ticker: "RAINCHK",
     marketCapUsdc6: 9_640_000_000n,
+    volume24hUsdc6: 3952400000n,
+    launchedAt: 1787857200,
     change24hBps: 0,
     boardingBps: 1_930,
     graduated: false,
@@ -111,6 +135,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Forty Days",
     ticker: "FLOOD",
     marketCapUsdc6: 7_310_000_000n,
+    volume24hUsdc6: 4970800000n,
+    launchedAt: 1788008400,
     change24hBps: 268,
     boardingBps: 1_180,
     graduated: false,
@@ -120,6 +146,8 @@ const BOARD_TOKENS: readonly BoardToken[] = [
     name: "Plank Holder",
     ticker: "PLANK",
     marketCapUsdc6: 5_050_000_000n,
+    volume24hUsdc6: 555500000n,
+    launchedAt: 1788029100,
     change24hBps: -2_015,
     boardingBps: 640,
     graduated: false,
@@ -264,6 +292,17 @@ function TokenCard({token}: {token: BoardToken}) {
   );
 }
 
+const toRow = (t: BoardToken): BoardRow => ({
+  address: t.address,
+  ticker: t.ticker,
+  marketCapUsdc6: t.marketCapUsdc6.toString(),
+  volume24hUsdc6: t.volume24hUsdc6.toString(),
+  change24hBps: t.change24hBps,
+  boardingBps: t.boardingBps,
+  graduated: t.graduated,
+  launchedAt: t.launchedAt,
+});
+
 export default function BoardPage() {
   return (
     <main className="mx-auto max-w-[1180px] px-10">
@@ -303,25 +342,28 @@ export default function BoardPage() {
             className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0"
             style={{textShadow: "0 2px 18px rgba(10,12,16,0.95), 0 1px 3px rgba(10,12,16,0.9)"}}
           >
-            <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-bone sm:text-[36px] lg:text-[42px]">
+            <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[36px] lg:text-[42px]">
               Every meme gets a seat.
             </h1>
-            <p className="mt-3 font-display text-[15px] text-muted sm:text-[18px] lg:text-[20px]">
+            <p className="mt-3 font-display text-[15px] text-bone sm:text-[18px] lg:text-[20px]">
               The launchpad that carries them through the flood.
             </p>
           </div>
         </div>
       </section>
 
-      {/* A list rather than bare divs, so the count is announced before the
-          cards are read out one by one. */}
-      <ul className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-        {BOARD_TOKENS.map((token) => (
-          <li key={token.address}>
-            <TokenCard token={token} />
-          </li>
-        ))}
-      </ul>
+      {/* Two things cross the boundary here and both are deliberate. The rows
+          are STRINGIFIED because bigint cannot be passed to a client component
+          and throws at render. The cards are passed ALREADY RENDERED because a
+          render prop cannot be passed either, and rendered elements can, which
+          keeps the card markup server-side and puts only the filtering on the
+          client. */}
+      <BoardControls
+        rows={BOARD_TOKENS.map(toRow)}
+        cards={Object.fromEntries(
+          BOARD_TOKENS.map((t) => [t.address, <TokenCard key={t.address} token={t} />])
+        )}
+      />
     </main>
   );
 }
