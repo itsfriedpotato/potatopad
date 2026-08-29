@@ -49,3 +49,35 @@ export function formatCompactUsd(usdc6: bigint): string {
   // the number does not have.
   return `$${Math.round(n).toLocaleString("en-US")}`;
 }
+
+/// Render a price held as "USDC 6dp-units per whole token, scaled by 1e18",
+/// which is what the Arc token index stores. Divide by 1e24 for dollars.
+///
+/// Fixed decimal places do not work across this range. The index carries both
+/// tokens priced in dollars and memecoins priced around 1e-9 USD, and any dp
+/// wide enough for the second is absurd for the first. So this switches on
+/// magnitude and keeps four significant digits either way.
+export function formatTokenPrice(priceUsdc6X18: string): string {
+  const p = BigInt(priceUsdc6X18);
+  if (p === 0n) return "-";
+
+  // 1e24 scale down to dollars, done in fixed point so a sub-cent price does
+  // not lose its leading digits to float rounding on the way in.
+  const DOLLARS = 10n ** 24n;
+  const whole = p / DOLLARS;
+  if (whole > 0n) {
+    const cents = (p % DOLLARS) / 10n ** 22n; // two dp
+    return `$${whole.toLocaleString("en-US")}.${cents.toString().padStart(2, "0")}`;
+  }
+
+  // Under a dollar: find the first significant digit and show four from there,
+  // so 0.00000000123 reads as $0.000000001230 rather than $0.00.
+  let lead = 0;
+  let rest = p;
+  while (rest < DOLLARS / 10n && lead < 18) {
+    rest *= 10n;
+    lead++;
+  }
+  const digits = ((rest * 10_000n) / DOLLARS).toString().padStart(4, "0").slice(0, 4);
+  return `$0.${"0".repeat(lead)}${digits}`;
+}

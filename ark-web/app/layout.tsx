@@ -23,6 +23,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
           <span className="ml-auto flex gap-6">
             <a href="/" className="hover:text-bone">Board</a>
             <a href="/launches" className="hover:text-bone">Launches</a>
+            <a href="/tokens" className="hover:text-bone">Arc tokens</a>
             <a href="/docs" className="hover:text-bone">Docs</a>
           </span>
         </footer>

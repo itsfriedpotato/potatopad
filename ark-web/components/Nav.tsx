@@ -14,6 +14,7 @@ export function Nav() {
         <nav className="flex items-center gap-9 text-[15px] text-muted">
           <Link href="/" className="hover:text-bone transition-colors">Board</Link>
           <Link href="/launches" className="hover:text-bone transition-colors">Launches</Link>
+          <Link href="/tokens" className="hover:text-bone transition-colors">Arc tokens</Link>
           <Link href="/docs" className="hover:text-bone transition-colors">Docs</Link>
         </nav>
 

@@ -45,7 +45,18 @@ let RPC = process.env.ARC_RPC_URL || "https://rpc.arc-scan.org";
 let rpcId = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/// Retry counters, reported at the end of a run.
+///
+/// Rate limiting used to be invisible here: the catch-all below swallowed the
+/// 429 and retried on a 250/500/1000/2000/4000ms ladder, so a throttled run
+/// looked like a slow chain rather than a throttled client. The difference
+/// matters - one is fixed by waiting, the other by changing endpoint - and
+/// nothing on screen distinguished them. A run that is being throttled should
+/// say so.
+export const rpcStats = {calls: 0, retries: 0, rateLimited: 0};
+
 async function rpc(method, params, attempt = 0) {
+  if (attempt === 0) rpcStats.calls++;
   try {
     const res = await fetch(RPC, {
       method: "POST",
@@ -53,11 +64,21 @@ async function rpc(method, params, attempt = 0) {
       body: JSON.stringify({jsonrpc: "2.0", id: ++rpcId, method, params}),
     });
     const body = await res.json();
-    if (body.error) throw new Error(`${method}: ${body.error.message}`);
+    if (body.error) {
+      const err = new Error(`${method}: ${body.error.message}`);
+      // -32005 is the JSON-RPC "limit exceeded" code, and the node hands back
+      // the wait it actually wants. Honour it instead of guessing a backoff.
+      if (body.error.code === -32005 || res.status === 429) {
+        err.retryAfterMs = (body.error.data?.retry_after_seconds ?? 1) * 1000;
+      }
+      throw err;
+    }
     return body.result;
   } catch (e) {
     if (attempt >= 5) throw e;
-    await sleep(250 * 2 ** attempt);
+    rpcStats.retries++;
+    if (e.retryAfterMs) rpcStats.rateLimited++;
+    await sleep(e.retryAfterMs ?? 250 * 2 ** attempt);
     return rpc(method, params, attempt + 1);
   }
 }
@@ -142,16 +163,27 @@ async function main() {
   const topN = Number(flag("--top", "0"));
 
   const latest = BigInt(await rpc("eth_blockNumber", []));
+  const isFull = args.includes("--full");
   let prev = {cursor: null, pools: []};
-  if (!args.includes("--full") && fs.existsSync(statePath)) {
+  if (!isFull && fs.existsSync(statePath)) {
     prev = JSON.parse(fs.readFileSync(statePath, "utf8"));
   }
+
+  // A --full rescan must not be able to destroy a complete index. It starts from
+  // block zero with an empty pool list, so its early checkpoints hold FEWER pools
+  // than the file already on disk - writing those straight to `statePath` throws
+  // away a finished scan the moment a rerun reaches its first checkpoint, and the
+  // damage is silent because the file still looks well-formed. So a full rescan
+  // checkpoints to a sibling and only takes over the real path once it has run to
+  // completion. An interrupted --full then costs its own progress and nothing else.
+  const checkpointPath = isFull ? statePath + ".partial" : statePath;
   const from = prev.cursor ? BigInt(prev.cursor) + 1n : FACTORY_DEPLOY_BLOCK;
 
   const pages = Number((latest - from) / MAX_SPAN) + 1;
   process.stderr.write(`scanning PoolCreated ${from}..${latest} (${pages} request${pages === 1 ? "" : "s"})\n`);
 
   let fresh = [];
+  let completed = false;
   try {
     fresh = await scanPools(
       from,
@@ -160,10 +192,11 @@ async function main() {
         if (pages > 5) process.stderr.write(`\r  ${e}/${to}  ${prev.pools.length + n} pools`);
       },
       (upTo, sofar) => {
-        fs.writeFileSync(statePath, JSON.stringify({cursor: String(upTo), pools: [...prev.pools, ...sofar]}));
+        fs.writeFileSync(checkpointPath, JSON.stringify({cursor: String(upTo), pools: [...prev.pools, ...sofar]}));
       }
     );
     if (pages > 5) process.stderr.write("\n");
+    completed = true;
   } catch (err) {
     // Persist what we got. A partial scan that can be resumed beats losing 1,600
     // requests of progress to one dropped response.
@@ -172,8 +205,18 @@ async function main() {
   }
 
   const allPools = [...prev.pools, ...fresh];
-  fs.writeFileSync(statePath, JSON.stringify({cursor: String(latest), pools: allPools}));
-  process.stderr.write(`  ${allPools.length} pools known\n`);
+
+  // Only a scan that reached `latest` may claim `latest`. Writing the cursor
+  // unconditionally is what this used to do, and it made the line above a lie:
+  // the message said "re-run to continue" while the file it wrote said the range
+  // was already covered, so the rerun skipped the blocks the failure had just
+  // eaten. The last checkpoint is the honest cursor after an interruption, and
+  // it is already on disk - leave it alone rather than stamping it complete.
+  if (completed) {
+    fs.writeFileSync(statePath, JSON.stringify({cursor: String(latest), pools: allPools}));
+    if (isFull && fs.existsSync(checkpointPath)) fs.unlinkSync(checkpointPath);
+  }
+  process.stderr.write(`  ${allPools.length} pools known${completed ? "" : " (partial)"}\n`);
 
   // Only USDC-quoted pools give a market cap in dollars. A token/token pool is a
   // real market but cannot be priced without a path to the quote, and inventing
@@ -193,7 +236,21 @@ async function main() {
   process.stderr.write(`  pricing ${byToken.size} tokens\n`);
   const rows = [];
   let done = 0;
-  for (const [token, pools] of byToken) {
+
+  // Priced with a bounded worker pool rather than one token at a time. Each token
+  // costs four metadata reads plus three per pool, so a serial pass over several
+  // thousand tokens is tens of thousands of sequential round trips and runs for
+  // most of an hour. The tokens are independent, so the only reason it was serial
+  // was that a `for` loop is the shortest thing to write.
+  //
+  // The cap is the point. Unbounded `Promise.all` over every token would open
+  // thousands of concurrent requests and get the whole run rate-limited - which
+  // has already cost this project a debugging session once, when a background
+  // scan of mine throttled both RPCs and surfaced as five phantom test failures.
+  const PRICE_CONCURRENCY = 8;
+  const queue = [...byToken.entries()];
+
+  const priceOne = async ([token, pools]) => {
     try {
       const [nameR, symR, decR, supR] = await Promise.all([
         call(token, "0x06fdde03"), call(token, "0x95d89b41"),
@@ -204,18 +261,21 @@ async function main() {
 
       let best = null;
       for (const p of pools) {
-        const [slot0, liqR, usdcBal] = await Promise.all([
+        // `pool.liquidity()` used to be fetched here into a `liquidity` field
+        // that nothing ever read - the depth ranking and the reported figure
+        // both come from `depth` below. It cost one RPC call per pool on a
+        // rate-limited endpoint, several thousand times per run.
+        const [slot0, usdcBal] = await Promise.all([
           call(p.pool, "0x3850c7bd"),
-          call(p.pool, "0x1a686502"),
           call(USDC, "0x70a08231" + p.pool.slice(2).padStart(64, "0")),
         ]);
         const sqrtP = BigInt("0x" + slot0.slice(2, 66));
         const depth = BigInt(usdcBal); // 6dp USDC actually sitting in the pool
         if (!best || depth > best.depth) {
-          best = {pool: p.pool, fee: p.fee, sqrtP, liquidity: BigInt(liqR), depth, block: p.block};
+          best = {pool: p.pool, fee: p.fee, sqrtP, depth, block: p.block};
         }
       }
-      if (!best || best.sqrtP === 0n) continue;
+      if (!best || best.sqrtP === 0n) return;
 
       const usdcIsToken0 = BigInt(USDC) < BigInt(token);
       const priceX18 = usdcPerTokenX18(best.sqrtP, usdcIsToken0, decimals);
@@ -239,8 +299,22 @@ async function main() {
       // one bad token must not abort an index of hundreds.
     }
     if (++done % 25 === 0) process.stderr.write(`\r  priced ${done}/${byToken.size}`);
+  };
+
+  await Promise.all(
+    Array.from({length: PRICE_CONCURRENCY}, async () => {
+      while (queue.length) await priceOne(queue.pop());
+    })
+  );
+  process.stderr.write(`\r  priced ${done}/${byToken.size}, ${rows.length} listable\n`);
+
+  if (rpcStats.rateLimited > 0) {
+    const pct = ((rpcStats.rateLimited / Math.max(1, rpcStats.calls)) * 100).toFixed(1);
+    process.stderr.write(
+      `  THROTTLED: ${rpcStats.rateLimited} of ${rpcStats.calls} calls rate-limited (${pct}%).\n` +
+        `  This run was slow because of the endpoint, not the chain. Try --rpc with another node.\n`
+    );
   }
-  process.stderr.write(`\r  priced ${done}/${byToken.size}\n`);
 
   rows.sort((a, b) => {
     const d = BigInt(b.marketCapUsdc6) - BigInt(a.marketCapUsdc6);
