@@ -336,13 +336,25 @@ contract ArkLifecycleTest is ArcPoolFixture {
     /// @dev Five percent of the pool's in-range virtual reserve of one side,
     ///      derived here INDEPENDENTLY of the contracts under test.
     ///
-    ///      The 500 and 10_000 are written as literals on purpose rather than
-    ///      read from ArkConstants. Reading the constant would make this test
-    ///      agree with any value someone puts there, including a wrong one, and
-    ///      the whole point is to fail loudly when the shared cap changes or when
-    ///      one of the two call sites reintroduces a local copy. If you are
-    ///      changing MAX_PRICE_IMPACT_BPS deliberately, updating this literal is
-    ///      the conscious second step that proves you meant it.
+    ///      DO NOT "FIX" THIS TO READ ArkConstants. The 500 and 10_000 are
+    ///      literals on purpose. Reading the constant would make this test agree
+    ///      with whatever value someone puts there, including a wrong one, and
+    ///      the whole point is to fail when the shared cap moves and nobody
+    ///      re-derives the 3x margin it is supposed to keep over the 85% floor.
+    ///      Changing MAX_PRICE_IMPACT_BPS deliberately should require updating
+    ///      this literal too: that second, conscious edit is the evidence it was
+    ///      meant.
+    ///
+    ///      This looks like a duplicate of the cap assertions in
+    ///      ArkTaxProcessor.t.sol and is not. They are complements and BOTH must
+    ///      stay:
+    ///
+    ///        - those derive from ArkConstants, so they fail when a CALL SITE
+    ///          stops tracking the constant (a local copy creeping back in)
+    ///        - this hardcodes the value, so it fails when the CONSTANT ITSELF
+    ///          moves and the derivation behind it is not revisited
+    ///
+    ///      Delete either and the corresponding failure becomes silent.
     function _fivePercentOfReserve(address pool, bool wantToken0) internal view returns (uint256) {
         (uint160 sqrtP,,,,,,) = IUniswapV3Pool(pool).slot0();
         uint256 budget = (uint256(IUniswapV3Pool(pool).liquidity()) * 500) / 10_000;
