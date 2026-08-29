@@ -12,3 +12,8 @@ lib/
 remappings.txt
 
 .env
+
+# Watcher runtime state and the live config, which carries a webhook URL.
+tools/.watch-state.json
+.watch-state.json
+tools/watch.config.json

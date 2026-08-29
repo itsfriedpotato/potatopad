@@ -1,0 +1,18 @@
+{
+  "rpc": "https://rpc.arc-scan.org",
+  "intervalSec": 60,
+  "emptyPoolGraceSec": 300,
+  "swapBackOverdueSec": 3600,
+  "bigHolderBps": 300,
+  "webhook": null,
+  "state": ".watch-state.json",
+  "tokens": [
+    {
+      "token": "0x15E1c3CF08ef196eABFB9E9ABbf90b41ed56A1eb",
+      "pool": "0xEC04445C2080ca83049Db6279Ea40D0f1f42f7C3",
+      "processor": "0xcBd86D93e6EEf7081dd78AC311cb83841b96AebC",
+      "tracker": "0x75c09F9438D85bfea0cD7E6fA40215de3569edC5",
+      "exempt": ["0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4"]
+    }
+  ]
+}
