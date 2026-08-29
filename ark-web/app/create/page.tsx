@@ -34,6 +34,8 @@ type Alloc = {creator: number; buyback: number; dividends: number};
 type FormState = {
   name: string;
   ticker: string;
+  website: string;
+  x: string;
   buyTax: number;
   sellTax: number;
   alloc: Alloc;
@@ -46,6 +48,8 @@ function initialState(): FormState {
   return {
     name: "",
     ticker: "",
+    website: "",
+    x: "",
     // Both start at the floor: the smallest configuration that is still a tax
     // token. A creator who wants more moves the slider deliberately, which is
     // the right way round for a number that can never be raised after launch.
@@ -60,6 +64,23 @@ function initialState(): FormState {
 }
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+/// A bare domain is what people actually type, so assume https rather than
+/// rejecting it. Returns "" for empty input; both fields are optional.
+const normaliseUrl = (raw: string): string => {
+  const v = raw.trim();
+  if (v === "") return "";
+  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+};
+
+/// Reduces @name, name, x.com/name and twitter.com/name to the bare handle, so
+/// whatever the creator pastes indexes the same way.
+const normaliseHandle = (raw: string): string => {
+  const v = raw.trim().replace(/^@/, "");
+  if (v === "") return "";
+  const m = v.match(/^(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/@?([A-Za-z0-9_]{1,15})/i);
+  return m ? m[1] : v;
+};
 const round = (n: number, dp: number) => Number(n.toFixed(dp));
 
 /* ------------------------------------------------------------------ */
@@ -121,6 +142,12 @@ export default function CreatePage() {
     const payload = {
       name: form.name.trim(),
       ticker: form.ticker.trim(),
+      // Socials ride along in the launch event for indexers rather than being
+      // stored on the token, which is how potato.fm's TokenMeta already works.
+      // Normalised once here so an indexer never has to guess what "@name" vs
+      // "x.com/name" meant.
+      website: normaliseUrl(form.website),
+      x: normaliseHandle(form.x),
       // Basis points on chain; the UI talks in whole percent.
       buyTaxBps: Math.round(form.buyTax * 100),
       sellTaxBps: Math.round(form.sellTax * 100),
@@ -163,12 +190,41 @@ export default function CreatePage() {
               <input
                 type="text"
                 value={form.ticker}
-                // Tickers are shouted everywhere else on the site, so normalise at
-                // the source instead of casing it in six render paths later.
-                onChange={(e) => set("ticker", e.target.value.toUpperCase().replace(/\s/g, ""))}
+                // Whitespace is stripped because a ticker containing a space is
+                // not a ticker. Case is NOT touched: it is the creator's to
+                // choose, and forcing it here would silently rewrite a
+                // deliberate lowercase or mixed-case name. Display styling
+                // elsewhere can shout; the stored value should not.
+                onChange={(e) => set("ticker", e.target.value.replace(/\s/g, ""))}
                 placeholder="GRUMPY"
                 maxLength={10}
                 className={`${inputClass} font-display text-[17px] tracking-[0.04em]`}
+              />
+            </Field>
+          </div>
+
+          <div className="mt-5 grid gap-5 sm:grid-cols-2">
+            <Field label="Website (optional)">
+              <input
+                type="text"
+                inputMode="url"
+                value={form.website}
+                onChange={(e) => set("website", e.target.value.trim())}
+                placeholder="grumpycat.fun"
+                maxLength={100}
+                className={inputClass}
+              />
+            </Field>
+            <Field label="X (optional)">
+              <input
+                type="text"
+                value={form.x}
+                // Accepts @handle, a bare handle, or a full URL; normalising is
+                // left to submit so the field never fights the person typing.
+                onChange={(e) => set("x", e.target.value.trim())}
+                placeholder="@grumpycat"
+                maxLength={100}
+                className={inputClass}
               />
             </Field>
           </div>
