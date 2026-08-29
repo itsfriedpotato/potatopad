@@ -9,6 +9,37 @@ body {
   color: #B1B1A9;
 }
 
+/*
+  The storm. Fixed and full-bleed so the page scrolls over the weather rather
+  than dragging it along, which is what makes it read as a backdrop instead of a
+  very tall banner.
+
+  Two layers on purpose. The image carries the cloud and the lightning; the
+  gradient over it is a scrim that pins the top back so the navbar keeps its
+  contrast and fades the whole thing into flat page colour by the time the
+  content starts. Baking that darkening into the JPEG instead would mean
+  regenerating the asset every time the balance needs a nudge.
+
+  z-index -1 and pointer-events none: it must never sit above content and must
+  never eat a click.
+*/
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(16, 19, 24, 0.82) 0%,
+      rgba(16, 19, 24, 0.62) 22%,
+      rgba(16, 19, 24, 0.88) 58%,
+      #101318 88%
+    ),
+    url("/brand/ark-storm.jpg") center top / cover no-repeat;
+}
+
 /* The one component the brand actually hangs on. Gold fill on a dark track,
    used for bonding-curve progress (BOARDING) and reused verbatim for the
    next-liquidation bar on the token page. */

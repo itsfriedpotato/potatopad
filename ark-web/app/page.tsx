@@ -288,14 +288,21 @@ export default function BoardPage() {
           {/* The scrim runs across at desktop, where there is room to the left
               of the ark, and turns to run up the frame on narrow screens, where
               there is not and the type drops to the bottom instead. */}
-          <div className="absolute inset-0 bg-gradient-to-t from-page/95 via-page/75 via-40% to-page/10 sm:bg-gradient-to-r" />
+          <div className="absolute inset-0 bg-gradient-to-t from-page/95 via-page/70 via-45% to-page/5 sm:bg-gradient-to-r sm:from-page/94 sm:via-page/40 sm:via-48% sm:to-transparent" />
           <div
             aria-hidden="true"
             className="absolute inset-0 opacity-[0.04] mix-blend-overlay"
             style={{backgroundImage: HERO_GRAIN}}
           />
 
-          <div className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0">
+          {/* Shadowed rather than scrimmed harder. The type crosses the meme
+              procession, which is midtone, so a heavier gradient would be
+              needed to carry it and that buys legibility by hiding the picture.
+              A shadow costs the artwork nothing. */}
+          <div
+            className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0"
+            style={{textShadow: "0 2px 18px rgba(10,12,16,0.95), 0 1px 3px rgba(10,12,16,0.9)"}}
+          >
             <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-bone sm:text-[36px] lg:text-[42px]">
               Every meme gets a seat.
             </h1>
