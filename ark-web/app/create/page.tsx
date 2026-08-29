@@ -12,7 +12,7 @@ const PLACEHOLDER = {
   /// From useAccount(). null while the wallet is disconnected.
   connectedWallet: "0x8F3cA1b9De4477E0Ba2c9d1E7bC0a4F2D6531aB7" as `0x${string}` | null,
   /// Skimmed by the protocol before the creator's split is applied.
-  protocolFeeBps: 500,
+  protocolFeeBps: 100,
   /// USDC at 6dp, the scale lib/arc.ts formats. Arc's gas token is USDC.
   launchFeeUsdc6: 5_000_000n,
 };
@@ -22,6 +22,12 @@ const PLACEHOLDER = {
 const TAX_DURATION_SECONDS = 0;
 
 const MAX_TAX = 10;
+/// Every launch carries a tax. The contract only requires buy + sell > 0, so
+/// this floor is a product decision rather than a constraint: a token with a 0%
+/// leg is a plain token wearing the tax launch mode, and the mode should not
+/// offer that shape. Both legs therefore start AT the floor, so the default is
+/// the gentlest real configuration rather than the loudest one.
+const MIN_TAX = 1;
 
 type Alloc = {creator: number; buyback: number; dividends: number};
 
@@ -40,14 +46,11 @@ function initialState(): FormState {
   return {
     name: "",
     ticker: "",
-    // Buy 10 / sell 0 is deliberate, not a placeholder. Buy tax is collected on
-    // every route with no exceptions. Sell tax is best effort: Uniswap v3 demands
-    // the pool receive exactly the amount it was sent, so a seller with nothing
-    // left after the transfer pays nothing at all. Defaulting this way lands
-    // creators on the configuration that actually collects, without making them
-    // read a paragraph about routing to get there.
-    buyTax: 10,
-    sellTax: 0,
+    // Both start at the floor: the smallest configuration that is still a tax
+    // token. A creator who wants more moves the slider deliberately, which is
+    // the right way round for a number that can never be raised after launch.
+    buyTax: MIN_TAX,
+    sellTax: MIN_TAX,
     alloc: {creator: 50, buyback: 25, dividends: 25},
     // Prefilled from the connected wallet. Without this the page would load with
     // submit already disabled and no visible cause, since creator allocation > 0.
@@ -250,6 +253,7 @@ export default function CreatePage() {
               label="Buy tax"
               value={form.buyTax}
               onChange={(v) => set("buyTax", v)}
+              min={MIN_TAX}
               max={MAX_TAX}
               step={0.1}
               decimals={1}
@@ -258,6 +262,7 @@ export default function CreatePage() {
               label="Sell tax"
               value={form.sellTax}
               onChange={(v) => set("sellTax", v)}
+              min={MIN_TAX}
               max={MAX_TAX}
               step={0.1}
               decimals={1}
@@ -448,6 +453,9 @@ type SliderFieldProps = {
   label: string;
   value: number;
   onChange: (n: number) => void;
+  /// Floor. Defaults to 0 so the allocation sliders are unaffected; the tax
+  /// sliders pass MIN_TAX.
+  min?: number;
   max: number;
   step: number;
   decimals: number;
@@ -455,7 +463,7 @@ type SliderFieldProps = {
   swatch?: string;
 };
 
-function SliderField({label, value, onChange, max, step, decimals, hint, swatch}: SliderFieldProps) {
+function SliderField({label, value, onChange, min = 0, max, step, decimals, hint, swatch}: SliderFieldProps) {
   const id = useId();
   /// Non-null only while the user is typing. Without a raw draft the field
   /// reformats on every keystroke and "0." collapses to "0", making a value
@@ -470,7 +478,7 @@ function SliderField({label, value, onChange, max, step, decimals, hint, swatch}
   const commit = (raw: string) => {
     const n = Number(raw);
     if (raw.trim() !== "" && Number.isFinite(n)) {
-      const next = round(clamp(n, 0, max), decimals);
+      const next = round(clamp(n, min, max), decimals);
       setDraft({raw, pushed: next});
       onChange(next);
     } else {
@@ -481,7 +489,10 @@ function SliderField({label, value, onChange, max, step, decimals, hint, swatch}
   };
 
   const shown = draft && draft.pushed === value ? draft.raw : value.toFixed(decimals);
-  const pct = (value / max) * 100;
+  // Fill measured from the floor, not from zero, or a slider sitting at its
+  // minimum shows a stub of gold that reads as "nearly nothing" when it is
+  // actually the lowest legal value.
+  const pct = ((value - min) / (max - min)) * 100;
 
   return (
     <div>
@@ -516,7 +527,7 @@ function SliderField({label, value, onChange, max, step, decimals, hint, swatch}
         <input
           id={id}
           type="range"
-          min={0}
+          min={min}
           max={max}
           step={step}
           value={value}

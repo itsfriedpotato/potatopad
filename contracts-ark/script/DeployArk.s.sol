@@ -84,7 +84,7 @@ contract DeployArk is Script {
         p.name = vm.envOr("ARK_TOKEN_NAME", _randomLabel(1, 8));
         p.symbol = vm.envOr("ARK_TOKEN_SYMBOL", _randomLabel(2, 5));
         p.supply = vm.envOr("ARK_TOTAL_SUPPLY", uint256(1_000_000_000e18));
-        p.arkFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(500)));
+        p.arkFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(100))); // 1%
         p.treasury = vm.envOr("ARK_TREASURY", p.deployer);
 
         // Seeding. Tokens are 18dp; USDC is the 6dp view. Getting these two

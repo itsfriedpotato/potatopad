@@ -247,7 +247,7 @@ forge script script/DeployArk.s.sol --rpc-url $ARC_RPC_URL   --broadcast --priva
 ```
 
 Everything else defaults: 500/500 bps tax, 3000/2000/5000 creator/burn/dividend,
-500 bps protocol fee, permanent duration, 1B supply. All overridable by env, and
+100 bps (1%) protocol fee, permanent duration, 1B supply. All overridable by env, and
 `_preflight` refuses to broadcast on the wrong chain, a broken allocation, an
 underfunded deployer, a seed larger than supply, or a seed that is not 1e12-clean.
 
