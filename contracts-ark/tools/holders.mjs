@@ -300,6 +300,15 @@ async function main() {
     for (const [a, v] of snipers) {
       console.log(`    ${a}  ${pct(v, totalSupply).toFixed(2)}%  at block ${firstSeen.get(a)}`);
     }
+    // Cannot be resolved from logs alone, so say so rather than implying it can.
+    // A wallet that acquires in the mint block is EITHER a third party sniping
+    // the launch OR the creator's own dev buy bundled into it. Both look
+    // identical on-chain: a buy in the launch block. Judge by whether the
+    // address is otherwise idle and by the size, not by this tool's verdict.
+    console.log("");
+    console.log("  Note: a buy in the launch block is a dev buy and a snipe alike. The");
+    console.log("  events cannot tell them apart. Treat this as concentration to explain,");
+    console.log("  not as proof of an attack.");
   }
 
   if (drift.length) {
