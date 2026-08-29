@@ -1,9 +1,9 @@
 {
   "chainId": 5042,
-  "generatedAtBlock": "18173412",
-  "generatedAt": "2026-08-29T23:02:00.712Z",
-  "poolsScanned": 5581,
-  "totalPriced": 5525,
+  "generatedAtBlock": "18179123",
+  "generatedAt": "2026-08-29T23:50:21.257Z",
+  "poolsScanned": 5583,
+  "totalPriced": 5527,
   "minLiquidityUsdc6": "100000000",
   "tokens": [
     {
@@ -12,12 +12,17 @@
       "symbol": "Architects",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "2026617058398503654573",
-      "marketCapUsdc6": "2026617058398",
-      "liquidityUsdc6": "75608519912",
+      "priceUsdc6X18": "2024135318569975017478",
+      "marketCapUsdc6": "2024135318569",
+      "liquidityUsdc6": "75560517929",
       "pool": "0x0069cb6f70e2f848405f4483f232274c720ce6f9",
       "fee": 10000,
-      "createdBlock": 10758514
+      "createdBlock": 10758514,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a02941c5-9a8a-4195-b0f8-e7f1eadbcbfc",
+      "description": "the Arc community",
+      "links": {
+        "x": "https://x.com/i/communities/1983542643796656634"
+      }
     },
     {
       "address": "0xbc43ce8dec648ea298c4275559b81d6261c90b67",
@@ -25,9 +30,9 @@
       "symbol": "TOLLY",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "689706470180565844253",
-      "marketCapUsdc6": "689706470180",
-      "liquidityUsdc6": "53704327136",
+      "priceUsdc6X18": "688425965424756062626",
+      "marketCapUsdc6": "688425965424",
+      "liquidityUsdc6": "53649810814",
       "pool": "0x162df51c504e7b8321e07387932f333d9be16a72",
       "fee": 10000,
       "createdBlock": 13570662
@@ -43,7 +48,8 @@
       "liquidityUsdc6": "41384903182",
       "pool": "0xefae3808ebce882e41801315532ec3a7f1bee7cd",
       "fee": 10000,
-      "createdBlock": 8606705
+      "createdBlock": 8606705,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreibd57qgc5ois2nnnyqhuvt4b2bfa7go5rhi5i6v4jhpeclumfspfm"
     },
     {
       "address": "0x41c8a71f630c636294009fa4fb0cc4c3bbe674fe",
@@ -51,9 +57,9 @@
       "symbol": "BEANCAT",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "334494375383061432450",
-      "marketCapUsdc6": "334494375383",
-      "liquidityUsdc6": "27294357244",
+      "priceUsdc6X18": "335599792225462638117",
+      "marketCapUsdc6": "335599792225",
+      "liquidityUsdc6": "27344357244",
       "pool": "0x1f7f6a5e2ba06e9b3644afa8db8e1c606b5a5abb",
       "fee": 10000,
       "createdBlock": 16918660
@@ -64,12 +70,16 @@
       "symbol": "BULL",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "284175075495787337832",
-      "marketCapUsdc6": "284175075495",
-      "liquidityUsdc6": "26407508468",
+      "priceUsdc6X18": "282387800432723434744",
+      "marketCapUsdc6": "282387800432",
+      "liquidityUsdc6": "26315087368",
       "pool": "0x6a2596b1c4d597e709a0ee22f5554ed6fbd6ff0b",
       "fee": 10000,
-      "createdBlock": 16426053
+      "createdBlock": 16426053,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0fb48a99-5dca-4637-9e9a-47db120e431e",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2090118135382765577"
+      }
     },
     {
       "address": "0xa23632d6a32174ff4ee8e76aacf9f244e10cfd73",
@@ -103,9 +113,9 @@
       "symbol": "COOL",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "227067541674716326039",
-      "marketCapUsdc6": "227067541674",
-      "liquidityUsdc6": "29179429031",
+      "priceUsdc6X18": "227718909496072546417",
+      "marketCapUsdc6": "227718909496",
+      "liquidityUsdc6": "29229175710",
       "pool": "0x40732e01ba7a829dea44f51a10e7c58cd9f37765",
       "fee": 10000,
       "createdBlock": 14584784
@@ -142,12 +152,19 @@
       "symbol": "AROS",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "148408577309229167784",
-      "marketCapUsdc6": "148408577309",
-      "liquidityUsdc6": "18248188318",
+      "priceUsdc6X18": "148337193281549750132",
+      "marketCapUsdc6": "148337193281",
+      "liquidityUsdc6": "18245166827",
       "pool": "0x0860a067738888fd8486263ea1fab355fc94dec5",
       "fee": 10000,
-      "createdBlock": 10612381
+      "createdBlock": 10612381,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9761634a-2a21-4475-80e9-72ba6c9a774f",
+      "description": "Aros, Circle's dog.",
+      "links": {
+        "x": "https://x.com/circle/status/595595207678242816",
+        "telegram": "https://t.me/aros_circlearc",
+        "website": "https://aros-circle-arc.lol/"
+      }
     },
     {
       "address": "0xe816fe58b7e64f2fcde14a74835b65247fc66f7e",
@@ -160,7 +177,8 @@
       "liquidityUsdc6": "15720279285",
       "pool": "0x60ac8ceff832f18c07f7c7765dd28a1fe061a415",
       "fee": 10000,
-      "createdBlock": 8396959
+      "createdBlock": 8396959,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreie2faal7f4rkn3ji7p4va5lmo7m6v4ok436ctyfff3k3fnjvt5quu"
     },
     {
       "address": "0xd40ed72054bce37d2284bb315ffca122b690dc4b",
@@ -199,7 +217,11 @@
       "liquidityUsdc6": "13510241206",
       "pool": "0xe381adea1057f54f94f2ea93a6cb0549c669ad70",
       "fee": 10000,
-      "createdBlock": 12878236
+      "createdBlock": 12878236,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/65d6b3c6-8279-4b31-9ba8-05264f6de8dc",
+      "links": {
+        "website": "https://web.archive.org/web/20150823022308/https://twitter.com/arc"
+      }
     },
     {
       "address": "0x1570489708c328aa51ba8004c95a60e6f9f757e3",
@@ -212,7 +234,12 @@
       "liquidityUsdc6": "12919005091",
       "pool": "0xe84c354704ed698ad49291b85dd40441dfbfb07a",
       "fee": 10000,
-      "createdBlock": 13844798
+      "createdBlock": 13844798,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/70cee20e-ea84-41b0-97c8-64f0e49d85a1",
+      "description": "USDC began as a vision. That vision was code named Project Spark",
+      "links": {
+        "x": "https://x.com/ProjectSparkArc"
+      }
     },
     {
       "address": "0xf2627e7566d01f6c8ff2892f4a802fee6d2898af",
@@ -220,9 +247,9 @@
       "symbol": "SHARC",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "83782031733958157570",
-      "marketCapUsdc6": "83782031733",
-      "liquidityUsdc6": "15673358593",
+      "priceUsdc6X18": "80891020146046446229",
+      "marketCapUsdc6": "80891020146",
+      "liquidityUsdc6": "15310086589",
       "pool": "0x0cb4c5fa081b9f0eb92704f62bd9fd6703b2ab18",
       "fee": 10000,
       "createdBlock": 13848943
@@ -238,7 +265,8 @@
       "liquidityUsdc6": "13052452570",
       "pool": "0x24ca2d4a949e2d8b9cfa2ac13d3aee772321e043",
       "fee": 10000,
-      "createdBlock": 4707367
+      "createdBlock": 4707367,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreidnwydln7epvezfj25qsouphfxn2c6cgw42puz6vbbhyu4hbw73di"
     },
     {
       "address": "0x2bfe315f219cc9fdc9ce0266e6c115927f0e4c10",
@@ -251,7 +279,11 @@
       "liquidityUsdc6": "10868972169",
       "pool": "0x6a724cb510847b22f74c9d539300f9756f932895",
       "fee": 10000,
-      "createdBlock": 12878298
+      "createdBlock": 12878298,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/06ecdffc-d1cf-4938-a5e0-c3d55b62a8e6",
+      "links": {
+        "x": "https://x.com/MustStopMurad/status/1738784058279113157?s=20"
+      }
     },
     {
       "address": "0x3af1d499cb46cd5504a5a3cb864dcc105b74470d",
@@ -277,7 +309,13 @@
       "liquidityUsdc6": "10550433710",
       "pool": "0x2b6cc6a9a8a634c77ff51867add21ccde3614b4a",
       "fee": 10000,
-      "createdBlock": 12870216
+      "createdBlock": 12870216,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9081077b-a219-4e4e-815d-da5bb22639d1",
+      "description": "Arc House",
+      "links": {
+        "x": "https://x.com/Archousememe",
+        "telegram": "https://t.me/Archousememe"
+      }
     },
     {
       "address": "0x127f80844ff3d672410ce4b6f4f9ea1a8d6a7ae6",
@@ -290,7 +328,12 @@
       "liquidityUsdc6": "9692051747",
       "pool": "0xf1ba8d6bbd94c1b6b379ae3e22627777ea723136",
       "fee": 10000,
-      "createdBlock": 12894046
+      "createdBlock": 12894046,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreieyakdzrvwfwkacie7xx4yukzemso57tbrw2wj3jfv3ny4pbfpd3i",
+      "description": "Supreme Leader Jeremy",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082608880643617063?s=20"
+      }
     },
     {
       "address": "0x1f649d788b1b57d4d7ec042bc7c8ae09bdac1b4c",
@@ -311,9 +354,9 @@
       "symbol": "SWIRLY",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "44716800022229237153",
-      "marketCapUsdc6": "44716800022",
-      "liquidityUsdc6": "9950904264",
+      "priceUsdc6X18": "44781332634462183901",
+      "marketCapUsdc6": "44781332634",
+      "liquidityUsdc6": "9961685365",
       "pool": "0x625f774989d670c022716ce3b87b919624dbe9e2",
       "fee": 10000,
       "createdBlock": 16113473
@@ -324,9 +367,9 @@
       "symbol": "CUSP",
       "decimals": 18,
       "totalSupply": "986300393659319430266234422",
-      "priceUsdc6X18": "43968096367945350235",
-      "marketCapUsdc6": "43365750756",
-      "liquidityUsdc6": "9877593548",
+      "priceUsdc6X18": "44901509277504302793",
+      "marketCapUsdc6": "44286376276",
+      "liquidityUsdc6": "10038241862",
       "pool": "0x80d6745e1056d5dc804f6acd3e48ebd1ec6e800c",
       "fee": 10000,
       "createdBlock": 17983122
@@ -345,6 +388,24 @@
       "createdBlock": 16670864
     },
     {
+      "address": "0xa37c1f9b2483b3b45ced74b10e19223aa76d18f2",
+      "name": "Builders",
+      "symbol": "Builders",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "40910984984194828269",
+      "marketCapUsdc6": "40910984984",
+      "liquidityUsdc6": "8265358796",
+      "pool": "0xd488e2d8dd29bb23036839c9334ef1bbf6dc6c87",
+      "fee": 10000,
+      "createdBlock": 12886901,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreigbsva3bqycz4t2tj5ckzyfnof3mlhu6n4lionu3ysqqkd7vwhi4i",
+      "description": "Builders",
+      "links": {
+        "x": "https://x.com/pugquant/status/2082593782344585404"
+      }
+    },
+    {
       "address": "0x4f7dc89dc44ad08c20d9680d2ee9cfad69bfda55",
       "name": "Malachite",
       "symbol": "MALA",
@@ -355,7 +416,14 @@
       "liquidityUsdc6": "7388288850",
       "pool": "0x085c2b626c6440e84e000267af157537be469b11",
       "fee": 10000,
-      "createdBlock": 14945681
+      "createdBlock": 14945681,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d4147daa-a499-4613-80a1-28d7c9c2bbde",
+      "description": "It was always there. We found Malachite hiding inside Arc’s tech — the consensus beneath the network. We didn’t create the name. Arc did. We just gave it a face and a ticker. $MALA",
+      "links": {
+        "x": "https://x.com/MalachiteARC",
+        "telegram": "https://t.me/malachiteonARC",
+        "website": "https://malachitearc.com/"
+      }
     },
     {
       "address": "0x3f601e8a9854f562b14fe89a5b18977631025726",
@@ -381,7 +449,14 @@
       "liquidityUsdc6": "7314882325",
       "pool": "0xa49f4be35055ba59e256b4a127135d64a77857b6",
       "fee": 10000,
-      "createdBlock": 13327576
+      "createdBlock": 13327576,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ba83a465-3fa6-4167-9082-ab24a4399ddf",
+      "description": "born on arc end powered by usdc humon and civol rights",
+      "links": {
+        "x": "https://x.com/joromyalloiru",
+        "telegram": "https://t.me/joromyalloiru",
+        "website": "https://www.joromyalloiru.xyz/"
+      }
     },
     {
       "address": "0x3cf48ebdab8851c2fdd0d62e0585f857be45efbd",
@@ -394,20 +469,9 @@
       "liquidityUsdc6": "7193727199",
       "pool": "0x3f4f814b978b3c1a3c8ba95c31ca92247487a3c8",
       "fee": 10000,
-      "createdBlock": 12861525
-    },
-    {
-      "address": "0xa37c1f9b2483b3b45ced74b10e19223aa76d18f2",
-      "name": "Builders",
-      "symbol": "Builders",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "32442342883597194582",
-      "marketCapUsdc6": "32442342883",
-      "liquidityUsdc6": "7033958796",
-      "pool": "0xd488e2d8dd29bb23036839c9334ef1bbf6dc6c87",
-      "fee": 10000,
-      "createdBlock": 12886901
+      "createdBlock": 12861525,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0729f447-4877-4c94-b6bf-68d0b1cb8e19",
+      "description": "All you need is 1USDC"
     },
     {
       "address": "0x19b94c2037b89a002ff4a445618d26b8ed9ffebc",
@@ -420,7 +484,13 @@
       "liquidityUsdc6": "6777075759",
       "pool": "0xe2824745407cd483bdcb82f5c1e9572afa63e3f1",
       "fee": 10000,
-      "createdBlock": 10634435
+      "createdBlock": 10634435,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/32127f3f-2971-4f36-98dc-fb0c41dc8e80",
+      "description": "Arc Mainnet Chain ID cult",
+      "links": {
+        "x": "https://x.com/amathxbt/status/2075526707528802407",
+        "website": "https://x.com/amathxbt/status/2075526707528802407"
+      }
     },
     {
       "address": "0xe8519c472fba2a0f81e756aa5240f9d2ba152183",
@@ -433,7 +503,13 @@
       "liquidityUsdc6": "6766861818",
       "pool": "0xd8d0d9df4344109bda0f173ff48581a27bd08c5c",
       "fee": 10000,
-      "createdBlock": 11209228
+      "createdBlock": 11209228,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/99937c05-b6f2-4a21-a12d-3600d6f86fe6",
+      "description": "Circles Original Name",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1580676668158771200?s=20",
+        "website": "https://x.com/jerallaire/status/1580676668158771200?s=20"
+      }
     },
     {
       "address": "0x11c87c506acf3ea0799f8717127fe55a184f8efd",
@@ -446,7 +522,8 @@
       "liquidityUsdc6": "6930884788",
       "pool": "0xffd50f62fc01db53febc0610ea557b7380b73b9a",
       "fee": 10000,
-      "createdBlock": 9419803
+      "createdBlock": 9419803,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiejahfqockqjckuepm43pooxqhpt557w4vd4k7rpvfhgjc4adlgei"
     },
     {
       "address": "0x6719768b632d1aeb7e3126278ca29db48c3546ba",
@@ -472,7 +549,8 @@
       "liquidityUsdc6": "6772591684",
       "pool": "0xa1c58436e0441da1a5b052f5c2fdb016d9afbed0",
       "fee": 10000,
-      "createdBlock": 9482782
+      "createdBlock": 9482782,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreigw6do2l26ebpzjb2hzwli7j6v4auwweoeov5fu25xicu4p3ihojq"
     },
     {
       "address": "0x30aa5a06ca393ffffb7a5739935bcfbee7b31891",
@@ -485,7 +563,11 @@
       "liquidityUsdc6": "6409749885",
       "pool": "0xa983cc235093009b646ee8d89ae4bac6f8f85d4e",
       "fee": 10000,
-      "createdBlock": 12900362
+      "createdBlock": 12900362,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c46b55de-b6b4-41bd-a1b2-3c6715a2648d",
+      "links": {
+        "x": "https://x.com/circle/status/1930730082877771818/video/1"
+      }
     },
     {
       "address": "0x4021807892cf9ac94b01f3a71176d4aaf5007cd8",
@@ -511,7 +593,13 @@
       "liquidityUsdc6": "6213010736",
       "pool": "0x1da86663e7d13ac064d2d9f6f095d9131394b6d9",
       "fee": 10000,
-      "createdBlock": 12885135
+      "createdBlock": 12885135,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e83f0b1a-607f-484d-82ce-09e19e9daaec",
+      "description": "First ever usdc coin ever created",
+      "links": {
+        "x": "https://x.com/Penguzxbt/status/2082589869797228793?s=20",
+        "website": "https://www.markgrambau.com/projects/usdc-identity"
+      }
     },
     {
       "address": "0xb65295e3cee4619290b1722f625a73d523b84b16",
@@ -524,7 +612,8 @@
       "liquidityUsdc6": "6219908048",
       "pool": "0xe66abfb1a8dceb6c45db145b71d482cec1798c77",
       "fee": 10000,
-      "createdBlock": 9783148
+      "createdBlock": 9783148,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreidcplrlchhyglu7f4we7m2lsa4uhfzeujfqjkt3tb32frjia2gpau"
     },
     {
       "address": "0x5ec8a02eaf992acc54ded69e42ea1f961ae6be7d",
@@ -537,7 +626,13 @@
       "liquidityUsdc6": "5735989122",
       "pool": "0x4cd1cd7f76b19b93c473cd1516b71a73e1afee1c",
       "fee": 10000,
-      "createdBlock": 10749017
+      "createdBlock": 10749017,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ecbb3882-cb15-4460-b62c-f17a37069b22",
+      "description": "Sashimi",
+      "links": {
+        "x": "https://x.com/sheepsheepjia/status/2078052676252971022?s=20",
+        "website": "https://www.instagram.com/hedgehog_sashimi/"
+      }
     },
     {
       "address": "0xe683af4c2269d628f3b8a915b3735603896e5d27",
@@ -563,7 +658,8 @@
       "liquidityUsdc6": "5559337481",
       "pool": "0x6cc340a65ec243551adeedd3d140a85dca97635a",
       "fee": 10000,
-      "createdBlock": 17919403
+      "createdBlock": 17919403,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e314adaf-d24c-4ae6-8082-74419ca5e18d"
     },
     {
       "address": "0x7b504d734ffb55be30ba8fc66d45c1f50decbd2b",
@@ -576,7 +672,8 @@
       "liquidityUsdc6": "5835945888",
       "pool": "0xfdfd4884e5849d799fe960908234d8b541c02e84",
       "fee": 10000,
-      "createdBlock": 8731054
+      "createdBlock": 8731054,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiazogo5ki6hqnqllj7hqbtpzmghivpra46jvniqiximjohifrrcqy"
     },
     {
       "address": "0x2a63a78575a7f9f95f5cd7942b3ca83b647d68a5",
@@ -589,7 +686,12 @@
       "liquidityUsdc6": "5231319504",
       "pool": "0x7634d3032e9196963ae9965d8df09acc23d4055a",
       "fee": 10000,
-      "createdBlock": 10748540
+      "createdBlock": 10748540,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0660d6bb-78ca-4154-b040-751ec1f1f3c6",
+      "description": "ARC'S DOG",
+      "links": {
+        "x": "https://x.com/chrisries/status/2077356256537239796?s=20"
+      }
     },
     {
       "address": "0xf4ed29421d2aa6bab059a1e555aeed7d93dd652d",
@@ -602,7 +704,12 @@
       "liquidityUsdc6": "5082308163",
       "pool": "0x6e6e759fba0bcfb81e373965d02cb0654e34404d",
       "fee": 10000,
-      "createdBlock": 17420930
+      "createdBlock": 17420930,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e785255c-8ded-49e8-bdf8-b5ec0f8c2ebf",
+      "description": "https://x.com/baseapp/status/2092232055681695893",
+      "links": {
+        "x": "https://x.com/baseapp/status/2092232055681695893"
+      }
     },
     {
       "address": "0x0c86ecc7e51998ec611d73fcc041c75c050c6d0f",
@@ -641,7 +748,8 @@
       "liquidityUsdc6": "5237247677",
       "pool": "0x04a4ffb99ddd247e25ebbbf57b7a90fd9ab1ea25",
       "fee": 10000,
-      "createdBlock": 8965721
+      "createdBlock": 8965721,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreido6czfhf5vtdmuyoxiizvoozzuf6rt5pmljdh4ld6sybv5agrmcu"
     },
     {
       "address": "0x63832e00119f8bc98f503876b86a1eed89434f93",
@@ -654,7 +762,12 @@
       "liquidityUsdc6": "4822368181",
       "pool": "0x94147f437c946ee3f6ae7a6a0779192019999b71",
       "fee": 10000,
-      "createdBlock": 12867689
+      "createdBlock": 12867689,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9ab91fce-7a56-4ec2-a089-d0cc17a4bbe7",
+      "description": "The cat of Circle",
+      "links": {
+        "x": "https://x.com/circle/status/596036156887683072"
+      }
     },
     {
       "address": "0x74b43d157782c7bb625b9446fc8c044d2c5e3a65",
@@ -667,7 +780,12 @@
       "liquidityUsdc6": "4751966798",
       "pool": "0x2e6c4f25cf1b85df7913d3c11b5217fa0f878449",
       "fee": 10000,
-      "createdBlock": 17921646
+      "createdBlock": 17921646,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/03a69804-798c-4859-9296-087beebe0ac9",
+      "description": "Stamford the Lion",
+      "links": {
+        "website": "https://www.alamy.com/chelseas-mascot-stamford-the-lion-image382467768.html"
+      }
     },
     {
       "address": "0x099c3fe7dfea6aebcf9cde9ff9bdec3d843418ab",
@@ -680,7 +798,13 @@
       "liquidityUsdc6": "4350892486",
       "pool": "0xcf3a1f614b5d26796b6197c51bc5434ddfdc08b6",
       "fee": 10000,
-      "createdBlock": 12925061
+      "createdBlock": 12925061,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d475e19c-6c83-4f00-8bc3-8aeb347373dd",
+      "description": "Sir Nips A Lot is a fictional cat character created by Circle for a playful marketing campaign. He is envisioned as the high-maintenance leader of a fictional feline musical group called \"The Too Indifferent Crew\". https://x.com/circle/status/822445203541",
+      "links": {
+        "x": "https://x.com/NIPS_TOKEN",
+        "telegram": "https://t.me/Nips_Token"
+      }
     },
     {
       "address": "0xc7b7390c475b80f7a9921ca31025f4cd872d0f9f",
@@ -745,7 +869,12 @@
       "liquidityUsdc6": "3991093478",
       "pool": "0x251454fc06183e5460217428b98cfd3356b82a27",
       "fee": 10000,
-      "createdBlock": 12884592
+      "createdBlock": 12884592,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1052c6de-fecb-4222-a535-a59b09d7ad98",
+      "description": "From onchain liquidity to offchain employment.",
+      "links": {
+        "x": "https://x.com/ARCHESonArc"
+      }
     },
     {
       "address": "0xff328d0e2b9898189bde4b671d1729cefe13e87b",
@@ -758,7 +887,14 @@
       "liquidityUsdc6": "3903524954",
       "pool": "0x5a6aa11a54f01fcb8a188675b63b2f874ebe6e7b",
       "fee": 10000,
-      "createdBlock": 10607722
+      "createdBlock": 10607722,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/180a04d8-4ac0-4979-bb99-f9d507dd6e5f",
+      "description": "Change a letter. And a cat, is a bat. With a hat? Who's fat. And also a rat. A single letter makes a big difference. When it comes to stablecoins, look for the C. USDC.",
+      "links": {
+        "x": "https://x.com/USDC/status/1981837740737278035",
+        "telegram": "https://t.me/usdc_fcbrwharc",
+        "website": "https://fatcatbatratwifhat-arc.lol/"
+      }
     },
     {
       "address": "0x5b5329e9c0dc8825589a2012cdaf31e3461d8536",
@@ -797,7 +933,13 @@
       "liquidityUsdc6": "3732162787",
       "pool": "0x139ea89093adaf67ab3ba9e8e30a676d2e4f1c7f",
       "fee": 10000,
-      "createdBlock": 10792724
+      "createdBlock": 10792724,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ab8ec391-21fc-4e90-a3eb-2b10dbb87d9d",
+      "links": {
+        "x": "https://x.com/Economic_OS",
+        "telegram": "https://t.me/EconomicOS_chat",
+        "website": "https://economicosonarc.com/"
+      }
     },
     {
       "address": "0x3db49a7d8c6632ba04dd83e9e51147bc35c3499f",
@@ -823,7 +965,8 @@
       "liquidityUsdc6": "3801827489",
       "pool": "0xb20f0b77dc63625c6dc00a5762fa0e2f3913cb2c",
       "fee": 10000,
-      "createdBlock": 6545106
+      "createdBlock": 6545106,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreibqjxmmr2zvx7gc3q7unc22dzjk5vp4x3rgddshlrac7nbolv74jy"
     },
     {
       "address": "0x697477d050c83ee9de505766ecefa7862e50d70d",
@@ -849,7 +992,8 @@
       "liquidityUsdc6": "3459401964",
       "pool": "0x43b38251ce23b4982d0c303086cb4d6c27c0e1f9",
       "fee": 10000,
-      "createdBlock": 12876771
+      "createdBlock": 12876771,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9f390596-b9bb-4f77-9cc5-302fca7b45c7"
     },
     {
       "address": "0xe0e3a6a636ece8b21c243df9f658391d57f23a34",
@@ -862,7 +1006,11 @@
       "liquidityUsdc6": "3439430803",
       "pool": "0x2e2dd74ba818281549a6f70ca9570908c7c1ccd2",
       "fee": 10000,
-      "createdBlock": 12868119
+      "createdBlock": 12868119,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8e699fe4-399c-4406-9946-094f54915464",
+      "links": {
+        "x": "https://x.com/USDC/status/2012244017883295820?s=20"
+      }
     },
     {
       "address": "0x832b75af68b507dd135e403d5e4207f25b0847c4",
@@ -927,7 +1075,9 @@
       "liquidityUsdc6": "3042846524",
       "pool": "0xbb21b3dcdfc30f1cccb537186f39171d73338e4d",
       "fee": 10000,
-      "createdBlock": 12873336
+      "createdBlock": 12873336,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b2d4f498-8720-4ed9-94eb-a0c7229da7b5",
+      "description": "The first spark. The first creator. A token born to shape legends on Arc."
     },
     {
       "address": "0x8f7e94eae6fb5b69b08536dd5737268799fdae9d",
@@ -940,7 +1090,14 @@
       "liquidityUsdc6": "3026484567",
       "pool": "0x7cc94501db1563b1237aa277456f5272cb57051b",
       "fee": 10000,
-      "createdBlock": 10614150
+      "createdBlock": 10614150,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1e489bf6-2906-4cf3-bca7-96fda3771de6",
+      "description": "Meet Steve. An agent with a USDC wallet, powered by Circle Agent Stack.",
+      "links": {
+        "x": "https://x.com/USDC/status/2077489138010648919",
+        "telegram": "https://t.me/steve_circleagent",
+        "website": "https://watchstevelive.com/"
+      }
     },
     {
       "address": "0x33f245ca756c43d793a27e401ad44e56163cf844",
@@ -953,7 +1110,8 @@
       "liquidityUsdc6": "2945772568",
       "pool": "0x35a37e5cd616cf8f8eb0de396553b53273eb0721",
       "fee": 10000,
-      "createdBlock": 12861807
+      "createdBlock": 12861807,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4da285c4-a91d-4086-990d-fc1f0baacfeb"
     },
     {
       "address": "0x483e3e6b962b081bbf54ee2b6ecab012a21112f0",
@@ -1031,7 +1189,12 @@
       "liquidityUsdc6": "2625778294",
       "pool": "0xb442c8dab3bc0eea78755a5abbd2450a2c96b1a0",
       "fee": 10000,
-      "createdBlock": 12884555
+      "createdBlock": 12884555,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5fb58401-9dca-4a4b-a5dc-ac386cc86acf",
+      "links": {
+        "x": "https://x.com/bobbilee/status/986202092590256128",
+        "website": "https://x.com/bobbilee/status/986202092590256128"
+      }
     },
     {
       "address": "0xd2be707c9cbf5a3b446a56d16939193faa4d61f1",
@@ -1044,7 +1207,11 @@
       "liquidityUsdc6": "2619127182",
       "pool": "0x9e031a81348b07a4c03b949e1f0bd04b7f0774c5",
       "fee": 10000,
-      "createdBlock": 12875802
+      "createdBlock": 12875802,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/402139a1-7f99-4155-b33f-ae78340b05b8",
+      "links": {
+        "x": "https://x.com/BOB_BSC_erD/status/2082570217805472255?s=20"
+      }
     },
     {
       "address": "0x008c26d3a8f90799c9911259381afaa4c935cb1b",
@@ -1057,7 +1224,14 @@
       "liquidityUsdc6": "2580346056",
       "pool": "0x05e39a1cc77b611933cdf156e9709969ae540b80",
       "fee": 10000,
-      "createdBlock": 12883516
+      "createdBlock": 12883516,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4857bec9-e025-4ca9-b8b2-d2bd1106ae72",
+      "description": "WAIT… USDC IS GLOBAL VENMO? ALWAYS HAS BEEN.",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1807386134906831327",
+        "telegram": "https://t.me/venmoonarc",
+        "website": "https://x.com/jerallaire/status/1807386134906831327"
+      }
     },
     {
       "address": "0x98ba88522b9d36400ae8a9fae989fe9f7070c222",
@@ -1096,7 +1270,9 @@
       "liquidityUsdc6": "2471803370",
       "pool": "0xbf2fc03b8585efcc6d651a670ed2832768b31392",
       "fee": 10000,
-      "createdBlock": 16426525
+      "createdBlock": 16426525,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6fca0c3e-020c-450d-9ac6-697916b89b05",
+      "description": "$USDC Bull"
     },
     {
       "address": "0xcdadaf3ddbc3f864d83dabb3bc6ce72f6af65903",
@@ -1135,7 +1311,13 @@
       "liquidityUsdc6": "2258092239",
       "pool": "0xd54c5cd41a2aa787263c0332294e4b2c385df956",
       "fee": 10000,
-      "createdBlock": 11996641
+      "createdBlock": 11996641,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c86efc49-0be4-44e2-9dd4-4daf0150958e",
+      "description": "Five employees at Boream & Boredley wait for approvals, updates, and the future economy to arrive. The story built by Arc... on Arc.",
+      "links": {
+        "x": "https://x.com/arc/status/2064362988484637052",
+        "website": "https://www.arc.io/theboredroom"
+      }
     },
     {
       "address": "0xf7c87abfffa1eedfe1dde43536a4396378a71395",
@@ -1174,7 +1356,8 @@
       "liquidityUsdc6": "2147080723",
       "pool": "0xf02cd61888a01d6b9e8c0b2c1c3d79acac3bebc8",
       "fee": 10000,
-      "createdBlock": 6546565
+      "createdBlock": 6546565,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreibw3f3b2vcvfgw6j4qlu7zfai4f4fecdkgc4xmyb533e67tywvabm"
     },
     {
       "address": "0x6d2c1d0a1f94d50f11b227fafaf64418c3e6bdb6",
@@ -1213,7 +1396,8 @@
       "liquidityUsdc6": "2255658187",
       "pool": "0x5d738d647b2b4a034746008a5ea9880bfebc9451",
       "fee": 10000,
-      "createdBlock": 9507995
+      "createdBlock": 9507995,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreidxtkxscg7pfsrakonyuypx5m3ay5246ozrnqhk7ipfe3tqd3xkgu"
     },
     {
       "address": "0x019c3a6cc916a7cf5fc0665b4a74b1035d955376",
@@ -1239,7 +1423,13 @@
       "liquidityUsdc6": "2069330095",
       "pool": "0xbf18c639581a116253caaa6720dd6109c46c7591",
       "fee": 10000,
-      "createdBlock": 10633076
+      "createdBlock": 10633076,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ec8df59d-1e1b-4dfd-927f-c94d642b185d",
+      "description": "1",
+      "links": {
+        "x": "https://x.com/i/communities/1935457463651750067",
+        "website": "https://x.com/i/communities/1935457463651750067"
+      }
     },
     {
       "address": "0xe6a2476f33ec1566288aa32ec3319a6b77dd1e3b",
@@ -1265,7 +1455,8 @@
       "liquidityUsdc6": "2088458370",
       "pool": "0xc30ef8f6a4f66e205da93276b9b516f238abd8f7",
       "fee": 10000,
-      "createdBlock": 9451042
+      "createdBlock": 9451042,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreif2nuku35agnu3x573hrcyl4yek3hxyony5xvhimd6ym6ose7owzq"
     },
     {
       "address": "0xe57022ce8dd19dca3ae8c7cac0f359070ce5c157",
@@ -1278,7 +1469,12 @@
       "liquidityUsdc6": "2022171369",
       "pool": "0xfec765b6c8b21b97485973c75804e974b547c34a",
       "fee": 10000,
-      "createdBlock": 17922893
+      "createdBlock": 17922893,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1f57a4e4-4acb-45be-9ebf-5be6fc0d9cec",
+      "description": "Blue and blue",
+      "links": {
+        "x": "https://x.com/USDC/status/2093298704522625521?s=20"
+      }
     },
     {
       "address": "0xf8ef0b4f60230abe7b19d1f7bd0b1cc3ee9a124e",
@@ -1304,7 +1500,12 @@
       "liquidityUsdc6": "1931639728",
       "pool": "0x1de59ff820c9a3f4c7642042774efcab7e0d84d0",
       "fee": 10000,
-      "createdBlock": 12865646
+      "createdBlock": 12865646,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0c96c621-7fc3-4928-b167-d69e57d218c3",
+      "description": "The dog of Sam, leading developer community at Circle and arc",
+      "links": {
+        "x": "https://x.com/samconnerone/status/1550659941496659968"
+      }
     },
     {
       "address": "0xf58cd8a6c95e03037d1eda5c523ff4c1bdc1ff2d",
@@ -1356,7 +1557,13 @@
       "liquidityUsdc6": "1911737843",
       "pool": "0x8dd863e9a1e395b5753c33fe5c9dc304c056bb80",
       "fee": 10000,
-      "createdBlock": 12885876
+      "createdBlock": 12885876,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0634f173-1fbf-4314-bb19-74a5d59860e9",
+      "description": "https://x.com/0xrachelita",
+      "links": {
+        "x": "https://x.com/0xrachelita",
+        "website": "https://x.com/0xrachelita"
+      }
     },
     {
       "address": "0x3133f0e8a3cf06974055c872a8911d5e537cee7d",
@@ -1369,7 +1576,12 @@
       "liquidityUsdc6": "1911425161",
       "pool": "0x072031bb0cc0c15aab30e4e2d3f0592e2a524524",
       "fee": 10000,
-      "createdBlock": 10614760
+      "createdBlock": 10614760,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/dd8bb5e4-79b6-4391-896c-a1e80e985642",
+      "description": "Birdie, the dog of Chris Ries",
+      "links": {
+        "x": "https://x.com/chrisries/status/2077356256537239796"
+      }
     },
     {
       "address": "0x5392ed2bc20cdeee1db3b7bee3f9c4e66af994a5",
@@ -1421,7 +1633,8 @@
       "liquidityUsdc6": "1797637779",
       "pool": "0xe290a9e24f710445fd8dcb71a3a3384500d3924e",
       "fee": 10000,
-      "createdBlock": 4819576
+      "createdBlock": 4819576,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiewn7vcf2zypty3zuf6jg7scrxgql4tapu4nwhpkaxycmydrztvgu"
     },
     {
       "address": "0xe9157795c730dc2abc00422111f949a8dffce6a9",
@@ -1434,7 +1647,13 @@
       "liquidityUsdc6": "1713259664",
       "pool": "0x88d3f1170f708de58e4b442899bc04b80b7c5027",
       "fee": 10000,
-      "createdBlock": 10633210
+      "createdBlock": 10633210,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7f165329-c96f-484b-8731-1d03d6c14bfa",
+      "description": "https://x.com/upsidedowncabal",
+      "links": {
+        "x": "https://x.com/upsidedowncabal",
+        "website": "https://x.com/upsidedowncabal"
+      }
     },
     {
       "address": "0xc5e49382e59f956763580a71e08df3b34e8603a3",
@@ -1463,19 +1682,6 @@
       "createdBlock": 12871529
     },
     {
-      "address": "0xec10a6101e140836859638ea2375678e734c86ae",
-      "name": "Arc Inu",
-      "symbol": "AI",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "7286111857131572592",
-      "marketCapUsdc6": "7286111857",
-      "liquidityUsdc6": "1037630489",
-      "pool": "0x12f414a0f52654c0f374f5334699fd297691af06",
-      "fee": 10000,
-      "createdBlock": 18094346
-    },
-    {
       "address": "0x5512e0e64e5799d98c0d4822dddf58cc9def8843",
       "name": "Bald",
       "symbol": "BALD",
@@ -1499,7 +1705,8 @@
       "liquidityUsdc6": "1661240991",
       "pool": "0x68ccad033675a1cab5dee203048b562d50a181c1",
       "fee": 10000,
-      "createdBlock": 12861676
+      "createdBlock": 12861676,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9b9fbe62-0840-45f0-a93a-3568e0a26ca4"
     },
     {
       "address": "0x77dfc2394837f641b97421458450633c631c9c67",
@@ -1528,6 +1735,19 @@
       "createdBlock": 16232707
     },
     {
+      "address": "0xec10a6101e140836859638ea2375678e734c86ae",
+      "name": "Arc Inu",
+      "symbol": "AI",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "7204464530983646730",
+      "marketCapUsdc6": "7204464530",
+      "liquidityUsdc6": "1003731118",
+      "pool": "0x12f414a0f52654c0f374f5334699fd297691af06",
+      "fee": 10000,
+      "createdBlock": 18094346
+    },
+    {
       "address": "0xc29b1ceaec373baaf001925fd3dc505360793f81",
       "name": "Jereme",
       "symbol": "JEREME",
@@ -1551,7 +1771,12 @@
       "liquidityUsdc6": "1621760418",
       "pool": "0xfd1cf74378c0ef936ed1ed5308e4f90222ac87e8",
       "fee": 10000,
-      "createdBlock": 12878308
+      "createdBlock": 12878308,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3ba672ef-f1fe-4dc9-b2a4-7df6f2186c20",
+      "description": "gArc",
+      "links": {
+        "x": "https://x.com/arc/status/1955325318761230801?s=20"
+      }
     },
     {
       "address": "0x63c9a280e2756e5f190bf03d639c74b57bcdf85c",
@@ -1577,7 +1802,12 @@
       "liquidityUsdc6": "1582161250",
       "pool": "0xf95e04f748cfd67361c27468d33439525fee459f",
       "fee": 10000,
-      "createdBlock": 14404506
+      "createdBlock": 14404506,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/87156a69-3f66-41c6-ba7d-d5e77c258ce6",
+      "description": "USDC BULL",
+      "links": {
+        "x": "https://x.com/usdcbull1"
+      }
     },
     {
       "address": "0x05727c5f09278d03be3ccf3c647a2fc36da730bf",
@@ -1598,9 +1828,9 @@
       "symbol": "MONEYFRIEND",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "6954275021156407885",
-      "marketCapUsdc6": "6954275021",
-      "liquidityUsdc6": "814067590",
+      "priceUsdc6X18": "6949357362345615354",
+      "marketCapUsdc6": "6949357362",
+      "liquidityUsdc6": "811941064",
       "pool": "0xe1f2f895f34f2b091d25f2654f864e283b5b4d27",
       "fee": 10000,
       "createdBlock": 14262036
@@ -1616,7 +1846,8 @@
       "liquidityUsdc6": "1431957274",
       "pool": "0xafca0ebea8fa156a4758317085c61088ffb19808",
       "fee": 10000,
-      "createdBlock": 9392449
+      "createdBlock": 9392449,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiaes2g6tqubg6qr4mkkxto2no6q52oymictbgv56rgtjr2jjqa27m"
     },
     {
       "address": "0x0b00e48615a8e9726e3d81a6949c4dd4f4ad0f5c",
@@ -1629,7 +1860,12 @@
       "liquidityUsdc6": "1539411256",
       "pool": "0xd736082197467308840c442faee12cd1e044abf2",
       "fee": 10000,
-      "createdBlock": 12887623
+      "createdBlock": 12887623,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c68dcfee-f45a-4e93-804c-6ebdd143a578",
+      "description": "Worker at Arc has this banner on her x",
+      "links": {
+        "x": "https://x.com/0xrachelita"
+      }
     },
     {
       "address": "0x23d62d05ca8d66b7e3de7330b43830c6c0025c27",
@@ -1642,7 +1878,13 @@
       "liquidityUsdc6": "1526041014",
       "pool": "0xaea7fa0a84a195cc8e8c0392078cacad9d9ea2f5",
       "fee": 10000,
-      "createdBlock": 10856141
+      "createdBlock": 10856141,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/60ec8024-54c7-4c1d-a0f4-76ffee29ee69",
+      "description": "Architects are the supporters of ARC.",
+      "links": {
+        "x": "https://x.com/arc/status/1983147816982876636",
+        "website": "https://www.arc.io/"
+      }
     },
     {
       "address": "0x2e21aadac136f4676703a83add6723b0df828599",
@@ -1668,7 +1910,13 @@
       "liquidityUsdc6": "1503780501",
       "pool": "0x04403482e63a9948115d9bfe36e94d9abfc5ce24",
       "fee": 10000,
-      "createdBlock": 12872983
+      "createdBlock": 12872983,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4012a11a-3ebc-4e38-b7ba-1d6fdb0b4159",
+      "description": "ARC Launchpad ⚡ A fair, fast & secure launch platform. Empowering builders. Rewarding communities.",
+      "links": {
+        "x": "https://x.com/5042fun",
+        "website": "https://5042.fun/"
+      }
     },
     {
       "address": "0x8a763fc3ea1fee03dfe431ca236f816ba383ef99",
@@ -1707,7 +1955,13 @@
       "liquidityUsdc6": "1476456744",
       "pool": "0x59d1ef901d49321ce0827139da3d85ddc92fd176",
       "fee": 10000,
-      "createdBlock": 12897415
+      "createdBlock": 12897415,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/299db65d-ab00-435a-917c-1ca803c030a6",
+      "description": "CIRCLE MASCOT",
+      "links": {
+        "x": "https://www.instagram.com/p/BcVHILVFif8/",
+        "website": "https://x.com/LockedinFrozt/status/2082615611977339270?s=20"
+      }
     },
     {
       "address": "0x8b4cc47a7cedb41dd09d9101e30470be8fa7dbcf",
@@ -1772,7 +2026,9 @@
       "liquidityUsdc6": "1384413439",
       "pool": "0x0f54e7170cbb3407b1417e6b32b3035e43ca6a7c",
       "fee": 10000,
-      "createdBlock": 12870430
+      "createdBlock": 12870430,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f9129e7e-29ab-4652-a3b0-0ce71a16c506",
+      "description": "111"
     },
     {
       "address": "0xa1d26e8daede0f5c1c21ec14cfb92d8af7fbc52b",
@@ -1811,7 +2067,9 @@
       "liquidityUsdc6": "1383146481",
       "pool": "0xa641216a5c47571dc90b5797d507bb191bbf1e24",
       "fee": 10000,
-      "createdBlock": 12867325
+      "createdBlock": 12867325,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/11ba9a9b-2e2b-4d7e-8505-651cc1d74254",
+      "description": "111"
     },
     {
       "address": "0x13b5db37117116180b0702b4c4c283c594127f62",
@@ -1863,7 +2121,11 @@
       "liquidityUsdc6": "1357507364",
       "pool": "0x8f4d8cb103826ba6a14ce1a6b0ac2fdd71bda05b",
       "fee": 10000,
-      "createdBlock": 12875385
+      "createdBlock": 12875385,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9e56d3cb-5e51-478a-a635-69dbba10c861",
+      "links": {
+        "x": "https://x.com/Davianhox/status/2082569296220209253"
+      }
     },
     {
       "address": "0x3e2ca297c0fae7d134ca30cb60611c8f0243404f",
@@ -1876,7 +2138,11 @@
       "liquidityUsdc6": "1356769450",
       "pool": "0x45fc1f0ac2d1c808adece3bd8902e58548703b70",
       "fee": 10000,
-      "createdBlock": 12893713
+      "createdBlock": 12893713,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5f29ea6d-0989-4763-a7c5-69946ea6ea87",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/1956437225199001830"
+      }
     },
     {
       "address": "0x146d7d45c8d59f0f5167cf2ba674277e44e9faba",
@@ -1902,7 +2168,13 @@
       "liquidityUsdc6": "1356927340",
       "pool": "0x730a07e6c5ad534fa15993c74db188ef1f971f19",
       "fee": 10000,
-      "createdBlock": 12884314
+      "createdBlock": 12884314,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/cecd6996-514e-486e-9dc3-51b7f28691d0",
+      "description": "mercoin-2",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082588285126512828?s=20",
+        "website": "https://www.arc.io/ecosystem/mercoin-2"
+      }
     },
     {
       "address": "0x3326225e69f1e2ac75b865539f65e56a33411b0b",
@@ -1954,7 +2226,12 @@
       "liquidityUsdc6": "1339588980",
       "pool": "0x649af4db62853bdbc139a634780079cd07acfc28",
       "fee": 10000,
-      "createdBlock": 12875128
+      "createdBlock": 12875128,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2d4306bf-cb10-42a4-9d49-c18410cabc02",
+      "description": "Build real-world finance onchain",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082568781642305696?s=20"
+      }
     },
     {
       "address": "0xd8c80c9aca899e3f642e862d241ac8600394b715",
@@ -1993,7 +2270,8 @@
       "liquidityUsdc6": "1315341045",
       "pool": "0x14cabf72d0a85aa2af409b92430606ad346f9c8b",
       "fee": 10000,
-      "createdBlock": 12873154
+      "createdBlock": 12873154,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c148856b-cf6b-400a-9a3a-35ca1f15a41e"
     },
     {
       "address": "0xe7485f19624a013ea3f371645c93ee274592b960",
@@ -2175,7 +2453,12 @@
       "liquidityUsdc6": "1239373729",
       "pool": "0x97c2df091f7f4d2abbc35dd10ec8b0ea0906bec0",
       "fee": 10000,
-      "createdBlock": 12881158
+      "createdBlock": 12881158,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/27140635-c565-4901-937f-04b0b85a8b24",
+      "description": "https://www.circle.com/404",
+      "links": {
+        "website": "https://www.circle.com/404"
+      }
     },
     {
       "address": "0x3239061ae8b9de2092a097b3acdd2d7ff1af8946",
@@ -2240,7 +2523,11 @@
       "liquidityUsdc6": "1227813480",
       "pool": "0xa254b189d4688ff0c05100cb878f871bbdceb0a8",
       "fee": 10000,
-      "createdBlock": 12903745
+      "createdBlock": 12903745,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2093d177-f253-4754-a0ac-46acfa602e81",
+      "links": {
+        "x": "https://x.com/NoTickerNoLife/status/2082629577890025611?s=20"
+      }
     },
     {
       "address": "0x40ffe78ce65de9771b52442c1b41095e5d907f0d",
@@ -2318,7 +2605,13 @@
       "liquidityUsdc6": "1162508162",
       "pool": "0xfba196c39ffe94c3e1af7875d3f3c919ead3ba8a",
       "fee": 10000,
-      "createdBlock": 10634959
+      "createdBlock": 10634959,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f181c330-7132-4528-9187-ed00c9ad7c7d",
+      "description": "Arc Founder mentioned this meme",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1807386134906831327",
+        "website": "https://x.com/jerallaire/status/1807386134906831327"
+      }
     },
     {
       "address": "0xd4d221a505ea7ce159b1c816196c4569fdef0a48",
@@ -2357,7 +2650,12 @@
       "liquidityUsdc6": "1158646207",
       "pool": "0xf14decbe7e173f183330d0213099793c7bdbd4ff",
       "fee": 10000,
-      "createdBlock": 10618432
+      "createdBlock": 10618432,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/bde948d4-ce5c-43fa-b04a-0b2993199170",
+      "description": "u can't get rich by holding stablecoins",
+      "links": {
+        "x": "https://x.com/usduc_arc"
+      }
     },
     {
       "address": "0xbd35d29e40b74a5934dfdec307036825a16e77e7",
@@ -2448,7 +2746,12 @@
       "liquidityUsdc6": "1110639218",
       "pool": "0xbc65d433dadc8641a39b633f516616844eaa1d18",
       "fee": 10000,
-      "createdBlock": 12873919
+      "createdBlock": 12873919,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/eddfa40b-789d-4c44-bae0-62e4840d6973",
+      "description": "Robot money is the only money. Robot money is @USDC",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2080456584795128183"
+      }
     },
     {
       "address": "0xc94e9e7be361b676edfbc79f1a20233ee9ba2c52",
@@ -2552,7 +2855,12 @@
       "liquidityUsdc6": "1084066095",
       "pool": "0x482a249eb473b7de0ca8357b5496ccb7c55dfb72",
       "fee": 10000,
-      "createdBlock": 12897379
+      "createdBlock": 12897379,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/61a59d01-68a7-4772-9410-85e3e859221c",
+      "links": {
+        "x": "https://x.com/arc_bat",
+        "website": "https://arcbat.xyz/"
+      }
     },
     {
       "address": "0xe7b73eea93f976c9e4286c7ae94a2a04ca592f1b",
@@ -2630,7 +2938,11 @@
       "liquidityUsdc6": "1080016072",
       "pool": "0x89e85c326af50ca38065e5a85228c62319188cb7",
       "fee": 10000,
-      "createdBlock": 12874583
+      "createdBlock": 12874583,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0f3b8df4-3308-4010-ae58-e02fa7ab5eb9",
+      "links": {
+        "x": "https://x.com/samconnerone/status/1546867018091077639?s=20"
+      }
     },
     {
       "address": "0x10664f1c36a4bdc8fde8e41b7da48ae1f44b3269",
@@ -2656,7 +2968,12 @@
       "liquidityUsdc6": "1078336147",
       "pool": "0x89f6642e218a4bcbd09272b484fe3083306ba7f1",
       "fee": 10000,
-      "createdBlock": 12877086
+      "createdBlock": 12877086,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2d505c45-0038-4ed0-addb-93874e898966",
+      "description": ".COOL",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1488314653092368386"
+      }
     },
     {
       "address": "0x7f53e016beacd537d3abc03796fa8fc27f60f2d8",
@@ -2669,7 +2986,13 @@
       "liquidityUsdc6": "1073240912",
       "pool": "0x111ad5b150e26a2f808cad9b87b97f61e55db6b8",
       "fee": 10000,
-      "createdBlock": 10637170
+      "createdBlock": 10637170,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5bc25b82-00a1-4920-b5d3-4556e60b1468",
+      "description": "https://x.com/circle/status/822445203541946370",
+      "links": {
+        "x": "https://x.com/circle/status/822445203541946370",
+        "website": "https://x.com/circle/status/822445203541946370"
+      }
     },
     {
       "address": "0xb0dadd4d6c9cfc69c5bb4f30141ddeec01fe4d6e",
@@ -2682,7 +3005,13 @@
       "liquidityUsdc6": "1066036782",
       "pool": "0xd57e3c984986c5cdc64b3ca0e6abf7011248c615",
       "fee": 10000,
-      "createdBlock": 12875113
+      "createdBlock": 12875113,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2e5a3373-0ad2-40f9-8bd3-51c575673889",
+      "description": "USDC on every pumpkin this halloween",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1587079614341464065?s=20",
+        "website": "https://x.com/jerallaire/status/1587079614341464065?s=20"
+      }
     },
     {
       "address": "0x931b614cd9906f09c1712f85d21e0600502b3757",
@@ -2711,6 +3040,19 @@
       "createdBlock": 17970889
     },
     {
+      "address": "0x196b116ffa7cd36778ee2b0518b172368b287b98",
+      "name": "BitsDog",
+      "symbol": "BITSDOG",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "5502070036627617794",
+      "marketCapUsdc6": "5502070036",
+      "liquidityUsdc6": "150256048",
+      "pool": "0x467bc4ee67b359ea66253134562e375c9cc13604",
+      "fee": 10000,
+      "createdBlock": 18168938
+    },
+    {
       "address": "0x49de6f1b5678e7680eb98f0d3a98f62479f4559a",
       "name": ".arc",
       "symbol": ".arc",
@@ -2721,7 +3063,13 @@
       "liquidityUsdc6": "1045172846",
       "pool": "0xe6ea61be72bce306d6df75e699b26e12face857a",
       "fee": 10000,
-      "createdBlock": 10635175
+      "createdBlock": 10635175,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0a41acd0-8c49-45ae-999c-4c38f44bdbab",
+      "description": "Arc Founder has this cult ens in his bio",
+      "links": {
+        "x": "https://x.com/jerallaire/",
+        "website": "https://x.com/jerallaire/"
+      }
     },
     {
       "address": "0x346f48deaaea126fa326ca52c2c73283509ce6d0",
@@ -2760,7 +3108,12 @@
       "liquidityUsdc6": "1037574560",
       "pool": "0xd622ce086561fa19f8dd2a8ae8bf2d6eabac1ad2",
       "fee": 10000,
-      "createdBlock": 16945113
+      "createdBlock": 16945113,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/bbd095c1-add9-494b-951e-51960cc4fb52",
+      "links": {
+        "x": "https://x.com/bobbilee/status/2079187546605773252/video/1?s=46",
+        "website": "https://www.instagram.com/p/DXNwhFwlOtv/?igsi=ZmNqOGczdHNleTI3"
+      }
     },
     {
       "address": "0x1687679d13ec6995328a61d11f0316f2be613d9f",
@@ -2929,7 +3282,11 @@
       "liquidityUsdc6": "997460319",
       "pool": "0xb2e27ef78357ec609cf721dc4b7832d264065ee9",
       "fee": 10000,
-      "createdBlock": 12876632
+      "createdBlock": 12876632,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/624b8d54-c91e-4866-abcf-0d16760e5416",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2070055719945060512"
+      }
     },
     {
       "address": "0x6cc763500a2ee8a923a54a234d765b7c4276fa67",
@@ -2968,7 +3325,12 @@
       "liquidityUsdc6": "975153588",
       "pool": "0x082d62bf2f478fb7eda737fd80ee8e84eef0371b",
       "fee": 10000,
-      "createdBlock": 12896984
+      "createdBlock": 12896984,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b3ec3b6f-3f7b-4fdf-8b8c-77ddda9a5e55",
+      "description": "precursor of circle $USDC. circle pay is first product of circle before stable coin. founded in 2013.",
+      "links": {
+        "website": "https://en.wikipedia.org/wiki/Circle_Internet_Group"
+      }
     },
     {
       "address": "0x86725153380b54566f7b20c98a6582d14acfa393",
@@ -2981,7 +3343,11 @@
       "liquidityUsdc6": "958125492",
       "pool": "0x76e4ee5f454026b3a7f44323d1344d502ddc7983",
       "fee": 10000,
-      "createdBlock": 12873443
+      "createdBlock": 12873443,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e15a379a-db5c-4b32-96da-6f7bc9bb0172",
+      "links": {
+        "x": "https://x.com/arc/status/1955314933798932886"
+      }
     },
     {
       "address": "0x8ccf8043a67a341f4277ea91c449c3770ecad7d1",
@@ -2994,7 +3360,8 @@
       "liquidityUsdc6": "821897652",
       "pool": "0x6d032cae0310615e491287133df44a23610d0f14",
       "fee": 10000,
-      "createdBlock": 9167013
+      "createdBlock": 9167013,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreihyxxitdvw57k5zagfc7hztjtdcjlm6ihbqcst77djhixxkgvmhcq"
     },
     {
       "address": "0xa06a03b785a4ed51ce7c4dfe7cea2ec0180f64f4",
@@ -3007,7 +3374,12 @@
       "liquidityUsdc6": "934702333",
       "pool": "0x155f3197cd817f53e870e8da8448c231ccac2ae2",
       "fee": 10000,
-      "createdBlock": 12868311
+      "createdBlock": 12868311,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ef44c969-b3da-4eca-9647-74a8b2bd806d",
+      "description": "bubbins",
+      "links": {
+        "x": "https://x.com/chrisries/status/1487093304818900992?s=20"
+      }
     },
     {
       "address": "0x6e7d1f39d12558b7bd942bf8cffd9200b12e6758",
@@ -3020,7 +3392,13 @@
       "liquidityUsdc6": "911487488",
       "pool": "0xfd4e91784ddef6dc3564266ed7d039c52736056d",
       "fee": 10000,
-      "createdBlock": 12880989
+      "createdBlock": 12880989,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/98a0b801-4aba-416d-95e4-cf6f94d58de7",
+      "description": "every @arc worker have a arc hat on his head",
+      "links": {
+        "x": "https://x.com/pugquant/status/2082581217518432348",
+        "website": "https://x.com/arc/status/1999207648403595701"
+      }
     },
     {
       "address": "0x9a49122457770456d74a5847de466c72bfe52d20",
@@ -3033,7 +3411,11 @@
       "liquidityUsdc6": "896719943",
       "pool": "0xcec73bfaaf07782c9221a00e6ace5e84187cea18",
       "fee": 10000,
-      "createdBlock": 12875881
+      "createdBlock": 12875881,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0cbdd881-6797-4dd9-9f44-debf7d7019a9",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1518645085839273987"
+      }
     },
     {
       "address": "0xe354785d133a01ef6e3d6176c48613ca95ccb49e",
@@ -3059,7 +3441,11 @@
       "liquidityUsdc6": "870516456",
       "pool": "0xe09b3fcff8df8073df2b2674fbc406fd832d03fb",
       "fee": 10000,
-      "createdBlock": 14924675
+      "createdBlock": 14924675,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/04cbf841-39d1-4cef-9151-b76bc64a9d25",
+      "links": {
+        "x": "https://x.com/arc/status/2086925424966414340?s=20"
+      }
     },
     {
       "address": "0xdb7c60e6773c321a7f6562273f3ffa79ddf8e465",
@@ -3072,7 +3458,11 @@
       "liquidityUsdc6": "868706655",
       "pool": "0x57e43935dcb6b71fba2dcac82442f4a997d8fd1b",
       "fee": 10000,
-      "createdBlock": 12886330
+      "createdBlock": 12886330,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7ad340d8-2b68-4deb-ab42-a8da405dd824",
+      "links": {
+        "website": "https://x.com/Joswowitz/status/2082592559281398181"
+      }
     },
     {
       "address": "0xc31742820709ffefa53915bdd6e10a2d51cdd89a",
@@ -3085,7 +3475,11 @@
       "liquidityUsdc6": "848274322",
       "pool": "0xf62495e2c3ace8646516cf64f429d34c34f5b513",
       "fee": 10000,
-      "createdBlock": 12879473
+      "createdBlock": 12879473,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/66fb6364-3160-430d-bbde-20929479cfae",
+      "links": {
+        "x": "https://x.com/samconnerone/status/2055321755401564352/photo/1"
+      }
     },
     {
       "address": "0x66d4cdb2a90b5b943ff01377e01293e74301a91e",
@@ -3098,7 +3492,11 @@
       "liquidityUsdc6": "825227834",
       "pool": "0x64e554c41ad8a6e43fe3706865408caab796c83c",
       "fee": 10000,
-      "createdBlock": 12883856
+      "createdBlock": 12883856,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f1d80407-041a-4688-aeff-5e0e1763764e",
+      "links": {
+        "website": "https://docs.arc.io/arc/tutorials/deploy-contracts"
+      }
     },
     {
       "address": "0x3ecbc884ff356bd791a790161e0b8cb8f847cb8c",
@@ -3111,7 +3509,12 @@
       "liquidityUsdc6": "810798608",
       "pool": "0x477b714b8d33947f173442de0f2da97567821626",
       "fee": 10000,
-      "createdBlock": 10635901
+      "createdBlock": 10635901,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b0eda7cb-c1d5-4d97-a120-0b4327c43d98",
+      "description": "Arc's Malachite BFT consensus: sub-second deterministic finality, green like the money it settles.",
+      "links": {
+        "website": "https://github.com/circlefin/malachite"
+      }
     },
     {
       "address": "0x53500fa1befa21c99c5d04738b3d2022d9c9d729",
@@ -3124,7 +3527,12 @@
       "liquidityUsdc6": "784513227",
       "pool": "0x23ecfc4956eaf71ad43791ecdf582e535ee90d7b",
       "fee": 10000,
-      "createdBlock": 12870690
+      "createdBlock": 12870690,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/041b19c0-ca2d-4306-859c-05e561e27fe5",
+      "description": "Bored Room",
+      "links": {
+        "x": "https://x.com/arc/status/2064362988484637052?s=20"
+      }
     },
     {
       "address": "0x053f976c1dd161421e3fc2d6bdcb3b734784172f",
@@ -3137,7 +3545,11 @@
       "liquidityUsdc6": "783136809",
       "pool": "0x43672dc37d82a21ac96bbabb65bccd7a8c7c890b",
       "fee": 10000,
-      "createdBlock": 12872913
+      "createdBlock": 12872913,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/245cd1b8-af71-4f7c-b6ae-130845f7e19e",
+      "links": {
+        "x": "https://x.com/circle/status/857588906094669829?s=46"
+      }
     },
     {
       "address": "0xb6f30be59f4ab0a2e0e003067454dbd25260ed9c",
@@ -3163,7 +3575,8 @@
       "liquidityUsdc6": "622911293",
       "pool": "0x343b7298878629cec4c13b5f0315f72d494b030d",
       "fee": 10000,
-      "createdBlock": 6546366
+      "createdBlock": 6546366,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreic2dzfnp44tntfcxref23lk6tyr2hdxwrnnlejmxxxifnsjlb74xq"
     },
     {
       "address": "0x69c59cc2d53c882b000ca04ffecc27cc16cd192b",
@@ -3176,7 +3589,12 @@
       "liquidityUsdc6": "747542395",
       "pool": "0x677b6c37ce6d13ce2a06749154e23222b8862078",
       "fee": 10000,
-      "createdBlock": 14726432
+      "createdBlock": 14726432,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ea9d1a22-5fc7-450f-bb33-3af32eefe933",
+      "description": "USDC BULL The evm address for @usdcbull1 and creator fee is 0x82913dca51dd49ee5ca5b2e4c239a0d20c467e6d",
+      "links": {
+        "x": "https://x.com/usdcbull1"
+      }
     },
     {
       "address": "0xd2f27330d98d1f3bb8cd3f5b470cacf92b4d8a45",
@@ -3189,7 +3607,12 @@
       "liquidityUsdc6": "746437892",
       "pool": "0x4d5bec798006dbb989cafb11fc61d91a3af34c52",
       "fee": 10000,
-      "createdBlock": 16614216
+      "createdBlock": 16614216,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/74ff2eca-2e2d-43bf-b0dd-5cdddc0e696b",
+      "links": {
+        "x": "https://x.com/InshallahNeegy/status/2090518148671758479",
+        "website": "https://x.com/circle/status/2090514204021399840"
+      }
     },
     {
       "address": "0x0f7c51a44c3925505424c4e6ed40dd50d7309d29",
@@ -3202,7 +3625,11 @@
       "liquidityUsdc6": "744050092",
       "pool": "0x428a525bf2ef77042b5823aaf02a8e4e17e5d7f1",
       "fee": 10000,
-      "createdBlock": 17621898
+      "createdBlock": 17621898,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c406a486-1aee-458b-a114-28dfce26e746",
+      "links": {
+        "x": "https://web.archive.org/web/20150823022308/https://twitter.com/arc"
+      }
     },
     {
       "address": "0xea26835cedaf5f1660eda3d5c2f8d64169d789a0",
@@ -3215,7 +3642,12 @@
       "liquidityUsdc6": "736801287",
       "pool": "0x58dae78d48a0a52696162f1a5beb389ea6578242",
       "fee": 10000,
-      "createdBlock": 12876400
+      "createdBlock": 12876400,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2efa5cb8-ae8e-4634-bd02-c9626c37f7c4",
+      "description": "FAN CRED",
+      "links": {
+        "x": "https://x.com/KashRazzaghi/status/834202256761294849/photo/1"
+      }
     },
     {
       "address": "0x0241a1158204f5d704475c5ee84eb9d8181fcced",
@@ -3228,7 +3660,12 @@
       "liquidityUsdc6": "736657362",
       "pool": "0xdbc9848ce0f332d8eb1e648fd072fb76feaba37d",
       "fee": 10000,
-      "createdBlock": 12912637
+      "createdBlock": 12912637,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreihkv2xa5pjjtfd56zdhoucoxysqhlpiucylrv7p46l47llp4h3rl4",
+      "description": "Allaire Corporation",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082648249723134124?s=20"
+      }
     },
     {
       "address": "0xa437e55de2503e9788e50ae2c71e087f9e80612d",
@@ -3241,7 +3678,11 @@
       "liquidityUsdc6": "734571802",
       "pool": "0x09280737a23ed8bf01df6e5c9450f6e990758acc",
       "fee": 10000,
-      "createdBlock": 12899814
+      "createdBlock": 12899814,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/62b94a77-f4cb-4e45-b4a9-feb6f0048165",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/1996937989348331647?s=20"
+      }
     },
     {
       "address": "0xd4cc55f27baecd664663bd86216a70bedcc223dc",
@@ -3254,7 +3695,13 @@
       "liquidityUsdc6": "714011391",
       "pool": "0x4366c314222774c7e81e898ca9ddc244d5cb3402",
       "fee": 10000,
-      "createdBlock": 12875738
+      "createdBlock": 12875738,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/25b4dbd2-bf15-4679-98fb-9cc13a2d1624",
+      "description": "Usdc.cool",
+      "links": {
+        "x": "https://x.com/USDC/status/1961475715326779589",
+        "website": "https://x.com/USDC/status/1961475715326779589"
+      }
     },
     {
       "address": "0x2d08077d65fb3407995df6c23fca6b63b6820cf3",
@@ -3267,7 +3714,8 @@
       "liquidityUsdc6": "711131687",
       "pool": "0x75e3a32f2e7eebc1745ba14fdb03cd80109545c2",
       "fee": 10000,
-      "createdBlock": 12883365
+      "createdBlock": 12883365,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/812b7a67-0682-487e-90c7-b3a8a4c86586"
     },
     {
       "address": "0x61d204ab9b00757c0fa598bb3e2e9fdca7d5d6a4",
@@ -3280,7 +3728,8 @@
       "liquidityUsdc6": "547053391",
       "pool": "0x3ab56bafc9504139f51a504557fb45ff9f540bc0",
       "fee": 10000,
-      "createdBlock": 9162170
+      "createdBlock": 9162170,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreieouv4tsi3vmuaskwzcjzfb7whylwjwig2zasoooryy6zdlwimoy4"
     },
     {
       "address": "0x6260ef2fd8fe9951ad844caad464100fc181f0f3",
@@ -3293,7 +3742,12 @@
       "liquidityUsdc6": "728221290",
       "pool": "0x65d82f9cc307e2b9dff78f18cc199925e9102aa8",
       "fee": 10000,
-      "createdBlock": 17930618
+      "createdBlock": 17930618,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/089e37c7-351f-437a-bb7f-02085537c990",
+      "description": "USDC is for everyone.",
+      "links": {
+        "x": "https://x.com/peterschroederr/status/2093315811498950658"
+      }
     },
     {
       "address": "0x0a77a5f61ddd2bae7549e805e7e563842034cf5c",
@@ -3306,7 +3760,14 @@
       "liquidityUsdc6": "698854694",
       "pool": "0x22a51008d4eb31fac3954d798c5e0da9fd96d462",
       "fee": 10000,
-      "createdBlock": 10612895
+      "createdBlock": 10612895,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2c7d9b12-73a8-4c99-9b1f-48aed2688807",
+      "description": "$ARCDOG is the unofficial meme mascot of the Arc ecosystem, born from the iconic Pomeranian at the Arc Hackathon and grown into a community-driven meme.",
+      "links": {
+        "x": "https://x.com/Arcdogmeme",
+        "telegram": "https://t.me/arc_dog",
+        "website": "https://arcdog.fun/"
+      }
     },
     {
       "address": "0x9666a727eb973fbbcf66195246a0450ea9153a32",
@@ -3319,7 +3780,8 @@
       "liquidityUsdc6": "517046555",
       "pool": "0xc3d9bb284bb5553fa0d8f8b2d92382728494db5c",
       "fee": 10000,
-      "createdBlock": 9804067
+      "createdBlock": 9804067,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreie3daplktlxu2yohjjimoixekyxhap6c3gmbr7h3nifnlqya4rg44"
     },
     {
       "address": "0xeeabefaa51f6fe9d5b7a3f57697cba691236f2df",
@@ -3332,7 +3794,11 @@
       "liquidityUsdc6": "678565033",
       "pool": "0x870e665407b9b69345188ae683e9d3af58956e1b",
       "fee": 10000,
-      "createdBlock": 12878951
+      "createdBlock": 12878951,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3fc3ebce-30af-43df-84a3-3f7d9f45776d",
+      "links": {
+        "x": "https://x.com/LexLuthorTheDev/status/2082575487033835883?s=20"
+      }
     },
     {
       "address": "0x416eb89acd9758a23b28b11d18ff2354cec04a2e",
@@ -3345,7 +3811,13 @@
       "liquidityUsdc6": "676859675",
       "pool": "0xba224e993266ecbb31b622156e9cc052b7e168f7",
       "fee": 10000,
-      "createdBlock": 12886944
+      "createdBlock": 12886944,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f536f557-e4ef-4300-a775-46e259cc93ca",
+      "description": "Arc pepe",
+      "links": {
+        "x": "https://x.com/Kionsaso2/status/2082593877094019357?s=20",
+        "website": "https://stablediffusionweb.com/image/19936874-comic-loss-meme"
+      }
     },
     {
       "address": "0xde007dd9d936892725a479343007fb402cec49fa",
@@ -3358,7 +3830,12 @@
       "liquidityUsdc6": "664570906",
       "pool": "0x15a957b8c942490cf6e3c018b9f725d4fd0d04e0",
       "fee": 10000,
-      "createdBlock": 12869601
+      "createdBlock": 12869601,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7ec9ea4d-5e4a-4c6c-a517-ae2590cd72e9",
+      "description": "QuantumCat",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082557021744955394?s=20"
+      }
     },
     {
       "address": "0x7ff017a0d87f7dc331827370f1532def9494d762",
@@ -3371,7 +3848,8 @@
       "liquidityUsdc6": "522129154",
       "pool": "0xf813167bd1b7b4d11b53a3294dd16c12d0c801d1",
       "fee": 10000,
-      "createdBlock": 9451491
+      "createdBlock": 9451491,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiba26tmy6ymc4vaiy7zdlhzsrcfltw7mypgm2jr6bw25x6vnich5a"
     },
     {
       "address": "0x1200778d58247793181caefc56d6e51ddc846c00",
@@ -3384,7 +3862,13 @@
       "liquidityUsdc6": "659548391",
       "pool": "0x3fc2daa5f2adb5cf5800795b65644243057ca1aa",
       "fee": 10000,
-      "createdBlock": 12911220
+      "createdBlock": 12911220,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/29130093-eb95-4c14-8cd7-8b6271e4306c",
+      "description": "The first @ARC username on twitter",
+      "links": {
+        "x": "https://web.archive.org/web/20150823022308/https://twitter.com/arc",
+        "website": "https://web.archive.org/web/20150823022308/https://twitter.com/arc"
+      }
     },
     {
       "address": "0xf88d53351b6735836477b7b9be0c1e7218490201",
@@ -3423,7 +3907,11 @@
       "liquidityUsdc6": "629477628",
       "pool": "0xf87eb86abc0c84a1ca54bcb5bdbf4746c2704266",
       "fee": 10000,
-      "createdBlock": 12877197
+      "createdBlock": 12877197,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a7945fdb-827f-443e-8808-89d10f688422",
+      "links": {
+        "x": "https://x.com/arc/status/1995268271210467669"
+      }
     },
     {
       "address": "0x3735ad972db2f439f70bb08275cf3468c3fbe335",
@@ -3436,7 +3924,13 @@
       "liquidityUsdc6": "616015678",
       "pool": "0x0f7be8dcba0b7989e7659e1e21aac81cd7405cd0",
       "fee": 10000,
-      "createdBlock": 12877557
+      "createdBlock": 12877557,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c7e21117-a452-4d71-a277-e1741b3f53cb",
+      "description": "The Agentic Economy",
+      "links": {
+        "x": "https://x.com/bsclianxisheng/status/2082573942930428208",
+        "website": "https://agenticeconomytreatise.com/"
+      }
     },
     {
       "address": "0x84d88994e49181fd71efae12d8af0c357db733fb",
@@ -3462,7 +3956,13 @@
       "liquidityUsdc6": "599433666",
       "pool": "0x1f81f7edc629cb68fae4daa27503832d9557ed99",
       "fee": 10000,
-      "createdBlock": 12897161
+      "createdBlock": 12897161,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2ca62e3d-1d84-4213-a71e-2b7cdb01fe15",
+      "description": "Arc's little mascot.",
+      "links": {
+        "x": "https://x.com/ArcDog_Token?s=20",
+        "telegram": "https://t.me/arcdogtoken"
+      }
     },
     {
       "address": "0x9b041badff70f255ada71af10cb61fee4f42cd2f",
@@ -3475,7 +3975,8 @@
       "liquidityUsdc6": "472695610",
       "pool": "0xc39a56a9cfc6843a8f45b377f24553db3f756134",
       "fee": 10000,
-      "createdBlock": 9307061
+      "createdBlock": 9307061,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreihmbvjjdia2ljsgjrbmkub6wka4tqn4aqbi65dzxrcdgb7avvxqrm"
     },
     {
       "address": "0x88d93ee337464368c81c8ca180da38fdad3397bb",
@@ -3488,7 +3989,11 @@
       "liquidityUsdc6": "582741958",
       "pool": "0xc2b5540caab12ab0ec5c7973e5b72e25dfd39f07",
       "fee": 10000,
-      "createdBlock": 12873160
+      "createdBlock": 12873160,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a2b139c8-b6ab-40f1-9d52-b5702052bdf1",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1355117243353477121"
+      }
     },
     {
       "address": "0x3e9e7fa0aed5eeb78e780b15fb46bf97cce734be",
@@ -3527,7 +4032,12 @@
       "liquidityUsdc6": "556779864",
       "pool": "0x2e27e84fdded379584f8f152b5d09ac859917fe3",
       "fee": 10000,
-      "createdBlock": 16426921
+      "createdBlock": 16426921,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1c494d35-3989-45f8-8363-990219e48e22",
+      "description": "1",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2090118135382765577"
+      }
     },
     {
       "address": "0xac187dde68f9e54a97856f80e88c5e1e3f582b58",
@@ -3540,7 +4050,8 @@
       "liquidityUsdc6": "554663315",
       "pool": "0x20c1c72563dee6134b9d936c3de1d55f6f514ce2",
       "fee": 10000,
-      "createdBlock": 12872672
+      "createdBlock": 12872672,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e5ea76a6-835e-48bc-824a-5df5f1101c0b"
     },
     {
       "address": "0xedca283c24e773ad5aefe43188ed7fcc7d401d2f",
@@ -3553,7 +4064,8 @@
       "liquidityUsdc6": "399497765",
       "pool": "0x70daf98640a77171674677e9fb452c6a24a7ed76",
       "fee": 10000,
-      "createdBlock": 6546467
+      "createdBlock": 6546467,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreieigrwrytbp2qwayu2f5x5yuodfjfp2amrxbrvw6nq4mxnjiqlcq4"
     },
     {
       "address": "0x1ef665603156d8f894bad5b5cda2c1146401188c",
@@ -3605,7 +4117,12 @@
       "liquidityUsdc6": "538713722",
       "pool": "0xff2e52bce0074d0f780f18923a9ade3854017cd0",
       "fee": 10000,
-      "createdBlock": 12936695
+      "createdBlock": 12936695,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5b940098-bd3b-4e67-9c50-2fe16c321d9c",
+      "description": "Mathematician. Engineer. Inventor. Geometry reveals the universe. Seeking truth through geometry. Levers. Circles. Discovery.",
+      "links": {
+        "x": "https://x.com/fatherofarc"
+      }
     },
     {
       "address": "0x639668d17cb64c7f523dfb35879dff04c354955d",
@@ -3618,7 +4135,11 @@
       "liquidityUsdc6": "572340800",
       "pool": "0x48c1075777f1e915b21bf19bfbeceac1384117ab",
       "fee": 10000,
-      "createdBlock": 17830117
+      "createdBlock": 17830117,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/666af4d6-a9b5-4a4c-bae7-0239f58710da",
+      "links": {
+        "x": "https://x.com/circle/status/2093098152396255265"
+      }
     },
     {
       "address": "0x4a2caf90d38b8cead3ac46057f17e5ebb980a160",
@@ -3631,7 +4152,11 @@
       "liquidityUsdc6": "528998235",
       "pool": "0x996de8ffa3493d858ca73cc6331d3d5c3eeb4eca",
       "fee": 10000,
-      "createdBlock": 12880414
+      "createdBlock": 12880414,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d7bea2ec-3ca2-4efe-8f93-31879a351a8e",
+      "links": {
+        "x": "https://x.com/dagouzhuanjia/status/2082579940021792846"
+      }
     },
     {
       "address": "0x7c4cfc43a46ca674cfb8e491dac0b9b33acb3831",
@@ -3657,7 +4182,9 @@
       "liquidityUsdc6": "526489510",
       "pool": "0xedeaa1642c07f9a2131995a751f2a963ecf34afb",
       "fee": 10000,
-      "createdBlock": 10732783
+      "createdBlock": 10732783,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/43edc3c5-e88f-4602-9669-60a45e0e7c5c",
+      "description": "Every moonshot starts with 1 USDC"
     },
     {
       "address": "0x03f809c1740b9813c25b71cbb66a20125775bba1",
@@ -3696,7 +4223,13 @@
       "liquidityUsdc6": "519962149",
       "pool": "0xcc37cfcddb53720a1cf83e876a78d3e92bb3248a",
       "fee": 10000,
-      "createdBlock": 12912238
+      "createdBlock": 12912238,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/60af84b5-90a1-4ce9-bb6b-d1829be1af43",
+      "description": "Solana ⇄ Arc. Native USDC, self-custodial, cheaper than every other bridge. First to connect Solana to Arc. Fees flow to $ARCROSS holders.",
+      "links": {
+        "x": "https://x.com/use_arcross",
+        "website": "https://arcross.org/"
+      }
     },
     {
       "address": "0x51d97eaf3af4d7a14a3e56bad9c5393a7f389db1",
@@ -3709,7 +4242,8 @@
       "liquidityUsdc6": "313846406",
       "pool": "0xf960bf23d2d7b491d2fabf379d4b70f2faf00a41",
       "fee": 10000,
-      "createdBlock": 9417069
+      "createdBlock": 9417069,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreicv5ckuldjazzxcacgqrqip4aotrzyhyuj2alm5xwwlso6cjvwmpm"
     },
     {
       "address": "0x1b184d5b3ad0ef298ad14f18019f5e5465bc9c3e",
@@ -3722,7 +4256,8 @@
       "liquidityUsdc6": "352024533",
       "pool": "0xcc45cae59352d127523f203f3872c5137a12bce1",
       "fee": 10000,
-      "createdBlock": 9499760
+      "createdBlock": 9499760,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreic7rf25x472vcq2ph3nudu7thm2lqel57lv4ce4y5kkm64gtdp5q4"
     },
     {
       "address": "0xed7e7925d6d1694085fbb2cea02ae5918960d347",
@@ -3761,7 +4296,12 @@
       "liquidityUsdc6": "486209543",
       "pool": "0xfe2dad0af8f018c94ec7963b63dc9668feec93ef",
       "fee": 10000,
-      "createdBlock": 12883791
+      "createdBlock": 12883791,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4d288b8e-afee-419f-bd40-9ce8e0d975ab",
+      "description": "ARCMAN",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082587178891448726?s=20"
+      }
     },
     {
       "address": "0x8013ee36746b5363878325dd0565e8985dd8a441",
@@ -3774,7 +4314,13 @@
       "liquidityUsdc6": "482167676",
       "pool": "0xee7036e7402f55c7df9813f08a8fc7decc64333e",
       "fee": 10000,
-      "createdBlock": 12903866
+      "createdBlock": 12903866,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ae42c35e-d16b-4e9d-9ac6-130d725b52b0",
+      "description": "She heard voices & they told her to deploy on Arc. Banner raised, $JARC army is now growing. Built on Arc",
+      "links": {
+        "x": "https://x.com/joanonarc",
+        "telegram": "https://t.me/joanonarc"
+      }
     },
     {
       "address": "0x87adc8c33d3f297837c1846d6528b53a31e325d1",
@@ -3787,7 +4333,9 @@
       "liquidityUsdc6": "479422492",
       "pool": "0xe80db9fca065c63af66bb361fb78f233ef09f688",
       "fee": 10000,
-      "createdBlock": 12906040
+      "createdBlock": 12906040,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3e96d186-82bb-4602-b110-0a23be46e18c",
+      "description": "The first AI-powered stock Index on Arc network"
     },
     {
       "address": "0xcdfa24ece4417c917c64fcc1bc9b167a5e792526",
@@ -3800,7 +4348,13 @@
       "liquidityUsdc6": "477878188",
       "pool": "0x2e6db829e5d957f7e93c3d4e3cf29a1b7b46a3b6",
       "fee": 10000,
-      "createdBlock": 12877964
+      "createdBlock": 12877964,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3408a697-7e24-4d75-9acb-e62899a681ae",
+      "description": "Sir Nips A Lot & the Too Indifferent Crew: Meet cat demands with ease (and lots of bass.)",
+      "links": {
+        "x": "https://x.com/circle/status/822445203541946370",
+        "website": "https://x.com/circle/status/822445203541946370"
+      }
     },
     {
       "address": "0xc1873f198588ad790a74799ea351f73a129af052",
@@ -3813,7 +4367,9 @@
       "liquidityUsdc6": "472798756",
       "pool": "0x70362d2a159f4d3980881df1deab0ed07633245d",
       "fee": 10000,
-      "createdBlock": 10798925
+      "createdBlock": 10798925,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/eca75078-e592-41dd-82a1-f106ee73da63",
+      "description": "Joan of Arc — Faith. Courage. Victory. A fearless symbol of conviction, strength, and destiny. Joan of Arc represents those who stand firm against impossible odds, follow their calling, and fight for what they believe in. Born not to fear the battle."
     },
     {
       "address": "0xc9db4eb9f2cacefd7ca39753d66ccb7502f20281",
@@ -3826,7 +4382,8 @@
       "liquidityUsdc6": "472644241",
       "pool": "0xa0e8a458686ab5a3a8c2d5b48551525859e423c6",
       "fee": 10000,
-      "createdBlock": 12874060
+      "createdBlock": 12874060,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/edb42062-4093-4c7b-8f39-91f7f4a92875"
     },
     {
       "address": "0x60318b2be86f71f5a0d4f5c30abd03f7219e4b06",
@@ -3852,7 +4409,12 @@
       "liquidityUsdc6": "462538391",
       "pool": "0xdac8a0961c2ce591d8a1c0e9028e6127e684d983",
       "fee": 10000,
-      "createdBlock": 12869091
+      "createdBlock": 12869091,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/90dfc6c9-a17f-45a6-b96d-ccb069d63f69",
+      "description": "LOCKIN",
+      "links": {
+        "x": "https://x.com/AdiSeredinschi/status/1955289156638347539?s=20"
+      }
     },
     {
       "address": "0x1980642cf44bbb4bbcd032c146543e01e71a994e",
@@ -3865,7 +4427,12 @@
       "liquidityUsdc6": "455177277",
       "pool": "0xb6332127ef19212e385140d4846d87a26c4b89ce",
       "fee": 10000,
-      "createdBlock": 12874670
+      "createdBlock": 12874670,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e48d2049-3f25-45d8-aa3b-bc56d1deb620",
+      "description": "mikey is dog arc co founder",
+      "links": {
+        "x": "https://x.com/0xvietnguyen/status/2075811219773280453?s=20"
+      }
     },
     {
       "address": "0x777ce03f8aa629154e60b056c0e33ca22e0839fb",
@@ -3878,7 +4445,8 @@
       "liquidityUsdc6": "276426984",
       "pool": "0x4c27e8ec91f1ea08f1ce68d437f19263c992f073",
       "fee": 10000,
-      "createdBlock": 9260268
+      "createdBlock": 9260268,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreicdmghyocwkd2lkvoylwaqzzdo6kovwnk53sw3s5uvdp5xkwfzpbu"
     },
     {
       "address": "0x806b210efea75bc6e3091f3037be0f87355de61c",
@@ -3891,7 +4459,8 @@
       "liquidityUsdc6": "252059385",
       "pool": "0x222945f88723bb111390f259338cf9a921a7b889",
       "fee": 10000,
-      "createdBlock": 8431621
+      "createdBlock": 8431621,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiardncth3lqo6hdftctxju37hw6j6wog44ndhedfqsdn74mokjvsa"
     },
     {
       "address": "0xc570d7f044d716c4966af77910f454070e1be935",
@@ -3904,7 +4473,12 @@
       "liquidityUsdc6": "454264488",
       "pool": "0x9491b586a6bbccfa5a689c39e76ed8dffe29c327",
       "fee": 10000,
-      "createdBlock": 12878308
+      "createdBlock": 12878308,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/27260944-a11e-48d0-bc8c-61ea79ec706f",
+      "description": "Sir Nips A Lot & the Too Indifferent Crew: Meet cat demands with ease (and lots of bass.)",
+      "links": {
+        "x": "https://x.com/circle/status/822445203541946370"
+      }
     },
     {
       "address": "0x3eadfc08a34050c108a776bdeb496a34527de816",
@@ -3917,7 +4491,13 @@
       "liquidityUsdc6": "467774210",
       "pool": "0x3466cee5e267176ac7154791d57b465f6cc8b326",
       "fee": 10000,
-      "createdBlock": 12875705
+      "createdBlock": 12875705,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b17149e3-a475-473d-bd1a-c689d968a9d0",
+      "description": "USDC is the digital dollar.",
+      "links": {
+        "x": "https://x.com/USDC",
+        "website": "https://x.com/USDC"
+      }
     },
     {
       "address": "0x9b05b9c0dadfdaccd3cae4c62552b9fe1267d6ab",
@@ -3930,7 +4510,13 @@
       "liquidityUsdc6": "451712353",
       "pool": "0xe955bdcabe53a3a84c1cb54b8be0ac2970bd526e",
       "fee": 10000,
-      "createdBlock": 12875636
+      "createdBlock": 12875636,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6ecd2303-906c-4ab9-bd8a-db41435eb688",
+      "description": "Shorts cult.",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1153357030628974592",
+        "website": "https://x.com/jerallaire/status/1153357030628974592"
+      }
     },
     {
       "address": "0xb891838adee3c9fb15f8d588d3d20b062dde1ef1",
@@ -3982,7 +4568,9 @@
       "liquidityUsdc6": "442980068",
       "pool": "0xc06a32c68f0e916edd76fcb5c0c1b9eb59f6c8b1",
       "fee": 10000,
-      "createdBlock": 12895374
+      "createdBlock": 12895374,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e7e1bea0-fb28-479f-954e-a9e08644ad8d",
+      "description": "UTILITY COIN ($UTILITY)"
     },
     {
       "address": "0xef70c93d75ee39fc06368d782454ee779c5d5253",
@@ -3995,7 +4583,9 @@
       "liquidityUsdc6": "441506750",
       "pool": "0x3c82a1d2d12e494e58bc26b3695048d5cfa25305",
       "fee": 10000,
-      "createdBlock": 12870391
+      "createdBlock": 12870391,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/fc25f75c-c63e-449b-9158-a30094fccabc",
+      "description": "1"
     },
     {
       "address": "0x58dfc633d9373310e9929c933ff3eda156c76038",
@@ -4008,7 +4598,8 @@
       "liquidityUsdc6": "259981163",
       "pool": "0xa7d63f311ce428659ebc335a3e176fca0b1fcf01",
       "fee": 10000,
-      "createdBlock": 8692908
+      "createdBlock": 8692908,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreidg5klualcsm3s2pdkn2mlkg7fdivrtyb7cutj7gxwssjue4b3l4u"
     },
     {
       "address": "0x7d3642e61d3c8b25496553f46e498d198e334760",
@@ -4021,7 +4612,9 @@
       "liquidityUsdc6": "437406917",
       "pool": "0x657bc20edaa7ac256a3d29f0ae2e53ed623803e5",
       "fee": 10000,
-      "createdBlock": 12952531
+      "createdBlock": 12952531,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3e1bdf5c-7941-46f7-bed6-8e9f980f309f",
+      "description": "Circle's OG name"
     },
     {
       "address": "0x898a15f9324e74108d716cb2e1f65e05e81d8365",
@@ -4034,7 +4627,11 @@
       "liquidityUsdc6": "437819136",
       "pool": "0x0be3647039b835858aa8c84c872a035e162cffe2",
       "fee": 10000,
-      "createdBlock": 12877718
+      "createdBlock": 12877718,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8000cdb6-b0c9-4f33-8e66-bea681a0df42",
+      "links": {
+        "x": "https://x.com/USDC"
+      }
     },
     {
       "address": "0x7b21a62ceb2ee3617bb55d7c9c10f5b8f29aad2f",
@@ -4047,7 +4644,13 @@
       "liquidityUsdc6": "432037483",
       "pool": "0xfb7a26d1c0b6d6d7438859945f78805e05ec4f9c",
       "fee": 10000,
-      "createdBlock": 12877781
+      "createdBlock": 12877781,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/34f35037-863a-4cd1-a95b-860a3814d050",
+      "description": "Raccoon problem in Florida",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/2078150277157224677?s=20",
+        "website": "https://x.com/0xrachelita/status/2078150277157224677?s=20"
+      }
     },
     {
       "address": "0x68b8d26a14de412e03363d3275612570c65253c4",
@@ -4060,7 +4663,12 @@
       "liquidityUsdc6": "428025796",
       "pool": "0x6d7eb963b9e41382e1676fb8a8be7ccdce8b0014",
       "fee": 10000,
-      "createdBlock": 12919836
+      "createdBlock": 12919836,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ee174f18-92c9-40a2-9ab1-9c0056e7a069",
+      "links": {
+        "x": "https://x.com/hamamlifoismido/status/2082663324198858959",
+        "website": "https://www.circle.com/about-circle"
+      }
     },
     {
       "address": "0x0acce8833d1a60d3238e340b7f39feeb40d0a2e0",
@@ -4073,7 +4681,11 @@
       "liquidityUsdc6": "426346926",
       "pool": "0xea8f6c235593a04cc6d8a36a5b6d639e351bef5c",
       "fee": 10000,
-      "createdBlock": 12882301
+      "createdBlock": 12882301,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0b8747a7-646a-4c68-b11a-546875eaaadc",
+      "links": {
+        "x": "https://x.com/USDC/status/1961475715326779589"
+      }
     },
     {
       "address": "0x220773421af43c5dfb98b33039edb9eaed174f4b",
@@ -4086,7 +4698,13 @@
       "liquidityUsdc6": "425700001",
       "pool": "0x20a636b75135f8a87872d80207cbc4fbff2935d5",
       "fee": 10000,
-      "createdBlock": 12905015
+      "createdBlock": 12905015,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3e5eaa5d-7b9b-4110-926d-17c76f3c427a",
+      "links": {
+        "x": "https://x.com/DYORSWAPDEX",
+        "telegram": "https://t.me/Dyorswapfinance",
+        "website": "https://dyorv3.org/"
+      }
     },
     {
       "address": "0x82003de441ce434409041cc725ab848baf848c50",
@@ -4099,7 +4717,8 @@
       "liquidityUsdc6": "424866259",
       "pool": "0x7393b30356668f3b92f099a74486f11b86329410",
       "fee": 10000,
-      "createdBlock": 12869762
+      "createdBlock": 12869762,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/249b0f76-cb2a-4fe6-b6f2-00763ffd22df"
     },
     {
       "address": "0xf6fd57863c5ee3338ad888381117ceac3d1dc59e",
@@ -4112,7 +4731,9 @@
       "liquidityUsdc6": "423009731",
       "pool": "0x578c98cd6e56acf41935495bf399d45c7977dcb6",
       "fee": 10000,
-      "createdBlock": 12885471
+      "createdBlock": 12885471,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/44ccff3e-f946-4cbc-b52f-003f6ad7c3af",
+      "description": "Flork"
     },
     {
       "address": "0x3370fd6f309cb392590baff372015d86671e4ae8",
@@ -4125,7 +4746,8 @@
       "liquidityUsdc6": "419181713",
       "pool": "0x1d4361ef6b2e62afb598f4be7fc67511bcdb1137",
       "fee": 10000,
-      "createdBlock": 12872897
+      "createdBlock": 12872897,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9e6daf88-b394-4515-a063-3ad7c64bad34"
     },
     {
       "address": "0x23f39fba8cab1d073e795447f3a3a7d6c848a6b5",
@@ -4138,7 +4760,8 @@
       "liquidityUsdc6": "226469328",
       "pool": "0x2681054c3baa021b74523ca1f785a4c2282c5e88",
       "fee": 10000,
-      "createdBlock": 9190634
+      "createdBlock": 9190634,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreih647rch5nueelgjnpz4wof52kajjgh2pw2ppt6q43kx3frsf3wj4"
     },
     {
       "address": "0x1d49dc85317027453f48acfee676d580131f1b1f",
@@ -4151,7 +4774,11 @@
       "liquidityUsdc6": "417506026",
       "pool": "0x286855d2f648183ce5e4d3375315f5d02119ba76",
       "fee": 10000,
-      "createdBlock": 12877883
+      "createdBlock": 12877883,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/fd6fd279-8c9e-45ee-94a4-a26259ce50ee",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/1956437225199001830?s=20"
+      }
     },
     {
       "address": "0xec8b4f866b51242ee17d34962b8e988cb28a5dfb",
@@ -4177,7 +4804,9 @@
       "liquidityUsdc6": "410946706",
       "pool": "0x45203738edb70d8331be198a917e6f629aacd909",
       "fee": 10000,
-      "createdBlock": 12872723
+      "createdBlock": 12872723,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/df604817-f859-4772-9b43-b79bd22f05c2",
+      "description": "the Pepe of the Arc"
     },
     {
       "address": "0x9931c404ceb53e3a13f056468455d5b0f0a8d867",
@@ -4190,7 +4819,8 @@
       "liquidityUsdc6": "192013012",
       "pool": "0xaedd221754e71f0aa3b25aca410b35f46490ed6f",
       "fee": 10000,
-      "createdBlock": 9244747
+      "createdBlock": 9244747,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiai6mvmaqgzh5tfklnlinc3ynxjhbcivcb6yexvp4ppnbi74xnqoi"
     },
     {
       "address": "0x6890c5456f7019c6ced58850bfd00799f6dd5f8b",
@@ -4203,7 +4833,11 @@
       "liquidityUsdc6": "384526014",
       "pool": "0x57f1da8e217a5f23f013fc0a87e64f8a5d581fda",
       "fee": 10000,
-      "createdBlock": 12883261
+      "createdBlock": 12883261,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/db4e71ab-a9d7-40af-b83b-bee1ba5ccf57",
+      "links": {
+        "x": "https://x.com/elonmusk/status/2062295139910045744"
+      }
     },
     {
       "address": "0x59f7ee80848bdf12c0cf42c2130edc0c1c09a79d",
@@ -4216,7 +4850,11 @@
       "liquidityUsdc6": "383703157",
       "pool": "0xa9d6ef6a4b46aed3ba16a7c1da96eb4944c57986",
       "fee": 10000,
-      "createdBlock": 12872974
+      "createdBlock": 12872974,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/07b6ffee-ccc2-461f-bf2b-87fbfb856b28",
+      "links": {
+        "x": "https://x.com/BOB_BSC_erD/status/2082564205606293579?s=20"
+      }
     },
     {
       "address": "0x160aa81ed44b147329c878b7eda1b63c7bb0c866",
@@ -4229,7 +4867,11 @@
       "liquidityUsdc6": "382591201",
       "pool": "0x2168a58a0d893f35b8829d2a33ce8cb9d340cdf5",
       "fee": 10000,
-      "createdBlock": 12882340
+      "createdBlock": 12882340,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b41abe92-59b7-420e-b104-36f08debcf93",
+      "links": {
+        "x": "https://x.com/lazymau"
+      }
     },
     {
       "address": "0xf1fbe6cde5ecd4d36f887d108e4a4eb68b0621b0",
@@ -4242,7 +4884,12 @@
       "liquidityUsdc6": "381343976",
       "pool": "0x216a99f22b50da4ef1806849567af011126dbb32",
       "fee": 10000,
-      "createdBlock": 12888675
+      "createdBlock": 12888675,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2ed14cdb-6afe-4c31-ac92-654fb34b9fe3",
+      "links": {
+        "x": "https://x.com/desvandev/status/2082595764434333730?s=20",
+        "website": "https://archive.4plebs.org/pol/thread/493052394/#493053560"
+      }
     },
     {
       "address": "0x0ba384bc17dde51d4f17918c0e8a441154d6c374",
@@ -4255,7 +4902,8 @@
       "liquidityUsdc6": "381157205",
       "pool": "0xc281c295936f1d494f3574ae8f4d8fcb554299f5",
       "fee": 10000,
-      "createdBlock": 12876978
+      "createdBlock": 12876978,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c9846fb5-c92f-42a7-9201-7ac7a4adfab4"
     },
     {
       "address": "0x35665021c7d0e92b2cdcb6ff01b1f6dc620fa0e6",
@@ -4268,7 +4916,13 @@
       "liquidityUsdc6": "376101367",
       "pool": "0x8b612b50fc56e3b494d32d1e51f6722884fd6886",
       "fee": 10000,
-      "createdBlock": 12883529
+      "createdBlock": 12883529,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5c73e338-a10e-492d-bf0f-05a8634ac043",
+      "description": "MTK",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082586620646265187?s=20",
+        "website": "https://www.arc.io/"
+      }
     },
     {
       "address": "0xb182060f25ee2c045b4f48d9a382d34c37764eb7",
@@ -4281,7 +4935,8 @@
       "liquidityUsdc6": "375080873",
       "pool": "0xf170a1cbdc2ad0226198758462b0fa17ca09c19f",
       "fee": 10000,
-      "createdBlock": 17601090
+      "createdBlock": 17601090,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f1f567fa-a110-42ad-9a03-7f6d902e4842"
     },
     {
       "address": "0xb2f5446895663a96820a7c985c5b83f026bb51b6",
@@ -4294,7 +4949,8 @@
       "liquidityUsdc6": "164743951",
       "pool": "0xd7f223d44cdac83fb95b78d75f3f4f6f043829c6",
       "fee": 10000,
-      "createdBlock": 9407781
+      "createdBlock": 9407781,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreicdbrmwyzy5mrrl4xdd3dteldqicyetdsplrvkepgenyogoq7xpja"
     },
     {
       "address": "0x0777d4efe55148577f4e762bc9f4c276aa789e24",
@@ -4320,7 +4976,11 @@
       "liquidityUsdc6": "370215220",
       "pool": "0x186322ac3cebb5c006c5e7974fe743830b0862e6",
       "fee": 10000,
-      "createdBlock": 12876536
+      "createdBlock": 12876536,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4f1c5e8f-732b-4adb-a074-3b35e8d4fd39",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2058983660821348431"
+      }
     },
     {
       "address": "0xa14d7709f56f28262ef60cc593eeba2b59cf1fd9",
@@ -4333,7 +4993,13 @@
       "liquidityUsdc6": "368069208",
       "pool": "0x97b4d71a0efa928e1c2b473c1a2bd10d318e590d",
       "fee": 10000,
-      "createdBlock": 12886973
+      "createdBlock": 12886973,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/cb00de29-ebcc-4311-8ba9-9af323a5881c",
+      "description": "Just Buy 10 USDC",
+      "links": {
+        "x": "https://x.com/trenchenjoyor/status/2082593911692800165?s=20",
+        "website": "https://explorer.solana.com/tx/4BQU4JdFZRphAb9YwzATMa5RqdAeXkxb4w911AMhcaxWXb33t2kgU2pirXhtnR7VbkRMv5ab3m5HZqpcEtdn8FQz"
+      }
     },
     {
       "address": "0x683453ff1c441a56451d1a22a1c3218c9dc58cf7",
@@ -4346,7 +5012,14 @@
       "liquidityUsdc6": "366791839",
       "pool": "0x6e4e079240bbc87031e21025fe2bbcb92e364846",
       "fee": 10000,
-      "createdBlock": 10809131
+      "createdBlock": 10809131,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/28401215-d854-4654-94cf-40656fb4cce0",
+      "description": "WAGMI",
+      "links": {
+        "x": "https://x.com/i/status/1574503211884433408",
+        "telegram": "https://t.me/wagmi_arc",
+        "website": "https://wagmiarc.xyz/"
+      }
     },
     {
       "address": "0x022359eec7e5e2709b5e5bcb84a1e166cfc50ddb",
@@ -4359,7 +5032,12 @@
       "liquidityUsdc6": "364195206",
       "pool": "0x42d234aad6bea6c2efe030532dbed9d5c4984abf",
       "fee": 10000,
-      "createdBlock": 12905551
+      "createdBlock": 12905551,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9f840e8d-cace-4256-9eb1-19f7e054f7c1",
+      "description": "Origin is Arc's unannounced AI app building tool",
+      "links": {
+        "website": "https://origin.arc.io/"
+      }
     },
     {
       "address": "0xb44692e1b7b688c8aaf054d482a24130f64aaced",
@@ -4372,7 +5050,12 @@
       "liquidityUsdc6": "362034141",
       "pool": "0x20643235ecc5af4829d7b88a53aadfe83fb7d2a6",
       "fee": 10000,
-      "createdBlock": 12883865
+      "createdBlock": 12883865,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d43e612b-89b1-4b47-8245-805fe65b117b",
+      "links": {
+        "x": "https://x.com/Rachel__Busch/status/1440689649236594705/photo/1",
+        "website": "https://x.com/Rachel__Busch/status/1440689649236594705/photo/1"
+      }
     },
     {
       "address": "0xb7ebad756c2fe39a9a2fb0a26f919bf4b76ffdc9",
@@ -4385,7 +5068,8 @@
       "liquidityUsdc6": "359569123",
       "pool": "0x9b071188048e36061d0edd51077525c5be6c2ab4",
       "fee": 10000,
-      "createdBlock": 12875496
+      "createdBlock": 12875496,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4398473d-b159-4b91-8623-859db3488f97"
     },
     {
       "address": "0xcc1f723b62b7504f1e912ab19f770b08256438e4",
@@ -4398,7 +5082,9 @@
       "liquidityUsdc6": "358510171",
       "pool": "0xdee02490530160b383f74f60bca645144ef8d1b0",
       "fee": 10000,
-      "createdBlock": 12874763
+      "createdBlock": 12874763,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/be331094-508b-4fd1-b9da-cd1e092996c4",
+      "description": "It's the first POKEMON on ARC. Arceus is the creator of the Pokémon of myth, the lake guardians, and the entire Pokémon universe. Known as the Original One."
     },
     {
       "address": "0xbca154e025e3c4eb53b0c9db5253e64c58dae26a",
@@ -4411,7 +5097,12 @@
       "liquidityUsdc6": "354985070",
       "pool": "0x389a1599d4cbe08bee10b6dce7d911187c906752",
       "fee": 10000,
-      "createdBlock": 17257473
+      "createdBlock": 17257473,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/76cfcf81-0ad6-4b76-9930-332ff5650fe6",
+      "description": "Aura Cat",
+      "links": {
+        "x": "https://x.com/arc/status/2086925424966414340?s=20"
+      }
     },
     {
       "address": "0x9f271292673529ad5b40837e28696af88d05168d",
@@ -4424,7 +5115,12 @@
       "liquidityUsdc6": "356457963",
       "pool": "0x34a4286c1e23fc7db114dec8fd2e169bbd6464db",
       "fee": 10000,
-      "createdBlock": 12887522
+      "createdBlock": 12887522,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/628879cf-923f-4a69-81ec-a2aa076f5dcd",
+      "description": "Allaire Corporation was an American computer software company founded by brothers Jeremy and JJ Allaire in Minnesota in May 1995, later headquartered in Cambridge and then Newton, Massachusetts. The company is best known for creating ColdFusion, a rapid ap",
+      "links": {
+        "website": "https://en.wikipedia.org/wiki/Allaire_Corporation"
+      }
     },
     {
       "address": "0xf7778dd316b9baf49accbde1e5a0ba4b74e9ce97",
@@ -4437,7 +5133,12 @@
       "liquidityUsdc6": "360041439",
       "pool": "0xcd6bb6f21a9a31a32c08ba14e42a6991d8d1c7b3",
       "fee": 10000,
-      "createdBlock": 12880940
+      "createdBlock": 12880940,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/fb58427b-eda2-4347-9fe1-3e9f355f4353",
+      "description": "The green stone Circle buried in a repo to keep the Ark afloat. Byzantine-proof. Flood-proof. $MALA is the heart of Arc.",
+      "links": {
+        "website": "https://www.prnewswire.com/news-releases/informal-systems-announces-malachite-acquisition-by-circle-to-power-new-arc-blockchain-network-302532317.html"
+      }
     },
     {
       "address": "0xd038f776997876f9d14a2d4593024f696f262dbe",
@@ -4450,7 +5151,11 @@
       "liquidityUsdc6": "351062592",
       "pool": "0x0ef1b58a65d7b38c90802da54e5b540cc2221ea3",
       "fee": 10000,
-      "createdBlock": 12875990
+      "createdBlock": 12875990,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7f072b9c-4022-4111-8e32-18526b2f8463",
+      "links": {
+        "website": "https://dyorv3.org/launch"
+      }
     },
     {
       "address": "0x356d6137bde83a8454964d91da5df75c3bad57f5",
@@ -4476,7 +5181,11 @@
       "liquidityUsdc6": "350212672",
       "pool": "0x20c2468fb802d4ac2e94a229d5a10444c1e0143d",
       "fee": 10000,
-      "createdBlock": 12871278
+      "createdBlock": 12871278,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3c1ffa67-5b17-410b-ade4-7c0c8c068d54",
+      "links": {
+        "x": "https://x.com/arc/status/2026749252744130811/photo/1"
+      }
     },
     {
       "address": "0x1695a700494f7619f28a83dbc756b7ea9a5fb196",
@@ -4489,7 +5198,12 @@
       "liquidityUsdc6": "349869910",
       "pool": "0x48a2eb4904299448728c3f04f0fac68b0a626053",
       "fee": 10000,
-      "createdBlock": 12876917
+      "createdBlock": 12876917,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4e50a86f-48ae-4467-8fc5-721b8cd887e7",
+      "description": "Degen Cat",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082572543010181602?s=20"
+      }
     },
     {
       "address": "0xb7c068deaf5692589dfc6fa4d501214d026e5e27",
@@ -4515,7 +5229,8 @@
       "liquidityUsdc6": "137743859",
       "pool": "0x62c492a511b3248006f96647798fa630dda260d4",
       "fee": 10000,
-      "createdBlock": 8953198
+      "createdBlock": 8953198,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreig63xhyedvelac2tjxkazfqfd2lav5ny2rasmn6quwygyezs35uzi"
     },
     {
       "address": "0xe7e64536373ae0fb638ae57e05208f6664921fb7",
@@ -4528,7 +5243,12 @@
       "liquidityUsdc6": "339531999",
       "pool": "0xac0f024dd4248871bc0c7972fc7a44cafb20e630",
       "fee": 10000,
-      "createdBlock": 12877627
+      "createdBlock": 12877627,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b7d4128d-e15c-41e0-8411-9a6453612618",
+      "description": "this nigger got a tungsten cube for christmas 😜😜",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1474845021782298624/photo/1"
+      }
     },
     {
       "address": "0xff05140f5b322504e2b6fe016e224cc15fb97a26",
@@ -4554,7 +5274,13 @@
       "liquidityUsdc6": "337832721",
       "pool": "0x7d755a94481c6ca0d1311442c9e8304e9b184f72",
       "fee": 10000,
-      "createdBlock": 10610709
+      "createdBlock": 10610709,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/04c4d27c-1b8b-4413-bd43-ead1081ee221",
+      "description": "Circle Internet Group, Inc. is a payments technology company. Founded by Jeremy Allaire and Sean Neville it issues two types of stablecoin: USDC, which has a conversion rate pegged to U.S. dollar, and EURC, which is euro-denominated.",
+      "links": {
+        "x": "https://x.com/circle",
+        "website": "https://www.circle.com/"
+      }
     },
     {
       "address": "0xc88dbf01e416fb1ab99d44ab4711c113b268ea6d",
@@ -4567,7 +5293,11 @@
       "liquidityUsdc6": "334039759",
       "pool": "0x907078ed67f4f28c1acd5d24989097f9b6462c2b",
       "fee": 10000,
-      "createdBlock": 12876644
+      "createdBlock": 12876644,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b52d7a44-c893-4bcd-aadd-4db72d1a34e7",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082568781642305696"
+      }
     },
     {
       "address": "0xc4393ce81a7798460ef20c1845148aa30e445175",
@@ -4593,7 +5323,12 @@
       "liquidityUsdc6": "327325446",
       "pool": "0x243b09c975647d684eac13e7e6594864c7d1c164",
       "fee": 10000,
-      "createdBlock": 12880297
+      "createdBlock": 12880297,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3fc26011-c1cb-4354-94de-134df99cc7a2",
+      "description": "USDC is a stablecoin, Juan is the most famous horse on the internet, and every horse needs a stable to stay in.",
+      "links": {
+        "x": "https://x.com/pugquant/status/2082579724031664466"
+      }
     },
     {
       "address": "0x21871eb2d7fcc6e3658e4aa09a0d3653dc396cfb",
@@ -4606,7 +5341,9 @@
       "liquidityUsdc6": "327098733",
       "pool": "0x069bf0a8bc74b51e6b080b00b2c9eed32687bf04",
       "fee": 10000,
-      "createdBlock": 17615875
+      "createdBlock": 17615875,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/840a4312-f493-462e-8601-13f3e1d5a4df",
+      "description": "Every dollar bill carries the same line: THIS NOTE IS LEGAL TENDER FOR ALL DEBTS, PUBLIC AND PRIVATE. $TENDER is the meme of that fact. Nothing else."
     },
     {
       "address": "0xa1587b26be6a49ca084f24aa5816abb5c91b03a7",
@@ -4619,7 +5356,11 @@
       "liquidityUsdc6": "327768956",
       "pool": "0x6e60437b47dd0fe69c4c0454a08242c61183ae2f",
       "fee": 10000,
-      "createdBlock": 12877581
+      "createdBlock": 12877581,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e9c3176e-8545-497a-ba91-d3df7195c145",
+      "links": {
+        "x": "https://x.com/MustStopMurad/status/1738784058279113157?s=20"
+      }
     },
     {
       "address": "0xba47b917b8bc33e19c968b3a8ce2f95cc54fcfc9",
@@ -4632,7 +5373,12 @@
       "liquidityUsdc6": "327559708",
       "pool": "0x2be774bf7839e0609bc519fe3f5cfa863d49f2b0",
       "fee": 10000,
-      "createdBlock": 12891968
+      "createdBlock": 12891968,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/dfc4995d-bfc6-46e0-afa9-f4566e41faa3",
+      "links": {
+        "x": "https://x.com/FreddDec/status/2082604377265651868?s=20",
+        "website": "https://github.com/prodigeni/digitalcoin"
+      }
     },
     {
       "address": "0xbd0622b05115af534154725a28c9fd663678cccc",
@@ -4645,7 +5391,8 @@
       "liquidityUsdc6": "322914783",
       "pool": "0xcd78aa948a9fa486aeed3d5e1915b7d47f83c0db",
       "fee": 10000,
-      "createdBlock": 12939660
+      "createdBlock": 12939660,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/45e487dc-5df8-4a0d-a22d-023fa646e1f8"
     },
     {
       "address": "0xfdccff1825ce962033896044323ab9258df855bd",
@@ -4658,7 +5405,9 @@
       "liquidityUsdc6": "321134692",
       "pool": "0x804ffb5fd8769e9e93fcfd29a74a9f45c6ceda99",
       "fee": 10000,
-      "createdBlock": 12884249
+      "createdBlock": 12884249,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8c5bfb17-8e63-4cf9-9db8-a345980cf387",
+      "description": "This Is Fine"
     },
     {
       "address": "0x7a1643754b58838fa0975ca054404bd3766764a4",
@@ -4671,7 +5420,12 @@
       "liquidityUsdc6": "319244413",
       "pool": "0xea5ecde02edaf594fae958dc0ecbd8259592f786",
       "fee": 10000,
-      "createdBlock": 12869242
+      "createdBlock": 12869242,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b271f83f-00ad-4bb6-b0f3-c22015f8da4b",
+      "description": "Stablecoin sandwich",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/1859434090782453939?s=20"
+      }
     },
     {
       "address": "0xc6874a8536933ee4fed6cfc51decb3733bc77e03",
@@ -4684,7 +5438,8 @@
       "liquidityUsdc6": "317103459",
       "pool": "0x9871a6115df6c960e2193558c778a94cc02788cd",
       "fee": 10000,
-      "createdBlock": 12873421
+      "createdBlock": 12873421,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0b061bca-b599-44f9-baa5-fc9fd8f8f3ad"
     },
     {
       "address": "0x9e52e9a1c7a2663f955a894b81ac84e17badad80",
@@ -4697,7 +5452,11 @@
       "liquidityUsdc6": "317687710",
       "pool": "0x6f5b465ed5b967ee60ab7ce9cc9b1cccf7952431",
       "fee": 10000,
-      "createdBlock": 17712051
+      "createdBlock": 17712051,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b7a5a1db-b1d6-4072-91a3-1e5b18732696",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2092852319167861215"
+      }
     },
     {
       "address": "0xfe2db9fc9e7212899a84b1f4c90b369e687c695f",
@@ -4710,7 +5469,8 @@
       "liquidityUsdc6": "315214178",
       "pool": "0x47be9fa446a9e8e5f65c4477d0fbadd9bfc54a0b",
       "fee": 10000,
-      "createdBlock": 12877713
+      "createdBlock": 12877713,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/16b59da0-57f2-4284-b2c4-11386900dc56"
     },
     {
       "address": "0x724713fa7d1bdedf9a55b877106f19087587f398",
@@ -4723,7 +5483,11 @@
       "liquidityUsdc6": "313148257",
       "pool": "0x592483c0fca04f976c1f081ba2b5941d032842c0",
       "fee": 10000,
-      "createdBlock": 12886907
+      "createdBlock": 12886907,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/132d0375-4efd-4117-b590-d2ef38b37d84",
+      "links": {
+        "x": "https://x.com/therealchaseeb/status/2082593775331729573"
+      }
     },
     {
       "address": "0x13e6093f326dc2cbedc5418b9ce503c9b195de56",
@@ -4736,7 +5500,8 @@
       "liquidityUsdc6": "103081292",
       "pool": "0x3ecef95e846d40abdddedf9c3ae34ad82b1ae38d",
       "fee": 10000,
-      "createdBlock": 9303368
+      "createdBlock": 9303368,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiguv6asc5iawu4dhz5sc44zqj6hpkl6j5wd5ncvbtht4uv7ywkpnm"
     },
     {
       "address": "0x6c64b9a45bd4e36846dbee75746685ee098a6826",
@@ -4749,7 +5514,12 @@
       "liquidityUsdc6": "307416599",
       "pool": "0x223c1e02cd0b9c6f7bf6f6d5c2175bf53f408435",
       "fee": 10000,
-      "createdBlock": 12876869
+      "createdBlock": 12876869,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/620609d5-7dfb-4ab6-a792-29e76445758a",
+      "description": "Rubie ate jeremy credit card and now Rubie live on arc",
+      "links": {
+        "x": "https://x.com/Dogate_on_arc"
+      }
     },
     {
       "address": "0xa4000e565d81a5892b9723886165f816b6c393ad",
@@ -4762,7 +5532,9 @@
       "liquidityUsdc6": "307528511",
       "pool": "0x4e9cf34814a32501aeed2d62fd49c4aa381ce0bf",
       "fee": 10000,
-      "createdBlock": 12861330
+      "createdBlock": 12861330,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c0f6b3d0-2cfa-4c61-9440-8f3bfb7c96f8",
+      "description": "Just a Circle"
     },
     {
       "address": "0x8c617508ae95e8f3e0c24643bca363dee23b08e9",
@@ -4775,7 +5547,8 @@
       "liquidityUsdc6": "307052015",
       "pool": "0xf88dbd9247fa7ea06017f0cf6108a448589c5dc6",
       "fee": 10000,
-      "createdBlock": 17307685
+      "createdBlock": 17307685,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9ebcf195-f073-4196-954f-726bdb18af6e"
     },
     {
       "address": "0xc45531ffd2e501a9fd5b6d628dd9bc0ba8468d88",
@@ -4788,7 +5561,11 @@
       "liquidityUsdc6": "332695348",
       "pool": "0x71a9263f1aff5f5b4eac7b8a7f5c987a0219c3f9",
       "fee": 10000,
-      "createdBlock": 17923719
+      "createdBlock": 17923719,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d742f3f2-98e1-4f2d-94f8-fca8a80a1271",
+      "links": {
+        "x": "https://x.com/circle/status/2093292761415889289"
+      }
     },
     {
       "address": "0x7d236b5e879ff8665e8da9c7f2d550affe141724",
@@ -4801,7 +5578,12 @@
       "liquidityUsdc6": "302767483",
       "pool": "0x63376b3bca742529f890c32f7d924c72399d0d70",
       "fee": 10000,
-      "createdBlock": 12874993
+      "createdBlock": 12874993,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8ae31709-b976-44c0-b7fa-8784f76cc0a8",
+      "description": "StableFi has arrived",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1956159626044752305?s=20"
+      }
     },
     {
       "address": "0x7b1e739598b09b943ce43f0068c53879ea675ebc",
@@ -4814,7 +5596,9 @@
       "liquidityUsdc6": "302311058",
       "pool": "0xb9daa2bc32fdda76f8bff21644e3c2997eeb5f1f",
       "fee": 10000,
-      "createdBlock": 12876027
+      "createdBlock": 12876027,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7269afa2-11fa-414c-b5c4-4acc2e84b06b",
+      "description": "Arc deserves its Hat"
     },
     {
       "address": "0x205e603e3f83e7e2ed8db14c692ccbbc5341f7d4",
@@ -4827,7 +5611,11 @@
       "liquidityUsdc6": "301467441",
       "pool": "0x52ad8bd565bc1f6e8d162e95b2fda70bc6a64908",
       "fee": 10000,
-      "createdBlock": 12887624
+      "createdBlock": 12887624,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d9a7015b-b1c1-4c1b-a2ba-349c23cee4ec",
+      "links": {
+        "x": "https://x.com/circle/status/878285495050145793/photo/1"
+      }
     },
     {
       "address": "0xb3e6a885d8e83ca04484f2086fd6dbae6137a12a",
@@ -4840,7 +5628,14 @@
       "liquidityUsdc6": "300758423",
       "pool": "0xc9bcd574e02739d42b83911959abd69d55994154",
       "fee": 10000,
-      "createdBlock": 12884991
+      "createdBlock": 12884991,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ea963791-e329-4ac5-a6fd-4cd3852801b1",
+      "description": "The good boy of Arc. Loyal to holders. Merciless to paper hands. $LITHE",
+      "links": {
+        "x": "https://www.arc.io/",
+        "telegram": "https://www.arc.io/",
+        "website": "https://www.arc.io/"
+      }
     },
     {
       "address": "0x5bcdf7f389d4ba45b36fb5df025eb850ffef4173",
@@ -4853,7 +5648,12 @@
       "liquidityUsdc6": "304704212",
       "pool": "0xe178d5d95524707ab1e7b78e10742d6039193ba8",
       "fee": 10000,
-      "createdBlock": 17954717
+      "createdBlock": 17954717,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e36d6ff6-600d-4c9f-b972-58eb5e86f646",
+      "description": "Inspired by the post about USDC and EURC being live on Plasma, this name reflects the paired stablecoin rollout and near-instant use in Plasma apps without implying official affiliation.",
+      "links": {
+        "x": "https://x.com/USDC/status/2093368008379138389"
+      }
     },
     {
       "address": "0x4b5634f590b2a3f49052515fb5600a56251e4ff3",
@@ -4866,7 +5666,12 @@
       "liquidityUsdc6": "300594400",
       "pool": "0xa082504229d3ba860cb7d0a629313d66281847dc",
       "fee": 10000,
-      "createdBlock": 17940297
+      "createdBlock": 17940297,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/028a83eb-5f98-4957-b060-a5a93563199c",
+      "description": "Inspired by the post about Circle becoming ChelseaFC's main shirt sponsor; this is an unofficial concept and is not affiliated with Circle or ChelseaFC.",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2093337388353503308"
+      }
     },
     {
       "address": "0x2007b22710e4c46b42bf6bc745ea0d500e67b700",
@@ -4879,7 +5684,12 @@
       "liquidityUsdc6": "300099428",
       "pool": "0xca912ad8dd456309c888774307da6cc6e9abe641",
       "fee": 10000,
-      "createdBlock": 17940643
+      "createdBlock": 17940643,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1625df09-4aa1-4948-98b0-a127161cfae8",
+      "description": "A concept inspired by the post about Chelsea announcing a new front-of-shirt sponsor for the 2026/27 season, without implying official affiliation or endorsement.",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2093338127813464566"
+      }
     },
     {
       "address": "0xc6c2e4bb4811f86512eb5c21d5b2c3b13ba76c35",
@@ -4892,7 +5702,9 @@
       "liquidityUsdc6": "296624513",
       "pool": "0xd4fb812809bf92a830be4d147818d6de805c3d3d",
       "fee": 10000,
-      "createdBlock": 12870529
+      "createdBlock": 12870529,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d9367d7a-1a39-4b0f-b204-f5c36af7e792",
+      "description": "111"
     },
     {
       "address": "0x2ae3c06e19669cb1e2d0a94556e643abe926e64c",
@@ -4905,7 +5717,11 @@
       "liquidityUsdc6": "294557392",
       "pool": "0x0bffda7aa3d4d1d85e008875252707364f6b17d5",
       "fee": 10000,
-      "createdBlock": 12875795
+      "createdBlock": 12875795,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7d311b7c-fefe-4888-b92e-e772b80b64b2",
+      "links": {
+        "x": "https://x.com/circle/status/1126893015488958464?s=20"
+      }
     },
     {
       "address": "0x07059c2446a23442edcd92d75a35a65505bb246c",
@@ -4918,7 +5734,11 @@
       "liquidityUsdc6": "294423569",
       "pool": "0x00713b3301775c9a6e4dc2b066f0669bba364bc1",
       "fee": 10000,
-      "createdBlock": 17283936
+      "createdBlock": 17283936,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f52d5a77-d6d5-4b88-aeb9-5afcfe25c860",
+      "links": {
+        "x": "https://x.com/i/status/2090118135382765577"
+      }
     },
     {
       "address": "0x5e3c09851e111105716a1cf73d80581786c71431",
@@ -4931,7 +5751,8 @@
       "liquidityUsdc6": "288122677",
       "pool": "0x1d04e08c2761b904e3a8bab0acaeb24eca4ee51c",
       "fee": 10000,
-      "createdBlock": 10959955
+      "createdBlock": 10959955,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b1481eb8-cd7c-464a-a671-0dc69c70a79b"
     },
     {
       "address": "0x4add7a44a968555f4d1df388964b0efd9314a594",
@@ -4944,7 +5765,13 @@
       "liquidityUsdc6": "286422524",
       "pool": "0x63137c8194e110dcdb70ad96792e81e5a58e665f",
       "fee": 10000,
-      "createdBlock": 10859834
+      "createdBlock": 10859834,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c0793d83-c8bd-46ce-8339-711bd2f431ff",
+      "description": "Boream & Boredley is a fictional company created for a humorous marketing campaign by Arc. https://x.com/i/grok/share/b9a80011ac004ee09bf7c8c1030cae25",
+      "links": {
+        "x": "https://x.com/i/grok/share/b9a80011ac004ee09bf7c8c1030cae25",
+        "website": "https://www.arc.io/blog/eight-hours-in-the-bored-room---and-how-legacy-rails-hold-finance-back"
+      }
     },
     {
       "address": "0x9bb2d242a33ad8a55225353397ddd143e7e1fadd",
@@ -4957,7 +5784,13 @@
       "liquidityUsdc6": "280654898",
       "pool": "0x0804444d5e575a2b8df557c80aa8dbd1e0c7909e",
       "fee": 10000,
-      "createdBlock": 17423125
+      "createdBlock": 17423125,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2add3022-9873-42da-9fda-c9f3fb90c09e",
+      "description": "In a world where everything moves fast, Recibo remembers.",
+      "links": {
+        "x": "https://x.com/ReciboArc",
+        "website": "https://github.com/circlefin/recibo"
+      }
     },
     {
       "address": "0x6f39b79c8038462a211b22d054a15d34cd8191d5",
@@ -4970,7 +5803,13 @@
       "liquidityUsdc6": "279666357",
       "pool": "0x60ad88616a8567fa65b6b5cd63007f2942998acc",
       "fee": 10000,
-      "createdBlock": 12885497
+      "createdBlock": 12885497,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f8677f02-444c-4d55-a912-7b6e295efd29",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/2080020141702615526",
+        "telegram": "https://x.com/CemilCivelek8/status/2082590796356977090?s=20",
+        "website": "https://x.com/CemilCivelek8/status/2082590796356977090?s=20"
+      }
     },
     {
       "address": "0x932aecdc1917c6de95ded07f7f9a5ec87ee421ea",
@@ -4983,7 +5822,12 @@
       "liquidityUsdc6": "274157379",
       "pool": "0x54ccc96b38c26c0cee5d6d7ba038e8cf75a01e01",
       "fee": 10000,
-      "createdBlock": 17383429
+      "createdBlock": 17383429,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d7d77c2c-76fa-448b-af64-54ef891f0bca",
+      "description": "BANCOR",
+      "links": {
+        "website": "https://medium.com/@twobitidiot/the-inner-circle-417e9f1b6a44"
+      }
     },
     {
       "address": "0xae95728db0cd9550eda545a02dd8ca98fc4872f7",
@@ -4996,7 +5840,12 @@
       "liquidityUsdc6": "271410493",
       "pool": "0x824121a6e0a09b601f5ee4b1ba76414605c20e41",
       "fee": 10000,
-      "createdBlock": 10875502
+      "createdBlock": 10875502,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e6442d91-1235-4c58-ba2f-51ed63cc23e0",
+      "description": "the cutest cat on the arc blockchain.",
+      "links": {
+        "website": "https://www.arc.io/"
+      }
     },
     {
       "address": "0x8536052fa6b96fd76ca7eb69c67dd3781b30142d",
@@ -5009,7 +5858,8 @@
       "liquidityUsdc6": "272634939",
       "pool": "0x8f545ade3c78e20525ce055fafa0163bd375f13f",
       "fee": 10000,
-      "createdBlock": 12893898
+      "createdBlock": 12893898,
+      "image": "https://coffee-hilarious-scorpion-576.mypinata.cloud/ipfs/bafybeigpjoggdf34fo6nnrn27h3rjn6w3ir3ix6dtuxvncas6suew3ls5y"
     },
     {
       "address": "0x396c3e4a913e47f2a52735e3b74be2c6391ad2f3",
@@ -5035,7 +5885,12 @@
       "liquidityUsdc6": "268375749",
       "pool": "0xd26e5629e73ea329a90fc9d744df04bcf3c99d89",
       "fee": 10000,
-      "createdBlock": 12882322
+      "createdBlock": 12882322,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/939a7c85-93f0-4db4-9a1b-c0ca3ca98d9e",
+      "links": {
+        "x": "https://x.com/Pulsmarket",
+        "website": "https://pulsmarket.tech/"
+      }
     },
     {
       "address": "0xbaa96e5ab511b2aeeec5afc6039d05073b1edebe",
@@ -5048,7 +5903,11 @@
       "liquidityUsdc6": "265426466",
       "pool": "0x1f19fccabdc20d1e137d0a955efab1316d1f8666",
       "fee": 10000,
-      "createdBlock": 12874174
+      "createdBlock": 12874174,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9a3953a4-0bc0-44b5-8845-fff6c88064d0",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1355117243353477121"
+      }
     },
     {
       "address": "0x58a1228c6be4cf3dc220ed19ed3ac3a8feff05c7",
@@ -5074,7 +5933,8 @@
       "liquidityUsdc6": "264024301",
       "pool": "0x09508d3c807ff079db60678056ca1d820203130d",
       "fee": 10000,
-      "createdBlock": 14173199
+      "createdBlock": 14173199,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f15a9004-554f-4938-a16c-f26a408f3f62"
     },
     {
       "address": "0xf860535f2e4ec76384f9d57d48fbec233dd06418",
@@ -5087,7 +5947,12 @@
       "liquidityUsdc6": "259621347",
       "pool": "0x15967cd782bed85bc6818d4baa3bffc337168037",
       "fee": 10000,
-      "createdBlock": 16121015
+      "createdBlock": 16121015,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c67ef7c5-05f7-40ce-8334-5dfd9d776519",
+      "description": "The Christmas legend meets Arc. 🎅🎄 $SANTA is a community-powered memecoin built to spread fun, memes, and holiday energy across the Arc network.",
+      "links": {
+        "telegram": "https://t.me/santa_arc"
+      }
     },
     {
       "address": "0xaa388074bf794b1230b3dcf60f13d9a186785736",
@@ -5100,7 +5965,12 @@
       "liquidityUsdc6": "259328926",
       "pool": "0x61be3e51be3783ca7fe8fe4c2811805672cd8fa4",
       "fee": 10000,
-      "createdBlock": 12868935
+      "createdBlock": 12868935,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b9506584-2bac-49ca-a050-7d087d2c117e",
+      "description": "DOG protocol",
+      "links": {
+        "x": "https://x.com/AdiSeredinschi/status/1868605471164420134?s=20"
+      }
     },
     {
       "address": "0x84e9bf7c050ac61b7aff54ac1e88f2548e9e1c25",
@@ -5126,7 +5996,12 @@
       "liquidityUsdc6": "256351914",
       "pool": "0x337a87f75a39831865b4ed3855ff4f2c640f80e7",
       "fee": 10000,
-      "createdBlock": 12871967
+      "createdBlock": 12871967,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/293e69fe-bb28-4efb-ad61-87e9e7bd7203",
+      "description": "鲲",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082562059959705836?s=20"
+      }
     },
     {
       "address": "0x2a663ac1e1099be0e5b167dda138393af4e71d7a",
@@ -5139,7 +6014,9 @@
       "liquidityUsdc6": "255470106",
       "pool": "0xacbba5d116ff890df1aed0b8072fc7107355c31d",
       "fee": 10000,
-      "createdBlock": 12874070
+      "createdBlock": 12874070,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d74ee2af-51de-42fa-9a0b-728567cae74a",
+      "description": "CHUD"
     },
     {
       "address": "0x466f96097315086a3f738f0c89c91e6567b19ba4",
@@ -5152,7 +6029,11 @@
       "liquidityUsdc6": "255034280",
       "pool": "0x4cdea54edce996724c55e7ca0f29870c215ce347",
       "fee": 10000,
-      "createdBlock": 16427155
+      "createdBlock": 16427155,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5cd530fb-8a44-4851-93f5-a5197a447751",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2090118135382765577"
+      }
     },
     {
       "address": "0x2d8f1234a86add44176f63e2eedc29fa28f06b68",
@@ -5165,7 +6046,12 @@
       "liquidityUsdc6": "250339786",
       "pool": "0xc7c948da15fd9ce58f713adb100d2334b0bafe5d",
       "fee": 10000,
-      "createdBlock": 12883855
+      "createdBlock": 12883855,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c1d4fdfa-d560-433a-bf83-c18f6990e102",
+      "links": {
+        "x": "https://x.com/CemilCivelek8/status/2082587275825995810?s=20",
+        "website": "https://x.com/psneville/status/1930635410205540560"
+      }
     },
     {
       "address": "0x7cb963e490e7ccb0792c4b291d49d32609ee694c",
@@ -5178,7 +6064,11 @@
       "liquidityUsdc6": "249511535",
       "pool": "0x3f373ef9f2bcde1a15c536bf6d3be39f4557e792",
       "fee": 10000,
-      "createdBlock": 17428869
+      "createdBlock": 17428869,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9a4da9c6-fd36-441b-a46e-7a97f472173c",
+      "links": {
+        "x": "https://x.com/AshCrypto/status/2092199347060674650?s=20"
+      }
     },
     {
       "address": "0x27933ce2f7096cd5786adad2aa62c7ba3918148b",
@@ -5204,7 +6094,9 @@
       "liquidityUsdc6": "242383420",
       "pool": "0x644bd39e851ca262886c18e3dc31c6c1b2cdee32",
       "fee": 10000,
-      "createdBlock": 12877510
+      "createdBlock": 12877510,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0fd467c0-7c39-4abd-9e89-e05f4b8fa3d4",
+      "description": "🔵"
     },
     {
       "address": "0x0a3baed712d544128b295c01bd31c4f8ddff13db",
@@ -5217,7 +6109,11 @@
       "liquidityUsdc6": "241408728",
       "pool": "0xfbdfb8f8a12802dfde5b6f06cf2e47f106714be0",
       "fee": 10000,
-      "createdBlock": 12866444
+      "createdBlock": 12866444,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/50a2d65c-8374-4f52-8aad-86f27977f86d",
+      "links": {
+        "x": "https://x.com/arc/status/2064422155283206220"
+      }
     },
     {
       "address": "0xeba37ec42467f4e5108772e1c9fb1747ffdc2df0",
@@ -5243,7 +6139,11 @@
       "liquidityUsdc6": "240001654",
       "pool": "0x7eedbb2b0f77a6b5cd4ea55417c0df253c6e8a04",
       "fee": 10000,
-      "createdBlock": 12875266
+      "createdBlock": 12875266,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/32a6e863-f2c1-4699-be66-0aa9b80fb2f7",
+      "links": {
+        "x": "https://x.com/BOB_BSC_erD/status/2082569074685689986?s=20"
+      }
     },
     {
       "address": "0xee2a32b1ee7a4f749e048176293402bd4d4903b8",
@@ -5256,7 +6156,12 @@
       "liquidityUsdc6": "238588240",
       "pool": "0x5b6749f1f7d141a701c9be0721667bdee25fbb5a",
       "fee": 10000,
-      "createdBlock": 12884682
+      "createdBlock": 12884682,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/075b5b56-3585-4644-a00d-0b45c9d5fa7b",
+      "description": "Forrest is the dog of Bobbilee (Arc Architects Lead)",
+      "links": {
+        "x": "https://x.com/bobbilee/status/986202092590256128?s=46"
+      }
     },
     {
       "address": "0x9cbd2c2f8f86ef07967840a3b0c147b22eda7b45",
@@ -5269,7 +6174,11 @@
       "liquidityUsdc6": "234887142",
       "pool": "0x976b203d28d01a8bff2ae76f22a1541188fdbf88",
       "fee": 10000,
-      "createdBlock": 12878561
+      "createdBlock": 12878561,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d2c7bc95-2450-48de-9562-ff4db0153157",
+      "links": {
+        "website": "https://www.google.com/search?q=winter+arc&oq=winter+arc&gs_lcrp=EgZjaHJvbWUyBggAEEUYOTIHCAEQABiABDINCAIQLhjHARjRAxiABDIHCAMQABiABDIHCAQQABiABDIHCAUQABiABDIHCAYQABiABDIHCAcQABiABDIHCAgQABiABNIBCDEzOTNqMGo3qAIAsAIA&sourceid=chrome&source=chrome.ob&ie=UTF-8#sv=CAMSUhozKhFpYy1zNFNaUHRzcTdDNGN2TTIOczRTWlB0c3E3QzRjdk06DlRHeEFWS1BmdWxVVXNNIAQqFwoAEhFpYy1zNFNaUHRzcTdDNGN2TRgAMAEYByDQw5nPCQ"
+      }
     },
     {
       "address": "0x9df6039546feac5178ddc9d3245e9aab8fbb519d",
@@ -5282,7 +6191,13 @@
       "liquidityUsdc6": "226868478",
       "pool": "0x2def6294a6d47ee291f74bedd1ad524c8ea1b06f",
       "fee": 10000,
-      "createdBlock": 12915561
+      "createdBlock": 12915561,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/50d75b49-11cc-4019-beb5-36bd7d82fb99",
+      "description": "Every Circle needs a Centre. CENTRE created USDC. USDC powers Arc. Now the forgotten Centre returns home.",
+      "links": {
+        "x": "https://x.com/circle",
+        "website": "https://www.circle.com/blog/centre-new-markets-app-messaging-and-bitcoin-changes?utm_source=chatgpt.com"
+      }
     },
     {
       "address": "0x9c69a66e814198a4bf60b9e6712f06fa22001600",
@@ -5295,7 +6210,12 @@
       "liquidityUsdc6": "225852311",
       "pool": "0xe15b5d0b078bbf56be8e67d8aa7bf6e721896488",
       "fee": 10000,
-      "createdBlock": 12874010
+      "createdBlock": 12874010,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d9052cb7-ebca-423c-aa6a-31737db764a0",
+      "description": "The builder was in the room. not a bulldog. a buildog. 🧢",
+      "links": {
+        "x": "https://x.com/arc/status/2050290447143350457"
+      }
     },
     {
       "address": "0xe97ab9700307cf482dcc06a8bf3f7979ad171955",
@@ -5308,7 +6228,13 @@
       "liquidityUsdc6": "225780013",
       "pool": "0x3adaaeca27c28f78f8d836ef852f2a16dd66a730",
       "fee": 10000,
-      "createdBlock": 10616017
+      "createdBlock": 10616017,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ab804a65-6796-40dc-a66b-a33eb6ad57c4",
+      "description": "USDC is a stablecoin issued by Circle, fully reserved by cash and cash equivalents for 1:1 redeemability with US dollars. It enables fast, low-cost, and accessible global transactions via blockchain technology.",
+      "links": {
+        "x": "https://x.com/usdc",
+        "website": "https://usdc.com/"
+      }
     },
     {
       "address": "0xbfaf3ae9290b1191e69a10d9e2e4826b2982c5c1",
@@ -5321,7 +6247,13 @@
       "liquidityUsdc6": "221978605",
       "pool": "0x6fd00d4c115370aeffa3546f68ff0ab6699968ff",
       "fee": 10000,
-      "createdBlock": 12875531
+      "createdBlock": 12875531,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b66fccbd-ebe5-47c8-808c-e61c03f93a01",
+      "description": "Arc is built to break the loop.",
+      "links": {
+        "x": "https://x.com/arc/status/2069133319607124075?s=20",
+        "website": "https://x.com/arc/status/2069133319607124075?s=20"
+      }
     },
     {
       "address": "0x2f46dcd9cbfd6bd205c88a43b799fd2118a424c8",
@@ -5334,7 +6266,13 @@
       "liquidityUsdc6": "221757481",
       "pool": "0x91c61b7fa30aa2355e848388d154ba596ac2a68a",
       "fee": 10000,
-      "createdBlock": 12914623
+      "createdBlock": 12914623,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiaumqi5ij4xf4evt2d6tlf4uci5wgenfrfqa6hxtxnshx2f3jrmrq",
+      "description": "Allaire Corporation",
+      "links": {
+        "x": "https://x.com/brunaoftn/status/2082652527502250314?s=20",
+        "website": "https://x.com/brunaoftn/status/2082652527502250314?s=20"
+      }
     },
     {
       "address": "0x5ddd6b395195a321ff4557b63f21568a24b6a4ac",
@@ -5360,7 +6298,11 @@
       "liquidityUsdc6": "218715648",
       "pool": "0x2208c984ac21989dd67b7bea7fdaf1024c45677a",
       "fee": 10000,
-      "createdBlock": 12878523
+      "createdBlock": 12878523,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2e506c1d-41b2-4071-866a-6dd34bb17401",
+      "links": {
+        "x": "https://x.com/circle/status/1126893015488958464"
+      }
     },
     {
       "address": "0x375f34f0ad62357e073d88c14a775959bde8dc4a",
@@ -5373,7 +6315,12 @@
       "liquidityUsdc6": "218347884",
       "pool": "0x08664d96f15c7c4fd4388677bb758f5acba5eb81",
       "fee": 10000,
-      "createdBlock": 12874799
+      "createdBlock": 12874799,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1c1e521e-ea37-4fd6-bf06-c94f001dd09d",
+      "description": "dog wif cap",
+      "links": {
+        "x": "https://x.com/arc/status/1999207648403595701?s=20"
+      }
     },
     {
       "address": "0x3f36a5d88ab5b94b62ed0694228ae6ac6f5749c7",
@@ -5399,7 +6346,11 @@
       "liquidityUsdc6": "217909223",
       "pool": "0x284f989fb00fbf3ce319fbc54aa98dc9c60bb27a",
       "fee": 10000,
-      "createdBlock": 12873427
+      "createdBlock": 12873427,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/211c2b6b-c9ac-4a17-8cd0-5ab9a1b32898",
+      "links": {
+        "x": "https://x.com/i/status/2082564782079586661"
+      }
     },
     {
       "address": "0xb411c83eb14fc7b88dbffe451030f72ec9acee97",
@@ -5412,7 +6363,8 @@
       "liquidityUsdc6": "217010244",
       "pool": "0xba1612849d1d55bd8f770174a45408ae94684c41",
       "fee": 10000,
-      "createdBlock": 12877649
+      "createdBlock": 12877649,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/83c5b2bf-7b15-4f02-987b-f5fbad8e3cd4"
     },
     {
       "address": "0x22747503851c74c41123a5b788c3890bb1734f1b",
@@ -5425,7 +6377,12 @@
       "liquidityUsdc6": "215914849",
       "pool": "0xfffb8659743363027e4d3a8211edf98ded28fbab",
       "fee": 10000,
-      "createdBlock": 12930277
+      "createdBlock": 12930277,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreigd76jlatfvir752mjrvvenlqccbe2vzje74zeic6bpskdkl7gvqq",
+      "description": "SALMON SHORTS",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082685541460345003?s=20"
+      }
     },
     {
       "address": "0xfabd4d7ac44dbd13c7f7fa8350ccb49d12f6d2f8",
@@ -5438,7 +6395,8 @@
       "liquidityUsdc6": "215650032",
       "pool": "0x2ee64164a093ccc8f7470b852fe048e6712c94b6",
       "fee": 10000,
-      "createdBlock": 16944569
+      "createdBlock": 16944569,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/688c325a-b526-482d-9dbd-e037b4a0640e"
     },
     {
       "address": "0x772ee9a31ff830a7f45df4a86e83d63f63562d0c",
@@ -5464,7 +6422,13 @@
       "liquidityUsdc6": "212686136",
       "pool": "0x3ee3eeb06479c79aed90f0f6c183e48e2e901f55",
       "fee": 10000,
-      "createdBlock": 12927535
+      "createdBlock": 12927535,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f2fdb5fc-3634-410b-981a-dbb6d3ebe5b3",
+      "description": "Prediction Markets on ARC",
+      "links": {
+        "x": "https://x.com/arcpredict_fun",
+        "website": "https://arcpredict.fun/"
+      }
     },
     {
       "address": "0x0680d239ef680cd1f1351ea36bee0f39cafc8229",
@@ -5477,7 +6441,14 @@
       "liquidityUsdc6": "204140077",
       "pool": "0xd3c2f1a720fb894a429240280c8fb636252f2925",
       "fee": 10000,
-      "createdBlock": 12874993
+      "createdBlock": 12874993,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f823a0fa-5fee-44f1-96c9-7c689366dd03",
+      "description": "Every chain gets one dog. We got bARC.",
+      "links": {
+        "x": "https://x.com/barconarc",
+        "telegram": "https://t.me/barconarc",
+        "website": "https://barc.lol/"
+      }
     },
     {
       "address": "0x8914cc5a86bede3307a47c5724dff3a09f32e41d",
@@ -5490,7 +6461,11 @@
       "liquidityUsdc6": "203959790",
       "pool": "0x37e51ebb6a0d4f8276e500df3eaec5b377895a7d",
       "fee": 10000,
-      "createdBlock": 16428258
+      "createdBlock": 16428258,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/be2ed91e-bb61-4814-a2fa-bbf13bef8e9e",
+      "links": {
+        "x": "https://x.com/i/status/2090118135382765577"
+      }
     },
     {
       "address": "0x9580a4c1ae84c6c1fd9633aa134c8584fb332a4d",
@@ -5503,7 +6478,11 @@
       "liquidityUsdc6": "203940001",
       "pool": "0x6e09b3d8df67949d2ef738824135cc3840422095",
       "fee": 10000,
-      "createdBlock": 16428357
+      "createdBlock": 16428357,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2834e8a2-c3a2-4558-b330-49bd4976428f",
+      "links": {
+        "x": "https://x.com/i/status/2090118135382765577"
+      }
     },
     {
       "address": "0xbefa5ad518f78b4569ffb9a5859e4191bb9f7809",
@@ -5516,7 +6495,11 @@
       "liquidityUsdc6": "203940001",
       "pool": "0xb11bd1144bfbc829e5935952a1d982a06372b27a",
       "fee": 10000,
-      "createdBlock": 12875519
+      "createdBlock": 12875519,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5756defa-2e20-4a96-951c-594cf160e7a4",
+      "links": {
+        "x": "https://x.com/BOB_BSC_erD/status/2082569615683834248?s=20"
+      }
     },
     {
       "address": "0xdbe5bf8d7844a56f489f86b672002d11dafb168c",
@@ -5529,7 +6512,11 @@
       "liquidityUsdc6": "205236791",
       "pool": "0xe2e447a70346a0f39c70708f27f33be89b87b6c4",
       "fee": 10000,
-      "createdBlock": 12881300
+      "createdBlock": 12881300,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6cb8573a-e2bc-4c5e-856b-ae5613b04402",
+      "links": {
+        "website": "https://www.circle.com/404"
+      }
     },
     {
       "address": "0xcfd6b4e2979fd90b4a527cfcd056fed1f5cb30b8",
@@ -5542,7 +6529,11 @@
       "liquidityUsdc6": "202372639",
       "pool": "0x82c0bedd40d25e13b2afe10a5eb3a1aefe94c4c1",
       "fee": 10000,
-      "createdBlock": 14295552
+      "createdBlock": 14295552,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/275954af-5958-4166-a69b-d0e70744f0e6",
+      "links": {
+        "x": "https://x.com/bobbilee/status/2084620631912714409?s=20"
+      }
     },
     {
       "address": "0xb6c1481a3a672d89a5bf20827c363ebf694de54c",
@@ -5555,7 +6546,8 @@
       "liquidityUsdc6": "201819181",
       "pool": "0xfbe5cbc87a565be0985b4504f039b4a93fe41f82",
       "fee": 10000,
-      "createdBlock": 12876150
+      "createdBlock": 12876150,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e7ba6bb5-cfdb-4212-97a6-3a38b387df98"
     },
     {
       "address": "0x92f1b3debf784ddc20e5ed4987ae937beb4c99b4",
@@ -5581,7 +6573,12 @@
       "liquidityUsdc6": "201039011",
       "pool": "0xd945d536290d3081abfacdce91e9e233ade11aa9",
       "fee": 10000,
-      "createdBlock": 12879396
+      "createdBlock": 12879396,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3992260a-4a0e-4d1b-9a98-12b114fee77c",
+      "description": "arc mascot ($SHREEC)",
+      "links": {
+        "x": "https://x.com/Q49201/status/2082577828605002216?s=20"
+      }
     },
     {
       "address": "0x3fec4fae7c70ee8edb173ab481219aec6030072f",
@@ -5594,7 +6591,9 @@
       "liquidityUsdc6": "200457175",
       "pool": "0x3fc809b0cf27c9fc8d1b5bc9c6e36f0869da6792",
       "fee": 10000,
-      "createdBlock": 10637362
+      "createdBlock": 10637362,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4d00004f-527f-4c23-a274-71627efb50c3",
+      "description": "Just Blue chip"
     },
     {
       "address": "0x922331de7cc4d5816a621ad223c0703d4f4a0b1e",
@@ -5607,7 +6606,9 @@
       "liquidityUsdc6": "200658209",
       "pool": "0xac2dcdfe91990780b6c52f56480e34e9fdab94c8",
       "fee": 10000,
-      "createdBlock": 13326425
+      "createdBlock": 13326425,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d5b4fee7-0bce-485e-b981-5c394fb99df6",
+      "description": "Community finishes first No rugs just tugs"
     },
     {
       "address": "0xb174796ae49cdf9451b11bb067f79edcc4bfe1a1",
@@ -5620,7 +6621,9 @@
       "liquidityUsdc6": "200024306",
       "pool": "0xb2e55558274e4accd25fafcb1c1fe264b9c36c70",
       "fee": 10000,
-      "createdBlock": 12911111
+      "createdBlock": 12911111,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/612e5e91-b334-4ee6-abc1-67bbd1fe95b3",
+      "description": "Boomer Finance is the embodiment of institutional capital entering crypto. Suits over hoodies. Balance sheets over hype. Stablecoins, tokenized assets, and capital allocation define the next financial era."
     },
     {
       "address": "0x536cadda41e358200eba11332ad1d63d9d94fc13",
@@ -5633,7 +6636,9 @@
       "liquidityUsdc6": "197427276",
       "pool": "0x3186d6c6c6546e32c2a50cf363c54c304aa4f040",
       "fee": 10000,
-      "createdBlock": 12874273
+      "createdBlock": 12874273,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7661a26f-bb22-4fba-8a32-60176b8f9c6e",
+      "description": "Mars"
     },
     {
       "address": "0xd9be8b6a5551baa7ee00cff3e19fdb05c7e52449",
@@ -5646,7 +6651,11 @@
       "liquidityUsdc6": "197019061",
       "pool": "0x87db6e08d35baec37911a5f95ee293fa0680430c",
       "fee": 10000,
-      "createdBlock": 12878079
+      "createdBlock": 12878079,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4bcd5c26-3374-4deb-9e58-7c76188dc07d",
+      "links": {
+        "x": "https://x.com/0xrachelita/status/1956437225199001830"
+      }
     },
     {
       "address": "0x3e012919bfdb47fc6a68101bef7467afaddf722f",
@@ -5659,7 +6668,12 @@
       "liquidityUsdc6": "195250906",
       "pool": "0x7fbaed32334f69e08c385e3585210183930ad484",
       "fee": 10000,
-      "createdBlock": 12874057
+      "createdBlock": 12874057,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/15311a3e-7e40-430d-9c35-c15c2fc936df",
+      "description": "STABLECOIN",
+      "links": {
+        "x": "https://x.com/trillionsfun/status/2082560884279263665?s=20"
+      }
     },
     {
       "address": "0x0130e21848b9967d2a2a942c0625ab14680d528c",
@@ -5672,7 +6686,11 @@
       "liquidityUsdc6": "192648141",
       "pool": "0xb8bd16dba163276aa4349c659526cdb2eb3105ee",
       "fee": 10000,
-      "createdBlock": 12871986
+      "createdBlock": 12871986,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c71be6a9-4666-426e-925f-4aaf64825ccb",
+      "links": {
+        "x": "https://x.com/arc/status/2080729733600366955"
+      }
     },
     {
       "address": "0x077a6fced95d8243fb3c03e244cb95778407060c",
@@ -5685,7 +6703,8 @@
       "liquidityUsdc6": "192613194",
       "pool": "0x9e64f107f38132d9d3f6b8b86c74aba9a2aadeb7",
       "fee": 10000,
-      "createdBlock": 12871012
+      "createdBlock": 12871012,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b494a314-53fe-42b9-b524-1af525ee387a"
     },
     {
       "address": "0x80cd25577b8294eaf0f925532beab0625f5e6c20",
@@ -5698,7 +6717,12 @@
       "liquidityUsdc6": "192502100",
       "pool": "0x63efc3a8e6376c01f6d111b969300ab305917343",
       "fee": 10000,
-      "createdBlock": 12874720
+      "createdBlock": 12874720,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/aa7a7489-4406-432b-9f8e-ee6844fc1bb8",
+      "description": "ArcGuy",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082567899609448845?s=20"
+      }
     },
     {
       "address": "0x81989ce4b6ccaa89e61c1aaf4fb03f03d6618c0b",
@@ -5711,7 +6735,12 @@
       "liquidityUsdc6": "192148553",
       "pool": "0xc44ec62d2b7998aad198c4380d95a7e6fcb4e560",
       "fee": 10000,
-      "createdBlock": 12882208
+      "createdBlock": 12882208,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4c1b64bd-0101-4b11-af07-513cdf53a419",
+      "description": "The most Fat in Arc",
+      "links": {
+        "x": "https://x.com/FatArcs"
+      }
     },
     {
       "address": "0x9bf43f730c21f184ffdba1ca874167225a2d4130",
@@ -5724,7 +6753,11 @@
       "liquidityUsdc6": "191998760",
       "pool": "0xde0184292ffd0564232ac6eb2af223f1f31334c5",
       "fee": 10000,
-      "createdBlock": 12877398
+      "createdBlock": 12877398,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/92efcfb8-d24a-489e-a7a3-cec27227099d",
+      "links": {
+        "website": "https://x.com/jerallaire/status/1594417638595338240"
+      }
     },
     {
       "address": "0xc6e11adcb6ae20b4352a81bba30f2bb89cb81994",
@@ -5737,7 +6770,13 @@
       "liquidityUsdc6": "191576039",
       "pool": "0xbd396e5a451c1ffd603b4c79c1482379013094d3",
       "fee": 10000,
-      "createdBlock": 16897541
+      "createdBlock": 16897541,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/163c9e5a-50fe-47fc-a050-20c79f38d405",
+      "description": "Before Arc, there was 豆",
+      "links": {
+        "x": "https://web.archive.org/web/20150823022308/https://twitter.com/arc",
+        "website": "https://web.archive.org/web/20150823022308/https://twitter.com/arc"
+      }
     },
     {
       "address": "0x8e74c81f986caa0339fc175031a7c87da259410e",
@@ -5750,7 +6789,12 @@
       "liquidityUsdc6": "190328261",
       "pool": "0xfff6e290a0f85c3f88b48c04945071e43e7cf7cd",
       "fee": 10000,
-      "createdBlock": 12875700
+      "createdBlock": 12875700,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/189cc0b6-3b89-4752-a290-e642f4595e30",
+      "description": "111",
+      "links": {
+        "x": "https://x.com/i/status/2082569936279367775"
+      }
     },
     {
       "address": "0x5a33dc107bdd2163028ce4a25599dd71e4c71269",
@@ -5776,7 +6820,12 @@
       "liquidityUsdc6": "186839853",
       "pool": "0x2d2931577c5949a4df6ed92f697024975add0980",
       "fee": 10000,
-      "createdBlock": 12874857
+      "createdBlock": 12874857,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/fb5e4517-f422-4cd4-b43f-e59572fd8732",
+      "description": "https://x.com/circle/status/2023759340079927315",
+      "links": {
+        "x": "https://x.com/circle/status/2023759340079927315"
+      }
     },
     {
       "address": "0x230f7e52ddc0f3b7574bb8c2ce136303c7ec0139",
@@ -5789,7 +6838,11 @@
       "liquidityUsdc6": "185617877",
       "pool": "0x794394564fb9bf8b705dc92e20dec1c6ae6c7b06",
       "fee": 10000,
-      "createdBlock": 14768372
+      "createdBlock": 14768372,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/bba1fac7-1f9f-4112-ae37-510d55e76bd2",
+      "links": {
+        "x": "https://x.com/usdcbull1"
+      }
     },
     {
       "address": "0x59a54e8bbbab94df2fd4d98c4f10918f68603937",
@@ -5802,7 +6855,12 @@
       "liquidityUsdc6": "185611468",
       "pool": "0x0c57675475736ec5bd1bf22bab10c28d2803670c",
       "fee": 10000,
-      "createdBlock": 12897047
+      "createdBlock": 12897047,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/ce2429e0-46c7-4549-aa0e-3852f280b229",
+      "links": {
+        "x": "https://x.com/ZMarketSol/status/2082615290882322916?s=20",
+        "website": "https://github.com/circlefin/arc-node/blob/90d71dcb6e38c485b7f057fc42f45bff7bbc248f/assets/mainnet/genesis.config.ts#L34"
+      }
     },
     {
       "address": "0xcbf6c0570bd4e9c46a9922899ced7be93f22f732",
@@ -5815,7 +6873,12 @@
       "liquidityUsdc6": "184493289",
       "pool": "0xc44d39aede3eee00417874691f266744d57724b2",
       "fee": 10000,
-      "createdBlock": 12877281
+      "createdBlock": 12877281,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8afef719-428c-46e3-b01a-b66475c45eb9",
+      "description": "π",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082573347192480089?s=20"
+      }
     },
     {
       "address": "0xfd760dae1b328b7f963c0790e8e933bdc065dbc3",
@@ -5828,7 +6891,12 @@
       "liquidityUsdc6": "183380774",
       "pool": "0x72efd3f5098adad84d39a5f840fd28107f2c091a",
       "fee": 10000,
-      "createdBlock": 12896173
+      "createdBlock": 12896173,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/7cb8b88a-6b27-44b3-95ee-2213a059a9cf",
+      "description": "The angel of the Arc ecosystem.",
+      "links": {
+        "x": "https://x.com/ARC_ANGEL_TOKEN"
+      }
     },
     {
       "address": "0x3273069411355309153e7dbc46401fab16462ee2",
@@ -5841,7 +6909,9 @@
       "liquidityUsdc6": "182849592",
       "pool": "0x3e3d4f3aa8b0c6984472a1cce8ebf44a8ce0350c",
       "fee": 10000,
-      "createdBlock": 12869020
+      "createdBlock": 12869020,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0e660483-2960-405e-9b2c-b0a650ea93ea",
+      "description": "1"
     },
     {
       "address": "0xaf74f3c9e900e44be2fc7d5df2b824de05c893b9",
@@ -5867,7 +6937,11 @@
       "liquidityUsdc6": "180832746",
       "pool": "0xc68766aff73d81cf99f2c2c4e731cde4888f594c",
       "fee": 10000,
-      "createdBlock": 12882465
+      "createdBlock": 12882465,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/26ac8c52-fb6f-4374-a5d3-db96942afd09",
+      "links": {
+        "x": "https://x.com/arc/status/2018414119104422387"
+      }
     },
     {
       "address": "0xa168563a330dd9bd22fcbecb96284e735a91a563",
@@ -5880,7 +6954,11 @@
       "liquidityUsdc6": "178404546",
       "pool": "0x2fa54c2d2b4c4a971e63d9c215c9800b1e7db804",
       "fee": 10000,
-      "createdBlock": 12882650
+      "createdBlock": 12882650,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/226a902d-0f8d-4f3a-b1de-b494aec672f6",
+      "links": {
+        "x": "https://x.com/circle/status/817414887441842177"
+      }
     },
     {
       "address": "0xe8130b37195cb2d9b103e9335c684bffd440da81",
@@ -5893,7 +6971,9 @@
       "liquidityUsdc6": "177070812",
       "pool": "0x4be2daeacfd0f40c11531a46109f214b6b94d3fa",
       "fee": 10000,
-      "createdBlock": 12874726
+      "createdBlock": 12874726,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c2e1cd01-66d8-4e1a-bfb3-054216a32901",
+      "description": "TROLL"
     },
     {
       "address": "0x7952d9a9e7263308d51f0ddb7b9aafdb1de843a7",
@@ -5906,7 +6986,8 @@
       "liquidityUsdc6": "175081076",
       "pool": "0xf648d0170dd83b85bd4128fe6e8eb4c78d6c5ce8",
       "fee": 10000,
-      "createdBlock": 12871737
+      "createdBlock": 12871737,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e4f88803-7111-4492-9d2e-3d5673f53ed1"
     },
     {
       "address": "0x02524bd54f43a2c5ca027db30f593859c9042fc9",
@@ -5919,7 +7000,8 @@
       "liquidityUsdc6": "174806744",
       "pool": "0x57333516823f071bde7e89e2e80d1a0787fed977",
       "fee": 10000,
-      "createdBlock": 10760179
+      "createdBlock": 10760179,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/849caeda-0135-4053-99b2-b415b5c68c12"
     },
     {
       "address": "0xf7348f785f68ca99c3f03f28dd25b67497d27af9",
@@ -5945,7 +7027,12 @@
       "liquidityUsdc6": "171054244",
       "pool": "0x4705a9cacc92a27ea0cf432c154447a4c469b9c2",
       "fee": 10000,
-      "createdBlock": 14337156
+      "createdBlock": 14337156,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/68ed6744-34b0-462c-8177-bf5ce63c19a6",
+      "links": {
+        "x": "https://x.com/arc/status/2085381600054014259",
+        "website": "https://community.arc.io/public/events/arc-mainnet-launch-livestream"
+      }
     },
     {
       "address": "0xd91d6ae07efa964fc5c27673eba7dbb2b190cf83",
@@ -5971,7 +7058,12 @@
       "liquidityUsdc6": "167402848",
       "pool": "0x3ca80d2f0a0ff6769927e3c42c9044f86df42573",
       "fee": 10000,
-      "createdBlock": 12910593
+      "createdBlock": 12910593,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c6c1bcc6-4e32-4a60-a38f-6d0ead5f3037",
+      "description": "Shark Born on ARC. The Apex Predator of Liquidity.",
+      "links": {
+        "x": "https://x.com/sharcxyz"
+      }
     },
     {
       "address": "0x11622d8fcf887f6244c04a3a826371965a05e7da",
@@ -5984,7 +7076,12 @@
       "liquidityUsdc6": "166742559",
       "pool": "0x68e8c2caf6696e74987364b95ca00fcbbd3ccce6",
       "fee": 10000,
-      "createdBlock": 12876940
+      "createdBlock": 12876940,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a2d85262-583e-4ad9-8114-7a27d5545eeb",
+      "description": "a white dog with arc hat",
+      "links": {
+        "x": "https://x.com/arc/status/2050290447143350457"
+      }
     },
     {
       "address": "0x4a43b6739bf9a1c14d52e847720a9cdbd18e0670",
@@ -5997,7 +7094,8 @@
       "liquidityUsdc6": "165645528",
       "pool": "0xe31840946b867e7c73d258b31fa40d005760dd5e",
       "fee": 10000,
-      "createdBlock": 12878380
+      "createdBlock": 12878380,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4b0fa7a7-c37b-4ce3-95bc-44b33542be06"
     },
     {
       "address": "0x4920658869b5c5bf38b6f88c540899d50fe25d67",
@@ -6010,7 +7108,9 @@
       "liquidityUsdc6": "164340001",
       "pool": "0x63b7c0b03ba50b7d2f33c05b65194963ae55df56",
       "fee": 10000,
-      "createdBlock": 12879322
+      "createdBlock": 12879322,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c678ca81-1391-478c-a8cc-c6917bc00742",
+      "description": "SHARC TO ARC"
     },
     {
       "address": "0x121c35378792a6e9549746069f389ac9614be3d6",
@@ -6036,7 +7136,11 @@
       "liquidityUsdc6": "163505271",
       "pool": "0x8847292549b34e4ae87dcf17204c51f698f500dc",
       "fee": 10000,
-      "createdBlock": 12883222
+      "createdBlock": 12883222,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c9967e1b-73ab-4077-a7c9-a16af8178a36",
+      "links": {
+        "x": "https://x.com/NoTickerNoLife/status/2082585947921920301?s=20"
+      }
     },
     {
       "address": "0xa5da4e063ecbecd383fa45096ec0ece24171c18f",
@@ -6049,7 +7153,14 @@
       "liquidityUsdc6": "163493636",
       "pool": "0x7ee93e3d80177becdd4cf643e59a4355255a3ff7",
       "fee": 10000,
-      "createdBlock": 12885082
+      "createdBlock": 12885082,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/9e3322b5-8ec2-4992-81a2-fd9d6c7db4aa",
+      "description": "\"Dog Ate My Credit Card\"",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1594417638595338240",
+        "telegram": "https://x.com/jerallaire/status/1594417638595338240",
+        "website": "https://x.com/jerallaire/status/1594417638595338240"
+      }
     },
     {
       "address": "0x289e02a76369da81c9bba4cf69db575103bf9195",
@@ -6062,7 +7173,13 @@
       "liquidityUsdc6": "162872347",
       "pool": "0xa36a4616acd6c0b1778e5233c3d01f37910cc2b2",
       "fee": 10000,
-      "createdBlock": 10745743
+      "createdBlock": 10745743,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e39f6226-d7ed-45fd-976a-2dd7c131c862",
+      "description": "Circle has released the ARC whitepaper, outlining how ARC could serve as the native coordination asset of the Arc network through staking, economic governance, fee mechanics, etc. https://www.arc.io/blog/introducing-the-arc-token-whitepaper",
+      "links": {
+        "x": "https://x.com/arc",
+        "website": "https://www.arc.io/"
+      }
     },
     {
       "address": "0xea1e03c82cb2038f2992ee9e3789ce8d49140cf0",
@@ -6075,7 +7192,13 @@
       "liquidityUsdc6": "162473684",
       "pool": "0x9691bdc7ec15280f34f5c874b2666afb5ea90d82",
       "fee": 10000,
-      "createdBlock": 16897642
+      "createdBlock": 16897642,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/847a82d7-b043-4128-b9f8-84cc7344d976",
+      "description": "Before Arc, there was 豆",
+      "links": {
+        "x": "https://web.archive.org/web/20150823022308/https://twitter.com/arc",
+        "website": "https://web.archive.org/web/20150823022308/https://twitter.com/arc"
+      }
     },
     {
       "address": "0xba764d5a24f2c716e32d2cdcb9ef4d10fa3daf29",
@@ -6088,7 +7211,12 @@
       "liquidityUsdc6": "162072272",
       "pool": "0x2cb51756dc4baf4ac1be69d6c82e82e512feb588",
       "fee": 10000,
-      "createdBlock": 17483661
+      "createdBlock": 17483661,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/02abb1e6-1bf7-41ab-8bd0-6bb4845794f0",
+      "description": "Sue the Construction Cat is ready to build on Arc. Hard hat on. It’s time to get to work. 🐱👷",
+      "links": {
+        "x": "https://x.com/Puppieslover/status/2091604423856517412?s=20"
+      }
     },
     {
       "address": "0x31f7469d3697f844b021155ae898278a64f147e0",
@@ -6101,7 +7229,9 @@
       "liquidityUsdc6": "160285184",
       "pool": "0x8479789bcc6db5b91b54137fd71a15f61156dc7c",
       "fee": 10000,
-      "createdBlock": 12880118
+      "createdBlock": 12880118,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/441b86a5-8e82-4c12-bf60-66bcea4c0607",
+      "description": "Only up, only STONKS"
     },
     {
       "address": "0x0599f6471a050dbbabd9ea135daaaeaf6d8a8afd",
@@ -6114,7 +7244,13 @@
       "liquidityUsdc6": "159407492",
       "pool": "0xba5ae1cbd2c4bf603ae478b3be3f36f689b63dfa",
       "fee": 10000,
-      "createdBlock": 12883120
+      "createdBlock": 12883120,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b3dfeffd-5c3a-49e8-9461-0abae1c78f45",
+      "description": "The 74317 Arc Cult",
+      "links": {
+        "x": "https://x.com/FreddDec/status/2082585728853090609?s=20",
+        "website": "http://knowyourmeme.com/memes/21e8"
+      }
     },
     {
       "address": "0x73c4831ac34baece60cec5061cffd5ab830da196",
@@ -6127,7 +7263,8 @@
       "liquidityUsdc6": "157538204",
       "pool": "0x7d08c2f29b9efad1a3fe021c2d396db78c9b9d65",
       "fee": 10000,
-      "createdBlock": 12876758
+      "createdBlock": 12876758,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1acbe546-bf15-4a8d-9f65-6613ff3a06b4"
     },
     {
       "address": "0x02c23daab285414e201f7d6682e57f0e0cde1e4f",
@@ -6140,7 +7277,12 @@
       "liquidityUsdc6": "153183253",
       "pool": "0x1e29e5c688f7e13a57b0c3b0813e7b3a889c735b",
       "fee": 10000,
-      "createdBlock": 12875688
+      "createdBlock": 12875688,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a7ca2859-c49c-4e62-acfb-e462c4e58903",
+      "links": {
+        "x": "https://x.com/DYORSWAPDEX/status/2076687485548233123",
+        "website": "https://x.com/DYORSWAPDEX/status/2076687485548233123"
+      }
     },
     {
       "address": "0x99ac4fadc092bf7ea360f27fb16e5ee5592ac93a",
@@ -6153,7 +7295,12 @@
       "liquidityUsdc6": "152678939",
       "pool": "0x27c8031f3b56fa22888ed277320336783dcc786b",
       "fee": 10000,
-      "createdBlock": 12876212
+      "createdBlock": 12876212,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1579fdb7-0180-4d10-bc9f-cb349b82ceb2",
+      "description": "STABLECOIN good ticker",
+      "links": {
+        "x": "https://x.com/jerallaire/status/1344261239405490176"
+      }
     },
     {
       "address": "0xc0d9e7cdf4267b75ae88134d5f115fb79e05386f",
@@ -6166,7 +7313,13 @@
       "liquidityUsdc6": "149724419",
       "pool": "0x5fa1b515ed2dc4f37d4d18669f7be870f5863719",
       "fee": 10000,
-      "createdBlock": 12920434
+      "createdBlock": 12920434,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d5bf9cf8-7006-4510-889c-f8d81820e348",
+      "description": "RETARD MONEY — RMA6900. The official portal to profit and despair. Wojak-certified capital allocation.",
+      "links": {
+        "x": "https://x.com/RetardMoneyARC",
+        "website": "https://www.retardmoney.site/"
+      }
     },
     {
       "address": "0xdfcf8be96fc8f26bcd5091ede949416b909ed291",
@@ -6179,7 +7332,12 @@
       "liquidityUsdc6": "149522010",
       "pool": "0x4fa4c025c10aaa4a73a003b46761e8f1b927a54b",
       "fee": 10000,
-      "createdBlock": 12880819
+      "createdBlock": 12880819,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/eb9683af-33c1-4669-afa3-7f05e9aeb4c8",
+      "description": "$ARCHEEMS isn't just another meme it's the face of the ARC movement. Built for believers. Powered by community Every dip is a setup. Every pump is just the beginning",
+      "links": {
+        "x": "https://x.com/ARCHEEMS_"
+      }
     },
     {
       "address": "0x7751b65e69eb8e311122075c1b24fe249a3f8ae7",
@@ -6192,7 +7350,13 @@
       "liquidityUsdc6": "148918476",
       "pool": "0xe73cce6b359179fbe631c16eb0ad0fd3543dad03",
       "fee": 10000,
-      "createdBlock": 13316475
+      "createdBlock": 13316475,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/3e93b0df-9829-4f6d-9518-74dcad9b9c01",
+      "description": "The first unstable creature on the stablecoin chain.",
+      "links": {
+        "x": "https://x.com/ArcUnstableCat",
+        "website": "https://degencat.lol/"
+      }
     },
     {
       "address": "0x458880a2773508c6b9e6e1c777baa563fe30c3b4",
@@ -6205,7 +7369,13 @@
       "liquidityUsdc6": "147827645",
       "pool": "0x05c45e665db59b709a54c45ade49c1c1f772df1f",
       "fee": 10000,
-      "createdBlock": 10633993
+      "createdBlock": 10633993,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/cd066640-bad2-46a0-af48-2088f8789d52",
+      "description": "Robinhood Chain has Cash Cat Arc has Cash Dog which is Aros the Arc dog",
+      "links": {
+        "x": "https://x.com/circle/status/595595207678242816",
+        "website": "https://x.com/circle/status/595595207678242816"
+      }
     },
     {
       "address": "0xebae509c2fa08dd9a56a27b5deaa739fee25c752",
@@ -6244,7 +7414,12 @@
       "liquidityUsdc6": "145220650",
       "pool": "0x0494dd0e128854598a03aeadedbfc336ff47c703",
       "fee": 10000,
-      "createdBlock": 12876090
+      "createdBlock": 12876090,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/395730c6-6cba-4349-b9c1-0a27a6bb730f",
+      "description": "United States Dollar Cat",
+      "links": {
+        "x": "https://x.com/Davianhox/status/2082570810611384389"
+      }
     },
     {
       "address": "0x4db9778510b8f90f88080a80fe4f4b721ca5d002",
@@ -6257,7 +7432,8 @@
       "liquidityUsdc6": "145103784",
       "pool": "0xe8b9c46c226104ee5b67f44c3dbae58390ca9269",
       "fee": 10000,
-      "createdBlock": 12880726
+      "createdBlock": 12880726,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/72579fc1-c1f7-4ae9-a88c-c27edcdc659b"
     },
     {
       "address": "0x2e41f4350915dbf809b1f8db3bbb947c3cc1309d",
@@ -6270,7 +7446,13 @@
       "liquidityUsdc6": "143571083",
       "pool": "0x0d060c53951ba43e0d2e71c872f5e47cbad3309b",
       "fee": 10000,
-      "createdBlock": 12901883
+      "createdBlock": 12901883,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c78925bf-3e0f-48ed-a117-887b3794a6ec",
+      "description": "Six months ago, I launched the OG $Sirius on Pumpswap.",
+      "links": {
+        "x": "https://x.com/turtleninjah/status/2082625601572086011?s=20",
+        "website": "https://x.com/turtleninjah/status/2082625601572086011?s=20"
+      }
     },
     {
       "address": "0x8746b22f1c12e297608330f3d88f448a33f8e870",
@@ -6283,7 +7465,8 @@
       "liquidityUsdc6": "142448070",
       "pool": "0x5c82c417e167659fd9c1017715ba97343bf2bf4d",
       "fee": 10000,
-      "createdBlock": 17308824
+      "createdBlock": 17308824,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/dada55d6-52d0-4286-bc6c-cd4cb6571ea5"
     },
     {
       "address": "0x8174a099286e12d7817c3baf6ce7c850f3fc14ee",
@@ -6296,7 +7479,9 @@
       "liquidityUsdc6": "140853854",
       "pool": "0xbfa09ddfe4e63c1701ffce4bff9d07b3a1a2455c",
       "fee": 10000,
-      "createdBlock": 10756674
+      "createdBlock": 10756674,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6dc9e90c-2890-40de-9782-dd235c6cd19f",
+      "description": "Noah built the Arc to carry the degens and the trenchers through the crypto winter. Two by two they board, and hold until the dove returns carrying something green."
     },
     {
       "address": "0xd011f2ab602762a5081bd11e700032fa0bb0b975",
@@ -6322,7 +7507,13 @@
       "liquidityUsdc6": "138218207",
       "pool": "0xff7e48119c2ece15761cc5c3abf5c6eca8ba8e0f",
       "fee": 10000,
-      "createdBlock": 12885552
+      "createdBlock": 12885552,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f92d9ed8-f3cc-4086-8848-4e80df4f6353",
+      "description": "First Arc Agentic Wallet on arc mainnet",
+      "links": {
+        "x": "https://x.com/ArcEyes_",
+        "website": "https://arceyes.site/"
+      }
     },
     {
       "address": "0x16cdc47931c1b3ac72b4d804d087e4abc54878ad",
@@ -6335,7 +7526,9 @@
       "liquidityUsdc6": "137952275",
       "pool": "0x71079bb06e22a6f73350e4579dae506d4a400cc6",
       "fee": 10000,
-      "createdBlock": 12865503
+      "createdBlock": 12865503,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/922ad0ad-9495-4400-b248-7aaef99779d0",
+      "description": "ADOG"
     },
     {
       "address": "0x048bd953ac9f984bd7358dcb31f6dc45bd2aa09a",
@@ -6348,7 +7541,13 @@
       "liquidityUsdc6": "137657610",
       "pool": "0x3ccce244969ffcf1c5479c1cb401b228291c134e",
       "fee": 10000,
-      "createdBlock": 12901767
+      "createdBlock": 12901767,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/eba0bdd0-b0da-427a-bc0c-910cc6a22c7d",
+      "description": "Bridge your token to Arc Chain.",
+      "links": {
+        "x": "https://x.com/ArclaimBridge",
+        "website": "https://arclaimbridge.com/"
+      }
     },
     {
       "address": "0x24ee16ee855c86b09dd6cc4519ce5dcaf906847d",
@@ -6361,7 +7560,11 @@
       "liquidityUsdc6": "137399468",
       "pool": "0x1dc11a111ec94f207be7194a1ebb24096546b04f",
       "fee": 10000,
-      "createdBlock": 12878103
+      "createdBlock": 12878103,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/da1e2e15-75bc-4b87-a75f-4c5f24e7feaa",
+      "links": {
+        "x": "https://x.com/jerallaire/status/2030163011491746285"
+      }
     },
     {
       "address": "0xf15bf3cfdcd938fbc8ffd4d8261aa6352c1d2188",
@@ -6374,7 +7577,13 @@
       "liquidityUsdc6": "135982721",
       "pool": "0xdb84da114e05eac0f85e6415a0e574f40fe3a746",
       "fee": 10000,
-      "createdBlock": 10813348
+      "createdBlock": 10813348,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/57bf87c3-4c8e-436d-871a-74ff47a20164",
+      "description": "Build On Arc",
+      "links": {
+        "x": "https://x.com/arc/status/2078156381950214491",
+        "website": "https://x.com/arc/status/2078156381950214491"
+      }
     },
     {
       "address": "0xcba9846be9d5308cced755736402f7afce5b8404",
@@ -6413,7 +7622,9 @@
       "liquidityUsdc6": "129768075",
       "pool": "0x0d5e2ff4c2f750315fb4bb716d5fb44d1f523ed2",
       "fee": 10000,
-      "createdBlock": 12880106
+      "createdBlock": 12880106,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6d8e1fa8-3a64-4a7e-97b1-789a55936122",
+      "description": "Every degen comes full circle."
     },
     {
       "address": "0x4dfba1bf10cc104cf808e1a695f1cd178f150486",
@@ -6439,7 +7650,9 @@
       "liquidityUsdc6": "128592396",
       "pool": "0xb2617a00e8964e05f80e6f5082d5c37e9cfb48b3",
       "fee": 10000,
-      "createdBlock": 12871986
+      "createdBlock": 12871986,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8de289b3-51d3-491a-b9a6-8404963efb49",
+      "description": "111"
     },
     {
       "address": "0x4f422e101e4c25bffa4c4ae0d32bc59e330d0290",
@@ -6452,7 +7665,8 @@
       "liquidityUsdc6": "127606803",
       "pool": "0x5e1473fa17f1b2230afe04148480aa7f06cf3cfe",
       "fee": 10000,
-      "createdBlock": 12873650
+      "createdBlock": 12873650,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/dc1e2378-9b33-49da-b1a0-3395fe583c5d"
     },
     {
       "address": "0xfdcf0c23e05c12421052b19c9ff9b6414934b3ca",
@@ -6465,7 +7679,12 @@
       "liquidityUsdc6": "126482686",
       "pool": "0xa4b5459bb0345dca9d814791eb26de6a99a8fc9f",
       "fee": 10000,
-      "createdBlock": 12871632
+      "createdBlock": 12871632,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a919d782-b5cf-48f1-95d3-b28bf721da12",
+      "description": "just a arc",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082561358172926015?s=20"
+      }
     },
     {
       "address": "0xf101b79e30235319b9a52e81b35adf641b06552a",
@@ -6478,7 +7697,12 @@
       "liquidityUsdc6": "125153888",
       "pool": "0x3d354d2a37ee5700257901a1d40590252dcb405e",
       "fee": 10000,
-      "createdBlock": 10749154
+      "createdBlock": 10749154,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/e67ed6fd-0a8d-43ab-822f-9a682cc21bc0",
+      "description": "ceo is bald",
+      "links": {
+        "x": "https://x.com/jerallaire/photo"
+      }
     },
     {
       "address": "0x87c3d4aca4c36de2ab7083cddd0f6679c0f57b61",
@@ -6491,7 +7715,11 @@
       "liquidityUsdc6": "125807312",
       "pool": "0x278e44a3c536cede58557a8bc6c187f04110c17b",
       "fee": 10000,
-      "createdBlock": 12873117
+      "createdBlock": 12873117,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a7b35b89-c2df-400c-85ef-616e5396dfd1",
+      "links": {
+        "x": "https://x.com/jerallaire"
+      }
     },
     {
       "address": "0xf247cb9a7c357fea638d5d281c34d37e3673d249",
@@ -6504,7 +7732,13 @@
       "liquidityUsdc6": "124839465",
       "pool": "0x88a99201aacd998df20ba9d3e76f3c1e46df4496",
       "fee": 10000,
-      "createdBlock": 12913377
+      "createdBlock": 12913377,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/55f7f957-0d5f-4358-817d-f086b6801ff9",
+      "description": "DeFi chicken keeping protocol on Arc chainn. Mint Eggs (Pasture, Barn, Golden) to accrue and claim $EGG rewards automatically. Fully on-chain, composable,",
+      "links": {
+        "x": "https://x.com/EGGSTAKE0",
+        "website": "https://www.eggs.best/"
+      }
     },
     {
       "address": "0x425e9d7ac60ceef5b78ab3e200004d6ea5d0ea43",
@@ -6517,7 +7751,8 @@
       "liquidityUsdc6": "124341719",
       "pool": "0x4ad17c06dc9e246680318e9928d29ad1247d9732",
       "fee": 10000,
-      "createdBlock": 12877186
+      "createdBlock": 12877186,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b38a2617-c807-439a-8b26-3e3922ae0f76"
     },
     {
       "address": "0x88714cb0a6ecba2897e3e9d79893fcf7b0e79d95",
@@ -6530,7 +7765,12 @@
       "liquidityUsdc6": "124250738",
       "pool": "0xff01ba36e0ff8bf0bf0c50353d3e7c09689c5dd3",
       "fee": 10000,
-      "createdBlock": 13336482
+      "createdBlock": 13336482,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/17c7c27e-6159-4bb2-83a6-480c3349285e",
+      "links": {
+        "x": "https://x.com/Arc_Pepe_",
+        "website": "https://www.arcpepe.xyz/"
+      }
     },
     {
       "address": "0x87ebfb93401540ffe200619952c30bf8d0d338df",
@@ -6556,7 +7796,12 @@
       "liquidityUsdc6": "120679805",
       "pool": "0xf1fee1440ec4cf75016f2b913897a214cea7be32",
       "fee": 10000,
-      "createdBlock": 12871324
+      "createdBlock": 12871324,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/b05ca737-de0b-4d41-96d6-a8af1d7ba102",
+      "description": "Ascend Rise Conquer",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082560687201788266?s=20"
+      }
     },
     {
       "address": "0x931e7871693a39098ddd5583b61f4730522ff62b",
@@ -6569,7 +7814,8 @@
       "liquidityUsdc6": "117810001",
       "pool": "0x42ab122792aabf36548c7c2ebb0f4f458d3ea219",
       "fee": 10000,
-      "createdBlock": 12874837
+      "createdBlock": 12874837,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/65da91ab-7010-460c-a283-9cf3f163648e"
     },
     {
       "address": "0xcbfc265f3f630c26dfc465a07c6e4b73c6d542d5",
@@ -6582,7 +7828,12 @@
       "liquidityUsdc6": "117154196",
       "pool": "0x890853261f03c1fbe443921a5935b7a4ee480238",
       "fee": 10000,
-      "createdBlock": 12880098
+      "createdBlock": 12880098,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8f766afa-1d2a-4da0-81eb-00968b819b75",
+      "links": {
+        "x": "https://x.com/fesgt96632177/status/2082579213580964117",
+        "website": "https://github.com/circlefin/verite"
+      }
     },
     {
       "address": "0xaa05c36540d68ef81ae7a48e376e4112c3c6caa2",
@@ -6595,7 +7846,9 @@
       "liquidityUsdc6": "116399062",
       "pool": "0xeaa616e261b5c2d4fa9f09cded8abd33b3da2776",
       "fee": 10000,
-      "createdBlock": 12872009
+      "createdBlock": 12872009,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/2dd409f9-c754-421f-aa6d-7b5cf876502b",
+      "description": "ArcBank with USDC"
     },
     {
       "address": "0x0ab3a60660c42ae92970fd47c8100a9914834d79",
@@ -6608,7 +7861,14 @@
       "liquidityUsdc6": "115420654",
       "pool": "0x34280c78b58e6e6f81101c7de901f1044e7afb1f",
       "fee": 10000,
-      "createdBlock": 12880222
+      "createdBlock": 12880222,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4d6665da-93fb-47c5-86a2-ec82248a200c",
+      "description": "Winter Arc isn’t just a token it’s a mindset. The months of relentless execution lie ahead. While others sit on the sidelines, we’re stacking and outworking the entire space. Winter rewards the prepared: early builders, and true believers ready to grind be",
+      "links": {
+        "x": "https://x.com/i/communities/1942548949589430344",
+        "telegram": "https://t.me/WinterArcPortal",
+        "website": "https://winter-arc.fun/"
+      }
     },
     {
       "address": "0x5dd7972ece2f03f3f9ffa8a9d09cb26c1eaf775e",
@@ -6621,7 +7881,13 @@
       "liquidityUsdc6": "114936821",
       "pool": "0x75e2fa3fe941c1ddf6f7128b30a789149a89c988",
       "fee": 10000,
-      "createdBlock": 12908585
+      "createdBlock": 12908585,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f204de2f-463b-4580-8463-d400bf72fd52",
+      "description": "The first interactive reasoning benchmark designed to measure human-like intelligence in AI agents.",
+      "links": {
+        "x": "https://x.com/Huzzless67/status/2082639820283879871?s=20",
+        "website": "https://arcprize.org/arc-agi/3"
+      }
     },
     {
       "address": "0x10a149d460ac1d8b8d84f1eb4bd1860b82239347",
@@ -6634,7 +7900,13 @@
       "liquidityUsdc6": "116403032",
       "pool": "0x60b154a0a67e9a89fe96324df5782fec61d88e4d",
       "fee": 10000,
-      "createdBlock": 12881675
+      "createdBlock": 12881675,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/97ee12a6-8bb7-4946-9b87-b4f643ffe99e",
+      "description": "The Agentic Economy is a personal work: a thesis I have been building toward for a long time, and an attempt to render it in full",
+      "links": {
+        "x": "https://x.com/i/status/2082564389673050415",
+        "website": "https://agenticeconomytreatise.com/"
+      }
     },
     {
       "address": "0x9700d0edd17957a7d7664a02a4ce0f2b016033f4",
@@ -6647,7 +7919,9 @@
       "liquidityUsdc6": "112533078",
       "pool": "0x082fb183219a535713ccc1364b52a76a64b06d50",
       "fee": 10000,
-      "createdBlock": 10731993
+      "createdBlock": 10731993,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f406c23a-3c65-4f7b-8f73-6f483ec9b696",
+      "description": "The flood is coming. Get on the Arc 🌊"
     },
     {
       "address": "0x743bdb829ee0fad2d340af814e50c96f59cb3b43",
@@ -6660,7 +7934,8 @@
       "liquidityUsdc6": "112101792",
       "pool": "0x105134e4d05f84c9b6a9cd7643b1caa881e79344",
       "fee": 10000,
-      "createdBlock": 12875097
+      "createdBlock": 12875097,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/d883643d-ba8d-4e87-b21c-7de591685d80"
     },
     {
       "address": "0x3476443b2911082d66fd48d5e830f1d84926b72d",
@@ -6673,7 +7948,9 @@
       "liquidityUsdc6": "111570022",
       "pool": "0x18e2592121147f335dc121c1514cfa7851d1d8eb",
       "fee": 10000,
-      "createdBlock": 12863380
+      "createdBlock": 12863380,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/5c6a1252-0519-4394-8830-f93bad930a88",
+      "description": "The name for arc chain users"
     },
     {
       "address": "0x9ca41757294e05f0a29d275da490cde59961771c",
@@ -6686,7 +7963,8 @@
       "liquidityUsdc6": "110539784",
       "pool": "0xd2d3b77bff89cbb9ea3cdbbc85bae1aa88f0a5d7",
       "fee": 10000,
-      "createdBlock": 12881852
+      "createdBlock": 12881852,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/153e93b7-abaa-4dd7-8ae6-56d24e0501c0"
     },
     {
       "address": "0x30c1e1e4fa914eb326e23aff563b39d4dd1c4c48",
@@ -6699,7 +7977,8 @@
       "liquidityUsdc6": "109965164",
       "pool": "0xc82afebd94728fa7814806ea40f6588771d52d0d",
       "fee": 10000,
-      "createdBlock": 12877168
+      "createdBlock": 12877168,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/98136c71-2616-421e-9189-13b3286ab866"
     },
     {
       "address": "0xb3d6522d117ffb9a4078fdba3751840a053a6c49",
@@ -6712,7 +7991,13 @@
       "liquidityUsdc6": "109263248",
       "pool": "0xc9121a8dfa734f039fada801044661c9e6e0507e",
       "fee": 10000,
-      "createdBlock": 12884574
+      "createdBlock": 12884574,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/70b7da8b-3f13-49cb-acde-be756f4ca215",
+      "description": "mercoin-2",
+      "links": {
+        "x": "https://x.com/Oringold_/status/2082588285126512828",
+        "website": "https://www.arc.io/ecosystem/mercoin-2"
+      }
     },
     {
       "address": "0xaf9a13c0db1e6721777b1165f9a95f2dbd41fe84",
@@ -6725,7 +8010,11 @@
       "liquidityUsdc6": "109151122",
       "pool": "0x623b08f892c621abb1e60bc1b78dcf3d1aaf23e5",
       "fee": 10000,
-      "createdBlock": 12878659
+      "createdBlock": 12878659,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/35d9210a-7900-4cc3-b792-71e290bc9cfb",
+      "links": {
+        "x": "https://x.com/BuildOnCircle/status/1800917065953603663"
+      }
     },
     {
       "address": "0x8543c2fcaec2ea951e39d54db6e94de6f145f784",
@@ -6738,7 +8027,12 @@
       "liquidityUsdc6": "109811317",
       "pool": "0xc78d8c60d10fc1e5a84c21799497e09779dc8203",
       "fee": 10000,
-      "createdBlock": 12875080
+      "createdBlock": 12875080,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6dff8546-36c9-4d75-867c-62402de30edf",
+      "description": "https://x.com/circle/status/1126893015488958464",
+      "links": {
+        "x": "https://x.com/circle/status/1126893015488958464"
+      }
     },
     {
       "address": "0xafe27c14988867d46fa89ac3079b7fe1d47c103c",
@@ -6751,7 +8045,8 @@
       "liquidityUsdc6": "108519085",
       "pool": "0x3d8bc04d39959e86061f42d660694b8c3519bb7e",
       "fee": 10000,
-      "createdBlock": 12874216
+      "createdBlock": 12874216,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/707b6f32-09a7-486b-8084-545b9103bf2d"
     },
     {
       "address": "0x367230aed3c66c370865208769e51fcac5680c3b",
@@ -6764,7 +8059,8 @@
       "liquidityUsdc6": "109029796",
       "pool": "0x159982d4931d7d707ba37652480668e440f55a86",
       "fee": 10000,
-      "createdBlock": 12876061
+      "createdBlock": 12876061,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/f5c31fab-a7a5-4fc8-9cad-8083fb33031d"
     },
     {
       "address": "0xad36e37a6dbfe962393490500038bad7a640b77f",
@@ -6777,7 +8073,11 @@
       "liquidityUsdc6": "107287353",
       "pool": "0xc9331c910ccb3d36fba015a05fc0518f7a5bc86c",
       "fee": 10000,
-      "createdBlock": 12876375
+      "createdBlock": 12876375,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0ba7f2a4-5fed-4fa5-892b-48e41451bcad",
+      "links": {
+        "x": "https://x.com/BOB_BSC_erD/status/2082571436733116430?s=20"
+      }
     },
     {
       "address": "0x0422011327a11637d4929be871b240fcd6fabba7",
@@ -6790,7 +8090,11 @@
       "liquidityUsdc6": "105724286",
       "pool": "0x0e4c3df2fe3cc0f4fe31a2ffdcfa58af6febcb86",
       "fee": 10000,
-      "createdBlock": 10802539
+      "createdBlock": 10802539,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/62ee5caa-a57f-41e3-87ea-f6a8bb23d4f6",
+      "links": {
+        "x": "https://x.com/jerallaire"
+      }
     },
     {
       "address": "0x02444965ab858e8316bbc2d7236f8b1ac563a182",
@@ -6803,7 +8107,11 @@
       "liquidityUsdc6": "104886916",
       "pool": "0x96df38affd9bbc4c138d784f5551ffac93dea4b3",
       "fee": 10000,
-      "createdBlock": 16453972
+      "createdBlock": 16453972,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/eb6a4a2f-3265-451c-8b94-118f99665d4b",
+      "links": {
+        "x": "https://x.com/meechie/status/2090171508471513419?s=46"
+      }
     },
     {
       "address": "0x94d19e040edd7164699dcd2a05a64fea49276fb3",
@@ -6816,7 +8124,8 @@
       "liquidityUsdc6": "104527371",
       "pool": "0x9e4f5d0db01641f4a3af0e2d714e57c0dbdcdda4",
       "fee": 10000,
-      "createdBlock": 12878224
+      "createdBlock": 12878224,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0b0b9e43-a306-4353-b2c9-b83bee935713"
     },
     {
       "address": "0xd1c83baa481e88a33123f30853aead88223a3098",
@@ -6829,7 +8138,9 @@
       "liquidityUsdc6": "103716663",
       "pool": "0x1e1f4aee934b18422eacac428e65bdb6db9b0480",
       "fee": 10000,
-      "createdBlock": 10735223
+      "createdBlock": 10735223,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/bd1178b6-3eaa-491b-bdfe-c995dae59d50",
+      "description": "FIRST FROG ON ARC. FIRST WAVE STARTS NOW"
     },
     {
       "address": "0x6b05457b30ba4ed9d2f1c5e62dbf72c7bd194994",
@@ -6842,7 +8153,9 @@
       "liquidityUsdc6": "103149793",
       "pool": "0xfbab302d1928dfc98278109501f7cac8f21ac195",
       "fee": 10000,
-      "createdBlock": 12880223
+      "createdBlock": 12880223,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c80a63fd-4429-44c6-bbdd-9e27477ee464",
+      "description": "it's just an arc"
     },
     {
       "address": "0x9f953470a69db1afc7de19a732c235980ac37d6a",
@@ -6855,7 +8168,13 @@
       "liquidityUsdc6": "102456890",
       "pool": "0x4b277d9bbd88394eb1e6dadbdb0ebe00a0faabc1",
       "fee": 10000,
-      "createdBlock": 12882059
+      "createdBlock": 12882059,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/bf9c4873-6714-4a2c-9893-89ac0cc7d246",
+      "description": "Bridge → Launch → Trade. Fastest stack live",
+      "links": {
+        "x": "https://x.com/Sidoorxyz",
+        "website": "https://sidoor.trade/"
+      }
     },
     {
       "address": "0xf16a1ca4f7654358346604ce75ce7011d810117a",
@@ -6868,7 +8187,12 @@
       "liquidityUsdc6": "101635323",
       "pool": "0xc9f56323c286e6b8ea38ea8912794c955f343d69",
       "fee": 10000,
-      "createdBlock": 12884453
+      "createdBlock": 12884453,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c7b742df-e96c-4802-9939-d3f96f5199f6",
+      "description": "AIB",
+      "links": {
+        "x": "https://x.com/ferozwala/status/2047437713918570570"
+      }
     },
     {
       "address": "0x697e1acea113190a034509f3e7787d1c1af39db0",
@@ -6881,7 +8205,8 @@
       "liquidityUsdc6": "102616998",
       "pool": "0x831d9bf958eb702c3a8b313860102c89c5fefdcb",
       "fee": 10000,
-      "createdBlock": 12876775
+      "createdBlock": 12876775,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/459f1003-3c2a-4993-afea-b78c83c0535d"
     },
     {
       "address": "0x5d5bd42aae66f02e4b8896bb9c8db028e46053fc",
@@ -6894,7 +8219,12 @@
       "liquidityUsdc6": "102506326",
       "pool": "0x1ad228607881a3c3263681a57422dff69c0de378",
       "fee": 10000,
-      "createdBlock": 12886680
+      "createdBlock": 12886680,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/c5a1795b-90d3-4c6a-82d8-2bd1f49a4985",
+      "description": "https://x.com/elk_xyz/status/1975327120449806820?s=46",
+      "links": {
+        "x": "https://x.com/elk_xyz/status/1975327120449806820?s=46"
+      }
     },
     {
       "address": "0xe899eb7ff36cde3f604c64b950acfad237b67cba",
@@ -6907,7 +8237,8 @@
       "liquidityUsdc6": "101303318",
       "pool": "0x8094e96c12824a76e0425eeee7891e7684378e9d",
       "fee": 10000,
-      "createdBlock": 12885434
+      "createdBlock": 12885434,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/a5cbf159-32af-4d71-8d51-bf6a8c783da1"
     },
     {
       "address": "0x8eac6112660b9d0eae03359c9a583aa6812933e3",
@@ -6920,7 +8251,12 @@
       "liquidityUsdc6": "101193917",
       "pool": "0x0ba94ab8b6dbad494feabc79241f6cb33e3195f6",
       "fee": 10000,
-      "createdBlock": 12879611
+      "createdBlock": 12879611,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/1da9d892-2b1e-493c-984c-e8fd4bd184cf",
+      "description": "111",
+      "links": {
+        "x": "https://x.com/jerallaire"
+      }
     },
     {
       "address": "0xca3a94d551d52ba90f5b97cde216f37d92ee64b6",
@@ -6933,7 +8269,11 @@
       "liquidityUsdc6": "101176096",
       "pool": "0xed7e15c3f292b91b1d900e45a151b6aafd48b14d",
       "fee": 10000,
-      "createdBlock": 12883735
+      "createdBlock": 12883735,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/6360c14e-b654-468a-bd86-104138a1ae37",
+      "links": {
+        "x": "https://x.com/Davianhox/status/2082579580594876571"
+      }
     },
     {
       "address": "0x229bb1eff9bc51e4916f42633c7df490948c148e",
@@ -6946,7 +8286,13 @@
       "liquidityUsdc6": "100991423",
       "pool": "0x724930eca3a2bc4d08e3fa3b51e97743ee0990d6",
       "fee": 10000,
-      "createdBlock": 12891968
+      "createdBlock": 12891968,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreib2bq5sxepf5hkwa7kinekzhke2zsohe4w4uej3wygk5ykex4lys4",
+      "description": "Builder PEPE",
+      "links": {
+        "x": "https://x.com/ripmyport/status/2082601943684296839",
+        "website": "https://x.com/AdiSeredinschi"
+      }
     },
     {
       "address": "0xc75afd074661d3ec97e8f1dfdfcb8240de7730ac",
@@ -6959,7 +8305,9 @@
       "liquidityUsdc6": "100036692",
       "pool": "0x2824f4448aae049813dbf43fe7a4b4361ac68ac3",
       "fee": 10000,
-      "createdBlock": 13705326
+      "createdBlock": 13705326,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/cbe35894-8353-4639-adfa-468a1dd60f9a",
+      "description": "The original USDC: UnStableDick Coin. No pump. No moon. Just performance issues."
     },
     {
       "address": "0xd5dd6478029631d1c0570ca388652f9f2904f2aa",
@@ -6972,7 +8320,11 @@
       "liquidityUsdc6": "106661501",
       "pool": "0x673f8f591a8980f41f1355141bedffe628f1bd8a",
       "fee": 10000,
-      "createdBlock": 12901890
+      "createdBlock": 12901890,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/8e63eef5-2e87-4eae-b7c2-aabad5779055",
+      "links": {
+        "x": "https://x.com/NoTickerNoLife/status/2082625646778585305?s=20"
+      }
     },
     {
       "address": "0x80d7721794941c16a6ca38d4cd97ee78eeec6477",
@@ -6985,7 +8337,11 @@
       "liquidityUsdc6": "100223209",
       "pool": "0xaa7b97221c529f6bb59be5728a7b7c83044d26ec",
       "fee": 10000,
-      "createdBlock": 12871802
+      "createdBlock": 12871802,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/886db951-c096-4f8b-9bac-2ad95450b57b",
+      "links": {
+        "x": "https://x.com/BOB_BSC_erD/status/2082561710440042563?s=20"
+      }
     },
     {
       "address": "0xe88d91988b9fee0b13653929e1a586d114e2486e",

@@ -1,0 +1,220 @@
+"use client";
+
+import Image from "next/image";
+import {useEffect, useRef, useState} from "react";
+
+/// Hosts that next/image is allowed to fetch and re-encode on our server.
+///
+/// This set MUST stay a subset of `images.remotePatterns` in next.config.js.
+/// Broader here than there is a crash: the default loader validates the
+/// hostname and THROWS at render in development (it only degrades to a 400 in
+/// production), so a host we mark optimizable but never configured takes the
+/// whole page down locally. Broader there than here is harmless, it just means
+/// an image goes out unoptimized that could have been optimized.
+///
+/// Exact strings on both sides, deliberately. remotePatterns supports `**.host`
+/// wildcards and the temptation is to widen `mypinata.cloud` to cover the next
+/// dedicated gateway, but a wildcard cannot be mirrored by `Set.has` and the two
+/// lists would drift apart at exactly the moment they need to agree. Under the
+/// fallback below an unlisted host still renders its logo, so the wildcard buys
+/// nothing but the divergence.
+const OPTIMIZED_HOSTS = new Set([
+  "arc-api-production-ef9c.up.railway.app",
+  "gateway.pinata.cloud",
+  "ipfs.io",
+  "coffee-hilarious-scorpion-576.mypinata.cloud",
+  "thearch.fun",
+]);
+
+/// The monogram disc, six ways.
+///
+/// The design system fixes ONE avatar fallback (rule 4.3): a flat `gold-lo`
+/// disc carrying the first two ticker letters in `gold-hi`, display face, on a
+/// circular hairline ring. That is the whole of what 4.3 specifies here; the
+/// aria-hidden below and the Tailwind `border-line` ring are this codebase's
+/// conventions, not 4.3's words.
+///
+/// 4.3 also frames that disc as what you draw when an image FAILS, and it was
+/// written for a handful of cards. Here it is the steady state instead: a third
+/// of the 543 indexed tokens expose neither logo() nor tokenURI() and never
+/// will, so a 50-row page of /tokens carries roughly seventeen of these, and
+/// seventeen identical discs in one column read as a rendering bug rather than
+/// as a deliberate blank.
+///
+/// So: the same disc, rotated through a 30-degree hue band centred on gold-lo
+/// (#7B5A37 is hsl(31, 38%, 35%), which is the h=32 swatch here to within a
+/// rounding step). Lightness is solved per hue rather than held constant,
+/// because at fixed HSL lightness the same band swings contrast from 4.7:1 down
+/// to 3.2:1 as it turns olive. Measured against gold-hi these six run 4.04:1 to
+/// 4.22:1, and the design system's own gold-lo pairing measures 4.04:1, so no
+/// swatch is worse than the one already shipped. Against the page they run
+/// ~2.9:1, enough for the disc to read as a shape on an empty row.
+///
+/// hsl() rather than hex so the relationship between the swatches is legible in
+/// the source instead of being six unrelated constants.
+const TINTS = [
+  "hsl(14, 38%, 39%)",
+  "hsl(20, 38%, 37%)",
+  "hsl(26, 38%, 36%)",
+  "hsl(32, 38%, 34%)",
+  "hsl(38, 38%, 33%)",
+  "hsl(44, 38%, 31%)",
+];
+
+/// FNV-1a. Any stable hash does; this one is four lines and has no dependency.
+/// `>>> 0` on the way out because the xor leaves a signed 32-bit value and a
+/// negative index would land off the end of TINTS.
+function tintFor(seed: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return TINTS[(h >>> 0) % TINTS.length];
+}
+
+/// Array.from, not slice(0, 2). Launchpad tickers carry emoji and astral
+/// characters, and a UTF-16 slice cuts a surrogate pair in half, which paints a
+/// replacement glyph.
+///
+/// Uppercased because the casing a deployer chose is arbitrary ("Architects",
+/// "peg", "USD//C" all appear in today's index) and a column of discs reading
+/// AR, PE, US is even in a way that Ar, pe, US is not.
+function monogram(symbol: string): string {
+  const chars = Array.from(symbol.trim());
+  return chars.length > 0 ? chars.slice(0, 2).join("").toUpperCase() : "?";
+}
+
+/// Narrow a deployer-controlled string to something an <img> may be pointed at.
+///
+/// Everything here is attacker-chosen: the URI comes out of the token contract,
+/// so the token author wrote it. The index already carries one value of
+/// "0.0.0.0:8080", which is not a URL at all and throws in the parser below.
+///
+/// https only. That rejects the raw `ipfs://` URIs that logo() returns on about
+/// thirty tokens (the indexer resolves those to a gateway URL before they reach
+/// this component) along with data:, blob: and plaintext http.
+///
+/// Private hosts are rejected as well. next/image refuses to fetch a local IP on
+/// our behalf (`dangerouslyAllowLocalIP` defaults false), but the unoptimized
+/// path below is fetched by the VIEWER's browser, where that guard does not
+/// apply, and pointing a few thousand visitors' browsers at 127.0.0.1 or an
+/// RFC1918 address is somebody's idea of a good time.
+function usableSrc(src: string | null | undefined): {href: string; host: string} | null {
+  if (!src) return null;
+  let url: URL;
+  try {
+    url = new URL(src.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  const host = url.hostname;
+  if (host === "localhost" || host.startsWith("[")) return null;
+  // A bare IPv4 literal, and a hostname with no dot in it, are both local by
+  // construction here: every gateway this index has ever seen is a public FQDN.
+  if (!host.includes(".") || /^[\d.]+$/.test(host)) return null;
+  return {href: url.href, host};
+}
+
+type TokenAvatarProps = {
+  /// A resolved, directly renderable https URL, or null. Null is the normal
+  /// case for about a third of Arc tokens, which expose neither logo() nor
+  /// tokenURI() and never will.
+  src?: string | null;
+  /// Used for the monogram, and for the tint when no address is given.
+  symbol: string;
+  /// Rendered diameter in px. 28 in the index table.
+  size: number;
+  /// Optional, and preferred over the symbol as the tint seed. Symbols are not
+  /// unique on Arc: three of the top ten tokens call themselves USDC, and
+  /// seeding off the symbol paints all three the same disc. The address is the
+  /// one thing on a row that cannot be forged.
+  address?: string;
+};
+
+/// A token's logo, or a monogram when there is no logo to draw.
+///
+/// Client-only, and only because of onError. The rest of this would render fine
+/// on the server; the handler is what forces the boundary, so the component is
+/// kept small enough that the cost is a few hundred bytes per page rather than
+/// the table around it.
+export function TokenAvatar({src, symbol, size, address}: TokenAvatarProps) {
+  // The URL that failed, not a boolean. A row keyed by address can be handed a
+  // different src on a re-sort or a refreshed index, and a boolean would keep
+  // the monogram pinned to a URL that has nothing to do with the failure.
+  // Comparing the stored URL to the current one resets that for free.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const ref = useRef<HTMLImageElement | null>(null);
+
+  const candidate = usableSrc(src);
+  // The explicit null check is not what makes this correct today: with no
+  // candidate the right-hand side is `undefined`, and `null === undefined` is
+  // already false. It is kept because the obvious tidy-up is
+  // `failedSrc === (candidate?.href ?? null)`, and THAT marks every token which
+  // never had an image as "failed". It renders identically to the correct
+  // output, which is precisely why that bug would survive review.
+  const failed = failedSrc !== null && failedSrc === candidate?.href;
+  const image = failed ? null : candidate;
+
+  // These URLs point at hosts a deployer chose and some are already dead, so
+  // the error path is a normal outcome rather than an edge case. onError alone
+  // does not cover it: the markup is server-rendered, so the browser can start
+  // (and finish failing) the request before React attaches the handler, which
+  // would leave a broken-image glyph sitting in the row forever. A decoded
+  // image with zero natural width is exactly that state.
+  const href = image?.href ?? null;
+  useEffect(() => {
+    const img = ref.current;
+    if (href && img && img.complete && img.naturalWidth === 0) setFailedSrc(href);
+  }, [href]);
+
+  const tint = tintFor(address ?? symbol);
+
+  return (
+    // Decoration. Every call site prints the symbol in text beside it, so the
+    // disc has nothing to add to a screen reader beyond a duplicate.
+    //
+    // The tint sits on the WRAPPER, not on the monogram, so it is also what
+    // shows through a transparent PNG and what fills the disc during the load.
+    // The box is a fixed square either way, so nothing on the row moves when an
+    // image arrives, fails, or never existed.
+    <span
+      aria-hidden="true"
+      style={{width: size, height: size, background: tint}}
+      className="grid shrink-0 select-none place-items-center overflow-hidden rounded-full border border-line"
+    >
+      {image ? (
+        <Image
+          ref={ref}
+          src={image.href}
+          alt=""
+          width={size}
+          height={size}
+          // Off-list hosts are fetched by the browser instead of by us. See the
+          // note on OPTIMIZED_HOSTS, and the longer one in next.config.js.
+          unoptimized={!OPTIMIZED_HOSTS.has(image.host)}
+          // Nothing on a deployer's host needs to know which page of ours the
+          // viewer is reading. Inert on the optimized path, where the browser
+          // is only talking to us.
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(image.href)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span
+          // 0.46 of the diameter. The design system pairs a 32px disc with
+          // `display-sm` letters (rule 4.3, and 2.1 puts display-sm at 20px),
+          // which is 0.625, and that was sized for a card avatar standing on
+          // its own. Held at 0.625 a pair of wide capitals (MW) runs to the rim
+          // of the 28px table disc, so the ratio is pulled in rather than the
+          // disc pushed out.
+          style={{fontSize: Math.round(size * 0.46)}}
+          className="font-display leading-none text-gold-hi"
+        >
+          {monogram(symbol)}
+        </span>
+      )}
+    </span>
+  );
+}

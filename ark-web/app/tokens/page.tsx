@@ -9,14 +9,6 @@ export const metadata: Metadata = {
   description: "Every token on Arc with a Uniswap v3 pool, by market cap.",
 };
 
-/// How many rows reach the browser.
-///
-/// The index holds thousands and every one of them would be shipped as JSON in
-/// the RSC payload. Nobody scrolls past a few hundred rows of a market-cap
-/// table, and the ones below are dust. The count is surfaced in the UI so the
-/// cap is a stated limit rather than a list that mysteriously stops.
-const SHOW = 300;
-
 /// Seconds. The index is a periodic scan, so serving a 5-minute-old copy costs
 /// nothing and keeps a multi-thousand-row table off the critical path.
 export const revalidate = 300;
@@ -41,7 +33,13 @@ type Index = {
 /// prerendered the page statically, the JSON was read once during the build,
 /// and a freshly regenerated index would never have appeared until the next
 /// deploy. The comment described the intent and the build quietly did the
-/// opposite - visible only as a `○` instead of `ƒ` in the route table.
+/// opposite.
+///
+/// Do not look for a `ƒ` in the route table to tell those two builds apart.
+/// This page is `○` either way. The only difference is that the Revalidate and
+/// Expire columns beside it are blank when the export is missing, and read
+/// `5m` and `1y` when it is there. Measured by deleting the line and
+/// rebuilding, not assumed.
 ///
 /// A missing file still degrades to an empty state instead of failing the build.
 function loadIndex(): Index | null {
@@ -59,7 +57,14 @@ export default function TokensPage() {
   const floorLabel = index?.minLiquidityUsdc6
     ? `$${(Number(BigInt(index.minLiquidityUsdc6)) / 1e6).toLocaleString("en-US")}`
     : "$100";
-  const rows: ArcTokenRow[] = all.slice(0, SHOW).map((t) => ({
+  /// EVERY priced token reaches the browser, not a top slice of them.
+  ///
+  /// An earlier version shipped the top 300 of 543 and said so in the UI. Once
+  /// the table paginates, that cap stops being a stated limit and becomes a
+  /// lie the page tells confidently: "page 6 of 6" with 243 tokens missing, and
+  /// a search box that quietly cannot find them. The whole index file is 237KB,
+  /// so the payload was never the reason to cut it.
+  const rows: ArcTokenRow[] = all.map((t) => ({
     address: t.address,
     name: t.name,
     symbol: t.symbol,
@@ -69,6 +74,18 @@ export default function TokensPage() {
     pool: t.pool,
     fee: t.fee,
     createdBlock: t.createdBlock,
+    // Optional, and permanently absent for the roughly one third of tokens
+    // that expose neither logo() nor tokenURI(). Normalised to null here so a
+    // row that has no image says so, rather than leaving the field undefined
+    // and looking like data that failed to load.
+    image: t.image ?? null,
+    // `description` and `links` are on ArcTokenRow because that type also types
+    // the index file, and they are deliberately NOT forwarded to the client:
+    // the table renders neither, and they are not free. The indexer caps a
+    // description at 400 characters and up to the 325 tokens that answer
+    // tokenURI() can carry one, so forwarding them adds on the order of 100KB
+    // of RSC payload to every load for text nothing displays. Add them back
+    // here when something on this page actually renders them.
   }));
 
   return (
@@ -116,13 +133,16 @@ export default function TokensPage() {
                 dollar price, and inventing one would produce confident nonsense.
               </li>
               <li>
-                Uniswap v3 only. A token with its liquidity on another venue will read low here, or
-                be missing.
+                Uniswap v3 only, which on Arc is very nearly the whole market. Sampling pool
+                creations across the chain&rsquo;s full history turns up exactly one v3 factory; the two
+                v2-style factories that exist hold 12 USDC pairs worth about $2,700 between them,
+                nearly all test tokens. A token whose liquidity sits somewhere we do not scan will
+                still read low here, or be missing.
               </li>
             </ul>
           </details>
 
-          <TokenIndex rows={rows} shown={rows.length} total={all.length} />
+          <TokenIndex rows={rows} />
         </>
       ) : (
         // Never instruct the reader to run our build step. The index is ours to
