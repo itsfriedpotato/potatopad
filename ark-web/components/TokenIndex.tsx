@@ -17,15 +17,16 @@ export type ArcTokenRow = {
   marketCapUsdc6: string;
   liquidityUsdc6: string;
   priceUsdc6X18: string;
-  /// Neither field is rendered here. Both stay because this type is also what
-  /// types the index file on the server.
+  /// `pool` is the venue link below; `fee` is only its tooltip. Neither gets a
+  /// column, and both also type the index file on the server.
   ///
   /// The fee column was dropped for being very nearly a constant, which is not
-  /// the same as the constant it was taken for: 541 of the 543 indexed pools
-  /// are the 1% tier and two are 0.3%, and those two sit at ranks 283 and 287
-  /// by market cap. So the column spent a full width to separate two rows
-  /// nobody scrolls to. Nothing is hidden by that: the fee tier and the pool
-  /// address both sit on the token's own page, one click from every row.
+  /// the same as the constant it was taken for. Measured against the index of
+  /// 2026-08-29: 542 of 544 pools are the 1% tier, two are 0.3%, and those two
+  /// sit at ranks 284 and 288 by market cap, so the column spent a full width
+  /// to separate a pair of rows nobody scrolls to. Nothing is lost by that. The
+  /// tooltip keeps the exact tier for a pointer, and the token's own page
+  /// carries it as a stat, one click from every row.
   pool: string;
   fee: number;
   createdBlock: number;
@@ -183,11 +184,14 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
         // Wide content scrolls inside its own container rather than making the
         // page scroll sideways on a phone.
         <div className="mt-6 overflow-x-auto rounded-[8px] border border-line">
-          {/* 680, down from the 720 this table used with a sixth column. The
-              token cell got about 40px wider for the avatar and the venue
-              column took about 100px with it, so the floor moved down by the
-              difference rather than by guesswork. */}
-          <table className="w-full min-w-[680px] border-collapse text-[13px]">
+          {/* 720, the same floor this table has always used, and the same six
+              columns. It briefly went to 680 on the belief that a column had
+              been removed; the venue column is still here, and the token cell
+              is about 40px WIDER for the avatar, so lowering the floor was the
+              wrong direction. It stays at 720 rather than going to 760 because
+              the avatar rides inside the token cell's existing min-w-[300px]
+              floor, which is what actually binds when the container narrows. */}
+          <table className="w-full min-w-[720px] border-collapse text-[13px]">
             <caption className="sr-only">
               Tokens on Arc with a Uniswap v3 pool quoted in USDC, sorted by {sort}, page {current}{" "}
               of {pageCount}
@@ -226,13 +230,13 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
                           competes for the row.
 
                           `address` is passed because it is what colours the
-                          disc, and symbols do not identify anything here: three
-                          of the visible top ten call themselves USDC and 14
-                          rows carry no symbol at all, so seeding the tint off
-                          the symbol would paint each of those groups one
-                          identical disc. The `|| "?"` only matches the label
-                          beside it; TokenAvatar already falls back to "?" on an
-                          empty symbol by itself. */}
+                          disc, and symbols do not identify anything here: on
+                          the 2026-08-29 index, 20 rows call themselves USDC and
+                          14 carry no symbol at all, so seeding the tint off the
+                          symbol would paint each of those groups one identical
+                          disc and hand the impostors a matching set. The
+                          `|| "?"` only matches the label beside it; TokenAvatar
+                          already falls back to "?" on an empty symbol. */}
                       <TokenAvatar
                         src={r.image ?? null}
                         symbol={r.symbol || "?"}
@@ -245,10 +249,12 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
                       </span>
                       {/* The address is the only thing on this row that cannot
                           be faked, and without it the table is a symbol-spoofing
-                          surface. Three of the visible top ten call themselves
-                          USDC, and by construction NONE of them can be the real
-                          one: 0x3600 is the quote side of every pool here, so it
-                          is never itself an indexed token. A token calling
+                          surface. Twenty rows call themselves USDC, two of them
+                          in the visible top ten on the 2026-08-29 index, and by
+                          construction NONE of them can be the real one, however
+                          many there are on the day you read this: 0x3600 is the
+                          quote side of every pool here, so it is never itself
+                          an indexed token. A token calling
                           itself USDC with the name "USD Coin" would otherwise be
                           indistinguishable from the chain's own gas token on a
                           page titled "Arc tokens". */}

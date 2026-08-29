@@ -81,11 +81,11 @@ export default function TokensPage() {
     image: t.image ?? null,
     // `description` and `links` are on ArcTokenRow because that type also types
     // the index file, and they are deliberately NOT forwarded to the client:
-    // the table renders neither, and they are not free. The indexer caps a
-    // description at 400 characters and up to the 325 tokens that answer
-    // tokenURI() can carry one, so forwarding them adds on the order of 100KB
-    // of RSC payload to every load for text nothing displays. Add them back
-    // here when something on this page actually renders them.
+    // the table renders neither. On the 2026-08-29 index that is 186
+    // descriptions and 236 link objects, 28KB of JSON, which would be inlined
+    // into the flight payload of every page load for text nothing displays.
+    // Not ruinous, and not free either. Add them back here the day something on
+    // this page renders them, and not before.
   }));
 
   return (

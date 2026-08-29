@@ -214,18 +214,44 @@ export function decodeAggregate3(ret) {
   return out;
 }
 
+/// Batch failures, reported by the metadata pass.
+///
+/// The bisect below recovers what it can, but its terminal case returns "this
+/// call did not answer" - which is byte for byte what a plain ERC-20 returns for
+/// logo(), and the normal case for two thirds of this index. A batch path broken
+/// END TO END therefore reads as "this chain has no token metadata": a wrong
+/// selector, a decoder that throws on every response, or a node that has stopped
+/// answering eth_call all produce a coverage line that looks like a measurement
+/// and is a failure. Only the count separates them, so the count is kept.
+export const multicallStats = {bisected: 0, unanswered: 0, lastError: ""};
+
 async function multicallChunk(calls) {
   if (calls.length === 0) return [];
   try {
     const res = decodeAggregate3(await call(MULTICALL3, encodeAggregate3(calls)));
     if (res.length !== calls.length) throw new Error(`aggregate3 returned ${res.length}/${calls.length}`);
     return res;
-  } catch {
-    // A chunk that trips the node's eth_call gas cap must not silently cost every
-    // token in it its metadata: the only symptom would be a coverage number that
-    // is quietly too low, and nobody audits a number they have never seen right.
-    // Halve and retry; a single call that still fails is genuinely unanswerable.
-    if (calls.length === 1) return [{success: false, returnData: "0x"}];
+  } catch (e) {
+    multicallStats.lastError = String(e?.message ?? e).slice(0, 120);
+    // Bisecting only helps a failure that depends on the SIZE of the chunk, and
+    // the gas cap is the one that does. A rate limit does not: `rpc` has already
+    // spent six attempts on this call, and splitting it turns one refused request
+    // into two, then four. Over 1,086 calls that is thousands of extra requests
+    // aimed at the endpoint that just asked us to slow down. Give the chunk up
+    // and let the count below say so.
+    if (e?.retryAfterMs) {
+      multicallStats.unanswered += calls.length;
+      return calls.map(() => ({success: false, returnData: "0x"}));
+    }
+    // A chunk that trips the node's eth_call gas cap must not cost every token in
+    // it its metadata, so halve and retry. A single call that still fails is
+    // genuinely unanswerable; it is COUNTED rather than quietly dropped, because
+    // it is otherwise indistinguishable from a token that has no logo.
+    if (calls.length === 1) {
+      multicallStats.unanswered++;
+      return [{success: false, returnData: "0x"}];
+    }
+    multicallStats.bisected++;
     const mid = calls.length >> 1;
     return [...(await multicallChunk(calls.slice(0, mid))), ...(await multicallChunk(calls.slice(mid)))];
   }
@@ -312,11 +338,27 @@ export function publicHttpUrl(raw) {
   } catch {
     return null;
   }
-  // "0.0.0.0:8080" parses as protocol "0.0.0.0:" with pathname "8080", so the
-  // scheme check is what actually rejects it. The host check catches the same
-  // value written properly as "http://0.0.0.0:8080". Both are needed.
+  // The literal "0.0.0.0:8080" in this index (token "Jeremy", whose tokenURI is
+  // "https://0.0.0.0:8080/api/v1/metadata/...") never reaches the checks below.
+  // A URL scheme may not begin with a digit, so `new URL` throws and the catch
+  // above is what rejects the bare form. Worth stating because the obvious guess
+  // is that it parses as protocol "0.0.0.0:" with pathname "8080", and it does
+  // not. The checks here are what catch the same host written as a real URL,
+  // which is the form actually in the data: scheme first, then host.
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  if (PRIVATE_HOST.test(u.hostname)) return null;
+  // A trailing dot is the root-anchored spelling of the same name. "localhost."
+  // resolves exactly where "localhost" does and a browser fetches it, but it is
+  // a different STRING, and it slips past BOTH branches of PRIVATE_HOST: it
+  // contains a dot so `[^.]*` misses it, and it does not end in "localhost" so
+  // the suffix branch misses it too. Strip before testing, and keep the stripped
+  // form so the URL that ships is the one the check approved.
+  //
+  // Only named hosts need this. WHATWG parsing already folds "127.0.0.1." to
+  // "127.0.0.1" when it recognises an IPv4 literal, so the numeric ranges above
+  // were never exposed; "localhost." and "metadata." were.
+  const host = u.hostname.replace(/\.+$/, "");
+  if (PRIVATE_HOST.test(host)) return null;
+  u.hostname = host;
   // A literal-host check cannot stop a public hostname whose DNS resolves to
   // 10.x. Catching that needs a resolver plus a re-check at connect time, which
   // is more machinery than a static index of token images justifies.
@@ -338,6 +380,28 @@ export function normaliseUri(raw) {
     s = IPFS_GATEWAY + s.slice(7).replace(/^ipfs\//i, "").replace(/^\/+/, "");
   }
   return publicHttpUrl(s);
+}
+
+/**
+ * An image URI, or null. Everything normaliseUri does, plus https.
+ *
+ * http is rejected HERE and only here, because an image is a SUBRESOURCE. The
+ * index is served over https, so a browser blocks an http `<img>` as mixed
+ * content and it can never paint; TokenAvatar knows this and drops http on its
+ * own. Shipping one anyway would put a URL in the file that nothing renders and
+ * add it to the "N tokens have an image" line, which is the one number anyone
+ * checks this pass against. The row and the count have to mean the same thing.
+ *
+ * Links stay http-tolerant on purpose: a link is a navigation, not a
+ * subresource, so it is not blocked, and today's data holds exactly one.
+ *
+ * No image in the current index is http, so this changes nothing yet. It is
+ * here because the field is contracted as an https URL and the next launchpad
+ * to appear on Arc gets to choose its own scheme.
+ */
+export function imageUrl(raw) {
+  const u = normaliseUri(raw);
+  return u && u.startsWith("https:") ? u : null;
 }
 
 /** Read a response body with a hard byte ceiling. Returns null if it overruns. */
@@ -467,7 +531,7 @@ export async function resolveMetadata(rows, log = () => {}) {
   const queue = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const logo = normaliseUri(uriFromResult(results[i * 2]));
+    const logo = imageUrl(uriFromResult(results[i * 2]));
     if (logo) row.image = logo;
     // The tokenURI itself can be ipfs://, and it is fetched by THIS process, so
     // it goes through the same host validation as anything we would render.
@@ -493,7 +557,7 @@ export async function resolveMetadata(rows, log = () => {}) {
           // logo() wins if both exist; it is the on-chain answer and cannot go
           // stale behind a host that changes what it serves.
           if (!row.image) {
-            const img = normaliseUri(doc.image);
+            const img = imageUrl(doc.image);
             if (img) row.image = img;
           }
           const description = cleanDescription(doc.description);
