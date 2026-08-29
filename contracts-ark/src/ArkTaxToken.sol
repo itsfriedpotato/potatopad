@@ -107,7 +107,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///         something real to block.
     address public mainPool;
 
-    /// @dev Cached from `pool.token0()` at registration. `liquidate()` needs to
+    /// @dev Cached from `pool.token0()` at registration. `swapBack()` needs to
     ///      know which side of the pair it is selling before it can pick a swap
     ///      direction, a price bound, or read the callback deltas the right way
     ///      round.
@@ -126,9 +126,9 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     uint256 public launchedAt;
 
     /// @notice Dust guard under the quote-value trigger, in tokens. Fixed at
-    ///         launch; see {ArkConstants-MIN_LIQ_SUPPLY_DIVISOR} for why it is
+    ///         launch; see {ArkConstants-MIN_SWAPBACK_SUPPLY_DIVISOR} for why it is
     ///         set far below anything that can bind honestly.
-    uint256 public minLiquidationTokens;
+    uint256 public minSwapBackTokens;
 
     mapping(address account => bool) public isExempt;
 
@@ -197,7 +197,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
         // The trigger itself is a dollar figure and lives in ArkConstants. Only
         // the dust guard is supply-relative, so only it needs resolving here.
-        minLiquidationTokens = p.totalSupply / ArkConstants.MIN_LIQ_SUPPLY_DIVISOR;
+        minSwapBackTokens = p.totalSupply / ArkConstants.MIN_SWAPBACK_SUPPLY_DIVISOR;
 
         isExempt[address(this)] = true;
         isExempt[p.portal] = true;
@@ -235,7 +235,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         address t0 = IUniswapV3Pool(pool).token0();
         address t1 = IUniswapV3Pool(pool).token1();
         // The quote leg must be Arc's native-USDC view, because that is what the
-        // 6dp -> 18dp conversion in `liquidate()` assumes. A pool against
+        // 6dp -> 18dp conversion in `swapBack()` assumes. A pool against
         // anything else would silently mis-scale every proceeds figure by 1e12.
         bool zeroIsThis = t0 == address(this) && t1 == ArkUnits.USDC;
         bool oneIsThis = t1 == address(this) && t0 == ArkUnits.USDC;
@@ -249,13 +249,14 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     /// @notice Flip on post-graduation behaviour: token-level tax, DEX trading,
-    ///         and {liquidate}.
+    ///         and {swapBack}.
     /// @dev Separate from {setMainPool} so the pre-graduation pool block has a
     ///      registered pool to enforce against for the whole curve phase.
     function graduate() external {
         if (msg.sender != portal) revert ArkErrors.OnlyPortal();
         if (mainPool == address(0)) revert ArkErrors.PoolNotSet();
         graduated = true;
+
         emit Graduated(mainPool);
 
         // Again here, and deliberately: at {setMainPool} the tracker clone may
@@ -352,9 +353,15 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
             }
         }
 
-        // NO liquidation here. Ever. On v3 this code runs INSIDE `pool.swap()`
+        // Anti-snipe - a max-wallet cap for the blocks right after graduation -
+        // was considered and deliberately declined. Its absence is a decision,
+        // not an oversight; do not re-add it without one. The tradeoff it leaves
+        // standing: nothing here prevents a single wallet taking a large share of
+        // supply in the opening blocks.
+
+        // NO swap-back here. Ever. On v3 this code runs INSIDE `pool.swap()`
         // with the pool's own reentrancy lock held, so swapping through that pool
-        // from here always reverts. Liquidation is its own transaction.
+        // from here always reverts. Swap-back is its own transaction.
         _syncShares(from, to);
     }
 
@@ -382,14 +389,14 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         }
     }
 
-    // - liquidation --
+    // - swap-back --
 
     /// @inheritdoc IArkTaxToken
-    function liquidate() external nonReentrant returns (uint256 proceedsNative18) {
-        return _liquidate(type(uint256).max);
+    function swapBack() external nonReentrant returns (uint256 proceedsNative18) {
+        return _swapBack(type(uint256).max);
     }
 
-    /// @notice {liquidate}, with the caller choosing an upper bound on the slice.
+    /// @notice {swapBack}, with the caller choosing an upper bound on the slice.
     ///
     /// @dev The escape hatch for the one case the automatic cap cannot see.
     ///      `pool.liquidity()` reports IN-RANGE liquidity only, so a third-party
@@ -401,7 +408,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      the liquidity cap was added to remove, arriving by a different route.
     ///      A caller who can see the book picks a slice that clears the floor.
     ///
-    ///      A caller-sized liquidation deliberately does NOT move the dynamic
+    ///      A caller-sized swap-back deliberately does NOT move the dynamic
     ///      threshold or the output-per-token EMA. Two reasons, and the second is
     ///      the load-bearing one:
     ///
@@ -413,15 +420,15 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///         and walk the threshold wherever the griefer wants inside its
     ///         clamp. The no-arg path is caller-independent, so it is the only
     ///         one allowed to feed the loop.
-    function liquidate(uint256 maxTokens) external nonReentrant returns (uint256 proceedsNative18) {
-        return _liquidate(maxTokens);
+    function swapBack(uint256 maxTokens) external nonReentrant returns (uint256 proceedsNative18) {
+        return _swapBack(maxTokens);
     }
 
-    function _liquidate(uint256 maxTokens) private returns (uint256 proceedsNative18) {
+    function _swapBack(uint256 maxTokens) private returns (uint256 proceedsNative18) {
         if (!graduated) revert ArkErrors.PoolNotSet();
 
         // The trigger is unchanged by sizing: a sized call is the same
-        // liquidation in smaller slices, never a way to sell below the threshold.
+        // swap-back in smaller slices, never a way to sell below the threshold.
         // The value gate lives inside `_sellAccumulated`, which reads the price
         // once and uses that same read for the trigger, the cap and the slippage
         // benchmark. Splitting the read would let the trigger fire on one price
@@ -435,15 +442,15 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // straight back out as `{value:}`.
         proceedsNative18 = receivedUsdc6.toNative18();
 
-        uint256 bountyNative18 = (proceedsNative18 * ArkConstants.LIQUIDATION_BOUNTY_BPS) / ArkConstants.BPS;
+        uint256 bountyNative18 = (proceedsNative18 * ArkConstants.SWAPBACK_BOUNTY_BPS) / ArkConstants.BPS;
 
         // A caller that cannot receive native forfeits its bounty; it does NOT
-        // get to revert the liquidation. Reverting here would let a contract
+        // get to revert the swap-back. Reverting here would let a contract
         // with no `receive` block the only path the tax pot has out, and the
-        // bounty exists to make liquidation happen, not to gate it.
+        // bounty exists to make swap-back happen, not to gate it.
         //
         // Safe to call out before the processor: every balance is already
-        // settled, `liquidate` is nonReentrant, and the only reachable effect of
+        // settled, `swapBack` is nonReentrant, and the only reachable effect of
         // reentering is sending this contract more native, which then goes to
         // the processor too.
         if (bountyNative18 != 0) {
@@ -456,10 +463,10 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // way would otherwise be stranded here forever.
         IArkTaxProcessor(taxProcessor).processTax{value: address(this).balance}();
 
-        emit Liquidated(soldTokens, proceedsNative18, msg.sender, bountyNative18);
+        emit SwappedBack(soldTokens, proceedsNative18, msg.sender, bountyNative18);
     }
 
-    /// @dev The swap half of {liquidate}, split out only because the whole thing
+    /// @dev The swap half of {swapBack}, split out only because the whole thing
     ///      in one frame is stack-too-deep on 0.8.24 without via-IR.
     function _sellAccumulated(uint256 accumulatedTokens, uint256 maxTokens)
         private
@@ -474,11 +481,11 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
             (uint160 sqrtPriceX96,,,,,,) = IUniswapV3Pool(pool).slot0();
 
             // The trigger, in tokens at this instant's price. Same helper the
-            // public {liquidationThreshold} view calls, so the number a keeper
+            // public {swapBackThreshold} view calls, so the number a keeper
             // reads and the number enforced here cannot disagree by a rounding
             // step and hand it an unexplainable revert.
             if (accumulatedTokens < _thresholdTokens(sqrtPriceX96, tokenIs0)) {
-                revert ArkErrors.BelowLiquidationThreshold();
+                revert ArkErrors.BelowSwapBackThreshold();
             }
 
             uint128 poolLiquidity = IUniswapV3Pool(pool).liquidity();
@@ -497,12 +504,12 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
             // make the cap look generous relative to what is available just past
             // the tick boundary, and the 85% guard can still trip there. The cap
             // makes that unlikely and self-scaling; it does not make it
-            // impossible. {liquidate(uint256)} is the answer to the residue: a
+            // impossible. {swapBack(uint256)} is the answer to the residue: a
             // caller who can see the book picks the slice this cap cannot.
             uint256 capTokens = _safeSellCap(sqrtPriceX96, poolLiquidity, tokenIs0);
             sellTokens = accumulatedTokens < capTokens ? accumulatedTokens : capTokens;
             if (maxTokens < sellTokens) sellTokens = maxTokens;
-            if (sellTokens == 0) revert ArkErrors.NothingToLiquidate();
+            if (sellTokens == 0) revert ArkErrors.NothingToSwapBack();
 
             expectedUsdc6 = _spotQuoteUsdc6(sellTokens, sqrtPriceX96, tokenIs0);
         }
@@ -525,19 +532,19 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // partial fill would otherwise feed a wrong output-per-token observation
         // into the EMA and move the threshold on bad data.
         soldTokens = uint256(tokenIs0 ? amount0 : amount1);
-        if (soldTokens != sellTokens) revert ArkErrors.LiquidationSlippage();
+        if (soldTokens != sellTokens) revert ArkErrors.SlippageFloorBreached();
 
         {
             // Negating the output delta before checking its sign would turn a
             // (nonsensical) positive into a balance-sized uint, and the only
             // thing catching it downstream would be an arithmetic overflow.
             int256 outDelta = tokenIs0 ? amount1 : amount0;
-            if (outDelta >= 0) revert ArkErrors.LiquidationSlippage();
+            if (outDelta >= 0) revert ArkErrors.SlippageFloorBreached();
             // forge-lint: disable-next-line(unsafe-typecast)
             receivedUsdc6 = uint256(-outDelta);
         }
         if (receivedUsdc6 * ArkConstants.BPS < expectedUsdc6 * ArkConstants.SLIPPAGE_FLOOR_BPS) {
-            revert ArkErrors.LiquidationSlippage();
+            revert ArkErrors.SlippageFloorBreached();
         }
     }
 
@@ -547,16 +554,16 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      directly, is a requirement and not a style choice. Arc enforces a
     ///      blocklist at runtime, and the two USDC entry points are not
     ///      symmetric: `0x3600`'s `transfer` does NOT consult it, while
-    ///      `transferFrom` DOES, and it checks the SPENDER. Routing liquidation
+    ///      `transferFrom` DOES, and it checks the SPENDER. Routing swap-back
     ///      through approve + SwapRouter02 instead would put this token contract
-    ///      under a blocklist check on every single liquidation. The direct
+    ///      under a blocklist check on every single swap-back. The direct
     ///      `pool.swap()` keeps both legs on `transfer`: the pool pays us by
     ///      `transfer`, and we pay it with a plain internal balance move.
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external {
         if (msg.sender != _expectedPoolCallback || _expectedPoolCallback == address(0)) {
             revert ArkErrors.UnexpectedCallback();
         }
-        // Only ever one positive delta, and it is always this token: `liquidate`
+        // Only ever one positive delta, and it is always this token: `swapBack`
         // is the only caller and it only ever sells. Rejecting a non-positive
         // delta is not paranoia about Uniswap - it stops a two-sided-zero swap
         // from casting a negative int256 into a balance-sized uint256.
@@ -617,12 +624,12 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     /// @dev How many tokens are currently worth
-    ///      {ArkConstants-MIN_LIQUIDATION_VALUE_USDC6}, floored by the dust
+    ///      {ArkConstants-MIN_SWAPBACK_VALUE_USDC6}, floored by the dust
     ///      guard. The inverse of {_spotQuoteUsdc6}: value / price rather than
     ///      amount * price, which is why the branches are the mirror image.
     ///
     ///      There used to be a §6 controller here instead - a bidirectional
-    ///      threshold nudged 1% per liquidation against an EMA of realised
+    ///      threshold nudged 1% per swap-back against an EMA of realised
     ///      output-per-token, meant to make sells bigger and rarer in weak
     ///      markets. It is gone, and not merely as redundant machinery: its input
     ///      was actively wrong. Output-per-token is dominated by PRICE LEVEL, not
@@ -638,10 +645,10 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      that actually determines impact - instead of inferring it from a
     ///      noisy price signal. Do not reintroduce the controller.
     function _thresholdTokens(uint160 sqrtPriceX96, bool tokenIs0) private view returns (uint256) {
-        uint256 floorTokens = minLiquidationTokens;
+        uint256 floorTokens = minSwapBackTokens;
         if (sqrtPriceX96 == 0) return type(uint256).max;
 
-        uint256 valueUsdc6 = ArkConstants.MIN_LIQUIDATION_VALUE_USDC6;
+        uint256 valueUsdc6 = ArkConstants.MIN_SWAPBACK_VALUE_USDC6;
         uint256 tokens = tokenIs0
             // value is token1, so tokens = value / (sqrtP/2^96)^2
             ? Math.mulDiv(Math.mulDiv(valueUsdc6, Q96, sqrtPriceX96), Q96, sqrtPriceX96)
@@ -652,7 +659,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     /// @inheritdoc IArkTaxToken
-    function liquidationThreshold() external view returns (uint256) {
+    function swapBackThreshold() external view returns (uint256) {
         address pool = mainPool;
         // Sentinel rather than a revert: a batch reader sweeping every Ark token
         // must not blow up on one that has not graduated.
@@ -705,9 +712,9 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     /// @dev Native arrives here two ways, and neither is a normal payment: the
-    ///      pool's USDC payout during {liquidate} (Arc mirrors every `0x3600`
+    ///      pool's USDC payout during {swapBack} (Arc mirrors every `0x3600`
     ///      transfer onto the native balance), and anything anyone chooses to
-    ///      send. Both are forwarded to the processor by the next liquidation -
+    ///      send. Both are forwarded to the processor by the next swap-back -
     ///      there is no sweep function and no way for the owner to touch it.
     receive() external payable {}
 }

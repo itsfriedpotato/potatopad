@@ -317,7 +317,7 @@ contract ArcPoolTest is ArcPoolFixture {
     //////////////////////////////////////////////////////////////*/
 
     /// @dev The path that matters most, because it is the one
-    ///      `ArkTaxToken.liquidate()` takes: swap straight against the pool and
+    ///      `ArkTaxToken.swapBack()` takes: swap straight against the pool and
     ///      settle the callback out of your own balance.
     function test_buyAndSellThroughRawPoolSwap() public {
         RawPoolSwapper swapper = new RawPoolSwapper();
@@ -491,7 +491,7 @@ contract ArcPoolTest is ArcPoolFixture {
     ///      test so nobody refactors it into an approval. A contract on the
     ///      contract-level blocklist can still settle a swap it initiated
     ///      itself, because that path never calls `transferFrom` and so never
-    ///      reaches the check. This is the shape `ArkTaxToken.liquidate()` and
+    ///      reaches the check. This is the shape `ArkTaxToken.swapBack()` and
     ///      the processor's buyback take.
     function test_aBlocklistedContractCanStillPayAPoolDirectly() public {
         RawPoolSwapper swapper = new RawPoolSwapper();
@@ -643,13 +643,13 @@ contract ArcPoolTest is ArcPoolFixture {
     /// @dev THE §2.2 premise, established on a real pool rather than asserted in
     ///      prose: while `uniswapV3SwapCallback` is running, the pool's lock is
     ///      held, so anything that swaps through that same pool fails. It is why
-    ///      `liquidate()` can never live inside `_transfer`.
+    ///      `swapBack()` can never live inside `_transfer`.
     ///
     ///      Uses a stand-in for the tax token, so this holds whatever ArkTaxToken
     ///      ends up doing - the constraint belongs to Uniswap, not to us.
     function test_poolLockIsHeldDuringItsOwnSwapCallback() public {
         SwapCallbackReentrant attacker = new SwapCallbackReentrant();
-        LiquidateStub stub = new LiquidateStub();
+        SwapBackStub stub = new SwapBackStub();
         stub.configure(pool, usdcIsToken0(address(token)), _limitFor(usdcIsToken0(address(token))));
         attacker.configure(address(stub), true); // swallow: let the outer swap finish
 
@@ -667,7 +667,7 @@ contract ArcPoolTest is ArcPoolFixture {
     ///      because the shim's USDC move would otherwise survive the revert.
     function test_unswallowedReentrancyKillsTheWholeSwap() public {
         SwapCallbackReentrant attacker = new SwapCallbackReentrant();
-        LiquidateStub stub = new LiquidateStub();
+        SwapBackStub stub = new SwapBackStub();
         bool zeroForOne = usdcIsToken0(address(token));
         stub.configure(pool, zeroForOne, _limitFor(zeroForOne));
         attacker.configure(address(stub), false);
@@ -712,10 +712,10 @@ contract ArcPoolTest is ArcPoolFixture {
     receive() external payable {}
 }
 
-/// @notice Stands in for `ArkTaxToken.liquidate()`: swaps through the pool.
+/// @notice Stands in for `ArkTaxToken.swapBack()`: swaps through the pool.
 /// @dev Deliberately not the real token. The point being proven belongs to
 ///      Uniswap's reentrancy lock, so it must hold for ANY caller.
-contract LiquidateStub {
+contract SwapBackStub {
     address public pool;
     bool public zeroForOne;
     uint160 public limit;
@@ -726,7 +726,7 @@ contract LiquidateStub {
         limit = limit_;
     }
 
-    function liquidate() external returns (uint256) {
+    function swapBack() external returns (uint256) {
         IUniswapV3Pool(pool).swap(address(this), zeroForOne, 1e6, limit, "");
         return 0;
     }

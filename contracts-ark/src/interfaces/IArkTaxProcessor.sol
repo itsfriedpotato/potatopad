@@ -7,8 +7,8 @@ pragma solidity 0.8.24;
 ///
 /// @dev Money arrives from two places and ends up in the same buckets either
 ///      way: from the Portal while the token is on the curve (already native, no
-///      liquidation needed) and from the token itself after graduation (proceeds
-///      of {IArkTaxToken-liquidate}).
+///      swap-back needed) and from the token itself after graduation (proceeds
+///      of {IArkTaxToken-swapBack}).
 ///
 ///      Splitting happens at RECEIPT; paying out happens later in {dispatch},
 ///      which is permissionless. That separation is what lets a failing
@@ -18,7 +18,7 @@ interface IArkTaxProcessor {
     event Dispatched(uint256 creator, uint256 burn, uint256 dividend, uint256 treasury);
     event PayoutParked(address indexed to, uint256 amountNative18);
 
-    /// @notice Post-graduation inflow, from the token's `liquidate()`.
+    /// @notice Post-graduation inflow, from the token's `swapBack()`.
     function processTax() external payable;
 
     /// @notice Pre-graduation inflow, from the Portal, charged in native at

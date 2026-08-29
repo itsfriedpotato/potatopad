@@ -557,7 +557,7 @@ abstract contract ArcPoolFixture is Test {
 
     /// @notice Buy straight off the pool, no router in the path.
     /// @dev `swapper` must already hold `usdcIn6`. This is the shape
-    ///      `ArkTaxToken.liquidate()` takes, so it is the path that matters most
+    ///      `ArkTaxToken.swapBack()` takes, so it is the path that matters most
     ///      even though it is the one no user will ever take.
     function buyViaRawPool(
         address pool,

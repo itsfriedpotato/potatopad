@@ -149,12 +149,12 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      Portal's address at clone time and would brick the income stream if
     ///      it were ever wrong.
     ///
-    ///      THIS PATH MUST NOT REVERT. The token's `liquidate()` forwards its
+    ///      THIS PATH MUST NOT REVERT. The token's `swapBack()` forwards its
     ///      whole balance into {processTax} unconditionally, so a revert here
     ///      seals the tax pot's only exit - permanently, since there is no owner
     ///      function to unstick it. That rules out an auth check, an initialized
     ///      guard, and a reentrancy guard on this path (the last would revert a
-    ///      `liquidate()` reached from inside {dispatch}). All that is left is
+    ///      `swapBack()` reached from inside {dispatch}). All that is left is
     ///      arithmetic that cannot overflow at any reachable balance, and no
     ///      external calls at all.
     function _intake(address from, uint256 amountNative18) internal {
@@ -346,7 +346,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         int256 exactIn = int256(amountUsdc6);
         uint160 priceLimit = zeroForOne ? TickMath.MIN_SQRT_RATIO + 1 : TickMath.MAX_SQRT_RATIO - 1;
 
-        // The mirror image of the token's `liquidate()`: same direct-pool swap,
+        // The mirror image of the token's `swapBack()`: same direct-pool swap,
         // native in instead of out. Output goes straight to the dead address -
         // the token exempts it, so the buy is not taxed on the way.
         (int256 amount0, int256 amount1) =
@@ -362,7 +362,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         // forge-lint: disable-next-line(unsafe-typecast)
         tokensBurned = uint256(-outDelta);
         if (tokensBurned < (expectedOut * ArkConstants.SLIPPAGE_FLOOR_BPS) / ArkConstants.BPS) {
-            revert ArkErrors.LiquidationSlippage();
+            revert ArkErrors.SlippageFloorBreached();
         }
 
         // casting to 'uint256' is safe because paidDelta >= 0 was just checked
@@ -372,7 +372,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     }
 
     /// @notice Burn a caller-chosen slice of the bucket. Permissionless.
-    /// @dev The counterpart to {IArkTaxToken-liquidate}'s sized form, and here
+    /// @dev The counterpart to {IArkTaxToken-swapBack}'s sized form, and here
     ///      for the same reason: {_safeSpendCap} reads `liquidity()`, which
     ///      OVERSTATES available depth when the position is concentrated and the
     ///      price sits near a tick boundary, since the liquidity past that
@@ -463,7 +463,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      a future edit could invalidate:
     ///
     ///      - `pool.fee()`. The 5% budget is sized against a fee tier of at most
-    ///        1%; the same caveat carries on the token's `liquidate()`, so a
+    ///        1%; the same caveat carries on the token's `swapBack()`, so a
     ///        higher-fee pool would need both call sites revisited, not one.
     ///      - liquidity past the current tick. In-range `L` OVERSTATES depth when
     ///        the position is concentrated and the price sits near a boundary,

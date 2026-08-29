@@ -499,7 +499,7 @@ contract ArkTaxProcessorTest is Test {
         assertGt(c, 0);
     }
 
-    /// @notice The token's `liquidate()` forwards its entire balance into
+    /// @notice The token's `swapBack()` forwards its entire balance into
     ///         {processTax} unconditionally, so this path is the tax pot's ONLY
     ///         exit. A revert here seals it permanently - there is no owner
     ///         function to unstick it.
@@ -1007,7 +1007,7 @@ contract ArkTaxProcessorTest is Test {
         _graduate(true, 1, 2); // 50% fill, deep pool so the clamp does not bind
         _pay(1_000 ether);
 
-        vm.expectRevert(ArkErrors.LiquidationSlippage.selector);
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
         processor.burnSlice(10 ether);
 
         // And nothing moved.

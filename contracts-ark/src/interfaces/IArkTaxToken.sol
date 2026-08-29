@@ -6,7 +6,7 @@ import {TaxConfig} from "../types/ArkTypes.sol";
 /// @title IArkTaxToken
 /// @notice A launch token whose trades are taxed, on a Uniswap v3 pool.
 interface IArkTaxToken {
-    event Liquidated(uint256 soldTokens, uint256 proceedsNative18, address indexed caller, uint256 bounty);
+    event SwappedBack(uint256 soldTokens, uint256 proceedsNative18, address indexed caller, uint256 bounty);
     event TaxesReduced(uint16 buyTaxBps, uint16 sellTaxBps);
     event MainPoolSet(address indexed pool);
 
@@ -22,17 +22,17 @@ interface IArkTaxToken {
     ///      Sells ONLY the tax accumulator held at `balanceOf(address(this))`.
     ///      The graduation LP position is locked in the locker and is never
     ///      touched by anything here.
-    function liquidate() external returns (uint256 proceedsNative18);
+    function swapBack() external returns (uint256 proceedsNative18);
 
-    /// @notice Tokens currently waiting to be liquidated.
+    /// @notice Tokens currently waiting to be swapped back.
     function accumulatedTax() external view returns (uint256);
 
     /// @notice The amount of accumulated tax, in TOKENS, that triggers a
-    ///         liquidation right now.
+    ///         swap-back right now.
     ///
     /// @dev DERIVED FROM THE POOL PRICE, not stored. The real rule is a quote
-    ///      value - liquidate once the pot is worth
-    ///      {ArkConstants-MIN_LIQUIDATION_VALUE_USDC6} - and this converts that
+    ///      value - swapBack once the pot is worth
+    ///      {ArkConstants-MIN_SWAPBACK_VALUE_USDC6} - and this converts that
     ///      into tokens at the current price, floored by the token sanity floor.
     ///
     ///      Two consequences for anything reading it:
@@ -44,7 +44,7 @@ interface IArkTaxToken {
     ///      2. It returns `type(uint256).max` when no pool is registered, rather
     ///         than reverting, so batch readers do not blow up on a token that
     ///         has not graduated.
-    function liquidationThreshold() external view returns (uint256);
+    function swapBackThreshold() external view returns (uint256);
 
     /// @notice Down-only. Reverts if either argument exceeds the current value.
     function reduceTaxes(uint16 newBuyBps, uint16 newSellBps) external;

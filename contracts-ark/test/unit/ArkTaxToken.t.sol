@@ -178,12 +178,12 @@ contract MockV3Pool {
 contract MockSwapRouter is IUniswapV3SwapCallback {
     address private _payer;
     address private _pool;
-    /// @dev When set, the callback calls `liquidate()` while the pool lock is
+    /// @dev When set, the callback calls `swapBack()` while the pool lock is
     ///      held - the "must revert, not corrupt" case from the checklist.
-    address public reenterLiquidateOn;
+    address public reenterSwapBackOn;
 
-    function setReenterLiquidateOn(address t) external {
-        reenterLiquidateOn = t;
+    function setReenterSwapBackOn(address t) external {
+        reenterSwapBackOn = t;
     }
 
     function sell(address pool, address tokenIn, uint256 amountIn, bool zeroForOne) external {
@@ -203,7 +203,7 @@ contract MockSwapRouter is IUniswapV3SwapCallback {
 
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external {
         require(msg.sender == _pool, "bad pool");
-        if (reenterLiquidateOn != address(0)) IArkTaxToken(reenterLiquidateOn).liquidate();
+        if (reenterSwapBackOn != address(0)) IArkTaxToken(reenterSwapBackOn).swapBack();
 
         uint256 owed = amount0Delta > 0 ? uint256(amount0Delta) : uint256(amount1Delta);
         address tokenIn = abi.decode(data, (address));
@@ -283,7 +283,7 @@ contract GasBurningTracker {
     }
 }
 
-/// @notice Calls `liquidate()` from inside the share hook, which itself runs
+/// @notice Calls `swapBack()` from inside the share hook, which itself runs
 ///         inside `pool.swap()`.
 contract ReenteringTracker {
     address public token;
@@ -293,18 +293,18 @@ contract ReenteringTracker {
     }
 
     function setShare(address, uint256) external {
-        IArkTaxToken(token).liquidate();
+        IArkTaxToken(token).swapBack();
     }
 }
 
 /// @notice A keeper contract with no `receive`: its bounty cannot be paid.
 contract BountyRejecter {
     function go(address token) external {
-        IArkTaxToken(token).liquidate();
+        IArkTaxToken(token).swapBack();
     }
 }
 
-/// @notice A keeper that tries to liquidate again from inside its bounty
+/// @notice A keeper that tries to swapBack again from inside its bounty
 ///         payout, i.e. the reentrancy the guard exists for.
 contract ReenteringKeeper {
     IArkTaxToken public token;
@@ -314,14 +314,14 @@ contract ReenteringKeeper {
 
     function go(address t) external {
         token = IArkTaxToken(t);
-        token.liquidate();
+        token.swapBack();
     }
 
     receive() external payable {
         if (_tried) return;
         _tried = true;
         (bool ok, bytes memory err) =
-            address(token).call(abi.encodeWithSelector(IArkTaxToken.liquidate.selector));
+            address(token).call(abi.encodeWithSelector(IArkTaxToken.swapBack.selector));
         reentrySucceeded = ok;
         reentryError = err;
     }
@@ -436,7 +436,7 @@ contract ArkTaxTokenTest is Test {
         return arkIsToken0;
     }
 
-    /// @dev Several tests call `liquidate()` directly, which pays this contract
+    /// @dev Several tests call `swapBack()` directly, which pays this contract
     ///      the keeper bounty.
     receive() external payable {}
 
@@ -768,14 +768,14 @@ contract ArkTaxTokenTest is Test {
         assertEq(b.symbol(), "BBB");
         assertEq(a.totalSupply(), SUPPLY);
         assertEq(b.totalSupply(), SUPPLY / 2);
-        assertTrue(a.minLiquidationTokens() != b.minLiquidationTokens());
+        assertTrue(a.minSwapBackTokens() != b.minSwapBackTokens());
     }
 
     /// @dev The dust guard is the only supply-denominated quantity left. It is
     ///      supply-RELATIVE on purpose, so a token launched with a small supply
     ///      gets a proportionally small floor rather than one calibrated to 1B.
-    function test_minLiquidationTokens_isSupplyRelative() public view {
-        assertEq(token.minLiquidationTokens(), SUPPLY / 1e9);
+    function test_minSwapBackTokens_isSupplyRelative() public view {
+        assertEq(token.minSwapBackTokens(), SUPPLY / 1e9);
     }
 
     // -----------------------------------------------------------------------
@@ -962,10 +962,10 @@ contract ArkTaxTokenTest is Test {
         assertLt(spent, 400_000, "gas cap did not hold");
     }
 
-    /// @dev A tracker that tries to liquidate mid-swap. `liquidate()` reaches
+    /// @dev A tracker that tries to swapBack mid-swap. `swapBack()` reaches
     ///      `pool.swap()` while the pool's own lock is held, reverts, and the
     ///      try/catch swallows it - the trade completes either way.
-    function test_trackerReenteringLiquidate_cannotBreakTheTrade() public {
+    function test_trackerReenteringSwapBack_cannotBreakTheTrade() public {
         ReenteringTracker bad = new ReenteringTracker();
         processor = new MockTaxProcessor();
         token = ArkTaxToken(payable(Clones.clone(address(impl))));
@@ -993,12 +993,12 @@ contract ArkTaxTokenTest is Test {
         assertEq(token.balanceOf(ALICE), 100_000_000e18 - 1_050_000e18, "sell did not settle");
     }
 
-    /// @dev §10: "liquidate() reverts cleanly mid-pool-lock - must revert, not
+    /// @dev §10: "swapBack() reverts cleanly mid-pool-lock - must revert, not
     ///      corrupt." Here nothing swallows it, so the whole transaction unwinds.
-    function test_liquidateFromInsideSwapCallback_reverts() public {
+    function test_swapBackFromInsideSwapCallback_reverts() public {
         _fundAccumulator(10_000_000e18);
         MockSwapRouter router = new MockSwapRouter();
-        router.setReenterLiquidateOn(address(token));
+        router.setReenterSwapBackOn(address(token));
 
         vm.prank(ALICE);
         token.approve(address(router), 1_000_000e18);
@@ -1059,35 +1059,35 @@ contract ArkTaxTokenTest is Test {
     }
 
     // -----------------------------------------------------------------------
-    // Liquidation
+    // Swap-back
     // -----------------------------------------------------------------------
 
-    function test_liquidate_belowThresholdReverts() public {
-        _fundAccumulator(token.liquidationThreshold() - 1);
-        vm.expectRevert(ArkErrors.BelowLiquidationThreshold.selector);
-        token.liquidate();
+    function test_swapBack_belowThresholdReverts() public {
+        _fundAccumulator(token.swapBackThreshold() - 1);
+        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        token.swapBack();
     }
 
-    function test_liquidate_beforeGraduationReverts() public {
+    function test_swapBack_beforeGraduationReverts() public {
         ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
         vm.expectRevert(ArkErrors.PoolNotSet.selector);
-        t.liquidate();
+        t.swapBack();
     }
 
-    function test_liquidate_paysBountyAndForwardsTheRest() public {
+    function test_swapBack_paysBountyAndForwardsTheRest() public {
         uint256 potTokens = 5_000_000e18;
         _fundAccumulator(potTokens);
 
         uint256 keeperBefore = KEEPER.balance;
         vm.prank(KEEPER);
-        uint256 proceeds = token.liquidate();
+        uint256 proceeds = token.swapBack();
 
         assertGt(proceeds, 0, "no proceeds");
         assertEq(token.accumulatedTax(), 0, "pot not drained");
         assertEq(token.balanceOf(address(token)), 0);
 
-        uint256 bounty = (proceeds * ArkConstants.LIQUIDATION_BOUNTY_BPS) / 10_000;
+        uint256 bounty = (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
         assertEq(KEEPER.balance - keeperBefore, bounty, "bounty");
         assertEq(processor.receivedNative18(), proceeds - bounty, "processor share");
         assertEq(address(token).balance, 0, "token should hold no native afterwards");
@@ -1096,54 +1096,54 @@ contract ArkTaxTokenTest is Test {
     /// @dev Proceeds are a clean 1e12 multiple in native terms because Arc pays
     ///      USDC at 6dp and mirrors it onto the native balance. Nothing here
     ///      unwraps anything - there is no WETH on Arc to unwrap.
-    function test_liquidate_proceedsAreExactlyOneE12Multiples() public {
+    function test_swapBack_proceedsAreExactlyOneE12Multiples() public {
         _fundAccumulator(5_000_000e18);
-        uint256 proceeds = token.liquidate();
+        uint256 proceeds = token.swapBack();
         assertTrue(ArkUnits.isRepresentable(proceeds), "proceeds are not a 1e12 multiple");
     }
 
-    function test_liquidate_worksWhenTheTokenIsToken1() public {
+    function test_swapBack_worksWhenTheTokenIsToken1() public {
         arkIsToken0 = false;
         _launch(500, 500, 0);
         assertFalse(token.tokenIsToken0());
 
         _fundAccumulator(5_000_000e18);
-        uint256 proceeds = token.liquidate();
+        uint256 proceeds = token.swapBack();
         assertGt(proceeds, 0);
         assertEq(token.accumulatedTax(), 0);
         assertGt(processor.receivedNative18(), 0);
     }
 
-    function test_liquidate_slippageFloorRejectsASandwich() public {
+    function test_swapBack_slippageFloorRejectsASandwich() public {
         _fundAccumulator(5_000_000e18);
         pool.setHaircutBps(8_400); // just under the 85% floor
-        vm.expectRevert(ArkErrors.LiquidationSlippage.selector);
-        token.liquidate();
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        token.swapBack();
     }
 
     /// @dev The haircut stacks on top of the pool's own 1% fee and ~0.6% price
     ///      impact, so 90% at the pool is ~88% of spot at the token - comfortably
     ///      over the floor, where 84% is not. That gap is the guard's real
     ///      working range.
-    function test_liquidate_slippageFloorAcceptsNormalExecution() public {
+    function test_swapBack_slippageFloorAcceptsNormalExecution() public {
         _fundAccumulator(5_000_000e18);
         pool.setHaircutBps(9_000);
-        uint256 proceeds = token.liquidate();
+        uint256 proceeds = token.swapBack();
         assertGt(proceeds, 0);
     }
 
-    function test_liquidate_rejectsAPartialFill() public {
+    function test_swapBack_rejectsAPartialFill() public {
         _fundAccumulator(5_000_000e18);
         pool.setFillBps(5_000);
-        vm.expectRevert(ArkErrors.LiquidationSlippage.selector);
-        token.liquidate();
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        token.swapBack();
     }
 
     /// @dev The deadlock fix. With the pool thinned to a hundredth, the whole pot
     ///      would blow far past the slippage floor in one sell; the cap turns it
     ///      into slices instead of a permanent stall, and each slice still clears
     ///      the floor.
-    function test_liquidate_capsSizeAgainstPoolLiquidityAndStillDrains() public {
+    function test_swapBack_capsSizeAgainstPoolLiquidityAndStillDrains() public {
         uint128 thinLiquidity = uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6) / 100);
         pool.setLiquidity(thinLiquidity);
 
@@ -1153,7 +1153,7 @@ contract ArkTaxTokenTest is Test {
         uint256 firstSlice;
         {
             uint256 before = token.accumulatedTax();
-            token.liquidate();
+            token.swapBack();
             firstSlice = before - token.accumulatedTax();
         }
         assertGt(firstSlice, 0, "nothing sold");
@@ -1163,27 +1163,27 @@ contract ArkTaxTokenTest is Test {
         // residual below the threshold, without any of them tripping their own
         // slippage guard. "It got halfway" would not be the claim the cap is
         // there to make.
-        for (uint256 i; i < 400 && token.accumulatedTax() >= token.liquidationThreshold(); ++i) {
-            token.liquidate();
+        for (uint256 i; i < 400 && token.accumulatedTax() >= token.swapBackThreshold(); ++i) {
+            token.swapBack();
         }
-        assertLt(token.accumulatedTax(), token.liquidationThreshold(), "pot could not drain to the residual");
+        assertLt(token.accumulatedTax(), token.swapBackThreshold(), "pot could not drain to the residual");
     }
 
     /// @dev A keeper that cannot be paid forfeits its bounty. It must not be
     ///      able to revert the only route the tax pot has out.
-    function test_liquidate_unpayableBountyIsForwardedNotReverted() public {
+    function test_swapBack_unpayableBountyIsForwardedNotReverted() public {
         _fundAccumulator(5_000_000e18);
         BountyRejecter rejecter = new BountyRejecter();
 
         rejecter.go(address(token));
 
-        assertEq(token.accumulatedTax(), 0, "liquidation should still have run");
+        assertEq(token.accumulatedTax(), 0, "swap-back should still have run");
         assertEq(address(rejecter).balance, 0, "rejecter cannot have been paid");
         assertEq(address(token).balance, 0, "forfeited bounty was stranded");
         assertGt(processor.receivedNative18(), 0, "processor got nothing");
     }
 
-    /// @dev The bounty payout is the one place `liquidate` hands control to an
+    /// @dev The bounty payout is the one place `swapBack` hands control to an
     ///      arbitrary caller. Thin the pool so the pot only partly drains, which
     ///      leaves the reentrant call otherwise eligible - the guard is then the
     ///      only thing stopping it.
@@ -1192,16 +1192,16 @@ contract ArkTaxTokenTest is Test {
     ///      is 50x thinner past the tick - the no-arg call trips its own floor and
     ///      would keep tripping it forever. A caller who can see that picks a
     ///      slice that clears.
-    function test_liquidate_sizedCallEscapesAConcentratedPosition() public {
+    function test_swapBack_sizedCallEscapesAConcentratedPosition() public {
         uint128 reported = uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6));
         pool.setSwapLiquidity(reported / 50);
         _fundAccumulator(45_000_000e18);
 
-        vm.expectRevert(ArkErrors.LiquidationSlippage.selector);
-        token.liquidate();
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        token.swapBack();
 
         uint256 potBefore = token.accumulatedTax();
-        uint256 proceeds = token.liquidate(1_000_000e18);
+        uint256 proceeds = token.swapBack(1_000_000e18);
 
         assertGt(proceeds, 0, "sized call returned nothing");
         assertEq(potBefore - token.accumulatedTax(), 1_000_000e18, "wrong slice sold");
@@ -1210,50 +1210,50 @@ contract ArkTaxTokenTest is Test {
 
     /// @dev The trigger is a pure function of price with no memory. There used
     ///      to be a §6 controller here that ratcheted a stored threshold 1% per
-    ///      liquidation, which meant the trigger depended on trade history and
+    ///      swap-back, which meant the trigger depended on trade history and
     ///      could be walked around by anyone willing to pay gas. Returning to the
     ///      same price must now return the same threshold, whatever happened in
     ///      between.
     function test_trigger_hasNoHysteresis() public {
         uint160 startPrice = pool.sqrtPriceX96();
-        uint256 before = token.liquidationThreshold();
+        uint256 before = token.swapBackThreshold();
 
         _fundAccumulator(5_000_000e18);
-        token.liquidate();
+        token.swapBack();
         pool.setSqrtPriceX96(uint160(uint256(startPrice) / 3));
         _fundAccumulator(5_000_000e18);
-        token.liquidate();
+        token.swapBack();
 
         pool.setSqrtPriceX96(startPrice);
-        assertEq(token.liquidationThreshold(), before, "trigger carries state across liquidations");
+        assertEq(token.swapBackThreshold(), before, "trigger carries state across swap-backs");
     }
 
-    function test_liquidate_sizedCallStillRequiresTheThreshold() public {
-        _fundAccumulator(token.liquidationThreshold() - 1);
-        vm.expectRevert(ArkErrors.BelowLiquidationThreshold.selector);
-        token.liquidate(1_000e18);
+    function test_swapBack_sizedCallStillRequiresTheThreshold() public {
+        _fundAccumulator(token.swapBackThreshold() - 1);
+        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        token.swapBack(1_000e18);
     }
 
-    function test_liquidate_zeroSizeReverts() public {
+    function test_swapBack_zeroSizeReverts() public {
         _fundAccumulator(5_000_000e18);
-        vm.expectRevert(ArkErrors.NothingToLiquidate.selector);
-        token.liquidate(0);
+        vm.expectRevert(ArkErrors.NothingToSwapBack.selector);
+        token.swapBack(0);
     }
 
-    function test_liquidate_isNonReentrant() public {
+    function test_swapBack_isNonReentrant() public {
         pool.setLiquidity(uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6) / 200));
         _fundAccumulator(50_000_000e18);
 
         ReenteringKeeper keeper = new ReenteringKeeper();
         keeper.go(address(token));
 
-        assertFalse(keeper.reentrySucceeded(), "reentrant liquidate got through");
+        assertFalse(keeper.reentrySucceeded(), "reentrant swapBack got through");
         assertEq(
             bytes4(keeper.reentryError()),
             ReentrancyGuard.ReentrancyGuardReentrantCall.selector,
             "reverted for the wrong reason"
         );
-        assertGt(token.accumulatedTax(), token.liquidationThreshold(), "pot fully drained");
+        assertGt(token.accumulatedTax(), token.swapBackThreshold(), "pot fully drained");
     }
 
     function test_swapCallback_rejectsUnexpectedCaller() public {
@@ -1266,13 +1266,13 @@ contract ArkTaxTokenTest is Test {
     }
 
     /// @dev Anything native that lands here by another route leaves with the next
-    ///      liquidation. There is no sweep function, so this is the only exit.
-    function test_liquidate_forwardsStrandedNative() public {
+    ///      swap-back. There is no sweep function, so this is the only exit.
+    function test_swapBack_forwardsStrandedNative() public {
         vm.deal(address(token), 7e18);
         _fundAccumulator(5_000_000e18);
 
-        uint256 proceeds = token.liquidate();
-        uint256 bounty = (proceeds * ArkConstants.LIQUIDATION_BOUNTY_BPS) / 10_000;
+        uint256 proceeds = token.swapBack();
+        uint256 bounty = (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
         assertEq(processor.receivedNative18(), proceeds + 7e18 - bounty, "stranded native stuck");
         assertEq(address(token).balance, 0);
     }
@@ -1287,9 +1287,9 @@ contract ArkTaxTokenTest is Test {
     ///      itself: the fixture pool holds 800M tokens against $80k, so a token
     ///      is worth $0.0001 and $10 is 100,000 tokens.
     function test_trigger_firesAtTenDollarsOfValue() public view {
-        uint256 expected = (ArkConstants.MIN_LIQUIDATION_VALUE_USDC6 * POOL_TOKENS) / POOL_USDC6;
+        uint256 expected = (ArkConstants.MIN_SWAPBACK_VALUE_USDC6 * POOL_TOKENS) / POOL_USDC6;
         assertEq(expected, 100_000e18, "fixture arithmetic drifted");
-        assertApproxEqRel(token.liquidationThreshold(), expected, 1e15, "trigger is not $10");
+        assertApproxEqRel(token.swapBackThreshold(), expected, 1e15, "trigger is not $10");
     }
 
     /// @dev The whole point of the redesign: the DOLLAR value of the trigger does
@@ -1301,27 +1301,27 @@ contract ArkTaxTokenTest is Test {
         // already-mutated price - sqrtP is squared to get price, so chaining
         // compounds in a way that is easy to reason about wrongly.
         uint160 spot = pool.sqrtPriceX96();
-        uint256 atSpot = token.liquidationThreshold();
+        uint256 atSpot = token.swapBackThreshold();
 
         // sqrtP x2 -> price x4 -> $10 buys a quarter of the tokens.
         pool.setSqrtPriceX96(uint160(uint256(spot) * 2));
-        assertApproxEqRel(token.liquidationThreshold(), atSpot / 4, 1e15, "did not scale with price");
+        assertApproxEqRel(token.swapBackThreshold(), atSpot / 4, 1e15, "did not scale with price");
 
         // sqrtP /2 -> price /4 -> $10 buys four times the tokens.
         pool.setSqrtPriceX96(uint160(uint256(spot) / 2));
-        assertApproxEqRel(token.liquidationThreshold(), atSpot * 4, 1e15, "did not scale downward");
+        assertApproxEqRel(token.swapBackThreshold(), atSpot * 4, 1e15, "did not scale downward");
     }
 
     function test_trigger_blocksBelowAndAllowsAtTheThreshold() public {
-        uint256 threshold = token.liquidationThreshold();
+        uint256 threshold = token.swapBackThreshold();
 
         _fundAccumulator(threshold - 1);
-        vm.expectRevert(ArkErrors.BelowLiquidationThreshold.selector);
-        token.liquidate();
+        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        token.swapBack();
 
         _fundAccumulator(1);
         assertEq(token.accumulatedTax(), threshold, "harness did not land on the threshold");
-        assertGt(token.liquidate(), 0, "exactly-at-threshold must be allowed");
+        assertGt(token.swapBack(), 0, "exactly-at-threshold must be allowed");
     }
 
     /// @dev A pool manipulated to an absurd price could otherwise satisfy a $10
@@ -1329,11 +1329,11 @@ contract ArkTaxTokenTest is Test {
     function test_trigger_dustGuardFloorsAnAbsurdValuation() public {
         // Price high enough that $10 is worth far less than one token.
         pool.setSqrtPriceX96(uint160(uint256(pool.sqrtPriceX96()) * 1e6));
-        assertEq(token.liquidationThreshold(), token.minLiquidationTokens(), "floor did not bind");
+        assertEq(token.swapBackThreshold(), token.minSwapBackTokens(), "floor did not bind");
 
-        _fundAccumulator(token.minLiquidationTokens() - 1);
-        vm.expectRevert(ArkErrors.BelowLiquidationThreshold.selector);
-        token.liquidate();
+        _fundAccumulator(token.minSwapBackTokens() - 1);
+        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        token.swapBack();
     }
 
     /// @dev A batch reader sweeping every Ark token must not blow up on one that
@@ -1341,12 +1341,14 @@ contract ArkTaxTokenTest is Test {
     function test_trigger_returnsSentinelBeforeAPoolIsSet() public {
         ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
-        assertEq(t.liquidationThreshold(), type(uint256).max, "should sentinel, not revert");
+        assertEq(t.swapBackThreshold(), type(uint256).max, "should sentinel, not revert");
     }
 
     /// @dev The controller is gone, so no event reports it and no storage holds
     ///      it. Asserted by absence: none of these selectors exist.
     function test_trigger_hasNoControllerSurfaceLeft() public {
+        // Pre-removal names on purpose: these are what the deleted controller
+        // exposed, and the assertion is that none of them came back.
         string[3] memory gone = ["liqRefOutPerToken()", "liquidationCeiling()", "liquidationFloor()"];
         for (uint256 i; i < gone.length; ++i) {
             (bool ok,) = address(token).call(abi.encodeWithSignature(gone[i]));

@@ -37,12 +37,12 @@ library ArkConstants {
     ///      reduceTaxes. 10%.
     uint16 internal constant MAX_TAX_BPS = 1_000;
 
-    /// @dev Paid to whoever calls `liquidate()`, out of the proceeds. Exists so
-    ///      liquidation still happens when our own trigger bot is down - the
+    /// @dev Paid to whoever calls `swapBack()`, out of the proceeds. Exists so
+    ///      swap-back still happens when our own trigger bot is down - the
     ///      whole trust model is "permissionless core, bot as convenience".
-    uint16 internal constant LIQUIDATION_BOUNTY_BPS = 50; // 0.5%
+    uint16 internal constant SWAPBACK_BOUNTY_BPS = 50; // 0.5%
 
-    /// @dev A liquidation reverts if it returns less than this share of the
+    /// @dev A swap-back reverts if it returns less than this share of the
     ///      output implied by the pool's pre-swap price. Anti-sandwich.
     uint16 internal constant SLIPPAGE_FLOOR_BPS = 8_500; // 85%
 
@@ -60,7 +60,7 @@ library ArkConstants {
     ///      tick boundaries.
     ///
     ///      Shared, and deliberately so. Both swap paths against the pool size
-    ///      themselves with this: {ArkTaxToken-liquidate} selling the tax
+    ///      themselves with this: {ArkTaxToken-swapBack} selling the tax
     ///      accumulator, and {ArkTaxProcessor-executeBurn} spending the burn
     ///      bucket the other way. They are the same guard against the same pool,
     ///      and the two grew the same deadlock independently - an uncapped swap
@@ -74,10 +74,10 @@ library ArkConstants {
     uint16 internal constant MAX_PRICE_IMPACT_BPS = 500; // 5%
 
     /// @dev Parts-per-million. Retained for callers that denominate in supply;
-    ///      the liquidation trigger no longer does. See below.
+    ///      the swap-back trigger no longer does. See below.
     uint32 internal constant PPM = 1_000_000;
 
-    /// @notice Liquidate once the accumulated tax is worth this much, in the 6dp
+    /// @notice Swap back once the accumulated tax is worth this much, in the 6dp
     ///         USDC view. $10.
     ///
     /// @dev Denominated in QUOTE VALUE, deliberately, and this replaced an
@@ -85,22 +85,22 @@ library ArkConstants {
     ///      this chain. A supply-denominated trigger has a dollar value that
     ///      scales with price, so it withheld more and more tax as a token
     ///      succeeded: on a 1B supply it meant $1 at a $2.5k FDV but $20,000 at
-    ///      $50M. The thing it was amortising - a full liquidate + dispatch cycle
+    ///      $50M. The thing it was amortising - a full swapBack + dispatch cycle
     ///      at 25 gwei - costs about $0.0112 on Arc. Batching thousands of
     ///      dollars to save one cent is not a trade, and it has a real cost: one
-    ///      large liquidation is a single visible dump, where the same volume in
+    ///      large swap-back is a single visible dump, where the same volume in
     ///      small slices is absorbed into normal flow and partly recovers between
     ///      sells.
     ///
-    ///      $10 is ~900x the gas cost, so liquidation stays efficient at every
+    ///      $10 is ~900x the gas cost, so swap-back stays efficient at every
     ///      FDV, and it makes the 0.5% caller bounty $0.05 against $0.0063 of gas
-    ///      for `liquidate()` alone - third-party keeping is profitable at any
+    ///      for `swapBack()` alone - third-party keeping is profitable at any
     ///      size, which under the old rule it was not at low FDV.
     /// TWO NUMBERS, TWO QUESTIONS. Worth stating together, because they look
     /// parallel and are not, and conflating them is what the removed EMA
     /// controller did.
     ///
-    ///   MIN_LIQUIDATION_VALUE_USDC6  answers "is this worth selling yet?"
+    ///   MIN_SWAPBACK_VALUE_USDC6  answers "is this worth selling yet?"
     ///                                and is therefore in DOLLARS
     ///   MAX_PRICE_IMPACT_BPS         answers "how much can the pool absorb?"
     ///                                and is therefore a fraction of RESERVE
@@ -115,7 +115,7 @@ library ArkConstants {
     /// A dollar trigger absorbs that drift for free. In a weak market the same
     /// accrual is worth less, so it takes longer to reach the threshold and
     /// sells become rarer on their own, with no feedback loop and no lag.
-    uint256 internal constant MIN_LIQUIDATION_VALUE_USDC6 = 10e6;
+    uint256 internal constant MIN_SWAPBACK_VALUE_USDC6 = 10e6;
 
     /// @dev Sanity floor, in TOKENS, under the value trigger above: a pool that
     ///      is empty, unpriceable, or manipulated to an absurd price must not be
@@ -126,7 +126,7 @@ library ArkConstants {
     ///      is falsifiable rather than vague: the floor binds only once $10 buys
     ///      fewer than `totalSupply / 1e9` tokens, i.e. above an FDV of
     ///      `$10 * 1e9` = $10 BILLION. On a 1B-token supply the floor is 1 token.
-    uint256 internal constant MIN_LIQ_SUPPLY_DIVISOR = 1e9;
+    uint256 internal constant MIN_SWAPBACK_SUPPLY_DIVISOR = 1e9;
 
     /// @dev OZ's ERC20 reverts on transfers to address(0), so burns go here.
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -154,9 +154,9 @@ library ArkErrors {
     error PoolNotSet();
     error PreGraduationPoolTransfer(); // §1 Phase A: no pool may be seeded early
 
-    error BelowLiquidationThreshold();
-    error LiquidationSlippage(); // proceeds under SLIPPAGE_FLOOR_BPS of expected
-    error NothingToLiquidate();
+    error BelowSwapBackThreshold();
+    error SlippageFloorBreached(); // proceeds under SLIPPAGE_FLOOR_BPS of expected
+    error NothingToSwapBack();
     error UnexpectedCallback(); // swap callback from a pool we did not call
 
     error NothingToDispatch();

@@ -25,7 +25,7 @@ import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 ///          before any is initialized. That is exactly what the factory must do,
 ///          and it must do it atomically or the clones are front-runnable.
 ///        - tax accruing from real swaps against a real pool, not a mock
-///        - liquidate() selling into that pool, proceeds arriving as native
+///        - swapBack() selling into that pool, proceeds arriving as native
 ///        - dispatch() splitting and paying out
 ///        - a holder who never traded being paid with someone else's gas
 ///
@@ -81,7 +81,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
 
     /// @dev `wantUsdcToken0` picks which side of the pair our token lands on.
     ///      Both orderings are reachable in production because a clone's address
-    ///      depends on the salt, and liquidate() reads swap deltas by side, so a
+    ///      depends on the salt, and swapBack() reads swap deltas by side, so a
     ///      bug that only bites on one ordering is entirely plausible.
     function _launch(uint16 buyBps, uint16 sellBps, bool wantUsdcToken0) internal returns (Launch memory L) {
         L.token = ArkTaxToken(payable(_grindClone(address(tokenImpl), wantUsdcToken0)));
@@ -154,7 +154,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
                             THE FULL LIFECYCLE
     //////////////////////////////////////////////////////////////*/
 
-    function test_fullLifecycle_buySellLiquidateDispatchPayDividends() public {
+    function test_fullLifecycle_buySellSwapBackDispatchPayDividends() public {
         Launch memory L = _launch(500, 500, true); // 5% buy / 5% sell
 
         // Trading accrues tax inside the token itself.
@@ -176,14 +176,14 @@ contract ArkLifecycleTest is ArcPoolFixture {
         L.token.transfer(carol, aliceTokens / 4);
         assertGt(L.tracker.shareOf(carol), 0, "carol has no dividend share");
 
-        // Liquidate: tax tokens become native USDC in the processor.
+        // Swap back: tax tokens become native USDC in the processor.
         uint256 procBefore = address(L.processor).balance;
         uint256 keeperBefore = keeper.balance;
 
         vm.prank(keeper);
-        uint256 proceeds = L.token.liquidate();
+        uint256 proceeds = L.token.swapBack();
 
-        assertGt(proceeds, 0, "liquidation returned nothing");
+        assertGt(proceeds, 0, "swap-back returned nothing");
         assertEq(L.token.accumulatedTax(), 0, "accumulator not drained");
         assertGt(address(L.processor).balance, procBefore, "processor was not funded");
         assertGt(keeper.balance, keeperBefore, "keeper bounty not paid");
@@ -232,7 +232,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
     }
 
     /// @dev The same flow with the token on the other side of the pair.
-    ///      liquidate() reads swap deltas by side, so this is the branch a
+    ///      swapBack() reads swap deltas by side, so this is the branch a
     ///      one-sided sign error hides in.
     function test_fullLifecycle_withTokenAsToken0() public {
         Launch memory L = _launch(500, 500, false);
@@ -243,8 +243,8 @@ contract ArkLifecycleTest is ArcPoolFixture {
         assertGt(L.token.accumulatedTax(), 0, "buy tax did not accrue");
 
         vm.prank(keeper);
-        uint256 proceeds = L.token.liquidate();
-        assertGt(proceeds, 0, "liquidation returned nothing on the inverted ordering");
+        uint256 proceeds = L.token.swapBack();
+        assertGt(proceeds, 0, "swap-back returned nothing on the inverted ordering");
         assertGt(address(L.processor).balance, 0, "processor unfunded on inverted ordering");
     }
 
@@ -266,7 +266,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
         sellViaRouter02(address(L.token), bob, L.token.balanceOf(bob) / 2, 0);
 
         vm.prank(keeper);
-        L.token.liquidate();
+        L.token.swapBack();
 
         uint256 intake = address(L.processor).balance;
         assertGt(intake, 0, "nothing to conserve");
@@ -304,7 +304,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
         L.token.transfer(carol, L.token.balanceOf(alice) / 3);
 
         vm.prank(keeper);
-        L.token.liquidate();
+        L.token.swapBack();
         L.processor.dispatch();
 
         address[] memory holders = new address[](3);
@@ -382,7 +382,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
     function test_bothSwapPathsCapAtTheSameFractionOfTheirOwnReserve() public {
         Launch memory L = _launch(500, 500, true); // USDC is token0, ARK is token1
 
-        // --- sell side: the token liquidating ARK ---
+        // --- sell side: the token swapping back ARK ---
         // Overfill the accumulator so the cap binds rather than the balance.
         // The deployer is exempt, so this transfer is itself untaxed.
         uint256 hugeTax = 50_000_000e18;
@@ -394,7 +394,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
 
         uint256 tokenBefore = L.token.balanceOf(address(L.token));
         vm.prank(keeper);
-        L.token.liquidate();
+        L.token.swapBack();
         uint256 sold = tokenBefore - L.token.balanceOf(address(L.token));
 
         assertApproxEqRel(sold, expectedSell, 0.001e18, "sell cap is not 5% of the ARK reserve");

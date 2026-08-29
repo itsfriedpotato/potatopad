@@ -35,7 +35,7 @@ interface IUniswapV3Pool {
 
     function liquidity() external view returns (uint128);
 
-    /// @dev Added for The Ark: `liquidate()` has to know which side of the pair
+    /// @dev Added for The Ark: `swapBack()` has to know which side of the pair
     ///      it is selling before it can pick a `sqrtPriceLimitX96` bound or read
     ///      the callback deltas the right way round.
     function token0() external view returns (address);

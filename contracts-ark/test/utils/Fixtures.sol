@@ -194,7 +194,7 @@ contract MockToken is ERC20 {
 ///         requires.
 ///
 /// @dev Not the odd one out of the three - the one the protocol actually uses.
-///      `ArkTaxToken.liquidate()` and the processor's buyback both call
+///      `ArkTaxToken.swapBack()` and the processor's buyback both call
 ///      `pool.swap()` directly and settle from their own balance, so this is
 ///      the path under test rather than an extra for completeness. The two
 ///      router helpers cover what USERS do; this covers what WE do.
@@ -339,7 +339,7 @@ contract GasBurningTracker is InertTracker {
 /// @dev `RejectingRecipient` in the Hardhat project covers a destination that
 ///      cannot take an ERC-20. This covers a destination that cannot take
 ///      NATIVE, which on Arc is the same thing as cannot take USDC - dividends,
-///      the creator payout, the liquidation bounty, all of it.
+///      the creator payout, the swap-back bounty, all of it.
 ///
 ///      Not a hypothetical: Arc enforces a blocklist inside the EVM (see
 ///      {ArcBlocklistShim}), so a holder can become un-payable between the
@@ -383,16 +383,16 @@ contract GasGriefingReceiver {
     }
 }
 
-/// @notice Calls `liquidate()` from inside a live `uniswapV3SwapCallback`.
+/// @notice Calls `swapBack()` from inside a live `uniswapV3SwapCallback`.
 ///
 /// @dev The §10 requirement that is easiest to get wrong, because the correct
 ///      behaviour is a revert and a revert is what a broken build produces too.
 ///
 ///      At the moment the callback runs, the pool's own reentrancy lock is
-///      held. `liquidate()` swaps through that same pool, so it CANNOT succeed
-///      - which is the whole reason §2.2 forbids liquidating from `_transfer`.
+///      held. `swapBack()` swaps through that same pool, so it CANNOT succeed
+///      - which is the whole reason §2.2 forbids swapping back from `_transfer`.
 ///      What the test has to establish is that it fails cleanly: the tax
-///      accumulator, the liquidation threshold and the EMA reference must be
+///      accumulator, the swap-back threshold and the EMA reference must be
 ///      exactly as they were, with no half-applied adjustment left behind.
 ///
 ///      Two modes, and both are worth running:
@@ -400,7 +400,7 @@ contract GasGriefingReceiver {
 ///          reverts. Assert state is untouched.
 ///        - `swallow = true`: the attacker catches it and the swap COMPLETES.
 ///          This is the dangerous one. A trade really did happen, and if
-///          `liquidate()` had written anything before failing, that write
+///          `swapBack()` had written anything before failing, that write
 ///          survives. Assert the same state is untouched here too.
 ///
 ///      Modelled on `BandProofTrader.sol` from the Hardhat project: pay the
@@ -414,7 +414,7 @@ contract SwapCallbackReentrant {
     address public taxToken;
     bool public swallow;
 
-    /// @notice Set once the inner `liquidate()` has actually been attempted, so
+    /// @notice Set once the inner `swapBack()` has actually been attempted, so
     ///         a test cannot pass because the reentrancy never fired.
     bool public reentryAttempted;
     bool public reentryReverted;
@@ -443,14 +443,14 @@ contract SwapCallbackReentrant {
 
         reentryAttempted = true;
         if (swallow) {
-            try IArkTaxToken(taxToken).liquidate() returns (uint256) {
+            try IArkTaxToken(taxToken).swapBack() returns (uint256) {
                 reentryReverted = false;
             } catch (bytes memory err) {
                 reentryReverted = true;
                 reentryError = err;
             }
         } else {
-            IArkTaxToken(taxToken).liquidate();
+            IArkTaxToken(taxToken).swapBack();
         }
 
         IUniswapV3Pool pool = IUniswapV3Pool(msg.sender);

@@ -52,7 +52,7 @@ library ArkUnits {
     ///         was left over.
     /// @dev Use before any swap or approve: send `spendableNative18`, keep
     ///      `dustNative18` on the books so it is neither double-counted nor lost.
-    ///      It will be swept into a later liquidation once enough accumulates.
+    ///      It will be swept into a later swap-back once enough accumulates.
     function splitDust(uint256 amountNative18)
         internal
         pure
