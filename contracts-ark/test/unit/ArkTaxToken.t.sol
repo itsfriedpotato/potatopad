@@ -241,9 +241,23 @@ contract MockCustodyRouter is IUniswapV3SwapCallback {
 
 contract MockTaxProcessor {
     uint256 public receivedNative18;
+    uint256 public dispatchCalls;
+    bool public dispatchReverts;
+
+    function setDispatchReverts(bool v) external {
+        dispatchReverts = v;
+    }
 
     function processTax() external payable {
         receivedNative18 += msg.value;
+    }
+
+    /// @dev The real one pushes to a creator wallet and swaps the burn bucket,
+    ///      so it has plenty of ways to fail. `dispatchReverts` stands in for
+    ///      all of them.
+    function dispatch() external {
+        require(!dispatchReverts, "dispatch boom");
+        ++dispatchCalls;
     }
 
     receive() external payable {}
@@ -1114,7 +1128,7 @@ contract ArkTaxTokenTest is Test {
         assertGt(processor.receivedNative18(), 0);
     }
 
-    function test_swapBack_slippageFloorRejectsASandwich() public {
+    function test_swapBack_fillFloorRejectsABadFill() public {
         _fundAccumulator(5_000_000e18);
         pool.setHaircutBps(8_400); // just under the 85% floor
         vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
@@ -1125,7 +1139,7 @@ contract ArkTaxTokenTest is Test {
     ///      impact, so 90% at the pool is ~88% of spot at the token - comfortably
     ///      over the floor, where 84% is not. That gap is the guard's real
     ///      working range.
-    function test_swapBack_slippageFloorAcceptsNormalExecution() public {
+    function test_swapBack_fillFloorAcceptsANormalFill() public {
         _fundAccumulator(5_000_000e18);
         pool.setHaircutBps(9_000);
         uint256 proceeds = token.swapBack();
@@ -1201,7 +1215,7 @@ contract ArkTaxTokenTest is Test {
         token.swapBack();
 
         uint256 potBefore = token.accumulatedTax();
-        uint256 proceeds = token.swapBack(1_000_000e18);
+        uint256 proceeds = token.swapBack(1_000_000e18, 0);
 
         assertGt(proceeds, 0, "sized call returned nothing");
         assertEq(potBefore - token.accumulatedTax(), 1_000_000e18, "wrong slice sold");
@@ -1231,13 +1245,13 @@ contract ArkTaxTokenTest is Test {
     function test_swapBack_sizedCallStillRequiresTheThreshold() public {
         _fundAccumulator(token.swapBackThreshold() - 1);
         vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
-        token.swapBack(1_000e18);
+        token.swapBack(1_000e18, 0);
     }
 
     function test_swapBack_zeroSizeReverts() public {
         _fundAccumulator(5_000_000e18);
         vm.expectRevert(ArkErrors.NothingToSwapBack.selector);
-        token.swapBack(0);
+        token.swapBack(0, 0);
     }
 
     function test_swapBack_isNonReentrant() public {
@@ -1275,6 +1289,65 @@ contract ArkTaxTokenTest is Test {
         uint256 bounty = (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
         assertEq(processor.receivedNative18(), proceeds + 7e18 - bounty, "stranded native stuck");
         assertEq(address(token).balance, 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // JIT dividend capture, and the caller's own floor
+    // -----------------------------------------------------------------------
+
+    /// @dev Between a swap-back and whoever calls `dispatch()` next, the pending
+    ///      dividend deposit is an unowned prize: buy just before the dispatch,
+    ///      take a pro-rata share of a deposit you contributed nothing to, sell
+    ///      straight after. The float that needs is proportional to the
+    ///      undispatched pot, so it grows the longer nobody calls it.
+    ///      Dispatching here caps the prize at one swap-back of accrual.
+    function test_swapBack_dispatchesImmediatelyToCapTheJitPrize() public {
+        _fundAccumulator(5_000_000e18);
+        assertEq(processor.dispatchCalls(), 0);
+
+        token.swapBack();
+
+        assertEq(processor.dispatchCalls(), 1, "dispatch was not called");
+        assertGt(processor.receivedNative18(), 0, "proceeds never arrived");
+    }
+
+    /// @dev The try/catch is mandatory, not defensive. `dispatch` pushes to a
+    ///      creator wallet and swaps the burn bucket; if any of that reverting
+    ///      could revert the swap-back, a griefer could seal the tax pot's only
+    ///      exit by making one destination fail.
+    function test_swapBack_survivesARevertingDispatch() public {
+        _fundAccumulator(5_000_000e18);
+        processor.setDispatchReverts(true);
+
+        vm.expectEmit(false, false, false, false, address(token));
+        emit ArkTaxToken.DispatchFailed();
+        uint256 proceeds = token.swapBack();
+
+        assertGt(proceeds, 0, "swap-back must still succeed");
+        assertEq(token.accumulatedTax(), 0, "pot must still have drained");
+        assertGt(processor.receivedNative18(), 0, "proceeds must still have moved");
+        assertEq(processor.dispatchCalls(), 0, "dispatch should have failed, not run");
+    }
+
+    function test_swapBack_minOutRevertsWhenProceedsFallShort() public {
+        // 5M tokens at the fixture's $0.0001 is about $500 of value.
+        _fundAccumulator(5_000_000e18);
+
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        token.swapBack(type(uint256).max, 1_000e18);
+
+        uint256 proceeds = token.swapBack(type(uint256).max, 100e18);
+        assertGt(proceeds, 100e18, "a floor the fill clears must pass");
+    }
+
+    /// @dev `minOut` only ever tightens. A caller cannot pass 0 to slip past the
+    ///      automatic fill floor, which is what makes it safe to expose at all.
+    function test_swapBack_minOutCannotLoosenTheFillFloor() public {
+        _fundAccumulator(5_000_000e18);
+        pool.setHaircutBps(8_400); // under the fill floor
+
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        token.swapBack(type(uint256).max, 0);
     }
 
     // -----------------------------------------------------------------------

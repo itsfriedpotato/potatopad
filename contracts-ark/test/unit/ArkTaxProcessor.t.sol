@@ -747,6 +747,97 @@ contract ArkTaxProcessorTest is Test {
         assertEq(p.totalClaimable(), 0);
     }
 
+    // ------------------------------------------------ blocklist recovery --
+
+    /// @notice Audit item 5. `creatorWallet` is fixed forever with no setter,
+    ///         which is correct - but a blocklisted one makes the push park and
+    ///         the parked claim revert, and the money is then gone for good.
+    /// @dev The fix must NOT be a `setCreatorWallet`: that is the owner power
+    ///      over the fee stream section 10 forbids. Only the destination itself
+    ///      can move its own already-parked funds.
+    function test_ClaimTo_RescuesAParkedPayoutForABlocklistedDestination() public {
+        RejectingWallet blocked = new RejectingWallet();
+        ArkTaxProcessor p =
+            _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+
+        vm.deal(address(this), 1_000 ether);
+        p.processTax{value: 1_000 ether}();
+        p.dispatch();
+
+        // Parked, and the ordinary pull cannot land it either.
+        assertEq(p.claimable(address(blocked)), 475 ether);
+        vm.expectRevert(ArkTaxProcessor.PayoutFailed.selector);
+        p.claim(address(blocked));
+
+        // The destination signs for itself and nominates a reachable address.
+        vm.prank(address(blocked));
+        assertEq(p.claimTo(creator), 475 ether);
+
+        assertEq(creator.balance, 475 ether);
+        assertEq(p.claimable(address(blocked)), 0);
+        assertEq(p.totalClaimable(), 0);
+    }
+
+    /// @dev The immutability promise survives: this moves value already parked,
+    ///      never where the next dispatch sends money.
+    function test_ClaimTo_DoesNotChangeWhereFutureTaxIsSent() public {
+        RejectingWallet blocked = new RejectingWallet();
+        ArkTaxProcessor p =
+            _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+
+        vm.deal(address(this), 2_000 ether);
+        p.processTax{value: 1_000 ether}();
+        p.dispatch();
+        vm.prank(address(blocked));
+        p.claimTo(creator);
+
+        // Next round still targets the original wallet and still parks there.
+        p.processTax{value: 1_000 ether}();
+        p.dispatch();
+
+        assertEq(p.creatorWallet(), address(blocked), "the wallet moved");
+        assertEq(p.claimable(address(blocked)), 475 ether, "future tax was redirected");
+        assertEq(creator.balance, 475 ether, "nominee received future tax");
+    }
+
+    function test_ClaimTo_CannotTouchAnotherAccountsParkedFunds() public {
+        RejectingWallet blockedCreator = new RejectingWallet();
+        RejectingWallet blockedTreasury = new RejectingWallet();
+        ArkTaxProcessor p = _deploy(
+            address(tracker), address(blockedCreator), address(blockedTreasury), FEE_BPS, 5000, 3000, 2000
+        );
+
+        vm.deal(address(this), 1_000 ether);
+        p.processTax{value: 1_000 ether}();
+        p.dispatch();
+
+        vm.prank(address(blockedCreator));
+        p.claimTo(creator);
+
+        // The treasury's parked cut is untouched.
+        assertEq(p.claimable(address(blockedTreasury)), 50 ether);
+        assertEq(creator.balance, 475 ether);
+    }
+
+    function test_ClaimTo_RevertsWithNothingParked() public {
+        vm.prank(creator);
+        vm.expectRevert(ArkTaxProcessor.NothingToClaim.selector);
+        processor.claimTo(treasury);
+    }
+
+    function test_ClaimTo_RevertsOnTheZeroDestination() public {
+        RejectingWallet blocked = new RejectingWallet();
+        ArkTaxProcessor p =
+            _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        vm.deal(address(this), 1_000 ether);
+        p.processTax{value: 1_000 ether}();
+        p.dispatch();
+
+        vm.prank(address(blocked));
+        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        p.claimTo(address(0));
+    }
+
     // ----------------------------------------------------------------- burn --
 
     function test_Burn_BuysAndSendsStraightToDead() public {
@@ -789,13 +880,13 @@ contract ArkTaxProcessorTest is Test {
 
     function test_Burn_ExecuteBurnIsSelfOnly() public {
         vm.expectRevert(ArkTaxProcessor.OnlySelf.selector);
-        processor.executeBurn(1 ether);
+        processor.executeBurn(1 ether, 0);
     }
 
     function test_Burn_PortalPathIsAnExplicitStub() public {
         vm.prank(address(processor));
         vm.expectRevert(ArkTaxProcessor.NotImplemented.selector);
-        processor.executeBurn(1 ether);
+        processor.executeBurn(1 ether, 0);
     }
 
     /// @dev A sandwich that halves the fill must not drain the burn pot; the bot
@@ -966,7 +1057,7 @@ contract ArkTaxProcessorTest is Test {
         assertEq(creator.balance, 475 ether, "and the rest still dispatched");
 
         vm.expectRevert(ArkTaxProcessor.PoolTooThinToBurn.selector);
-        processor.burnSlice(1 ether);
+        processor.burnSlice(1 ether, 0);
     }
 
     // ---------------------------------------------------------- burn: slice --
@@ -977,7 +1068,7 @@ contract ArkTaxProcessorTest is Test {
 
         uint256 before = processor.burnBucket();
         vm.prank(address(0xDEADBEEF)); // permissionless
-        (uint256 spent, uint256 burned) = processor.burnSlice(5 ether);
+        (uint256 spent, uint256 burned) = processor.burnSlice(5 ether, 0);
 
         assertEq(spent, 5 ether);
         assertGt(burned, 0);
@@ -989,17 +1080,59 @@ contract ArkTaxProcessorTest is Test {
         _graduateThin(1e16);
         _pay(1_000 ether);
 
-        (uint256 spent,) = processor.burnSlice(type(uint256).max);
+        (uint256 spent,) = processor.burnSlice(type(uint256).max, 0);
 
         // Asked for everything, got the depth budget.
         assertApproxEqRel(spent, _budget6(_usdcReserve6()) * 1e12, 1e15);
         assertGt(processor.burnBucket(), 0);
     }
 
+    /// @notice Audit item 4. A caller-supplied bound must TIGHTEN the guard, not
+    ///         replace it.
+    function test_BurnSlice_CallerBoundIsEnforcedOnTopOfTheSpotFloor() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+
+        uint256 wouldGet = (10 ether / 1e12) * TOKENS_PER_USDC6;
+
+        // A bound above what the swap returns rejects it, even though the spot
+        // floor alone would have passed.
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        processor.burnSlice(10 ether, wouldGet + 1);
+
+        // At exactly what it returns, it lands.
+        (, uint256 burned) = processor.burnSlice(10 ether, wouldGet);
+        assertEq(burned, wouldGet);
+    }
+
+    /// @dev The half that matters on a permissionless entry point: `0` is what a
+    ///      lazy integrator passes, and it must not switch the protocol's own
+    ///      floor off.
+    function test_BurnSlice_ZeroBoundDoesNotDisableTheSpotFloor() public {
+        _graduate(true, 1, 2); // sandwiched to 50% of the quoted price
+        _pay(1_000 ether);
+
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        processor.burnSlice(10 ether, 0);
+
+        assertEq(processor.burnBucket(), 285 ether, "nothing should have moved");
+    }
+
+    /// @dev `dispatch` has no caller to supply a bound, so it must keep getting
+    ///      the spot floor by itself.
+    function test_Dispatch_StillGetsTheSpotFloorWithNoCallerBound() public {
+        _graduate(true, 1, 2);
+        _pay(1_000 ether);
+
+        processor.dispatch(); // swallows the failure, retains the bucket
+        assertEq(token.balanceOf(ArkConstants.DEAD), 0);
+        assertEq(processor.burnBucket(), 285 ether);
+    }
+
     function test_BurnSlice_RevertsWhenThereIsNothingToBurn() public {
         _graduate(true, 1, 1);
         vm.expectRevert(ArkTaxProcessor.NothingToBurn.selector);
-        processor.burnSlice(1 ether);
+        processor.burnSlice(1 ether, 0);
     }
 
     /// @dev Unlike {dispatch}, a caller-sized burn surfaces its failure.
@@ -1008,7 +1141,7 @@ contract ArkTaxProcessorTest is Test {
         _pay(1_000 ether);
 
         vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
-        processor.burnSlice(10 ether);
+        processor.burnSlice(10 ether, 0);
 
         // And nothing moved.
         assertEq(processor.burnBucket(), 285 ether);
@@ -1018,7 +1151,7 @@ contract ArkTaxProcessorTest is Test {
         _graduateThin(1e16);
         _pay(1_000 ether);
 
-        processor.burnSlice(1 ether);
+        processor.burnSlice(1 ether, 0);
         assertEq(_tracked(), address(processor).balance, "burnSlice unbalanced the books");
     }
 

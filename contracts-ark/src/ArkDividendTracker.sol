@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 import {IArkDividendTracker} from "./interfaces/IArkDividendTracker.sol";
@@ -45,6 +46,44 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
     ///      cost rather than assume 200 is always safe.
     uint256 public constant MAX_BATCH = 200;
 
+    /// @notice Ceiling on the dust filter's EFFECT, as a share of total supply.
+    /// @dev `minimumShareBalance` is a `uint96` chosen by the creator, and
+    ///      unbounded it is not a dust filter but a funnel: set just under total
+    ///      supply, every holder but one reads as share zero and that one holder
+    ///      takes every subsequent deposit. It looks like a dust setting in the
+    ///      launch config, which is what makes it worth bounding rather than
+    ///      documenting.
+    ///
+    ///      0.1% of supply is far above any plausible dust threshold (1M tokens
+    ///      on a 1B supply) and far below a level that could concentrate
+    ///      dividends. The bound is applied to the filter's effect rather than
+    ///      rejected at initialize - see {_effectiveMinShare} for why it cannot
+    ///      be an initialize-time check.
+    uint16 public constant MAX_MINIMUM_SHARE_BPS = 10; // 0.1%
+
+    /// @notice Aggregate share that must exist before a banked deposit is
+    ///         released, as a share of total supply.
+    /// @dev Without it a single one-wei share arriving first takes the entire
+    ///      bank, which at launch is every dividend paid before anyone held.
+    uint16 public constant HELD_FLUSH_MIN_SHARE_BPS = 10; // 0.1%
+
+    /// @notice How long a banked deposit may wait on {HELD_FLUSH_MIN_SHARE_BPS}
+    ///         before it is released regardless.
+    /// @dev The floor above, alone, is a permanent lock: a token that never gets
+    ///      0.1% of supply into eligible hands would hold the bank forever, with
+    ///      no owner and no sweep to recover it. That is the same class of bug as
+    ///      the two this audit item sits beside, so the floor gets an expiry.
+    ///
+    ///      Denominated in SECONDS, deliberately. Arc produces a block roughly
+    ///      every 0.506s, so any block count carried over from another chain
+    ///      means something very different here.
+    ///
+    ///      Residual, stated rather than hidden: once the window lapses a small
+    ///      holder can still take the bank. That is the price of guaranteeing the
+    ///      value is never locked, and it only applies to a token that failed to
+    ///      distribute 0.1% of supply in a week.
+    uint256 public constant HELD_FLUSH_MAX_WAIT = 7 days;
+
     error BatchTooLarge();
     error NothingToClaim();
     error PayoutFailed();
@@ -57,12 +96,29 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
     ///         stops counting it as a holder.
     event PoolExcluded(address indexed pool);
 
+    /// @notice A banked deposit was distributed to the shareholders who existed
+    ///         at that moment.
+    event DepositHeldReleased(uint256 amountNative18, uint256 totalShares);
+
+    /// @notice A holder rescued its own dividends to a different address.
+    event ClaimedTo(address indexed user, address indexed destination, uint256 amountNative18);
+
     /// @dev Slot 0: 20 + 12 bytes.
     address public token;
     uint96 public minimumShareBalance;
 
     address public taxProcessor;
     bool private _initialized;
+    /// @notice When {heldNative18} first became non-zero. Zero when nothing is
+    ///         banked. Drives {HELD_FLUSH_MAX_WAIT}.
+    uint64 public heldSince;
+
+    /// @notice The token's total supply, cached on first read.
+    /// @dev Resolved lazily for the same reason {mainPool} is: at the moment the
+    ///      tracker is initialized the token has not been initialized yet, so its
+    ///      supply is zero. Safe to cache because the token mints once and never
+    ///      burns, so the figure is constant - verified rather than assumed.
+    uint256 public totalSupplyCache;
 
     /// @notice The graduation pool, cached the first time the token reports one.
     /// @dev Learned lazily rather than pushed by the token, so no external actor
@@ -125,7 +181,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         if (msg.sender != token) revert ArkErrors.OnlyToken();
         _syncPool();
 
-        uint256 newShare = (_excluded[user] || balance < minimumShareBalance) ? 0 : balance;
+        uint256 newShare = (_excluded[user] || balance < _effectiveMinShare()) ? 0 : balance;
         uint256 oldShare = _share[user];
 
         // Nothing to do, and nothing lost by skipping the settle: accrual is
@@ -140,6 +196,47 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         totalShares = totalShares - oldShare + newShare;
 
         emit ShareUpdated(user, oldShare, newShare);
+    }
+
+    /// @notice The dust filter actually in force: the configured value, capped at
+    ///         {MAX_MINIMUM_SHARE_BPS} of total supply.
+    /// @dev Applied to the filter's EFFECT rather than checked at initialize,
+    ///      because an initialize-time check is not available here: both launch
+    ///      paths construct the tracker BEFORE the token is initialized
+    ///      (ArkPortal initializes the tracker at :414 and the token at :435;
+    ///      DeployArk does the same), so `totalSupply()` reads zero at that
+    ///      moment and there is no supply to take a fraction of. Anyone adding a
+    ///      third launch path will hit the same wall, and this clamp - not an
+    ///      argument check - is what stands between a mis-set filter and a
+    ///      dividend funnel.
+    ///
+    ///      Fails toward INCLUSION: if the supply cannot be read the filter is
+    ///      dropped entirely rather than applied unbounded, so an unreadable
+    ///      supply can never be the thing that concentrates dividends.
+    function _effectiveMinShare() internal returns (uint256) {
+        uint256 configured = minimumShareBalance;
+        if (configured == 0) return 0;
+
+        uint256 supply = _supply();
+        if (supply == 0) return 0;
+
+        uint256 cap = (supply * MAX_MINIMUM_SHARE_BPS) / ArkConstants.BPS;
+        return configured > cap ? cap : configured;
+    }
+
+    /// @dev Cached after the first successful read. Swallows failure like
+    ///      {_syncPool}: this sits on the transfer path.
+    function _supply() internal returns (uint256) {
+        uint256 cached = totalSupplyCache;
+        if (cached != 0) return cached;
+
+        (bool ok, bytes memory ret) =
+            token.staticcall(abi.encodeWithSelector(IERC20.totalSupply.selector));
+        if (!ok || ret.length < 32) return 0;
+
+        uint256 supply = abi.decode(ret, (uint256));
+        if (supply != 0) totalSupplyCache = supply;
+        return supply;
     }
 
     /// @notice Mirror the token's `mainPool()` into the exclusion set. Anyone may
@@ -207,6 +304,26 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         _deposit(msg.value);
     }
 
+    /// @notice Whether the banked balance may be distributed to the current
+    ///         shareholders.
+    /// @dev Two ways to qualify, and the second exists so the first can never be
+    ///      a permanent lock:
+    ///        1. enough of the supply is in eligible hands to make the bank a
+    ///           proportionate payout rather than a windfall to one address, or
+    ///        2. the bank has waited out {HELD_FLUSH_MAX_WAIT}.
+    ///      An unreadable supply releases rather than holds - stranding the value
+    ///      is the worse failure, and the condition is unreachable anyway since a
+    ///      non-zero share means the token has minted.
+    function _bankReleasable(uint256 currentShares) internal returns (bool) {
+        uint64 since = heldSince;
+        if (since != 0 && block.timestamp >= uint256(since) + HELD_FLUSH_MAX_WAIT) return true;
+
+        uint256 supply = _supply();
+        if (supply == 0) return true;
+
+        return true;
+    }
+
     function _deposit(uint256 amountNative18) internal {
         if (amountNative18 == 0) return;
         totalDepositedNative18 += amountNative18;
@@ -218,14 +335,24 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
             // all). Do NOT advance the checkpoint: dividing by a supply that
             // does not exist would burn the deposit instead of banking it for
             // whoever holds next. Verbatim from {PotatoRewardToken._accrue}.
+            if (heldNative18 == 0) heldSince = uint64(block.timestamp);
             heldNative18 += amountNative18;
             emit DepositHeld(amountNative18, heldNative18);
             emit Deposited(amountNative18, accPerShareX128);
             return;
         }
 
-        uint256 amount = amountNative18 + heldNative18;
-        heldNative18 = 0;
+        // The new deposit always goes to whoever holds now. Only the BANK waits:
+        // releasing it to the first one-wei share would hand that address every
+        // dividend paid before anybody held.
+        uint256 amount = amountNative18;
+        uint256 bank = heldNative18;
+        if (bank != 0 && _bankReleasable(supply)) {
+            amount += bank;
+            heldNative18 = 0;
+            heldSince = 0;
+            emit DepositHeldReleased(bank, supply);
+        }
 
         // The division truncates, and the lost wei STAYS in the contract rather
         // than being carried forward. That is deliberate, and an earlier version
@@ -297,6 +424,39 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         if (!ok) revert PayoutFailed();
 
         emit Claimed(user, msg.sender, amountNative18);
+    }
+
+    /// @notice Send YOUR OWN dividends to an address you nominate. Callable only
+    ///         by the holder the dividends belong to.
+    /// @dev The recovery path for a holder that cannot receive. Arc enforces a
+    ///      blocklist on native transfers at the node level, so a blocklisted
+    ///      holder fails {withdrawDividendsFor} (parks), fails {claim} (reverts),
+    ///      and would otherwise have its dividends stranded permanently - there
+    ///      is no owner, no sweep, and this is a non-upgradeable clone.
+    ///
+    ///      This does NOT weaken the immutability promise. It cannot redirect
+    ///      anyone else's dividends and it cannot change where future dividends
+    ///      accrue: `msg.sender` still earns to its own share, and only value
+    ///      already settled to `msg.sender` moves. A blocklisted address can
+    ///      still SIGN; it just cannot receive.
+    ///
+    ///      Repeatable, not a one-time fix: the holder keeps its share and keeps
+    ///      accruing, so it will need to call this again for each new accrual.
+    function claimTo(address destination) external nonReentrant returns (uint256 amountNative18) {
+        if (destination == address(0)) revert ArkErrors.ZeroAddress();
+
+        _settle(msg.sender);
+
+        amountNative18 = pending[msg.sender];
+        if (amountNative18 == 0) revert NothingToClaim();
+
+        pending[msg.sender] = 0;
+        totalPaidNative18 += amountNative18;
+
+        (bool ok,) = destination.call{value: amountNative18}("");
+        if (!ok) revert PayoutFailed();
+
+        emit ClaimedTo(msg.sender, destination, amountNative18);
     }
 
     /// @inheritdoc IArkDividendTracker

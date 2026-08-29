@@ -59,6 +59,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
 
     event PayoutSent(address indexed to, uint256 amountNative18);
     event ParkedClaimed(address indexed to, uint256 amountNative18);
+    event ParkedClaimedTo(address indexed owner, address indexed destination, uint256 amountNative18);
     event DividendPushFailed(uint256 amountNative18);
     event BurnFailed(uint256 amountNative18);
     event Burned(uint256 spentNative18, uint256 tokensBurned);
@@ -236,7 +237,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         uint256 burnSpent;
         if (burnAmt != 0) {
             burnBucket -= burnAmt;
-            try this.executeBurn(burnAmt) returns (uint256 spent, uint256) {
+            try this.executeBurn(burnAmt, 0) returns (uint256 spent, uint256) {
                 burnSpent = spent > burnAmt ? burnAmt : spent;
                 burnBucket += burnAmt - burnSpent; // sub-1e12 remainder, see {ArkUnits}
             } catch {
@@ -265,6 +266,38 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         claimable[to] += amountNative18;
         totalClaimable += amountNative18;
         emit PayoutParked(to, amountNative18);
+    }
+
+    /// @notice Send YOUR OWN parked payout to an address you nominate. Callable
+    ///         only by the account the payout belongs to.
+    /// @dev The recovery path for a destination that cannot receive.
+    ///      `creatorWallet` and `treasury` are fixed at initialize with no
+    ///      setter, which is the immutability promise and stays. But Arc enforces
+    ///      a blocklist on native transfers at the node level, so if either is
+    ///      ever blocklisted the push fails, the amount parks in {claimable}, and
+    ///      {claim} then fails too - permanently unrecoverable, with no owner to
+    ///      fix it.
+    ///
+    ///      A `setCreatorWallet` would fix that and must NOT be added: a settable
+    ///      payout destination is exactly the "no owner function can change
+    ///      wallets" section 10 forbids, and it would hand whoever holds that
+    ///      power the entire fee stream. This is the narrow version - the
+    ///      DESTINATION redirects its own already-parked funds and nobody else's.
+    ///      Where future money is sent is still unchangeable by anyone. A
+    ///      blocklisted address can still SIGN; it just cannot receive.
+    function claimTo(address destination) external nonReentrant returns (uint256 amountNative18) {
+        if (destination == address(0)) revert ArkErrors.ZeroAddress();
+
+        amountNative18 = claimable[msg.sender];
+        if (amountNative18 == 0) revert NothingToClaim();
+
+        claimable[msg.sender] = 0;
+        totalClaimable -= amountNative18;
+
+        (bool ok,) = destination.call{value: amountNative18}("");
+        if (!ok) revert PayoutFailed();
+
+        emit ParkedClaimedTo(msg.sender, destination, amountNative18);
     }
 
     /// @notice Withdraw a parked payout to its owner. Permissionless - the money
@@ -311,7 +344,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      the realised ratio is 0.99/1.05 = 0.943, comfortably inside the floor,
     ///      and the cap scales WITH the reserve: a bucket that outgrows the pool
     ///      is simply spent over several dispatches instead of none.
-    function executeBurn(uint256 amountNative18)
+    function executeBurn(uint256 amountNative18, uint256 minTokensOut)
         external
         returns (uint256 spentNative18, uint256 tokensBurned)
     {
@@ -361,9 +394,14 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         // casting to 'uint256' is safe because outDelta <= 0 was just checked
         // forge-lint: disable-next-line(unsafe-typecast)
         tokensBurned = uint256(-outDelta);
+        // BOTH bounds, never one instead of the other. A caller-supplied minimum
+        // that REPLACED the spot floor would let `minTokensOut = 0` switch the
+        // protocol's own protection off on a permissionless entry point, and 0 is
+        // exactly what a lazy integrator passes. The caller can only tighten.
         if (tokensBurned < (expectedOut * ArkConstants.SLIPPAGE_FLOOR_BPS) / ArkConstants.BPS) {
             revert ArkErrors.SlippageFloorBreached();
         }
+        if (tokensBurned < minTokensOut) revert ArkErrors.SlippageFloorBreached();
 
         // casting to 'uint256' is safe because paidDelta >= 0 was just checked
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -383,7 +421,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      Unlike {dispatch} this does NOT swallow failures. A caller who names
     ///      a size wants to be told the swap missed the floor, not to have it
     ///      silently become a no-op.
-    function burnSlice(uint256 maxNative18)
+    function burnSlice(uint256 maxNative18, uint256 minTokensOut)
         external
         nonReentrant
         returns (uint256 spentNative18, uint256 tokensBurned)
@@ -393,7 +431,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         if (amount == 0) revert NothingToBurn();
 
         burnBucket -= amount;
-        (spentNative18, tokensBurned) = this.executeBurn(amount);
+        (spentNative18, tokensBurned) = this.executeBurn(amount, minTokensOut);
 
         // Same carry-forward as {dispatch}: `spentNative18` is the pool's actual
         // paidDelta, so whatever the cap or the 1e12 floor held back returns to

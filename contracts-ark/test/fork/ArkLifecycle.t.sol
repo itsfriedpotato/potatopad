@@ -176,16 +176,23 @@ contract ArkLifecycleTest is ArcPoolFixture {
         L.token.transfer(carol, aliceTokens / 4);
         assertGt(L.tracker.shareOf(carol), 0, "carol has no dividend share");
 
-        // Swap back: tax tokens become native USDC in the processor.
-        uint256 procBefore = address(L.processor).balance;
+        // Swap back: tax tokens become native USDC, and swapBack now DISPATCHES
+        // at the end of the same call. That is deliberate - it caps the
+        // just-in-time prize at one swap-back of accrual - and it means every
+        // downstream snapshot has to be taken BEFORE this call, not between it
+        // and the explicit dispatch below. Taking them after would measure a
+        // second dispatch that has nothing left to pay out, and the test would
+        // read as a regression when the flow is working.
         uint256 keeperBefore = keeper.balance;
+        uint256 creatorBefore = creator.balance;
+        uint256 treasuryBefore = treasury.balance;
+        uint256 deadBefore = L.token.balanceOf(ArkConstants.DEAD);
 
         vm.prank(keeper);
         uint256 proceeds = L.token.swapBack();
 
         assertGt(proceeds, 0, "swap-back returned nothing");
         assertEq(L.token.accumulatedTax(), 0, "accumulator not drained");
-        assertGt(address(L.processor).balance, procBefore, "processor was not funded");
         assertGt(keeper.balance, keeperBefore, "keeper bounty not paid");
 
         // Gross proceeds came through the 6dp view, so they must be an exact
@@ -203,11 +210,12 @@ contract ArkLifecycleTest is ArcPoolFixture {
         (uint256 c, uint256 b, uint256 d, uint256 t) = L.processor.buckets();
         assertEq(c + b + d + t, address(L.processor).balance, "buckets do not sum to balance");
 
-        // Dispatch: buckets pay out.
-        uint256 creatorBefore = creator.balance;
-        uint256 treasuryBefore = treasury.balance;
-        uint256 deadBefore = L.token.balanceOf(ArkConstants.DEAD);
-
+        // Called again on purpose. It is a no-op when swapBack's internal
+        // dispatch already cleared the buckets, and it must stay safe to call
+        // regardless, because it is permissionless and a keeper will call it
+        // blind. Asserting AFTER it, against snapshots taken before swapBack,
+        // proves the payouts happened somewhere in the flow without pinning
+        // which of the two calls delivered them.
         L.processor.dispatch();
 
         assertGt(creator.balance, creatorBefore, "creator unpaid");
@@ -413,7 +421,10 @@ contract ArkLifecycleTest is ArcPoolFixture {
         assertLt(ArkUnits.toNative18(expectedSpend6), burnBucket, "cap must bind, not the bucket");
 
         uint256 procBefore = address(L.processor).balance;
-        L.processor.burnSlice(type(uint256).max);
+        // 0 for the caller's own floor: this test measures what the SHARED cap
+        // lets through, so a second, tighter bound would be measuring itself.
+        // The processor's spot-derived 85% floor still applies underneath.
+        L.processor.burnSlice(type(uint256).max, 0);
         uint256 spent6 = ArkUnits.toUsdc6(procBefore - address(L.processor).balance);
 
         assertApproxEqRel(spent6, expectedSpend6, 0.001e18, "burn cap is not 5% of the USDC reserve");

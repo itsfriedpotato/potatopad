@@ -143,6 +143,11 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     /// @dev Emitted instead of reverting when the tracker misbehaves. See
     ///      {_trySetShare}: a revert here would revert the trade.
     event ShareSyncFailed(address indexed user);
+
+    /// @dev The processor refused the follow-on {IArkTaxProcessor-dispatch}. The
+    ///      swap-back itself still succeeded; the buckets are simply still
+    ///      sitting in the processor waiting for someone to call it.
+    event DispatchFailed();
     event OwnershipRenounced(address indexed previousOwner);
     event Graduated(address indexed pool);
 
@@ -393,7 +398,9 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
     /// @inheritdoc IArkTaxToken
     function swapBack() external nonReentrant returns (uint256 proceedsNative18) {
-        return _swapBack(type(uint256).max);
+        // No explicit floor on the permissionless path: an unattended keeper has
+        // no view on price, so the spot-derived fill floor is its only bound.
+        return _swapBack(type(uint256).max, 0);
     }
 
     /// @notice {swapBack}, with the caller choosing an upper bound on the slice.
@@ -420,11 +427,19 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///         and walk the threshold wherever the griefer wants inside its
     ///         clamp. The no-arg path is caller-independent, so it is the only
     ///         one allowed to feed the loop.
-    function swapBack(uint256 maxTokens) external nonReentrant returns (uint256 proceedsNative18) {
-        return _swapBack(maxTokens);
+    /// @param minOutNative18 Caller's own floor on proceeds. Only ever TIGHTENS:
+    ///        the spot-derived fill floor below still applies in full, so a sized
+    ///        call can never be used to slip past it. Pass 0 to rely on the
+    ///        automatic floor alone.
+    function swapBack(uint256 maxTokens, uint256 minOutNative18)
+        external
+        nonReentrant
+        returns (uint256 proceedsNative18)
+    {
+        return _swapBack(maxTokens, minOutNative18);
     }
 
-    function _swapBack(uint256 maxTokens) private returns (uint256 proceedsNative18) {
+    function _swapBack(uint256 maxTokens, uint256 minOutNative18) private returns (uint256 proceedsNative18) {
         if (!graduated) revert ArkErrors.PoolNotSet();
 
         // The trigger is unchanged by sizing: a sized call is the same
@@ -441,6 +456,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // 1e12 the size, so proceeds are always an exact 1e12 multiple and go
         // straight back out as `{value:}`.
         proceedsNative18 = receivedUsdc6.toNative18();
+        if (proceedsNative18 < minOutNative18) revert ArkErrors.SlippageFloorBreached();
 
         uint256 bountyNative18 = (proceedsNative18 * ArkConstants.SWAPBACK_BOUNTY_BPS) / ArkConstants.BPS;
 
@@ -464,6 +480,29 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         IArkTaxProcessor(taxProcessor).processTax{value: address(this).balance}();
 
         emit SwappedBack(soldTokens, proceedsNative18, msg.sender, bountyNative18);
+
+        // Dispatch immediately, so the dividend bucket is never left sitting as
+        // an unowned prize.
+        //
+        // Between a swap-back and whoever calls `dispatch()` next, the pending
+        // dividend deposit belongs to nobody in particular: anyone can buy just
+        // before the dispatch, take a pro-rata share of a deposit they
+        // contributed nothing to, and sell straight after. The float that play
+        // needs is proportional to the undispatched pot, so the incentive grows
+        // the longer nobody calls it. Dispatching here caps the prize at a single
+        // swap-back of accrual - about $10 at the trigger - which is not worth
+        // anyone's float.
+        //
+        // try/catch is mandatory, not defensive. `dispatch` pushes to a creator
+        // wallet and swaps the burn bucket through the pool, and any of those
+        // failing must not revert the swap-back: that would let a griefer seal
+        // the tax pot's only exit by making one destination fail. The processor
+        // parks failures internally for exactly this reason; this is the same
+        // guarantee one level up.
+        try IArkTaxProcessor(taxProcessor).dispatch() {}
+        catch {
+            emit DispatchFailed();
+        }
     }
 
     /// @dev The swap half of {swapBack}, split out only because the whole thing

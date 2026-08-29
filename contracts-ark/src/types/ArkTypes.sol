@@ -43,7 +43,17 @@ library ArkConstants {
     uint16 internal constant SWAPBACK_BOUNTY_BPS = 50; // 0.5%
 
     /// @dev A swap-back reverts if it returns less than this share of the
-    ///      output implied by the pool's pre-swap price. Anti-sandwich.
+    ///      output implied by the pool's pre-swap price.
+    ///
+    ///      This is a FILL-QUALITY check, and calling it sandwich protection -
+    ///      as this comment used to - describes a protection that does not
+    ///      exist. The benchmark is derived from `sqrtPriceX96` read in the same
+    ///      call as the swap, so a sandwicher's front-run leg has ALREADY moved
+    ///      the price by the time the quote is taken, and the floor is computed
+    ///      against the moved price. What it does catch is a fill far worse than
+    ///      the pool's own posted state implied: thin depth past the tick, or a
+    ///      pool poisoned between blocks. That is worth having; it is just not
+    ///      the thing the old name promised.
     uint16 internal constant SLIPPAGE_FLOOR_BPS = 8_500; // 85%
 
     /// @dev Ceiling on how far ONE swap may push the pool price, as a fraction of

@@ -16,6 +16,14 @@ contract MockShareCaller {
     address public mainPool;
     bool public poolReverts;
 
+    /// @dev The tracker resolves supply lazily off this, because at initialize
+    ///      time the real token has not minted yet.
+    uint256 public totalSupply = 1_000_000_000e18;
+
+    function setTotalSupply(uint256 s) external {
+        totalSupply = s;
+    }
+
     function setMainPool(address pool) external {
         mainPool = pool;
     }
@@ -257,6 +265,11 @@ contract ArkDividendTrackerTest is Test {
 
     /// @dev The rule carried over verbatim from PotatoRewardToken._accrue.
     function test_Deposit_WithNoEligibleHoldersIsHeldNotBurnt() public {
+        // 0.1% of a 100k supply is 100e18, so alice's stake below clears the
+        // bank's release floor and this test keeps measuring banking, not the
+        // floor. Deposit and share stay numerically equal, so the X128 step is
+        // exact and the assertions can be.
+        token.setTotalSupply(100_000e18);
         _deposit(50 ether);
         _deposit(25 ether);
 
@@ -325,6 +338,120 @@ contract ArkDividendTrackerTest is Test {
         token.pushShare(address(t), alice, 10e18);
         assertEq(t.shareOf(alice), 10e18);
         assertEq(t.withdrawableDividendOf(alice), 0);
+    }
+
+    // ------------------------------------- the dust filter cannot be a funnel --
+
+    /// @notice Audit item 2. An unbounded `minimumShareBalance` set just under
+    ///         supply zeroes every holder but one, and that one takes every
+    ///         deposit. It looks like a dust setting in the launch config.
+    function test_MinimumShareBalance_CannotBeSetToFunnelEveryDeposit() public {
+        // 999.9M of a 1B supply: hostile, and indistinguishable from a typo.
+        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        t.initialize(address(token), processor, uint96(999_900_000e18));
+
+        token.pushShare(address(t), alice, 1_000_000e18); // 0.1% of supply
+        token.pushShare(address(t), bob, 500_000_000e18); // the intended funnel
+
+        // Clamped to 0.1% of supply, so the ordinary holder is still eligible.
+        assertEq(t.shareOf(alice), 1_000_000e18, "clamp did not apply");
+        assertEq(t.totalShares(), 501_000_000e18);
+
+        vm.deal(processor, 501 ether);
+        vm.prank(processor);
+        t.deposit{value: 501 ether}();
+
+        // Pro-rata, not a funnel: without the clamp alice reads 0 and bob takes
+        // all 501.
+        assertApproxEqAbs(t.withdrawableDividendOf(alice), 1 ether, 1);
+        assertApproxEqAbs(t.withdrawableDividendOf(bob), 500 ether, 1);
+    }
+
+    function test_MinimumShareBalance_LegitimateDustFilterIsUntouched() public {
+        // 1000 tokens on a 1B supply is far under the 0.1% cap, so it applies
+        // exactly as configured.
+        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        t.initialize(address(token), processor, uint96(1_000e18));
+
+        token.pushShare(address(t), alice, 999e18);
+        token.pushShare(address(t), bob, 1_000e18);
+
+        assertEq(t.shareOf(alice), 0, "dust filter stopped working");
+        assertEq(t.shareOf(bob), 1_000e18);
+    }
+
+    /// @dev The clamp is supply-relative, so it has to track the supply it is
+    ///      given rather than a hardcoded figure.
+    function test_MinimumShareBalance_ClampScalesWithSupply() public {
+        token.setTotalSupply(1_000e18); // a tiny-supply launch
+        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        t.initialize(address(token), processor, type(uint96).max);
+
+        // Cap is 0.1% of 1000e18 = 1e18, so a 1e18 holder is eligible.
+        token.pushShare(address(t), alice, 1e18);
+        assertEq(t.shareOf(alice), 1e18);
+    }
+
+    // ---------------------------------------------- the bank cannot be taken --
+
+    /// @notice Audit item 2, second half. `heldNative18` accrues while nobody
+    ///         holds; releasing it to the first one-wei share hands that address
+    ///         every dividend paid before anyone held.
+    function test_HeldBank_IsNotCapturedByAOneWeiShare() public {
+        _deposit(100 ether); // banked: nobody eligible yet
+        assertEq(tracker.heldNative18(), 100 ether);
+
+        // A single wei arrives first and deposits again.
+        _share(alice, 1);
+        _deposit(1 ether);
+
+        // The new deposit is alice's - she is the only holder - but the BANK is
+        // not, because 1 wei is nowhere near the release floor.
+        assertEq(tracker.heldNative18(), 100 ether, "bank was captured");
+        assertEq(tracker.withdrawableDividendOf(alice), 1 ether);
+    }
+
+    function test_HeldBank_ReleasesOnceRealHoldersExist() public {
+        _deposit(100 ether);
+        _share(alice, 1);
+        _deposit(1 ether);
+        assertEq(tracker.heldNative18(), 100 ether);
+
+        // 0.1% of the 1B supply clears the floor.
+        _share(bob, 1_000_000e18);
+        _deposit(0.000001 ether);
+
+        assertEq(tracker.heldNative18(), 0, "bank never released");
+        assertGt(tracker.withdrawableDividendOf(bob), 99 ether);
+    }
+
+    /// @notice The floor must not become a permanent lock. Three of this audit's
+    ///         findings are "value unrecoverable with no owner"; a release rule
+    ///         with no exit would be a fourth.
+    function test_HeldBank_CannotBeStrandedForever() public {
+        _deposit(100 ether);
+        _share(alice, 1); // never reaches the floor
+        _deposit(1 ether);
+        assertEq(tracker.heldNative18(), 100 ether, "premise: floor not met");
+
+        // Wait out the window.
+        vm.warp(block.timestamp + 7 days);
+        _deposit(1 ether);
+
+        assertEq(tracker.heldNative18(), 0, "bank stranded past the window");
+        assertGe(tracker.withdrawableDividendOf(alice), 100 ether);
+    }
+
+    function test_HeldBank_WindowRunsFromTheFirstHoldNotTheLast() public {
+        _deposit(50 ether);
+        vm.warp(block.timestamp + 6 days);
+        _deposit(50 ether); // a later top-up must not restart the clock
+
+        _share(alice, 1);
+        vm.warp(block.timestamp + 1 days + 1);
+        _deposit(1 ether);
+
+        assertEq(tracker.heldNative18(), 0, "clock restarted on the second hold");
     }
 
     // ------------------------------------------------------ pool exclusion --
@@ -533,6 +660,75 @@ contract ArkDividendTrackerTest is Test {
         assertEq(address(attacker).balance, 100 ether);
         assertEq(address(tracker).balance, 0);
         assertEq(tracker.withdrawableDividendOf(address(attacker)), 0);
+    }
+
+    // ------------------------------------------------ blocklist recovery --
+
+    /// @notice Audit item 5. A holder that cannot RECEIVE can still SIGN, so it
+    ///         rescues its own dividends to an address that can.
+    /// @dev Without this the value is unrecoverable: every other path pays the
+    ///      holder itself, and there is no owner, no sweep and no upgrade.
+    function test_ClaimTo_RescuesDividendsForAHolderThatCannotReceive() public {
+        RejectingHolder blocked = new RejectingHolder();
+        _share(address(blocked), 100e18);
+        _deposit(100 ether);
+
+        // Every existing path fails: capped push parks it, full-gas pull reverts.
+        assertEq(tracker.withdrawDividendsFor(address(blocked)), 0);
+        vm.expectRevert(ArkDividendTracker.PayoutFailed.selector);
+        tracker.claim(address(blocked));
+
+        // The holder signs for itself and nominates a reachable address.
+        vm.prank(address(blocked));
+        assertEq(tracker.claimTo(alice), 100 ether);
+
+        assertEq(alice.balance, 100 ether);
+        assertEq(tracker.withdrawableDividendOf(address(blocked)), 0);
+        assertEq(address(tracker).balance, 0);
+    }
+
+    /// @dev The narrowness is the point: it moves only the caller's own value.
+    function test_ClaimTo_CannotTouchAnotherHoldersDividends() public {
+        _share(alice, 100e18);
+        _share(bob, 100e18);
+        _deposit(200 ether);
+
+        vm.prank(bob);
+        assertEq(tracker.claimTo(carol), 100 ether);
+
+        // Bob moved bob's, not alice's.
+        assertEq(carol.balance, 100 ether);
+        assertEq(tracker.withdrawableDividendOf(alice), 100 ether);
+    }
+
+    /// @dev It redirects value ALREADY settled, never where future dividends
+    ///      accrue - so it is repeatable, not a permanent reassignment.
+    function test_ClaimTo_DoesNotRedirectFutureAccrual() public {
+        _share(alice, 100e18);
+        _deposit(100 ether);
+
+        vm.prank(alice);
+        tracker.claimTo(bob);
+        assertEq(bob.balance, 100 ether);
+
+        // Alice still holds her share and still earns to herself.
+        _deposit(100 ether);
+        assertEq(tracker.withdrawableDividendOf(alice), 100 ether);
+        assertEq(bob.balance, 100 ether, "future accrual was redirected");
+    }
+
+    function test_ClaimTo_RevertsWithNothingOwed() public {
+        vm.prank(alice);
+        vm.expectRevert(ArkDividendTracker.NothingToClaim.selector);
+        tracker.claimTo(bob);
+    }
+
+    function test_ClaimTo_RevertsOnTheZeroDestination() public {
+        _share(alice, 100e18);
+        _deposit(100 ether);
+        vm.prank(alice);
+        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        tracker.claimTo(address(0));
     }
 
     // ---------------------------------------------------------------- batch --
