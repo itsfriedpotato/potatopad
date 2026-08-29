@@ -22,6 +22,10 @@ type Launch = {
   ticker: string;
   name: string;
   marketCapUsdc6: bigint;
+  /// Traded value over the last 24h, both sides, in the 6dp USDC view. Derivable
+  /// on-chain from the pool's Swap events without an indexer, which matters here
+  /// because GeckoTerminal does not index Arc.
+  volume24hUsdc6: bigint;
   change24hBps: number;
   /// 0 to 10000. Reads 10000 on anything GRADUATED.
   boardingBps: number;
@@ -37,6 +41,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "ARARAT",
     name: "Mount Ararat",
     marketCapUsdc6: 12_430_000_000_000n,
+    volume24hUsdc6: 4226200000000n,
     change24hBps: 811,
     boardingBps: 10_000,
     status: "GRADUATED",
@@ -49,6 +54,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "PEPEA",
     name: "Pepe Aboard",
     marketCapUsdc6: 4_180_000_000_000n,
+    volume24hUsdc6: 877800000000n,
     change24hBps: 2_712,
     boardingBps: 10_000,
     status: "GRADUATED",
@@ -61,6 +67,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "SWOLE",
     name: "Swole Doge",
     marketCapUsdc6: 1_940_000_000_000n,
+    volume24hUsdc6: 1008800000000n,
     change24hBps: -643,
     boardingBps: 10_000,
     status: "GRADUATED",
@@ -73,6 +80,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "WOJAK",
     name: "Wojak’s Regret",
     marketCapUsdc6: 612_400_000_000n,
+    volume24hUsdc6: 73488000000n,
     change24hBps: 1_456,
     boardingBps: 7_840,
     status: "BOARDING",
@@ -85,6 +93,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "DOVE",
     name: "Olive Branch",
     marketCapUsdc6: 288_900_000_000n,
+    volume24hUsdc6: 182007000000n,
     change24hBps: 372,
     boardingBps: 5_120,
     status: "BOARDING",
@@ -97,6 +106,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "GRUMPY",
     name: "No.",
     marketCapUsdc6: 94_600_000_000n,
+    volume24hUsdc6: 7568000000n,
     change24hBps: -1_208,
     boardingBps: 2_360,
     status: "BOARDING",
@@ -109,6 +119,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "PUNK",
     name: "Punk in the Doorway",
     marketCapUsdc6: 41_200_000_000n,
+    volume24hUsdc6: 37492000000n,
     change24hBps: 5_904,
     boardingBps: 1_180,
     status: "BOARDING",
@@ -121,6 +132,7 @@ const LAUNCHES: readonly Launch[] = [
     ticker: "FLOOD",
     name: "Forty Days",
     marketCapUsdc6: 8_700_000_000n,
+    volume24hUsdc6: 2349000000n,
     change24hBps: -217,
     boardingBps: 290,
     status: "BOARDING",
@@ -224,6 +236,9 @@ export default function LaunchesPage() {
                 Market cap
               </th>
               <th scope="col" className="px-5 py-3 text-right font-semibold">
+                24h volume
+              </th>
+              <th scope="col" className="px-5 py-3 text-right font-semibold">
                 24h
               </th>
               <th scope="col" className="px-5 py-3 font-semibold">
@@ -250,6 +265,13 @@ export default function LaunchesPage() {
                 <td className="px-5 py-3 text-right align-middle">
                   <span className="text-[15px] tabular-nums text-bone">
                     {formatCompactUsd(t.marketCapUsdc6)}
+                  </span>
+                </td>
+                {/* Volume sits in muted rather than bone: it is context for the
+                    market cap beside it, not a headline number of its own. */}
+                <td className="px-5 py-3 text-right align-middle">
+                  <span className="text-[15px] tabular-nums text-muted">
+                    {formatCompactUsd(t.volume24hUsdc6)}
                   </span>
                 </td>
 

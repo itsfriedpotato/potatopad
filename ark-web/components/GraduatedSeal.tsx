@@ -8,6 +8,17 @@ type GraduatedSealProps = {
   /// 100-unit viewBox, so every ratio in here survives a size change and the
   /// token page can ask for the 96px variant without a second implementation.
   size?: number;
+  /// Hang the seal off the top-right corner of the nearest positioned ancestor,
+  /// as on a board card.
+  ///
+  /// Defaults to FALSE, and that default is deliberate. It used to be the only
+  /// behaviour, and absolute positioning with no positioned ancestor does not
+  /// fail visibly: the seal escapes its container and renders somewhere else
+  /// entirely, leaving an empty cell that reads as missing data rather than as a
+  /// layout bug. That cost two debugging sessions, once on the token page and
+  /// once on the launches table. Inline is what two of the three call sites
+  /// want, so inline is the default and the overlap is opt-in.
+  corner?: boolean;
 };
 
 /// The GRADUATED seal: a rotated, distressed rubber stamp that overlaps the
@@ -23,7 +34,7 @@ type GraduatedSealProps = {
 ///    dropped because the navbar mark already says it on every screen.
 /// 2. The centre carries the ark glyph the arcs displaced, between the two
 ///    rules the spec puts around the centre text.
-export function GraduatedSeal({uid, size = 58}: GraduatedSealProps) {
+export function GraduatedSeal({uid, size = 58, corner = false}: GraduatedSealProps) {
   const speckleId = `ark-seal-speckle-${uid}`;
   const wearId = `ark-seal-wear-${uid}`;
   const topArcId = `ark-seal-top-${uid}`;
@@ -39,10 +50,12 @@ export function GraduatedSeal({uid, size = 58}: GraduatedSealProps) {
       width={size}
       height={size}
       aria-hidden="true"
-      style={{top: -overhang, right: -overhang}}
+      style={corner ? {top: -overhang, right: -overhang} : undefined}
       // z-10 is on the card, not here: a later sibling card would otherwise
       // paint over the part of the seal that hangs into the grid gutter.
-      className="pointer-events-none absolute -rotate-12 text-gold opacity-[0.92]"
+      className={`pointer-events-none -rotate-12 text-gold opacity-[0.92] ${
+        corner ? "absolute" : ""
+      }`}
     >
       <defs>
         {/* Rubber stamps do not print evenly. One turbulence field, thresholded

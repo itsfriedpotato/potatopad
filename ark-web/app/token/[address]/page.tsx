@@ -2,7 +2,6 @@ import Image from "next/image";
 import type {Metadata} from "next";
 
 import {GraduatedSeal} from "@/components/GraduatedSeal";
-import {ProgressBar} from "@/components/ProgressBar";
 import {formatUsd, toUsdc6} from "@/lib/arc";
 import {CopyAddress} from "./CopyAddress";
 import {PriceChart, formatPrice, type PricePoint} from "./PriceChart";
@@ -54,8 +53,6 @@ const TOKEN = {
   sellTaxBps: 500,
   dividendAsset: "USDC",
   /// Tax sitting in the contract, waiting to be swapped into dividends.
-  liquidationCollectedUsdc6: 1_842_500_000n,
-  liquidationThresholdUsdc6: 2_500_000_000n,
 };
 
 /* --------------------------- derived, not authored -------------------------- */
@@ -70,8 +67,6 @@ const change24hPct = (Number(priceE18) / Number(openE18) - 1) * 100;
 // to come back off before toUsdc6 takes the value down to the 6dp scale.
 const ONE_TOKEN = 10n ** 18n;
 const marketCapUsdc6 = toUsdc6((priceE18 * TOKEN.totalSupply) / ONE_TOKEN);
-const liquidationPct =
-  Number((TOKEN.liquidationCollectedUsdc6 * 10_000n) / TOKEN.liquidationThresholdUsdc6) / 100;
 
 const signed = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
 
@@ -197,22 +192,6 @@ export default async function TokenPage({params}: {params: Promise<{address: str
               </p>
             </Card>
 
-            <Card>
-              <h2 className="font-display text-[19px] leading-none text-bone">Next liquidation</h2>
-              <p className="mt-5 text-[13px] leading-relaxed text-muted">
-                Collected tax is swapped to {TOKEN.dividendAsset} and paid out once it crosses{" "}
-                {formatUsd(TOKEN.liquidationThresholdUsdc6, 0)}.
-              </p>
-              {/* Same bar as BOARDING on the board page, by design: one gauge, two
-                  jobs, so progress toward anything reads the same way on The Ark. */}
-              <div className="mt-6">
-                <ProgressBar label="Next liquidation" pct={liquidationPct} />
-              </div>
-              <p className="mt-3 text-[13px] tabular-nums text-bone">
-                {formatUsd(TOKEN.liquidationCollectedUsdc6, 0)}
-                <span className="text-muted"> of {formatUsd(TOKEN.liquidationThresholdUsdc6, 0)} collected</span>
-              </p>
-            </Card>
           </div>
         </div>
 

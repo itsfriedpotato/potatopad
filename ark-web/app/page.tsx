@@ -211,7 +211,7 @@ function TokenCard({token}: {token: BoardToken}) {
       >
         {graduated && (
           <>
-            <GraduatedSeal uid={address} />
+            <GraduatedSeal uid={address} corner />
             {/* The seal is decorative once the card says this in text. */}
             <span className="sr-only">Graduated, this token has left the bonding curve.</span>
           </>
