@@ -315,6 +315,46 @@ The Ark has no equivalent, and on a single-sided launch at a $2,500 start FDV
 about $970 buys 30% of supply in the opening block. That belongs in the Portal
 work.
 
+## A note on tests that stop checking
+
+Three separate times in this project a check kept reporting success after it had
+stopped checking anything. Worth writing down, because none of the three failed,
+none was caught by the compiler, and all three were found by someone other than
+the author.
+
+1. **`test_Withdraw_GasHungryRecipientFailsSoftly`** asserted that a holder's
+   balance was *preserved* after a failed payout. It passed. The dividends were
+   permanently unreachable by anyone including the holder, which is the thing the
+   test existed to rule out. Preserved was never the property worth asserting;
+   payable was. It is now
+   `test_Withdraw_GasHungryRecipientIsUnreachableByEveryCappedPath`.
+
+2. **A `--skip 'script/*'` flag** was added while a file genuinely did not
+   compile, and then carried for several rounds after it was fixed. Every run
+   after that reported green while silently not building the deploy script at
+   all. A skip flag is a claim about the world that quietly stops being true.
+
+3. **A rename touched string literals inside an absence-test.**
+   `"liquidationCeiling()"` became `"swap-backCeiling()"`. That compiles, and the
+   test still passes, because it asserts those selectors are *absent* and a
+   mangled name is trivially absent. Its sibling corruption put a hyphen inside
+   an identifier and failed loudly at compile; this one was invisible precisely
+   because it was only in a string.
+
+The shared shape is an assertion whose *subject* can disappear while its form
+stays valid. A few habits that would have caught these:
+
+- Assert the property you actually care about, not the one that is easy to
+  observe. "Balance unchanged" and "holder can be paid" are not the same claim.
+- Mutation-test anything load-bearing. Every fix in this project is verified by
+  breaking the fix and watching the specific test fail; that is the only evidence
+  a test checks what its name says.
+- Treat a skip, an exclude or a filter as having an expiry. Re-check its premise
+  rather than inheriting it.
+- On any rename, **grep string literals separately from identifiers.**
+  Compilation protects the second and not the first, and absence-tests are where
+  the difference hurts.
+
 ## Known open risks
 
 Carried forward deliberately. None is a blocker for milestones 1 and 2, but each
