@@ -25,6 +25,9 @@ const DEAD = "0x000000000000000000000000000000000000dead";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const MAX_LOG_SPAN = 10_000n; // Arc's hard cap. Exceeding it fails the request.
+const V3_FACTORY = "0xf0db7b58379503491d857db50ac9ece64c653918";
+const USDC = "0x3600000000000000000000000000000000000000";
+const FEE_TIERS = [100, 500, 3000, 10000];
 
 const KNOWN = {
   "0x39654a85a4c05127f5fd6ed22caec077a0fb1377": "Uniswap NPM",
@@ -40,15 +43,32 @@ const KNOWN = {
 let RPC = "https://rpc.arc-scan.org";
 let rpcId = 0;
 
-async function rpc(method, params) {
-  const res = await fetch(RPC, {
-    method: "POST",
-    headers: {"content-type": "application/json"},
-    body: JSON.stringify({jsonrpc: "2.0", id: ++rpcId, method, params}),
-  });
-  const body = await res.json();
-  if (body.error) throw new Error(`${method}: ${body.error.message}`);
-  return body.result;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * One JSON-RPC call, with retries.
+ *
+ * A full holder scan is hundreds of calls, and the public Arc endpoint fails a
+ * few of them under that load with "could not complete this request". That is
+ * transient, so retrying is right; but the failure must still be able to end
+ * the run, because a holder report missing a page of transfers is worse than no
+ * report and must never be printed as if it were complete.
+ */
+async function rpc(method, params, attempt = 0) {
+  try {
+    const res = await fetch(RPC, {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({jsonrpc: "2.0", id: ++rpcId, method, params}),
+    });
+    const body = await res.json();
+    if (body.error) throw new Error(`${method}: ${body.error.message}`);
+    return body.result;
+  } catch (e) {
+    if (attempt >= 4) throw e;
+    await sleep(250 * 2 ** attempt); // 250ms, 500, 1s, 2s
+    return rpc(method, params, attempt + 1);
+  }
 }
 
 const call = (to, data) => rpc("eth_call", [{to, data}, "latest"]);
@@ -154,17 +174,39 @@ async function main() {
   const decimals = Number(BigInt(decRet));
   const totalSupply = BigInt(supRet);
 
-  // Contract-specific labels, best effort: a plain ERC-20 has none of these.
   const labels = {...KNOWN};
+
+  // The pool is the single most important thing to identify, because an
+  // unlabelled pool is counted as the largest HOLDER and inflates every
+  // concentration number. It also acquires in the launch block, so it gets
+  // reported as the top sniper.
+  //
+  // Do NOT find it by calling mainPool() on the token: only our own contract
+  // has that, so every third-party token silently falls through and the whole
+  // report is wrong while looking fine. This bug shipped once. Ask the FACTORY
+  // instead, which works for any token from any launchpad.
+  await Promise.all(
+    FEE_TIERS.map(async (fee) => {
+      try {
+        const data =
+          "0x1698ee82" +
+          token.slice(2).toLowerCase().padStart(64, "0") +
+          USDC.slice(2).padStart(64, "0") +
+          fee.toString(16).padStart(64, "0");
+        const a = addrFromWord(await call(V3_FACTORY, data));
+        if (a !== ZERO) labels[a] = `uniswap pool ${fee / 10000}%`;
+      } catch {}
+    })
+  );
+
+  // Ark-specific roles, best effort. A plain ERC-20 has none of these.
   const tryLabel = async (sig, label) => {
     try {
-      const r = await call(token, sig);
-      const a = addrFromWord(r);
-      if (a !== ZERO) labels[a] = label;
+      const a = addrFromWord(await call(token, sig));
+      if (a !== ZERO && !labels[a]) labels[a] = label;
     } catch {}
   };
   await Promise.all([
-    tryLabel("0xa5a302d3", "main pool"), // mainPool()
     tryLabel("0xf3635019", "tax processor"), // taxProcessor()
     tryLabel("0x2c1f5216", "dividend tracker"), // dividendTracker()
   ]);
@@ -220,6 +262,19 @@ async function main() {
     .filter(([, v]) => v > 0n)
     .sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0));
 
+  // Second net, for pools against something other than USDC, which the getPool
+  // sweep above cannot see. Only the top holders are probed: a pool small enough
+  // to fall outside them cannot distort concentration anyway.
+  await Promise.all(
+    holders.slice(0, 25).filter(([a]) => !labels[a]).map(async ([a]) => {
+      try {
+        if ((await rpc("eth_getCode", [a, "latest"])) === "0x") return; // EOA
+        const fac = addrFromWord(await call(a, "0xc45a0155")); // factory()
+        if (fac === V3_FACTORY) labels[a] = "uniswap pool (other pair)";
+      } catch {}
+    })
+  );
+
   // Circulating excludes the addresses that cannot sell into the market.
   const excluded = new Set(
     Object.entries(labels)
@@ -265,6 +320,21 @@ async function main() {
   console.log(`  ${name} ($${symbol})   ${token}`);
   console.log(`  supply ${fmtTokens(totalSupply, decimals)}   holders ${holders.length}   transfers ${logs.length}`);
   console.log(`  deployed at block ${mintBlock ?? "?"}, scanned to ${latest}`);
+
+  // Say out loud whether a pool was identified. An unlabelled pool is counted as
+  // the largest holder and as circulating supply, which silently inflates every
+  // concentration figure and reports the pool itself as the top sniper. That is
+  // exactly what happened before the pool lookup went through the factory, and
+  // the output looked perfectly reasonable while being wrong. If this line ever
+  // reads "none", the numbers below are not trustworthy.
+  const poolLabels = Object.entries(labels).filter(([, l]) => /uniswap pool/.test(l));
+  const poolsHeld = poolLabels.filter(([a]) => (bal.get(a) ?? 0n) > 0n);
+  if (poolsHeld.length === 0) {
+    console.log("  pools: NONE IDENTIFIED - concentration below is probably overstated,");
+    console.log("         because an unlabelled pool counts as the top holder");
+  } else {
+    console.log(`  pools: ${poolsHeld.map(([a, l]) => `${l} ${a.slice(0, 10)}…`).join(", ")} (excluded)`);
+  }
   console.log("");
   console.log("  " + "addr".padEnd(44) + "balance".padStart(20) + "  %supply  %circ   first seen");
   console.log("  " + "-".repeat(96));
