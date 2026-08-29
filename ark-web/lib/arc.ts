@@ -39,6 +39,14 @@ export function formatUsd(usdc6: bigint, dp = 2): string {
 
 export function formatCompactUsd(usdc6: bigint): string {
   const n = Number(usdc6) / 1e6;
+  // Above a trillion the number is not a market cap, it is an artefact: a token
+  // priced off a pool holding a few cents produces an arbitrarily large figure,
+  // and `toFixed` starts returning exponential notation past 1e21, so the cell
+  // rendered literally as "$1e+25B". Name it instead of printing it. The index
+  // gates these out by pool depth before they reach here; this is the backstop
+  // for the one that gets through, and it must not look like a real number.
+  if (n >= 1e15) return `over $1,000T`;
+  if (n >= 1e12) return `$${(n / 1e12).toFixed(1)}T`;
   if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
   if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;

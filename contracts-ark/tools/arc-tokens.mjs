@@ -234,7 +234,7 @@ async function main() {
   }
 
   process.stderr.write(`  pricing ${byToken.size} tokens\n`);
-  const rows = [];
+  let rows = [];
   let done = 0;
 
   // Priced with a bounded worker pool rather than one token at a time. Each token
@@ -316,6 +316,28 @@ async function main() {
     );
   }
 
+  // Market cap from a pool with nothing in it is a fabricated number, and
+  // sorting descending puts the fabrications on top - the only rows anyone
+  // reads. This is not hypothetical: the first full run of this index led with
+  // PLT at a market cap of $768049679.7 BILLION, priced off a pool holding
+  // $1.64, and the next four rows were the same thing.
+  //
+  // The floor is measured, not guessed. Across 5,520 priced tokens the depth
+  // distribution is 985 with an empty pool, 2,045 under $1, 1,536 between $1
+  // and $10 - and every fabricated cap sat below $10. $100 is a step further
+  // out, and it is where the ordering stops contradicting itself: at $10 two
+  // tokens holding $20 and $45 outranked tokens with a thousand times the real
+  // liquidity, purely because nothing had moved their tick.
+  //
+  // Excluded rows are counted, not hidden. `totalPriced` keeps the honest
+  // denominator so the page can say what fraction of the chain it is showing.
+  const minLiquidityUsdc6 = BigInt(flag("--min-liquidity", "100")) * 1_000_000n;
+  const totalPriced = rows.length;
+  rows = rows.filter((r) => BigInt(r.liquidityUsdc6) >= minLiquidityUsdc6);
+  process.stderr.write(
+    `  ${rows.length} of ${totalPriced} clear the $${minLiquidityUsdc6 / 1_000_000n} liquidity floor\n`
+  );
+
   rows.sort((a, b) => {
     const d = BigInt(b.marketCapUsdc6) - BigInt(a.marketCapUsdc6);
     return d > 0n ? 1 : d < 0n ? -1 : 0;
@@ -325,6 +347,8 @@ async function main() {
     chainId: 5042,
     generatedAtBlock: String(latest),
     poolsScanned: allPools.length,
+    totalPriced,
+    minLiquidityUsdc6: minLiquidityUsdc6.toString(),
     tokens: topN > 0 ? rows.slice(0, topN) : rows,
   };
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));

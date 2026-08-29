@@ -24,6 +24,11 @@ type Index = {
   chainId: number;
   generatedAtBlock: string;
   poolsScanned: number;
+  /// How many tokens were priced BEFORE the liquidity floor was applied. Kept so
+  /// the page can name the denominator instead of implying the filtered count is
+  /// the whole chain.
+  totalPriced?: number;
+  minLiquidityUsdc6?: string;
   tokens: (ArcTokenRow & {decimals: number; totalSupply: string})[];
 };
 
@@ -49,6 +54,9 @@ function loadIndex(): Index | null {
 export default function TokensPage() {
   const index = loadIndex();
   const all = index?.tokens ?? [];
+  const floorLabel = index?.minLiquidityUsdc6
+    ? `$${(Number(BigInt(index.minLiquidityUsdc6)) / 1e6).toLocaleString("en-US")}`
+    : "$100";
   const rows: ArcTokenRow[] = all.slice(0, SHOW).map((t) => ({
     address: t.address,
     name: t.name,
@@ -74,20 +82,51 @@ export default function TokensPage() {
           {/* Both the scope and the staleness are stated up front. A market-cap
               table with no as-of block invites the reader to assume it is live,
               and this one is a periodic scan. */}
+          {/* One line of provenance, then the exclusions behind a disclosure.
+              Every one of these changes what a market cap means, so none of
+              them is dropped - but four stacked grey paragraphs pushed the
+              table itself below the fold, and a caveat nobody scrolls past is
+              not doing its job either. */}
           <p className="mt-3 text-[12px] text-muted/70">
-            {all.length.toLocaleString("en-US")} tokens priced from{" "}
-            {index.poolsScanned.toLocaleString("en-US")} pools, as of block{" "}
-            {Number(index.generatedAtBlock).toLocaleString("en-US")}. Tokens without a USDC pair are
-            left out: they trade, but there is no path to a dollar price and inventing one would
-            produce confident nonsense.
+            {all.length.toLocaleString("en-US")}
+            {index.totalPriced ? ` of ${index.totalPriced.toLocaleString("en-US")}` : ""} priced
+            tokens{" · "}
+            {index.poolsScanned.toLocaleString("en-US")} pools{" · "}block{" "}
+            {Number(index.generatedAtBlock).toLocaleString("en-US")}{" · "}Uniswap v3, pools holding
+            at least {floorLabel}
           </p>
+
+          <details className="group mt-2">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12px] text-muted/60 hover:text-bone
+                                focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi">
+              <span className="transition-transform group-open:rotate-90">›</span>
+              Why a token might be missing
+            </summary>
+            <ul className="mt-2 max-w-[78ch] list-disc space-y-1.5 pl-5 text-[12px] leading-relaxed text-muted/60">
+              <li>
+                Pools holding under {floorLabel} of USDC are left out. A cap priced off an empty
+                pool is fabricated, and sorted by size those land at the top: the unfiltered run led
+                with a token at $768 trillion billion, priced off $1.64.
+              </li>
+              <li>
+                Tokens without a USDC pair are left out. They trade, but there is no path to a
+                dollar price, and inventing one would produce confident nonsense.
+              </li>
+              <li>
+                Uniswap v3 only. A token with its liquidity on another venue will read low here, or
+                be missing.
+              </li>
+            </ul>
+          </details>
+
           <TokenIndex rows={rows} shown={rows.length} total={all.length} />
         </>
       ) : (
+        // Never instruct the reader to run our build step. The index is ours to
+        // produce; if it is missing that is our problem, and printing a command
+        // line at a visitor is an internal error message wearing a UI.
         <p className="mt-10 rounded-[8px] border border-line bg-[#1B1E24] px-5 py-4 text-[13px] text-muted">
-          The token index has not been built yet. Run{" "}
-          <code className="text-bone">node tools/arc-tokens.mjs --out ark-web/public/arc-tokens.json</code>{" "}
-          from <code className="text-bone">contracts-ark/</code>.
+          The index is being rebuilt. Check back shortly.
         </p>
       )}
     </main>

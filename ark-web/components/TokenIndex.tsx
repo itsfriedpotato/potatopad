@@ -21,11 +21,12 @@ export type ArcTokenRow = {
   createdBlock: number;
 };
 
-type Sort = "marketCap" | "liquidity" | "newest";
+type Sort = "marketCap" | "liquidity" | "price" | "newest";
 
 const SORTS: {id: Sort; label: string}[] = [
   {id: "marketCap", label: "Market cap"},
   {id: "liquidity", label: "Liquidity"},
+  {id: "price", label: "Price"},
   {id: "newest", label: "Newest"},
 ];
 
@@ -58,6 +59,10 @@ export function TokenIndex({rows, shown, total}: {rows: ArcTokenRow[]; shown: nu
     const by: Record<Sort, (a: ArcTokenRow, b: ArcTokenRow) => number> = {
       marketCap: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       liquidity: (a, b) => cmpBig(b.liquidityUsdc6, a.liquidityUsdc6),
+      price: (a, b) => cmpBig(b.priceUsdc6X18, a.priceUsdc6X18),
+      // Block height stands in for age. There is no timestamp in the index and
+      // Arc runs at a steady ~0.5s per block, so ordering by block IS ordering
+      // by age exactly; only the conversion to a wall-clock duration is missing.
       newest: (a, b) => b.createdBlock - a.createdBlock,
     };
     // Tie-break on address so equal rows keep a stable order across re-renders.
