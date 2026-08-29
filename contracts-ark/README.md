@@ -275,6 +275,43 @@ shifts silently rather than reverting, so the pool initialized at 1.5e7 times th
 intended price. On mainnet that is a permanent mispricing, unwound by arbitrage
 draining the position rather than by a redeploy.
 
+## Watching a launch: tools/holders.mjs
+
+```
+node tools/holders.mjs <token> [--rpc URL] [--from BLOCK] [--snipe N] [--json]
+```
+
+Who holds the token, how much of the supply, how much we hold, and whether it
+got sniped. No dependencies, no indexer, no API key.
+
+There is no holder list on-chain and Arc has no holder API, so this replays every
+Transfer log and derives the balances. Three Arc-specific things shape it:
+`eth_getLogs` is capped at a 10,000 block span so scans are paged (exceed it and
+the node refuses the whole request rather than truncating); native USDC transfers
+also emit Transfer logs from the EIP-7708 pseudo-address `0xffff...fffe`, so the
+filter must stay pinned to the token's own address; and the deploy block is found
+by bisecting on `eth_getCode`, which is about 25 requests instead of the 1,800+ a
+scan from genesis would need.
+
+**The replayed balances are checked against a live `balanceOf` for the top
+holders,** and a mismatch is reported loudly. A ledger that silently drifts is
+worse than no tool, and the usual cause is an over-narrow scan window, so the
+message tells you to re-run with `--from <deploy block>`.
+
+It labels what it can work out for itself: the pool, the tax processor, the
+dividend tracker, the burn address, the routers, and the deployer (identified as
+whoever received the mint). Concentration is reported against **circulating**,
+excluding the addresses that cannot sell into the market.
+
+`--snipe N` treats any non-deployer wallet that acquired within N blocks of the
+mint as a sniper and reports what share they took. Default 3.
+
+Worth knowing before the next launch: `ArkTaxToken` currently has **no anti-snipe
+cap**. potato.fm's token caps wallets at 2% of supply for the first 60 blocks;
+The Ark has no equivalent, and on a single-sided launch at a $2,500 start FDV
+about $970 buys 30% of supply in the opening block. That belongs in the Portal
+work.
+
 ## Known open risks
 
 Carried forward deliberately. None is a blocker for milestones 1 and 2, but each
