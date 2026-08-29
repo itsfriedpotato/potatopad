@@ -72,6 +72,7 @@ contract DeployArk is Script {
         uint256 seedUsdc6;
         address deployer;
         address treasury;
+        bool skipLpMint;
         TaxConfig cfg;
     }
 
@@ -91,6 +92,10 @@ contract DeployArk is Script {
         // which is why they are named for their scale and checked in preflight.
         p.seedTokens18 = vm.envOr("ARK_SEED_TOKENS", uint256(200_000_000e18));
         p.seedUsdc6 = vm.envOr("ARK_SEED_USDC", uint256(100e6));
+
+        // See the note in _launch. Defaults ON, because on Arc the in-process
+        // simulation cannot execute the mint at all.
+        p.skipLpMint = vm.envOr("ARK_SKIP_LP_MINT", true);
 
         p.cfg = TaxConfig({
             buyTaxBps: uint16(vm.envOr("ARK_BUY_TAX_BPS", uint256(500))),
@@ -184,7 +189,33 @@ contract DeployArk is Script {
         d.token.graduate();
 
         // 5. Seed the full-range position.
-        (d.tokenId, d.liquidity) = _mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+        //
+        // Skipped by default on Arc, and that is a property of the CHAIN rather
+        // than of this script. The NPM mint pulls USDC with `transferFrom`,
+        // which consults a blocklist precompile at 0x1800...0001 whose on-chain
+        // code is the single byte 0xef. The node implements it natively; revm
+        // cannot execute it, so `forge script` aborts its local run with
+        // OpcodeNotFound before anything is broadcast. A failed local run means
+        // forge never collects the transaction list, so --skip-simulation does
+        // not help either: there is nothing left to skip to.
+        //
+        // The mint is therefore sent separately, straight at the node, where the
+        // precompile is real. Everything above simulates cleanly because none of
+        // it moves USDC. Set ARK_SKIP_LP_MINT=false on a chain without this
+        // quirk to get the single-transaction deploy back.
+        if (p.skipLpMint) {
+            _approveForMint(address(d.token), p.seedTokens18, p.seedUsdc6);
+        } else {
+            (d.tokenId, d.liquidity) =
+                _mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+        }
+    }
+
+    /// @dev The approvals the deferred mint needs, done here so the follow-up is
+    ///      one `cast send` with no setup in front of it.
+    function _approveForMint(address token, uint256 tokenDesired18, uint256 usdcDesired6) internal {
+        IERC20(ArkUnits.USDC).approve(NPM, usdcDesired6);
+        IERC20(token).approve(NPM, tokenDesired18);
     }
 
     /// @dev `len` random uppercase letters, for a throwaway token's name and
@@ -326,6 +357,19 @@ contract DeployArk is Script {
         console2.log("creator/burn/div ", p.cfg.creatorBps, p.cfg.burnBps, p.cfg.dividendBps);
         console2.log("seed tokens (18dp)", p.seedTokens18);
         console2.log("seed USDC   (6dp) ", p.seedUsdc6);
+        if (p.skipLpMint) {
+            bool usdc0 = uint160(ArkUnits.USDC) < uint160(address(d.token));
+            console2.log("");
+            console2.log("LP NOT MINTED YET. Approvals are already in place; send the mint at the");
+            console2.log("node, where the USDC precompile is real.");
+            console2.log("  token0         ", usdc0 ? ArkUnits.USDC : address(d.token));
+            console2.log("  token1         ", usdc0 ? address(d.token) : ArkUnits.USDC);
+            console2.log("  amount0Desired ", usdc0 ? p.seedUsdc6 : p.seedTokens18);
+            console2.log("  amount1Desired ", usdc0 ? p.seedTokens18 : p.seedUsdc6);
+            console2.log("  tickLower      ", int256(MIN_FULL_TICK));
+            console2.log("  tickUpper      ", int256(MAX_FULL_TICK));
+            console2.log("  recipient      ", p.deployer);
+        }
         console2.log("");
         console2.log("The LP position is held by the deployer. There is no locker yet;");
         console2.log("that arrives with the Portal in milestone 3.");

@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+
+body {
+  background: #101318;
+  color: #B1B1A9;
+}
+
+/* The one component the brand actually hangs on. Gold fill on a dark track,
+   used for bonding-curve progress (BOARDING) and reused verbatim for the
+   next-liquidation bar on the token page. */
+.ark-bar { height: 3px; background: #1B1E24; border-radius: 2px; overflow: hidden; }
+.ark-bar > i { display: block; height: 100%; background: #C89848; }

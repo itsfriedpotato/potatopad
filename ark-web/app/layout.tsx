@@ -1,0 +1,32 @@
+import type {Metadata} from "next";
+import {Inter, Playfair_Display} from "next/font/google";
+import "./globals.css";
+import {Nav} from "@/components/Nav";
+
+const display = Playfair_Display({subsets: ["latin"], variable: "--font-display", display: "swap"});
+const sans = Inter({subsets: ["latin"], variable: "--font-sans", display: "swap"});
+
+export const metadata: Metadata = {
+  title: "The Ark",
+  description: "Every meme gets a seat.",
+};
+
+export default function RootLayout({children}: {children: React.ReactNode}) {
+  return (
+    <html lang="en" className={`${display.variable} ${sans.variable}`}>
+      <body className="font-sans bg-page text-bone antialiased">
+        <Nav />
+        {children}
+        <footer className="mx-auto max-w-[1180px] px-10 py-10 mt-16 border-t border-line
+                           flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted/70">
+          <span>The Ark. Unaudited. Nothing here is financial advice.</span>
+          <span className="ml-auto flex gap-6">
+            <a href="/" className="hover:text-bone">Board</a>
+            <a href="/launches" className="hover:text-bone">Launches</a>
+            <a href="/docs" className="hover:text-bone">Docs</a>
+          </span>
+        </footer>
+      </body>
+    </html>
+  );
+}
