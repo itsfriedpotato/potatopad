@@ -20,6 +20,14 @@ contract DeployArkHarness is DeployArk {
         _preflight(p);
     }
 
+    function label(uint256 salt, uint256 len) external view returns (string memory) {
+        return _randomLabel(salt, len);
+    }
+
+    function readParams() external view returns (Params memory) {
+        return _readParams();
+    }
+
     function priceFor(address token, uint256 tokenAmount18, uint256 usdcAmount6)
         external
         pure
@@ -170,5 +178,53 @@ contract DeployArkScriptTest is ArcPoolFixture {
         assertGt(a, 0, "no price for a token above USDC");
         assertGt(b, 0, "no price for a token below USDC");
         assertTrue(a != b, "orderings must not produce the same sqrtPrice");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                          RANDOM TEST-TOKEN LABELS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev A throwaway launch must not squat a real ticker or read as a product
+    ///      token. The trap this guards is specific to Arc: PREVRANDAO is always
+    ///      0 here, so the reflexive `block.prevrandao` seed would have produced
+    ///      the SAME label on every run, forever, and looked random while doing it.
+    function test_labelsAreUppercaseLettersOfTheRightLength() public view {
+        string memory sym = harness.label(2, 5);
+        bytes memory b = bytes(sym);
+        assertEq(b.length, 5, "wrong ticker length");
+        for (uint256 i = 0; i < b.length; i++) {
+            assertTrue(uint8(b[i]) >= 65 && uint8(b[i]) <= 90, "not an uppercase letter");
+        }
+    }
+
+    /// @dev Same block, same deployer: only the salt separates them. Without it
+    ///      the name and the ticker come out identical, which looks fine in a log
+    ///      line and is obviously wrong on a block explorer.
+    function test_nameAndTickerDoNotCollide() public view {
+        assertTrue(
+            keccak256(bytes(harness.label(1, 8))) != keccak256(bytes(harness.label(2, 5))),
+            "name and ticker derived identically"
+        );
+    }
+
+    /// @dev Randomness must not be sticky across launches, or the second test
+    ///      token collides with the first.
+    function test_labelsChangeBetweenBlocks() public {
+        string memory before = harness.label(1, 8);
+        vm.warp(block.timestamp + 12);
+        vm.roll(block.number + 1);
+        assertTrue(
+            keccak256(bytes(before)) != keccak256(bytes(harness.label(1, 8))), "label is frozen across blocks"
+        );
+    }
+
+    /// @dev Random is the DEFAULT, not the only option: a real launch still needs
+    ///      to name itself.
+    function test_envStillOverridesTheRandomLabels() public {
+        vm.setEnv("ARK_TOKEN_NAME", "The Ark");
+        vm.setEnv("ARK_TOKEN_SYMBOL", "ARK");
+        DeployArk.Params memory p = harness.readParams();
+        assertEq(p.name, "The Ark");
+        assertEq(p.symbol, "ARK");
     }
 }

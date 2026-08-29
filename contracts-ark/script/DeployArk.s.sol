@@ -77,8 +77,11 @@ contract DeployArk is Script {
 
     function _readParams() internal view returns (Params memory p) {
         p.deployer = msg.sender;
-        p.name = vm.envOr("ARK_TOKEN_NAME", string("Ark Test"));
-        p.symbol = vm.envOr("ARK_TOKEN_SYMBOL", string("ARKT"));
+        // Random by default, so a test launch cannot squat a real ticker or be
+        // mistaken for a product token. Override either with env when launching
+        // something real.
+        p.name = vm.envOr("ARK_TOKEN_NAME", _randomLabel(1, 8));
+        p.symbol = vm.envOr("ARK_TOKEN_SYMBOL", _randomLabel(2, 5));
         p.supply = vm.envOr("ARK_TOTAL_SUPPLY", uint256(1_000_000_000e18));
         p.arkFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(500)));
         p.treasury = vm.envOr("ARK_TREASURY", p.deployer);
@@ -182,6 +185,29 @@ contract DeployArk is Script {
 
         // 5. Seed the full-range position.
         (d.tokenId, d.liquidity) = _mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+    }
+
+    /// @dev `len` random uppercase letters, for a throwaway token's name and
+    ///      ticker.
+    ///
+    ///      NOT cryptographic randomness, and it does not need to be: the only
+    ///      job is "do not collide with, or impersonate, a real ticker". Worth
+    ///      knowing why the usual source is absent though - Arc's PREVRANDAO is
+    ///      ALWAYS 0 (see README, EVM differences), so `block.prevrandao` would
+    ///      silently produce the same label on every run. Seeded instead from
+    ///      timestamp, deployer, block number and chain id.
+    ///
+    ///      Deterministic within one block, which is why the two call sites pass
+    ///      different salts: without them the name and the ticker would come out
+    ///      identical.
+    function _randomLabel(uint256 salt, uint256 len) internal view returns (string memory) {
+        bytes32 seed =
+            keccak256(abi.encodePacked(block.timestamp, msg.sender, block.number, block.chainid, salt));
+        bytes memory out = new bytes(len);
+        for (uint256 i = 0; i < len; i++) {
+            out[i] = bytes1(uint8(65 + (uint8(seed[i % 32]) % 26))); // 'A'..'Z'
+        }
+        return string(out);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -289,6 +315,7 @@ contract DeployArk is Script {
         console2.log("");
         console2.log("=== The Ark: launch complete ===");
         console2.log("chain            ", block.chainid);
+        console2.log("name / symbol    ", p.name, p.symbol);
         console2.log("token            ", address(d.token));
         console2.log("processor        ", address(d.processor));
         console2.log("tracker          ", address(d.tracker));

@@ -202,6 +202,42 @@ the three implementations, clones all three before initializing any (they have a
 circular dependency), creates and prices the pool, registers it, graduates, and
 seeds a full-range position.
 
+### The deployer key
+
+Never paste it into a chat, and prefer not to put it on a command line where it
+lands in shell history. Two options, in order of preference.
+
+**Foundry keystore.** Encrypted at rest, and the key never exists in plaintext on
+disk or in history:
+
+```
+cast wallet import arkDeployer --interactive    # paste once, set a password
+cast wallet address --account arkDeployer       # fund THIS address
+forge script script/DeployArk.s.sol --rpc-url $ARC_RPC_URL   --broadcast --account arkDeployer --sender <that address>
+```
+
+It lives encrypted at `~/.foundry/keystores/arkDeployer`.
+
+**A gitignored `.env`.** Simpler, plaintext, and `contracts-ark/.gitignore`
+already covers `.env`:
+
+```
+ARK_DEPLOYER_KEY=0x...
+```
+
+then pass `--private-key $ARK_DEPLOYER_KEY`. Acceptable for a throwaway test
+wallet, not for one holding anything.
+
+### Token name and ticker
+
+Both default to **random uppercase letters** (8 for the name, 5 for the ticker),
+so a test launch cannot squat a real ticker or be mistaken for a product token.
+Set `ARK_TOKEN_NAME` / `ARK_TOKEN_SYMBOL` to override for a real launch.
+
+The seed is timestamp, deployer, block number and chain id, deliberately NOT
+`block.prevrandao`: on Arc that is always 0, so the reflexive choice would have
+produced the same label on every run while looking random.
+
 ```
 export ARC_RPC_URL=https://rpc.arc-scan.org
 export ARK_TOKEN_NAME="Ark Test"   ARK_TOKEN_SYMBOL="ARKT"
