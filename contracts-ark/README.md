@@ -195,6 +195,50 @@ of all-or-nothing means the pot always drains, just in more slices.
 `balanceOf(address(this))`. It never touches LP. The graduation LP position stays
 locked in the locker.
 
+## Deploying
+
+`script/DeployArk.s.sol` stands in for ArkPortal until milestone 3. It deploys
+the three implementations, clones all three before initializing any (they have a
+circular dependency), creates and prices the pool, registers it, graduates, and
+seeds a full-range position.
+
+```
+export ARC_RPC_URL=https://rpc.arc-scan.org
+export ARK_TOKEN_NAME="Ark Test"   ARK_TOKEN_SYMBOL="ARKT"
+export ARK_SEED_TOKENS=200000000000000000000000000   # 200M, 18dp
+export ARK_SEED_USDC=100000000                       # 100 USDC, 6dp
+forge script script/DeployArk.s.sol --rpc-url $ARC_RPC_URL   --broadcast --private-key $ARK_DEPLOYER_KEY
+```
+
+Everything else defaults: 500/500 bps tax, 3000/2000/5000 creator/burn/dividend,
+500 bps protocol fee, permanent duration, 1B supply. All overridable by env, and
+`_preflight` refuses to broadcast on the wrong chain, a broken allocation, an
+underfunded deployer, a seed larger than supply, or a seed that is not 1e12-clean.
+
+Cost is easy to misjudge in both directions. Gas is trivial, because the native
+asset IS USDC at 18 decimals: 1e18 wei is one dollar, so a ~5M gas deploy at 25
+gwei is about **12 cents**. The seed liquidity is the only real money.
+
+**There is no locker yet.** The LP position is minted to the deployer, because
+the locker arrives with the Portal in milestone 3. A token launched by this
+script is a test instrument, not something to point people at.
+
+### Do not try to rehearse this on anvil
+
+The obvious move is `anvil --fork-url` plus a broadcast, and it does not work.
+Anvil is revm, so it cannot execute Arc's `0xef` precompiles any more than a
+`forge test` fork can, and the run dies on the LP mint's USDC `transferFrom` for
+reasons that have nothing to do with the script. The shims that make USDC move
+are Foundry cheatcodes, so the only place the full sequence runs before mainnet
+is `test/fork/DeployArkScript.t.sol`, which drives the script's own code against
+real Arc state.
+
+That rehearsal is not ceremony. It caught a bug a plain deploy would not have:
+`amount1 << 192` overflows uint256 at a 200M-token seed, and Solidity truncates
+shifts silently rather than reverting, so the pool initialized at 1.5e7 times the
+intended price. On mainnet that is a permanent mispricing, unwound by arbitrage
+draining the position rather than by a redeploy.
+
 ## Known open risks
 
 Carried forward deliberately. None is a blocker for milestones 1 and 2, but each
