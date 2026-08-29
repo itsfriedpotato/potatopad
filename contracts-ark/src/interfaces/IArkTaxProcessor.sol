@@ -27,7 +27,19 @@ interface IArkTaxProcessor {
     function processBondingCurveTax() external payable;
 
     /// @notice Push every non-empty bucket to its destination. Anyone may call.
-    /// @dev Must never revert because one destination failed - park and carry on.
+    /// @dev NEVER REVERTS, for any reason. Safe to call blind, on a loop, by a
+    ///      keeper that has not read `buckets()` first.
+    ///
+    ///      Stating only the narrow half of this - "never reverts because a
+    ///      destination failed" - is what the docstring used to say, and it
+    ///      invites exactly the wrong inference: that it may revert for some
+    ///      OTHER reason. It did once, on empty buckets, and that cost three
+    ///      agents a round of work when the token began dispatching at the end
+    ///      of `swapBack` and empty became the normal state a keeper finds.
+    ///
+    ///      Two guarantees, both load-bearing for an integrator: a failing
+    ///      destination parks and the others still get paid, and an empty call
+    ///      is a silent no-op rather than a failed transaction in your history.
     function dispatch() external;
 
     function buckets()

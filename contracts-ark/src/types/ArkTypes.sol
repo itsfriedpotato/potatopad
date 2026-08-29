@@ -169,6 +169,10 @@ library ArkErrors {
     error NothingToSwapBack();
     error UnexpectedCallback(); // swap callback from a pool we did not call
 
-    error NothingToDispatch();
+    // NothingToDispatch was removed rather than left unraised. A declared error
+    // is documentation: a reader seeing it here reasonably concludes dispatch
+    // reverts on empty buckets, which is the exact wrong inference and the one
+    // that cost three agents a round of work. dispatch() is a no-op when there
+    // is nothing to do.
     error ZeroAddress();
 }

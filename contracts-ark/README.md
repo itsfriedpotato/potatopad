@@ -317,10 +317,16 @@ work.
 
 ## A note on tests that stop checking
 
-Three separate times in this project a check kept reporting success after it had
-stopped checking anything. Worth writing down, because none of the three failed,
-none was caught by the compiler, and all three were found by someone other than
-the author.
+**Six** separate times in this project a check, filter or comment kept reporting
+success after it had stopped checking anything. None failed. None was caught by
+the compiler or by CI. Every one was found by a person reading past a green
+checkmark, and every one had a plausible written rationale attached.
+
+That last part is the finding. The comment explaining why a check was right is
+exactly what stops the next person asking whether it still is. The most dangerous
+artifact here is not a wrong line of code, which tests catch, but a confident
+explanation attached to something nobody has re-verified since the explanation
+was written.
 
 1. **`test_Withdraw_GasHungryRecipientFailsSoftly`** asserted that a holder's
    balance was *preserved* after a failed payout. It passed. The dividends were
@@ -341,8 +347,29 @@ the author.
    an identifier and failed loudly at compile; this one was invisible precisely
    because it was only in a string.
 
+4. **UniversalRouter tests skipped silently** under `evm_version = "shanghai"`,
+   because UniversalRouter v2 needs transient storage. The suite was green while
+   never exercising one of the three router paths section 10 requires. An
+   over-cautious `evm_version` is not free safety; it quietly removes coverage.
+
+5. **`--skip 'ArkPortalLifecycle*'` matches nothing and reports no error.** It
+   needs the full path. Anyone reaching for the short glob concludes `--skip` is
+   broken rather than that their pattern is.
+
+6. **A NatSpec `@dev` contradicted its own function body seven lines below it.**
+   `dispatch()` was documented as reverting when there was nothing to do, after
+   that case had been made a no-op. This one is the worst placed of the six: a
+   stale comment beside a guard costs the one reader who opens the file, while a
+   stale `@dev` ships through generated documentation to everyone who never
+   will, with no way to notice it disagrees with the code.
+
 The shared shape is an assertion whose *subject* can disappear while its form
 stays valid. A few habits that would have caught these:
+
+- **Assert the positive.** Check that a skip actually excluded something, that an
+  absence-test fails when the symbol is present, that a router path ran, that a
+  log recorder can see an event before trusting it not to. "Green" is not
+  evidence the instrument was armed.
 
 - Assert the property you actually care about, not the one that is easy to
   observe. "Balance unchanged" and "holder can be paid" are not the same claim.
