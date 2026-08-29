@@ -370,6 +370,14 @@ stays valid. A few habits that would have caught these:
   absence-test fails when the symbol is present, that a router path ran, that a
   log recorder can see an event before trusting it not to. "Green" is not
   evidence the instrument was armed.
+- **Hunt the class, not the instance.** This is the habit worth taking from the
+  six, and it is why the last two were found at all. The first four were tripped
+  over. Once the shape was named, someone grepped EVERY revert-related sentence
+  in two contracts rather than fixing the one that had been reported, which is
+  how the interface docstring surfaced. The rest of that prose held, which is
+  also worth knowing: a sweep that finds nothing is a result. Fixing a reported
+  instance leaves its siblings in place, and its siblings are by construction the
+  ones nobody has tripped over yet.
 
 - Assert the property you actually care about, not the one that is easy to
   observe. "Balance unchanged" and "holder can be paid" are not the same claim.
