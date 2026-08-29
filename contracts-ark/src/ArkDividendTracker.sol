@@ -230,8 +230,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         uint256 cached = totalSupplyCache;
         if (cached != 0) return cached;
 
-        (bool ok, bytes memory ret) =
-            token.staticcall(abi.encodeWithSelector(IERC20.totalSupply.selector));
+        (bool ok, bytes memory ret) = token.staticcall(abi.encodeWithSelector(IERC20.totalSupply.selector));
         if (!ok || ret.length < 32) return 0;
 
         uint256 supply = abi.decode(ret, (uint256));
@@ -321,7 +320,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         uint256 supply = _supply();
         if (supply == 0) return true;
 
-        return true;
+        return currentShares >= (supply * HELD_FLUSH_MIN_SHARE_BPS) / ArkConstants.BPS;
     }
 
     function _deposit(uint256 amountNative18) internal {

@@ -197,17 +197,31 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      A bare `= 0` on a later step would destroy that credit outright
     ///      instead of deferring it to the next dispatch.
     ///
-    ///      Reverts only when there is nothing at all to do - never because a
-    ///      destination failed.
+    ///      NEVER REVERTS: not when a destination fails, and not when there is
+    ///      nothing to do. Safe for a keeper to call blind on a loop, which is
+    ///      what section 9 has it doing and what "permissionless" has to mean for
+    ///      an entry point whose buckets are usually already drained by the
+    ///      token's `swapBack()`.
     function dispatch() external nonReentrant {
         uint256 creatorAmt = creatorBucket;
         uint256 dividendAmt = dividendBucket;
         uint256 burnAmt = burnBucket;
         uint256 treasuryAmt = treasuryBucket;
 
-        if (creatorAmt == 0 && dividendAmt == 0 && burnAmt == 0 && treasuryAmt == 0) {
-            revert ArkErrors.NothingToDispatch();
-        }
+        // A no-op, deliberately, where this used to revert `NothingToDispatch`.
+        //
+        // Empty is now the EXPECTED state, not an anomaly: the token's
+        // `swapBack()` calls this at the end of every swap-back, so the buckets
+        // are usually already drained by the time a keeper's own `dispatch()`
+        // lands. Section 9 has that keeper calling this on a loop, and the
+        // permissionless promise is worth nothing if the common call reverts.
+        //
+        // The revert's only job was telling a caller it wasted gas - and it does
+        // not even do that, because a reverted transaction still burns the gas it
+        // used. All it bought was a failed transaction in the caller's history,
+        // in their monitoring, and in the token's `DispatchFailed` event, which
+        // reads as a processor fault when nothing at all is wrong.
+        if (creatorAmt == 0 && dividendAmt == 0 && burnAmt == 0 && treasuryAmt == 0) return;
 
         // 1. creator
         if (creatorAmt != 0) {

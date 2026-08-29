@@ -542,9 +542,59 @@ contract ArkTaxProcessorTest is Test {
 
     // ------------------------------------------------------------- dispatch --
 
-    function test_Dispatch_RevertsWhenThereIsNothingToDo() public {
-        vm.expectRevert(ArkErrors.NothingToDispatch.selector);
+    /// @notice Empty buckets are a no-op, not a revert. The token's `swapBack()`
+    ///         dispatches at the end of every swap-back, so by the time a keeper
+    ///         calls `dispatch()` on its own loop the buckets are usually already
+    ///         drained - and a permissionless entry point whose commonest call
+    ///         reverts is not safe to call blind.
+    function test_Dispatch_OnEmptyBucketsIsANoOpNotARevert() public {
+        processor.dispatch(); // must not revert
+        assertEq(_tracked(), 0);
+        assertEq(address(processor).balance, 0);
+    }
+
+    /// @dev The scenario that made this matter: something drains the buckets,
+    ///      then a keeper dispatches blind.
+    function test_Dispatch_ImmediatelyAfterADrainIsSafe() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+
+        processor.dispatch(); // drains everything
+        assertEq(_tracked(), 0, "premise: first dispatch drained the buckets");
+
+        // The keeper's next poll. Used to revert; must not.
         processor.dispatch();
+        vm.prank(address(0xDEADBEEF));
+        processor.dispatch();
+
+        assertEq(creator.balance, 475 ether, "a no-op must not pay twice");
+        assertEq(treasury.balance, 50 ether);
+    }
+
+    /// @dev An empty call emits nothing, so an indexer does not record dispatches
+    ///      that moved no money.
+    ///
+    ///      The positive control is not decoration. `assertEq(logs.length, 0)` is
+    ///      an ABSENCE assertion, and absence assertions pass for free when the
+    ///      instrument is broken - a recorder that was never armed, or a call
+    ///      that never ran, reads exactly like a call that correctly emitted
+    ///      nothing. Three separate bugs on this project today had that shape, so
+    ///      prove the recorder can see an event before trusting it not to.
+    function test_Dispatch_EmptyCallEmitsNoEvent() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+
+        // Control: a dispatch that DOES move money must be visible to the
+        // recorder. If this ever reads 0 the assertion below means nothing.
+        vm.recordLogs();
+        processor.dispatch();
+        assertGt(vm.getRecordedLogs().length, 0, "recorder is blind; the null reading below is vacuous");
+        assertEq(_tracked(), 0, "control must leave the buckets empty");
+
+        // The real assertion, now that the instrument is known to work.
+        vm.recordLogs();
+        processor.dispatch();
+        assertEq(vm.getRecordedLogs().length, 0, "empty dispatch emitted an event");
     }
 
     function test_Dispatch_PaysEveryDestination() public {
@@ -757,8 +807,7 @@ contract ArkTaxProcessorTest is Test {
     ///      can move its own already-parked funds.
     function test_ClaimTo_RescuesAParkedPayoutForABlocklistedDestination() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p =
-            _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
@@ -782,8 +831,7 @@ contract ArkTaxProcessorTest is Test {
     ///      never where the next dispatch sends money.
     function test_ClaimTo_DoesNotChangeWhereFutureTaxIsSent() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p =
-            _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 2_000 ether);
         p.processTax{value: 1_000 ether}();
@@ -827,8 +875,7 @@ contract ArkTaxProcessorTest is Test {
 
     function test_ClaimTo_RevertsOnTheZeroDestination() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p =
-            _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
         p.dispatch();
@@ -1116,6 +1163,17 @@ contract ArkTaxProcessorTest is Test {
         processor.burnSlice(10 ether, 0);
 
         assertEq(processor.burnBucket(), 285 ether, "nothing should have moved");
+    }
+
+    /// @dev And the subtler half: a satisfiable-but-low caller bound must not
+    ///      loosen the floor either. `0` is the obvious way to weaken a guard;
+    ///      `1` is the one that looks deliberate.
+    function test_BurnSlice_ALowCallerBoundStillCannotLoosenTheFloor() public {
+        _graduate(true, 1, 2); // sandwiched
+        _pay(1_000 ether);
+
+        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        processor.burnSlice(10 ether, 1);
     }
 
     /// @dev `dispatch` has no caller to supply a bound, so it must keep getting

@@ -19,7 +19,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
         {children}
         <footer className="mx-auto max-w-[1180px] px-10 py-10 mt-16 border-t border-line
                            flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted/70">
-          <span>The Ark. Unaudited. Nothing here is financial advice.</span>
+          <span>The Ark. Nothing here is financial advice.</span>
           <span className="ml-auto flex gap-6">
             <a href="/" className="hover:text-bone">Board</a>
             <a href="/launches" className="hover:text-bone">Launches</a>

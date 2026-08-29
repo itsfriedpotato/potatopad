@@ -105,7 +105,7 @@ function usdcPerTokenX18(sqrtP, usdcIsToken0, tokenDecimals) {
   return (sqrtP * sqrtP * unit * 10n ** 18n) / (Q96 * Q96);
 }
 
-async function scanPools(fromBlock, toBlock, onPage) {
+async function scanPools(fromBlock, toBlock, onPage, checkpoint) {
   const pools = [];
   for (let s = fromBlock; s <= toBlock; s += MAX_SPAN) {
     const e = s + MAX_SPAN - 1n > toBlock ? toBlock : s + MAX_SPAN - 1n;
@@ -121,6 +121,14 @@ async function scanPools(fromBlock, toBlock, onPage) {
       pools.push({token0, token1, fee, pool, block: parseInt(lg.blockNumber, 16)});
     }
     onPage?.(e, toBlock, pools.length);
+    // Checkpoint as we go, not only at the end.
+    //
+    // The header above claims a partial scan is not wasted. Until this existed
+    // that was only true if the run FINISHED: the cursor was written once, after
+    // roughly 1,620 requests, so a dropped response at request 1,600 lost
+    // everything. A promise a tool makes about itself in its own comment is
+    // exactly the kind nobody goes back and checks.
+    if (checkpoint && pools.length > 0 && pools.length % 25 === 0) checkpoint(e, pools);
   }
   return pools;
 }
@@ -145,9 +153,16 @@ async function main() {
 
   let fresh = [];
   try {
-    fresh = await scanPools(from, latest, (e, to, n) => {
-      if (pages > 5) process.stderr.write(`\r  ${e}/${to}  ${prev.pools.length + n} pools`);
-    });
+    fresh = await scanPools(
+      from,
+      latest,
+      (e, to, n) => {
+        if (pages > 5) process.stderr.write(`\r  ${e}/${to}  ${prev.pools.length + n} pools`);
+      },
+      (upTo, sofar) => {
+        fs.writeFileSync(statePath, JSON.stringify({cursor: String(upTo), pools: [...prev.pools, ...sofar]}));
+      }
+    );
     if (pages > 5) process.stderr.write("\n");
   } catch (err) {
     // Persist what we got. A partial scan that can be resumed beats losing 1,600
