@@ -110,7 +110,7 @@ SPENDER, meaning the `msg.sender` of `transferFrom` and nobody else. Not `from`,
 not `to`. So blocking a holder does not stop them moving their own USDC, and in a
 router-mediated swap the party checked is the ROUTER.
 
-Both `liquidate()` and the processor's buyback pay pools via `transfer` from
+Both `swapBack()` and the processor's buyback pay pools via `transfer` from
 inside `uniswapV3SwapCallback` after a direct `pool.swap()`, never via approve
 plus router. Be precise about why, because the tempting stronger claim is false:
 approve-plus-router would NOT put our contracts under the check (the router would
@@ -184,14 +184,17 @@ honeypot scanners key on, and spec section 10 independently requires a 100% sell
 to succeed. The chosen answer is to disclose it in the creator UI so creators
 weight the buy tax accordingly, not to hide it.
 
-**Liquidation is capped against pool liquidity and can go partial.** The spec as
-written can deadlock: section 6 raises the threshold whenever output disappoints,
-while section 5's fixed 85% slippage floor blocks ever-larger sells, so a falling
-market ratchets the threshold up until every liquidation trips its own guard and
-the tax pot is stranded permanently. Selling `min(accumulated, safeCap)` instead
-of all-or-nothing means the pot always drains, just in more slices.
+**Swap-back is capped against pool liquidity and can go partial.** The spec as
+written could deadlock: its section 6 controller raised the threshold whenever
+output disappointed, while the fixed 85% slippage floor blocked ever-larger
+sells, so a falling market ratcheted the threshold up until every sell tripped
+its own guard and the tax pot stranded permanently. Selling
+`min(accumulated, safeCap)` instead of all-or-nothing means the pot always
+drains, just in more slices. That controller has since been removed outright
+(see the trigger section below), so the cap is now the only price-impact control
+and carries more weight than the spec assumed.
 
-**`liquidate()` only ever sells the tax accumulator** held at
+**`swapBack()` only ever sells the tax accumulator** held at
 `balanceOf(address(this))`. It never touches LP. The graduation LP position stays
 locked in the locker.
 
@@ -321,17 +324,34 @@ is a real thing someone should know before this goes anywhere near mainnet.
 `pool.liquidity()` reports in-range liquidity only, so a third-party concentrated
 position sitting on the current tick can make the liquidity-aware cap look
 generous relative to what is actually available past the tick boundary, and the
-85% slippage floor can still trip. `liquidate(uint256 maxTokens)` closes the
+85% slippage floor can still trip. `swapBack(uint256 maxTokens)` closes the
 deadlock, because a caller can always pick a smaller slice. What remains is that
 nothing on-chain surfaces the right slice: a keeper has to notice the no-arg form
 is failing and choose a size. That is a trigger-bot responsibility (milestone 4).
 
-**A caller-sized liquidation deliberately does not move the threshold.** Section 6
-compares realised output against a reference for a slice we sized; an observation
-from a slice someone else sized is not a measurement of the same quantity. Without
-the exclusion, anyone could make dust-sized calls, have the zero proceeds read as
-a weak market, and walk the threshold anywhere inside its clamp for the price of
-gas. Only the no-arg path feeds the controller.
+**The swap-back trigger is denominated in dollars, not in supply.** It fires once
+the accumulated tax is worth `MIN_SWAPBACK_VALUE_USDC6` (ten dollars), derived
+from the pool price rather than stored, so the wait is FDV-independent:
+`$10 / taxRate` of taxed volume, which is $1,000 at the 1% default and $200 at
+5%. The previous rule was a fraction of supply, so its dollar value drifted from
+$1 at a $2,500 FDV to $20,000 at $50M, and at the top end it withheld $400,000 of
+dividends between sells to amortise about one cent of gas.
+
+The section 6 EMA controller is gone with it, and the reason is worth keeping:
+its input was output-per-token, which is dominated by price level rather than by
+depth, so a token whose price doubled produced "better output" and the controller
+read that as a strong market. It was integrating price drift and reporting it as
+market health. `ArkConstants` records the durable form next to the two constants
+concerned: the trigger answers "is this worth selling yet" in dollars, the cap
+answers "how much can the pool absorb" in reserve fractions, and one number
+cannot track two independent things without conflating them.
+
+**Anti-snipe was considered and declined.** There is no max-wallet cap and no
+post-graduation window. Nothing prevents a single wallet taking a large share of
+supply in the opening blocks; on a single-sided launch at a $2,500 start FDV that
+is roughly $970 for 30%. `tools/holders.mjs --snipe N` surfaces it afterwards
+rather than preventing it. The absence is a decision, recorded here and in a
+comment at the point of enforcement, so it is not re-added as an oversight.
 
 **`MAX_PRICE_IMPACT_BPS = 500` assumes a fee tier of at most 1%.** The constant was
 derived against that assumption and holds with roughly 3x margin over the 85%
