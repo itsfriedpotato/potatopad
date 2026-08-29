@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Tax configuration v3 (with collection notice) - THE ARK</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400..800;1,400..800&amp;family=Inter:wght@100..900&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "secondary-fixed-dim": "#eabf94",
+                        "on-background": "#e1e2e9",
+                        "inverse-primary": "#7e5708",
+                        "surface-bright": "#36393f",
+                        "on-secondary-fixed-variant": "#5e4120",
+                        "on-tertiary": "#0d3900",
+                        "primary-fixed-dim": "#f2be6a",
+                        "on-tertiary-fixed-variant": "#255015",
+                        "error": "#ffb4ab",
+                        "background": "#101418",
+                        "tertiary-fixed": "#bdf1a3",
+                        "on-tertiary-fixed": "#052100",
+                        "tertiary-container": "#7cad66",
+                        "inverse-on-surface": "#2e3136",
+                        "surface-variant": "#32353a",
+                        "surface": "#101418",
+                        "inverse-surface": "#e1e2e9",
+                        "on-primary": "#432c00",
+                        "surface-container-highest": "#32353a",
+                        "primary-fixed": "#ffdeae",
+                        "on-secondary-container": "#dbb187",
+                        "outline-variant": "#4f4538",
+                        "primary-container": "#c89848",
+                        "surface-container-high": "#272a2f",
+                        "on-primary-container": "#4c3200",
+                        "error-container": "#93000a",
+                        "outline": "#9c8f7e",
+                        "on-error-container": "#ffdad6",
+                        "on-primary-fixed": "#281900",
+                        "on-error": "#690005",
+                        "on-surface-variant": "#d3c4b2",
+                        "primary": "#f2be6a",
+                        "on-surface": "#e1e2e9",
+                        "tertiary-fixed-dim": "#a1d489",
+                        "surface-container-lowest": "#0b0e13",
+                        "surface-container-low": "#191c20",
+                        "on-primary-fixed-variant": "#604100",
+                        "tertiary": "#a1d489",
+                        "surface-tint": "#f2be6a",
+                        "on-secondary": "#452b0c",
+                        "surface-dim": "#101418",
+                        "on-tertiary-container": "#144005",
+                        "on-secondary-fixed": "#2c1700",
+                        "surface-container": "#1d2025",
+                        "secondary-container": "#614322",
+                        "secondary": "#eabf94",
+                        "secondary-fixed": "#ffdcbc"
+                    },
+                    borderRadius: {
+                        DEFAULT: "0.25rem",
+                        lg: "0.5rem",
+                        xl: "0.75rem",
+                        full: "9999px"
+                    },
+                    spacing: {
+                        unit: "2px",
+                        gutter: "16px",
+                        margin: "24px"
+                    },
+                    fontFamily: {
+                        "headline-md": ["EB Garamond", "serif"],
+                        "body-md": ["Inter", "sans-serif"],
+                        "headline-lg": ["EB Garamond", "serif"],
+                        "label-sm": ["Inter", "sans-serif"]
+                    },
+                    fontSize: {
+                        "headline-md": ["32px", { lineHeight: "1.2", fontWeight: "500" }],
+                        "body-md": ["16px", { lineHeight: "1.5", fontWeight: "400" }],
+                        "headline-lg": ["48px", { lineHeight: "1.1", fontWeight: "500" }],
+                        "label-sm": ["11px", { lineHeight: "1", letterSpacing: "0.14em", fontWeight: "600" }]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        body {
+            background-color: #101318;
+            color: #B1B1A9;
+            font-family: 'Inter', sans-serif;
+            font-variant-numeric: tabular-nums;
+        }
+        .heading-serif {
+            font-family: 'EB Garamond', serif;
+        }
+        
+        .ark-gold-text {
+            color: #C89848;
+        }
+        .ark-gold-bg {
+            background-color: #C89848;
+        }
+        .ark-border {
+            border-color: #35383E;
+        }
+        .ark-panel {
+            background-color: #272A2F;
+        }
+        .ark-input {
+            background-color: #2F3238;
+        }
+        
+        .gold-metallic-gradient {
+            background: linear-gradient(180deg, #E7CF75 0%, #C89848 50%, #7B5A37 100%);
+        }
+        
+        /* Custom range slider styling */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #C89848;
+            cursor: pointer;
+            margin-top: -6px;
+            border: 2px solid #101318;
+        }
+        
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #2F3238;
+            border-radius: 2px;
+        }
+        
+        /* Specific track colors for allocation */
+        .track-creator::-webkit-slider-runnable-track {
+            background: linear-gradient(to right, #E7CF75 var(--val), #2F3238 var(--val));
+        }
+        .track-creator::-webkit-slider-thumb { background: #E7CF75; }
+        
+        .track-buyback::-webkit-slider-runnable-track {
+            background: linear-gradient(to right, #B0763C var(--val), #2F3238 var(--val));
+        }
+        .track-buyback::-webkit-slider-thumb { background: #B0763C; }
+        
+        .track-divs::-webkit-slider-runnable-track {
+            background: linear-gradient(to right, #7FB069 var(--val), #2F3238 var(--val));
+        }
+        .track-divs::-webkit-slider-thumb { background: #7FB069; }
+        
+        .track-buy::-webkit-slider-runnable-track {
+            background: linear-gradient(to right, #C89848 50%, #2F3238 50%);
+        }
+        .track-sell::-webkit-slider-runnable-track {
+            background: linear-gradient(to right, #C89848 80%, #2F3238 80%);
+        }
+
+        .museum-placard {
+            background-color: #1B1D22;
+            border: 1px solid #7B5A37;
+            border-radius: 12px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased">
+<!-- TopNav -->
+<header class="h-[64px] flex justify-between items-center px-6 w-full max-w-full mx-auto" style="background-color: #11141B; border-bottom: 1px solid #35383E;">
+<div class="flex-shrink-0 flex items-center">
+<img alt="The Ark Logo" class="h-9 w-9 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida/AEtjO1VJKMbAAXYk6h2UP2xbugNTc0p_LNKtx-4qLGnMjW3w8JH72j8yh27LSkwyKhk35kuxZ5ER35RO6CmulxAO_29MbDRNN4mDh2GCbfMn5t0RVIjqeucC3dyuLQGxRldlpVEMhWRZ9fnfVopOuoPzBiJLGSvvC2_jheycm8_ytJ0tavwOjvTrw0b6wOsj-i0kP97HclOMwUpbdEvQyu8km05lCo_fFOGBzDQDvHMUFylgLgB-00yRHfQt_pMV"/>
+</div>
+<nav class="hidden md:flex items-center space-x-8">
+<a class="font-label-sm text-label-sm tracking-[0.14em] uppercase" href="#" style="color: #8E8D8D; font-size: 12px; font-weight: 600;">BOARD</a>
+<a class="font-label-sm text-label-sm tracking-[0.14em] uppercase border-b-2 pb-1" href="#" style="color: #C89848; border-color: #C89848; font-size: 12px; font-weight: 600;">LAUNCHES</a>
+<a class="font-label-sm text-label-sm tracking-[0.14em] uppercase" href="#" style="color: #8E8D8D; font-size: 12px; font-weight: 600;">DOCS</a>
+</nav>
+<div class="flex-shrink-0">
+<button class="px-4 py-2 rounded font-medium text-sm transition-colors flex items-center gap-2" style="background-color: #2F3238; color: #B1B1A9;">
+                0x7a70…c41d
+            </button>
+</div>
+</header>
+<main class="flex-grow flex justify-center py-12 px-6">
+<div class="w-full max-w-[1072px] flex gap-8 items-start">
+<!-- Main Content Column -->
+<div class="w-full max-w-[720px] flex flex-col gap-10">
+<!-- Header -->
+<div class="flex flex-col gap-2">
+<div class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848;">STEP 2 OF 3</div>
+<h1 class="heading-serif" style="font-size: 40px; line-height: 1.1; color: #e1e2e9; font-weight: 500;">Configure the tax</h1>
+<p class="heading-serif" style="font-size: 20px; color: #9A9994;">Set it once. It locks when the token launches.</p>
+</div>
+<!-- Block 1: Tax Rates -->
+<section class="flex flex-col gap-6">
+<div class="flex flex-col gap-1">
+<div class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848;">RATES</div>
+<h2 class="heading-serif" style="font-size: 28px; color: #e1e2e9;">Tax rates</h2>
+</div>
+<div class="ark-panel p-6 rounded-lg border ark-border flex flex-col gap-6">
+<!-- Buy Tax Row -->
+<div class="flex flex-col gap-2">
+<div class="flex justify-between items-center mb-1">
+<label class="text-sm font-medium" style="color: #e1e2e9;">Buy tax</label>
+<div class="flex items-center gap-2">
+<input class="ark-input border-none rounded text-right w-20 px-3 py-1 text-sm focus:ring-1 focus:ring-[#C89848]" style="color: #e1e2e9;" type="text" value="5.0"/>
+<span class="text-sm" style="color: #9A9994;">%</span>
+</div>
+</div>
+<input class="track-buy" max="10" min="0" style="--val: 50%;" type="range" value="5"/>
+<p class="text-xs mt-1" style="color: #9A9994;">Buy tax is taken out of the tokens you receive.</p>
+</div>
+<!-- Sell Tax Row -->
+<div class="flex flex-col gap-2">
+<div class="flex justify-between items-center mb-1">
+<label class="text-sm font-medium" style="color: #e1e2e9;">Sell tax</label>
+<div class="flex items-center gap-2">
+<input class="ark-input border-none rounded text-right w-20 px-3 py-1 text-sm focus:ring-1 focus:ring-[#C89848]" style="color: #e1e2e9;" type="text" value="8.0"/>
+<span class="text-sm" style="color: #9A9994;">%</span>
+</div>
+</div>
+<input class="track-sell" max="10" min="0" style="--val: 80%;" type="range" value="8"/>
+</div>
+</div>
+<!-- Collection Notice -->
+<div class="museum-placard p-5 flex flex-col gap-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full border-2 border-[#C89848] flex items-center justify-center opacity-80 flex-shrink-0" style="background: radial-gradient(circle, rgba(200,152,72,0.2) 0%, rgba(27,29,34,0) 70%);">
+<div class="w-6 h-6 rounded-full border border-[#C89848]"></div>
+</div>
+<h3 class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848; font-size: 11px;">WHO PAYS THE SELL TAX</h3>
+</div>
+<p class="text-sm leading-relaxed" style="color: #B1B1A9;">
+                            Buy tax is collected on every path, with no exceptions. Sell tax is best effort. Uniswap v3 requires the pool to receive exactly the amount it was sent, so the sell tax is charged against whatever the seller still holds afterwards. When the seller has nothing left, there is nothing to take.
+                        </p>
+<div class="flex flex-col gap-2 text-sm mt-2">
+<div class="flex justify-between py-1 border-b border-[#35383E] border-opacity-50">
+<span style="color: #e1e2e9;">Ark sell, part of a bag</span>
+<span style="color: #C89848;">● Pays in full</span>
+</div>
+<div class="flex justify-between py-1 border-b border-[#35383E] border-opacity-50">
+<span style="color: #e1e2e9;">Ark sell, the whole bag</span>
+<span style="color: #9A9994;">○ Pays nothing</span>
+</div>
+<div class="flex justify-between py-1 border-b border-[#35383E] border-opacity-50">
+<span style="color: #e1e2e9;">Direct pool swap, partial</span>
+<span style="color: #C89848;">● Pays in full</span>
+</div>
+<div class="flex justify-between py-1 border-b border-[#35383E] border-opacity-50">
+<span style="color: #e1e2e9;">Universal Router, single hop</span>
+<span style="color: #C89848;">◐ Usually pays in full</span>
+</div>
+<div class="flex justify-between py-1 border-b border-[#35383E] border-opacity-50">
+<span style="color: #e1e2e9;">Universal Router, multi-hop</span>
+<span style="color: #9A9994;">○ Pays nothing</span>
+</div>
+<div class="flex justify-between py-1">
+<span style="color: #e1e2e9;">Aggregator route</span>
+<span style="color: #9A9994;">○ Pays nothing</span>
+</div>
+</div>
+<p class="text-sm italic mt-2" style="color: #9A9994;">
+                            Set the buy tax as the number you count on, and treat whatever the sell tax collects as a bonus.
+                        </p>
+</div>
+</section>
+<!-- Block 2: Tax Allocation -->
+<section class="flex flex-col gap-6">
+<div class="flex flex-col gap-1">
+<div class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848;">ALLOCATION</div>
+<h2 class="heading-serif" style="font-size: 28px; color: #e1e2e9;">Tax allocation</h2>
+<p class="text-sm mt-1" style="color: #9A9994;">A 5% protocol fee is taken from every tax inflow before this split. The three shares below divide what is left.</p>
+</div>
+<div class="ark-panel p-6 rounded-lg border ark-border flex flex-col md:flex-row gap-8 items-center">
+<!-- Sliders -->
+<div class="flex-1 flex flex-col gap-6 w-full">
+<!-- Creator -->
+<div class="flex flex-col gap-2">
+<div class="flex justify-between items-end mb-1">
+<div class="flex flex-col">
+<label class="text-sm font-medium" style="color: #e1e2e9;">Creator Funds Wallet</label>
+<span class="text-[10px] tracking-wider uppercase" style="color: #E7CF75; font-variant: small-caps;">THE CAPTAIN'S SHARE</span>
+</div>
+<div class="flex items-center gap-2">
+<input class="ark-input border-none rounded text-right w-16 px-2 py-1 text-sm focus:ring-1 focus:ring-[#E7CF75]" style="color: #E7CF75;" type="text" value="60"/>
+<span class="text-sm" style="color: #9A9994;">%</span>
+</div>
+</div>
+<input class="track-creator" max="100" min="0" style="--val: 60%;" type="range" value="60"/>
+</div>
+<!-- Ballast -->
+<div class="flex flex-col gap-2">
+<div class="flex justify-between items-end mb-1">
+<div class="flex flex-col">
+<label class="text-sm font-medium" style="color: #e1e2e9;">Buyback and Burn</label>
+<span class="text-[10px] tracking-wider uppercase" style="color: #B0763C; font-variant: small-caps;">BALLAST</span>
+</div>
+<div class="flex items-center gap-2">
+<input class="ark-input border-none rounded text-right w-16 px-2 py-1 text-sm focus:ring-1 focus:ring-[#B0763C]" style="color: #B0763C;" type="text" value="20"/>
+<span class="text-sm" style="color: #9A9994;">%</span>
+</div>
+</div>
+<input class="track-buyback" max="100" min="0" style="--val: 20%;" type="range" value="20"/>
+</div>
+<!-- Rations -->
+<div class="flex flex-col gap-2">
+<div class="flex justify-between items-end mb-1">
+<div class="flex flex-col">
+<label class="text-sm font-medium" style="color: #e1e2e9;">Dividends</label>
+<span class="text-[10px] tracking-wider uppercase" style="color: #7FB069; font-variant: small-caps;">RATIONS</span>
+</div>
+<div class="flex items-center gap-2">
+<input class="ark-input border-none rounded text-right w-16 px-2 py-1 text-sm focus:ring-1 focus:ring-[#7FB069]" style="color: #7FB069;" type="text" value="15"/>
+<span class="text-sm" style="color: #9A9994;">%</span>
+</div>
+</div>
+<input class="track-divs" max="100" min="0" style="--val: 15%;" type="range" value="15"/>
+</div>
+</div>
+<!-- Donut Chart -->
+<div class="flex-shrink-0 relative w-[180px] h-[180px] flex items-center justify-center flex-col">
+<!-- SVG Donut -->
+<svg class="absolute inset-0 w-full h-full transform -rotate-90" viewbox="0 0 100 100">
+<!-- Background (5% Protocol Fee at end) -->
+<circle cx="50" cy="50" fill="none" r="36" stroke="#453B30" stroke-dasharray="226.19" stroke-dashoffset="0" stroke-width="14"></circle>
+<!-- Creator 60% -->
+<circle cx="50" cy="50" fill="none" r="36" stroke="#E7CF75" stroke-dasharray="226.19" stroke-dashoffset="90.47" stroke-width="14"></circle>
+<!-- Ballast 20% (Starts after Creator) -->
+<circle class="transform origin-center" cx="50" cy="50" fill="none" r="36" stroke="#B0763C" stroke-dasharray="226.19" stroke-dashoffset="180.95" stroke-width="14" style="transform: rotate(216deg);"></circle>
+<!-- Rations 15% (Starts after Ballast) -->
+<circle class="transform origin-center" cx="50" cy="50" fill="none" r="36" stroke="#7FB069" stroke-dasharray="226.19" stroke-dashoffset="192.26" stroke-width="14" style="transform: rotate(288deg);"></circle>
+</svg>
+<div class="z-10 flex flex-col items-center justify-center leading-none mt-1">
+<span class="heading-serif" style="font-size: 32px; color: #E58B72;">95%</span>
+<span class="font-label-sm tracking-widest mt-1" style="font-size: 11px; color: #9A9994;">TOTAL</span>
+</div>
+</div>
+</div>
+<p class="text-sm font-medium" style="color: #E58B72;">Total allocation must be 100%</p>
+</section>
+<!-- Block 3: Wallet -->
+<section class="flex flex-col gap-6">
+<div class="flex flex-col gap-1">
+<div class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848;">WALLET</div>
+<h2 class="heading-serif" style="font-size: 28px; color: #e1e2e9;">Creator Funds Wallet</h2>
+</div>
+<div class="flex flex-col gap-2">
+<input class="ark-input border ark-border rounded-lg w-full h-[44px] px-4 text-sm font-medium focus:ring-1 focus:ring-[#C89848] focus:border-[#C89848] outline-none transition-colors" style="color: #e1e2e9;" type="text" value="0x7a70B41e9Cd3aF8812e0c9114cF67A2b3d1cc41d"/>
+<button class="text-sm self-start transition-opacity hover:opacity-80 mt-1" style="color: #C89848;">Use connected wallet</button>
+</div>
+</section>
+<!-- Block 4: Duration -->
+<section class="flex flex-col gap-6">
+<div class="flex flex-col gap-1">
+<div class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848;">DURATION</div>
+<h2 class="heading-serif" style="font-size: 28px; color: #e1e2e9;">Tax duration</h2>
+</div>
+<div class="ark-input rounded-lg p-1 flex flex-wrap gap-1 border ark-border">
+<button class="flex-1 py-2 px-3 rounded text-xs font-semibold tracking-wider transition-colors" style="background-color: #C89848; color: #101318;">PERMANENT</button>
+<button class="flex-1 py-2 px-3 rounded text-xs font-semibold tracking-wider transition-colors hover:bg-[#35383E]" style="color: #B1B1A9;">24 HOURS</button>
+<button class="flex-1 py-2 px-3 rounded text-xs font-semibold tracking-wider transition-colors hover:bg-[#35383E]" style="color: #B1B1A9;">7 DAYS</button>
+<button class="flex-1 py-2 px-3 rounded text-xs font-semibold tracking-wider transition-colors hover:bg-[#35383E]" style="color: #B1B1A9;">30 DAYS</button>
+<button class="flex-1 py-2 px-3 rounded text-xs font-semibold tracking-wider transition-colors hover:bg-[#35383E]" style="color: #B1B1A9;">CUSTOM</button>
+</div>
+</section>
+<!-- Block 5: Advanced -->
+<section class="border-t ark-border pt-4 mt-2">
+<button class="w-full flex items-center justify-between text-sm hover:opacity-80 transition-opacity" style="color: #B1B1A9;">
+<span>Advanced</span>
+<span class="material-symbols-outlined text-xl">expand_more</span>
+</button>
+</section>
+<!-- Block 6: Immutability Notice -->
+<section class="museum-placard p-6 flex flex-col gap-4 mb-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full border-2 border-[#C89848] flex items-center justify-center opacity-80 flex-shrink-0" style="background: radial-gradient(circle, rgba(200,152,72,0.2) 0%, rgba(27,29,34,0) 70%);">
+<div class="w-6 h-6 rounded-full border border-[#C89848]"></div>
+</div>
+<h3 class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848; font-size: 11px;">LOCKED AT LAUNCH</h3>
+</div>
+<p class="text-sm leading-relaxed" style="color: #B1B1A9;">
+                        Everything on this page is written into your token when it launches, and it can never be edited. The wallet, the allocation and the duration are permanent. Taxes can only ever be lowered or allowed to expire, never raised.
+                    </p>
+</section>
+<!-- Block 7: Submit Row -->
+<section class="flex flex-col sm:flex-row items-center justify-between gap-4 pt-6 border-t ark-border mb-20">
+<button class="text-sm hover:opacity-80 transition-opacity" style="color: #9A9994;">Reset</button>
+<div class="flex items-center gap-6">
+<span class="text-sm font-medium" style="color: #E58B72;">Total allocation must be 100%</span>
+<button class="text-sm font-semibold tracking-wider hover:opacity-80 transition-opacity uppercase" style="color: #B1B1A9;">BACK</button>
+<button class="py-3 px-6 rounded-lg text-sm font-semibold tracking-wider uppercase cursor-not-allowed" disabled="" style="background-color: #4A4136; color: #7C776E;">LAUNCH TOKEN</button>
+</div>
+</section>
+</div>
+<!-- Sticky Summary Rail -->
+<div class="hidden lg:block w-[320px] sticky top-8">
+<div class="ark-panel rounded-lg border ark-border p-6 flex flex-col gap-6">
+<h3 class="font-label-sm text-label-sm tracking-[0.14em] uppercase" style="color: #C89848; font-size: 11px;">SUMMARY</h3>
+<div class="flex flex-col gap-4 text-sm">
+<div class="flex flex-col gap-2 pb-4 border-b border-[#35383E]">
+<div class="flex justify-between items-center">
+<span style="color: #9A9994;">Buy tax</span>
+<span class="font-medium" style="color: #e1e2e9;">5.0%</span>
+</div>
+<div class="flex justify-between items-center">
+<span style="color: #9A9994;">Sell tax</span>
+<span class="font-medium" style="color: #e1e2e9;">8.0%</span>
+</div>
+</div>
+<div class="flex flex-col gap-2 pb-4 border-b border-[#35383E]">
+<div class="flex justify-between items-center">
+<span style="color: #9A9994;">Creator</span>
+<span class="font-medium" style="color: #E7CF75;">60%</span>
+</div>
+<div class="flex justify-between items-center">
+<span style="color: #9A9994;">Buyback and Burn</span>
+<span class="font-medium" style="color: #B0763C;">20%</span>
+</div>
+<div class="flex justify-between items-center">
+<span style="color: #9A9994;">Dividends</span>
+<span class="font-medium" style="color: #7FB069;">15%</span>
+</div>
+<div class="flex justify-between items-center mt-1 pt-2 border-t border-dashed border-[#35383E]">
+<span style="color: #9A9994;">Protocol fee</span>
+<span class="font-medium" style="color: #9A9994;">5%</span>
+</div>
+</div>
+<div class="flex justify-between items-center">
+<span style="color: #9A9994;">Duration</span>
+<span class="font-medium" style="color: #e1e2e9;">Permanent</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</main>
+<!-- Footer -->
+<footer class="h-[64px] flex justify-between items-center px-6 w-full mt-auto" style="background-color: #11141B; border-top: 1px solid #35383E;">
+<div class="text-[13px]" style="color: #8E8D8D;">
+            The Ark. Every meme gets a seat.
+        </div>
+<div class="flex space-x-6">
+<a class="font-label-sm text-label-sm uppercase tracking-widest hover:text-[#C89848] transition-colors cursor-pointer" href="#" style="color: #8E8D8D; font-size: 12px;">BOARD</a>
+<a class="font-label-sm text-label-sm uppercase tracking-widest hover:text-[#C89848] transition-colors cursor-pointer" href="#" style="color: #8E8D8D; font-size: 12px;">LAUNCHES</a>
+<a class="font-label-sm text-label-sm uppercase tracking-widest hover:text-[#C89848] transition-colors cursor-pointer" href="#" style="color: #8E8D8D; font-size: 12px;">DOCS</a>
+</div>
+</footer>
+</body></html>

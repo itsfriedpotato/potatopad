@@ -1,0 +1,709 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+import {IArkTaxToken} from "./interfaces/IArkTaxToken.sol";
+import {IArkTaxProcessor} from "./interfaces/IArkTaxProcessor.sol";
+import {IArkDividendTracker} from "./interfaces/IArkDividendTracker.sol";
+import {IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
+import {ArkUnits} from "./libraries/ArkUnits.sol";
+import {TickMath} from "./libraries/TickMath.sol";
+import {TaxConfig, ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
+
+/// @notice The one tracker entry point that lives outside {IArkDividendTracker}.
+/// @dev The tracker discovers `mainPool` lazily, by staticcalling back into the
+///      token from inside `setShare`. That discovery is the single most expensive
+///      share update there is, and it lands on whichever unlucky trade happens to
+///      be first. `syncPool()` is permissionless and idempotent, so the token
+///      fires it the moment it knows the pool and retires the path. Declared here
+///      rather than imported because it is an extension the tracker offers, not
+///      part of the contract the token is written against - every call to it is
+///      best-effort.
+interface IArkDividendTrackerSync {
+    function syncPool() external;
+}
+
+/// @notice Everything {ArkTaxToken-initialize} needs. The Portal builds this.
+struct InitParams {
+    string name;
+    string symbol;
+    uint256 totalSupply;
+    /// @dev Where the whole supply is minted - the Portal, which sells it down
+    ///      the curve and then seeds the graduation LP.
+    address supplyRecipient;
+    /// @dev The creator. May only ever call `reduceTaxes` and `renounce`; pass
+    ///      the zero address to launch already-renounced.
+    address owner;
+    address portal;
+    address taxProcessor;
+    /// @dev May be zero only when `config.dividendBps == 0`.
+    address dividendTracker;
+    /// @dev Addresses the launch flow needs untaxed that the token cannot work
+    ///      out for itself - the graduation LP executor and the LP locker. Fixed
+    ///      forever here: there is deliberately no setter, so an exemption can
+    ///      never be handed out, or revoked, after launch.
+    address[] extraExempt;
+    TaxConfig config;
+}
+
+/// @title ArkTaxToken
+/// @notice A creator-configured tax token that trades on a Uniswap v3 pool.
+///
+/// @dev Extends OpenZeppelin's {ERC20} DIRECTLY, and that is load-bearing. An
+///      earlier token in this codebase (`HigherToken`) inserted itself into a
+///      three-deep inheritance chain and its `_update` override became a silent
+///      no-op, because `super._update` resolved to the sibling base rather than
+///      to ERC20. Nothing reverted; the tax simply never moved. One base, one
+///      unambiguous `super`.
+///
+///      Nothing here is `immutable`. This is an EIP-1167 clone target, and an
+///      `immutable` is baked into the IMPLEMENTATION's runtime code, so every
+///      clone would silently read the implementation's value - the same tax
+///      rate, the same creator wallet, on every launch. All config lives in
+///      storage, written once by {initialize}.
+contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
+    using ArkUnits for uint256;
+
+    uint256 private constant Q96 = 1 << 96;
+
+    /// @dev Gas ceiling on each {IArkDividendTracker-setShare}. Sized against the
+    ///      real implementation's measured cost, not a guess: 2.5k on the
+    ///      unchanged-share early-out, ~52k median, ~69k for a first-time holder
+    ///      (three cold SSTOREs plus the one-off staticcall to {mainPool}), and a
+    ///      ~113k one-time path where the tracker first LEARNS the pool address
+    ///      and has to un-count a share it had already credited to it. Worst case
+    ///      those combine, so the cap has to clear ~182k.
+    ///
+    ///      Undersizing this is SILENT and permanent: the try/catch swallows the
+    ///      out-of-gas, the trade succeeds, and that holder's share is simply
+    ///      never recorded - they earn nothing and `totalShares` is wrong from
+    ///      then on. {_syncPool} exists to retire the 113k path at launch so the
+    ///      combined worst case never actually occurs.
+    uint256 private constant SHARE_SYNC_GAS = 200_000;
+
+    // - storage (all of it; see the contract-level note on `immutable`) --
+
+    string private _tokenName;
+    string private _tokenSymbol;
+
+    TaxConfig private _config;
+
+    /// @notice The creator. May only ever call {reduceTaxes} and {renounce}.
+    address public owner;
+
+    /// @notice The Ark Portal: launches the token, runs the bonding curve, and
+    ///         performs the graduation LP mint. Tax-exempt.
+    address public portal;
+
+    address public taxProcessor;
+    address public dividendTracker;
+
+    /// @notice The v3 pool this token taxes against. Registered by the Portal at
+    ///         LAUNCH (the address is CREATE2-deterministic), long before
+    ///         {graduate} flips trading on, so the pre-graduation block below has
+    ///         something real to block.
+    address public mainPool;
+
+    /// @dev Cached from `pool.token0()` at registration. `liquidate()` needs to
+    ///      know which side of the pair it is selling before it can pick a swap
+    ///      direction, a price bound, or read the callback deltas the right way
+    ///      round.
+    bool public tokenIsToken0;
+
+    /// @notice False while the token is on the bonding curve. Token-level tax
+    ///         only runs after this flips; before it, the Portal charges the tax
+    ///         in native at trade time.
+    bool public graduated;
+
+    bool private _initialized;
+
+    /// @notice `launchedAt + taxDuration`, or 0 when the tax is permanent. Can
+    ///         never be re-armed or extended.
+    uint256 public taxExpiry;
+    uint256 public launchedAt;
+
+    /// @inheritdoc IArkTaxToken
+    uint256 public liquidationThreshold;
+
+    /// @dev Absolute token amounts derived once from PPM-of-supply constants, so
+    ///      the clamp does not have to re-derive them on every liquidation.
+    uint256 public liquidationCeiling;
+    uint256 public liquidationFloor;
+
+    /// @notice EMA of native-USDC output per whole token, in 18dp. The reference
+    ///         rate the next liquidation's realised rate is compared against.
+    uint256 public liqRefOutPerToken;
+
+    mapping(address account => bool) public isExempt;
+
+    /// @dev Set immediately before `pool.swap()` and cleared immediately after,
+    ///      exactly as {PotatoCurvePad} does it. Outside that window every
+    ///      callback is rejected, so the callback cannot be used to make this
+    ///      contract pay out its own balance.
+    address internal _expectedPoolCallback;
+
+    // - events beyond the interface --
+
+    /// @dev Emitted instead of reverting when the tracker misbehaves. See
+    ///      {_trySetShare}: a revert here would revert the trade.
+    event ShareSyncFailed(address indexed user);
+    event OwnershipRenounced(address indexed previousOwner);
+    event Graduated(address indexed pool);
+
+    /// @dev Locks the implementation itself. A clone gets fresh storage and
+    ///      initializes normally; the implementation can never be initialized,
+    ///      so nobody can take ownership of the address the clones point at.
+    constructor() ERC20("", "") {
+        _initialized = true;
+    }
+
+    // - initialization --
+
+    /// @notice One-shot setup, called by the factory in the same transaction as
+    ///         `Clones.clone()`.
+    /// @dev Bundled into a struct rather than taken as eleven arguments because
+    ///      the flat form is stack-too-deep on 0.8.24 without via-IR, in the
+    ///      compiler's own ABI decoder.
+    function initialize(InitParams calldata p) external {
+        if (_initialized) revert ArkErrors.AlreadyInitialized();
+        _initialized = true;
+
+        TaxConfig calldata cfg = p.config;
+        if (cfg.buyTaxBps > ArkConstants.MAX_TAX_BPS || cfg.sellTaxBps > ArkConstants.MAX_TAX_BPS) {
+            revert ArkErrors.TaxTooHigh();
+        }
+        if (cfg.buyTaxBps + cfg.sellTaxBps == 0) revert ArkErrors.ZeroTaxNotAllowed();
+        if (uint256(cfg.creatorBps) + cfg.burnBps + cfg.dividendBps != ArkConstants.BPS) {
+            revert ArkErrors.AllocationMustSumTo10000();
+        }
+        if (cfg.creatorBps > 0 && cfg.creatorWallet == address(0)) {
+            revert ArkErrors.CreatorWalletRequired();
+        }
+        if (
+            p.portal == address(0) || p.taxProcessor == address(0) || p.supplyRecipient == address(0)
+                || p.totalSupply == 0
+        ) {
+            revert ArkErrors.ZeroAddress();
+        }
+        // A tracker is optional only when nothing would ever be sent to it.
+        if (cfg.dividendBps > 0 && p.dividendTracker == address(0)) revert ArkErrors.ZeroAddress();
+
+        _tokenName = p.name;
+        _tokenSymbol = p.symbol;
+        _config = cfg;
+        owner = p.owner;
+        portal = p.portal;
+        taxProcessor = p.taxProcessor;
+        dividendTracker = p.dividendTracker;
+
+        launchedAt = block.timestamp;
+        if (cfg.taxDuration != 0) taxExpiry = block.timestamp + cfg.taxDuration;
+
+        // Thresholds are specified as parts-per-million of supply so they are
+        // supply-independent; resolve them to absolute amounts once.
+        liquidationCeiling = (p.totalSupply * ArkConstants.START_LIQ_THRESHOLD_PPM) / ArkConstants.PPM;
+        liquidationFloor = (p.totalSupply * ArkConstants.MIN_LIQ_THRESHOLD_PPM) / ArkConstants.PPM;
+        liquidationThreshold = liquidationCeiling;
+
+        isExempt[address(this)] = true;
+        isExempt[p.portal] = true;
+        isExempt[p.taxProcessor] = true;
+        if (p.dividendTracker != address(0)) isExempt[p.dividendTracker] = true;
+        isExempt[ArkConstants.DEAD] = true;
+        isExempt[address(0)] = true;
+        for (uint256 i; i < p.extraExempt.length; ++i) {
+            isExempt[p.extraExempt[i]] = true;
+        }
+
+        _mint(p.supplyRecipient, p.totalSupply);
+    }
+
+    // - portal-only wiring --
+
+    /// @notice Register the canonical v3 pool. Called at LAUNCH, not graduation.
+    ///
+    /// @dev Registering early is the whole point: a v3 pool address is
+    ///      CREATE2-deterministic from (factory, token0, token1, fee), so the
+    ///      Portal knows it the moment the clone exists, and knowing it is what
+    ///      lets {_update} block anyone from seeding that pool at a rigged price
+    ///      ahead of graduation.
+    ///
+    ///      Honest limitation: this blocks THE pool, not every conceivable pool.
+    ///      A rogue pool at a different fee tier is undetectable on-chain - a
+    ///      pool is just an address. The canonical pool is the one that matters,
+    ///      because it is the one graduation seeds and the one aggregators route
+    ///      to.
+    function setMainPool(address pool) external {
+        if (msg.sender != portal) revert ArkErrors.OnlyPortal();
+        if (mainPool != address(0)) revert ArkErrors.PoolAlreadySet();
+        if (pool == address(0)) revert ArkErrors.ZeroAddress();
+
+        address t0 = IUniswapV3Pool(pool).token0();
+        address t1 = IUniswapV3Pool(pool).token1();
+        // The quote leg must be Arc's native-USDC view, because that is what the
+        // 6dp -> 18dp conversion in `liquidate()` assumes. A pool against
+        // anything else would silently mis-scale every proceeds figure by 1e12.
+        bool zeroIsThis = t0 == address(this) && t1 == ArkUnits.USDC;
+        bool oneIsThis = t1 == address(this) && t0 == ArkUnits.USDC;
+        if (!zeroIsThis && !oneIsThis) revert ArkErrors.ZeroAddress();
+
+        mainPool = pool;
+        tokenIsToken0 = zeroIsThis;
+        emit MainPoolSet(pool);
+
+        _syncPool();
+    }
+
+    /// @notice Flip on post-graduation behaviour: token-level tax, DEX trading,
+    ///         and {liquidate}.
+    /// @dev Separate from {setMainPool} so the pre-graduation pool block has a
+    ///      registered pool to enforce against for the whole curve phase.
+    function graduate() external {
+        if (msg.sender != portal) revert ArkErrors.OnlyPortal();
+        if (mainPool == address(0)) revert ArkErrors.PoolNotSet();
+        graduated = true;
+        emit Graduated(mainPool);
+
+        // Again here, and deliberately: at {setMainPool} the tracker clone may
+        // not have been initialized yet, and this call must land BEFORE the
+        // graduation LP mint moves the first tokens.
+        _syncPool();
+    }
+
+    /// @dev Best-effort: retires the tracker's expensive lazy pool discovery.
+    ///      Swallowing a failure is the point - the tracker falls back to
+    ///      discovering the pool itself, and a launch must never fail because an
+    ///      optional optimisation on a collaborator contract did.
+    function _syncPool() private {
+        address tracker = dividendTracker;
+        if (tracker == address(0)) return;
+        try IArkDividendTrackerSync(tracker).syncPool() {} catch {}
+    }
+
+    // - ERC20 metadata (clone storage, not constructor storage) --
+
+    /// @dev ERC20's `_name`/`_symbol` are written by ITS constructor, which never
+    ///      runs for a clone - a clone would report the implementation's empty
+    ///      strings. These read our own storage instead.
+    function name() public view override returns (string memory) {
+        return _tokenName;
+    }
+
+    function symbol() public view override returns (string memory) {
+        return _tokenSymbol;
+    }
+
+    // - transfers --
+
+    /// @dev The single ERC20 mutation hook in OZ v5: `_mint`, `_burn`, `transfer`
+    ///      and `transferFrom` all land here.
+    function _update(address from, address to, uint256 value) internal override {
+        if (isExempt[from] || isExempt[to]) {
+            // Mint, burn, the graduation LP mint, and every hop between our own
+            // contracts. Checked FIRST so the pre-graduation pool block below
+            // cannot stop the Portal from seeding the pool at graduation.
+            super._update(from, to, value);
+        } else if (!graduated) {
+            // Phase A: the Portal charges tax in native on the curve, so no
+            // token-level tax runs. Only wallet-to-wallet moves are allowed -
+            // nobody gets to open a market before graduation does.
+            if (from == mainPool || to == mainPool) revert ArkErrors.PreGraduationPoolTransfer();
+            super._update(from, to, value);
+        } else {
+            (uint16 buyTaxBps, uint16 sellTaxBps) = currentTaxes();
+
+            if (from == mainPool) {
+                // BUY. The pool transfers OUT, so skimming here never touches the
+                // pool's input-side balance check. Safe with SwapRouter,
+                // Universal Router, and every aggregator.
+                uint256 taxTokens = (value * buyTaxBps) / ArkConstants.BPS;
+                if (taxTokens != 0) {
+                    super._update(from, address(this), taxTokens);
+                    super._update(from, to, value - taxTokens);
+                } else {
+                    super._update(from, to, value);
+                }
+            } else if (to == mainPool) {
+                // SELL (and third-party LP adds, which are indistinguishable and
+                // deliberately not special-cased).
+                //
+                // The pool MUST receive the full `value`: v3 verifies payment by
+                // re-reading its own balance inside the swap callback and reverts
+                // if it is short by a single wei. Skimming on the way in makes
+                // every sell revert - a literal honeypot. So the tax is a
+                // SURCHARGE taken from what the seller has left afterwards.
+                //
+                // The consequence is unavoidable, not a bug: a max-sell pays ZERO
+                // sell tax. Proof - let B be the seller's balance and A the amount
+                // sold. The pool must receive exactly A, so the total debit is
+                // A + A·t. If A == B then A + A·t > B for any t > 0, so either the
+                // surcharge is clamped to 0 or the transfer reverts. Reverting on
+                // max-sell was explicitly rejected: it is the exact signature
+                // honeypot scanners flag, and it would make the token unsellable
+                // in the eyes of every terminal. Zero-tax max-sells are the price
+                // of being a real, sellable token on v3.
+                //
+                // The same clamp fires for ANY payer whose balance equals the
+                // amount being sold - notably a router that takes custody of the
+                // input before paying the pool. See the report notes.
+                super._update(from, to, value);
+
+                uint256 surchargeTokens = (value * sellTaxBps) / ArkConstants.BPS;
+                uint256 remaining = balanceOf(from);
+                if (surchargeTokens > remaining) surchargeTokens = remaining;
+                if (surchargeTokens != 0) super._update(from, address(this), surchargeTokens);
+            } else {
+                // Wallet to wallet: never taxed.
+                super._update(from, to, value);
+            }
+        }
+
+        // NO liquidation here. Ever. On v3 this code runs INSIDE `pool.swap()`
+        // with the pool's own reentrancy lock held, so swapping through that pool
+        // from here always reverts. Liquidation is its own transaction.
+        _syncShares(from, to);
+    }
+
+    /// @dev Push both sides' post-transfer balances to the dividend tracker.
+    ///      Pools and exempt addresses are skipped: they earn nothing, so telling
+    ///      the tracker about them is pure gas.
+    function _syncShares(address from, address to) private {
+        address tracker = dividendTracker;
+        if (tracker == address(0)) return;
+        if (!isExempt[from] && from != mainPool) _trySetShare(tracker, from);
+        if (!isExempt[to] && to != mainPool) _trySetShare(tracker, to);
+    }
+
+    /// @dev try/catch plus a gas cap, and both halves matter.
+    ///
+    ///      This call happens inside `pool.swap()` on every buy and every sell.
+    ///      If the tracker reverts - a bug, an unbounded loop, an out-of-gas -
+    ///      an unguarded call would revert the trade, and a token whose trades
+    ///      revert is a honeypot no matter how honest the intent. The tracker is
+    ///      an accounting convenience; the token must trade without it.
+    function _trySetShare(address tracker, address user) private {
+        try IArkDividendTracker(tracker).setShare{gas: SHARE_SYNC_GAS}(user, balanceOf(user)) {}
+        catch {
+            emit ShareSyncFailed(user);
+        }
+    }
+
+    // - liquidation --
+
+    /// @inheritdoc IArkTaxToken
+    function liquidate() external nonReentrant returns (uint256 proceedsNative18) {
+        return _liquidate(type(uint256).max);
+    }
+
+    /// @notice {liquidate}, with the caller choosing an upper bound on the slice.
+    ///
+    /// @dev The escape hatch for the one case the automatic cap cannot see.
+    ///      `pool.liquidity()` reports IN-RANGE liquidity only, so a third-party
+    ///      concentrated position sitting on the current tick makes the pool look
+    ///      deeper than it is a few ticks away: the cap sizes a slice against
+    ///      liquidity that evaporates mid-swap, the 85% floor catches it, and the
+    ///      no-arg form then has no way to respond - it recomputes the same size
+    ///      and fails identically forever. That is the same stranded-pot failure
+    ///      the liquidity cap was added to remove, arriving by a different route.
+    ///      A caller who can see the book picks a slice that clears the floor.
+    ///
+    ///      A caller-sized liquidation deliberately does NOT move the dynamic
+    ///      threshold or the output-per-token EMA. Two reasons, and the second is
+    ///      the load-bearing one:
+    ///
+    ///      1. §6 compares realised output against a reference for a slice WE
+    ///         sized. An observation from a slice someone else sized is not a
+    ///         measurement of the same thing.
+    ///      2. Without it, anyone could churn the controller for the price of
+    ///         gas: dust-sized calls return zero proceeds, read as a weak market,
+    ///         and walk the threshold wherever the griefer wants inside its
+    ///         clamp. The no-arg path is caller-independent, so it is the only
+    ///         one allowed to feed the loop.
+    function liquidate(uint256 maxTokens) external nonReentrant returns (uint256 proceedsNative18) {
+        return _liquidate(maxTokens);
+    }
+
+    function _liquidate(uint256 maxTokens) private returns (uint256 proceedsNative18) {
+        if (!graduated) revert ArkErrors.PoolNotSet();
+
+        // The trigger is unchanged by sizing: a sized call is the same
+        // liquidation in smaller slices, never a way to sell below the threshold.
+        uint256 accumulatedTokens = balanceOf(address(this));
+        if (accumulatedTokens < liquidationThreshold) revert ArkErrors.BelowLiquidationThreshold();
+
+        (uint256 soldTokens, uint256 receivedUsdc6) = _sellAccumulated(accumulatedTokens, maxTokens);
+
+        // No unwrap step: on Arc the pool's USDC payment IS a native credit at
+        // 1e12 the size, so proceeds are always an exact 1e12 multiple and go
+        // straight back out as `{value:}`.
+        proceedsNative18 = receivedUsdc6.toNative18();
+
+        uint256 bountyNative18 = (proceedsNative18 * ArkConstants.LIQUIDATION_BOUNTY_BPS) / ArkConstants.BPS;
+
+        // A caller that cannot receive native forfeits its bounty; it does NOT
+        // get to revert the liquidation. Reverting here would let a contract
+        // with no `receive` block the only path the tax pot has out, and the
+        // bounty exists to make liquidation happen, not to gate it.
+        //
+        // Safe to call out before the processor: every balance is already
+        // settled, `liquidate` is nonReentrant, and the only reachable effect of
+        // reentering is sending this contract more native, which then goes to
+        // the processor too.
+        if (bountyNative18 != 0) {
+            (bool ok,) = msg.sender.call{value: bountyNative18}("");
+            if (!ok) bountyNative18 = 0;
+        }
+
+        // Everything left, not just this swap's proceeds: there is deliberately
+        // no sweep function on this contract, so native that arrived any other
+        // way would otherwise be stranded here forever.
+        IArkTaxProcessor(taxProcessor).processTax{value: address(this).balance}();
+
+        if (maxTokens == type(uint256).max) _adjustThreshold(soldTokens, proceedsNative18);
+        emit Liquidated(soldTokens, proceedsNative18, msg.sender, bountyNative18);
+    }
+
+    /// @dev The swap half of {liquidate}, split out only because the whole thing
+    ///      in one frame is stack-too-deep on 0.8.24 without via-IR.
+    function _sellAccumulated(uint256 accumulatedTokens, uint256 maxTokens)
+        private
+        returns (uint256 soldTokens, uint256 receivedUsdc6)
+    {
+        address pool = mainPool;
+        bool tokenIs0 = tokenIsToken0;
+
+        uint256 sellTokens;
+        uint256 expectedUsdc6;
+        {
+            (uint160 sqrtPriceX96,,,,,,) = IUniswapV3Pool(pool).slot0();
+            uint128 poolLiquidity = IUniswapV3Pool(pool).liquidity();
+
+            // Sell `min(accumulated, safeCap)` rather than all-or-nothing.
+            //
+            // Without the cap the design deadlocks. The threshold rises 1% every
+            // time output disappoints (§6) while the slippage floor stays fixed
+            // at 85% (§5), so a falling market ratchets the trade size up until
+            // every liquidation trips its own guard and the tax pot is stranded
+            // forever - permanently, since nothing here can lower the floor.
+            // Sizing each slice against the pool's actual in-range liquidity
+            // inverts that: as the pool thins, the slices shrink with it, and the
+            // pot still drains, just over more calls.
+            //
+            // Limitation worth naming: `liquidity()` is IN-RANGE liquidity only.
+            // A third-party concentrated position sitting on the current tick can
+            // make the cap look generous relative to what is available just past
+            // the tick boundary, and the 85% guard can still trip there. The cap
+            // makes that unlikely and self-scaling; it does not make it
+            // impossible. {liquidate(uint256)} is the answer to the residue: a
+            // caller who can see the book picks the slice this cap cannot.
+            uint256 capTokens = _safeSellCap(sqrtPriceX96, poolLiquidity, tokenIs0);
+            sellTokens = accumulatedTokens < capTokens ? accumulatedTokens : capTokens;
+            if (maxTokens < sellTokens) sellTokens = maxTokens;
+            if (sellTokens == 0) revert ArkErrors.NothingToLiquidate();
+
+            expectedUsdc6 = _spotQuoteUsdc6(sellTokens, sqrtPriceX96, tokenIs0);
+        }
+
+        // Selling the token: zeroForOne when the token is token0. The price bound
+        // is the extreme tick, so the swap is limited by size, not by price - the
+        // 85% floor below is what actually protects it.
+        uint160 limitX96 = tokenIs0 ? TickMath.MIN_SQRT_RATIO + 1 : TickMath.MAX_SQRT_RATIO - 1;
+
+        _expectedPoolCallback = pool;
+        // casting to 'int256' is safe because sellTokens is capped at
+        // balanceOf(address(this)), which can never exceed totalSupply.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        int256 amountSpecified = int256(sellTokens);
+        (int256 amount0, int256 amount1) =
+            IUniswapV3Pool(pool).swap(address(this), tokenIs0, amountSpecified, limitX96, "");
+        _expectedPoolCallback = address(0);
+
+        // Read what the pool actually took, not what we asked it to take. A
+        // partial fill would otherwise feed a wrong output-per-token observation
+        // into the EMA and move the threshold on bad data.
+        soldTokens = uint256(tokenIs0 ? amount0 : amount1);
+        if (soldTokens != sellTokens) revert ArkErrors.LiquidationSlippage();
+
+        {
+            // Negating the output delta before checking its sign would turn a
+            // (nonsensical) positive into a balance-sized uint, and the only
+            // thing catching it downstream would be an arithmetic overflow.
+            int256 outDelta = tokenIs0 ? amount1 : amount0;
+            if (outDelta >= 0) revert ArkErrors.LiquidationSlippage();
+            // forge-lint: disable-next-line(unsafe-typecast)
+            receivedUsdc6 = uint256(-outDelta);
+        }
+        if (receivedUsdc6 * ArkConstants.BPS < expectedUsdc6 * ArkConstants.SLIPPAGE_FLOOR_BPS) {
+            revert ArkErrors.LiquidationSlippage();
+        }
+    }
+
+    /// @dev Pays the pool for the swap it is mid-way through.
+    ///
+    ///      Paying from inside the callback, against a pool this contract called
+    ///      directly, is a requirement and not a style choice. Arc enforces a
+    ///      blocklist at runtime, and the two USDC entry points are not
+    ///      symmetric: `0x3600`'s `transfer` does NOT consult it, while
+    ///      `transferFrom` DOES, and it checks the SPENDER. Routing liquidation
+    ///      through approve + SwapRouter02 instead would put this token contract
+    ///      under a blocklist check on every single liquidation. The direct
+    ///      `pool.swap()` keeps both legs on `transfer`: the pool pays us by
+    ///      `transfer`, and we pay it with a plain internal balance move.
+    function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external {
+        if (msg.sender != _expectedPoolCallback || _expectedPoolCallback == address(0)) {
+            revert ArkErrors.UnexpectedCallback();
+        }
+        // Only ever one positive delta, and it is always this token: `liquidate`
+        // is the only caller and it only ever sells. Rejecting a non-positive
+        // delta is not paranoia about Uniswap - it stops a two-sided-zero swap
+        // from casting a negative int256 into a balance-sized uint256.
+        int256 owedDelta = amount0Delta > 0 ? amount0Delta : amount1Delta;
+        if (owedDelta <= 0) revert ArkErrors.UnexpectedCallback();
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint256 owedTokens = uint256(owedDelta);
+
+        // Raw move, never the taxed path: the pool is about to re-read its own
+        // balance and demand exactly `owedTokens`. `address(this)` is exempt so
+        // {_update} would take the same branch anyway, but going straight to
+        // ERC20 makes it impossible for a future edit to a tax branch to skim
+        // this transfer by accident.
+        super._update(address(this), msg.sender, owedTokens);
+    }
+
+    /// @dev Largest input that keeps this swap's price impact inside
+    ///      {ArkConstants-MAX_PRICE_IMPACT_BPS}, where the derivation lives. Both
+    ///      branches reduce to the same thing: a fixed fraction of the pool's
+    ///      in-range virtual reserve of THIS token.
+    ///
+    ///      The constant is shared with {ArkTaxProcessor-executeBurn}, which caps
+    ///      the same way in the opposite direction. Read it from ArkConstants, do
+    ///      not re-declare it here: the two paths guard the same pool against the
+    ///      same failure, and a local copy is how they drift apart.
+    function _safeSellCap(uint160 sqrtPriceX96, uint128 poolLiquidity, bool tokenIs0)
+        private
+        pure
+        returns (uint256)
+    {
+        if (poolLiquidity == 0 || sqrtPriceX96 == 0) return 0;
+        uint256 budget = (uint256(poolLiquidity) * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
+        // token0 reserve is L/sqrtP, token1 reserve is L·sqrtP.
+        return tokenIs0 ? Math.mulDiv(budget, Q96, sqrtPriceX96) : Math.mulDiv(budget, sqrtPriceX96, Q96);
+    }
+
+    /// @dev Zero-impact, zero-fee output at the pool's current price - the
+    ///      benchmark the 85% floor is measured against.
+    ///
+    ///      Note what that floor can and cannot see. `slot0` is read in this same
+    ///      call, so the front-run leg of a sandwich has already moved the price
+    ///      by the time we quote and is invisible here. What the floor catches is
+    ///      the size of our own execution gap: a swap that returns far less than
+    ///      the pool's own posted price means the book in front of us is thin or
+    ///      poisoned, and the bot should come back later. That is the protection
+    ///      that is actually available to a victim quoting from inside the pool.
+    function _spotQuoteUsdc6(uint256 amountTokens, uint160 sqrtPriceX96, bool tokenIs0)
+        private
+        pure
+        returns (uint256)
+    {
+        if (tokenIs0) {
+            // out(token1) = in · (sqrtP/2^96)^2
+            return Math.mulDiv(Math.mulDiv(amountTokens, sqrtPriceX96, Q96), sqrtPriceX96, Q96);
+        }
+        // out(token0) = in / (sqrtP/2^96)^2
+        return Math.mulDiv(Math.mulDiv(amountTokens, Q96, sqrtPriceX96), Q96, sqrtPriceX96);
+    }
+
+    /// @dev §6, bidirectional. Weak market (realised rate below reference)
+    ///      raises the threshold so sells get bigger and rarer; strong market
+    ///      lowers it so they get smaller and gentler. A one-directional rule
+    ///      drifts to the floor in a bad market and never recovers, which is why
+    ///      this one moves both ways and clamps to [floor, ceiling].
+    ///
+    ///      The observation is GROSS proceeds, before the caller bounty: the
+    ///      bounty is a fixed 0.5% of every liquidation, so including it would
+    ///      shift every observation by the same factor and tell us nothing.
+    function _adjustThreshold(uint256 soldTokens, uint256 proceedsNative18) private {
+        uint256 outPerToken = Math.mulDiv(proceedsNative18, 1e18, soldTokens);
+
+        uint256 refRate = liqRefOutPerToken;
+        if (refRate == 0) {
+            // First liquidation only seeds the reference - there is nothing to
+            // compare against yet, and adjusting off a self-comparison would be
+            // noise.
+            liqRefOutPerToken = outPerToken;
+            return;
+        }
+
+        uint256 oldThreshold = liquidationThreshold;
+        uint256 newThreshold = oldThreshold;
+        if (outPerToken < refRate) {
+            newThreshold = oldThreshold + (oldThreshold * ArkConstants.THRESHOLD_STEP_BPS) / ArkConstants.BPS;
+            if (newThreshold > liquidationCeiling) newThreshold = liquidationCeiling;
+        } else if (outPerToken > refRate) {
+            newThreshold = oldThreshold - (oldThreshold * ArkConstants.THRESHOLD_STEP_BPS) / ArkConstants.BPS;
+            if (newThreshold < liquidationFloor) newThreshold = liquidationFloor;
+        }
+        if (newThreshold != oldThreshold) {
+            liquidationThreshold = newThreshold;
+            emit ThresholdAdjusted(oldThreshold, newThreshold, newThreshold > oldThreshold);
+        }
+
+        // EMA so the reference tracks the price regime instead of anchoring to
+        // the launch price forever.
+        liqRefOutPerToken = refRate - (refRate * ArkConstants.EMA_WEIGHT_BPS) / ArkConstants.BPS
+            + (outPerToken * ArkConstants.EMA_WEIGHT_BPS) / ArkConstants.BPS;
+    }
+
+    // - owner functions (there are exactly two) --
+
+    /// @inheritdoc IArkTaxToken
+    /// @dev Down-only, and zero is a legal destination: turning the tax off early
+    ///      is the same promise as letting it expire. `buyTaxBps + sellTaxBps > 0`
+    ///      is an initialize-time check about picking the right launch mode, not
+    ///      a floor the creator is trapped above.
+    function reduceTaxes(uint16 newBuyBps, uint16 newSellBps) external {
+        if (msg.sender != owner) revert ArkErrors.OnlyOwner();
+        TaxConfig storage cfg = _config;
+        if (newBuyBps > cfg.buyTaxBps || newSellBps > cfg.sellTaxBps) {
+            revert ArkErrors.TaxesNotDownOnly();
+        }
+        cfg.buyTaxBps = newBuyBps;
+        cfg.sellTaxBps = newSellBps;
+        emit TaxesReduced(newBuyBps, newSellBps);
+    }
+
+    /// @inheritdoc IArkTaxToken
+    function renounce() external {
+        if (msg.sender != owner) revert ArkErrors.OnlyOwner();
+        emit OwnershipRenounced(owner);
+        owner = address(0);
+    }
+
+    // - views --
+
+    /// @inheritdoc IArkTaxToken
+    function accumulatedTax() external view returns (uint256) {
+        return balanceOf(address(this));
+    }
+
+    /// @inheritdoc IArkTaxToken
+    function config() external view returns (TaxConfig memory) {
+        return _config;
+    }
+
+    /// @inheritdoc IArkTaxToken
+    function currentTaxes() public view returns (uint16 buyTaxBps, uint16 sellTaxBps) {
+        if (taxExpiry != 0 && block.timestamp >= taxExpiry) return (0, 0);
+        return (_config.buyTaxBps, _config.sellTaxBps);
+    }
+
+    /// @dev Native arrives here two ways, and neither is a normal payment: the
+    ///      pool's USDC payout during {liquidate} (Arc mirrors every `0x3600`
+    ///      transfer onto the native balance), and anything anyone chooses to
+    ///      send. Both are forwarded to the processor by the next liquidation -
+    ///      there is no sweep function and no way for the owner to touch it.
+    receive() external payable {}
+}

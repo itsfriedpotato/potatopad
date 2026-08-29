@@ -1,0 +1,14 @@
+# Foundry build output
+out/
+cache/
+broadcast/
+
+# Dependencies. Installed with --no-git (plain directories, not submodules), so
+# they would otherwise be committed as ~16MB of vendored source. `make setup`
+# restores them at the exact pinned versions.
+lib/
+
+# Generated from lib/ by `forge remappings`
+remappings.txt
+
+.env

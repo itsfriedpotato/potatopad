@@ -1,0 +1,55 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+test = "test"
+
+# Matches contracts/hardhat.config.ts so both toolchains agree on bytecode.
+solc = "0.8.24"
+optimizer = true
+optimizer_runs = 200
+
+# Cancun, and this was verified rather than assumed: an eth_call with a state
+# override running TSTORE/TLOAD and MCOPY on Arc mainnet returns the expected
+# value for all three, so the node genuinely supports them.
+#
+# This matters beyond gas. UniversalRouter v2 (deployed on Arc) needs transient
+# storage, so under "shanghai" its tests SKIPPED SILENTLY - a green suite that
+# had never exercised one of the three router paths section 10 requires. An
+# over-cautious evm_version is not a free safety margin; it quietly reduces
+# coverage.
+#
+# The contracts still use OpenZeppelin's STORAGE-based ReentrancyGuard. That is
+# now a portability choice, not uncertainty: the guarded functions are keeper
+# entry points, not the hot path, so the saving would be small and it keeps the
+# bytecode runnable on the other chains in this monorepo.
+evm_version = "cancun"
+
+ffi = false
+fs_permissions = [{ access = "read", path = "./out" }]
+
+[profile.default.fuzz]
+runs = 512
+
+[profile.ci.fuzz]
+runs = 5000
+
+[rpc_endpoints]
+# Arc mainnet (5042) is the ONLY chain carrying a real Uniswap v3 deployment.
+# The same factory address is empty bytecode on Arc testnet (5042002), so fork
+# tests cannot run there. Alternates if this one is down:
+#   https://arc-mainnet-rpc.baracat.meme
+#   https://arc-mainnet.infura.io/v3/<key>
+# Do NOT use rpc.labsapis.com - it returns malformed JSON.
+arc = "${ARC_RPC_URL}"
+
+[lint]
+# TickMath.sol is a verbatim port of Uniswap v3-core. Its casts are deliberate
+# and audited upstream; annotating them would mean editing vendored code.
+ignore = ["src/libraries/TickMath.sol"]
+
+[fmt]
+line_length = 110
+tab_width = 4
+bracket_spacing = false
+int_types = "long"

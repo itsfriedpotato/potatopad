@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+
+import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
+import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
+import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
+import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {Arc} from "../utils/Arc.sol";
+import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
+
+/// @notice The section 11 integration test: all three contracts wired together
+///         against the real Uniswap v3 on a forked Arc mainnet.
+///
+/// @dev Each unit suite mocks its collaborators, so until this file existed
+///      nothing proved the three contracts agree with each other. What is
+///      exercised here and nowhere else:
+///
+///        - the clone-then-initialize dance and its circular dependency. Each
+///          contract needs the other two's addresses, so all three are cloned
+///          before any is initialized. That is exactly what the factory must do,
+///          and it must do it atomically or the clones are front-runnable.
+///        - tax accruing from real swaps against a real pool, not a mock
+///        - liquidate() selling into that pool, proceeds arriving as native
+///        - dispatch() splitting and paying out
+///        - a holder who never traded being paid with someone else's gas
+///
+///      The curve phase (Portal, processBondingCurveTax) is milestone 3 and is
+///      deliberately absent.
+contract ArkLifecycleTest is ArcPoolFixture {
+    ArkTaxToken internal tokenImpl;
+    ArkTaxProcessor internal processorImpl;
+    ArkDividendTracker internal trackerImpl;
+
+    address internal portal;
+    address internal treasury;
+    address internal creator;
+    address internal alice;
+    address internal bob;
+    address internal carol;
+    address internal keeper;
+    address internal anyone;
+
+    uint256 internal constant SUPPLY = 1_000_000_000e18;
+    uint16 internal constant ARK_FEE_BPS = 500; // 5%
+
+    /// @dev Pool seeded at roughly 0.00004 USDC per token.
+    uint256 internal constant SEED_TOKENS = 200_000_000e18;
+    uint256 internal constant SEED_USDC = 8_000e6;
+
+    struct Launch {
+        ArkTaxToken token;
+        ArkTaxProcessor processor;
+        ArkDividendTracker tracker;
+        address pool;
+    }
+
+    function setUp() public {
+        setUpArcFork();
+        tokenImpl = new ArkTaxToken();
+        processorImpl = new ArkTaxProcessor();
+        trackerImpl = new ArkDividendTracker();
+
+        portal = makeAddr("portal");
+        treasury = makeAddr("treasury");
+        creator = makeAddr("creator");
+        alice = makeAddr("alice");
+        bob = makeAddr("bob");
+        carol = makeAddr("carol");
+        keeper = makeAddr("keeper");
+        anyone = makeAddr("anyone");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                 LAUNCH
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev `wantUsdcToken0` picks which side of the pair our token lands on.
+    ///      Both orderings are reachable in production because a clone's address
+    ///      depends on the salt, and liquidate() reads swap deltas by side, so a
+    ///      bug that only bites on one ordering is entirely plausible.
+    function _launch(uint16 buyBps, uint16 sellBps, bool wantUsdcToken0)
+        internal
+        returns (Launch memory L)
+    {
+        L.token = ArkTaxToken(payable(_grindClone(address(tokenImpl), wantUsdcToken0)));
+        L.processor = ArkTaxProcessor(payable(Clones.clone(address(processorImpl))));
+        L.tracker = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
+
+        TaxConfig memory cfg = TaxConfig({
+            buyTaxBps: buyBps,
+            sellTaxBps: sellBps,
+            creatorBps: 3_000,
+            burnBps: 2_000,
+            dividendBps: 5_000,
+            creatorWallet: creator,
+            taxDuration: 0,
+            minimumShareBalance: 0
+        });
+
+        L.tracker.initialize(address(L.token), address(L.processor), cfg.minimumShareBalance);
+        L.processor.initialize(address(L.token), address(L.tracker), treasury, ARK_FEE_BPS, cfg);
+
+        // This test contract stands in for the graduation LP executor, and the
+        // NPM moves the tokens on its behalf. Both must be untaxed or seeding the
+        // pool would pay the sell surcharge.
+        address[] memory exempt = new address[](2);
+        exempt[0] = address(this);
+        exempt[1] = Arc.NPM;
+
+        L.token.initialize(
+            InitParams({
+                name: "Ark Test",
+                symbol: "ARKT",
+                totalSupply: SUPPLY,
+                supplyRecipient: address(this),
+                owner: creator,
+                portal: portal,
+                taxProcessor: address(L.processor),
+                dividendTracker: address(L.tracker),
+                extraExempt: exempt,
+                config: cfg
+            })
+        );
+
+        L.pool = createAndInitPool(address(L.token), SEED_TOKENS, SEED_USDC);
+
+        vm.prank(portal);
+        L.token.setMainPool(L.pool);
+        vm.prank(portal);
+        L.token.graduate();
+
+        fundUsdc6(address(this), SEED_USDC);
+        mintFullRange(address(L.token), SEED_TOKENS, SEED_USDC, address(this));
+
+        assertEq(usdcIsToken0(address(L.token)), wantUsdcToken0, "ordering grind failed");
+    }
+
+    /// @dev Salt-grind a clone onto the chosen side of 0x3600. Cheap, because the
+    ///      address is a pure function of implementation, salt and deployer.
+    function _grindClone(address impl, bool wantUsdcToken0) internal returns (address) {
+        for (uint256 i = 0; i < 4096; i++) {
+            bytes32 salt = bytes32(i);
+            address predicted = Clones.predictDeterministicAddress(impl, salt, address(this));
+            bool usdc0 = uint160(Arc.USDC) < uint160(predicted);
+            if (usdc0 == wantUsdcToken0) return Clones.cloneDeterministic(impl, salt);
+        }
+        revert("no salt produced the requested ordering");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                            THE FULL LIFECYCLE
+    //////////////////////////////////////////////////////////////*/
+
+    function test_fullLifecycle_buySellLiquidateDispatchPayDividends() public {
+        Launch memory L = _launch(500, 500, true); // 5% buy / 5% sell
+
+        // Trading accrues tax inside the token itself.
+        fundUsdc6(alice, 500e6);
+        uint256 aliceTokens = buyViaRouter02(address(L.token), alice, 500e6, 0);
+        assertGt(aliceTokens, 0, "alice bought nothing");
+        assertGt(L.token.accumulatedTax(), 0, "buy tax did not accrue");
+
+        fundUsdc6(bob, 500e6);
+        buyViaRouter02(address(L.token), bob, 500e6, 0);
+
+        // Bob sells PART of his balance, so the surcharge is actually payable.
+        // A max-sell would deliberately pay nothing; see the README.
+        sellViaRouter02(address(L.token), bob, L.token.balanceOf(bob) / 2, 0);
+        assertGt(L.token.accumulatedTax(), 0, "no tax accumulated");
+
+        // Carol holds without ever trading. She must still earn.
+        vm.prank(alice);
+        L.token.transfer(carol, aliceTokens / 4);
+        assertGt(L.tracker.shareOf(carol), 0, "carol has no dividend share");
+
+        // Liquidate: tax tokens become native USDC in the processor.
+        uint256 procBefore = address(L.processor).balance;
+        uint256 keeperBefore = keeper.balance;
+
+        vm.prank(keeper);
+        uint256 proceeds = L.token.liquidate();
+
+        assertGt(proceeds, 0, "liquidation returned nothing");
+        assertEq(L.token.accumulatedTax(), 0, "accumulator not drained");
+        assertGt(address(L.processor).balance, procBefore, "processor was not funded");
+        assertGt(keeper.balance, keeperBefore, "keeper bounty not paid");
+
+        // Gross proceeds came through the 6dp view, so they must be an exact
+        // 1e12 multiple.
+        assertTrue(ArkUnits.isRepresentable(proceeds), "gross proceeds are not 1e12-clean");
+
+        // The processor's BALANCE, by contrast, legitimately is not: the 0.5%
+        // bounty is a division that leaves a remainder. That is harmless and
+        // asserting otherwise would be wrong. Native sends have wei granularity,
+        // so every payout path can move it, and the single place value crosses
+        // back into an ERC-20 call (the burn bucket's buyback) floors through
+        // ArkUnits.splitDust and carries the remainder forward. The invariant
+        // that actually matters is the bucket sum below, not 1e12-cleanliness.
+
+        (uint256 c, uint256 b, uint256 d, uint256 t) = L.processor.buckets();
+        assertEq(c + b + d + t, address(L.processor).balance, "buckets do not sum to balance");
+
+        // Dispatch: buckets pay out.
+        uint256 creatorBefore = creator.balance;
+        uint256 treasuryBefore = treasury.balance;
+        uint256 deadBefore = L.token.balanceOf(ArkConstants.DEAD);
+
+        L.processor.dispatch();
+
+        assertGt(creator.balance, creatorBefore, "creator unpaid");
+        assertGt(treasury.balance, treasuryBefore, "treasury unpaid");
+
+        // The buyback either burned tokens or parked its bucket. It must never
+        // have silently consumed the money without doing one of the two.
+        (,uint256 burnLeft,,) = L.processor.buckets();
+        assertTrue(
+            L.token.balanceOf(ArkConstants.DEAD) > deadBefore || burnLeft > 0,
+            "burn bucket vanished without burning or parking"
+        );
+
+        // Dividends land, and a third party pays the gas.
+        uint256 owed = L.tracker.withdrawableDividendOf(carol);
+        assertGt(owed, 0, "carol earned no dividends");
+
+        uint256 carolBefore = carol.balance;
+        vm.prank(anyone);
+        L.tracker.withdrawDividendsFor(carol);
+        assertEq(carol.balance, carolBefore + owed, "carol was not paid what she was owed");
+    }
+
+    /// @dev The same flow with the token on the other side of the pair.
+    ///      liquidate() reads swap deltas by side, so this is the branch a
+    ///      one-sided sign error hides in.
+    function test_fullLifecycle_withTokenAsToken0() public {
+        Launch memory L = _launch(500, 500, false);
+        assertFalse(usdcIsToken0(address(L.token)), "wanted our token as token0");
+
+        fundUsdc6(alice, 500e6);
+        buyViaRouter02(address(L.token), alice, 500e6, 0);
+        assertGt(L.token.accumulatedTax(), 0, "buy tax did not accrue");
+
+        vm.prank(keeper);
+        uint256 proceeds = L.token.liquidate();
+        assertGt(proceeds, 0, "liquidation returned nothing on the inverted ordering");
+        assertGt(address(L.processor).balance, 0, "processor unfunded on inverted ordering");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                              CONSERVATION
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev Nothing may be created or destroyed. Everything the processor takes
+    ///      in must end up paid out, spent on the buyback, or still sitting in a
+    ///      bucket. This is the invariant that catches a wrong 1e12 crossing,
+    ///      which no single-contract test can see.
+    function test_noValueIsCreatedOrDestroyedAcrossAFullCycle() public {
+        Launch memory L = _launch(1_000, 1_000, true); // 10/10, maximum stress
+
+        fundUsdc6(alice, 400e6);
+        buyViaRouter02(address(L.token), alice, 400e6, 0);
+        fundUsdc6(bob, 400e6);
+        buyViaRouter02(address(L.token), bob, 400e6, 0);
+        sellViaRouter02(address(L.token), bob, L.token.balanceOf(bob) / 2, 0);
+
+        vm.prank(keeper);
+        L.token.liquidate();
+
+        uint256 intake = address(L.processor).balance;
+        assertGt(intake, 0, "nothing to conserve");
+
+        uint256 creatorBefore = creator.balance;
+        uint256 treasuryBefore = treasury.balance;
+        uint256 trackerBefore = address(L.tracker).balance;
+
+        L.processor.dispatch();
+
+        uint256 paidOut = (creator.balance - creatorBefore) + (treasury.balance - treasuryBefore)
+            + (address(L.tracker).balance - trackerBefore);
+        uint256 stillHeld = address(L.processor).balance;
+
+        // The burn bucket leaves as a swap rather than a transfer, so it is not
+        // counted in paidOut. The books must still never show more out than in.
+        assertLe(paidOut + stillHeld, intake, "processor paid out more than it took in");
+
+        (uint256 c, uint256 b, uint256 d, uint256 t) = L.processor.buckets();
+        assertEq(c + b + d + t, stillHeld, "bucket accounting drifted from real balance");
+    }
+
+    /// @dev The tracker must never promise more than it holds. If rounding ever
+    ///      credits a fraction too much, the LAST claimer is the one who reverts,
+    ///      long after the bug was introduced, so claim all of them in order.
+    function test_everyHolderCanActuallyBePaid() public {
+        Launch memory L = _launch(500, 500, true);
+
+        fundUsdc6(alice, 300e6);
+        buyViaRouter02(address(L.token), alice, 300e6, 0);
+        fundUsdc6(bob, 300e6);
+        buyViaRouter02(address(L.token), bob, 300e6, 0);
+
+        vm.prank(alice);
+        L.token.transfer(carol, L.token.balanceOf(alice) / 3);
+
+        vm.prank(keeper);
+        L.token.liquidate();
+        L.processor.dispatch();
+
+        address[] memory holders = new address[](3);
+        holders[0] = alice;
+        holders[1] = bob;
+        holders[2] = carol;
+
+        uint256 totalOwed;
+        for (uint256 i = 0; i < holders.length; i++) {
+            totalOwed += L.tracker.withdrawableDividendOf(holders[i]);
+        }
+        assertGt(totalOwed, 0, "nobody earned anything");
+        assertLe(totalOwed, address(L.tracker).balance, "tracker owes more than it holds");
+
+        for (uint256 i = 0; i < holders.length; i++) {
+            uint256 owed = L.tracker.withdrawableDividendOf(holders[i]);
+            uint256 balBefore = holders[i].balance;
+            L.tracker.withdrawDividendsFor(holders[i]);
+            assertEq(holders[i].balance, balBefore + owed, "holder underpaid");
+        }
+    }
+}

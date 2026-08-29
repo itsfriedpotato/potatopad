@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Script, console2} from "forge-std/Script.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+import {ArkDividendTracker} from "../src/ArkDividendTracker.sol";
+import {ArkTaxProcessor} from "../src/ArkTaxProcessor.sol";
+import {ArkTaxToken, InitParams} from "../src/ArkTaxToken.sol";
+import {
+    INonfungiblePositionManager, IUniswapV3Factory, IUniswapV3Pool
+} from "../src/interfaces/IUniswapV3.sol";
+import {ArkUnits} from "../src/libraries/ArkUnits.sol";
+import {TickMath} from "../src/libraries/TickMath.sol";
+import {ArkConstants, TaxConfig} from "../src/types/ArkTypes.sol";
+
+/// @title DeployArk
+/// @notice Launches one Ark tax token end to end: implementations, three clones,
+///         a Uniswap v3 pool, a full-range position, and graduation.
+///
+/// @dev This stands in for ArkPortal, which is milestone 3 and does not exist
+///      yet. It performs by hand exactly what the Portal will eventually do, in
+///      the same order, so the ordering contract is exercised for real rather
+///      than only in `ArkLifecycleTest`. When the Portal lands, this script
+///      should shrink to "call the Portal", not grow.
+///
+///      Rehearse on a fork before broadcasting anything:
+///
+///        anvil --fork-url $ARC_RPC_URL --port 8545
+///        forge script script/DeployArk.s.sol --rpc-url http://localhost:8545 \
+///          --broadcast --private-key $ANVIL_KEY
+///
+///      Then, and only then, against the real chain:
+///
+///        forge script script/DeployArk.s.sol --rpc-url $ARC_RPC_URL \
+///          --broadcast --private-key $ARK_DEPLOYER_KEY
+///
+///      Gas is cheap here in a way that is easy to misjudge: Arc's native asset
+///      IS USDC at 18 decimals, so 1e18 wei == 1 USDC. A ~5M gas deploy at 25
+///      gwei costs about 0.125 USDC. The seed liquidity is the only real money.
+contract DeployArk is Script {
+    /// @dev Arc mainnet. Deliberately hardcoded rather than read from env: this
+    ///      script mints a permanent public token and seeds it with real money,
+    ///      so pointing it at the wrong chain by typo is not an acceptable
+    ///      failure mode. Anvil forks report the forked chain's id, so a local
+    ///      rehearsal satisfies this check for free.
+    uint256 internal constant ARC_CHAIN_ID = 5042;
+
+    address internal constant V3_FACTORY = 0xf0db7b58379503491d857dB50AC9ece64c653918;
+    address internal constant NPM = 0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377;
+    uint24 internal constant FEE_1PCT = 10_000;
+
+    /// @dev Full range, snapped to the 1% tier's spacing of 200. The raw
+    ///      +/-887272 bounds are not multiples of 200 and the NPM rejects them.
+    int24 internal constant MIN_FULL_TICK = -887_200;
+    int24 internal constant MAX_FULL_TICK = 887_200;
+
+    /// @dev Every input in one struct. Not tidiness: `run()` overflowed the
+    ///      stack with these as locals, and solc's advice (enable via-IR) would
+    ///      have changed the bytecode of the contracts under test to work around
+    ///      a limitation in the deploy script. Grouping is the cheaper fix.
+    struct Params {
+        string name;
+        string symbol;
+        uint256 supply;
+        uint16 arkFeeBps;
+        uint256 seedTokens18;
+        uint256 seedUsdc6;
+        address deployer;
+        address treasury;
+        TaxConfig cfg;
+    }
+
+    function _readParams() internal view returns (Params memory p) {
+        p.deployer = msg.sender;
+        p.name = vm.envOr("ARK_TOKEN_NAME", string("Ark Test"));
+        p.symbol = vm.envOr("ARK_TOKEN_SYMBOL", string("ARKT"));
+        p.supply = vm.envOr("ARK_TOTAL_SUPPLY", uint256(1_000_000_000e18));
+        p.arkFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(500)));
+        p.treasury = vm.envOr("ARK_TREASURY", p.deployer);
+
+        // Seeding. Tokens are 18dp; USDC is the 6dp view. Getting these two
+        // scales the wrong way round is the easiest mistake available here,
+        // which is why they are named for their scale and checked in preflight.
+        p.seedTokens18 = vm.envOr("ARK_SEED_TOKENS", uint256(200_000_000e18));
+        p.seedUsdc6 = vm.envOr("ARK_SEED_USDC", uint256(100e6));
+
+        p.cfg = TaxConfig({
+            buyTaxBps: uint16(vm.envOr("ARK_BUY_TAX_BPS", uint256(500))),
+            sellTaxBps: uint16(vm.envOr("ARK_SELL_TAX_BPS", uint256(500))),
+            creatorBps: uint16(vm.envOr("ARK_CREATOR_BPS", uint256(3_000))),
+            burnBps: uint16(vm.envOr("ARK_BURN_BPS", uint256(2_000))),
+            dividendBps: uint16(vm.envOr("ARK_DIVIDEND_BPS", uint256(5_000))),
+            creatorWallet: vm.envOr("ARK_CREATOR_WALLET", p.deployer),
+            taxDuration: uint32(vm.envOr("ARK_TAX_DURATION", uint256(0))),
+            minimumShareBalance: uint96(vm.envOr("ARK_MIN_SHARE", uint256(0)))
+        });
+    }
+
+    /// @dev Results live in a memory struct for the same reason the inputs do:
+    ///      a memory struct costs ONE stack slot (its pointer), while the same
+    ///      fields as locals cost one each. `run()` overflowed at fifteen.
+    struct Deployed {
+        address tokenImpl;
+        address processorImpl;
+        address trackerImpl;
+        ArkTaxToken token;
+        ArkTaxProcessor processor;
+        ArkDividendTracker tracker;
+        address pool;
+        uint256 tokenId;
+        uint128 liquidity;
+    }
+
+    function run() external {
+        Params memory p = _readParams();
+        _preflight(p);
+
+        vm.startBroadcast();
+        Deployed memory d = _launch(p);
+        vm.stopBroadcast();
+
+        _report(p, d);
+    }
+
+    function _launch(Params memory p) internal returns (Deployed memory d) {
+        // 1. Implementations. One set can back every future launch; they are
+        //    redeployed only when the contracts themselves change.
+        d.tokenImpl = address(new ArkTaxToken());
+        d.processorImpl = address(new ArkTaxProcessor());
+        d.trackerImpl = address(new ArkDividendTracker());
+
+        // 2. Clone all three BEFORE initializing any, because each needs the
+        //    other two's addresses. The Portal must do this atomically in one
+        //    transaction: a clone left uninitialized between transactions is
+        //    front-runnable by anyone who calls initialize first.
+        d.token = ArkTaxToken(payable(Clones.clone(d.tokenImpl)));
+        d.processor = ArkTaxProcessor(payable(Clones.clone(d.processorImpl)));
+        d.tracker = ArkDividendTracker(payable(Clones.clone(d.trackerImpl)));
+
+        // 3. Initialize, tracker first so the processor points at a live one.
+        d.tracker.initialize(address(d.token), address(d.processor), p.cfg.minimumShareBalance);
+        d.processor.initialize(address(d.token), address(d.tracker), p.treasury, p.arkFeeBps, p.cfg);
+
+        // The deployer is the LP executor and the NPM moves tokens on its
+        // behalf, so both must be untaxed or seeding the pool pays the sell
+        // surcharge. Fixed here forever: there is deliberately no setter.
+        address[] memory extraExempt = new address[](2);
+        extraExempt[0] = p.deployer;
+        extraExempt[1] = NPM;
+
+        d.token.initialize(
+            InitParams({
+                name: p.name,
+                symbol: p.symbol,
+                totalSupply: p.supply,
+                supplyRecipient: p.deployer,
+                owner: p.cfg.creatorWallet,
+                portal: p.deployer, // stands in for ArkPortal until milestone 3
+                taxProcessor: address(d.processor),
+                dividendTracker: address(d.tracker),
+                extraExempt: extraExempt,
+                config: p.cfg
+            })
+        );
+
+        // 4. Pool, created and priced BEFORE graduation so the pre-graduation
+        //    block has a real address to enforce against.
+        d.pool = IUniswapV3Factory(V3_FACTORY).getPool(address(d.token), ArkUnits.USDC, FEE_1PCT);
+        if (d.pool == address(0)) {
+            d.pool = IUniswapV3Factory(V3_FACTORY).createPool(address(d.token), ArkUnits.USDC, FEE_1PCT);
+        }
+        IUniswapV3Pool(d.pool).initialize(
+            _sqrtPriceX96For(address(d.token), p.seedTokens18, p.seedUsdc6)
+        );
+
+        d.token.setMainPool(d.pool);
+        d.token.graduate();
+
+        // 5. Seed the full-range position.
+        (d.tokenId, d.liquidity) =
+            _mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                PREFLIGHT
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev Everything that can be checked without spending gas, checked before
+    ///      spending any. Each of these has a cheap failure here and an
+    ///      expensive one halfway through a broadcast.
+    function _preflight(Params memory p) internal view {
+        require(block.chainid == ARC_CHAIN_ID, "wrong chain: expected Arc 5042");
+        require(V3_FACTORY.code.length > 0, "no v3 factory at the pinned address");
+        require(NPM.code.length > 0, "no position manager at the pinned address");
+        require(ArkUnits.USDC.code.length > 0, "no USDC view at 0x3600");
+
+        require(
+            IUniswapV3Factory(V3_FACTORY).feeAmountTickSpacing(FEE_1PCT) == 200,
+            "1% tier is not spacing 200: wrong factory?"
+        );
+
+        require(
+            uint256(p.cfg.creatorBps) + p.cfg.burnBps + p.cfg.dividendBps == ArkConstants.BPS,
+            "allocation must sum to 10000"
+        );
+        require(p.seedTokens18 > 0 && p.seedTokens18 <= p.supply, "seed tokens exceed supply");
+        require(p.seedUsdc6 > 0, "seed USDC is zero");
+
+        // The seed is spent through the 6dp ERC-20 view, so it must be
+        // representable there or the mint silently seeds less than intended.
+        uint256 seedNative18 = ArkUnits.toNative18(p.seedUsdc6);
+        require(ArkUnits.isRepresentable(seedNative18), "seed USDC is not 1e12-clean");
+
+        // Gas plus the seed. 1e18 wei == 1 USDC here, so this reads in dollars.
+        uint256 needed = seedNative18 + 1e18; // seed + ~1 USDC of headroom for gas
+        require(p.deployer.balance >= needed, "deployer underfunded for seed + gas");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                 HELPERS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev Price from a pair of RAW amounts rather than a "price", so the 1e12
+    ///      decimal asymmetry cannot be got backwards. Uniswap's price is a ratio
+    ///      of raw amounts and knows nothing about decimals, so an 18dp token
+    ///      quoted against 6dp USDC sits a factor of 1e12 from where a human
+    ///      would put it.
+    ///
+    ///      `mulDiv`, not `amount1 << 192`, and this is not defensive: a seed of
+    ///      200M tokens makes `amount1 * 2**192` about 1.3e84, well past uint256,
+    ///      and Solidity's `<<` TRUNCATES SILENTLY rather than reverting. The
+    ///      naive form was here first and it initialized the rehearsal pool at
+    ///      1.5e7 times the intended price. On mainnet that is a permanent
+    ///      mispricing, unwound by arbitrage draining the position rather than
+    ///      by a redeploy. mulDiv carries the 512-bit intermediate; the range
+    ///      check catches anything left.
+    function _sqrtPriceX96For(address token, uint256 tokenAmount18, uint256 usdcAmount6)
+        internal
+        pure
+        returns (uint160)
+    {
+        require(tokenAmount18 > 0 && usdcAmount6 > 0, "zero price");
+        bool usdc0 = uint160(ArkUnits.USDC) < uint160(token);
+        (uint256 amount0, uint256 amount1) =
+            usdc0 ? (usdcAmount6, tokenAmount18) : (tokenAmount18, usdcAmount6);
+
+        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 192, amount0));
+        require(
+            sqrtPriceX96 >= TickMath.MIN_SQRT_RATIO && sqrtPriceX96 < TickMath.MAX_SQRT_RATIO,
+            "price out of v3 range"
+        );
+        return uint160(sqrtPriceX96);
+    }
+
+    function _mintFullRange(address token, uint256 tokenDesired18, uint256 usdcDesired6, address provider)
+        internal
+        returns (uint256 tokenId, uint128 liquidity)
+    {
+        bool usdc0 = uint160(ArkUnits.USDC) < uint160(token);
+        (address token0, address token1) = usdc0 ? (ArkUnits.USDC, token) : (token, ArkUnits.USDC);
+        (uint256 desired0, uint256 desired1) =
+            usdc0 ? (usdcDesired6, tokenDesired18) : (tokenDesired18, usdcDesired6);
+
+        IERC20(token0).approve(NPM, desired0);
+        IERC20(token1).approve(NPM, desired1);
+
+        (tokenId, liquidity,,) = INonfungiblePositionManager(NPM).mint(
+            INonfungiblePositionManager.MintParams({
+                token0: token0,
+                token1: token1,
+                fee: FEE_1PCT,
+                tickLower: MIN_FULL_TICK,
+                tickUpper: MAX_FULL_TICK,
+                amount0Desired: desired0,
+                amount1Desired: desired1,
+                amount0Min: 0,
+                amount1Min: 0,
+                recipient: provider,
+                deadline: block.timestamp + 600
+            })
+        );
+    }
+
+    function _report(Params memory p, Deployed memory d) internal view {
+        console2.log("");
+        console2.log("=== The Ark: launch complete ===");
+        console2.log("chain            ", block.chainid);
+        console2.log("token            ", address(d.token));
+        console2.log("processor        ", address(d.processor));
+        console2.log("tracker          ", address(d.tracker));
+        console2.log("pool (1%)        ", d.pool);
+        console2.log("LP tokenId       ", d.tokenId);
+        console2.log("LP liquidity     ", uint256(d.liquidity));
+        console2.log("buy / sell bps   ", p.cfg.buyTaxBps, p.cfg.sellTaxBps);
+        console2.log("creator/burn/div ", p.cfg.creatorBps, p.cfg.burnBps, p.cfg.dividendBps);
+        console2.log("seed tokens (18dp)", p.seedTokens18);
+        console2.log("seed USDC   (6dp) ", p.seedUsdc6);
+        console2.log("");
+        console2.log("The LP position is held by the deployer. There is no locker yet;");
+        console2.log("that arrives with the Portal in milestone 3.");
+    }
+}

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Collection notice component study</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=EB+Garamond:wght@500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    fontFamily: {
+                        'body': ['Inter', 'sans-serif'],
+                        'headline': ['EB Garamond', 'serif'],
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        body {
+            background-color: #101318;
+            font-family: 'Inter', sans-serif;
+            color: #e1e2e9;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            width: 900px;
+            max-width: 100%;
+            padding: 48px;
+            box-sizing: border-box;
+        }
+        .column {
+            width: 720px;
+            max-width: 100%;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 32px;
+        }
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+<div class="column">
+<!-- 1. SELL TAX SLIDER ROW -->
+<div style="display: flex; flex-direction: column; gap: 16px;">
+<div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+<label style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Sell tax</label>
+<div style="width: 72px; height: 36px; background-color: #2F3238; border: 1px solid #35383E; border-radius: 4px; display: flex; align-items: center; justify-content: flex-end; padding-right: 8px; box-sizing: border-box;">
+<span class="tabular-nums" style="font-family: 'Inter', sans-serif; font-weight: 500; font-size: 18px; color: #B1B1A9;">8.0</span>
+<span style="font-family: 'Inter', sans-serif; font-weight: 500; font-size: 18px; color: #9A9994; margin-left: 2px;">%</span>
+</div>
+</div>
+<div style="width: 100%; display: flex; flex-direction: column; gap: 8px;">
+<div style="position: relative; width: 100%; height: 16px; display: flex; align-items: center;">
+<div style="position: absolute; width: 100%; height: 4px; background-color: #453B30; border-radius: 4px;"></div>
+<div style="position: absolute; width: 80%; height: 4px; background-color: #C89848; border-radius: 4px;"></div>
+<div style="position: absolute; left: 80%; width: 16px; height: 16px; background-color: #C89848; border-radius: 50%; border: 2px solid #101318; transform: translateX(-50%);"></div>
+</div>
+<div style="display: flex; justify-content: space-between; width: 100%;">
+<span class="tabular-nums" style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 13px; color: #9A9994;">0%</span>
+<span class="tabular-nums" style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 13px; color: #9A9994;">10%</span>
+</div>
+</div>
+</div>
+<!-- 2. COLLECTION NOTICE -->
+<div style="background-color: #1B1D22; border-radius: 12px; border: 1px solid #7B5A37; padding: 20px; display: flex; gap: 20px; align-items: flex-start;">
+<!-- Seal Glyph Placeholder -->
+<div style="width: 40px; height: 40px; min-width: 40px; border-radius: 50%; border: 2px double #C89848; display: flex; justify-content: center; align-items: center;">
+<span class="material-symbols-outlined" style="color: #C89848; font-size: 20px;">verified</span>
+</div>
+<div style="display: flex; flex-direction: column; width: 100%;">
+<h3 style="font-family: 'Inter', sans-serif; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #C89848; margin: 0 0 12px 0;">WHO PAYS THE SELL TAX</h3>
+<p style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 16px; color: #B1B1A9; margin: 0 0 20px 0; line-height: 1.5;">
+                        Buy tax is collected on every path, with no exceptions. Sell tax is best effort. Uniswap v3 requires the pool to receive exactly the amount it was sent, so the sell tax is charged against whatever the seller still holds afterwards. When the seller has nothing left, there is nothing to take.
+                    </p>
+<table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+<thead>
+<tr>
+<th style="text-align: left; padding-bottom: 8px; border-bottom: 1px solid #35383E; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #9A9994;">PATH</th>
+<th style="text-align: right; padding-bottom: 8px; border-bottom: 1px solid #35383E; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #9A9994;">SELL TAX</th>
+</tr>
+</thead>
+<tbody>
+<tr style="height: 32px; border-bottom: 1px solid #35383E;">
+<td style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Ark sell, part of a bag</td>
+<td style="text-align: right; font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #C89848;">● Pays in full</td>
+</tr>
+<tr style="height: 32px; border-bottom: 1px solid #35383E;">
+<td style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Ark sell, the whole bag</td>
+<td style="text-align: right; font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #9A9994;">○ Pays nothing</td>
+</tr>
+<tr style="height: 32px; border-bottom: 1px solid #35383E;">
+<td style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Direct pool swap, partial</td>
+<td style="text-align: right; font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #C89848;">● Pays in full</td>
+</tr>
+<tr style="height: 32px; border-bottom: 1px solid #35383E;">
+<td style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Universal Router, single hop</td>
+<td style="text-align: right; font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #C89848;">◐ Usually pays in full</td>
+</tr>
+<tr style="height: 32px; border-bottom: 1px solid #35383E;">
+<td style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Universal Router, multi-hop</td>
+<td style="text-align: right; font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #9A9994;">○ Pays nothing</td>
+</tr>
+<tr style="height: 32px; border-bottom: 1px solid #35383E;">
+<td style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #B1B1A9;">Aggregator route</td>
+<td style="text-align: right; font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #9A9994;">○ Pays nothing</td>
+</tr>
+</tbody>
+</table>
+<p style="font-family: 'Inter', sans-serif; font-weight: 400; font-size: 14px; color: #9A9994; margin: 0;">
+                        Set the buy tax as the number you count on, and treat whatever the sell tax collects as a bonus.
+                    </p>
+</div>
+</div>
+</div>
+</div>
+</body></html>
