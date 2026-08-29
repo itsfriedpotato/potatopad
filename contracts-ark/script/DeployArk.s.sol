@@ -10,7 +10,9 @@ import {ArkDividendTracker} from "../src/ArkDividendTracker.sol";
 import {ArkTaxProcessor} from "../src/ArkTaxProcessor.sol";
 import {ArkTaxToken, InitParams} from "../src/ArkTaxToken.sol";
 import {
-    INonfungiblePositionManager, IUniswapV3Factory, IUniswapV3Pool
+    INonfungiblePositionManager,
+    IUniswapV3Factory,
+    IUniswapV3Pool
 } from "../src/interfaces/IUniswapV3.sol";
 import {ArkUnits} from "../src/libraries/ArkUnits.sol";
 import {TickMath} from "../src/libraries/TickMath.sol";
@@ -151,20 +153,21 @@ contract DeployArk is Script {
         extraExempt[0] = p.deployer;
         extraExempt[1] = NPM;
 
-        d.token.initialize(
-            InitParams({
-                name: p.name,
-                symbol: p.symbol,
-                totalSupply: p.supply,
-                supplyRecipient: p.deployer,
-                owner: p.cfg.creatorWallet,
-                portal: p.deployer, // stands in for ArkPortal until milestone 3
-                taxProcessor: address(d.processor),
-                dividendTracker: address(d.tracker),
-                extraExempt: extraExempt,
-                config: p.cfg
-            })
-        );
+        d.token
+            .initialize(
+                InitParams({
+                    name: p.name,
+                    symbol: p.symbol,
+                    totalSupply: p.supply,
+                    supplyRecipient: p.deployer,
+                    owner: p.cfg.creatorWallet,
+                    portal: p.deployer, // stands in for ArkPortal until milestone 3
+                    taxProcessor: address(d.processor),
+                    dividendTracker: address(d.tracker),
+                    extraExempt: extraExempt,
+                    config: p.cfg
+                })
+            );
 
         // 4. Pool, created and priced BEFORE graduation so the pre-graduation
         //    block has a real address to enforce against.
@@ -172,16 +175,13 @@ contract DeployArk is Script {
         if (d.pool == address(0)) {
             d.pool = IUniswapV3Factory(V3_FACTORY).createPool(address(d.token), ArkUnits.USDC, FEE_1PCT);
         }
-        IUniswapV3Pool(d.pool).initialize(
-            _sqrtPriceX96For(address(d.token), p.seedTokens18, p.seedUsdc6)
-        );
+        IUniswapV3Pool(d.pool).initialize(_sqrtPriceX96For(address(d.token), p.seedTokens18, p.seedUsdc6));
 
         d.token.setMainPool(d.pool);
         d.token.graduate();
 
         // 5. Seed the full-range position.
-        (d.tokenId, d.liquidity) =
-            _mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+        (d.tokenId, d.liquidity) = _mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -267,21 +267,22 @@ contract DeployArk is Script {
         IERC20(token0).approve(NPM, desired0);
         IERC20(token1).approve(NPM, desired1);
 
-        (tokenId, liquidity,,) = INonfungiblePositionManager(NPM).mint(
-            INonfungiblePositionManager.MintParams({
-                token0: token0,
-                token1: token1,
-                fee: FEE_1PCT,
-                tickLower: MIN_FULL_TICK,
-                tickUpper: MAX_FULL_TICK,
-                amount0Desired: desired0,
-                amount1Desired: desired1,
-                amount0Min: 0,
-                amount1Min: 0,
-                recipient: provider,
-                deadline: block.timestamp + 600
-            })
-        );
+        (tokenId, liquidity,,) = INonfungiblePositionManager(NPM)
+            .mint(
+                INonfungiblePositionManager.MintParams({
+                    token0: token0,
+                    token1: token1,
+                    fee: FEE_1PCT,
+                    tickLower: MIN_FULL_TICK,
+                    tickUpper: MAX_FULL_TICK,
+                    amount0Desired: desired0,
+                    amount1Desired: desired1,
+                    amount0Min: 0,
+                    amount1Min: 0,
+                    recipient: provider,
+                    deadline: block.timestamp + 600
+                })
+            );
     }
 
     function _report(Params memory p, Deployed memory d) internal view {

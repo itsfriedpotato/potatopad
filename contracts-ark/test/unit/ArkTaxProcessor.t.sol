@@ -385,6 +385,15 @@ contract ArkTaxProcessorTest is Test {
         (reserve0,) = pool.reserves();
     }
 
+    /// @dev The depth budget for a given reserve, read from the SHARED constant
+    ///      rather than a literal. A hardcoded 500 here would turn a deliberate
+    ///      change to the constant into a false alarm, while staying silent on
+    ///      the failure that actually matters - this contract no longer tracking
+    ///      it, which is what re-introducing a local copy would do.
+    function _budget6(uint256 reserve6) internal pure returns (uint256) {
+        return (reserve6 * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
+    }
+
     function _tracked() internal view returns (uint256) {
         return _trackedOf(processor);
     }
@@ -879,7 +888,7 @@ contract ArkTaxProcessorTest is Test {
 
         // Spent the depth budget, not the whole bucket.
         uint256 spent = bucketBefore - processor.burnBucket();
-        assertApproxEqRel(spent, (reserve6 * 500 / 10_000) * 1e12, 1e15, "not the 5% budget");
+        assertApproxEqRel(spent, _budget6(reserve6) * 1e12, 1e15, "not the shared impact budget");
     }
 
     /// @dev Absorbing states are about the LIMIT, so one successful burn is not
@@ -896,6 +905,46 @@ contract ArkTaxProcessorTest is Test {
             processor.dispatch();
         }
         assertLt(processor.burnBucket(), 285 ether);
+    }
+
+    /// @notice The drift detector. Both token orderings must cap at the shared
+    ///         budget applied to the reserve of the token GOING IN - which for
+    ///         this contract is always USDC, and for the token's `_safeSellCap`
+    ///         is always the ark token.
+    /// @dev The rule is one rule: `d = x / the virtual reserve of the input
+    ///      token`. Keying the branch on the wrong leg is the mistake this pins,
+    ///      and it is invisible in one ordering because the two branches only
+    ///      disagree when the pair is sorted the other way round. Reading the
+    ///      budget from {ArkConstants} rather than a literal is what makes this
+    ///      fail if anyone re-introduces a local copy of the constant.
+    function test_Burn_CapKeysOffTheInputTokenReserveInBothOrderings() public {
+        // USDC as token0: its virtual reserve is L/sqrtP.
+        _graduateThin(1e16);
+        _pay(1_000 ether);
+        (uint256 reserve0,) = pool.reserves();
+
+        uint256 before = processor.burnBucket();
+        processor.dispatch();
+        uint256 spentWhenToken0 = before - processor.burnBucket();
+        assertApproxEqRel(spentWhenToken0, _budget6(reserve0) * 1e12, 1e15, "token0 branch");
+
+        // Same pool depth, opposite ordering: USDC as token1, reserve L*sqrtP.
+        setUp();
+        _graduate(false, 1, 1);
+        pool.setLiquidity(1e16);
+        pool.setConstantProduct(true);
+        _pay(1_000 ether);
+        (, uint256 reserve1) = pool.reserves();
+
+        before = processor.burnBucket();
+        processor.dispatch();
+        uint256 spentWhenToken1 = before - processor.burnBucket();
+        assertApproxEqRel(spentWhenToken1, _budget6(reserve1) * 1e12, 1e15, "token1 branch");
+
+        // Both landed on the budget for their own side, so neither branch is
+        // reading the ark token's reserve by mistake.
+        assertGt(spentWhenToken0, 0);
+        assertGt(spentWhenToken1, 0);
     }
 
     function test_Burn_ClampIsANoOpOnADeepPool() public {
@@ -943,7 +992,7 @@ contract ArkTaxProcessorTest is Test {
         (uint256 spent,) = processor.burnSlice(type(uint256).max);
 
         // Asked for everything, got the depth budget.
-        assertApproxEqRel(spent, (_usdcReserve6() * 500 / 10_000) * 1e12, 1e15);
+        assertApproxEqRel(spent, _budget6(_usdcReserve6()) * 1e12, 1e15);
         assertGt(processor.burnBucket(), 0);
     }
 

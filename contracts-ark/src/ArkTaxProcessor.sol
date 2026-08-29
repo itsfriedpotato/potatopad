@@ -459,10 +459,16 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      lands in the USDC side's own raw 6dp units, so it compares directly
     ///      against `amountUsdc6` with no scaling.
     ///
-    ///      In-range liquidity OVERSTATES depth when the position is
-    ///      concentrated and the price is near a tick boundary, because `L` past
-    ///      that boundary is not what this reads. {burnSlice} exists for that
-    ///      residue.
+    ///      Two things this does NOT read, both deliberate and both assumptions
+    ///      a future edit could invalidate:
+    ///
+    ///      - `pool.fee()`. The 5% budget is sized against a fee tier of at most
+    ///        1%; the same caveat carries on the token's `liquidate()`, so a
+    ///        higher-fee pool would need both call sites revisited, not one.
+    ///      - liquidity past the current tick. In-range `L` OVERSTATES depth when
+    ///        the position is concentrated and the price sits near a boundary,
+    ///        so the cap can still be too large there. {burnSlice} is the escape
+    ///        hatch for that residue.
     function _safeSpendCap(uint160 sqrtPriceX96, uint128 poolLiquidity, bool usdcIsToken0)
         internal
         pure

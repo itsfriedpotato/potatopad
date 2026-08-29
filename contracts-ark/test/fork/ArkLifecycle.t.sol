@@ -2,10 +2,12 @@
 pragma solidity 0.8.24;
 
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
 import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
 import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
+import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
 import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
 import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
 import {Arc} from "../utils/Arc.sol";
@@ -81,10 +83,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
     ///      Both orderings are reachable in production because a clone's address
     ///      depends on the salt, and liquidate() reads swap deltas by side, so a
     ///      bug that only bites on one ordering is entirely plausible.
-    function _launch(uint16 buyBps, uint16 sellBps, bool wantUsdcToken0)
-        internal
-        returns (Launch memory L)
-    {
+    function _launch(uint16 buyBps, uint16 sellBps, bool wantUsdcToken0) internal returns (Launch memory L) {
         L.token = ArkTaxToken(payable(_grindClone(address(tokenImpl), wantUsdcToken0)));
         L.processor = ArkTaxProcessor(payable(Clones.clone(address(processorImpl))));
         L.tracker = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
@@ -110,20 +109,21 @@ contract ArkLifecycleTest is ArcPoolFixture {
         exempt[0] = address(this);
         exempt[1] = Arc.NPM;
 
-        L.token.initialize(
-            InitParams({
-                name: "Ark Test",
-                symbol: "ARKT",
-                totalSupply: SUPPLY,
-                supplyRecipient: address(this),
-                owner: creator,
-                portal: portal,
-                taxProcessor: address(L.processor),
-                dividendTracker: address(L.tracker),
-                extraExempt: exempt,
-                config: cfg
-            })
-        );
+        L.token
+            .initialize(
+                InitParams({
+                    name: "Ark Test",
+                    symbol: "ARKT",
+                    totalSupply: SUPPLY,
+                    supplyRecipient: address(this),
+                    owner: creator,
+                    portal: portal,
+                    taxProcessor: address(L.processor),
+                    dividendTracker: address(L.tracker),
+                    extraExempt: exempt,
+                    config: cfg
+                })
+            );
 
         L.pool = createAndInitPool(address(L.token), SEED_TOKENS, SEED_USDC);
 
@@ -215,7 +215,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
 
         // The buyback either burned tokens or parked its bucket. It must never
         // have silently consumed the money without doing one of the two.
-        (,uint256 burnLeft,,) = L.processor.buckets();
+        (, uint256 burnLeft,,) = L.processor.buckets();
         assertTrue(
             L.token.balanceOf(ArkConstants.DEAD) > deadBefore || burnLeft > 0,
             "burn bucket vanished without burning or parking"
@@ -325,5 +325,85 @@ contract ArkLifecycleTest is ArcPoolFixture {
             L.tracker.withdrawDividendsFor(holders[i]);
             assertEq(holders[i].balance, balBefore + owed, "holder underpaid");
         }
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                          SHARED-CAP DRIFT GUARD
+    //////////////////////////////////////////////////////////////*/
+
+    uint256 internal constant Q96 = 1 << 96;
+
+    /// @dev Five percent of the pool's in-range virtual reserve of one side,
+    ///      derived here INDEPENDENTLY of the contracts under test.
+    ///
+    ///      The 500 and 10_000 are written as literals on purpose rather than
+    ///      read from ArkConstants. Reading the constant would make this test
+    ///      agree with any value someone puts there, including a wrong one, and
+    ///      the whole point is to fail loudly when the shared cap changes or when
+    ///      one of the two call sites reintroduces a local copy. If you are
+    ///      changing MAX_PRICE_IMPACT_BPS deliberately, updating this literal is
+    ///      the conscious second step that proves you meant it.
+    function _fivePercentOfReserve(address pool, bool wantToken0) internal view returns (uint256) {
+        (uint160 sqrtP,,,,,,) = IUniswapV3Pool(pool).slot0();
+        uint256 budget = (uint256(IUniswapV3Pool(pool).liquidity()) * 500) / 10_000;
+        // token0 reserve is L/sqrtP, token1 reserve is L*sqrtP.
+        return wantToken0 ? Math.mulDiv(budget, Q96, sqrtP) : Math.mulDiv(budget, sqrtP, Q96);
+    }
+
+    /// @dev ArkTaxToken._safeSellCap and ArkTaxProcessor._safeSpendCap are the
+    ///      same function against the same pool, differing only in which side
+    ///      they spend. They grew the same deadlock independently and were fixed
+    ///      independently, and the constant was hoisted into ArkConstants so they
+    ///      cannot drift apart. But a shared constant only prevents drift if
+    ///      something fails when a local copy comes back, and nothing did.
+    ///
+    ///      This is that something. It is deliberately BEHAVIOURAL rather than a
+    ///      unit test of either helper: _safeSellCap is private and unreachable
+    ///      even from a derived harness, so the only honest check is what each
+    ///      contract actually swaps when its cap binds.
+    ///
+    ///      Note the branch keys on the INPUT token, which differs between the
+    ///      two: the token spends ARK, the processor spends USDC. A processor
+    ///      that copied the token's token0/token1 branches verbatim would be off
+    ///      by the price squared, look correct, and pass a test written against
+    ///      the same mistake. Hence two separate assertions, one per side.
+    function test_bothSwapPathsCapAtTheSameFractionOfTheirOwnReserve() public {
+        Launch memory L = _launch(500, 500, true); // USDC is token0, ARK is token1
+
+        // --- sell side: the token liquidating ARK ---
+        // Overfill the accumulator so the cap binds rather than the balance.
+        // The deployer is exempt, so this transfer is itself untaxed.
+        uint256 hugeTax = 50_000_000e18;
+        L.token.transfer(address(L.token), hugeTax);
+        assertEq(L.token.accumulatedTax(), hugeTax, "accumulator not primed");
+
+        uint256 expectedSell = _fivePercentOfReserve(L.pool, false); // ARK is token1
+        assertLt(expectedSell, hugeTax, "cap must bind, not the balance");
+
+        uint256 tokenBefore = L.token.balanceOf(address(L.token));
+        vm.prank(keeper);
+        L.token.liquidate();
+        uint256 sold = tokenBefore - L.token.balanceOf(address(L.token));
+
+        assertApproxEqRel(sold, expectedSell, 0.001e18, "sell cap is not 5% of the ARK reserve");
+
+        // --- buy side: the processor spending USDC on the buyback ---
+        // Fund the burn bucket far past the cap. Only 19% of gross reaches it
+        // (2000bps of the post-fee remainder after the 500bps protocol fee), so
+        // clearing a ~380 USDC cap needs roughly 2000 USDC in.
+        uint256 fundNative = 3_000e6 * ArkUnits.SCALE;
+        vm.deal(address(this), fundNative);
+        L.processor.processTax{value: fundNative}();
+        (, uint256 burnBucket,,) = L.processor.buckets();
+        assertGt(burnBucket, 0, "burn bucket not primed");
+
+        uint256 expectedSpend6 = _fivePercentOfReserve(L.pool, true); // USDC is token0
+        assertLt(ArkUnits.toNative18(expectedSpend6), burnBucket, "cap must bind, not the bucket");
+
+        uint256 procBefore = address(L.processor).balance;
+        L.processor.burnSlice(type(uint256).max);
+        uint256 spent6 = ArkUnits.toUsdc6(procBefore - address(L.processor).balance);
+
+        assertApproxEqRel(spent6, expectedSpend6, 0.001e18, "burn cap is not 5% of the USDC reserve");
     }
 }
