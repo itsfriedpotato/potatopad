@@ -419,6 +419,24 @@ only, one-shot, `PoolAlreadySet`, no other writer, tested), but that means any
 future change to how the pool is registered is a drain vector in *those* contracts
 rather than a config change in this one.
 
+**A blocklisted processor would seal the tax pot, and try/catch does not fix
+it.** `_swapBack` pushes its whole native balance to `processTax{value:}` at a
+fixed address set at launch. Arc enforces a blocklist at runtime, so if that
+processor address were ever blocklisted, every swap-back reverts and the tax
+stays as tokens in the token contract, permanently. There is no sweep and
+nothing is upgradeable.
+
+Wrapping the push in `try/catch` looks like the fix and is not: it changes only
+WHICH asset is stranded, not whether. Revert leaves the tax as tokens forever;
+swallow leaves the native proceeds in the token forever. Reverting is marginally
+the better of the two, because it fails loudly and stops selling tax into the
+market for proceeds that can never leave.
+
+The tracker's and processor's parked payouts have a real fix, `claimTo`, because
+that money is already parked with an identified owner to hand it to. The
+swap-back push has no equivalent recipient, so this is recorded as accepted
+rather than solved. Low probability, permanent if it happens.
+
 **The sell tax leaks on custody-routed sells.** Covered in full above.
 
 ## Scope
