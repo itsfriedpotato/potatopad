@@ -292,7 +292,12 @@ async function main() {
         liquidityUsdc6: best.depth.toString(),
         pool: best.pool,
         fee: best.fee,
-        createdBlock: best.block,
+        // The token's FIRST pool, not the deepest one. `best` is chosen by depth
+        // and its block is whenever that particular fee tier happened to be
+        // created, which for a token whose deepest pool is a later tier is not
+        // when the token appeared. The UI sorts "Newest" on this field, so the
+        // two must not be confused.
+        createdBlock: Math.min(...pools.map((p) => p.block)),
       });
     } catch {
       // A token that will not answer ERC-20 reads is not listable. Skip quietly;
@@ -346,6 +351,11 @@ async function main() {
   const out = {
     chainId: 5042,
     generatedAtBlock: String(latest),
+    // Wall-clock too, not just a block height. A reader cannot tell whether
+    // block 18,170,684 was an hour ago or last week, and this artifact only
+    // changes when someone regenerates it - so its age has to be legible on the
+    // page rather than inferred.
+    generatedAt: new Date().toISOString(),
     poolsScanned: allPools.length,
     totalPriced,
     minLiquidityUsdc6: minLiquidityUsdc6.toString(),

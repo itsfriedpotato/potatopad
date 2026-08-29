@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {Metadata} from "next";
 import {TokenIndex, type ArcTokenRow} from "@/components/TokenIndex";
+import {IndexAge} from "@/components/IndexAge";
 
 export const metadata: Metadata = {
   title: "Arc tokens - The Ark",
@@ -27,6 +28,7 @@ type Index = {
   /// How many tokens were priced BEFORE the liquidity floor was applied. Kept so
   /// the page can name the denominator instead of implying the filtered count is
   /// the whole chain.
+  generatedAt?: string;
   totalPriced?: number;
   minLiquidityUsdc6?: string;
   tokens: (ArcTokenRow & {decimals: number; totalSupply: string})[];
@@ -94,6 +96,7 @@ export default function TokensPage() {
             {index.poolsScanned.toLocaleString("en-US")} pools{" · "}block{" "}
             {Number(index.generatedAtBlock).toLocaleString("en-US")}{" · "}Uniswap v3, pools holding
             at least {floorLabel}
+            {index.generatedAt ? <>{" · "}<IndexAge iso={index.generatedAt} /></> : null}
           </p>
 
           <details className="group mt-2">

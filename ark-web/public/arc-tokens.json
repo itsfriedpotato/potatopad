@@ -1,8 +1,9 @@
 {
   "chainId": 5042,
-  "generatedAtBlock": "18170684",
-  "poolsScanned": 5577,
-  "totalPriced": 5521,
+  "generatedAtBlock": "18173412",
+  "generatedAt": "2026-08-29T23:02:00.712Z",
+  "poolsScanned": 5581,
+  "totalPriced": 5525,
   "minLiquidityUsdc6": "100000000",
   "tokens": [
     {
@@ -11,9 +12,9 @@
       "symbol": "Architects",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "2026617553660953576462",
-      "marketCapUsdc6": "2026617553660",
-      "liquidityUsdc6": "75608529488",
+      "priceUsdc6X18": "2026617058398503654573",
+      "marketCapUsdc6": "2026617058398",
+      "liquidityUsdc6": "75608519912",
       "pool": "0x0069cb6f70e2f848405f4483f232274c720ce6f9",
       "fee": 10000,
       "createdBlock": 10758514
@@ -24,9 +25,9 @@
       "symbol": "TOLLY",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "688078924602554628984",
-      "marketCapUsdc6": "688078924602",
-      "liquidityUsdc6": "53635027135",
+      "priceUsdc6X18": "689706470180565844253",
+      "marketCapUsdc6": "689706470180",
+      "liquidityUsdc6": "53704327136",
       "pool": "0x162df51c504e7b8321e07387932f333d9be16a72",
       "fee": 10000,
       "createdBlock": 13570662
@@ -37,9 +38,9 @@
       "symbol": "USDC",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "515697680875748944137",
-      "marketCapUsdc6": "515697680875",
-      "liquidityUsdc6": "38909903182",
+      "priceUsdc6X18": "577030494723818842196",
+      "marketCapUsdc6": "577030494723",
+      "liquidityUsdc6": "41384903182",
       "pool": "0xefae3808ebce882e41801315532ec3a7f1bee7cd",
       "fee": 10000,
       "createdBlock": 8606705
@@ -284,9 +285,9 @@
       "symbol": "SLJ",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "59434778157303944503",
-      "marketCapUsdc6": "59434778157",
-      "liquidityUsdc6": "10417730153",
+      "priceUsdc6X18": "53180573173603582984",
+      "marketCapUsdc6": "53180573173",
+      "liquidityUsdc6": "9692051747",
       "pool": "0xf1ba8d6bbd94c1b6b379ae3e22627777ea723136",
       "fee": 10000,
       "createdBlock": 12894046
@@ -318,30 +319,30 @@
       "createdBlock": 16113473
     },
     {
-      "address": "0x19209e55049bc613c5cc8b66b7df7824096e78cf",
-      "name": "eve",
-      "symbol": "EVE",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "41779950633549576487",
-      "marketCapUsdc6": "41779950633",
-      "liquidityUsdc6": "9495604276",
-      "pool": "0xa4b5318c06447b64203c98ebb9547c4bae2babcd",
-      "fee": 10000,
-      "createdBlock": 16670864
-    },
-    {
       "address": "0xc86869db9c94e27b7a23b5bfee00831e9a626943",
       "name": "CUSP",
       "symbol": "CUSP",
       "decimals": 18,
       "totalSupply": "986300393659319430266234422",
-      "priceUsdc6X18": "41327548973605157657",
-      "marketCapUsdc6": "40761377821",
-      "liquidityUsdc6": "9416428192",
+      "priceUsdc6X18": "43968096367945350235",
+      "marketCapUsdc6": "43365750756",
+      "liquidityUsdc6": "9877593548",
       "pool": "0x80d6745e1056d5dc804f6acd3e48ebd1ec6e800c",
       "fee": 10000,
       "createdBlock": 17983122
+    },
+    {
+      "address": "0x19209e55049bc613c5cc8b66b7df7824096e78cf",
+      "name": "eve",
+      "symbol": "EVE",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "41890246029998394296",
+      "marketCapUsdc6": "41890246029",
+      "liquidityUsdc6": "9514852306",
+      "pool": "0xa4b5318c06447b64203c98ebb9547c4bae2babcd",
+      "fee": 10000,
+      "createdBlock": 16670864
     },
     {
       "address": "0x4f7dc89dc44ad08c20d9680d2ee9cfad69bfda55",
@@ -1488,19 +1489,6 @@
       "createdBlock": 10444741
     },
     {
-      "address": "0x1061d7f4934542b654e2a4ef7f04f101b4e8018d",
-      "name": "UNISARC",
-      "symbol": "UNISARC",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "7269473381087064961",
-      "marketCapUsdc6": "7269473381",
-      "liquidityUsdc6": "948607689",
-      "pool": "0x7115c352b1726cb09dac8e44b385b8ed0b2bea31",
-      "fee": 10000,
-      "createdBlock": 16232707
-    },
-    {
       "address": "0xd2a576a512e9f0d8a179e3c2aa7c5a1cd1eb5103",
       "name": "Dog In Circle",
       "symbol": "DIC",
@@ -1525,6 +1513,19 @@
       "pool": "0x4f2b322fcc60d40a99b5e1db8b8fba7df8378c40",
       "fee": 10000,
       "createdBlock": 10652324
+    },
+    {
+      "address": "0x1061d7f4934542b654e2a4ef7f04f101b4e8018d",
+      "name": "UNISARC",
+      "symbol": "UNISARC",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "7227795536673897158",
+      "marketCapUsdc6": "7227795536",
+      "liquidityUsdc6": "930957912",
+      "pool": "0x7115c352b1726cb09dac8e44b385b8ed0b2bea31",
+      "fee": 10000,
+      "createdBlock": 16232707
     },
     {
       "address": "0xc29b1ceaec373baaf001925fd3dc505360793f81",
@@ -2812,6 +2813,19 @@
       "pool": "0xc7cf0c94850c912a5045f2a0f2d70ca18085b829",
       "fee": 10000,
       "createdBlock": 17646209
+    },
+    {
+      "address": "0x6dffe9f11985c5a7252d86b7b2e54765d3400092",
+      "name": "Arc Terminal",
+      "symbol": "TERM",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "5425225892694458513",
+      "marketCapUsdc6": "5425225892",
+      "liquidityUsdc6": "111773095",
+      "pool": "0x3335c4ab3b452c51ebffb7fb4cffc33cdc2d1a53",
+      "fee": 10000,
+      "createdBlock": 18172551
     },
     {
       "address": "0x74f45b5ac93c675cfbfe96aff1f5f9c891bd0be3",

@@ -139,11 +139,23 @@ export function TokenIndex({rows, shown, total}: {rows: ArcTokenRow[]; shown: nu
                       href={`https://arc-scan.org/token/${r.address}`}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className="group flex items-baseline gap-2 hover:text-gold-hi
+                      className="group flex items-baseline gap-2 min-w-[300px] hover:text-gold-hi
                         focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
                     >
                       <span className="font-medium text-bone group-hover:text-gold-hi">{r.symbol || "?"}</span>
-                      <span className="truncate max-w-[220px] text-[12px] text-muted">{r.name}</span>
+                      <span className="truncate max-w-[180px] text-[12px] text-muted">{r.name}</span>
+                      {/* The address is the only thing on this row that cannot
+                          be faked, and without it the table is a symbol-spoofing
+                          surface. Three of the visible top ten call themselves
+                          USDC, and by construction NONE of them can be the real
+                          one: 0x3600 is the quote side of every pool here, so it
+                          is never itself an indexed token. A token calling
+                          itself USDC with the name "USD Coin" would otherwise be
+                          indistinguishable from the chain's own gas token on a
+                          page titled "Arc tokens". */}
+                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted/45">
+                        {r.address.slice(0, 6)}...{r.address.slice(-4)}
+                      </span>
                     </a>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{formatTokenPrice(r.priceUsdc6X18)}</td>

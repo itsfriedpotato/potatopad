@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -p 3100",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "index:arc": "node ../contracts-ark/tools/arc-tokens.mjs --out public/arc-tokens.json"
   },
   "dependencies": {
     "next": "^16.2.10",
