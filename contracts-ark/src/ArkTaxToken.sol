@@ -125,17 +125,10 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     uint256 public taxExpiry;
     uint256 public launchedAt;
 
-    /// @inheritdoc IArkTaxToken
-    uint256 public liquidationThreshold;
-
-    /// @dev Absolute token amounts derived once from PPM-of-supply constants, so
-    ///      the clamp does not have to re-derive them on every liquidation.
-    uint256 public liquidationCeiling;
-    uint256 public liquidationFloor;
-
-    /// @notice EMA of native-USDC output per whole token, in 18dp. The reference
-    ///         rate the next liquidation's realised rate is compared against.
-    uint256 public liqRefOutPerToken;
+    /// @notice Dust guard under the quote-value trigger, in tokens. Fixed at
+    ///         launch; see {ArkConstants-MIN_LIQ_SUPPLY_DIVISOR} for why it is
+    ///         set far below anything that can bind honestly.
+    uint256 public minLiquidationTokens;
 
     mapping(address account => bool) public isExempt;
 
@@ -202,11 +195,9 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         launchedAt = block.timestamp;
         if (cfg.taxDuration != 0) taxExpiry = block.timestamp + cfg.taxDuration;
 
-        // Thresholds are specified as parts-per-million of supply so they are
-        // supply-independent; resolve them to absolute amounts once.
-        liquidationCeiling = (p.totalSupply * ArkConstants.START_LIQ_THRESHOLD_PPM) / ArkConstants.PPM;
-        liquidationFloor = (p.totalSupply * ArkConstants.MIN_LIQ_THRESHOLD_PPM) / ArkConstants.PPM;
-        liquidationThreshold = liquidationCeiling;
+        // The trigger itself is a dollar figure and lives in ArkConstants. Only
+        // the dust guard is supply-relative, so only it needs resolving here.
+        minLiquidationTokens = p.totalSupply / ArkConstants.MIN_LIQ_SUPPLY_DIVISOR;
 
         isExempt[address(this)] = true;
         isExempt[p.portal] = true;
@@ -431,8 +422,11 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
         // The trigger is unchanged by sizing: a sized call is the same
         // liquidation in smaller slices, never a way to sell below the threshold.
+        // The value gate lives inside `_sellAccumulated`, which reads the price
+        // once and uses that same read for the trigger, the cap and the slippage
+        // benchmark. Splitting the read would let the trigger fire on one price
+        // and the swap size be computed from another.
         uint256 accumulatedTokens = balanceOf(address(this));
-        if (accumulatedTokens < liquidationThreshold) revert ArkErrors.BelowLiquidationThreshold();
 
         (uint256 soldTokens, uint256 receivedUsdc6) = _sellAccumulated(accumulatedTokens, maxTokens);
 
@@ -462,7 +456,6 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // way would otherwise be stranded here forever.
         IArkTaxProcessor(taxProcessor).processTax{value: address(this).balance}();
 
-        if (maxTokens == type(uint256).max) _adjustThreshold(soldTokens, proceedsNative18);
         emit Liquidated(soldTokens, proceedsNative18, msg.sender, bountyNative18);
     }
 
@@ -479,18 +472,25 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         uint256 expectedUsdc6;
         {
             (uint160 sqrtPriceX96,,,,,,) = IUniswapV3Pool(pool).slot0();
+
+            // The trigger, in tokens at this instant's price. Same helper the
+            // public {liquidationThreshold} view calls, so the number a keeper
+            // reads and the number enforced here cannot disagree by a rounding
+            // step and hand it an unexplainable revert.
+            if (accumulatedTokens < _thresholdTokens(sqrtPriceX96, tokenIs0)) {
+                revert ArkErrors.BelowLiquidationThreshold();
+            }
+
             uint128 poolLiquidity = IUniswapV3Pool(pool).liquidity();
 
             // Sell `min(accumulated, safeCap)` rather than all-or-nothing.
             //
-            // Without the cap the design deadlocks. The threshold rises 1% every
-            // time output disappoints (§6) while the slippage floor stays fixed
-            // at 85% (§5), so a falling market ratchets the trade size up until
-            // every liquidation trips its own guard and the tax pot is stranded
-            // forever - permanently, since nothing here can lower the floor.
-            // Sizing each slice against the pool's actual in-range liquidity
-            // inverts that: as the pool thins, the slices shrink with it, and the
-            // pot still drains, just over more calls.
+            // The cap is now the ONLY price-impact control in the contract - the
+            // §6 threshold controller that used to share the job is gone - so it
+            // carries more weight than it did, not less. Sizing each slice
+            // against the pool's actual in-range liquidity means that as the pool
+            // thins the slices shrink with it, and the pot still drains, just
+            // over more calls.
             //
             // Limitation worth naming: `liquidity()` is IN-RANGE liquidity only.
             // A third-party concentrated position sitting on the current tick can
@@ -616,45 +616,49 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         return Math.mulDiv(Math.mulDiv(amountTokens, Q96, sqrtPriceX96), Q96, sqrtPriceX96);
     }
 
-    /// @dev §6, bidirectional. Weak market (realised rate below reference)
-    ///      raises the threshold so sells get bigger and rarer; strong market
-    ///      lowers it so they get smaller and gentler. A one-directional rule
-    ///      drifts to the floor in a bad market and never recovers, which is why
-    ///      this one moves both ways and clamps to [floor, ceiling].
+    /// @dev How many tokens are currently worth
+    ///      {ArkConstants-MIN_LIQUIDATION_VALUE_USDC6}, floored by the dust
+    ///      guard. The inverse of {_spotQuoteUsdc6}: value / price rather than
+    ///      amount * price, which is why the branches are the mirror image.
     ///
-    ///      The observation is GROSS proceeds, before the caller bounty: the
-    ///      bounty is a fixed 0.5% of every liquidation, so including it would
-    ///      shift every observation by the same factor and tell us nothing.
-    function _adjustThreshold(uint256 soldTokens, uint256 proceedsNative18) private {
-        uint256 outPerToken = Math.mulDiv(proceedsNative18, 1e18, soldTokens);
+    ///      There used to be a §6 controller here instead - a bidirectional
+    ///      threshold nudged 1% per liquidation against an EMA of realised
+    ///      output-per-token, meant to make sells bigger and rarer in weak
+    ///      markets. It is gone, and not merely as redundant machinery: its input
+    ///      was actively wrong. Output-per-token is dominated by PRICE LEVEL, not
+    ///      by depth, so a token whose price doubled produced "better output" and
+    ///      the controller read that as a strong market. It was integrating price
+    ///      drift and reporting it as market health.
+    ///
+    ///      A quote-denominated trigger absorbs that drift directly and correctly:
+    ///      in a weak market the same tax accrual is worth less, so it simply
+    ///      takes longer to reach $10 and sells become rarer on their own, with
+    ///      no feedback loop, no lag, and no clamp to drift into. Price impact is
+    ///      handled by {_safeSellCap}, which measures liquidity - the quantity
+    ///      that actually determines impact - instead of inferring it from a
+    ///      noisy price signal. Do not reintroduce the controller.
+    function _thresholdTokens(uint160 sqrtPriceX96, bool tokenIs0) private view returns (uint256) {
+        uint256 floorTokens = minLiquidationTokens;
+        if (sqrtPriceX96 == 0) return type(uint256).max;
 
-        uint256 refRate = liqRefOutPerToken;
-        if (refRate == 0) {
-            // First liquidation only seeds the reference - there is nothing to
-            // compare against yet, and adjusting off a self-comparison would be
-            // noise.
-            liqRefOutPerToken = outPerToken;
-            return;
-        }
+        uint256 valueUsdc6 = ArkConstants.MIN_LIQUIDATION_VALUE_USDC6;
+        uint256 tokens = tokenIs0
+            // value is token1, so tokens = value / (sqrtP/2^96)^2
+            ? Math.mulDiv(Math.mulDiv(valueUsdc6, Q96, sqrtPriceX96), Q96, sqrtPriceX96)
+            // value is token0, so tokens = value * (sqrtP/2^96)^2
+            : Math.mulDiv(Math.mulDiv(valueUsdc6, sqrtPriceX96, Q96), sqrtPriceX96, Q96);
 
-        uint256 oldThreshold = liquidationThreshold;
-        uint256 newThreshold = oldThreshold;
-        if (outPerToken < refRate) {
-            newThreshold = oldThreshold + (oldThreshold * ArkConstants.THRESHOLD_STEP_BPS) / ArkConstants.BPS;
-            if (newThreshold > liquidationCeiling) newThreshold = liquidationCeiling;
-        } else if (outPerToken > refRate) {
-            newThreshold = oldThreshold - (oldThreshold * ArkConstants.THRESHOLD_STEP_BPS) / ArkConstants.BPS;
-            if (newThreshold < liquidationFloor) newThreshold = liquidationFloor;
-        }
-        if (newThreshold != oldThreshold) {
-            liquidationThreshold = newThreshold;
-            emit ThresholdAdjusted(oldThreshold, newThreshold, newThreshold > oldThreshold);
-        }
+        return tokens < floorTokens ? floorTokens : tokens;
+    }
 
-        // EMA so the reference tracks the price regime instead of anchoring to
-        // the launch price forever.
-        liqRefOutPerToken = refRate - (refRate * ArkConstants.EMA_WEIGHT_BPS) / ArkConstants.BPS
-            + (outPerToken * ArkConstants.EMA_WEIGHT_BPS) / ArkConstants.BPS;
+    /// @inheritdoc IArkTaxToken
+    function liquidationThreshold() external view returns (uint256) {
+        address pool = mainPool;
+        // Sentinel rather than a revert: a batch reader sweeping every Ark token
+        // must not blow up on one that has not graduated.
+        if (pool == address(0)) return type(uint256).max;
+        (uint160 sqrtPriceX96,,,,,,) = IUniswapV3Pool(pool).slot0();
+        return _thresholdTokens(sqrtPriceX96, tokenIsToken0);
     }
 
     // - owner functions (there are exactly two) --

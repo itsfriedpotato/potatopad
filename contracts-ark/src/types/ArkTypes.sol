@@ -73,21 +73,60 @@ library ArkConstants {
     ///      tier would eat into it silently.
     uint16 internal constant MAX_PRICE_IMPACT_BPS = 500; // 5%
 
-    /// @dev Liquidation thresholds as parts-per-million of total supply, so they
-    ///      are supply-independent. On a 1B supply: 400ppm = 400k tokens,
-    ///      50ppm = 50k tokens - the figures in the spec.
+    /// @dev Parts-per-million. Retained for callers that denominate in supply;
+    ///      the liquidation trigger no longer does. See below.
     uint32 internal constant PPM = 1_000_000;
-    uint32 internal constant START_LIQ_THRESHOLD_PPM = 400; // 0.04%, also the recovery ceiling
-    uint32 internal constant MIN_LIQ_THRESHOLD_PPM = 50; //  0.005%, hard floor
 
-    /// @dev The threshold moves by 1% per liquidation, up when the market is
-    ///      weak and down when it is strong, clamped to [MIN, START].
-    uint16 internal constant THRESHOLD_STEP_BPS = 100; // 1%
+    /// @notice Liquidate once the accumulated tax is worth this much, in the 6dp
+    ///         USDC view. $10.
+    ///
+    /// @dev Denominated in QUOTE VALUE, deliberately, and this replaced an
+    ///      earlier supply-denominated rule (400ppm of supply) that was wrong on
+    ///      this chain. A supply-denominated trigger has a dollar value that
+    ///      scales with price, so it withheld more and more tax as a token
+    ///      succeeded: on a 1B supply it meant $1 at a $2.5k FDV but $20,000 at
+    ///      $50M. The thing it was amortising - a full liquidate + dispatch cycle
+    ///      at 25 gwei - costs about $0.0112 on Arc. Batching thousands of
+    ///      dollars to save one cent is not a trade, and it has a real cost: one
+    ///      large liquidation is a single visible dump, where the same volume in
+    ///      small slices is absorbed into normal flow and partly recovers between
+    ///      sells.
+    ///
+    ///      $10 is ~900x the gas cost, so liquidation stays efficient at every
+    ///      FDV, and it makes the 0.5% caller bounty $0.05 against $0.0063 of gas
+    ///      for `liquidate()` alone - third-party keeping is profitable at any
+    ///      size, which under the old rule it was not at low FDV.
+    /// TWO NUMBERS, TWO QUESTIONS. Worth stating together, because they look
+    /// parallel and are not, and conflating them is what the removed EMA
+    /// controller did.
+    ///
+    ///   MIN_LIQUIDATION_VALUE_USDC6  answers "is this worth selling yet?"
+    ///                                and is therefore in DOLLARS
+    ///   MAX_PRICE_IMPACT_BPS         answers "how much can the pool absorb?"
+    ///                                and is therefore a fraction of RESERVE
+    ///
+    /// One quantity cannot track two independent things without conflating
+    /// them. The old threshold was supply-denominated and fed a controller whose
+    /// input was output-per-token, which is dominated by price level rather than
+    /// by depth: a token whose price doubled produced "better output" and the
+    /// controller read that as a strong market. It was integrating price drift
+    /// and reporting it as market health.
+    ///
+    /// A dollar trigger absorbs that drift for free. In a weak market the same
+    /// accrual is worth less, so it takes longer to reach the threshold and
+    /// sells become rarer on their own, with no feedback loop and no lag.
+    uint256 internal constant MIN_LIQUIDATION_VALUE_USDC6 = 10e6;
 
-    /// @dev Weight of the newest observation in the expected-output EMA, so the
-    ///      reference tracks the price regime instead of anchoring to launch
-    ///      forever.
-    uint16 internal constant EMA_WEIGHT_BPS = 2_000; // 20%
+    /// @dev Sanity floor, in TOKENS, under the value trigger above: a pool that
+    ///      is empty, unpriceable, or manipulated to an absurd price must not be
+    ///      able to satisfy a $10 valuation with dust. Expressed as a fraction of
+    ///      supply so it scales with the launch rather than assuming 1B.
+    ///
+    ///      Set so low it cannot bind under any honest valuation, and the claim
+    ///      is falsifiable rather than vague: the floor binds only once $10 buys
+    ///      fewer than `totalSupply / 1e9` tokens, i.e. above an FDV of
+    ///      `$10 * 1e9` = $10 BILLION. On a 1B-token supply the floor is 1 token.
+    uint256 internal constant MIN_LIQ_SUPPLY_DIVISOR = 1e9;
 
     /// @dev OZ's ERC20 reverts on transfers to address(0), so burns go here.
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;

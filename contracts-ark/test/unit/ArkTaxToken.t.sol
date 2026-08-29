@@ -768,13 +768,14 @@ contract ArkTaxTokenTest is Test {
         assertEq(b.symbol(), "BBB");
         assertEq(a.totalSupply(), SUPPLY);
         assertEq(b.totalSupply(), SUPPLY / 2);
-        assertTrue(a.liquidationThreshold() != b.liquidationThreshold());
+        assertTrue(a.minLiquidationTokens() != b.minLiquidationTokens());
     }
 
-    function test_liquidationThresholdsAreSupplyPpm() public view {
-        assertEq(token.liquidationCeiling(), (SUPPLY * 400) / 1_000_000);
-        assertEq(token.liquidationFloor(), (SUPPLY * 50) / 1_000_000);
-        assertEq(token.liquidationThreshold(), token.liquidationCeiling());
+    /// @dev The dust guard is the only supply-denominated quantity left. It is
+    ///      supply-RELATIVE on purpose, so a token launched with a small supply
+    ///      gets a proportionally small floor rather than one calibrated to 1B.
+    function test_minLiquidationTokens_isSupplyRelative() public view {
+        assertEq(token.minLiquidationTokens(), SUPPLY / 1e9);
     }
 
     // -----------------------------------------------------------------------
@@ -1207,21 +1208,24 @@ contract ArkTaxTokenTest is Test {
         assertGt(processor.receivedNative18(), 0, "processor got nothing");
     }
 
-    /// @dev A caller-sized slice must not feed the §6 controller: dust calls
-    ///      return zero proceeds, read as a weak market, and would let anyone
-    ///      walk the threshold around inside its clamp for the price of gas.
-    function test_liquidate_sizedCallDoesNotMoveTheThreshold() public {
+    /// @dev The trigger is a pure function of price with no memory. There used
+    ///      to be a §6 controller here that ratcheted a stored threshold 1% per
+    ///      liquidation, which meant the trigger depended on trade history and
+    ///      could be walked around by anyone willing to pay gas. Returning to the
+    ///      same price must now return the same threshold, whatever happened in
+    ///      between.
+    function test_trigger_hasNoHysteresis() public {
+        uint160 startPrice = pool.sqrtPriceX96();
+        uint256 before = token.liquidationThreshold();
+
         _fundAccumulator(5_000_000e18);
-        uint256 thresholdBefore = token.liquidationThreshold();
-
-        token.liquidate(1_000_000e18);
-
-        assertEq(token.liquidationThreshold(), thresholdBefore, "sized call moved the threshold");
-        assertEq(token.liqRefOutPerToken(), 0, "sized call seeded the EMA reference");
-
-        // The no-arg form still does.
         token.liquidate();
-        assertGt(token.liqRefOutPerToken(), 0, "no-arg call did not seed the reference");
+        pool.setSqrtPriceX96(uint160(uint256(startPrice) / 3));
+        _fundAccumulator(5_000_000e18);
+        token.liquidate();
+
+        pool.setSqrtPriceX96(startPrice);
+        assertEq(token.liquidationThreshold(), before, "trigger carries state across liquidations");
     }
 
     function test_liquidate_sizedCallStillRequiresTheThreshold() public {
@@ -1274,93 +1278,80 @@ contract ArkTaxTokenTest is Test {
     }
 
     // -----------------------------------------------------------------------
-    // Dynamic threshold (§6)
+    // Quote-value trigger
     // -----------------------------------------------------------------------
 
-    function test_threshold_firstLiquidationOnlySeedsTheReference() public {
-        uint256 startThreshold = token.liquidationThreshold();
-        _fundAccumulator(5_000_000e18);
-        token.liquidate();
-
-        assertEq(token.liquidationThreshold(), startThreshold, "first call must not adjust");
-        assertGt(token.liqRefOutPerToken(), 0, "reference not seeded");
+    /// @dev The trigger is $10 of quote value. Asserted against the pool's
+    ///      RESERVES rather than by re-running the contract's sqrtP arithmetic,
+    ///      so this is an independent check and not the formula agreeing with
+    ///      itself: the fixture pool holds 800M tokens against $80k, so a token
+    ///      is worth $0.0001 and $10 is 100,000 tokens.
+    function test_trigger_firesAtTenDollarsOfValue() public view {
+        uint256 expected = (ArkConstants.MIN_LIQUIDATION_VALUE_USDC6 * POOL_TOKENS) / POOL_USDC6;
+        assertEq(expected, 100_000e18, "fixture arithmetic drifted");
+        assertApproxEqRel(token.liquidationThreshold(), expected, 1e15, "trigger is not $10");
     }
 
-    function test_threshold_fallsInAStrongMarketAndRisesInAWeakOne() public {
-        _fundAccumulator(2_000_000e18);
-        token.liquidate(); // seeds the reference
+    /// @dev The whole point of the redesign: the DOLLAR value of the trigger does
+    ///      not move with price, so the token amount must move inversely with it.
+    ///      Under the old supply-denominated rule this number was constant and
+    ///      its dollar value was what moved - $1 at a $2.5k FDV, $20,000 at $50M.
+    function test_trigger_tokenAmountScalesInverselyWithPrice() public {
+        // Both moves are set from the SAME saved spot, not chained off the
+        // already-mutated price - sqrtP is squared to get price, so chaining
+        // compounds in a way that is easy to reason about wrongly.
+        uint160 spot = pool.sqrtPriceX96();
+        uint256 atSpot = token.liquidationThreshold();
 
-        uint256 ceiling = token.liquidationCeiling();
-        assertEq(token.liquidationThreshold(), ceiling);
+        // sqrtP x2 -> price x4 -> $10 buys a quarter of the tokens.
+        pool.setSqrtPriceX96(uint160(uint256(spot) * 2));
+        assertApproxEqRel(token.liquidationThreshold(), atSpot / 4, 1e15, "did not scale with price");
 
-        // Strong market: price up, so output per token beats the reference.
-        pool.setSqrtPriceX96(uint160((uint256(pool.sqrtPriceX96()) * 3)));
-        _fundAccumulator(2_000_000e18);
-        token.liquidate();
-        uint256 afterStrong = token.liquidationThreshold();
-        assertEq(afterStrong, ceiling - (ceiling * 100) / 10_000, "should have stepped down 1%");
-
-        // Weak market: price collapses, output per token misses the reference.
-        pool.setSqrtPriceX96(uint160(uint256(pool.sqrtPriceX96()) / 10));
-        _fundAccumulator(2_000_000e18);
-        token.liquidate();
-        assertEq(
-            token.liquidationThreshold(),
-            afterStrong + (afterStrong * 100) / 10_000,
-            "should have stepped back up 1%"
-        );
+        // sqrtP /2 -> price /4 -> $10 buys four times the tokens.
+        pool.setSqrtPriceX96(uint160(uint256(spot) / 2));
+        assertApproxEqRel(token.liquidationThreshold(), atSpot * 4, 1e15, "did not scale downward");
     }
 
-    function test_threshold_clampsAtTheCeiling() public {
-        _fundAccumulator(2_000_000e18);
+    function test_trigger_blocksBelowAndAllowsAtTheThreshold() public {
+        uint256 threshold = token.liquidationThreshold();
+
+        _fundAccumulator(threshold - 1);
+        vm.expectRevert(ArkErrors.BelowLiquidationThreshold.selector);
         token.liquidate();
 
-        // Already at the ceiling: a weak market cannot push it higher.
-        uint256 ceiling = token.liquidationCeiling();
-        assertEq(token.liquidationThreshold(), ceiling);
+        _fundAccumulator(1);
+        assertEq(token.accumulatedTax(), threshold, "harness did not land on the threshold");
+        assertGt(token.liquidate(), 0, "exactly-at-threshold must be allowed");
+    }
 
-        for (uint256 i; i < 3; ++i) {
-            pool.setSqrtPriceX96(uint160(uint256(pool.sqrtPriceX96()) / 4));
-            _fundAccumulator(2_000_000e18);
-            token.liquidate();
-            assertEq(token.liquidationThreshold(), ceiling, "ceiling breached");
+    /// @dev A pool manipulated to an absurd price could otherwise satisfy a $10
+    ///      valuation with dust. The floor binds instead.
+    function test_trigger_dustGuardFloorsAnAbsurdValuation() public {
+        // Price high enough that $10 is worth far less than one token.
+        pool.setSqrtPriceX96(uint160(uint256(pool.sqrtPriceX96()) * 1e6));
+        assertEq(token.liquidationThreshold(), token.minLiquidationTokens(), "floor did not bind");
+
+        _fundAccumulator(token.minLiquidationTokens() - 1);
+        vm.expectRevert(ArkErrors.BelowLiquidationThreshold.selector);
+        token.liquidate();
+    }
+
+    /// @dev A batch reader sweeping every Ark token must not blow up on one that
+    ///      has not graduated, so this sentinels rather than reverting.
+    function test_trigger_returnsSentinelBeforeAPoolIsSet() public {
+        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        t.initialize(_params(500, 500, 0, address(tracker)));
+        assertEq(t.liquidationThreshold(), type(uint256).max, "should sentinel, not revert");
+    }
+
+    /// @dev The controller is gone, so no event reports it and no storage holds
+    ///      it. Asserted by absence: none of these selectors exist.
+    function test_trigger_hasNoControllerSurfaceLeft() public {
+        string[3] memory gone = ["liqRefOutPerToken()", "liquidationCeiling()", "liquidationFloor()"];
+        for (uint256 i; i < gone.length; ++i) {
+            (bool ok,) = address(token).call(abi.encodeWithSignature(gone[i]));
+            assertFalse(ok, gone[i]);
         }
-    }
-
-    function test_threshold_clampsAtTheFloor() public {
-        _fundAccumulator(2_000_000e18);
-        token.liquidate();
-
-        // 400ppm -> 50ppm is ~207 steps of -1%. A 1% price rise per step is
-        // enough to keep every observation above the 20%-weighted EMA, which
-        // lags a rising series by construction.
-        for (uint256 i; i < 300 && token.liquidationThreshold() > token.liquidationFloor(); ++i) {
-            pool.setSqrtPriceX96(uint160((uint256(pool.sqrtPriceX96()) * 101) / 100));
-            _fundAccumulator(token.liquidationThreshold());
-            token.liquidate();
-        }
-        assertEq(token.liquidationThreshold(), token.liquidationFloor(), "floor not reached");
-
-        // And it stays there.
-        pool.setSqrtPriceX96(uint160((uint256(pool.sqrtPriceX96()) * 101) / 100));
-        _fundAccumulator(token.liquidationThreshold());
-        token.liquidate();
-        assertEq(token.liquidationThreshold(), token.liquidationFloor(), "floor breached");
-    }
-
-    function test_threshold_referenceDriftsByEma() public {
-        _fundAccumulator(2_000_000e18);
-        token.liquidate();
-        uint256 seeded = token.liqRefOutPerToken();
-
-        pool.setSqrtPriceX96(uint160(uint256(pool.sqrtPriceX96()) * 2));
-        _fundAccumulator(2_000_000e18);
-        token.liquidate();
-
-        uint256 drifted = token.liqRefOutPerToken();
-        assertGt(drifted, seeded, "reference should track the new regime");
-        // 20% weight: the reference moves toward the observation, never past it.
-        assertLt(drifted, seeded * 4, "reference moved more than one EMA step");
     }
 
     // -----------------------------------------------------------------------

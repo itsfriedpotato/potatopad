@@ -7,7 +7,6 @@ import {TaxConfig} from "../types/ArkTypes.sol";
 /// @notice A launch token whose trades are taxed, on a Uniswap v3 pool.
 interface IArkTaxToken {
     event Liquidated(uint256 soldTokens, uint256 proceedsNative18, address indexed caller, uint256 bounty);
-    event ThresholdAdjusted(uint256 oldThreshold, uint256 newThreshold, bool raised);
     event TaxesReduced(uint16 buyTaxBps, uint16 sellTaxBps);
     event MainPoolSet(address indexed pool);
 
@@ -28,8 +27,23 @@ interface IArkTaxToken {
     /// @notice Tokens currently waiting to be liquidated.
     function accumulatedTax() external view returns (uint256);
 
-    /// @notice The amount of accumulated tax that triggers a liquidation. Moves
-    ///         1% per liquidation, up in weak markets and down in strong ones.
+    /// @notice The amount of accumulated tax, in TOKENS, that triggers a
+    ///         liquidation right now.
+    ///
+    /// @dev DERIVED FROM THE POOL PRICE, not stored. The real rule is a quote
+    ///      value - liquidate once the pot is worth
+    ///      {ArkConstants-MIN_LIQUIDATION_VALUE_USDC6} - and this converts that
+    ///      into tokens at the current price, floored by the token sanity floor.
+    ///
+    ///      Two consequences for anything reading it:
+    ///
+    ///      1. It MOVES EVERY BLOCK, because the price does. Comparing
+    ///         `accumulatedTax()` against a fresh read is correct; caching it is
+    ///         not. It used to be a storage slot, so a bot that cached it was
+    ///         previously fine and now is not.
+    ///      2. It returns `type(uint256).max` when no pool is registered, rather
+    ///         than reverting, so batch readers do not blow up on a token that
+    ///         has not graduated.
     function liquidationThreshold() external view returns (uint256);
 
     /// @notice Down-only. Reverts if either argument exceeds the current value.
