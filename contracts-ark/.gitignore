@@ -17,3 +17,4 @@ remappings.txt
 tools/.watch-state.json
 .watch-state.json
 tools/watch.config.json
+arc-tokens.cursor.json

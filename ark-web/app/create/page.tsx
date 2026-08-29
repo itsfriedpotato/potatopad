@@ -190,12 +190,10 @@ export default function CreatePage() {
               <input
                 type="text"
                 value={form.ticker}
-                // Whitespace is stripped because a ticker containing a space is
-                // not a ticker. Case is NOT touched: it is the creator's to
-                // choose, and forcing it here would silently rewrite a
-                // deliberate lowercase or mixed-case name. Display styling
-                // elsewhere can shout; the stored value should not.
-                onChange={(e) => set("ticker", e.target.value.replace(/\s/g, ""))}
+                // Uppercased and whitespace-stripped at the source. Tickers are
+                // shouted everywhere the site renders them, and a ticker
+                // containing a space is not a ticker.
+                onChange={(e) => set("ticker", e.target.value.toUpperCase().replace(/\s/g, ""))}
                 placeholder="GRUMPY"
                 maxLength={10}
                 className={`${inputClass} font-display text-[17px] tracking-[0.04em]`}
