@@ -303,7 +303,13 @@ export default function CreatePage() {
         </Section>
 
         {/* 2 ---------------------------------------------------------- */}
-        <Section step="Two" title="Tax rates">
+        <Section step="Two" title="Tax">
+          {/* Rates and allocation are one decision, not two: the split is
+              meaningless until there is a rate, and a rate with nowhere to go is
+              not a configuration. They were two cards and read as two unrelated
+              steps. Order is rates then allocation, which is the order the
+              creator actually decides in. */}
+          <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Rates</h3>
           <div className="space-y-6">
             <SliderField
               label="Buy tax"
@@ -326,11 +332,11 @@ export default function CreatePage() {
             />
           </div>
           {taxError && <ErrorLine>Set a buy or sell tax above 0%.</ErrorLine>}
-        </Section>
 
-        {/* 3 ---------------------------------------------------------- */}
-        <Section step="Three" title="Tax allocation">
-          <p className="-mt-1 mb-6 text-[12px] leading-relaxed text-muted">
+          <hr className="my-7 border-0 border-t border-gold-lo/20" />
+
+          <h3 className="mb-2 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Allocation</h3>
+          <p className="mb-6 text-[12px] leading-relaxed text-muted">
             A {PLACEHOLDER.protocolFeeBps / 100}% protocol fee is taken first. These shares divide
             what remains.
           </p>
@@ -374,8 +380,8 @@ export default function CreatePage() {
           {allocError && <ErrorLine>Total allocation must be 100%</ErrorLine>}
         </Section>
 
-        {/* 4 ---------------------------------------------------------- */}
-        <Section step="Four" title="Creator funds wallet">
+        {/* 3 ---------------------------------------------------------- */}
+        <Section step="Three" title="Creator funds wallet">
           <Field label="Address">
             <input
               type="text"
