@@ -18,6 +18,13 @@ tools/.watch-state.json
 .watch-state.json
 tools/watch.config.json
 
+# PRIVATE KEYS, written by tools/wallets.mjs. Losing one of these files loses
+# every dollar in the wallets it describes; committing one hands them away.
+# wallets.mjs asks `git check-ignore` before it writes and refuses if the answer
+# is no, so these two patterns are load-bearing, not decorative.
+.wallet-fleet.json
+*.fleet.json
+
 # Keeper runtime state: block cursors and the per-token holder candidate set.
 # Regenerated on demand; large, and specific to one operator's launches.
 .sweep-state.json

@@ -75,6 +75,7 @@
 
 import fs from "node:fs";
 import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 
 // --------------------------------------------------------------- constants --
 
@@ -128,6 +129,14 @@ const GAS_BUFFER_FLOOR_6 = 250_000n; // $0.25
 let RPC = process.env.ARC_RPC_URL || "https://arc-mainnet-rpc.baracat.meme";
 let rpcId = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** RPC is module state that `main` sets from --rpc. An importer (tools/wallets.mjs)
+ *  has its own --rpc and must be able to point these same reads at it, rather
+ *  than planning against one endpoint while quoting against another. */
+const setRpc = (url) => {
+  RPC = url;
+};
+const getRpc = () => RPC;
 
 /**
  * One JSON-RPC call, with retries.
@@ -1737,7 +1746,90 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error("\n" + String(e.message ?? e));
-  process.exit(1);
-});
+// ------------------------------------------------------------------ module --
+
+/**
+ * Run `main` only when this file IS the program.
+ *
+ * `tools/wallets.mjs` imports the quote maths and the chain reads from here
+ * rather than keeping a second copy of tick arithmetic, and importing a module
+ * evaluates all of it. Without this guard that import would run a plan against
+ * the importer's argv, and `usage()` would `process.exit(1)` out of it before
+ * the importing tool ever got control.
+ *
+ * The comparison is on the resolved real path, lowercased on win32, because
+ * `process.argv[1]` arrives there as a Windows path whose drive letter and
+ * segment case need not match the one `import.meta.url` was built from. Getting
+ * this wrong turns supply-buy.mjs into a silent no-op, which is why it was
+ * checked by diffing this tool's own output either side of the change rather
+ * than by reading the condition.
+ */
+function isEntryPoint() {
+  const arg = process.argv[1];
+  if (!arg) return false;
+  const norm = (p) => {
+    let r = p;
+    try {
+      r = fs.realpathSync(p);
+    } catch {
+      // Not resolvable (deleted, or a path this process cannot stat). Compare
+      // the raw strings instead; being wrong here only costs the guard, and a
+      // false negative is the safe direction.
+    }
+    return process.platform === "win32" ? r.toLowerCase() : r;
+  };
+  return norm(fileURLToPath(import.meta.url)) === norm(arg);
+}
+
+if (isEntryPoint()) {
+  main().catch((e) => {
+    console.error("\n" + String(e.message ?? e));
+    process.exit(1);
+  });
+}
+
+/**
+ * What tools/wallets.mjs imports. Exported rather than copied because two
+ * copies of tick maths WILL drift, and this one has been checked against live
+ * Arc pools. Nothing here is re-implemented downstream; if a caller needs
+ * something else, add it to this list rather than to a second implementation.
+ */
+export {
+  // constants
+  CHAIN_ID,
+  USDC,
+  USDC_SCALE,
+  GAS_APPROVE,
+  GAS_SWAP,
+  GAS_SAFETY_MULT,
+  GAS_BUFFER_FLOOR_6,
+  SEL,
+  // rpc
+  rpc,
+  call,
+  setRpc,
+  getRpc,
+  // abi
+  encAddr,
+  uintAt,
+  // formatting
+  ceilDiv,
+  fmtUsd6,
+  fmtTokens,
+  fmtPriceX18,
+  fmtPremium,
+  pctOf,
+  // key hygiene, shared so a second tool that spawns `cast` cannot redact less
+  redactKeys,
+  // chain reads
+  readToken,
+  findPool,
+  readPool,
+  readBuyTax,
+  readExempt,
+  // quote maths and the sequential plan
+  findQuoteLimit,
+  buildPlan,
+  maxAchievable,
+  priceX18,
+};
