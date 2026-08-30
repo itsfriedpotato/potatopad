@@ -192,7 +192,7 @@ export default function CreatePage() {
                 type="text"
                 value={form.name}
                 onChange={(e) => set("name", e.target.value)}
-                placeholder="Grumpy Cat"
+                placeholder="Arcadia"
                 maxLength={32}
                 className={inputClass}
               />
@@ -205,7 +205,7 @@ export default function CreatePage() {
                 // shouted everywhere the site renders them, and a ticker
                 // containing a space is not a ticker.
                 onChange={(e) => set("ticker", e.target.value.toUpperCase().replace(/\s/g, ""))}
-                placeholder="GRUMPY"
+                placeholder="ARCADIA"
                 maxLength={10}
                 className={`${inputClass} font-display text-[17px] tracking-[0.04em]`}
               />
@@ -219,7 +219,7 @@ export default function CreatePage() {
                 inputMode="url"
                 value={form.website}
                 onChange={(e) => set("website", e.target.value.trim())}
-                placeholder="grumpycat.fun"
+                placeholder="arcadia.fun"
                 maxLength={100}
                 className={inputClass}
               />
@@ -231,7 +231,7 @@ export default function CreatePage() {
                 // Accepts @handle, a bare handle, or a full URL; normalising is
                 // left to submit so the field never fights the person typing.
                 onChange={(e) => set("x", e.target.value.trim())}
-                placeholder="@grumpycat"
+                placeholder="@arcadia"
                 maxLength={100}
                 className={inputClass}
               />

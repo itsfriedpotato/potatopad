@@ -1,6 +1,7 @@
 import Image from "next/image";
 import type {Metadata} from "next";
 
+import {FeeClaimCard} from "@/components/FeeClaimCard";
 import {GraduatedSeal} from "@/components/GraduatedSeal";
 import {formatUsd, toUsdc6} from "@/lib/arc";
 import {CopyAddress} from "./CopyAddress";
@@ -96,9 +97,17 @@ function Card({className = "", children}: {className?: string; children: React.R
 
 /* ---------------------------------- page ---------------------------------- */
 
+/// The route segment is whatever was typed into the URL bar, so it is checked
+/// before anything hands it to a contract read. viem throws on a malformed
+/// address; the card catches that in its own try and lands in its "could not
+/// reach the network" state, which would blame the RPC for what is really a bad
+/// URL. Dropping the card is the honest answer to an address that is not one.
+const HEX40 = /^0x[0-9a-fA-F]{40}$/;
+
 // Next 16: route params arrive as a Promise.
 export default async function TokenPage({params}: {params: Promise<{address: string}>}) {
   const {address} = await params;
+  const tokenAddress = HEX40.test(address) ? (address as `0x${string}`) : null;
 
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
@@ -192,6 +201,12 @@ export default async function TokenPage({params}: {params: Promise<{address: str
               </p>
             </Card>
 
+            {/* The fee card is the only live-chain thing on this page: the rest
+                is still placeholder data. It resolves its own locker through the
+                Portal and renders a deliberate empty state until that is
+                deployed, so it is safe to sit beside mock figures. Dropped
+                entirely on a malformed address rather than shown broken. */}
+            {tokenAddress && <FeeClaimCard token={tokenAddress} symbol={TOKEN.ticker} />}
           </div>
         </div>
 

@@ -1011,7 +1011,7 @@ async function main() {
   // trades between the launch and your buys. A launch is public the moment it
   // lands, and anyone buying first moves the price against you and takes tokens
   // out of the range you planned to buy. These figures are the BEST case.
-  let tok, pool0;
+  let tok, pool0, poolPick;
   if (has("--plan-fdv")) {
     const startFdv = Number(flag("--plan-fdv", ""));
     const supplyWhole = Number(flag("--supply", "1000000000"));
@@ -1031,7 +1031,11 @@ async function main() {
     const rawPa = Pa / 1e12;
 
     tok = {
-      address: (token || "0xPLANNED").toLowerCase(),
+      // The zero address, not a made-up one. It is valid 40-hex so checksum() and
+      // every downstream formatter work, and it is the one value nobody mistakes
+      // for a real token. If --token was given (a planned relaunch of a known
+      // address) that is used instead.
+      address: (token || "0x0000000000000000000000000000000000000000").toLowerCase(),
       name: "planned launch",
       symbol: flag("--symbol", "ARK"),
       decimals: 18,
@@ -1039,25 +1043,54 @@ async function main() {
       planned: true,
     };
     pool0 = {
-      pool: "0xPLANNED",
+      pool: "0x0000000000000000000000000000000000000000",
       sqrtP: BigInt(Math.floor(Math.sqrt(rawPa) * Q96)),
-      tick: Math.round(Math.log(rawPa) / Math.log(1.0001)),
+      // BigInt, not Number: findQuoteLimit does `>> 8n` on the compressed tick
+      // and on the spacing, so a Number here is a 'cannot mix BigInt' at the
+      // first quote rather than at construction, which is a long way from the
+      // line that caused it.
+      tick: BigInt(Math.round(Math.log(rawPa) / Math.log(1.0001))),
       liquidity: BigInt(Math.floor(L * 1e12)),
       token0: "0x3600000000000000000000000000000000000000",
       token1: tok.address,
-      // USDC sorts below a planned address we do not know yet. Stated rather
-      // than assumed: the real launch may sort the other way, which changes
-      // nothing about the COST but does change which side the maths calls
-      // token0. Roughly one token in five sorts below USDC.
-      tokenIsToken0: false,
+      // The token is treated as token0, and sqrtP above is built for exactly
+      // that case: price = usdcRaw/tokenRaw = rawPa. Setting this to false while
+      // computing sqrtP this way is wrong BY THE PRICE SQUARED, which is the
+      // documented Arc trap and is what the self-check below exists to catch.
+      //
+      // Which side a real launch lands on is not knowable here, because the
+      // address is ground at launch. It does not matter: the COST of buying a
+      // share of supply off a single-sided range is identical either way, only
+      // the internal algebra differs. So one consistent orientation is chosen
+      // rather than a guess dressed up as a fact.
+      tokenIsToken0: true,
       fee: feeTier,
-      tickSpacing: 200,
+      tickSpacing: 200n,
       poolTokenBalance: BigInt(Math.round(supplyWhole)) * 10n ** 18n,
       planned: true,
     };
+    // Zero USDC in the pool, and that is the launch working as designed rather
+    // than a gap in the model: an Ark curve is minted single-sided with the
+    // whole supply and no quote side at all. The first dollar of USDC in that
+    // pool is the first buy.
+    poolPick = {pool: "0x0000000000000000000000000000000000000000", fee: feeTier, usdc6: 0n};
+
+    // Self-check the constructed state against the input it came from. If the
+    // implied FDV does not land back on --plan-fdv, the orientation or the 1e12
+    // scale is wrong, and every dollar figure downstream is wrong with it. This
+    // is cheap and it fails LOUDLY, which a price that is merely implausible
+    // does not: 3e29 per token still renders as a number and still sums.
+    const impliedRaw = (Number(pool0.sqrtP) / Q96) ** 2;      // usdcRaw per tokenRaw
+    const impliedFdv = impliedRaw * 1e12 * supplyWhole;        // back to whole units
+    if (!(impliedFdv > startFdv * 0.98 && impliedFdv < startFdv * 1.02)) {
+      throw new Error(
+        `constructed curve implies an FDV of $${impliedFdv.toPrecision(6)}, not the ` +
+          `$${startFdv} asked for. The orientation or the 1e12 scale is wrong; refusing to price it.`
+      );
+    }
   } else {
     tok = await readToken(token);
-    const poolPick = await findPool(token, has("--fee") ? Number(flag("--fee", "")) : null);
+    poolPick = await findPool(token, has("--fee") ? Number(flag("--fee", "")) : null);
     if (!poolPick) throw new Error(`no USDC pool found for ${token} at any fee tier`);
     pool0 = await readPool(poolPick.pool, tok.address);
   }
@@ -1074,7 +1107,20 @@ async function main() {
   const st0 = {
     sqrtP: pool0.sqrtP, liquidity: pool0.liquidity, fee: pool0.fee, tokenIsToken0: pool0.tokenIsToken0,
   };
-  const limit = await findQuoteLimit(pool0.pool, pool0.tickSpacing, pool0.tick, st0);
+  // A PLANNED launch has no pool to read a bitmap from, and does not need one.
+  // An Ark launch mints the entire supply as ONE position from tickStart to
+  // MAX_USABLE_TICK and nothing else exists in that pool, so there is no
+  // initialized tick to cross and liquidity really is constant across the whole
+  // range. That is a stronger guarantee than the live case, where the walk stops
+  // at the first boundary it cannot see past, and it is exactly why the
+  // Architects plan capped at 0.18% while this one will not cap at all.
+  //
+  // It is also the one assumption a real launch can break: the moment anyone
+  // else adds liquidity or trades, this stops being true. Stated in the output
+  // rather than left in a comment.
+  const limit = pool0.planned
+    ? {kind: "range-end", tick: BigInt(887_200)}
+    : await findQuoteLimit(pool0.pool, pool0.tickSpacing, pool0.tick, st0);
   if (limit.kind === "unknown") {
     throw new Error(
       `could not read and confirm the tick bitmap for pool ${pool0.pool}, so there is nothing to ` +
