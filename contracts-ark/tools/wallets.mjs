@@ -942,7 +942,12 @@ async function main() {
   }
 
   const token = flag("--token", null);
-  if (!token || !/^0x[0-9a-fA-F]{40}$/.test(token)) usage();
+  // --plan-fdv sizes against a launch that has not happened, so there is no
+  // address to give yet. Every other mode needs one.
+  if (!has("--plan-fdv") && (!token || !/^0x[0-9a-fA-F]{40}$/.test(token))) usage();
+  if (has("--plan-fdv") && token && !/^0x[0-9a-fA-F]{40}$/.test(token)) {
+    throw new Error(`--token ${token} is not an address`);
+  }
 
   const targetPct = Number(flag("--target", ""));
   if (!(targetPct > 0) || targetPct > 100) {
@@ -989,10 +994,73 @@ async function main() {
     throw new Error(`RPC ${getRpc()} is chain ${chainId}, not Arc mainnet ${CHAIN_ID}`);
   }
 
-  const tok = await readToken(token);
-  const poolPick = await findPool(token, has("--fee") ? Number(flag("--fee", "")) : null);
-  if (!poolPick) throw new Error(`no USDC pool found for ${token} at any fee tier`);
-  const pool0 = await readPool(poolPick.pool, tok.address);
+  // PRE-LAUNCH sizing, which is what makes the operator's ordering possible:
+  // prep and fund the wallets BEFORE the token exists, so they are ready to buy
+  // the moment it launches rather than being funded while it sits on the market.
+  //
+  // There is no pool to read yet, but an Ark launch is fully determined in
+  // advance. The entire supply goes in as ONE single-sided v3 position starting
+  // at the tick for `startFdv`, holding zero quote. For a range [Pa, Pb] holding
+  // token amount X with no quote side:
+  //     X = L * (1/sqrt(Pa) - 1/sqrt(Pb))
+  // which gives L, and the price starts at sqrt(Pa). Those are every field the
+  // planner needs, so it is CONSTRUCTED here and the identical cumulative-impact
+  // walk runs against it. No second copy of the maths.
+  //
+  // WHAT THIS CANNOT KNOW, and it is not a rounding detail: it assumes nobody
+  // trades between the launch and your buys. A launch is public the moment it
+  // lands, and anyone buying first moves the price against you and takes tokens
+  // out of the range you planned to buy. These figures are the BEST case.
+  let tok, pool0;
+  if (has("--plan-fdv")) {
+    const startFdv = Number(flag("--plan-fdv", ""));
+    const supplyWhole = Number(flag("--supply", "1000000000"));
+    const feeTier = has("--fee") ? Number(flag("--fee", "")) : 10_000;
+    if (!(startFdv > 0)) throw new Error("--plan-fdv needs the opening FDV in dollars, e.g. --plan-fdv 3000");
+    if (!(supplyWhole > 0)) throw new Error("--supply must be a positive token count");
+
+    const Q96 = 2 ** 96;
+    const MAX_USABLE_TICK = 887_200;
+    const Pa = startFdv / supplyWhole;            // USDC per whole token, human units
+    const Pb = Math.pow(1.0001, MAX_USABLE_TICK); // top of the curve range
+    const L = supplyWhole / (1 / Math.sqrt(Pa) - 1 / Math.sqrt(Pb));
+
+    // Uniswap prices RAW amounts and knows nothing about decimals, so an 18dp
+    // token quoted against the 6dp USDC view sits a factor of 1e12 from the
+    // human price. Folded in once, here, rather than at each use.
+    const rawPa = Pa / 1e12;
+
+    tok = {
+      address: (token || "0xPLANNED").toLowerCase(),
+      name: "planned launch",
+      symbol: flag("--symbol", "ARK"),
+      decimals: 18,
+      totalSupply: BigInt(Math.round(supplyWhole)) * 10n ** 18n,
+      planned: true,
+    };
+    pool0 = {
+      pool: "0xPLANNED",
+      sqrtP: BigInt(Math.floor(Math.sqrt(rawPa) * Q96)),
+      tick: Math.round(Math.log(rawPa) / Math.log(1.0001)),
+      liquidity: BigInt(Math.floor(L * 1e12)),
+      token0: "0x3600000000000000000000000000000000000000",
+      token1: tok.address,
+      // USDC sorts below a planned address we do not know yet. Stated rather
+      // than assumed: the real launch may sort the other way, which changes
+      // nothing about the COST but does change which side the maths calls
+      // token0. Roughly one token in five sorts below USDC.
+      tokenIsToken0: false,
+      fee: feeTier,
+      tickSpacing: 200,
+      poolTokenBalance: BigInt(Math.round(supplyWhole)) * 10n ** 18n,
+      planned: true,
+    };
+  } else {
+    tok = await readToken(token);
+    const poolPick = await findPool(token, has("--fee") ? Number(flag("--fee", "")) : null);
+    if (!poolPick) throw new Error(`no USDC pool found for ${token} at any fee tier`);
+    pool0 = await readPool(poolPick.pool, tok.address);
+  }
 
   const taxOverride = has("--buy-tax-bps") ? Number(flag("--buy-tax-bps", "0")) : null;
   let buyTax;
