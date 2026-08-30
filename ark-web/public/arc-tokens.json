@@ -1,7 +1,7 @@
 {
   "chainId": 5042,
-  "generatedAtBlock": "18179123",
-  "generatedAt": "2026-08-29T23:50:21.257Z",
+  "generatedAtBlock": "18184571",
+  "generatedAt": "2026-08-30T00:35:51.931Z",
   "poolsScanned": 5583,
   "totalPriced": 5527,
   "minLiquidityUsdc6": "100000000",
@@ -30,9 +30,9 @@
       "symbol": "TOLLY",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "688425965424756062626",
-      "marketCapUsdc6": "688425965424",
-      "liquidityUsdc6": "53649810814",
+      "priceUsdc6X18": "695511381075154803870",
+      "marketCapUsdc6": "695511381075",
+      "liquidityUsdc6": "53950833573",
       "pool": "0x162df51c504e7b8321e07387932f333d9be16a72",
       "fee": 10000,
       "createdBlock": 13570662
@@ -43,9 +43,9 @@
       "symbol": "USDC",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "577030494723818842196",
-      "marketCapUsdc6": "577030494723",
-      "liquidityUsdc6": "41384903182",
+      "priceUsdc6X18": "572639481351606257472",
+      "marketCapUsdc6": "572639481351",
+      "liquidityUsdc6": "41213948378",
       "pool": "0xefae3808ebce882e41801315532ec3a7f1bee7cd",
       "fee": 10000,
       "createdBlock": 8606705,
@@ -57,9 +57,9 @@
       "symbol": "BEANCAT",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "335599792225462638117",
-      "marketCapUsdc6": "335599792225",
-      "liquidityUsdc6": "27344357244",
+      "priceUsdc6X18": "338565345540786482260",
+      "marketCapUsdc6": "338565345540",
+      "liquidityUsdc6": "27478089244",
       "pool": "0x1f7f6a5e2ba06e9b3644afa8db8e1c606b5a5abb",
       "fee": 10000,
       "createdBlock": 16918660
@@ -113,9 +113,9 @@
       "symbol": "COOL",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "227718909496072546417",
-      "marketCapUsdc6": "227718909496",
-      "liquidityUsdc6": "29229175710",
+      "priceUsdc6X18": "227719478010899508292",
+      "marketCapUsdc6": "227719478010",
+      "liquidityUsdc6": "29229219098",
       "pool": "0x40732e01ba7a829dea44f51a10e7c58cd9f37765",
       "fee": 10000,
       "createdBlock": 14584784
@@ -224,6 +224,19 @@
       }
     },
     {
+      "address": "0xf2627e7566d01f6c8ff2892f4a802fee6d2898af",
+      "name": "Sharc",
+      "symbol": "SHARC",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "85124835244158805083",
+      "marketCapUsdc6": "85124835244",
+      "liquidityUsdc6": "15845308468",
+      "pool": "0x0cb4c5fa081b9f0eb92704f62bd9fd6703b2ab18",
+      "fee": 10000,
+      "createdBlock": 13848943
+    },
+    {
       "address": "0x1570489708c328aa51ba8004c95a60e6f9f757e3",
       "name": "Project Spark",
       "symbol": "SPARK",
@@ -240,19 +253,6 @@
       "links": {
         "x": "https://x.com/ProjectSparkArc"
       }
-    },
-    {
-      "address": "0xf2627e7566d01f6c8ff2892f4a802fee6d2898af",
-      "name": "Sharc",
-      "symbol": "SHARC",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "80891020146046446229",
-      "marketCapUsdc6": "80891020146",
-      "liquidityUsdc6": "15310086589",
-      "pool": "0x0cb4c5fa081b9f0eb92704f62bd9fd6703b2ab18",
-      "fee": 10000,
-      "createdBlock": 13848943
     },
     {
       "address": "0x1ed9306725b8b4ca1a1a56d32970e49e64c51dde",
@@ -349,6 +349,19 @@
       "createdBlock": 12873100
     },
     {
+      "address": "0xc86869db9c94e27b7a23b5bfee00831e9a626943",
+      "name": "CUSP",
+      "symbol": "CUSP",
+      "decimals": 18,
+      "totalSupply": "986300393659319430266234422",
+      "priceUsdc6X18": "45587800205904088666",
+      "marketCapUsdc6": "44963265289",
+      "liquidityUsdc6": "10154571862",
+      "pool": "0x80d6745e1056d5dc804f6acd3e48ebd1ec6e800c",
+      "fee": 10000,
+      "createdBlock": 17983122
+    },
+    {
       "address": "0xc47278d6d8bdb2426fc7f209922500d1414494ed",
       "name": "Swirly",
       "symbol": "SWIRLY",
@@ -362,19 +375,6 @@
       "createdBlock": 16113473
     },
     {
-      "address": "0xc86869db9c94e27b7a23b5bfee00831e9a626943",
-      "name": "CUSP",
-      "symbol": "CUSP",
-      "decimals": 18,
-      "totalSupply": "986300393659319430266234422",
-      "priceUsdc6X18": "44901509277504302793",
-      "marketCapUsdc6": "44286376276",
-      "liquidityUsdc6": "10038241862",
-      "pool": "0x80d6745e1056d5dc804f6acd3e48ebd1ec6e800c",
-      "fee": 10000,
-      "createdBlock": 17983122
-    },
-    {
       "address": "0x19209e55049bc613c5cc8b66b7df7824096e78cf",
       "name": "eve",
       "symbol": "EVE",
@@ -386,24 +386,6 @@
       "pool": "0xa4b5318c06447b64203c98ebb9547c4bae2babcd",
       "fee": 10000,
       "createdBlock": 16670864
-    },
-    {
-      "address": "0xa37c1f9b2483b3b45ced74b10e19223aa76d18f2",
-      "name": "Builders",
-      "symbol": "Builders",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "40910984984194828269",
-      "marketCapUsdc6": "40910984984",
-      "liquidityUsdc6": "8265358796",
-      "pool": "0xd488e2d8dd29bb23036839c9334ef1bbf6dc6c87",
-      "fee": 10000,
-      "createdBlock": 12886901,
-      "image": "https://gateway.pinata.cloud/ipfs/bafkreigbsva3bqycz4t2tj5ckzyfnof3mlhu6n4lionu3ysqqkd7vwhi4i",
-      "description": "Builders",
-      "links": {
-        "x": "https://x.com/pugquant/status/2082593782344585404"
-      }
     },
     {
       "address": "0x4f7dc89dc44ad08c20d9680d2ee9cfad69bfda55",
@@ -430,10 +412,10 @@
       "name": "Reflection",
       "symbol": "Reflection",
       "decimals": 18,
-      "totalSupply": "963424200140372045618720381",
-      "priceUsdc6X18": "36631670188849449418",
-      "marketCapUsdc6": "35291837551",
-      "liquidityUsdc6": "8603647721",
+      "totalSupply": "963079613976238376192623887",
+      "priceUsdc6X18": "36542532987161769768",
+      "marketCapUsdc6": "35193368562",
+      "liquidityUsdc6": "8584974788",
       "pool": "0x919a2432d8b79d78e9316bbed38f31fb173be842",
       "fee": 10000,
       "createdBlock": 17934398
@@ -456,6 +438,24 @@
         "x": "https://x.com/joromyalloiru",
         "telegram": "https://t.me/joromyalloiru",
         "website": "https://www.joromyalloiru.xyz/"
+      }
+    },
+    {
+      "address": "0xa37c1f9b2483b3b45ced74b10e19223aa76d18f2",
+      "name": "Builders",
+      "symbol": "Builders",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "34776497505991630277",
+      "marketCapUsdc6": "34776497505",
+      "liquidityUsdc6": "7398478904",
+      "pool": "0xd488e2d8dd29bb23036839c9334ef1bbf6dc6c87",
+      "fee": 10000,
+      "createdBlock": 12886901,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreigbsva3bqycz4t2tj5ckzyfnof3mlhu6n4lionu3ysqqkd7vwhi4i",
+      "description": "Builders",
+      "links": {
+        "x": "https://x.com/pugquant/status/2082593782344585404"
       }
     },
     {
@@ -770,24 +770,6 @@
       }
     },
     {
-      "address": "0x74b43d157782c7bb625b9446fc8c044d2c5e3a65",
-      "name": "Stamford the Lion",
-      "symbol": "Stamford",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "19386308878991162500",
-      "marketCapUsdc6": "19386308878",
-      "liquidityUsdc6": "4751966798",
-      "pool": "0x2e6c4f25cf1b85df7913d3c11b5217fa0f878449",
-      "fee": 10000,
-      "createdBlock": 17921646,
-      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/03a69804-798c-4859-9296-087beebe0ac9",
-      "description": "Stamford the Lion",
-      "links": {
-        "website": "https://www.alamy.com/chelseas-mascot-stamford-the-lion-image382467768.html"
-      }
-    },
-    {
       "address": "0x099c3fe7dfea6aebcf9cde9ff9bdec3d843418ab",
       "name": "Sir Nips A Lot",
       "symbol": "NIPS",
@@ -804,6 +786,24 @@
       "links": {
         "x": "https://x.com/NIPS_TOKEN",
         "telegram": "https://t.me/Nips_Token"
+      }
+    },
+    {
+      "address": "0x74b43d157782c7bb625b9446fc8c044d2c5e3a65",
+      "name": "Stamford the Lion",
+      "symbol": "Stamford",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "17495828444438406424",
+      "marketCapUsdc6": "17495828444",
+      "liquidityUsdc6": "4368692079",
+      "pool": "0x2e6c4f25cf1b85df7913d3c11b5217fa0f878449",
+      "fee": 10000,
+      "createdBlock": 17921646,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/03a69804-798c-4859-9296-087beebe0ac9",
+      "description": "Stamford the Lion",
+      "links": {
+        "website": "https://www.alamy.com/chelseas-mascot-stamford-the-lion-image382467768.html"
       }
     },
     {
@@ -915,9 +915,9 @@
       "symbol": "COOL",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "15353482515522386856",
-      "marketCapUsdc6": "15353482515",
-      "liquidityUsdc6": "3738869503",
+      "priceUsdc6X18": "15353652632718254349",
+      "marketCapUsdc6": "15353652632",
+      "liquidityUsdc6": "3738919503",
       "pool": "0x7333d16231858416e71c63f548d93c6b04080d5e",
       "fee": 10000,
       "createdBlock": 10407254
@@ -1114,19 +1114,6 @@
       "image": "https://arc-api-production-ef9c.up.railway.app/api/image/4da285c4-a91d-4086-990d-fc1f0baacfeb"
     },
     {
-      "address": "0x483e3e6b962b081bbf54ee2b6ecab012a21112f0",
-      "name": "Money Printer",
-      "symbol": "BRRR",
-      "decimals": 18,
-      "totalSupply": "995584252371175706465475101",
-      "priceUsdc6X18": "11812309528167372176",
-      "marketCapUsdc6": "11760149350",
-      "liquidityUsdc6": "2645778714",
-      "pool": "0x2e3875c4b63237e9d85d5357616b6d7bdb4f6d9d",
-      "fee": 10000,
-      "createdBlock": 17969761
-    },
-    {
       "address": "0x69ba8bcb78c9576986702a5f8a7543dd8462208e",
       "name": "The Centre Token",
       "symbol": "CENT",
@@ -1164,6 +1151,19 @@
       "pool": "0x18749e16a54a8486c1cfd4feb1bcffa7e889dbb6",
       "fee": 10000,
       "createdBlock": 14405766
+    },
+    {
+      "address": "0x483e3e6b962b081bbf54ee2b6ecab012a21112f0",
+      "name": "Money Printer",
+      "symbol": "BRRR",
+      "decimals": 18,
+      "totalSupply": "995584252371175706465475101",
+      "priceUsdc6X18": "11156072364978246170",
+      "marketCapUsdc6": "11106809964",
+      "liquidityUsdc6": "2424969810",
+      "pool": "0x2e3875c4b63237e9d85d5357616b6d7bdb4f6d9d",
+      "fee": 10000,
+      "createdBlock": 17969761
     },
     {
       "address": "0xbdf7b8a2c905b8f0d7385e9f443aff7f296caaee",
@@ -1547,25 +1547,6 @@
       "createdBlock": 17813139
     },
     {
-      "address": "0x83cba82229c726e1f994e9412299d696a7f23146",
-      "name": "Rambo Cat",
-      "symbol": "RAMBO",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "8058988848242731967",
-      "marketCapUsdc6": "8058988848",
-      "liquidityUsdc6": "1911737843",
-      "pool": "0x8dd863e9a1e395b5753c33fe5c9dc304c056bb80",
-      "fee": 10000,
-      "createdBlock": 12885876,
-      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0634f173-1fbf-4314-bb19-74a5d59860e9",
-      "description": "https://x.com/0xrachelita",
-      "links": {
-        "x": "https://x.com/0xrachelita",
-        "website": "https://x.com/0xrachelita"
-      }
-    },
-    {
       "address": "0x3133f0e8a3cf06974055c872a8911d5e537cee7d",
       "name": "Birdie",
       "symbol": "BIRDIE",
@@ -1635,6 +1616,25 @@
       "fee": 10000,
       "createdBlock": 4819576,
       "image": "https://gateway.pinata.cloud/ipfs/bafkreiewn7vcf2zypty3zuf6jg7scrxgql4tapu4nwhpkaxycmydrztvgu"
+    },
+    {
+      "address": "0x83cba82229c726e1f994e9412299d696a7f23146",
+      "name": "Rambo Cat",
+      "symbol": "RAMBO",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "7533496838648223489",
+      "marketCapUsdc6": "7533496838",
+      "liquidityUsdc6": "1747915406",
+      "pool": "0x8dd863e9a1e395b5753c33fe5c9dc304c056bb80",
+      "fee": 10000,
+      "createdBlock": 12885876,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/0634f173-1fbf-4314-bb19-74a5d59860e9",
+      "description": "https://x.com/0xrachelita",
+      "links": {
+        "x": "https://x.com/0xrachelita",
+        "website": "https://x.com/0xrachelita"
+      }
     },
     {
       "address": "0xe9157795c730dc2abc00422111f949a8dffce6a9",
@@ -2279,9 +2279,9 @@
       "symbol": "CINU",
       "decimals": 18,
       "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "6227691603040543545",
-      "marketCapUsdc6": "6227691603",
-      "liquidityUsdc6": "492326441",
+      "priceUsdc6X18": "6230269413828397128",
+      "marketCapUsdc6": "6230269413",
+      "liquidityUsdc6": "492820464",
       "pool": "0x810da4192d920571b00eac75c374ecc17fc4c32d",
       "fee": 10000,
       "createdBlock": 18130643
@@ -2710,6 +2710,24 @@
       "createdBlock": 12880729
     },
     {
+      "address": "0xbe0cad585ea2d13de2f4e36376be755c0afd8b97",
+      "name": "ARC BAT",
+      "symbol": "ARCBAT",
+      "decimals": 18,
+      "totalSupply": "1000000000000000000000000000",
+      "priceUsdc6X18": "5691289160349953790",
+      "marketCapUsdc6": "5691289160",
+      "liquidityUsdc6": "1123066095",
+      "pool": "0x482a249eb473b7de0ca8357b5496ccb7c55dfb72",
+      "fee": 10000,
+      "createdBlock": 12897379,
+      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/61a59d01-68a7-4772-9410-85e3e859221c",
+      "links": {
+        "x": "https://x.com/arc_bat",
+        "website": "https://arcbat.xyz/"
+      }
+    },
+    {
       "address": "0x50ac9338fab3729ee716b406982c0f08d962822b",
       "name": "Uncle Sams Digital Cash",
       "symbol": "U.S.D.C",
@@ -2843,24 +2861,6 @@
       "pool": "0x52bce66d2caaf39cda9e1f1ec3314f88cee0f3fe",
       "fee": 10000,
       "createdBlock": 17962623
-    },
-    {
-      "address": "0xbe0cad585ea2d13de2f4e36376be755c0afd8b97",
-      "name": "ARC BAT",
-      "symbol": "ARCBAT",
-      "decimals": 18,
-      "totalSupply": "1000000000000000000000000000",
-      "priceUsdc6X18": "5585949191493294010",
-      "marketCapUsdc6": "5585949191",
-      "liquidityUsdc6": "1084066095",
-      "pool": "0x482a249eb473b7de0ca8357b5496ccb7c55dfb72",
-      "fee": 10000,
-      "createdBlock": 12897379,
-      "image": "https://arc-api-production-ef9c.up.railway.app/api/image/61a59d01-68a7-4772-9410-85e3e859221c",
-      "links": {
-        "x": "https://x.com/arc_bat",
-        "website": "https://arcbat.xyz/"
-      }
     },
     {
       "address": "0xe7b73eea93f976c9e4286c7ae94a2a04ca592f1b",
@@ -4169,7 +4169,12 @@
       "liquidityUsdc6": "527812724",
       "pool": "0xc96f5f1a374ea13919033a7efe8b78c2ca64f388",
       "fee": 10000,
-      "createdBlock": 12918468
+      "createdBlock": 12918468,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreicumzvnxkbnuq7ncjqpiwjoe2gkm6lvbpq4mtjpgsukauw37kxlky",
+      "description": "Pip",
+      "links": {
+        "x": "https://x.com/0xvarcal/status/2082660849609564493"
+      }
     },
     {
       "address": "0x8c0974407fcf8a7785342b08d6319df49223a7e8",
@@ -5310,7 +5315,12 @@
       "liquidityUsdc6": "333085736",
       "pool": "0x82eebb008e65ce95557714a10f449b274c2e02fa",
       "fee": 10000,
-      "createdBlock": 12955541
+      "createdBlock": 12955541,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiahw5onufnkwfzgvczjxzjnuvwt753dx6g2cmu6ebhxpeyuhgrcui",
+      "description": "Anubis",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082739585335837084?s=20"
+      }
     },
     {
       "address": "0x19b2543ce777d2f8d49b891aa0190222e4b68ccf",
@@ -5983,7 +5993,12 @@
       "liquidityUsdc6": "257383205",
       "pool": "0x8a301fdc2c944769ce43200f4a9d52b38c951f96",
       "fee": 10000,
-      "createdBlock": 12951703
+      "createdBlock": 12951703,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreicb5pgtqgdoto7apeqobkoxivxy7etfxqv5aiq74yzsnut3qgguoq",
+      "description": "One dollar by Circle",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082731421542568210?s=20"
+      }
     },
     {
       "address": "0x4db2097f3d60e7774c39f927f64a88a9d5dc703b",
@@ -6081,7 +6096,12 @@
       "liquidityUsdc6": "246339851",
       "pool": "0x16c3e90617eeb8965bad5fccb8cdad46e3917dc7",
       "fee": 10000,
-      "createdBlock": 12951350
+      "createdBlock": 12951350,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreificjxgod4rzqki2q2vkddn4ioj4bcbd762n6dy5jjwvmyit7i6py",
+      "description": "CIRCLE CRAB",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082730630362583289?s=20"
+      }
     },
     {
       "address": "0xf238ef285a25d8bccc1553f2bb8261f5c23c86fb",
@@ -6924,7 +6944,12 @@
       "liquidityUsdc6": "182138286",
       "pool": "0x37ac44be2fc49d29e01537a337ee2dd7cb1229cf",
       "fee": 10000,
-      "createdBlock": 12953352
+      "createdBlock": 12953352,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreiftqu2fwfkn3hvqvtoe6ik6qpdgke3jzisnowovzigmsq2f7z4lxi",
+      "description": "Circle OG Logo",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082734930748920058?s=20"
+      }
     },
     {
       "address": "0x168dc10850a0e592736d89513ad50ccae05605d0",
@@ -7014,7 +7039,12 @@
       "liquidityUsdc6": "173330675",
       "pool": "0xb82f143b1619560e640e208ff80c27ff5d71ac1d",
       "fee": 10000,
-      "createdBlock": 12892291
+      "createdBlock": 12892291,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreibak7okxskhmwujijo6w2wd5zjowsutobwe72g7qtaafk546z5feu",
+      "description": "consensus18",
+      "links": {
+        "x": "https://x.com/bernapoza/status/2082605167615025397?s=20"
+      }
     },
     {
       "address": "0xff22fa0589f40749a1a85c5664b0989693408628",
@@ -7045,7 +7075,12 @@
       "liquidityUsdc6": "169221961",
       "pool": "0x2465b9fdf34f8f75414b3dea1d3ccae8f7479d5b",
       "fee": 10000,
-      "createdBlock": 12891494
+      "createdBlock": 12891494,
+      "image": "https://gateway.pinata.cloud/ipfs/bafkreid6lfml6wml4w2jkl4sq4iwawpihxrqvdlrkxtjlgijeaisf2z3ki",
+      "description": "Cash Pepe",
+      "links": {
+        "x": "https://x.com/AdiSeredinschi"
+      }
     },
     {
       "address": "0x50befa977a084e33bac2878471eda8645160cc04",
