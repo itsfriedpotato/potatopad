@@ -170,6 +170,17 @@ export default function CreatePage() {
         <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Board the ark</p>
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>
         <p className="mt-3 text-[15px] text-muted">Every idea gets a seat.</p>
+        {/* The LP fee split, stated where a creator decides whether to launch
+            rather than left in the docs. It is a Portal IMMUTABLE, so it is the
+            same for every token on this pad and cannot be changed under anyone:
+            lockerTreasuryBps = 1000, read back off the deployed Portal at
+            0x31198FF00ADE358Ce533e8eA728e25E4810d5756. */}
+        <p className="mt-4 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[6px] border border-line bg-nav px-3 py-2 text-[13px] text-muted">
+          <span className="text-gold">10%</span> to treasury
+          <span className="text-muted/40">/</span>
+          <span className="text-gold">90%</span> to creators
+          <span className="text-[11px] text-muted/60">on locked LP fees, fixed at launch</span>
+        </p>
       </header>
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
