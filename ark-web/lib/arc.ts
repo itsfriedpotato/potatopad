@@ -64,7 +64,13 @@ export function formatCompactUsd(usdc6: bigint): string {
 /// Fixed decimal places do not work across this range. The index carries both
 /// tokens priced in dollars and memecoins priced around 1e-9 USD, and any dp
 /// wide enough for the second is absurd for the first. So this switches on
-/// magnitude and keeps four significant digits either way.
+/// magnitude: four significant digits BELOW a dollar, and fixed two decimal
+/// places at or above one.
+///
+/// It used to say "four significant digits either way", which is false on the
+/// whole-dollar branch: $1.23456 renders $1.23. Caught by a test that asserted
+/// behaviour rather than repeating the comment. Two dp is right for a price
+/// someone reads as money; the claim was just wrong.
 export function formatTokenPrice(priceUsdc6X18: string): string {
   const p = BigInt(priceUsdc6X18);
   if (p === 0n) return "-";
