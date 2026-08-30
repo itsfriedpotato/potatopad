@@ -276,11 +276,15 @@ export function feeButton(input: {
 
   if (!account) return {label: "Connect wallet", disabled: false, action: "connect"};
 
+  // Answered before anything is computed about the fees, because a transaction
+  // in flight overrides all of it. `!== null` rather than truthiness so the test
+  // matches the type this field actually has - a verb, or nothing - instead of
+  // treating an empty verb as "not busy" and re-enabling the button mid-send.
+  if (busy !== null) return {label: `${busy}...`, disabled: true, action: "none"};
+
   const pending = hasPending(view);
   const claimable = canClaim(yoursNative18);
-  const disabled = busy !== null || (!pending && !claimable);
-
-  if (busy) return {label: `${busy}...`, disabled: true, action: "none"};
+  const disabled = !pending && !claimable;
 
   if (!pending && !claimable) {
     return {
@@ -307,4 +311,42 @@ export function pendingNote(view: LockerView): string {
     return "Could not read what the position has earned. The figures are withheld rather than shown as zero, and collecting is disabled until the read succeeds.";
   }
   return "Not claimable yet. Collect moves it out of the pool and pays both sides in the same transaction.";
+}
+
+/// The line under the "Yours" headline. FOUR states, and the first one is the
+/// reason this is a function at all.
+///
+/// `yoursNative18 === null` is "no number came back", which happens two ways:
+/// the read has not landed yet, or it threw and the component caught it. The
+/// card correctly renders the headline itself as "-" in that case, but the
+/// sentence under it used to fall through to "Nothing parked for this wallet."
+/// That is a positive claim about somebody's money made from the absence of any
+/// information about it, and it is the same defect as saying "No fees to
+/// collect" on a failed harvest read - the one {feeButton} is written to avoid.
+/// A wallet whose balance failed to read is exactly the wallet most likely to
+/// have something parked in it, since parking is itself the failure path.
+///
+/// Both readings of `null` are covered by one sentence rather than split into a
+/// third state in the component: "has not been read" is true whether the read is
+/// still in flight or already failed, and neither reading permits the claim that
+/// there is nothing there.
+///
+/// @param who the connected address, ALREADY SHORTENED. Formatting stays in the
+///        component; which of the four sentences to show is the decision, and
+///        that is what lives here.
+export function yoursNote(input: {
+  yoursNative18: bigint | null;
+  isCreator: boolean;
+  who: string;
+}): string {
+  const {yoursNative18, isCreator, who} = input;
+
+  if (yoursNative18 === null) {
+    return "This wallet's parked balance has not been read, so the figure above is withheld rather than shown as zero.";
+  }
+  if (canClaim(yoursNative18)) return `Waiting for ${who} to withdraw.`;
+  if (isCreator) {
+    return "Nothing parked, which is the normal state. Collect pays your share straight to your wallet.";
+  }
+  return "Nothing parked for this wallet.";
 }

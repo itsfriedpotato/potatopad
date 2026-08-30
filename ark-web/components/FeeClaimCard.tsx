@@ -12,6 +12,7 @@ import {
   isCreator as isCreatorOf,
   pct,
   pendingNote,
+  yoursNote,
   type LockerView,
 } from "@/lib/fees";
 import {publicClient, walletClient} from "@/lib/swap";
@@ -508,12 +509,13 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
                 creator they can withdraw what nobody has harvested yet, which is
                 what the sibling HarvestCard does. */}
             <p className="mt-2 text-[20px] leading-none tabular-nums text-bone">{figures.yours}</p>
+            {/* Four states, not three. `yoursNative18` is null when the balance
+                read has not landed or failed, and the sentence that used to be
+                here said "Nothing parked for this wallet" in that case - a claim
+                about somebody's money made from no reading of it, under a
+                headline already honestly showing "-". */}
             <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
-              {claimable
-                ? `Waiting for ${short(account)} to withdraw.`
-                : isCreator
-                  ? "Nothing parked, which is the normal state. Collect pays your share straight to your wallet."
-                  : "Nothing parked for this wallet."}
+              {yoursNote({yoursNative18, isCreator, who: short(account)})}
             </p>
           </>
         ) : (

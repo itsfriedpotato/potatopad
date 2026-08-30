@@ -17,6 +17,7 @@ import {
   splitQuote,
   usd,
   usdFromNative18,
+  yoursNote,
   type FeeButtonAction,
   type LockerView,
 } from "./fees";
@@ -147,9 +148,28 @@ describe("splitQuote mirrors ArkFeeLocker._splitQuote", () => {
     // there is no setter - but a bps of 10001 would otherwise print a creator's
     // share as a minus sign, which looks like a bug in the pool rather than in
     // the caller.
-    assert.throws(() => splitQuote(1_000_000n, 10_001), RangeError);
-    assert.throws(() => splitQuote(1_000_000n, -1), RangeError);
-    assert.throws(() => splitQuote(1_000_000n, Number.NaN), RangeError);
+    //
+    // MATCHED ON THE MESSAGE, not on `RangeError`. `assert.throws(fn, RangeError)`
+    // cannot tell this guard from the guard's absence: with the whole `if`
+    // deleted, `BigInt(NaN)` and `BigInt(500.5)` throw RangeError all by
+    // themselves, so a constructor-only assertion passes either way and
+    // certifies the defect it was written to catch. Verified by deleting the
+    // clause and re-running.
+    assert.throws(() => splitQuote(1_000_000n, 10_001), /treasuryBps out of range: 10001/);
+    assert.throws(() => splitQuote(1_000_000n, -1), /treasuryBps out of range: -1/);
+    assert.throws(() => splitQuote(1_000_000n, Number.NaN), /treasuryBps out of range: NaN/);
+  });
+
+  it("refuses a NON-INTEGER share that is inside the range", () => {
+    // The clause the test above could not see. 500.5 is within 0..10000, so
+    // neither bound rejects it; only `Number.isInteger` does. Without that
+    // clause the value reaches `BigInt(500.5)`, which does throw - so the
+    // failure is caught either way, but by an accident of BigInt rather than by
+    // anything this module decided, and the message names a conversion rather
+    // than the parameter. `treasuryBps` arrives from a `uint16` read through
+    // `Number()`, so a fractional value means the caller read the wrong slot.
+    assert.throws(() => splitQuote(1_000_000n, 500.5), /treasuryBps out of range: 500.5/);
+    assert.throws(() => splitQuote(1_000_000n, Number.POSITIVE_INFINITY), /out of range/);
   });
 });
 
@@ -160,20 +180,28 @@ describe("splitQuote is checked against the contract, not against a comment", ()
   // the other side of a language boundary where nothing else can notice it
   // drifting.
   //
-  // Whitespace-normalised before matching. `contracts-ark/src/` belongs to
-  // somebody else and a `forge fmt` at a different line width must not turn a
-  // semantic claim into a red test about layout.
+  // WHITESPACE REMOVED, not collapsed to a single space. `contracts-ark/src/`
+  // belongs to somebody else and a `forge fmt` at a different line width must not
+  // turn a semantic claim into a red test about layout.
+  //
+  // Collapsing to " " does not achieve that, which was checked rather than
+  // assumed. Wrapping `_push(treasury, ArkUnits.toNative18(treasuryUsdc6));`
+  // across lines puts the indentation INSIDE the parentheses, so the collapsed
+  // text reads `_push( treasury, ... );` with spaces where the pattern has none
+  // and every one of these assertions goes red on a pure reformat. Deleting the
+  // whitespace entirely is what actually makes them layout-immune: `forge fmt`
+  // moves whitespace and nothing else, so the token sequence is the invariant.
   const sol = readFileSync(
     new URL("../../contracts-ark/src/ArkFeeLocker.sol", import.meta.url),
     "utf8"
-  ).replace(/\s+/g, " ");
+  ).replace(/\s+/g, "");
 
   it("still computes the treasury side as the floored multiplication", () => {
-    assert.match(sol, /uint256 treasuryUsdc6 = \(quoteUsdc6 \* treasuryBps\) \/ ArkConstants\.BPS;/);
+    assert.match(sol, /uint256treasuryUsdc6=\(quoteUsdc6\*treasuryBps\)\/ArkConstants\.BPS;/);
   });
 
   it("still gives the creator the REMAINDER rather than a second product", () => {
-    assert.match(sol, /uint256 creatorUsdc6 = quoteUsdc6 - treasuryUsdc6;/);
+    assert.match(sol, /uint256creatorUsdc6=quoteUsdc6-treasuryUsdc6;/);
   });
 
   it("still scales to native AFTER the split, on each half separately", () => {
@@ -181,16 +209,19 @@ describe("splitQuote is checked against the contract, not against a comment", ()
     // conversion before the division. If these ever become a single scaled
     // input, the 6dp-first property above stops being true of the contract and
     // this module is mirroring something that no longer exists.
-    assert.match(sol, /_push\(treasury, ArkUnits\.toNative18\(treasuryUsdc6\)\);/);
-    assert.match(sol, /_push\(creator, ArkUnits\.toNative18\(creatorUsdc6\)\);/);
+    //
+    // Naming both halves also pins the ORDER: swapping the two legs so the
+    // treasury is paid `creatorUsdc6` breaks both of these.
+    assert.match(sol, /_push\(treasury,ArkUnits\.toNative18\(treasuryUsdc6\)\);/);
+    assert.match(sol, /_push\(creator,ArkUnits\.toNative18\(creatorUsdc6\)\);/);
   });
 
   it("still parks on a failed push rather than reverting", () => {
     // The reason a non-creator can hold a claimable balance at all, which is
     // what the button state machine below has to allow for.
-    assert.match(sol, /claimableNative18\[to\] \+= amountNative18;/);
+    assert.match(sol, /claimableNative18\[to\]\+=amountNative18;/);
     // And claim() pays msg.sender, which is why it is not creator-gated.
-    assert.match(sol, /amountNative18 = claimableNative18\[msg\.sender\];/);
+    assert.match(sol, /amountNative18=claimableNative18\[msg\.sender\];/);
   });
 });
 
@@ -275,6 +306,37 @@ describe("feeFigures keeps the two piles of money apart", () => {
     const everyValue = Object.values(f);
     assert.ok(!everyValue.includes("$2.90"), "parked + the creator's earned share");
     assert.ok(!everyValue.includes("$3.00"), "parked + the whole accrual");
+  });
+
+  it("splits at the LOCKER's bps, not at a hardcoded 10 percent", () => {
+    // Every other fixture in this file uses the default 1000 bps, so every other
+    // assertion here passes unchanged if `feeFigures` ignores `view.treasuryBps`
+    // and splits at a literal 1000. Verified: that mutation survived the whole
+    // suite before this test existed.
+    //
+    // It matters on screen because the component renders the percentage and the
+    // dollar figure as one row, `Treasury (${pct(v.treasuryBps)})`, and reads
+    // the percentage straight off the view. A hardcoded split puts "2.5%" in the
+    // label beside a figure that is 10% of the accrual, which is the exact
+    // disagreement `pct` exists to prevent on the other side of the same row.
+    //
+    // Hand-computed: $100.00 accrued is 100_000_000 6dp units. At 250 bps the
+    // treasury takes 100_000_000 * 250 / 10000 = 2_500_000, i.e. $2.50, and the
+    // creator takes the remaining 97_500_000, i.e. $97.50.
+    const f = feeFigures(view({pendingQuoteUsdc6: 100_000_000n, treasuryBps: 250}), 0n);
+    assert.equal(f.earnedTreasury, "$2.50");
+    assert.equal(f.earnedCreator, "$97.50");
+    // What the hardcode would have printed for the same input.
+    assert.notEqual(f.earnedTreasury, "$10.00");
+    assert.notEqual(f.earnedCreator, "$90.00");
+    // And the label the component puts beside it agrees with the figure.
+    assert.equal(pct(250), "2.5%");
+
+    // A second, different share, so the assertion cannot be satisfied by
+    // hardcoding 250 either. 3333 bps of $100.00 floors to 33_330_000.
+    const g = feeFigures(view({pendingQuoteUsdc6: 100_000_000n, treasuryBps: 3333}), 0n);
+    assert.equal(g.earnedTreasury, "$33.33");
+    assert.equal(g.earnedCreator, "$66.67");
   });
 
   it("distinguishes an unknown balance from a zero one", () => {
@@ -594,6 +656,65 @@ describe("pendingNote", () => {
   });
 });
 
+describe("yoursNote", () => {
+  const WHO = "0x3333...3333";
+
+  it("does not claim the wallet has nothing when nothing was READ", () => {
+    // The defect this function was extracted to fix. `yoursNative18 === null` is
+    // "no number came back" - the read has not landed, or it threw and the
+    // component caught it - and the sentence used to fall through to "Nothing
+    // parked for this wallet", a positive claim about somebody's money made from
+    // no reading of it, printed under a headline already honestly showing "-".
+    //
+    // It is the same defect as "No fees to collect" on a failed harvest read,
+    // and it is worse in one respect: parking IS the failure path, so a wallet
+    // whose balance would not read is a plausible candidate for having something
+    // parked in it.
+    const note = yoursNote({yoursNative18: null, isCreator: false, who: WHO});
+    assert.match(note, /has not been read/);
+    assert.ok(!/nothing parked/i.test(note), "claimed the vault holds nothing for this wallet");
+    // And the same for the creator, who gets the other reassuring sentence.
+    const asCreator = yoursNote({yoursNative18: null, isCreator: true, who: WHO});
+    assert.equal(asCreator, note, "the creator gets the same non-claim on an unread balance");
+    assert.ok(!/normal state/i.test(asCreator));
+  });
+
+  it("names the wallet that can withdraw when there IS something parked", () => {
+    assert.equal(
+      yoursNote({yoursNative18: 5n * E18, isCreator: false, who: WHO}),
+      `Waiting for ${WHO} to withdraw.`
+    );
+  });
+
+  it("separates the creator's zero from a stranger's zero", () => {
+    // Both are "nothing parked" and both are true, but only one of them has a
+    // reason to hear that this is the normal state: collect() pushes the
+    // creator's share straight to their wallet, so an empty claimable IS the
+    // healthy case for them and a worrying one to leave unexplained.
+    const creator = yoursNote({yoursNative18: 0n, isCreator: true, who: WHO});
+    const stranger = yoursNote({yoursNative18: 0n, isCreator: false, who: WHO});
+    assert.match(creator, /^Nothing parked, which is the normal state\./);
+    assert.equal(stranger, "Nothing parked for this wallet.");
+    assert.notEqual(creator, stranger);
+  });
+
+  it("agrees with the headline feeFigures prints above it", () => {
+    // The two are rendered as one block, so a state where the headline withholds
+    // and the sentence asserts is the bug. Checked across all four states.
+    for (const yoursNative18 of [null, 0n, 1n, 5n * E18]) {
+      const headline = feeFigures(view(), yoursNative18).yours;
+      const note = yoursNote({yoursNative18, isCreator: false, who: WHO});
+      const headlineWithheld = headline === "-";
+      const noteWithheld = /has not been read/.test(note);
+      assert.equal(
+        headlineWithheld,
+        noteWithheld,
+        `headline "${headline}" and note "${note}" disagree about whether the balance is known`
+      );
+    }
+  });
+});
+
 /* ----------------------------------------------------------------- wiring -- */
 
 describe("FeeClaimCard uses this module rather than a private copy", () => {
@@ -621,5 +742,79 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     for (const label of ["No fees to collect", "Cannot read fees", "Collect & claim"]) {
       assert.ok(!src.includes(label), `label "${label}" was re-inlined into the component`);
     }
+  });
+
+  /* --------------------------------------------------------------------------
+   * The four below are source-text assertions, which is a weaker instrument than
+   * the rest of this file and is used deliberately.
+   *
+   * Everything above tests a pure function. Which figure the component then puts
+   * in which row is JSX, and swapping two of them - showing the creator the
+   * treasury's parked balance, or the treasury's 10% as the creator's share -
+   * leaves every pure test green. That was checked by making those exact edits:
+   * all 48 assertions passed with the creator's and the treasury's rows
+   * exchanged. `lib/pages.test.ts` does not close it either; it asserts only that
+   * a fee section exists on the page.
+   *
+   * A DOM test would be the right instrument and there is no renderer here, so
+   * these pin the wiring at the source instead. They are the same technique the
+   * three assertions above already use, and their weakness is the honest one:
+   * they check that the correct expression is written in the correct place, not
+   * that the browser paints it.
+   * -------------------------------------------------------------------------- */
+
+  it("hands each figure to the row that names it", () => {
+    // <Row label=... value={figures.X} />, extracted as a mapping so a swap of
+    // any two rows is a diff in this object rather than an invisible one.
+    const rows = Object.fromEntries(
+      [...src.matchAll(/<Row\s+label=\{?["`]([^"`]+)["`]\}?\s+value=\{figures\.(\w+)\}/g)].map(
+        (m) => [m[1], m[2]]
+      )
+    );
+    assert.deepEqual(rows, {
+      // The percentage in the label is read off the same view the figure beside
+      // it is computed from. A literal here - `pct(1000)` - is the disagreement
+      // between label and figure that `pct` exists to prevent.
+      "Creator's share": "earnedCreator",
+      "Treasury (${pct(v.treasuryBps)})": "earnedTreasury",
+      Creator: "parkedCreator",
+      Treasury: "parkedTreasury",
+    });
+  });
+
+  it("prints each figure exactly once", () => {
+    // A field used twice means one of them displaced another: the "Yours"
+    // headline rendering `figures.parkedCreator` shows a visitor the CREATOR's
+    // balance as their own, and `figures.yours` then appears nowhere.
+    for (const field of [
+      "earnedCreator",
+      "earnedTreasury",
+      "parkedCreator",
+      "parkedTreasury",
+      "yours",
+    ]) {
+      const n = src.split(`figures.${field}`).length - 1;
+      assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
+    }
+  });
+
+  it("gates each block on the state that makes it true", () => {
+    // Without these gates the card prints "$0.00" rows: under "Parked in the
+    // vault" that asserts the vault is empty, and under "Earned" it reports a
+    // zero accrual from a harvest read that failed - the exact claim
+    // `pendingNote` withholds two lines below it.
+    assert.ok(src.includes("anyParked(v) &&"), "parked block no longer gated on anyParked");
+    assert.ok(src.includes("v.pendingKnown &&"), "earned rows no longer gated on pendingKnown");
+  });
+
+  it("gives feeButton the balance it actually read", () => {
+    // Passing a literal null here disables every claim on the card and strands
+    // parked money behind a dead button, while every test above stays green
+    // because they call feeButton directly.
+    assert.match(
+      src,
+      /feeButton\(\{[^}]*\byoursNative18\s*[,}]/,
+      "feeButton is not being passed the yoursNative18 state variable"
+    );
   });
 });

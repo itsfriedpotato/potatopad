@@ -50,9 +50,121 @@ function formatSupply(totalSupply: string, decimals: number): string | null {
   }
 }
 
+/**
+ * A token balance that is not a supply. It may be a handful of base units, and
+ * a nonzero balance must never be reported as none.
+ *
+ * FOUR SIGNIFICANT DIGITS, wherever the first one falls. That is the whole rule,
+ * and it is the rule because the alternatives both lie at one end of the range:
+ * fixed decimal places print 1,247,000.0000 or 0.0000, and integer division
+ * prints 0.
+ *
+ * formatSupply cannot do this job, at either end. It integer-divides by
+ * 10^decimals, so an 18dp balance of 5e17 - half a token, a perfectly ordinary
+ * tax accrual - comes back as the string "0", and 1.5 tokens comes back as "1".
+ * The sentence built around either then contradicts the chain it claims to come
+ * from, which is the defect this whole route was rebuilt to remove, in
+ * miniature. Both were caught by rendering rather than by reading: 5e17 printed
+ * "0 ALPHA" on the page before this function existed, and 1.5e18 printed "1"
+ * on the first version of it.
+ *
+ * Above a million whole tokens the fraction genuinely is noise beside the
+ * integer part, the compact suffix is what a reader wants, and formatSupply
+ * already writes it - so that range is handed back to it deliberately, with the
+ * truncation understood.
+ */
+function formatTokenAmount(base: string, decimals: number): string | null {
+  let v: bigint;
+  try {
+    v = BigInt(base);
+  } catch {
+    return null;
+  }
+  if (v < 0n) return null;
+  // Genuinely nothing. Handled here rather than left to the digit loop below,
+  // which would otherwise walk all the way to `decimals` and write "0.000...0".
+  // Callers that must not print a zero at all check for it themselves.
+  if (v === 0n) return "0";
+
+  const unit = 10n ** BigInt(decimals);
+  const whole = v / unit;
+
+  if (whole >= 1_000_000n) return formatSupply(base, decimals);
+  // A thousand or more whole tokens already carries four digits, and a fraction
+  // beside them is precision the reader has no use for.
+  if (whole >= 1_000n) return whole.toLocaleString("en-US");
+
+  if (whole >= 1n) {
+    // 1 to 999. Spend what the integer part leaves of the four digits on the
+    // fraction: 1.500, 12.34, 123.4.
+    const fracDp = 4 - whole.toString().length;
+    const scaled = (v * 10n ** BigInt(fracDp)) / unit;
+    const s = scaled.toString().padStart(fracDp + 1, "0");
+    // Trailing zeros dropped, so 1.5 does not print as 1.500. A remainder too
+    // small to reach the last of the four digits drops out here, which is what
+    // "four significant digits" means and is not the same as the truncation
+    // above: the magnitude survives.
+    const frac = s.slice(-fracDp).replace(/0+$/, "");
+    const int = BigInt(s.slice(0, -fracDp)).toLocaleString("en-US");
+    return frac ? `${int}.${frac}` : int;
+  }
+
+  // Under one whole token. Four digits from the first non-zero, the way
+  // {formatTokenPrice} handles the same problem.
+  let lead = 0;
+  let rest = v;
+  while (rest * 10n < unit && lead < decimals) {
+    rest *= 10n;
+    lead++;
+  }
+  // `|| "0"` keeps the result from ending in a bare ".": the four digits are
+  // trimmed of trailing zeros, and 1000 trims to "1", but an all-zero run can
+  // only happen for v == 0n, which returned above.
+  const digits = ((rest * 10_000n) / unit)
+    .toString()
+    .padStart(4, "0")
+    .slice(0, 4)
+    .replace(/0+$/, "");
+  return `0.${"0".repeat(lead)}${digits || "0"}`;
+}
+
 /// Written the way components/TokenIndex.tsx writes a fee, so no two pages on
-/// this site can disagree about what a fee tier is called.
+/// this site can disagree about what a fee tier is called. Checked against
+/// components/TokenIndex.tsx:854, which is the same expression character for
+/// character.
 const formatFee = (fee: number) => `${(fee / 10_000).toFixed(fee % 10_000 === 0 ? 0 : 2)}%`;
+
+/**
+ * Which side of its tax expiry this token is on, or that we cannot tell.
+ *
+ * currentTaxes() returns (0, 0) for TWO different reasons and the page has to
+ * name the right one. The window may have passed; or the rates may simply be
+ * zero while the window is still open, which is reachable both by launching at
+ * zero (TaxConfig allows 0..1000 on either side) and by a creator calling
+ * reduceTaxes(0, 0) early, since that setter is down-only.
+ *
+ * Deciding this needs the chain's clock, so nothing here is inferred from the
+ * server's. "unknown" is a real answer and the caller must have a true sentence
+ * for it rather than falling through to one side.
+ *
+ * An unread taxExpiry reports "unknown" even when the rates are nonzero and the
+ * window is therefore demonstrably still open. That is deliberate slack, not an
+ * oversight: the caller's nonzero branch says nothing about a window unless the
+ * answer is "open", so it tolerates "unknown" without printing anything false.
+ */
+function taxWindow(
+  taxExpiry: string | null,
+  chainTime: string | null
+): "none" | "open" | "closed" | "unknown" {
+  if (taxExpiry === null) return "unknown";
+  if (taxExpiry === "0") return "none";
+  if (chainTime === null) return "unknown";
+  try {
+    return BigInt(chainTime) >= BigInt(taxExpiry) ? "closed" : "open";
+  } catch {
+    return "unknown";
+  }
+}
 
 /* --------------------------------- pieces --------------------------------- */
 
@@ -220,13 +332,21 @@ export default async function TokenPage({params}: {params: Promise<{address: str
 function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   const symbol = read.symbol || "?";
   const name = read.name || symbol;
-  const pool = read.poolRead;
+  const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
   const supply = formatSupply(read.totalSupply, read.decimals);
   const hasDividends = read.tracker !== "0x0000000000000000000000000000000000000000";
-  /// Null when the read failed OR when the figure will not format, and the two
-  /// are treated alike on purpose: both mean there is no number to print, and
-  /// the line is dropped rather than shown with a blank where the amount goes.
-  const accruedTax = read.accumulatedTax === null ? null : formatSupply(read.accumulatedTax, read.decimals);
+  const taxState = taxWindow(read.taxExpiry, read.chainTime);
+  /// Whether anything is being charged RIGHT NOW, which is what the sentences
+  /// about where the tax goes are in the present tense about.
+  const taxed = read.buyTaxBps > 0 || read.sellTaxBps > 0;
+  /// Null when the read failed, when the balance is genuinely zero, or when the
+  /// figure will not format. All three drop the line. Zero is in that list on
+  /// purpose: "0 SYMBOL of tax is sitting in the contract, waiting to be
+  /// swapped" describes a pending swap-back that does not exist.
+  const accruedTax =
+    read.accumulatedTax === null || read.accumulatedTax === "0"
+      ? null
+      : formatTokenAmount(read.accumulatedTax, read.decimals);
 
   // The stats row the old page filled with market cap, 24h change, liquidity
   // and holders. Two of those four are gone for good and are documented at the
@@ -376,37 +496,58 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 </div>
               </div>
 
-              {/* currentTaxes() returns (0, 0) once the tax window closes, so a
-                  pair of zeros has two very different meanings and the card has
-                  to say which. taxExpiry is what separates them. */}
+              {/* A pair of zeros has two meanings and only a reading of the
+                  chain's clock separates them. "The tax window has closed" was
+                  printed here for ANY token with a taxExpiry set, which is a
+                  false statement about one whose creator called reduceTaxes(0,0)
+                  early - verified by rendering a token whose window closes in
+                  2096. The fallback below is true in all three of the remaining
+                  cases (window open, no window, clock unread), so nothing has to
+                  guess to pick it. */}
               {read.buyTaxBps === 0 && read.sellTaxBps === 0 ? (
                 <p className="mt-6 text-[13px] leading-relaxed text-muted">
-                  {read.taxExpiry && read.taxExpiry !== "0"
+                  {taxState === "closed"
                     ? "The tax window has closed. This token now trades untaxed, and the rate can never be re-armed."
-                    : "This token charges no tax on trades."}
+                    : "This token charges no tax on trades. An Ark launch's rates can only ever be lowered, so a zero here can never go back up."}
                 </p>
               ) : (
                 <p className="mt-6 text-[13px] leading-relaxed text-muted">
-                  {read.taxExpiry && read.taxExpiry !== "0"
+                  {taxState === "open"
                     ? "Read live from the token. The creator may lower these and may never raise them, and they stop for good when the tax window closes."
                     : "Read live from the token. The creator may lower these and may never raise them."}
                 </p>
               )}
 
               {hasDividends ? (
+                // Present tense only while there is a tax to take a share of.
+                // With both rates at zero the sentence describes a flow that has
+                // stopped, and the launch's configuration is the only part of it
+                // still true.
                 <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                  Part of the tax reaches holders as <span className="text-gold">USDC</span>{" "}
-                  dividends, paid out through this launch&apos;s{" "}
-                  <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
+                  {taxed ? (
+                    <>
+                      Part of the tax reaches holders as <span className="text-gold">USDC</span>{" "}
+                      dividends, paid out through this launch&apos;s{" "}
+                      <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
+                    </>
+                  ) : (
+                    <>
+                      This launch was built to pay holders <span className="text-gold">USDC</span>{" "}
+                      dividends through its{" "}
+                      <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
+                      No tax is being charged now, so nothing new is reaching it.
+                    </>
+                  )}
                 </p>
               ) : (
                 // Not silence. The old page told every visitor that holders are
                 // paid in USDC, which is only true of a launch that configured a
                 // holder share; this one did not, and leaving the sentence out
                 // would let the reader carry the assumption over from the docs.
+                // Worded without reference to a tax that may not be running.
                 <p className="mt-3 text-[13px] leading-relaxed text-muted">
                   This launch pays no holder dividends. It was configured without a holder share,
-                  so the tax is split among its other destinations.
+                  so nothing from its tax is ever routed to holders.
                 </p>
               )}
 
@@ -460,6 +601,16 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                     </div>
                   </dl>
                 </>
+              ) : read.poolRead.kind === "unset" ? (
+                // mainPool() ANSWERED, and its answer was the zero address. The
+                // "we did not manage to look" line below is false about this
+                // case: we looked, and the token told us there is no pool.
+                <p className="mt-3 text-[13px] leading-relaxed text-muted">
+                  This token has no pool set: the token itself reports its main pool as the zero
+                  address. So there is nothing to price it against, and no price, market cap or
+                  liquidity figure above. We did read it; there is simply nothing there to read
+                  from.
+                </p>
               ) : (
                 // A pool the page could not read. Not zeros: "no liquidity" and
                 // "we could not look" are different findings and only one of

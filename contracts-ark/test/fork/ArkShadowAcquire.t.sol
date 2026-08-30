@@ -77,24 +77,47 @@ import {RawPoolSwapper} from "../utils/Fixtures.sol";
 ///           assumption most likely to be false in production: a launch is
 ///           public the moment it lands.
 ///
-///      THE TOOL MOVED UNDER THIS FILE, 2026-08-30. `wallets.mjs` was patched
-///      mid-session to snap its constructed pool to a tick and to disclose both
-///      legs, and it now prints $1,282.938881 rather than $1,298.701313. The
-///      constants below are still the PRE-PATCH claim, on purpose: they are the
-///      figure the acquisition was actually sized against, and freezing them is
-///      what keeps this file a record rather than a mirror of whatever the tool
-///      says today.
+///      WHAT SURVIVES THE SHIM ANYWAY, because listing only (1) undersells this
+///      file. The shim makes a USDC `transfer` move a balance; it computes
+///      nothing. The pool's `amountIn` is real Uniswap arithmetic, and the pool
+///      would revert on its own balance check if the shim under-credited it. So:
 ///
-///      The patch does not close the gap. Measured here, the same campaign costs
-///      $1,285.698339, so the tool is still 0.215% light - and the reason is
-///      visible in the diff: `L` is still computed from the UNSNAPPED `Pa` while
-///      `sqrtP` is now built from the snapped one. A constant-liquidity range
-///      holds `L/sqrt(P)` tokens, so mixing the two makes its virtual reserve
-///      `sqrt(3000/2969.96) = 1.005` times the supply it claims to hold, and a
-///      pool with 0.5% more token than it has is 0.2% too cheap to buy. Moving
-///      the `L` line below the snap and feeding it the snapped price is the
-///      whole fix; {_assertClosedForm} below is the reference it should
-///      reproduce.
+///        - The dollar TOTAL is corroborated by a quantity the shim never
+///          touches. {_assertClosedForm} checks it against `launchFdv()`, which
+///          is pure tick arithmetic over ordinary pool storage, and they agree to
+///          1e-6 in every mode and both orderings.
+///        - The price ratios (2.0408x, 2.0586x, the 2.0200% ordering spread) come
+///          from `slot0`.
+///        - The 29.70% and 30.00% landings and the tax pot are {ArkTaxToken}
+///          storage.
+///
+///      What genuinely rests on the shim is the wallet-balance bookkeeping:
+///      `usdcSpent6` read off `.balance`, and the gas-buffer assertion, which
+///      item (2) already says proves nothing.
+///
+///      THE TOOL MOVED UNDER THIS FILE, TWICE, 2026-08-30. `wallets.mjs` was
+///      patched to snap its constructed pool to a tick (22ea7d4), and then again
+///      to port {ArkPortal-_alignToSpacing} exactly and to price off the COMMON
+///      leg rather than the lucky one (20437f9). As of 20437f9 the same command
+///      prints $1,314.475598, not the $1,298.701313 frozen below. The constants
+///      below are still the ORIGINAL claim, on purpose: they are the figure the
+///      acquisition was actually sized against, and freezing them is what keeps
+///      this file a record rather than a mirror of whatever the tool says today.
+///
+///      NEITHER PATCH CLOSES THE GAP, AND THE SIGN HAS FLIPPED. The tool now
+///      prices the token1 leg, which this file measures at $1,311.669853, so its
+///      $1,314.475598 is 0.214% DEAR where the earlier version was light. The
+///      cause did not move: `const L` is computed from the UNSNAPPED `Pa` while
+///      `sqrtP` is built from the snapped one. A constant-liquidity range holds
+///      `L/sqrt(P)` tokens, so mixing the two makes its virtual token reserve
+///      `sqrt(3000/3029.957) = 0.99504` times the supply it claims to hold, and
+///      a pool holding half a percent LESS token than it says is 0.21% too dear
+///      to buy. Moving the `const L` line below the snap and feeding it the
+///      snapped price is the whole fix: worked through off-tool as plain
+///      arithmetic it yields $1,311.669843 against the $1,311.669853 measured
+///      here, agreement to one part in 1e8. This file does not apply that fix -
+///      `wallets.mjs` is not its to edit - it is the reference showing what
+///      applying it should produce. {_assertClosedForm} is that reference.
 contract ArkShadowAcquireTest is ArcPoolFixture {
     /*//////////////////////////////////////////////////////////////
                         THE OPERATOR'S LAUNCH
@@ -146,8 +169,15 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
 
     /// @dev The planner's opening spot price in {ArcPoolFixture-usdc6PerToken18X18}
     ///      units: $0.000003000 per token is 3 USDC 6dp-units per whole token,
-    ///      scaled by 1e18. The tool prints exactly this, and it is the single
-    ///      parameter its cost model rests on.
+    ///      scaled by 1e18. It is the single parameter its cost model rests on.
+    ///
+    ///      THE ORIGINAL ASSUMPTION, and it must stay that. This is the exact
+    ///      $3,000 the tool was asked for, which the tool used AS the opening
+    ///      price. At 20437f9 it prints $0.000003029 instead, having learnt both
+    ///      about the snap and that the dearer leg is the common one. This
+    ///      constant pairs with the frozen totals above and the two only mean
+    ///      anything together, so refreshing this one against a current run
+    ///      would silently turn the rescale below into nonsense.
     uint256 internal constant PLANNER_SPOT_X18 = 3e18;
 
     /*//////////////////////////////////////////////////////////////
@@ -214,11 +244,15 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     }
 
     function _params() internal view returns (LaunchParams memory) {
+        return _paramsAt(START_FDV);
+    }
+
+    function _paramsAt(uint256 startFdvUsdc6) internal view returns (LaunchParams memory) {
         return LaunchParams({
             name: "Ark Shadow",
             symbol: "ARKS",
             totalSupply: SUPPLY,
-            startFdvUsdc6: START_FDV,
+            startFdvUsdc6: startFdvUsdc6,
             bondFdvUsdc6: BOND_FDV,
             tax: _cfg()
         });
@@ -257,9 +291,36 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     }
 
     function _launch(bool tokenIsToken0) internal returns (address token, address pool) {
+        return _launchAt(tokenIsToken0, START_FDV);
+    }
+
+    function _launchAt(bool tokenIsToken0, uint256 startFdvUsdc6)
+        internal
+        returns (address token, address pool)
+    {
+        bytes32 salt = _saltFor(tokenIsToken0);
+
+        // THE ORDERING IS KNOWABLE BEFORE COMMITTING, and that is the practical
+        // answer to the 2.02% coin flip measured below: {ArkPortal-predictToken}
+        // returns the address the grind will hand this salt, and the address IS
+        // the leg. An operator can read it, and re-roll the salt, without
+        // launching anything.
+        //
+        // ONLY BEFOREHAND. `predictToken` returns the next FREE address, so once
+        // the launch has taken that slot the same call answers with a different
+        // one. Asking after the fact is not a way to check what happened - this
+        // assertion was written that way first and failed exactly like that.
+        address predicted = portal.predictToken(creator, salt);
+        assertEq(
+            uint160(predicted) < uint160(Arc.USDC),
+            tokenIsToken0,
+            "predictToken disagrees with where the launch will land"
+        );
+
         vm.prank(creator);
-        token = portal.launch(_params(), _meta(), _saltFor(tokenIsToken0));
+        token = portal.launch(_paramsAt(startFdvUsdc6), _meta(), salt);
         (,,,,, pool,,,,) = portal.launches(token);
+        assertEq(token, predicted, "the launch did not land where predictToken said it would");
         assertEq(uint160(token) < uint160(Arc.USDC), tokenIsToken0, "launch landed the wrong side of USDC");
     }
 
@@ -315,6 +376,48 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         // {ArkPortal-_mintCurve} would accept up to supply/1000.
         assertEq(poolTokens + deadTokens, SUPPLY, "supply is unaccounted for after the launch");
         assertLt(deadTokens, SUPPLY / 1e12, "the residue is large enough to move the cost model");
+    }
+
+    /// @notice The Portal snaps to the NEAREST multiple of 200, not downward.
+    ///
+    /// @dev The $3,000 case cannot tell the two apart, and that is exactly why
+    ///      this test exists. Its exact tick lands on -403499.x, so
+    ///      `getTickAtSqrtRatio` floors it to -403500 and that is EXACTLY the tie
+    ///      point of {ArkPortal-_alignToSpacing} (`r <= -100`), where round-to-
+    ///      nearest-ties-away and round-down give the same answer. A planner that
+    ///      modelled the snap as `floor(tick/200)*200` would agree at $3,000 and
+    ///      be a full spacing step - 2.02% - wrong at half of all other inputs.
+    ///
+    ///      $3,015 is one of those inputs: 10000.5 ticks per unit of log price
+    ///      puts its exact tick near -403449, which rounds UP to -403400 and
+    ///      floors DOWN to -403600. So the assertion is `openFdv > requested`,
+    ///      which a downward model can never produce.
+    ///
+    ///      Both legs land on the same valuation here, unlike at $3,000. The
+    ///      2.02% ordering spread is a property of WHERE the request falls
+    ///      against the tick grid, not a standing feature of the Portal.
+    function test_Landmark_ThePortalSnapsToTheNearestTick() public {
+        uint256 midSpacingFdv = 3_015e6;
+
+        (address t0,) = _launchAt(true, midSpacingFdv);
+        (address t1,) = _launchAt(false, midSpacingFdv);
+        (, int24 tick0,,,,,,,,) = portal.launches(t0);
+        (, int24 tick1,,,,,,,,) = portal.launches(t1);
+        (uint256 fdv0,) = portal.launchFdv(t0);
+        (uint256 fdv1,) = portal.launchFdv(t1);
+
+        console2.log("--- a request that lands mid-spacing");
+        console2.log("  FDV asked   (usdc6)    ", midSpacingFdv);
+        console2.log("  token0 tickStart       ", tick0);
+        console2.log("  token0 FDV opened      ", fdv0);
+        console2.log("  token1 tickStart       ", tick1);
+        console2.log("  token1 FDV opened      ", fdv1);
+
+        assertEq(tick0, -403_400, "token0 did not snap to the nearest multiple of 200");
+        assertEq(tick1, 403_400, "token1 did not snap to the nearest multiple of 200");
+        assertGt(fdv0, midSpacingFdv, "the Portal rounded the opening valuation DOWN");
+        assertGt(fdv1, midSpacingFdv, "the Portal rounded the reversed leg's valuation DOWN");
+        assertEq(fdv0, fdv1, "the two legs opened at different valuations for this request");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -636,9 +739,15 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         _report(c);
         _assertPlannerRows(c);
 
-        // token0 snaps DOWN a spacing step, so the pool opens ~1% cheaper than
-        // the request and the plan OVERSTATES. Its funding column therefore
+        // token0's exact tick floors onto the tie point of
+        // {ArkPortal-_alignToSpacing} and aligns away from zero, so the pool
+        // opens HALF a spacing step - 1.0013% measured - cheaper than the
+        // request, and the frozen plan OVERSTATES. Its funding column therefore
         // covers every row with change to spare.
+        //
+        // Read this next to the odds, not on its own: this is the ~21% leg. The
+        // reassuring case is the rare one. See the note on
+        // {test_ShadowAcquire_TheOrderingDecidesTheBill}.
         assertLt(c.totalUsdc6, PLANNED_TOTAL_TEN_WALLETS_6, "token0 did not come in under the plan");
         uint256[10] memory planned = _plannedWalletUsdc6();
         for (uint256 i; i < WALLETS; ++i) {
@@ -651,12 +760,24 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         _report(c);
         _assertPlannerRows(c);
 
-        // token1 snaps UP a spacing step, so the pool opens ~1% dearer and the
-        // plan UNDERSTATES - and not by a rounding amount. THIS IS THE CASE THAT
-        // BREAKS A REAL RUN: `wallets.mjs` prints a SEND column of buy+$0.25 per
-        // wallet, `supply-buy.mjs` re-quotes and then refuses any wallet holding
-        // less than the fresh quote plus the buffer. Every row is short here, so
-        // the campaign stops at the first wallet unless it is topped up.
+        // token1's mirror-image tick aligns the other way, so the pool opens
+        // HALF a spacing step - 0.9986% measured - DEARER than the request and
+        // the frozen plan UNDERSTATES, not by a rounding amount. The two legs
+        // are therefore a FULL step apart from each other while each sits half a
+        // step from the request. And this is the COMMON leg, roughly 4 launches
+        // in 5.
+        //
+        // WHAT THAT DOES TO FUNDING, in two regimes, because the answer changed
+        // when the tool did. `supply-buy.mjs` re-quotes each wallet and then
+        // refuses any that holds less than the fresh quote plus the gas buffer
+        // (`execute`: the `bal6 < solved.amountIn + gasBuffer6` throw). Against
+        // the FROZEN table below, whose SEND column is buy+$0.25 off a $3,000
+        // opening price, every row is short and the campaign stops at wallet 1.
+        // Against the tool at 20437f9, which prices this leg, the untaxed rows
+        // clear by about a cent - w01 sends $94.92 against the $94.91 measured
+        // here - so a run would proceed. It still stops at wallet 1 once the
+        // buy tax is grossed up, because that row needs $95.89. See
+        // {test_ShadowAcquire_TheWorstCaseBill}.
         assertGt(c.totalUsdc6, PLANNED_TOTAL_TEN_WALLETS_6, "token1 did not come in over the plan");
         uint256[10] memory planned = _plannedWalletUsdc6();
         for (uint256 i; i < WALLETS; ++i) {
@@ -699,11 +820,26 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         uint256 rescaled = (PLANNED_TOTAL_TEN_WALLETS_6 * c.openSpotX18) / PLANNER_SPOT_X18;
         assertApproxEqRel(c.totalUsdc6, rescaled, 1e14, "the planner is wrong by more than its opening price");
 
-        // ...and the raw figure it prints is off by about a percent, which is one
-        // tick-spacing step and nothing else. Bounded on both sides so this
-        // passes in whichever direction the snap goes, and asserted to be
-        // OUTSIDE 0.1% so a planner that later fixes the snap fails here loudly
-        // rather than passing quietly.
+        // ...and the figure the acquisition was sized against is off by about a
+        // percent - measured, 1.0013% on token0 and 0.9986% on token1 - which is
+        // half a tick-spacing step and nothing else.
+        //
+        // THE UPPER BOUND IS DELIBERATELY INERT AS A PRECISION CHECK, and saying
+        // so is more honest than pretending it is tight. 2.02e16 is a FULL
+        // spacing step and the measured deviation is half of one, so this would
+        // still pass if the snap went twice as far as it does. It is a coarse
+        // both-directions sanity rail, nothing more. What actually pins the
+        // magnitude is {_assertClosedForm} two lines up, at 1e-6 against a
+        // quantity the shim never touches; what pins the DIRECTION is the strict
+        // inequality in each of the two callers, which perturbing the request to
+        // a mid-spacing FDV really does break.
+        //
+        // The lower bound holds the FROZEN constant at arm's length: the gap must
+        // stay above 0.1%. That is a claim about the CONTRACTS, not about the
+        // tool - `wallets.mjs` can be fixed all it likes without touching this,
+        // which is the point of freezing. What would legitimately break it is the
+        // Portal ceasing to snap, or the 1% tier's spacing changing, and either
+        // of those should stop the suite and be re-measured.
         assertApproxEqRel(
             c.totalUsdc6, PLANNED_TOTAL_TEN_WALLETS_6, 2.02e16, "off by more than one spacing step"
         );
@@ -779,18 +915,44 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///         true. The COST claim is not, and this is the number.
     ///
     /// @dev The cause is not in the quote maths at all, which is why the tool
-    ///      cannot see it. {ArkPortal-_tickForFdv} takes the tick for the
-    ///      requested FDV and snaps it to the 1% tier's spacing of 200. A
-    ///      token0-ordered launch prices at tick -403499-ish and a token1-ordered
-    ///      one at +403499-ish - mirror images - but they fall on OPPOSITE sides
-    ///      of the rounding boundary, so one snaps down a full step and the other
-    ///      does not. One spacing step is 1.0001^200, about 2.02% of price and
-    ///      therefore about 2.02% of the bill.
+    ///      could not see it until it was told. At 20437f9 `wallets.mjs` does
+    ///      disclose both legs and deliberately prices the dearer one - but the
+    ///      comment quoted above still stands beside its constructed pool, a few
+    ///      lines from the disclosure that contradicts it.
     ///
-    ///      Which side the operator gets is decided by
-    ///      {ArkPortal-_grindSalt}, from a hash of their address and salt.
-    ///      They cannot choose it, and roughly one launch in five lands the
-    ///      expensive side.
+    ///      THE MECHANISM, which is NOT "one snaps and the other does not".
+    ///      {ArkPortal-_tickForFdv} takes `getTickAtSqrtRatio` of the requested
+    ///      price and then {ArkPortal-_alignToSpacing} rounds that to the 1%
+    ///      tier's spacing of 200. The two orderings' EXACT ticks really are
+    ///      mirror images, -403499.36 and +403499.36. `getTickAtSqrtRatio`
+    ///      FLOORS, and flooring is not symmetric about zero: the first becomes
+    ///      -403500 and the second +403499, which are no longer mirrors. -403500
+    ///      has remainder -100, exactly the tie {ArkPortal-_alignToSpacing}
+    ///      rounds AWAY from zero, and lands on -403600. +403499 has remainder
+    ///      +99 and rounds toward zero, landing on +403400. Each moved about half
+    ///      a step in tick and both moved DOWN, but the token1 pair quotes the
+    ///      price inverted, so the two dollar valuations move in opposite
+    ///      directions and the legs end up a FULL spacing apart. One spacing step
+    ///      is 1.0001^200: 2.0200% of price and therefore 2.0200% of the bill.
+    ///      Measured here, $25.971514 on $1,285.698339, which is 2.0200%.
+    ///
+    ///      THE DEAR LEG IS THE COMMON ONE, and an earlier version of this
+    ///      comment said the reverse. `0x3600...0000` sits about 21% up the
+    ///      address space, so roughly FOUR launches in five sort ABOVE USDC -
+    ///      that is the token1 ordering, which is the leg measured dearer here.
+    ///      One in five sorts BELOW and gets the cheap leg. {_saltFor} states
+    ///      the same fact the right way round, as does {ArkPortal-_tickForFdv}'s
+    ///      own NatSpec and `wallets.mjs`, which prices this leg for exactly
+    ///      that reason. Getting it backwards frames the expensive outcome as a
+    ///      tail when it is the mode, on a decision worth $1,300.
+    ///
+    ///      IT IS A COIN FLIP BUT NOT A FORCED ONE. Which side a launch lands on
+    ///      is decided by {ArkPortal-_grindSalt}, from a hash of the creator's
+    ///      address and salt, and {ArkPortal-predictToken} is an external view
+    ///      that returns that address - and therefore that leg - before anything
+    ///      is committed. {_launchAt} asserts precisely this. An operator who
+    ///      cares can re-roll the salt off-chain until `predictToken` answers
+    ///      below `0x3600`, at an expected cost of about five reads.
     function test_ShadowAcquire_TheOrderingDecidesTheBill() public {
         Campaign memory zero = _runCampaign(true, false);
         Campaign memory one = _runCampaign(false, false);
@@ -897,8 +1059,17 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
 
     /// @notice The bill on the bad side of both coin flips: the dear ordering,
     ///         with the rows grossed up so the fleet really holds 30%. This is
-    ///         the number to budget against, because neither variable is one the
-    ///         operator controls at plan time.
+    ///         the number to budget against, and it is also the LIKELY one - the
+    ///         dear leg is roughly 4 launches in 5, and `supply-buy.mjs` grosses
+    ///         up every non-exempt wallet on any token that answers
+    ///         `currentTaxes()`, which an Ark token does.
+    ///
+    /// @dev "Neither variable is one the operator controls" is what this comment
+    ///      used to say, and it is wrong on both counts. Both are knowable BEFORE
+    ///      committing: the leg from {ArkPortal-predictToken} (see {_launchAt}),
+    ///      and the tax by passing `--buy-tax-bps 100` to `wallets.mjs`, which it
+    ///      accepts. What the operator does not get is either of them by default
+    ///      - `--plan-fdv` alone prices the untaxed rows and says so.
     function test_ShadowAcquire_TheWorstCaseBill() public {
         Campaign memory c = _runCampaign(false, true);
         _report(c);
@@ -940,8 +1111,11 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///      against the tool's own second simulation, which is the same code
     ///      priced twice and therefore cannot disagree with itself.
     ///
-    ///      The residual gap is the ten independent roundings the tool already
-    ///      predicts and prices at $0.000014.
+    ///      The residual gap is the ten independent roundings, which the tool
+    ///      prices for itself: $0.000014 in the frozen run, $0.000013 at
+    ///      20437f9, $0.000012 measured here. Right to within two 6dp units in
+    ///      both versions, which is the whole point - it is the one number the
+    ///      tool has never needed a contract to check.
     function test_ShadowAcquire_SplittingAcrossTenWalletsCostsNothingExtra() public {
         Campaign memory ten = _runCampaign(true, false);
 

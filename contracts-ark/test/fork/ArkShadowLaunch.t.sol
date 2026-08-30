@@ -61,8 +61,11 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///      un-journaled `vm.deal`, so a reverted frame leaves the world
 ///      inconsistent. Nothing in this file is expected to revert, and more to
 ///      the point A LAUNCH WITH NO DEV BUY NEVER MUTATES USDC AT ALL: it is
-///      single-sided, so the position manager has no quote leg to pull. Every
-///      USDC touch below is a `balanceOf` or a `.balance` READ, and the fixture's
+///      single-sided, so the position manager has no quote leg to pull. The one
+///      USDC WRITE anywhere in this file is {ArcPoolFixture-fundUsdc6} in
+///      {_launch}, and that is a `vm.deal` straight to the backend which never
+///      enters the shim, nor the precompile the shim stands in for. Every other
+///      touch is a `balanceOf` or a `.balance` READ, and the fixture's
 ///      real/emulated table marks `balanceOf` real. The "pool holds zero USDC"
 ///      assertion is therefore not shim-dependent. {ArkPortalPrecompileProbe} in
 ///      `DeployArkInfraScript.t.sol` already established the same thing the hard
@@ -89,7 +92,12 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///          config; {ArkFeeLocker-collect} and `_splitQuote` never run here, so
 ///          nothing below shows a dollar reaching the treasury or the creator.
 ///        - NO TAX. The 100/100 bps taxes are handed to `initialize` and never
-///          charged: this file never trades.
+///          charged: this file never trades. Worth carrying to whoever prices
+///          the ladder, though, because it is a bigger term than the tick snap
+///          this file exists to measure: {ArkTaxToken-_update} takes the buy tax
+///          out of the tokens the POOL delivers (`value - taxTokens` reaches the
+///          buyer), so at 100 bps a fleet that means to END UP holding 30% of
+///          supply has to buy 30.303% gross, not 30%.
 ///        - NO NODE-LEVEL BLOCKLIST. Arc blocks native value transfers BELOW the
 ///          EVM and neither revm nor {ArcPoolFixture} reproduces that at all, so
 ///          nothing here says the treasury address can actually be paid.
@@ -120,12 +128,22 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///
     ///      That model now snaps to spacing 200 itself and prices its ladder off
     ///      the reachable FDV rather than this one, using the two numbers this
-    ///      file measured. Its snap rule is NOT the Portal's, though - it floors
-    ///      toward negative infinity where {ArkPortal-_alignToSpacing} rounds to
-    ///      nearest - so the two agree at THIS supply and FDV by arithmetic
-    ///      coincidence and can differ by a full spacing (2.02%) at others. If
-    ///      the operator changes `--plan-fdv` or `--supply`, that agreement has
-    ///      to be re-established rather than assumed.
+    ///      file measured, and it carries a faithful port of
+    ///      {ArkPortal-_alignToSpacing} - truncate toward zero, round to nearest,
+    ///      ties away - including the floor `getTickAtSqrtRatio` applies before
+    ///      alignment.
+    ///
+    ///      THIS DOCSTRING DOES NOT TRACK THAT MODEL'S BUGS, deliberately: it
+    ///      already carried one description of `wallets.mjs`'s internals that went
+    ///      stale the moment the tool was fixed, and a second would go the same
+    ///      way. What it offers instead is a REFERENCE to reconcile against.
+    ///      `pool.liquidity()` on the token0 leg, logged by
+    ///      {_assertPoolHoldsTheWholeSupplyAndNoQuote}, is the L any off-chain
+    ///      curve model has to reproduce. The usual closed form
+    ///      `supply / (1/sqrt(Pa) - 1/sqrt(Pb))` matches it to about 2e-12
+    ///      relative - and `Pa` there is the SNAPPED opening price, never the
+    ///      requested one. A model that takes its price from one and its liquidity
+    ///      from the other is pricing a curve this launch did not create.
     uint256 internal constant START_FDV = 3_000e6;
 
     /// @dev NOT specified by the rehearsal brief, so it is taken from the pad's
@@ -165,10 +183,19 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///          2 - this test's independent derivation truncates in the same two
     ///              places, and its `sqrt` is at Q192.
     ///
+    ///      A WHOLE TICK IS BUDGETED PER TRUNCATION, WHICH IS GENEROUS FOR TWO OF
+    ///      THE FOUR. Both `sqrt`s are worth at most about 6e-7 of a tick at this
+    ///      supply and FDV - the arithmetic is in the note on
+    ///      {EXPECTED_TICK_START_TOKEN0} - while the two floors really can cost a
+    ///      whole tick each. Budgeting all four alike is the cheap conservative
+    ///      unit, not a claim that all four bite.
+    ///
     ///      104 ticks is `1.0001**104 - 1` = 1.045% of price. THE FOUR TICKS OF
     ///      SLACK ARE NOT DECORATION: measured, this launch drifts 100 ticks on
-    ///      the token0 leg and 99 on the token1 leg, i.e. it sits ON the snap
-    ///      boundary. A bound of 100 would be a coin flip on rounding.
+    ///      the token0 leg and 99 on the token1 leg, so it SATURATES the
+    ///      half-spacing term exactly. A bound of 100 would leave the two floors
+    ///      no room at all: let the Portal's derivation and this one land either
+    ///      side of an integer and the drift is 101.
     ///
     ///      DO NOT DELETE THIS AS REDUNDANT AGAINST THE EXACT PIN BELOW. The two
     ///      guard different things and neither subsumes the other. The exact pin
@@ -219,8 +246,8 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      USDC unit - so "+403,400 is a higher tick than -403,600" carries no
     ///      information about which is dearer. What actually happened:
     ///
-    ///        1. The unsnapped tick is a near-perfect mirror, ~-403,499.5 and
-    ///           ~+403,499.5, because the two legs price the same ratio inverted.
+    ///        1. The unsnapped tick is an exact mirror, -403,499.37 and
+    ///           +403,499.37, because the two legs price the same ratio inverted.
     ///        2. `getTickAtSqrtRatio` FLOORS. Both this test's Q192 derivation and
     ///           the Portal's Q128 one land on -403,500 and +403,499 - logged by
     ///           {_assertOpeningFdv} as "tick (derived here)", and the Portal's
@@ -233,14 +260,28 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///           because of the inversion in (1). Hence opposite FDV errors from
     ///           the same direction of rounding.
     ///
-    ///      SO THIS PARTICULAR REQUEST SITS ON A KNIFE EDGE. Had the Portal's
-    ///      `Math.sqrt` truncated one ulp the other way on the token0 leg, the
-    ///      floor would have been -403,499, `r` would have been -99, no rounding
-    ///      would have occurred, and the launch would have opened at -403,400 and
-    ///      an FDV of ~$3,030 instead of ~$2,970. That is a 2% swing in the
-    ///      operator's entry price decided by a rounding tie. It is a property of
-    ///      the (1e9 supply, $3,000) pair specifically, not of the Portal in
-    ///      general; a different requested FDV would not be this fragile.
+    ///      SO THIS REQUEST SITS ON A KNIFE EDGE - BUT NOT THE ONE IT LOOKS LIKE,
+    ///      AND NOT ONE ANY TRUNCATION DECIDES. The unsnapped tick is -403,499.37,
+    ///      which sits 0.37 TICKS from the -403,499 boundary that would flip the
+    ///      token0 leg to -403,400. One ulp of the Portal's `Math.sqrt` at Q128 is
+    ///      about 6e-7 of a tick here (the root is ~3.2e10, so one ulp is ~3.1e-11
+    ///      in the root and twice that in price, against 1e-4 of price per tick).
+    ///      The margin is five orders of magnitude wider than the rounding. No
+    ///      plausible change to the arithmetic moves this launch.
+    ///
+    ///      WHAT IS ACTUALLY FRAGILE IS THE REQUESTED FDV. For any non-integer
+    ///      unsnapped tick `t`, `floor(-t) == -floor(t) - 1`, so the two legs hand
+    ///      `_alignToSpacing` inputs one tick apart - and it maps them to mirrored
+    ///      multiples anyway, EXCEPT while that one-tick offset straddles the snap
+    ///      boundary. That is one tick in every 200: 0.5% of requested FDVs, and
+    ///      a scan of two whole 200-tick periods puts it at 0.499%. At a 1e9
+    ///      supply the split window is $2,999.810258 to $3,000.110239, thirty
+    ///      cents wide, and the operator's round number landed inside it.
+    ///
+    ///      SO THE COIN FLIP IS AVOIDABLE BY MOVING THE REQUEST, not by changing
+    ///      anything in the Portal. Ask for $2,950 and BOTH legs open at
+    ///      $2,969.963132; ask for $3,050 and BOTH open at $3,029.957337. Only
+    ///      $3,000 itself has to be launched without knowing the entry price.
     int24 internal constant EXPECTED_TICK_START_TOKEN0 = -403_600;
     int24 internal constant EXPECTED_TICK_START_TOKEN1 = 403_400;
 
@@ -326,16 +367,29 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      VALUES, which is a different claim: that one is about the code, this
     ///      one is about the operator's choice.
     ///
-    ///      THE THREE BPS FIGURES ARE WRITTEN OUT AS LITERALS, NOT AS THIS
-    ///      FILE'S OWN CONSTANTS, and that is the entire point of the test.
-    ///      {ARK_FEE_BPS} and friends are what was fed to the constructor, so
-    ///      asserting the Portal against them proves the argument arrived and
-    ///      nothing about whether it was the right argument. Substituting the
-    ///      constants here would turn a check on the operator's choice into a
-    ///      tautology. Change these only alongside a decision to launch with
-    ///      different numbers.
+    ///      ALL FOUR VALUES ARE WRITTEN OUT AS LITERALS, NOT AS THIS FILE'S OWN
+    ///      CONSTANTS, and that is the entire point of the test. {TREASURY},
+    ///      {ARK_FEE_BPS} and friends are what {_infraConfig} fed to the
+    ///      constructor, so asserting the Portal against them proves the argument
+    ///      arrived and nothing about whether it was the right argument.
+    ///      Substituting the constants here would turn a check on the operator's
+    ///      choice into a tautology. Change these only alongside a decision to
+    ///      launch with different numbers.
+    ///
+    ///      THE ADDRESS IS THE ONE THAT MATTERS MOST and it was the one written
+    ///      as `TREASURY` until an adversarial pass perturbed the constant and
+    ///      watched every launch test stay green. It is the destination of both
+    ///      revenue streams; a wrong value here is not a failed launch, it is a
+    ///      launch that pays a stranger forever. `solc` rejects a mistyped hex
+    ///      literal on its checksum, so a single-nibble slip in either copy fails
+    ///      to COMPILE - but a wrong-yet-valid address does not, and only the
+    ///      duplication catches that.
     function test_theFourImmutablesAreTheOperatorsChosenValues() public view {
-        assertEq(portal.treasury(), TREASURY, "treasury is not the operator's address");
+        assertEq(
+            portal.treasury(),
+            0x934DEA9Ab179De155db10519aA89a8C418C50705,
+            "treasury is not the operator's address"
+        );
         assertEq(uint256(portal.arkFeeBps()), 100, "arkFeeBps is not 100");
         assertEq(uint256(portal.lockerTreasuryBps()), 1_000, "lockerTreasuryBps is not 1000");
         assertEq(uint256(portal.devBuyMaxBps()), 10_000, "devBuyMaxBps is not 10000");

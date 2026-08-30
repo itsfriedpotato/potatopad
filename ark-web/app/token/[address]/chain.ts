@@ -61,17 +61,20 @@ const tokenAbi = parseAbi([
 /// shared file is the wrong place to park a one-page requirement.
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16,uint16,uint16,uint8,bool)",
-  "function liquidity() view returns (uint128)",
   "function token0() view returns (address)",
   "function fee() view returns (uint24)",
 ]);
 
 const erc20BalanceAbi = parseAbi(["function balanceOf(address) view returns (uint256)"]);
 
-/// Multicall3 answers about its own chain as well as aggregating. Asking for the
-/// block INSIDE the batch is what lets the page say "as of block N" and mean it:
-/// the number and the figures beside it came out of one `eth_call`.
-const multicall3Abi = parseAbi(["function getBlockNumber() view returns (uint256)"]);
+/// Multicall3 answers about its own chain as well as aggregating, and both of
+/// these are here so a claim can be pinned to the same `eth_call` as the figures
+/// it describes: the block for "as of block N", and the clock for the one thing
+/// on the page that is a comparison against time rather than a reading.
+const multicall3Abi = parseAbi([
+  "function getBlockNumber() view returns (uint256)",
+  "function getCurrentBlockTimestamp() view returns (uint256)",
+]);
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 const Q192 = 1n << 192n;
@@ -91,10 +94,13 @@ const Q192 = 1n << 192n;
  * fifth of the way up the address space, so roughly one token in five sorts
  * below USDC, and getting this backwards is wrong by the price squared.
  *
- * Verified against the independent implementation in
- * contracts-ark/tools/arc-tokens.mjs (`usdcPerTokenX18`), on live pool state for
- * 0x8bcb...a4f0, which is a token1 pair and so exercises the inverted branch:
- * both produce 2515011312819888644023 from the same sqrtPriceX96.
+ * Checked against the independent implementation in
+ * contracts-ark/tools/arc-tokens.mjs (`usdcPerTokenX18`) by feeding both the
+ * same live sqrtPriceX96: identical bigints on a token0 pool, on a token1 pool
+ * (the inverted branch), and at 6 decimals as well as 18. No literal is quoted
+ * here on purpose - a pool's price moves, so a pinned figure stops reproducing
+ * within the hour and starts reading as a defect rather than a snapshot. To
+ * repeat it, call both functions on one sqrtPriceX96 and compare.
  */
 function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: number): bigint {
   if (sqrtPriceX96 <= 0n) return 0n;
@@ -112,24 +118,30 @@ function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: n
 /// component, where a bigint cannot go, and the rest are formatted by helpers
 /// that take strings. Keeping one representation means no call site has to
 /// remember which is which.
-export type PoolRead = {
-  pool: Address;
-  /// The pool's own fee tier, read rather than assumed. ArkPortal opens every
-  /// launch at 10000, but that is the Portal's constant, not this pool's.
-  fee: number;
-  tokenIsToken0: boolean;
-  /// Null when the pool has never been initialized, which is a real state and
-  /// not the same as a price of zero.
-  priceUsdc6X18: string | null;
-  marketCapUsdc6: string | null;
-  /// USDC actually sitting in the pool contract, in the 6dp view. A launch opens
-  /// single-sided, so a token nobody has bought yet holds none of it, and that
-  /// zero is a true reading rather than a failure.
-  liquidityUsdc6: string;
-  /// In-range v3 liquidity. Reported because it is what the swap quote is
-  /// computed against; it is not a dollar figure and is never formatted as one.
-  activeLiquidity: string;
-};
+export type PoolRead =
+  | {
+      kind: "ok";
+      pool: Address;
+      /// The pool's own fee tier, read rather than assumed. ArkPortal opens every
+      /// launch at 10000, but that is the Portal's constant, not this pool's.
+      fee: number;
+      /// Null when the pool has never been initialized, which is a real state and
+      /// not the same as a price of zero.
+      priceUsdc6X18: string | null;
+      marketCapUsdc6: string | null;
+      /// USDC actually sitting in the pool contract, in the 6dp view. A launch opens
+      /// single-sided, so a token nobody has bought yet holds none of it, and that
+      /// zero is a true reading rather than a failure.
+      liquidityUsdc6: string;
+    }
+  /// `mainPool()` answered, and its answer was the zero address. WE LOOKED. The
+  /// page must not print "we did not manage to look" over this, which is the
+  /// same unreadable-versus-absent distinction TokenRead draws at the top level,
+  /// missed one level down.
+  | {kind: "unset"}
+  /// A pool address we could not read: the RPC failed, or a call in the batch
+  /// did. Says nothing about the pool.
+  | {kind: "unreadable"};
 
 export type TokenRead =
   /// The URL segment is not 40 hex characters. Separated from the miss below
@@ -172,12 +184,20 @@ export type TokenRead =
       /// base units - not USDC, and never to be handed to formatUsd.
       accumulatedTax: string | null;
       /// Unix seconds after which currentTaxes() returns (0, 0). Zero means the
-      /// tax is permanent. Null when the read failed.
+      /// tax is permanent. Null when the read failed, which is NOT the same as
+      /// zero: the live tokenImpl is old enough that logo() reverts on it, so a
+      /// getter answering nothing is a live possibility rather than a defensive
+      /// one, and "no tax window" is a claim that needs a reading behind it.
       taxExpiry: string | null;
-      /// Null when mainPool() is unset or the pool could not be read. The page
-      /// renders the absence rather than zeros.
-      poolRead: PoolRead | null;
-      /// Present whenever poolRead is: the block the whole batch was answered at.
+      /// The chain's own clock, from the SAME eth_call as currentTaxes(). It
+      /// exists for exactly one comparison - has taxExpiry passed - and that
+      /// comparison is only sound against the clock the token answered under.
+      /// Null when Multicall3 did not answer, and the page then declines to say
+      /// which side of the expiry it is on rather than guessing.
+      chainTime: string | null;
+      poolRead: PoolRead;
+      /// The block the pool batch was answered at. Null when there was no pool
+      /// batch, or when Multicall3's own entry in it failed.
       block: string | null;
     };
 
@@ -226,8 +246,10 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   const creator = launch[0];
   if (creator === ZERO) return {kind: "not-a-launch", address};
 
-  // Round 2. One eth_call through Multicall3, so the ten answers describe one
-  // block rather than ten moments.
+  // Round 2. One eth_call through Multicall3, so the eleven answers describe one
+  // block rather than eleven moments. The clock is APPENDED rather than slotted
+  // in beside taxExpiry: everything above it is positional, and the required-
+  // seven gate below counts on that order.
   const t = {address, abi: tokenAbi} as const;
   let token;
   try {
@@ -244,13 +266,19 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         {...t, functionName: "logo"},
         {...t, functionName: "accumulatedTax"},
         {...t, functionName: "taxExpiry"},
+        {
+          address: pc.chain.contracts.multicall3.address,
+          abi: multicall3Abi,
+          functionName: "getCurrentBlockTimestamp",
+        },
       ],
     });
   } catch {
     return {kind: "unreadable", address};
   }
 
-  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, accruedR, expiryR] = token;
+  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, accruedR, expiryR, nowR] =
+    token;
 
   // The required seven. A launch that cannot answer these is not something to
   // render half of: without decimals and supply there is no price and no market
@@ -299,9 +327,10 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     graduated: graduatedR.result,
     accumulatedTax: accruedR.status === "success" ? accruedR.result.toString() : null,
     taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
+    chainTime: nowR.status === "success" ? nowR.result.toString() : null,
   };
 
-  if (mainPool === ZERO) return {...base, poolRead: null, block: null};
+  if (mainPool === ZERO) return {...base, poolRead: {kind: "unset"}, block: null};
 
   // Round 3. Price, depth and the block they were taken at, together in one
   // call. The pool is mainPool() from the token itself, which setMainPool has
@@ -313,7 +342,6 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       allowFailure: true,
       contracts: [
         {...p, functionName: "slot0"},
-        {...p, functionName: "liquidity"},
         {...p, functionName: "token0"},
         {...p, functionName: "fee"},
         {address: USDC, abi: erc20BalanceAbi, functionName: "balanceOf", args: [mainPool]},
@@ -325,40 +353,43 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       ],
     });
   } catch {
-    return {...base, poolRead: null, block: null};
+    return {...base, poolRead: {kind: "unreadable"}, block: null};
   }
 
-  const [slot0R, liqR, token0R, feeR, depthR, blockR] = pool;
+  // `liquidity()` is deliberately NOT read. Nothing on this page renders in-range
+  // v3 liquidity, and TradePanel reads its own live copy because a quote off a
+  // server-render's depth is a quote off a stale pool. A field carried here that
+  // no caller reads is a comment waiting to go stale about it.
+  const [slot0R, token0R, feeR, depthR, blockR] = pool;
   if (
     slot0R.status !== "success" ||
-    liqR.status !== "success" ||
     token0R.status !== "success" ||
     feeR.status !== "success" ||
     depthR.status !== "success"
   ) {
-    return {...base, poolRead: null, block: null};
+    return {...base, poolRead: {kind: "unreadable"}, block: null};
   }
 
   const sqrtPriceX96 = slot0R.result[0];
   const tokenIsToken0 = token0R.result.toLowerCase() === address;
   const price = priceUsdc6X18(sqrtPriceX96, tokenIsToken0, decimals);
   // Market cap from the same price the header prints, so the two can never
-  // disagree. Cross-checked against the direct route
-  // (sqrtP^2 * supply / 2^192) on live state; both give 2515011312819.
+  // disagree, and a reader can divide one by the other and land on the supply.
+  // Cross-checked on live state against the direct route,
+  // sqrtP^2 * supply / 2^192, which never forms a per-token price at all.
   const cap = (supplyR.result * price) / 10n ** (BigInt(decimals) + 18n);
 
   return {
     ...base,
     poolRead: {
+      kind: "ok",
       pool: mainPool,
       fee: Number(feeR.result),
-      tokenIsToken0,
       // A pool that was never initialized has sqrtPriceX96 == 0 and therefore no
       // price at all. Zero would render as "$0.00", a price nobody quoted.
       priceUsdc6X18: price === 0n ? null : price.toString(),
       marketCapUsdc6: price === 0n ? null : cap.toString(),
       liquidityUsdc6: depthR.result.toString(),
-      activeLiquidity: liqR.result.toString(),
     },
     block: blockR.status === "success" ? blockR.result.toString() : null,
   };

@@ -50,7 +50,6 @@ const POOL = {
   sqrtPriceX96: 1761001850485651927389308237810569834n,
   liquidity: 1740947843584580615n,
   feePpm: 10_000, // the 1% tier, in Uniswap's hundredths-of-a-bip units
-  usdcIsToken0: true,
 };
 
 /// The same pool's price as published by contracts-ark/tools/arc-tokens.mjs into
@@ -306,6 +305,12 @@ describe("quoteExactInput", () => {
     }
   });
 
+  /**
+   * The shape of the guard, not proof of it. Two of these rows come out at zero
+   * with the guard deleted: a buy at zero liquidity divides by a denominator
+   * that is still non-zero, and -1 is floored back to 0 by the fee multiply. The
+   * two tests below are the ones that actually hold the guard in place.
+   */
   it("returns nothing rather than dividing by zero on empty inputs", () => {
     const dead = [
       quoteExactInput(0n, true, POOL.sqrtPriceX96, POOL.liquidity, POOL.feePpm),
@@ -315,6 +320,62 @@ describe("quoteExactInput", () => {
       quoteExactInput(ONE_DOLLAR, false, 0n, POOL.liquidity, POOL.feePpm),
     ];
     for (const {amountOut} of dead) assert.equal(amountOut, 0n);
+  });
+
+  /**
+   * A pool with nothing in range, quoted on BOTH legs.
+   *
+   * The two branches fail differently at zero liquidity, and only one of them
+   * fails loudly. The token0-in branch divides by `L*Q96 + inAfterFee*sqrtP`,
+   * which is still non-zero, so a buy returns 0 whether the guard is there or
+   * not. The token1-in branch divides by liquidity outright, so a SELL throws
+   * RangeError: Division by zero, inside a useMemo, during a render pass.
+   *
+   * This is not a hypothetical state on a launchpad. liquidity() reports only
+   * what is in range, so a token whose price has walked out of its single LP
+   * band reports zero, and the first person to open the panel and type a sell
+   * amount gets a blank component instead of a quote.
+   */
+  it("survives a pool with no in-range liquidity on both legs", () => {
+    for (const zeroForOne of [true, false]) {
+      const {amountOut, sqrtPriceAfter} = quoteExactInput(
+        ONE_THOUSAND_TOKENS,
+        zeroForOne,
+        POOL.sqrtPriceX96,
+        0n,
+        POOL.feePpm,
+      );
+      assert.equal(amountOut, 0n, `zeroForOne=${zeroForOne}`);
+      // Unmoved, so a caller chaining quotes cannot walk the price on a dead pool.
+      assert.equal(sqrtPriceAfter, POOL.sqrtPriceX96);
+    }
+  });
+
+  /**
+   * A negative amount quotes nothing, rather than a negative fill.
+   *
+   * -1 does not prove this and never did: the 1% fee multiply floors it back to
+   * 0, so that row passes with the guard deleted. -$5 does not floor. With the
+   * guard gone the token0-in branch answers -2445.643234330170676150 tokens and
+   * the panel renders a negative fill with a live Swap button under it; the
+   * token1-in branch is negative too.
+   *
+   * Nothing reaches this from the UI today, because both panels strip their
+   * input to digits and a dot. That filter is the first line and this guard is
+   * the second, and the second is the one that survives someone allowing a
+   * paste, a locale minus, or a programmatic setAmount.
+   */
+  it("quotes nothing for a negative amount, not a negative fill", () => {
+    for (const zeroForOne of [true, false]) {
+      const {amountOut} = quoteExactInput(
+        -5n * ONE_DOLLAR,
+        zeroForOne,
+        POOL.sqrtPriceX96,
+        POOL.liquidity,
+        POOL.feePpm,
+      );
+      assert.equal(amountOut, 0n, `zeroForOne=${zeroForOne}`);
+    }
   });
 });
 
@@ -382,7 +443,7 @@ describe("impactBps", () => {
    * those at 124.8 bps and 1122.2 bps. The integer division floors the ratio,
    * which rounds the impact up, hence 125 and 1123.
    */
-  it("scales with size, not with the fee tier", () => {
+  it("scales with the size of the trade", () => {
     assert.equal(buy(1_000n * ONE_DOLLAR).bps, 125);
     assert.equal(buy(10_000n * ONE_DOLLAR).bps, 1123);
     assert.ok(buy(ONE_DOLLAR).bps < buy(1_000n * ONE_DOLLAR).bps);
@@ -407,6 +468,25 @@ describe("impactBps", () => {
     // A fill better than spot cannot happen, but if one is passed in the answer
     // is 0 rather than a negative percentage rendered into the panel.
     assert.equal(impactBps(ONE_DOLLAR, 10n ** 30n, POOL.sqrtPriceX96, true, POOL.feePpm), 0);
+  });
+
+  /**
+   * The one input that reaches the spot-is-zero guard.
+   *
+   * One raw token unit in: the 1% fee floors inAfterFee to 0, so the benchmark
+   * the fill is measured against is 0, and without the guard the next line is
+   * `(amountOut * 10_000n) / 0n`, a RangeError out of a render.
+   *
+   * HONESTLY: the panels cannot produce this pair. They only ever hand impactBps
+   * an amountOut that quoteExactInput just returned from the same state, and the
+   * quoter floors to zero wherever the benchmark does, so the amountOut<=0 exit
+   * fires first. The guard is defence for the signature, which takes amountIn
+   * and amountOut as independent arguments: pair a fill with a price it did not
+   * come from and this is the line that catches it. Pinned so it cannot be
+   * removed as dead code by someone who only checked the panel call sites.
+   */
+  it("returns zero instead of dividing by a benchmark that floored to nothing", () => {
+    assert.equal(impactBps(1n, 1n, POOL.sqrtPriceX96, false, POOL.feePpm), 0);
   });
 });
 
@@ -576,16 +656,30 @@ describe("swap callers", () => {
     return out;
   }
 
+  /// Only the blocks that actually send the swap. A panel is free to send other
+  /// transactions; every rule below is about the router call.
+  function swapBlocks(file: string): string[] {
+    const blocks = sendBlocks(readFileSync(file, "utf8")).filter(
+      (b) => b.includes("encodeExactInputSingle") || b.includes("SWAP_ROUTER"),
+    );
+    assert.ok(blocks.length > 0, `no swap sendTransaction found in ${file}`);
+    return blocks;
+  }
+
   it("never sends value with a swap", () => {
+    let checked = 0;
     for (const file of CALLERS) {
-      const blocks = sendBlocks(readFileSync(file, "utf8"));
-      assert.ok(blocks.length > 0, `no sendTransaction found in ${file}`);
+      const blocks = swapBlocks(file);
       for (const block of blocks) {
-        assert.ok(/to:\s*SWAP_ROUTER/.test(block), `sendTransaction not aimed at the router in ${file}`);
-        const values = [...block.matchAll(/\bvalue:\s*([^,\n}]+)/g)].map((m) => m[1].trim());
-        assert.deepEqual(values, ["0n"], `non-zero value in ${file}`);
+        checked++;
+        // Omitting value entirely is the safest form and passes here. Only a
+        // stated non-zero value fails, which is the one that burns USDC.
+        for (const [, v] of block.matchAll(/\bvalue:\s*([^,\n}]+)/g)) {
+          assert.equal(v.trim(), "0n", `non-zero value on the swap in ${file}`);
+        }
       }
     }
+    assert.ok(checked >= 2, `expected both panels, checked ${checked} swap calls`);
   });
 
   it("never calls a wrapped-native router path", () => {
@@ -596,13 +690,159 @@ describe("swap callers", () => {
     }
   });
 
-  it("approves and swaps through the exported router address", () => {
+  /**
+   * The swap goes TO the router, and the approval goes to the same router.
+   *
+   * An earlier version of this asserted only that the file mentioned
+   * SWAP_ROUTER somewhere, which the import line satisfies on its own: the
+   * `to:` could be replaced with any address and the test stayed green. So this
+   * reads the field, not the file.
+   *
+   * Approve-here-swap-there is the other half. Both are spelled SWAP_ROUTER
+   * today; if one of them is ever changed alone, the approval lands on a
+   * contract that will not spend it and every swap reverts on allowance.
+   */
+  it("sends the swap, and the approval, to the exported router", () => {
+    let checked = 0;
     for (const file of CALLERS) {
-      assert.ok(readFileSync(file, "utf8").includes("SWAP_ROUTER"), `${file} hardcodes a router`);
+      const src = readFileSync(file, "utf8");
+      for (const block of swapBlocks(file)) {
+        const to = /\bto:\s*([^,\n}]+)/.exec(block);
+        assert.ok(to, `no to: on the swap in ${file}`);
+        assert.equal(to[1].trim(), "SWAP_ROUTER", `${file} sends the swap elsewhere`);
+        checked++;
+      }
+      // The approve, and the allowance read that decides whether to send one.
+      assert.match(src, /functionName:\s*"approve",\s*\n\s*args:\s*\[SWAP_ROUTER,/, file);
+      assert.match(src, /functionName:\s*"allowance",\s*\n\s*args:\s*\[account,\s*SWAP_ROUTER\]/, file);
     }
-    assert.ok(CALLERS.length >= 2);
+    assert.ok(checked >= 2, `expected both panels, checked ${checked}`);
     // And the exported address is the SwapRouter02 that lib/arc.ts names.
     assert.equal(SWAP_ROUTER, "0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77");
+  });
+
+  /**
+   * Lift a `const <name> = <expr>;` out of a panel and hand back the expression.
+   *
+   * The panels are client components. node:test cannot render one, and importing
+   * one drags in React, wagmi and the whole app graph for the sake of two lines.
+   * But the two lines that matter most here are pure expressions over locals, so
+   * they can be lifted and evaluated on their own against stub inputs. That
+   * tests what the expression MEANS rather than how it is spelled: a refactor
+   * from the ternary to `buying === state.usdcIsToken0` passes, an inversion
+   * does not, and a string comparison could not tell those apart.
+   *
+   * If a panel stops declaring the binding, this throws. That is the right way
+   * to fail: it says the seam moved and the test has to follow, instead of
+   * quietly certifying a line that is no longer there.
+   */
+  function expressionFor(file: string, name: string): string {
+    const m = new RegExp(`\\bconst ${name}\\s*=\\s*([^;]+);`).exec(readFileSync(file, "utf8"));
+    assert.ok(m, `no "const ${name} = ..." in ${file}`);
+    return m[1];
+  }
+
+  function evaluate(expr: string, scope: Record<string, unknown>): unknown {
+    const keys = Object.keys(scope);
+    return new Function(...keys, `return (${expr});`)(...keys.map((k) => scope[k]));
+  }
+
+  /**
+   * DIRECTION, which is the most expensive line in the app.
+   *
+   * zeroForOne means token0 is what goes IN. A buy spends USDC and a sell spends
+   * the token, and roughly one Ark token in five sorts below USDC, so the answer
+   * is not a constant: it is zeroForOne === (buying === usdcIsToken0).
+   *
+   * All four rows are enumerated because the two arms of the ternary invert
+   * independently. Flipping only the sell arm leaves every buy correct, so a
+   * developer clicking through the app sees a working panel and a broken one
+   * only for people selling a token that happens to sort the other way.
+   *
+   * Both branches of quoteExactInput were already covered. Nothing checked that
+   * the app picks the right one, which is where the error actually happens.
+   */
+  it("sends every buy and sell into the pool in the right direction", () => {
+    for (const file of CALLERS) {
+      const expr = expressionFor(file, "zeroForOne");
+      for (const buying of [true, false]) {
+        for (const usdcIsToken0 of [true, false]) {
+          assert.equal(
+            evaluate(expr, {buying, state: {usdcIsToken0}}),
+            buying === usdcIsToken0,
+            `${file}: buying=${buying} usdcIsToken0=${usdcIsToken0}`,
+          );
+        }
+      }
+    }
+  });
+
+  /**
+   * The same rule, priced, so "wrong by the price squared" is a number.
+   *
+   * One $1 buy against the Architects fixture, run twice: once as the pool
+   * really sorts, and once mirrored, which is the layout the other fifth of
+   * tokens have. Mirroring inverts the price, so sqrtP becomes Q96^2/sqrtP,
+   * while L = sqrt(x*y) is unchanged.
+   *
+   * The direction the panel picks pays 489.0915 tokens in BOTH layouts, to
+   * within the truncation of the mirrored sqrt price. The other direction pays
+   * 0 in both: at a $0.002 price the reciprocal is out by a factor of about
+   * 240,000, and $0.99 of the wrong token moves this pool so little that the
+   * fill rounds away entirely. Not a bad quote, no quote.
+   */
+  it("prices a buy the same whichever side of USDC the token sorts on", () => {
+    const mirrored = (Q96 * Q96) / POOL.sqrtPriceX96;
+    for (const file of CALLERS) {
+      const expr = expressionFor(file, "zeroForOne");
+      for (const [usdcIsToken0, sqrtP] of [
+        [true, POOL.sqrtPriceX96],
+        [false, mirrored],
+      ] as const) {
+        const zeroForOne = evaluate(expr, {buying: true, state: {usdcIsToken0}}) as boolean;
+        const {amountOut} = quoteExactInput(ONE_DOLLAR, zeroForOne, sqrtP, POOL.liquidity, POOL.feePpm);
+        assert.ok(
+          amountOut > 489n * 10n ** 18n && amountOut < 490n * 10n ** 18n,
+          `${file} usdcIsToken0=${usdcIsToken0}: got ${amountOut}, expected about 489.09 tokens`,
+        );
+        const {amountOut: inverted} = quoteExactInput(
+          ONE_DOLLAR,
+          !zeroForOne,
+          sqrtP,
+          POOL.liquidity,
+          POOL.feePpm,
+        );
+        assert.equal(inverted, 0n, `the inverted direction should be unusable, got ${inverted}`);
+      }
+    }
+  });
+
+  /**
+   * The buy side spends through the gas buffer, not the raw balance.
+   *
+   * USDC is the gas token on Arc, so a Max buy for the whole balance leaves
+   * nothing to pay for its own transaction. maxSpendable is unit-tested above,
+   * which proves what it returns and says nothing about whether the panel still
+   * calls it: dropping it here is invisible to those tests, and visible to a
+   * user only as a swap that fails after they approved.
+   *
+   * The stub is deliberately NOT the real maxSpendable. It subtracts 7, a
+   * number the raw balance cannot equal, so `spendable = balance` cannot pass by
+   * coincidence. Selling spends the token, which is not the gas token, so no
+   * buffer applies there and the raw balance is correct.
+   */
+  it("routes the buy side through the gas buffer and the sell side around it", () => {
+    const maxSpendableStub = (b: bigint) => b - 7n;
+    for (const file of CALLERS) {
+      const expr = expressionFor(file, "spendable");
+      const at = (balance: bigint | null, buying: boolean) =>
+        evaluate(expr, {balance, buying, maxSpendable: maxSpendableStub});
+      assert.equal(at(1_000_000n, true), 999_993n, `${file} buys off the raw balance`);
+      assert.equal(at(1_000_000n, false), 1_000_000n, `${file} buffers the sell side`);
+      // An unread balance stays unknown. Rendering it as 0 would tell someone
+      // holding a balance that they hold nothing.
+      assert.equal(at(null, true), null, `${file} turns an unknown balance into a number`);
+    }
   });
 });
 

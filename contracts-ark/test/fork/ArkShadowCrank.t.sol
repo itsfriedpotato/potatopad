@@ -75,10 +75,13 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 ///      un-journaled `vm.deal`, and routes failing swaps through
 ///      {ArcPoolFixture-callAndRollBack}. That hazard does not reach this file.
 ///      Exactly two errors are expected anywhere in it -
-///      `BelowSwapBackThreshold` and `NothingToClaim` - and both are raised by a
-///      comparison against storage before any pool is touched, so there is
-///      nothing un-journaled to roll back and a snapshot would only add noise.
-///      No test here expects a SWAP to fail.
+///      `BelowSwapBackThreshold` and `NothingToClaim` - and both are raised
+///      before any USDC moves: `NothingToClaim` off a storage read alone,
+///      `BelowSwapBackThreshold` after ONE view call on the pool (`slot0`,
+///      inside {ArkTaxToken-_sellAccumulated}, before it even reads
+///      `liquidity()`) and before the swap. So there is nothing un-journaled to
+///      roll back and a snapshot would only add noise. No test here expects a
+///      SWAP to fail.
 ///
 ///      WHAT THIS FILE CANNOT PROVE, stated as prominently as what it can:
 ///
@@ -106,13 +109,57 @@ contract ArkShadowCrankTest is ArcPoolFixture {
                   THE DEPLOYED PORTAL'S IMMUTABLES, COPIED
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev Read off the live Portal at 0x31198FF0... and recorded in
-    ///      DEPLOYED.md. There is no setter for any of them, so if these three
-    ///      numbers are wrong here the whole file is measuring a Portal that
-    ///      does not exist.
+    /// @dev The live Portal's own values, recorded in DEPLOYED.md, and
+    ///      {test_theDeployedPortalCarriesTheRatesThisFileAssumes} reads them
+    ///      back off chain rather than trusting this block.
+    ///
+    ///      THAT TEST IS NOT DECORATION, because the rest of this file cannot do
+    ///      the same thing. The Portal landed at block 18,298,472 and
+    ///      {ArcPoolFixture-FORK_BLOCK} is 18,050,000, so at the block every
+    ///      OTHER test here runs on, the deployed Portal DOES NOT EXIST - its
+    ///      `extcodesize` is zero, asserted - and {setUp} builds its own Portal
+    ///      out of these three constants instead.
+    ///
+    ///      WHICH MEANS THE SPLIT TESTS DO NOT PIN THE RATES. `setUp` constructs
+    ///      a Portal FROM these numbers and {_assertTaxSplitToTheWei} and
+    ///      {_assertLockerSplit} then compute their expectations from the SAME
+    ///      numbers, so both sides move together. Verified by doing it rather
+    ///      than reasoned about:
+    ///
+    ///        - `ARK_FEE_BPS = 200`: both
+    ///          {test_everyWeiAfterTheProtocolFeeReachesTheCreator_tokenIsToken0}
+    ///          and its token1 twin still pass, at a 2% protocol fee. The only
+    ///          test that noticed was
+    ///          {test_bucketArithmeticIsExactAtCreatorBps10000}, and it noticed
+    ///          by ACCIDENT - its `fee * 100 == amount - 1` line happens to
+    ///          encode the 1-in-100 ratio - so it failed saying "the protocol
+    ///          fee did not truncate", which names the wrong cause entirely.
+    ///        - `LOCKER_TREASURY_BPS = 3000`: NOTHING failed. A test called
+    ///          `test_lpFeesSplitTenNinety` passed on a 30/70 split.
+    ///
+    ///      What those tests DO establish is the plumbing, and it is worth
+    ///      having: that the Portal's fee reaches the processor at all, that it
+    ///      is applied to the right BASE (proceeds less the bounty, not
+    ///      proceeds), that it lands at the TREASURY with the remainder at the
+    ///      creator, and that the locker's two legs are not swapped. The RATES
+    ///      themselves are pinned in exactly one place, and it is the live read.
     uint16 internal constant ARK_FEE_BPS = 100; // 1% of the tax stream
     uint16 internal constant LOCKER_TREASURY_BPS = 1_000; // 10% of LP fees
     uint16 internal constant DEV_BUY_MAX_BPS = 10_000; // no cap
+
+    /// @dev The Portal on Arc mainnet, and the treasury it pays. Both from
+    ///      DEPLOYED.md, both read back in the test named above.
+    address internal constant DEPLOYED_PORTAL = 0x31198FF00ADE358Ce533e8eA728e25E4810d5756;
+    address internal constant DEPLOYED_TREASURY = 0x934DEA9Ab179De155db10519aA89a8C418C50705;
+
+    /// @dev A block after the Portal's deploy at 18,298,472, and settled a few
+    ///      thousand behind the head at the time of writing.
+    ///
+    ///      A SECOND FORK rather than a move of {ArcPoolFixture-FORK_BLOCK}.
+    ///      That constant is shared by every fork suite in this repo, and moving
+    ///      it re-prices every live pool all of them trade against - a change
+    ///      with a much wider blast radius than the one fact it would buy here.
+    uint256 internal constant DEPLOYED_PORTAL_BLOCK = 18_300_000;
 
     /*//////////////////////////////////////////////////////////////
                             THE LAUNCH ITSELF
@@ -210,6 +257,57 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     }
 
     /*//////////////////////////////////////////////////////////////
+              0 - THE CONFIG THIS FILE CLAIMS TO BE MEASURING
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev THE ONE TEST HERE THAT READS THE REAL DEPLOYMENT.
+    ///
+    ///      Every other test measures the Portal {setUp} builds out of the
+    ///      constants above, which makes all of them self-consistent about the
+    ///      rates by construction - see the note on those constants for the
+    ///      perturbation that shows it. This is what stops the file's premise
+    ///      being a transcription exercise: it forks at a block where the
+    ///      deployed Portal exists and reads its immutables back. If DEPLOYED.md
+    ///      is wrong, or a second Portal is deployed and the address moves, this
+    ///      is the test that fails, and every "to the wei" figure in this file is
+    ///      then a figure about a Portal nobody is launching through.
+    ///
+    ///      A read at one block is a read at every later block: there is no
+    ///      setter for any of the four, no owner, and no upgrade path.
+    function test_theDeployedPortalCarriesTheRatesThisFileAssumes() public {
+        // The premise, made falsifiable. At the block the rest of this file runs
+        // on, the address DEPLOYED.md names is EMPTY - which is exactly why the
+        // constants above are copied rather than read. If {ArcPoolFixture} ever
+        // moves FORK_BLOCK past the deployment, this line fails and tells the
+        // next reader to stop copying and start reading.
+        assertEq(
+            DEPLOYED_PORTAL.code.length,
+            0,
+            "the deployed Portal now has code at FORK_BLOCK: read its immutables rather than copying them"
+        );
+
+        // envString, not rpcUrl: the same accessor {ArcPoolFixture-setUpArcFork}
+        // uses, so a working fork there is a working fork here.
+        vm.createSelectFork(vm.envString("ARC_RPC_URL"), DEPLOYED_PORTAL_BLOCK);
+        assertEq(block.chainid, Arc.CHAIN_ID, "the second fork is not Arc mainnet");
+        assertGt(DEPLOYED_PORTAL.code.length, 0, "no contract at the address DEPLOYED.md names");
+
+        ArkPortal live = ArkPortal(DEPLOYED_PORTAL);
+        assertEq(uint256(live.arkFeeBps()), uint256(ARK_FEE_BPS), "the live Portal's protocol fee is not 1%");
+        assertEq(
+            uint256(live.lockerTreasuryBps()),
+            uint256(LOCKER_TREASURY_BPS),
+            "the live Portal's LP-fee cut is not 10%"
+        );
+        assertEq(
+            uint256(live.devBuyMaxBps()), uint256(DEV_BUY_MAX_BPS), "the live Portal caps dev buys after all"
+        );
+        assertEq(
+            live.treasury(), DEPLOYED_TREASURY, "the live Portal pays a treasury this file does not name"
+        );
+    }
+
+    /*//////////////////////////////////////////////////////////////
         1 - SWAPBACK: DOES IT FIRE, AND IS THE BOUNTY WORTH ANYONE'S TIME
     //////////////////////////////////////////////////////////////*/
 
@@ -241,10 +339,14 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      Two things this measurement gets right that a back-of-envelope one
     ///      does not:
     ///
-    ///        - The bounty is 0.5% of REALISED proceeds, not of the $10 trigger.
-    ///          A slice priced at $10 of spot fills for less than $10 after the
-    ///          pool's 1% fee and its own impact, so "$0.05" is an upper bound
-    ///          that is never reached.
+    ///        - The bounty is 0.5% of REALISED proceeds, not of the $10 trigger,
+    ///          and it lands either side of $0.05. A slice priced at exactly $10
+    ///          of spot fills for LESS than $10 after the pool's 1% fee and its
+    ///          own impact. But nobody arrives at exactly the trigger - tax
+    ///          accrues one whole trade at a time, so the pot OVERSHOOTS - and
+    ///          {test_theBountyAtTheTriggerIsTheMarginalDecision} measures
+    ///          $0.052100 on a pot that crossed $10 one $20 buy earlier. "$0.05"
+    ///          is the scale of the thing, not a ceiling on it.
     ///        - `gasleft()` bracketing measures the CALL. A transaction also
     ///          costs 21,000 plus calldata before it reaches the first opcode,
     ///          and at these sizes that is a third of the bill.
@@ -324,12 +426,27 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///
     ///      It also measures the SECOND swap-back, which is TWICE AS CHEAP, and
     ///      the reason is worth naming because it changes which number to quote.
-    ///      The first swap-back on a launch pays for everything that has never
-    ///      been written: four processor buckets and two counters going from
-    ///      zero to non-zero at 22,100 gas each instead of 5,000, plus 25,000 of
-    ///      account creation on each of the two destinations that have never
-    ///      held a balance. All of it is a ONE-OFF per launch. Quoting the first
-    ///      call as the running cost roughly doubles a keeper's apparent bill.
+    ///      The premium is ~176k gas, and the part of it that is certain is
+    ///      MEASURED here rather than reasoned about: the test cranks once with
+    ///      the three accounts that receive native for the first time already
+    ///      created, rolls that back, and cranks again with them empty as they
+    ///      really are. That single change accounts for 80,010 of the premium.
+    ///      Those three are `creatorWallet`, `treasury`, and the keeper
+    ///      collecting its first bounty, and it is a one-off per launch.
+    ///
+    ///      WHAT THE PREMIUM IS NOT is the four tax buckets warming up. An
+    ///      earlier version of this note said it was, and it does not survive
+    ///      reading {ArkTaxProcessor-dispatch}: that function debits every
+    ///      bucket back to ZERO at the end of every swap-back, so `creatorBucket`
+    ///      and `treasuryBucket` go zero-to-non-zero on EVERY call and are not a
+    ///      one-off at all - while at this allocation `burnBucket` and
+    ///      `dividendBucket` are written zero-to-zero every call and never pay
+    ///      the 20,000 either. The counter that genuinely warms once is
+    ///      `totalReceivedNative18`. The remaining ~96k of the premium is cold
+    ///      storage on first touch and is not decomposed here.
+    ///
+    ///      Quoting the first call as the running cost roughly doubles a
+    ///      keeper's apparent bill.
     function test_theBountyAtTheTriggerIsTheMarginalDecision() public {
         Launched memory l = _launch(true, _operatorConfig());
         ArkTaxToken tok = ArkTaxToken(payable(l.token));
@@ -343,6 +460,28 @@ contract ArkShadowCrankTest is ArcPoolFixture {
             ++buys;
         }
         assertLt(buys, 40, "the pot never reached the trigger in 40 buys of $20");
+
+        // The same crank, with the three payout accounts PRE-CREATED, measured
+        // and rolled back. Every other input to the two calls is identical by
+        // construction, so the difference between this and `first` below is
+        // account creation and nothing else.
+        //
+        // Snapshotting around a SUCCEEDING swap is safe. {ArcPoolFixture} warns
+        // that a REVERTED frame does not undo the shim's un-journaled `vm.deal`,
+        // and says in the same breath that snapshots DO capture balances.
+        // Nothing in this block reverts.
+        uint256 warmAccountsGas;
+        {
+            uint256 snap = vm.snapshotState();
+            vm.deal(creatorWallet, 1);
+            vm.deal(treasury, 1);
+            vm.deal(keeper, 1);
+            vm.prank(keeper);
+            uint256 gw = gasleft();
+            tok.swapBack();
+            warmAccountsGas = gw - gasleft() + INTRINSIC_GAS;
+            vm.revertToState(snap);
+        }
 
         Bounty memory first;
         first.potTokens = tok.accumulatedTax();
@@ -384,6 +523,20 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         console2.log("   SECOND gas incl. intrinsic      ", second.gasUsed);
         console2.log("   SECOND gas cost (usdc 1e-6)     ", ArkUnits.toUsdc6(second.costWei));
         console2.log("   SECOND bounty/gas x1000         ", (second.paid * 1000) / second.costWei);
+        console2.log("   FIRST  gas, payout accounts warm ", warmAccountsGas);
+        console2.log("   saved by pre-creating those three", first.gasUsed - warmAccountsGas);
+
+        // A FLOOR TAKEN FROM THE EVM, not a tolerance tuned until it passed. A
+        // value-bearing CALL to an account that does not exist carries a fixed
+        // 25,000 surcharge, and a launch's first swap-back makes exactly three
+        // of them. Pre-creating those accounts must therefore save at least
+        // 75,000. The measured saving is 80,010; the extra ~5,000 is not
+        // accounted for here and is not claimed to be.
+        assertGe(
+            first.gasUsed - warmAccountsGas,
+            3 * 25_000,
+            "pre-creating the three payout accounts did not save the EVM's own new-account surcharge"
+        );
 
         // Both must clear their own gas, or a quiet token has no keeper of any
         // kind and the tax pot only ever moves when the project pays for it.
@@ -564,10 +717,14 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      property of the contract instead of a property of one config.
     ///
     ///      This is also the only place in this file where the burn and dividend
-    ///      legs exist at all. The operator's config has both at zero, so
-    ///      {ArkTaxProcessor-executeBurn} is never reached by any other test
-    ///      here - which is worth knowing before trusting a sweep decision that
-    ///      simulates it.
+    ///      buckets are ever non-zero. Note what that does NOT amount to:
+    ///      {ArkTaxProcessor-executeBurn} is reached by NO test in this file,
+    ///      this one included, because this one stops at the buckets and never
+    ///      calls `dispatch()`. Every other test runs the operator's config,
+    ///      where `burnBps` is zero and the burn leg does not exist at all. So
+    ///      the burn buyback - the one crank carrying a documented deadlock in
+    ///      its own NatSpec - is entirely uncovered here, which is worth knowing
+    ///      before trusting a sweep decision that simulates it.
     function test_dustFromAThreeWaySplitLandsOnTheTreasury() public {
         TaxConfig memory cfg = _operatorConfig();
         cfg.creatorBps = 3_333;
@@ -1047,19 +1204,43 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///
     ///      This test drives the most extreme sell-out the token's own mechanics
     ///      allow - a buy, a swap-back that returns the whole pot to the pool,
-    ///      then a maximal sell - and measures how far short it lands. Then it
-    ///      cranks anyway, to show the pot at that extreme is still sellable.
+    ///      then a LITERAL max-sell - and measures how far short it lands. Then
+    ///      it cranks anyway, to show the pot at that extreme is still sellable.
     ///
-    ///      WHAT IS NOT PROVEN. That the stall is unreachable by ANY route. It
-    ///      is reachable by construction - anyone holding tokens can send them
-    ///      straight to the token address, where `accumulatedTax()` (which is
-    ///      just `balanceOf(token)`) counts them as tax, and a mis-send is not
-    ///      rare. It would still take that donation landing while the tick is at
+    ///      The word "most" is load-bearing and was earned the hard way: this
+    ///      used to sell 95% and leave a sliver, which kept the sell surcharge
+    ///      alive and parked 5% of the seller's balance in the tax pot instead
+    ///      of returning it to the pool. That version landed 133 ticks short.
+    ///      The real extreme lands 24. Anything that holds tokens back from the
+    ///      pool flatters this measurement, and it flatters it by a factor of
+    ///      five and a half. See {_sellAll}.
+    ///
+    ///      WHAT IS NOT PROVEN, and there are two of them.
+    ///
+    ///      FIRST, that the stall is unreachable by ANY route. It is reachable
+    ///      by construction - anyone holding tokens can send them straight to
+    ///      the token address, where `accumulatedTax()` (which is just
+    ///      `balanceOf(token)`) counts them as tax, and a mis-send is not rare.
+    ///      It would still take that donation landing while the tick is at
     ///      `tickStart`, which the paragraph above says trading cannot produce.
     ///      What this file establishes is that ORDINARY TRADING does not get
     ///      there; it does not establish that nothing does. Constructing it
     ///      would mean fabricating a token balance, which would prove the
     ///      fixture works and nothing else.
+    ///
+    ///      SECOND, and this is the bigger gap: zero in-range liquidity is only
+    ///      ONE of the two ways a swap-back can refuse forever. The other is a
+    ///      CAP-SIZED slice that still misses the 85% floor, which
+    ///      {ArkTaxToken-_sellAccumulated} names in its own comments - the cap
+    ///      comes off `pool.liquidity()`, which is IN-RANGE liquidity only, so a
+    ///      third-party concentrated position sitting on the current tick makes
+    ///      the pool look deeper than it is a few ticks away, and the automatic
+    ///      slice can be too large there. Nothing in this file exercises it,
+    ///      because inducing it means minting a foreign position to shape the
+    ///      book rather than trading. It is also the case with a designed way
+    ///      out - `swapBack(maxTokens, minOut)`, sized by a caller who can see
+    ///      the book - so read "no state it cannot recover from" as a statement
+    ///      about the NO-ARG path, not about the contract.
     function test_ordinaryTradingCannotReachTheZeroLiquidityStall() public {
         Launched memory l = _launch(false, _operatorConfig()); // the reversed ordering
         ArkTaxToken tok = ArkTaxToken(payable(l.token));
@@ -1089,8 +1270,11 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         tok.swapBack();
         assertEq(tok.accumulatedTax(), 0, "the pot did not drain before the sell-out");
 
-        // A maximal sell. Note this is the one sell that pays NO surcharge: the
-        // charge is levied on the seller's remaining balance, and there is none.
+        // A literal max-sell, which is the extreme precisely BECAUSE it pays no
+        // surcharge: the charge is levied on the seller's REMAINING balance and
+        // a max-sell leaves none, so every token the seller holds goes back to
+        // the pool instead of 5% of them stopping in the tax pot on the way.
+        // {_sellAll} records what the weaker version cost this measurement.
         _sellAll(l, alice);
 
         (, int24 tick,,,,,) = IUniswapV3Pool(l.pool).slot0();
@@ -1106,9 +1290,11 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         console2.log("   tick after selling out    ", tick);
         console2.log("   ticks short of the stall  ", uint256(int256(l.tickStart - tick)));
 
-        // And at that extreme the pot is still sellable. The surcharge from the
-        // sell-out is small, so top it up with one more round trip rather than
-        // asserting on a pot that may sit under the $10 trigger.
+        // And at that extreme the pot is still sellable. The max-sell leaves the
+        // pot at EXACTLY zero - that is what "pays no surcharge" means - so
+        // there is nothing to swap back until somebody trades again, and one buy
+        // is what refills it.
+        assertEq(tok.accumulatedTax(), 0, "the max-sell paid a surcharge, so it was not the extreme");
         _buy(l, whale, OPENING_BUY_USDC6);
         assertGe(tok.accumulatedTax(), tok.swapBackThreshold(), "the top-up buy did not clear the trigger");
 
@@ -1254,24 +1440,37 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     }
 
     /// @dev A FRACTION, never the lot. See the range note on
-    ///      {test_zeroLiquidityStallsSwapBackAndOneBuyEndsIt}: giving back
-    ///      everything the buys brought in walks the tick to `tickStart`, drops
-    ///      the single curve position out of range, and breaks every later step
-    ///      for reasons that have nothing to do with the code under test.
+    ///      {test_ordinaryTradingCannotReachTheZeroLiquidityStall}: giving back
+    ///      everything the buys brought in walks the tick toward `tickStart`,
+    ///      drives the single curve position toward the edge of its range, and
+    ///      would make every later step in a test that did not intend it depend
+    ///      on the pool's depth rather than on the code under test.
     function _sellFraction(Launched memory l, address who, uint256 denominator) internal {
         uint256 amount = IERC20(l.token).balanceOf(who) / denominator;
         if (amount == 0) return;
         sellViaRouter02(l.token, who, amount, 0);
     }
 
-    /// @dev Only used where walking the price back to `tickStart` is the POINT.
+    /// @dev Only used where walking the price back to `tickStart` is the POINT,
+    ///      and a LITERAL max-sell for exactly that reason.
+    ///
+    ///      This used to leave a 5% sliver behind, on the argument that the sell
+    ///      tax is a surcharge on the seller's REMAINING balance so a literal
+    ///      max-sell pays none - see {ArkTaxToken-_update}, which proves that
+    ///      clamp and calls it unavoidable. The argument is correct and it is
+    ///      the reason the sliver was WRONG here. The surcharge it preserved was
+    ///      5% of the seller's balance, about 5.2M tokens on the run this file
+    ///      makes, and every one of those is a token the pool does not get back.
+    ///      Measured: the sliver version stopped 133 ticks short of `tickStart`
+    ///      where the real extreme stops 24, so it reported a safety margin 5.5x
+    ///      larger than the mechanics actually leave.
+    ///
+    ///      A surcharge-bearing sell is what {_sellFraction} is for. The single
+    ///      question this helper exists to answer is how close ordinary trading
+    ///      can drive in-range liquidity to zero, and the answer to that is the
+    ///      sell that returns the most tokens to the pool.
     function _sellAll(Launched memory l, address who) internal {
-        uint256 amount = IERC20(l.token).balanceOf(who);
-        // The sell tax is a surcharge on the seller's REMAINING balance, so a
-        // literal max-sell leaves nothing to charge it against and the surcharge
-        // is zero by construction. Leaving a sliver behind keeps the surcharge
-        // real and still empties the pool of quote.
-        sellViaRouter02(l.token, who, amount - amount / 20, 0);
+        sellViaRouter02(l.token, who, IERC20(l.token).balanceOf(who), 0);
     }
 
     function _assertProcessorFullyDrained(ArkTaxProcessor processor) internal view {
