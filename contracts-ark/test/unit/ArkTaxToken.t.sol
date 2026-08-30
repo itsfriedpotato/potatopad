@@ -347,6 +347,13 @@ contract ReenteringKeeper {
 
 contract ArkTaxTokenTest is Test {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
+
+    /// @dev A REAL CIDv1, 66 bytes, not `ipfs://x`. Length is the whole cost
+    ///      story for a stored string - under 32 bytes Solidity packs length and
+    ///      data into one slot and the price is a third of the truth. The gas
+    ///      test below measures every band; the default fixture uses the
+    ///      expensive, realistic one so nothing else here is measured cheap.
+    string internal constant LOGO_URI = "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
     /// @dev The pool holds 800M tokens against $80k of native USDC, i.e. a
     ///      $0.0001 token - a plausible post-graduation Ark pool.
     uint256 internal constant POOL_TOKENS = 800_000_000e18;
@@ -421,6 +428,7 @@ contract ArkTaxTokenTest is Test {
         return InitParams({
             name: "Ark Tax Token",
             symbol: "ARKT",
+            logoURI: LOGO_URI,
             totalSupply: SUPPLY,
             supplyRecipient: PORTAL,
             owner: CREATOR,
@@ -790,6 +798,175 @@ contract ArkTaxTokenTest is Test {
     ///      gets a proportionally small floor rather than one calibrated to 1B.
     function test_minSwapBackTokens_isSupplyRelative() public view {
         assertEq(token.minSwapBackTokens(), SUPPLY / 1e9);
+    }
+
+    // -----------------------------------------------------------------------
+    // logo() - on-chain artwork discovery
+    // -----------------------------------------------------------------------
+
+    /// @dev THE POINT OF THE WHOLE FEATURE, and the one assertion that must never
+    ///      be "fixed" to match the code. `0xfb7f21eb` is the selector explorers,
+    ///      wallets and `tools/arc-tokens.mjs` staticcall FIRST when they want art
+    ///      for an Arc token. Rename the getter and every Ark token silently
+    ///      renders as a blank monogram; nothing reverts, nothing logs, the art
+    ///      just never appears. Independently checkable: `cast sig 'logo()'`.
+    ///      The last third is the one that matters: a RAW staticcall of the four
+    ///      literal bytes, decoded as an indexer would, against real deployed
+    ///      bytecode. The two `.selector` assertions are compile-time algebra and
+    ///      would both survive a getter that never made it into the runtime.
+    function test_logo_selectorIsTheOneIndexersProbe() public view {
+        assertEq(ArkTaxToken.logo.selector, bytes4(0xfb7f21eb));
+        assertEq(ArkTaxToken.logo.selector, bytes4(keccak256("logo()")));
+
+        (bool ok, bytes memory ret) = address(token).staticcall(hex"fb7f21eb");
+        assertTrue(ok, "0xfb7f21eb is not answered by the deployed token");
+        assertEq(abi.decode(ret, (string)), LOGO_URI);
+    }
+
+    function test_logo_roundTripsThroughInitialize() public view {
+        assertEq(token.logo(), LOGO_URI);
+    }
+
+    /// @dev Art is optional. A creator who supplies none gets an empty string,
+    ///      not a revert - a probing indexer must be able to ask and be told
+    ///      "none", which is a different answer from a failed staticcall.
+    function test_logo_emptyIsAllowedAndReturnsEmpty() public {
+        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        InitParams memory p = _params(500, 500, 0, address(tracker));
+        p.logoURI = "";
+        t.initialize(p);
+
+        assertEq(t.logo(), "");
+        assertEq(bytes(t.logo()).length, 0);
+    }
+
+    /// @dev No setter, by any of the names one would plausibly be given. This
+    ///      probe is only meaningful because {ArkTaxToken} has a `receive()` but
+    ///      NO `fallback()`: a call carrying four bytes of calldata cannot reach
+    ///      `receive()`, so an unimplemented selector genuinely reverts rather
+    ///      than being silently swallowed into a passing test.
+    function test_logo_hasNoSetter() public {
+        string[6] memory sigs = [
+            "setLogo(string)",
+            "setLogoURI(string)",
+            "updateLogo(string)",
+            "setImageURI(string)",
+            "setTokenURI(string)",
+            "setMetadataURI(string)"
+        ];
+
+        for (uint256 i; i < sigs.length; ++i) {
+            (bool ok,) = address(token).call(abi.encodeWithSignature(sigs[i], "ipfs://rug"));
+            assertFalse(ok, sigs[i]);
+        }
+
+        // Belt and braces: even the owner and the Portal, the only two privileged
+        // callers this token has, cannot move it.
+        assertEq(token.logo(), LOGO_URI);
+        vm.prank(CREATOR);
+        (bool a,) = address(token).call(abi.encodeWithSignature("setLogo(string)", "ipfs://rug"));
+        vm.prank(PORTAL);
+        (bool b,) = address(token).call(abi.encodeWithSignature("setLogo(string)", "ipfs://rug"));
+        assertFalse(a);
+        assertFalse(b);
+        assertEq(token.logo(), LOGO_URI);
+    }
+
+    /// @dev The only write path is `initialize`, and it is one-shot. Re-entering
+    ///      it reverts AND leaves the original value in place - the revert alone
+    ///      would not prove the second value never landed, because `_logoURI` is
+    ///      written before most of the function's own reverts.
+    function test_logo_cannotBeChangedAfterInitialize() public {
+        InitParams memory p = _params(500, 500, 0, address(tracker));
+        p.logoURI = "ipfs://replacement";
+
+        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        token.initialize(p);
+
+        assertEq(token.logo(), LOGO_URI);
+    }
+
+    /// @dev The clone trap again, applied to the new string. Two clones off one
+    ///      implementation must not share artwork.
+    function test_logo_clonesDoNotShareIt() public {
+        ArkTaxToken a = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArkTaxToken b = ArkTaxToken(payable(Clones.clone(address(impl))));
+
+        InitParams memory pa = _params(500, 500, 0, address(tracker));
+        pa.logoURI = "ipfs://alpha";
+        InitParams memory pb = _params(500, 500, 0, address(tracker));
+        pb.logoURI = "ipfs://beta";
+
+        a.initialize(pa);
+        b.initialize(pb);
+
+        assertEq(a.logo(), "ipfs://alpha");
+        assertEq(b.logo(), "ipfs://beta");
+        // And the implementation itself, which is born initialized with nothing.
+        assertEq(impl.logo(), "");
+    }
+
+    /// @dev PRICING THE CLAIM the code used to make: that the token "never pays to
+    ///      store a string it cannot use". It does pay, and this is the bill.
+    ///
+    ///      Measured as a delta between two otherwise identical clone
+    ///      initializations, because that isolates the SSTOREs. Measuring through
+    ///      a Portal launch would not: two launches land at different addresses
+    ///      off a different salt grind, with different pool costs.
+    ///
+    ///      The deltas below are against an EMPTY URI, which is not free: storing
+    ///      `""` costs about 2.8k for the cold slot touch and the zero-write, and
+    ///      a creator who supplies no art still pays it. Add 2.8k to each delta
+    ///      for the cost of the field against a build that does not have it, which
+    ///      is the number {ArkPortal-TokenMeta} quotes.
+    ///
+    ///      Length is the whole story, and it is a STEP function, not a slope.
+    ///      Solidity packs a string of 31 bytes or fewer into a single slot with
+    ///      its length; past that it spends one slot on the length and one per 32
+    ///      bytes of data. So `ipfs://x` prices the feature at a third of the
+    ///      truth, and the URIs we will actually get are the long ones: a CIDv0
+    ///      `ipfs://Qm...` is 53 bytes, a base32 CIDv1 is 66.
+    ///
+    ///      The bounds below are deliberately loose. This test exists to catch the
+    ///      feature quietly becoming an order of magnitude more expensive, not to
+    ///      pin a compiler's exact output.
+    function test_logo_gasCostOfStoringTheURI() public {
+        uint256 empty = _initGas("");
+        uint256 short = _initGas("ipfs://x");
+        uint256 cidV0 = _initGas("ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG");
+        uint256 cidV1 = _initGas(LOGO_URI);
+
+        emit log_named_uint("logo gas: empty          ", empty);
+        emit log_named_uint("logo gas: 8b   (+delta)  ", short - empty);
+        emit log_named_uint("logo gas: 53b CIDv0 (+d) ", cidV0 - empty);
+        emit log_named_uint("logo gas: 66b CIDv1 (+d) ", cidV1 - empty);
+
+        // One 20k SSTORE for the packed short string, three for the CIDv0
+        // (length + two data words), four for the CIDv1.
+        assertGt(short - empty, 15_000);
+        assertLt(short - empty, 40_000);
+        assertGt(cidV0 - empty, 45_000);
+        assertLt(cidV0 - empty, 85_000);
+        assertGt(cidV1 - empty, 65_000);
+        assertLt(cidV1 - empty, 110_000);
+
+        // The headline. `AUDIT-MAINNET.md` records a real `ArkPortal.launch()`
+        // on Arc at 6.44M to 6.63M gas, so hold the worst case under 2% of the
+        // cheaper end of that. NOT the 11M figure in the same document: that one
+        // is the whole 15-transaction `DeployArk` infrastructure sequence, paid
+        // once, not per launch.
+        assertLt(cidV1 - empty, 6_440_000 / 50);
+    }
+
+    /// @dev Gas consumed by one clone's `initialize` with the given artwork.
+    function _initGas(string memory logoURI) private returns (uint256) {
+        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        InitParams memory p = _params(500, 500, 0, address(tracker));
+        p.logoURI = logoURI;
+
+        uint256 before = gasleft();
+        t.initialize(p);
+        return before - gasleft();
     }
 
     // -----------------------------------------------------------------------

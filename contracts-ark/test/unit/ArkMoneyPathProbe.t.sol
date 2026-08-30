@@ -342,6 +342,7 @@ contract ArkMoneyPathProbe is Test {
             InitParams({
                 name: "Probe",
                 symbol: "PRB",
+                logoURI: "",
                 totalSupply: SUPPLY,
                 supplyRecipient: PORTAL,
                 owner: CREATOR,
@@ -688,6 +689,7 @@ contract ArkMoneyPathProbe is Test {
             InitParams({
                 name: "Tradable",
                 symbol: "TRD",
+                logoURI: "",
                 totalSupply: SUPPLY,
                 supplyRecipient: PORTAL,
                 owner: CREATOR,

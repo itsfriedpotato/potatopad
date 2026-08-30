@@ -114,6 +114,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
                 InitParams({
                     name: "Ark Test",
                     symbol: "ARKT",
+                    logoURI: "",
                     totalSupply: SUPPLY,
                     supplyRecipient: address(this),
                     owner: creator,

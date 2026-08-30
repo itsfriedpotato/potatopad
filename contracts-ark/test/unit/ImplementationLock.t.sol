@@ -111,6 +111,7 @@ contract ImplementationLockTest is Test {
         InitParams memory p = InitParams({
             name: "Stolen",
             symbol: "STLN",
+            logoURI: "",
             totalSupply: 1e27,
             supplyRecipient: ATTACKER,
             owner: ATTACKER,

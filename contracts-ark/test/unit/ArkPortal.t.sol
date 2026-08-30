@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
@@ -573,6 +574,105 @@ contract ArkPortalTest is Test {
         assertApproxEqRel(IERC20(token).balanceOf(l.pool), SUPPLY, 1e15, "pool is not holding the supply");
     }
 
+    /*//////////////////////////////////////////////////////////////
+                        ARTWORK REACHES BOTH READERS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev The launch carries `imageURI` to two readers with nothing in common,
+    ///      and this asserts they agree. The EVENT is the ordered feed our own
+    ///      indexer follows. The GETTER is the only thing an explorer or a wallet
+    ///      that never heard of Ark can find, because they discover art by
+    ///      staticcalling `logo()` on the token.
+    ///
+    ///      Emitting and storing is therefore not duplication, and this test is
+    ///      what stops a later "cleanup" from deleting one of them: drop the
+    ///      store and every Ark token renders as a blank monogram everywhere off
+    ///      our own site; drop the emit and our indexer has to backfill by
+    ///      calling every token it has ever seen.
+    ///
+    ///      A real 66-byte CIDv1, not the short fixture, so the value crosses
+    ///      Solidity's 31-byte short-string boundary in storage AND spans more
+    ///      than one word in the log's ABI encoding.
+    function test_Launch_ArtworkReachesBothTheEventAndTheGetter() public {
+        string memory art = "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
+        TokenMeta memory meta =
+            TokenMeta({imageURI: art, website: "https://ark.example", twitter: "@ark", telegram: "t.me/ark"});
+
+        bytes32 salt = _saltFor(true);
+        vm.recordLogs();
+        vm.prank(CREATOR);
+        address token = portal.launch(_params(5_000), meta, salt);
+
+        // Reader 1: the getter every third-party indexer probes.
+        assertEq(ArkTaxToken(payable(token)).logo(), art, "logo() does not carry the artwork");
+
+        // Reader 2: the log, decoded exactly as an indexer would.
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 sig =
+            keccak256("TokenCreated(address,address,string,string,address,string,string,string,string)");
+        bool found;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(portal) || logs[i].topics[0] != sig) continue;
+            found = true;
+
+            assertEq(address(uint160(uint256(logs[i].topics[1]))), token, "event names the wrong token");
+            (,,, string memory imageURI,,,) =
+                abi.decode(logs[i].data, (string, string, address, string, string, string, string));
+            assertEq(imageURI, art, "event does not carry the artwork");
+            // The whole claim, in one line.
+            assertEq(imageURI, ArkTaxToken(payable(token)).logo(), "event and getter disagree");
+        }
+        assertTrue(found, "no TokenCreated event");
+    }
+
+    /// @dev The socials stay event-only, deliberately. Nothing on-chain reads
+    ///      them and nothing probes for them, so the token does not pay to store
+    ///      three strings it cannot use. If someone later adds `website()`, this
+    ///      test is the one that should be argued with first.
+    function test_Launch_OnlyTheArtworkIsStoredOnTheToken() public {
+        address token = _launch(true, 5_000, 0);
+
+        string[3] memory sigs = ["website()", "twitter()", "telegram()"];
+        for (uint256 i; i < sigs.length; ++i) {
+            (bool ok,) = token.staticcall(abi.encodeWithSignature(sigs[i]));
+            assertFalse(ok, sigs[i]);
+        }
+
+        assertEq(ArkTaxToken(payable(token)).logo(), _meta().imageURI);
+    }
+
+    /// @dev A creator who supplies no art launches fine, and `logo()` answers
+    ///      "none" rather than reverting. A reverting staticcall and an empty
+    ///      string are different answers to an indexer, and only one of them is
+    ///      honest here.
+    function test_Launch_EmptyArtworkIsAllowed() public {
+        TokenMeta memory meta = TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+
+        bytes32 salt = _saltFor(true);
+        vm.prank(CREATOR);
+        address token = portal.launch(_params(5_000), meta, salt);
+
+        assertEq(ArkTaxToken(payable(token)).logo(), "");
+        assertEq(bytes(ArkTaxToken(payable(token)).logo()).length, 0);
+    }
+
+    /// @dev Two launches from one Portal, off one token implementation, must not
+    ///      share artwork. The clone trap this whole contract is written against,
+    ///      applied to the newest piece of storage.
+    function test_Launch_ArtworkIsPerTokenNotPerImplementation() public {
+        TokenMeta memory metaA = TokenMeta({imageURI: "ipfs://alpha", website: "", twitter: "", telegram: ""});
+        TokenMeta memory metaB = TokenMeta({imageURI: "ipfs://beta", website: "", twitter: "", telegram: ""});
+
+        vm.startPrank(CREATOR);
+        address a = portal.launch(_params(5_000), metaA, bytes32(uint256(1)));
+        address b = portal.launch(_params(5_000), metaB, bytes32(uint256(2)));
+        vm.stopPrank();
+
+        assertEq(ArkTaxToken(payable(a)).logo(), "ipfs://alpha");
+        assertEq(ArkTaxToken(payable(b)).logo(), "ipfs://beta");
+        assertEq(ArkTaxToken(payable(tokenImpl)).logo(), "", "the implementation itself carries art");
+    }
+
     function test_Launch_PoolOpensExactlyAtTheStartTick_TokenIsToken0() public {
         _assertOpensAtStartTick(_launch(true, 5_000, 0));
     }
@@ -687,6 +787,7 @@ contract ArkPortalTest is Test {
                 InitParams({
                     name: "x",
                     symbol: "x",
+                    logoURI: "",
                     totalSupply: 1,
                     supplyRecipient: address(this),
                     owner: address(this),
@@ -729,6 +830,7 @@ contract ArkPortalTest is Test {
                 InitParams({
                     name: "x",
                     symbol: "x",
+                    logoURI: "",
                     totalSupply: 1,
                     supplyRecipient: address(this),
                     owner: address(this),

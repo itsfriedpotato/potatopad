@@ -179,6 +179,7 @@ contract DeployArk is Script {
                 InitParams({
                     name: p.name,
                     symbol: p.symbol,
+                    logoURI: "",
                     totalSupply: p.supply,
                     supplyRecipient: p.deployer,
                     owner: p.cfg.creatorWallet,

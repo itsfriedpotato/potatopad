@@ -65,6 +65,7 @@ contract ArcDesyncHarness {
             InitParams({
                 name: "H",
                 symbol: "H",
+                logoURI: "",
                 totalSupply: SUPPLY,
                 supplyRecipient: address(this),
                 owner: address(this),

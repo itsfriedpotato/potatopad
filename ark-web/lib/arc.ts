@@ -89,3 +89,23 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
   const digits = ((rest * 10_000n) / DOLLARS).toString().padStart(4, "0").slice(0, 4);
   return `$0.${"0".repeat(lead)}${digits}`;
 }
+
+/// ArkPortal, live on Arc mainnet.
+///
+/// Hardcoded here beside the Uniswap addresses because it is the same kind of
+/// fact: the Portal has no owner, no upgrade path and ten immutables with no
+/// setters, so there is never a second one to point at without a deliberate
+/// migration. The env var still overrides, which is what keeps a fork or a
+/// testnet build possible.
+///
+/// It lives in this file rather than in a component for two reasons. Importing
+/// it from components/FeeClaimCard.tsx pulled a 28KB "use client" module into
+/// the graph of every page that needed only the address. And when the Portal is
+/// redeployed, the edit should be one line in a constants file rather than a
+/// hunt through a fee-claim card.
+///
+/// NEXT_PUBLIC_ is required: Next inlines only those, and without the prefix the
+/// value reads as `undefined` in the browser and every page silently decides the
+/// Portal is unconfigured.
+export const ARK_PORTAL = (process.env.NEXT_PUBLIC_ARK_PORTAL ||
+  "0x31198FF00ADE358Ce533e8eA728e25E4810d5756") as `0x${string}`;

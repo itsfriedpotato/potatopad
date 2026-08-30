@@ -112,6 +112,7 @@ contract ArkVerifyMoneyPath is Test {
             InitParams({
                 name: "Verify",
                 symbol: "VFY",
+                logoURI: "",
                 totalSupply: SUPPLY,
                 supplyRecipient: PORTAL,
                 owner: CREATOR,
@@ -457,6 +458,7 @@ contract ArkVerifyMoneyPath is Test {
             InitParams({
                 name: "Cost",
                 symbol: "CST",
+                logoURI: "",
                 totalSupply: SUPPLY,
                 supplyRecipient: PORTAL,
                 owner: CREATOR,

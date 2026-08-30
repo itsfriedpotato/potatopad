@@ -30,6 +30,11 @@ interface IArkDividendTrackerSync {
 struct InitParams {
     string name;
     string symbol;
+    /// @dev The artwork, surfaced on-chain by {ArkTaxToken-logo}. May be empty.
+    ///      The Portal passes its `TokenMeta.imageURI` straight through; see the
+    ///      note on {ArkTaxToken-logo} for why this one string is stored when the
+    ///      other three socials are not.
+    string logoURI;
     uint256 totalSupply;
     /// @dev Where the whole supply is minted - the Portal, which sells it down
     ///      the curve and then seeds the graduation LP.
@@ -88,6 +93,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
     string private _tokenName;
     string private _tokenSymbol;
+    string private _logoURI;
 
     TaxConfig private _config;
 
@@ -191,6 +197,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
         _tokenName = p.name;
         _tokenSymbol = p.symbol;
+        _logoURI = p.logoURI;
         _config = cfg;
         owner = p.owner;
         portal = p.portal;
@@ -291,6 +298,27 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
     function symbol() public view override returns (string memory) {
         return _tokenSymbol;
+    }
+
+    /// @notice The token's artwork, as a URI. Empty when the creator supplied none.
+    ///
+    /// @dev THE NAME IS THE FEATURE. `logo()` is selector `0xfb7f21eb`, and that
+    ///      is the first thing block explorers, wallets and our own token index
+    ///      (`tools/arc-tokens.mjs`, which probes `logo()`, then `tokenURI()`,
+    ///      then `metadataURI()`) staticcall when they want art for an Arc token.
+    ///      A token that only emits its image in a launch event is discoverable
+    ///      by exactly one indexer - ours, and only because we wrote it. Renaming
+    ///      this getter makes the token render as a blank monogram everywhere.
+    ///
+    ///      No setter, deliberately, like everything else fixed at launch here.
+    ///      Art that can be swapped after the fact is a rug vector: a token can
+    ///      be sold under one image and re-skinned into another once it holds a
+    ///      market. What the launch event says and what the getter says can
+    ///      therefore never diverge.
+    ///
+    ///      There is no `tokenURI()` alongside this. See {ArkPortal-TokenMeta}.
+    function logo() external view returns (string memory) {
+        return _logoURI;
     }
 
     // - transfers --

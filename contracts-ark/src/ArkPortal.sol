@@ -16,9 +16,54 @@ import {ArkUnits} from "./libraries/ArkUnits.sol";
 import {TickMath} from "./libraries/TickMath.sol";
 import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
 
-/// @notice Socials and artwork for a launch. Carried in the {ArkPortal-TokenCreated}
-///         event and NOWHERE else - an indexer picks them up from the log, and the
-///         token contract never pays to store a string it cannot use.
+/// @notice Socials and artwork for a launch.
+///
+/// @dev The three socials are carried in the {ArkPortal-TokenCreated} event and
+///      NOWHERE else: nothing on-chain reads them, no third party probes for
+///      them, and the token would be paying to store a string it cannot use.
+///
+///      `imageURI` IS the exception, and the reason is a reader, not a taste.
+///      Explorers, wallets and our own token index discover art by STATICCALLING
+///      the token - `logo()`, then `tokenURI()`, then `metadataURI()` - because
+///      that is what the other Arc launchpads expose. An event is invisible to
+///      all of them, and 34% of tokens on this chain already render as a blank
+///      monogram. So it goes into the token too, as {ArkTaxToken-logo}.
+///
+///      MEASURED, not estimated, by
+///      {ArkTaxTokenTest-test_logo_gasCostOfStoringTheURI}. Cost of the whole
+///      field, against a build with no field at all: 2.8k for an empty URI (the
+///      cold slot touch and a zero-write, which a creator who supplies no art
+///      still pays), 20.3k at 31 bytes or fewer, 64.7k for a 53-byte
+///      `ipfs://Qm...` CIDv0, 87.0k for a 66-byte base32 CIDv1.
+///
+///      It is a STEP function, not a slope - Solidity packs a string of 31 bytes
+///      or fewer into ONE slot with its length, then spends one slot on the
+///      length and one per 32 bytes of data - so the short `ipfs://x` fixtures in
+///      this repo price the feature at a quarter of what a real IPFS URI costs.
+///      Budget for the CIDv1 number.
+///
+///      Against a real launch that number is noise. `AUDIT-MAINNET.md` records
+///      `ArkPortal.launch()` on Arc at 6.44M to 6.63M gas, so the worst case is
+///      about 1.4% of a launch. NOTE THE UNITS BEFORE REDOING THIS ARITHMETIC:
+///      the gas token on Arc is USDC, so at the 40 gwei those broadcasts were
+///      priced at, 87.0k gas is 87.0e3 * 40e-9 = 0.0035 native, i.e. about a
+///      third of a cent. Not ETH.
+///
+///      And it is a STORAGE cost only. Those calldata bytes and that log data are
+///      already paid for today by the emit below; nothing new enters the
+///      transaction except the SSTOREs.
+///
+///      It is emitted AND stored, which is not duplication: the event is the
+///      cheap ordered feed our own indexer follows, the getter is the only thing
+///      a reader who never heard of us can find. Different readers.
+///
+///      There is deliberately no `tokenURI()` returning a JSON document. It would
+///      have to carry description and socials to be worth more than the bare
+///      image URI, which means storing three or four strings instead of one, for
+///      data the event already carries to the only indexer that wants it. A
+///      `tokenURI()` returning a POINTER to an off-chain JSON doc is worse still:
+///      creators hand us an image, not a metadata document, so the field would
+///      ship empty. One string, one getter, the one every reader probes first.
 struct TokenMeta {
     string imageURI;
     string website;
@@ -303,6 +348,12 @@ contract ArkPortal is ReentrancyGuard {
         int24 tickLower;
         int24 tickUpper;
         bool tokenIsToken0;
+        /// @dev `TokenMeta.imageURI`, staged here on its way to the token's
+        ///      `initialize`. It rides the struct rather than the argument list
+        ///      for the same stack reason as everything else in this file: `Built`
+        ///      is already one memory pointer, so carrying a fifth string down two
+        ///      call frames costs no extra slots. See {_emitCreated}.
+        string logoURI;
     }
 
     /// @notice Launch a token: clones, pool, curve position, permanent lock, and
@@ -332,6 +383,7 @@ contract ArkPortal is ReentrancyGuard {
 
         Built memory b;
         b.supply = p.totalSupply;
+        b.logoURI = meta.imageURI;
         _deployClones(b, p, salt);
         _openPool(b, p);
         _mintCurve(b);
@@ -454,6 +506,9 @@ contract ArkPortal is ReentrancyGuard {
                 InitParams({
                     name: p.name,
                     symbol: p.symbol,
+                    // Also emitted, one call later, by {_emitCreated}. Both, on
+                    // purpose: see the note on {TokenMeta}.
+                    logoURI: b.logoURI,
                     totalSupply: p.totalSupply,
                     // The Portal holds the supply only long enough to mint the
                     // curve position with it, inside this same transaction.

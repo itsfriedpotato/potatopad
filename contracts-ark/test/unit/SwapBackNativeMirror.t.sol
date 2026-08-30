@@ -170,6 +170,7 @@ contract SwapBackNativeMirrorTest is Test {
             InitParams({
                 name: "Ark Tax Token",
                 symbol: "ARKT",
+                logoURI: "",
                 totalSupply: SUPPLY,
                 supplyRecipient: PORTAL,
                 owner: CREATOR,

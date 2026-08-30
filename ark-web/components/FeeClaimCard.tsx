@@ -6,20 +6,15 @@ import {formatUnits, parseAbi, type Address} from "viem";
 import {formatUsd, toUsdc6} from "@/lib/arc";
 import {publicClient, walletClient} from "@/lib/swap";
 
-/// The ArkPortal, live on Arc mainnet since 2026-08-30, block 18,298,472.
-///
-/// Hardcoded now that it exists, the same way `lib/arc.ts` hardcodes the Uniswap
-/// entries, because it is a permanent fact about this chain rather than a
-/// deployment knob: the Portal has no owner, no upgrade path, and ten immutables
-/// with no setters, so there is never a second one to point at without a
-/// deliberate migration. The env var still overrides, which is what keeps a fork
-/// or a testnet build possible.
-///
-/// It must keep the NEXT_PUBLIC_ prefix. Next inlines only those, and without it
-/// the value reads as `undefined` in the browser and every token page silently
-/// falls back to claiming the Portal is unconfigured.
-export const ARK_PORTAL = (process.env.NEXT_PUBLIC_ARK_PORTAL ||
-  "0x31198FF00ADE358Ce533e8eA728e25E4810d5756") as Address;
+// Re-exported so existing importers keep working. The definition moved to
+// lib/arc.ts, beside the other permanent chain addresses, so a redeploy is one
+// line in a constants file rather than an edit to a client component that half
+// the app then has to pull in.
+// Imported for local use AND re-exported for existing importers. A bare
+// `export ... from` re-exports without binding the name in this module, which
+// compiles as a module graph and then fails on every local reference.
+import {ARK_PORTAL} from "@/lib/arc";
+export {ARK_PORTAL};
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
