@@ -721,7 +721,15 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
   const src = readFileSync(new URL("../components/FeeClaimCard.tsx", import.meta.url), "utf8");
 
   it("imports its decisions from lib/fees", () => {
-    for (const name of ["feeButton", "feeFigures", "pendingNote", "hasPending", "canClaim"]) {
+    for (const name of [
+      "feeButton",
+      "feeFigures",
+      "pendingNote",
+      "yoursNote",
+      "hasPending",
+      "canClaim",
+      "anyParked",
+    ]) {
       assert.ok(src.includes(name), `FeeClaimCard no longer uses ${name}`);
     }
     assert.match(src, /from "@\/lib\/fees"/);
@@ -739,8 +747,26 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
   it("holds no button labels of its own", () => {
     // If a label literal comes back into the component, the state machine has
     // two implementations and only one of them is tested.
+    //
+    // THIS SCAN SEES COMMENTS TOO, so only strings that would never appear in
+    // prose belong in this list. The obvious extension - forbidding the
+    // "Yours" sentences the same way - was tried and immediately went red
+    // against a comment in the component quoting the old wording, which is a
+    // false positive whose natural fix is to weaken the assertion. The call-site
+    // check below covers that case properly instead.
     for (const label of ["No fees to collect", "Cannot read fees", "Collect & claim"]) {
       assert.ok(!src.includes(label), `label "${label}" was re-inlined into the component`);
+    }
+  });
+
+  it("calls the decisions, rather than merely importing them", () => {
+    // The import list above is satisfied by a name that appears only in the
+    // import statement. Re-inlining the "Yours" sentence as a ternary in the JSX
+    // leaves `yoursNote` imported and unused, so it passes every other assertion
+    // in this file while putting "nothing is parked here" back under a balance
+    // that was never read. Verified by making that exact edit.
+    for (const call of ["yoursNote({", "feeButton({", "feeFigures(", "pendingNote(v)"]) {
+      assert.ok(src.includes(call), `FeeClaimCard no longer calls ${call}`);
     }
   });
 
@@ -803,8 +829,17 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // vault" that asserts the vault is empty, and under "Earned" it reports a
     // zero accrual from a harvest read that failed - the exact claim
     // `pendingNote` withholds two lines below it.
-    assert.ok(src.includes("anyParked(v) &&"), "parked block no longer gated on anyParked");
-    assert.ok(src.includes("v.pendingKnown &&"), "earned rows no longer gated on pendingKnown");
+    // Matched with the opening brace and paren, which is not fussiness: the
+    // component gates TWO blocks on `pendingKnown`, so a bare
+    // `src.includes("v.pendingKnown &&")` is still satisfied by the second one
+    // after the first has been removed. That was checked - the loose form
+    // survived the mutation that ungates the earned rows.
+    assert.ok(src.includes("{anyParked(v) && ("), "parked block no longer gated on anyParked");
+    assert.ok(src.includes("{v.pendingKnown && ("), "earned rows no longer gated on pendingKnown");
+    assert.ok(
+      src.includes("{v.pendingKnown && v.pendingTokenRaw18 > 0n && ("),
+      "the token-side sentence no longer waits for the read to land"
+    );
   });
 
   it("gives feeButton the balance it actually read", () => {

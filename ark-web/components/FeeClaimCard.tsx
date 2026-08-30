@@ -510,10 +510,10 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
                 what the sibling HarvestCard does. */}
             <p className="mt-2 text-[20px] leading-none tabular-nums text-bone">{figures.yours}</p>
             {/* Four states, not three. `yoursNative18` is null when the balance
-                read has not landed or failed, and the sentence that used to be
-                here said "Nothing parked for this wallet" in that case - a claim
-                about somebody's money made from no reading of it, under a
-                headline already honestly showing "-". */}
+                read has not landed or failed, and the ternary that used to be
+                here fell through in that case to the sentence for an empty
+                wallet - a claim about somebody's money made from no reading of
+                it, under a headline already honestly showing "-". */}
             <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
               {yoursNote({yoursNative18, isCreator, who: short(account)})}
             </p>
