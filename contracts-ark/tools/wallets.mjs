@@ -413,7 +413,7 @@ function writeFleet(file, fleet) {
  * is exactly the case where the constraint can be violated, and because the
  * measurement is the only claim here that is not arithmetic about intentions.
  */
-function deriveCount({targetPct, maxSharePct, explicit}) {
+export function deriveCount({targetPct, maxSharePct, explicit}) {
   if (explicit !== null) {
     return {count: explicit, why: `--wallets ${explicit}, given explicitly`, cap: maxSharePct};
   }
@@ -433,7 +433,7 @@ function deriveCount({targetPct, maxSharePct, explicit}) {
 /** Equal shares as integer basis points OF THE TARGET, summing to exactly
  *  10000. Largest-remainder, so the fleet buys the whole target rather than
  *  9999/10000 of it and a few wallets quietly landing short. */
-function equalShares(count) {
+export function equalShares(count) {
   const base = Math.floor(10_000 / count);
   const bps = new Array(count).fill(base);
   for (let i = 0; i < 10_000 - base * count; i++) bps[i] += 1;
@@ -526,10 +526,11 @@ function renderPlan(v) {
     L(`  A v3 pool opens AT a tick, and the 1% tier's spacing is 200 ticks, which is`);
     L(`  2.02% of price. The tick for this supply and FDV sits beside a boundary, so`);
     L(`  the two possible orderings snap in OPPOSITE directions:`);
-    L(`    token sorts below USDC (about 1 in 5):  $${p.actual.toFixed(2)}`);
-    L(`    token sorts above USDC (about 4 in 5):  $${p.other.toFixed(2)}`);
+    L(`    token sorts above USDC, about 4 in 5:  $${p.actual.toFixed(2)}   <- priced off this`);
+    L(`    token sorts below USDC, about 1 in 5:  $${p.other.toFixed(2)}`);
     L(`  The salt grind picks the address and the address picks the leg, so this is a`);
-    L(`  coin flip you do not call. Everything below is priced off $${p.actual.toFixed(2)}.`);
+    L(`  coin flip you do not call, so this plan budgets for the COMMON and dearer`);
+    L(`  leg. Landing on the other one costs about 1% less than shown, never more.`);
     L(`  Measured on a fork launch of both legs, not derived: $2,969.96 and $3,029.96`);
     L(`  for a $3,000 request on a 1e9 supply.`);
   }
@@ -1064,15 +1065,48 @@ async function main() {
     // figure in this plan about 1% wrong before the first buy, in a direction
     // nobody picks. So the plan is now built from the snapped tick.
     const SPACING = 200;
-    const tickExact = Math.log(rawPaExact) / Math.log(1.0001);
-    const tickSnapped = Math.floor(tickExact / SPACING) * SPACING;
-    const rawPa = Math.pow(1.0001, tickSnapped);
-    const openFdvActual = rawPa * 1e12 * supplyWhole;
 
-    // The other leg, for disclosure. Roughly 4 addresses in 5 sort ABOVE 0x3600,
-    // which makes USDC token0 and the token token1; the remaining fifth inverts.
-    const tickOther = Math.floor(-tickExact / SPACING) * SPACING;
-    const openFdvOther = (1 / Math.pow(1.0001, tickOther)) * 1e12 * supplyWhole;
+    // FAITHFUL PORT of ArkPortal._alignToSpacing (ArkPortal.sol:968-975), not an
+    // approximation of it. Solidity's int division truncates TOWARD ZERO and %
+    // takes the sign of the dividend, then it rounds to NEAREST with ties away
+    // from zero. Math.floor does none of that: it goes toward -infinity.
+    //
+    // The first version of this used Math.floor and produced the right answer,
+    // which is the dangerous kind of wrong. At a $3,000 FDV on 1e9 supply the
+    // exact tick lands where floor and round-to-nearest coincide, so it agreed
+    // with the chain and looked verified. Change --plan-fdv or --supply and they
+    // diverge by a full spacing: at an exact tick of -403,450 the Portal gives
+    // -403,400 and floor gives -403,600, which is 2.02% of price. Caught by an
+    // agent reading both rules side by side rather than by any test.
+    const align = (tick) => {
+      let q = Math.trunc(tick / SPACING);
+      const r = tick % SPACING;
+      if (r >= SPACING / 2) q += 1;
+      else if (r <= -SPACING / 2) q -= 1;
+      return q * SPACING;
+    };
+
+    // getTickAtSqrtRatio floors to an integer before alignment, so the port has
+    // to floor here too or it aligns a tick the chain never sees.
+    const tickExact = Math.log(rawPaExact) / Math.log(1.0001);
+    const tickToken0 = align(Math.floor(tickExact));
+    const tickToken1 = align(Math.floor(-tickExact));
+
+    const fdvIfToken0 = Math.pow(1.0001, tickToken0) * 1e12 * supplyWhole;
+    const fdvIfToken1 = (1 / Math.pow(1.0001, tickToken1)) * 1e12 * supplyWhole;
+
+    // PRICE OFF THE COMMON LEG. 0x3600 sits about 21% up the address space, so
+    // roughly 4 addresses in 5 sort ABOVE it, which makes USDC token0 and the
+    // launched token token1. That is the ~79% case and it is the MORE EXPENSIVE
+    // one, because the two legs snap in opposite directions.
+    //
+    // The first version of this priced off the token0 leg, which is the ~21%
+    // case AND the cheaper one, so it quoted the lucky outcome as the plan.
+    // Budgeting off the optimistic tail is how a fleet runs out of money at
+    // wallet nine.
+    const openFdvActual = fdvIfToken1;
+    const openFdvOther = fdvIfToken0;
+    const rawPa = openFdvActual / supplyWhole / 1e12;
 
     tok = {
       // The zero address, not a made-up one. It is valid 40-hex so checksum() and
@@ -1443,7 +1477,43 @@ async function main() {
   console.log("");
 }
 
-main().catch((e) => {
-  console.error("\n" + redactKeys(String(e.message ?? e)));
-  process.exit(1);
-});
+/**
+ * Run `main` only when this file IS the program.
+ *
+ * Until this existed, `main()` was called at module scope, so ANY import of this
+ * file ran the whole tool against the importer's argv: `selfTest()`, then a
+ * throw about a missing --target, then `process.exit(1)` out of the importing
+ * process. That made the two exported helpers above unreachable to a test, which
+ * is how the wallet-count derivation reached a $1,300 acquisition with nothing
+ * asserting it. A guard is the precondition for testing it at all.
+ *
+ * Copied from tools/supply-buy.mjs rather than imported, for the same reason the
+ * keccak block above is a copy: supply-buy exports a list and this is not on it,
+ * and a guard that depends on an import is a guard that runs after the import it
+ * is supposed to protect. The comparison is on the resolved real path,
+ * lowercased on win32, because `process.argv[1]` arrives there as a Windows path
+ * whose drive letter and segment case need not match the one `import.meta.url`
+ * was built from.
+ */
+function isEntryPoint() {
+  const arg = process.argv[1];
+  if (!arg) return false;
+  const norm = (p) => {
+    let r = p;
+    try {
+      r = fs.realpathSync(p);
+    } catch {
+      // Not resolvable. Compare the raw strings instead; being wrong here only
+      // costs the guard, and a false negative is the safe direction.
+    }
+    return process.platform === "win32" ? r.toLowerCase() : r;
+  };
+  return norm(fileURLToPath(import.meta.url)) === norm(arg);
+}
+
+if (isEntryPoint()) {
+  main().catch((e) => {
+    console.error("\n" + redactKeys(String(e.message ?? e)));
+    process.exit(1);
+  });
+}

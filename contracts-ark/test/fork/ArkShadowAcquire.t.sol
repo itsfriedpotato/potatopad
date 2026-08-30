@@ -76,6 +76,25 @@ import {RawPoolSwapper} from "../utils/Fixtures.sol";
 ///        4. NOBODY ELSE TRADES. The planner says this too and it is the
 ///           assumption most likely to be false in production: a launch is
 ///           public the moment it lands.
+///
+///      THE TOOL MOVED UNDER THIS FILE, 2026-08-30. `wallets.mjs` was patched
+///      mid-session to snap its constructed pool to a tick and to disclose both
+///      legs, and it now prints $1,282.938881 rather than $1,298.701313. The
+///      constants below are still the PRE-PATCH claim, on purpose: they are the
+///      figure the acquisition was actually sized against, and freezing them is
+///      what keeps this file a record rather than a mirror of whatever the tool
+///      says today.
+///
+///      The patch does not close the gap. Measured here, the same campaign costs
+///      $1,285.698339, so the tool is still 0.215% light - and the reason is
+///      visible in the diff: `L` is still computed from the UNSNAPPED `Pa` while
+///      `sqrtP` is now built from the snapped one. A constant-liquidity range
+///      holds `L/sqrt(P)` tokens, so mixing the two makes its virtual reserve
+///      `sqrt(3000/2969.96) = 1.005` times the supply it claims to hold, and a
+///      pool with 0.5% more token than it has is 0.2% too cheap to buy. Moving
+///      the `L` line below the snap and feeding it the snapped price is the
+///      whole fix; {_assertClosedForm} below is the reference it should
+///      reproduce.
 contract ArkShadowAcquireTest is ArcPoolFixture {
     /*//////////////////////////////////////////////////////////////
                         THE OPERATOR'S LAUNCH
@@ -503,6 +522,37 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         _assertUninterrupted(c);
     }
 
+    /// @notice The cost model itself, asserted against the pool rather than
+    ///         against any tool's copy of it:
+    ///
+    ///             cost = FDV_open * f/(1-f) / (1 - poolFee)
+    ///
+    ///         where `f` is the fraction of the range's virtual token reserve
+    ///         being bought and `FDV_open` is the valuation the Portal ACTUALLY
+    ///         opened at. This is the form a planner should implement, and it is
+    ///         the reference any planner figure should be checked against.
+    ///
+    /// @param num  numerator of f/(1-f). 3/7 for f = 30%, 10/23 for f = 10/33.
+    /// @param den  denominator of the same.
+    ///
+    /// @dev `* 100 / 99` is `/(1 - 0.01)`, the 1% tier's fee. The fee never
+    ///      touches the PRICE - v3 removes it from the input before the price
+    ///      step - which is why it appears here as a flat divisor and nowhere in
+    ///      the 2.0408x expectation.
+    ///
+    ///      1e-6 is the stated tolerance and it is not slack: the residual is the
+    ///      dust burned at `_mintCurve` plus the few parts per billion by which
+    ///      an exact-input leg overshoots the exact-output solve it was sized
+    ///      from. Both are measured elsewhere in this file.
+    function _assertClosedForm(Campaign memory c, uint256 num, uint256 den) internal pure {
+        assertApproxEqRel(
+            c.totalUsdc6,
+            (c.openFdv6 * num * 100) / (den * 99),
+            1e12,
+            "the campaign did not cost FDV_open * f/(1-f) / (1 - poolFee)"
+        );
+    }
+
     /// @dev The ten buys are ONE unbroken sequence against one pool: each wallet
     ///      opens at the price the last one left.
     ///
@@ -645,6 +695,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         // to the $0.000003000 it assumed reproduces the measured total to within
         // 0.01%, in both orderings. That is the finding: the shape of the model
         // is right and its base price is wrong.
+        _assertClosedForm(c, 3, 7);
         uint256 rescaled = (PLANNED_TOTAL_TEN_WALLETS_6 * c.openSpotX18) / PLANNER_SPOT_X18;
         assertApproxEqRel(c.totalUsdc6, rescaled, 1e14, "the planner is wrong by more than its opening price");
 
@@ -824,6 +875,8 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
 
         // And they cost more, because 30.303% of the range is dearer than 30%.
         assertGt(asExecuted.totalUsdc6, asPlanned.totalUsdc6, "grossing up for the tax was free");
+        _assertClosedForm(asPlanned, 3, 7);
+        _assertClosedForm(asExecuted, 10, 23);
 
         // The price ends at 1/(1-10/33)^2 = (33/23)^2 = 2.0586x, not 2.0408x.
         // Claim 3 of the brief is therefore mode-dependent, and the mode that
@@ -861,6 +914,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         );
 
         assertApproxEqRel(c.totalNet, (SUPPLY * 3_000) / ArkConstants.BPS, 1e12, "the fleet did not land 30%");
+        _assertClosedForm(c, 10, 23);
         assertGt(c.totalUsdc6, PLANNED_TOTAL_TEN_WALLETS_6, "the worst case came in under the quote");
         // Both effects compound: one spacing step up (~2.02% over the cheap
         // ordering, ~1.00% over the quote) and the tax gross-up (~1.45%).

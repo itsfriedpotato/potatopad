@@ -154,7 +154,7 @@ function isqrt(n) {
  * price = (sqrtP/2^96)^2 is token1 per token0 in RAW units. Which side is which
  * decides whether we invert, and the 1e18 token unit has to be folded in.
  */
-function usdcPerTokenX18(sqrtP, usdcIsToken0, tokenDecimals) {
+export function usdcPerTokenX18(sqrtP, usdcIsToken0, tokenDecimals) {
   if (sqrtP === 0n) return 0n;
   const unit = 10n ** BigInt(tokenDecimals);
   if (usdcIsToken0) {

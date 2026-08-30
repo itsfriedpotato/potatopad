@@ -662,6 +662,26 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
 
         console2.log("  supply in pool, wei      ", inPool);
         console2.log("  supply burned as residue ", burned);
+
+        // REPORTED, NOT ASSERTED, and the asymmetry is the reason.
+        //
+        // Uniswap credits `slot0.liquidity` only while
+        // `tickLower <= tick < tickUpper`. The upper bound is EXCLUSIVE. On the
+        // token0 leg the range is `[tickStart, MAX]` and the pool opens at
+        // `tickStart`, the inclusive lower bound, so the position is in range and
+        // `pool.liquidity()` reads L. On the token1 leg the range is
+        // `[MIN, tickStart]` and the pool opens at `tickStart`, the EXCLUSIVE
+        // upper bound, so it is out of range at block zero and
+        // `pool.liquidity()` reads 0 - while `positions().liquidity`, asserted
+        // above, is non-zero on both.
+        //
+        // This is correct behaviour, not a defect: the first buy pushes the tick
+        // DOWN on that leg, immediately into range. But it is the COMMON leg,
+        // about four launches in five, and any quote helper that sizes off
+        // `pool.liquidity()` rather than walking the tick bitmap will compute
+        // zero output for it. Asserting `pool.liquidity() > 0` here would fail on
+        // the correct leg, which is precisely why this is a log.
+        console2.log("  pool.liquidity() at open ", IUniswapV3Pool(s.pool).liquidity());
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -709,6 +729,11 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
 
         assertTrue(ArkTaxToken(payable(token)).graduated(), "the token did not graduate during the launch");
         assertEq(ArkTaxToken(payable(token)).mainPool(), s.pool, "the token points at a different pool");
+
+        // The identity the operator is actually launching. Cheap, and the only
+        // thing in this file that would catch a rehearsal of the wrong token.
+        assertEq(ArkTaxToken(payable(token)).name(), NAME, "the token is not named The Ark");
+        assertEq(ArkTaxToken(payable(token)).symbol(), SYMBOL, "the token's symbol is not ARK");
 
         _assertCreatedEventCarriedTheImageUri(token);
 

@@ -54,21 +54,31 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 ///      WHAT THE WEI-EXACT CLAIM IS AND IS NOT. The claim "everything after the
 ///      1% protocol fee reaches the creator wallet, exactly" is a property of
 ///      THIS CONFIG, not of the contract. {ArkTaxProcessor-_intake} runs three
-///      truncating divisions and sweeps up to 2 wei of dust into the treasury
-///      bucket. At `creatorBps = 10000` two of those divisions are of zero and
-///      the dust is provably zero, so the split is exact. Under a three-way
-///      split it is exact-minus-dust, and the treasury is the one that gains.
-///      {test_dustFromAThreeWaySplitLandsOnTheTreasury} pins that contrast so
-///      nobody reads the headline number as universal.
+///      truncating divisions on the post-fee remainder and sweeps up to 2 wei of
+///      dust into the treasury bucket. At `creatorBps = 10000` two of those
+///      divisions are of zero and the DUST is provably zero, so the two
+///      destinations sum to the intake with nothing left over.
+///
+///      That is not the same as "no rounding anywhere", and the difference has a
+///      direction. The protocol fee is still a truncating division of its own,
+///      so it floors, and whatever it floors away stays in `rest` - which at
+///      this allocation is the creator's entire share. Rounding here is
+///      one-directional and it favours the CREATOR, never the treasury.
+///      {test_bucketArithmeticIsExactAtCreatorBps10000} pins that on an amount
+///      chosen to make the fee truncate, and
+///      {test_dustFromAThreeWaySplitLandsOnTheTreasury} pins the opposite case,
+///      where three-way dust goes the other way, so nobody reads the headline
+///      number as universal.
 ///
 ///      ON `vm.expectRevert` HERE. {ArcPoolFixture} warns that a reverted frame
 ///      does not undo a USDC move, because the shim moves balances with an
-///      un-journaled `vm.deal`. Every call expected to fail in this file -
-///      `BelowSwapBackThreshold`, `NothingToSwapBack`, `NothingToClaim` - is
-///      refused by a comparison BEFORE any swap is attempted, so there is
-///      nothing un-journaled to roll back and {callAndRollBack} would only add
-///      noise. The one place a swap really is attempted and fails is not
-///      asserted on; it is not reached.
+///      un-journaled `vm.deal`, and routes failing swaps through
+///      {ArcPoolFixture-callAndRollBack}. That hazard does not reach this file.
+///      Exactly two errors are expected anywhere in it -
+///      `BelowSwapBackThreshold` and `NothingToClaim` - and both are raised by a
+///      comparison against storage before any pool is touched, so there is
+///      nothing un-journaled to roll back and a snapshot would only add noise.
+///      No test here expects a SWAP to fail.
 ///
 ///      WHAT THIS FILE CANNOT PROVE, stated as prominently as what it can:
 ///
@@ -81,8 +91,16 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 ///        - USDC transfers move through a shim. See the table at the head of
 ///          {ArcPoolFixture}.
 ///        - Gas figures are Foundry's accounting on a forked pool, not a
-///          mainnet receipt. They are within a rounding error of the real thing
-///          for a warm pool and can understate a cold one.
+///          mainnet receipt, and the intrinsic 21,064 is added by hand rather
+///          than observed. Treat them as within a few percent, not exact. What
+///          they are NOT is a single number: the first swap-back on a launch
+///          measures 338k and the second 163k, because the first pays for every
+///          zero-to-non-zero storage write and two account creations. Both are
+///          reported, because quoting either alone misleads.
+///        - Nothing here is a claim about MEV. The swap-back bounty is visible
+///          in the mempool and a searcher can take it from an honest keeper by
+///          paying more gas; that is a property of the chain, not of this code,
+///          and no fork test can settle it.
 contract ArkShadowCrankTest is ArcPoolFixture {
     /*//////////////////////////////////////////////////////////////
                   THE DEPLOYED PORTAL'S IMMUTABLES, COPIED
