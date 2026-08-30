@@ -346,11 +346,13 @@ export default function BoardPage() {
             full 1024x1024 painting, so object-cover scales it to the content
             width and the box height decides how much of the canvas is on show.
 
-            It steps 220/270/320 rather than using an aspect ratio, because a
+            It steps 180/215/255 rather than using an aspect ratio, because a
             square aspect would make the hero as tall as the viewport on desktop
             and the band is the point: the interesting third of this painting is
-            horizontal. */}
-        <div className="relative h-[220px] overflow-hidden rounded-[12px] border border-line sm:h-[270px] lg:h-[320px]">
+            horizontal. Kept deliberately shallow so the board itself is above
+            the fold; a hero that fills the screen makes a launchpad look like a
+            brochure. */}
+        <div className="relative h-[180px] overflow-hidden rounded-[12px] border border-line sm:h-[215px] lg:h-[255px]">
           {/* Framed on the subject, not on the frame. The ark sits between
               roughly 33% and 59% down this canvas, so the window is centred at
               53%. That deliberately clips the top of the roof: letting the hull
