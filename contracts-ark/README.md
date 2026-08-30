@@ -200,10 +200,23 @@ locked in the locker.
 
 ## Deploying
 
-`script/DeployArk.s.sol` stands in for ArkPortal until milestone 3. It deploys
-the three implementations, clones all three before initializing any (they have a
-circular dependency), creates and prices the pool, registers it, graduates, and
-seeds a full-range position.
+There are two scripts and picking the wrong one is the most expensive mistake
+available here.
+
+**`script/DeployArkInfra.s.sol` is the production path.** It deploys the four
+implementations and ArkPortal once, and every launch afterwards goes through the
+Portal. Use this.
+
+**`script/DeployArk.s.sol` is a test harness.** It deploys the three
+implementations, clones all three before initializing any (they have a circular
+dependency), creates and prices the pool, registers it, graduates, and seeds a
+full-range position, all without a Portal or a locker.
+
+Do not launch anything real with it, for a reason that is permanent rather than
+stylistic: it passes the deploying EOA as `extraExempt[0]` AND as `portal`, and
+`ArkTaxToken.initialize` exempts both. That wallet then trades the token tax-free
+forever, publicly readable, and there is no setter to undo it. ArkPortal exempts
+the locker and itself, which are contracts, and nothing else.
 
 ### The deployer key
 
@@ -258,9 +271,10 @@ Cost is easy to misjudge in both directions. Gas is trivial, because the native
 asset IS USDC at 18 decimals: 1e18 wei is one dollar, so a ~5M gas deploy at 25
 gwei is about **12 cents**. The seed liquidity is the only real money.
 
-**There is no locker yet.** The LP position is minted to the deployer, because
-the locker arrives with the Portal in milestone 3. A token launched by this
-script is a test instrument, not something to point people at.
+**This script mints the LP position to the deployer and creates no locker.**
+That is the harness behaving as designed, not a missing feature: ArkFeeLocker
+exists and is tested, and ArkPortal clones one per launch. A token launched by
+this script is a test instrument, not something to point people at.
 
 ### Do not try to rehearse this on anvil
 
@@ -476,8 +490,11 @@ rather than solved. Low probability, permanent if it happens.
 
 ## Scope
 
-Milestones 1 and 2 only: the three contracts and their test matrix. Portal and
-bonding-curve integration (3), the trigger bot (4), deployment (5) and the live
-frontend (6) are not here yet. Note that the spec's pre-graduation pool block
-conflicts with the potatopad lineage, where the pool is live from block one; that
-needs resolving before milestone 3.
+The five contracts and their test matrix, ArkPortal and ArkFeeLocker included,
+plus the infra deploy script and the keeper. What is NOT here: a live frontend
+wired to these contracts, and third-party contract verification, which is blocked
+upstream rather than unbuilt (see VERIFICATION.md: Sourcify does not list chain
+5042).
+
+Note that the spec's pre-graduation pool block conflicts with the potatopad
+lineage, where the pool is live from block one.
