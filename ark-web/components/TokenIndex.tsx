@@ -1,6 +1,6 @@
 "use client";
 
-import {useDeferredValue, useId, useMemo, useState} from "react";
+import {useDeferredValue, useEffect, useId, useMemo, useState} from "react";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 import {TokenAvatar} from "@/components/TokenAvatar";
 
@@ -30,6 +30,27 @@ export type ArcTokenRow = {
   pool: string;
   fee: number;
   createdBlock: number;
+  /// USDC swapped in the last 24 hours, 6dp, as a decimal string. Summed across
+  /// EVERY USDC-quoted pool this token trades in, which is not the same as the
+  /// one `pool` names: that field is only the deepest pool, and the DEX cell
+  /// links it. So a token listed across two fee tiers reads higher here than
+  /// the pool a reader clicks through to, and that is the intended figure.
+  ///
+  /// OPTIONAL, and the two ways it can be missing are not the same fact:
+  ///
+  ///   "0"       measured, and the pool saw no swaps. Most of the chain, most
+  ///             days. This is data.
+  ///   undefined the volume pass did not run for this build, so nobody looked.
+  ///             This is the absence of data. Two builds land here, not one:
+  ///             an index generated before the field existed, and a current one
+  ///             run with the indexer's --skip-volume flag. Neither is a claim
+  ///             about the chain, which is why nothing below names a cause.
+  ///
+  /// Rendering those identically would turn "we did not measure" into "nothing
+  /// traded", which is a claim about the chain we have not earned. Every
+  /// consumer keeps them apart, and nothing on the path from the index file to
+  /// the cell is allowed to default one into the other.
+  volume24hUsdc6?: string;
   /// Token metadata, resolved by the indexer from logo() or tokenURI().
   ///
   /// Absent is not a gap to be filled later: only about two thirds of tokens on
@@ -40,11 +61,15 @@ export type ArcTokenRow = {
   links?: {x?: string; telegram?: string; website?: string};
 };
 
-type Sort = "marketCap" | "liquidity" | "price" | "newest";
+type Sort = "marketCap" | "liquidity" | "volume24h" | "price" | "newest";
 
 const SORTS: {id: Sort; label: string}[] = [
   {id: "marketCap", label: "Market cap"},
   {id: "liquidity", label: "Liquidity"},
+  // "24h volume" verbatim, because components/BoardControls.tsx and the
+  // launches table already name this exact quantity that way. A second wording
+  // for the same number reads as a second number.
+  {id: "volume24h", label: "24h volume"},
   {id: "price", label: "Price"},
   {id: "newest", label: "Newest"},
 ];
@@ -82,12 +107,311 @@ const pageBtn =
   "min-w-[32px] rounded-[4px] border border-line px-2 py-1.5 text-[12px] tabular-nums transition-colors " +
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
 
-export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
+// ---------------------------------------------------------------------------
+// Live prices
+//
+// The table above is rendered from an index pass, which is a snapshot: it only
+// changes when the indexer is re-run, and it was 90 minutes behind the chain the
+// day this was written. /api/live-prices closes that gap by replaying Uniswap v3
+// Swap logs, and everything below layers its answers on top of the server-
+// rendered rows rather than replacing them - so the first paint is the complete
+// table, and the live layer only ever corrects two numbers in it.
+//
+// The shape follows potato.fm's live buy feed (web/lib/buys.ts): a manual poll
+// rather than a subscription, a cursor that never advances past a failure, and a
+// seed from the server that means a visitor is never staring at an empty table
+// waiting for the first tick.
+// ---------------------------------------------------------------------------
+
+/// How often the browser asks the route. Deliberately SLOWER than the route's
+/// own 10s refresh floor, because those two intervals do different jobs: the
+/// route's decides how often the chain is read at all (once for everybody), and
+/// this one only decides how quickly a reader is told. Arc mines about two
+/// blocks a second, so a swap reaches the table within roughly 12 to 22 seconds
+/// of landing. Faster would not change what a reader can perceive on a
+/// 50-row table and would multiply requests against an RPC that answers 429
+/// under load - which is the entire reason this goes through our own route.
+const LIVE_POLL_MS = 12_000;
+
+/// Backoff ceiling. A route that is down stays down for minutes, not seconds, so
+/// the interval doubles per consecutive failure up to here (12s, 24s, 48s, 96s)
+/// instead of pounding a failing endpoint every 12s for as long as the tab is
+/// open. One success resets it.
+const LIVE_BACKOFF_MAX_MS = 96_000;
+
+/// How long a just-moved price stays marked. Long enough to catch the eye on a
+/// glance, short enough that it is gone before the next poll can set it again.
+const FLASH_MS = 4_000;
+
+type LiveQuote = {
+  priceUsdc6X18: string;
+  marketCapUsdc6: string;
+  block: number;
+  /// Which way the price moved against what the reader was previously shown.
+  /// Computed by the route, because the route holds the whole chain of prices
+  /// (index price, then each swap) and the browser only sees the latest.
+  dir: number;
+  /// Client-side counter, and the flash element's key: a changing key remounts
+  /// that element, which is what makes the CSS animation replay on a SECOND
+  /// update to the same row. Zero marks the backfill a page load starts with.
+  seq: number;
+  /// When this arrived in the browser, so a row that moved a minute ago does not
+  /// flash again just because the reader paged back to it.
+  at: number;
+};
+
+type LiveState = {
+  quotes: Map<string, LiveQuote>;
+  /// The block swaps have been followed to. Not a claim that every row is
+  /// current as of it: a pool that has not traded has no quote at all.
+  head: number;
+  /// null until the first answer, so the UI can say "checking" instead of
+  /// claiming to be live before it has spoken to anything.
+  live: boolean | null;
+};
+
+const NO_QUOTES = new Map<string, LiveQuote>();
+
+function useLivePrices(): LiveState {
+  const [state, setState] = useState<LiveState>({quotes: NO_QUOTES, head: 0, live: null});
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    /// The highest block already applied. The route sends only what is newer, so
+    /// a steady-state tick usually carries an empty list.
+    let since = 0;
+    let fails = 0;
+    let seq = 0;
+    /// The block this page's first real answer had been scanned to. It is what
+    /// separates history from news: a swap at or below it happened before the
+    /// reader arrived, so its price is a correction to a stale figure, while
+    /// anything above it landed while they were watching.
+    ///
+    /// The boundary is approximate by one refresh interval, and deliberately so.
+    /// This is the route's cursor, not the chain head, so a swap that landed in
+    /// the up-to-ten seconds between the route's last scan and the page opening
+    /// counts as news and flashes. That is at most a row or two, once, on a
+    /// fresh load. Closing it would mean asking the chain for its head on every
+    /// page load, which is a request per visitor to sharpen a highlight.
+    ///
+    /// Not "the first response", which was the first attempt at this and was
+    /// wrong twice over. A cold route answers empty while its first chain read
+    /// is still running, so the backfill actually arrives in the SECOND
+    /// response, and treating batch one as the backfill would flash thirty rows
+    /// at once a few seconds after load. Read the other way, "first batch that
+    /// carried anything" is wrong too: a page that sits quiet for five minutes
+    /// and then sees a genuine trade would swallow the one flash that mattered.
+    /// A block height answers both, because it is the actual question.
+    let openedAtBlock = 0;
+
+    const schedule = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void tick(), ms);
+    };
+
+    const tick = async () => {
+      if (stopped) return;
+      // A hidden tab is a tab nobody is reading, so no request goes out. The
+      // timer is still rescheduled, and that is the load-bearing half: leaving
+      // the loop for the visibility listener to restart looks equivalent and is
+      // not, because that listener only fires on a TRANSITION. A tab that was
+      // already hidden when this mounted never gets one, nor does one restored
+      // from the back/forward cache, which may fire pageshow instead - and
+      // under StrictMode's double mount the transition can land in the gap
+      // between the first effect's cleanup and the second's listener. Any of
+      // those would freeze the page at the prices it loaded with, silently and
+      // for good. A no-op timer callback every twelve seconds is the price of
+      // the loop being able to heal itself; the requests, which are the part
+      // that costs anything, still stop.
+      if (document.hidden) {
+        schedule(LIVE_POLL_MS);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/live-prices?since=${since}`, {cache: "no-store"});
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as {
+          head?: number;
+          live?: boolean | null;
+          quotes?: {
+            address: string;
+            priceUsdc6X18: string;
+            marketCapUsdc6: string;
+            block: number;
+            dir: number;
+          }[];
+        };
+        if (stopped) return;
+
+        // Three states, carried through verbatim. null is the route saying it
+        // has not finished its first chain read - a cold process, not a fault -
+        // and collapsing it to either boolean would make the page either claim
+        // to be live before it is or report an outage that is not happening.
+        const live = json.live === true ? true : json.live === false ? false : null;
+        // Only a `true` answer carries a real chain head. A cold route reports
+        // the INDEX block as its head, and anchoring on that would mark the
+        // whole backfill as news.
+        if (openedAtBlock === 0 && live === true) openedAtBlock = json.head ?? 0;
+
+        const now = Date.now();
+        const incoming = (json.quotes ?? []).map((q) => ({
+          address: q.address.toLowerCase(),
+          priceUsdc6X18: q.priceUsdc6X18,
+          marketCapUsdc6: q.marketCapUsdc6,
+          block: q.block,
+          dir: q.dir,
+          // seq 0 renders the new value with no animation: right for a
+          // correction, wrong for a trade somebody is watching for.
+          seq: openedAtBlock > 0 && q.block > openedAtBlock ? ++seq : 0,
+          at: now,
+        }));
+        for (const q of incoming) since = Math.max(since, q.block);
+        fails = 0;
+
+        setState((prev) => {
+          if (incoming.length === 0) {
+            // Nothing moved. Reuse the same Map so the merge memo downstream
+            // does not rebuild 544 rows to change a block number in a caption.
+            return {quotes: prev.quotes, head: json.head ?? prev.head, live};
+          }
+          const quotes = new Map(prev.quotes);
+          for (const q of incoming) {
+            const held = quotes.get(q.address);
+            // Monotonic in block height. Ordering is the one guarantee this
+            // merge has to make: two instances, or a tick that overtakes a slow
+            // one, must never walk a row backwards to an older price.
+            if (held && held.block >= q.block) continue;
+            quotes.set(q.address, q);
+          }
+          return {quotes, head: json.head ?? prev.head, live};
+        });
+        // A cold route answers `null` while its first chain read is still
+        // running, which resolves in a second or two. Waiting a full interval
+        // for it would make every deploy's first page load sit on "checking"
+        // for twelve seconds. Bounded: `null` can only persist as long as that
+        // first read, after which the answer is true or false.
+        schedule(live === null ? 3_000 : LIVE_POLL_MS);
+      } catch {
+        if (stopped) return;
+        fails++;
+        // Everything already merged stays merged. A failed poll costs freshness,
+        // never data: the worst case is the table sitting at the last prices we
+        // actually saw, which is still nearer the chain than the index pass it
+        // was rendered from.
+        setState((prev) => ({...prev, live: false}));
+        schedule(Math.min(LIVE_POLL_MS * 2 ** fails, LIVE_BACKOFF_MAX_MS));
+      }
+    };
+
+    const onVisibility = () => {
+      // Straight to a tick rather than waiting out an interval, so a tab that
+      // has been in the background for an hour is current by the time the eye
+      // reaches it.
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    void tick();
+
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  return state;
+}
+
+/// The flash on a price that just moved.
+///
+/// Keyframes rather than a Tailwind transition, because a transition cannot
+/// replay: two swaps in the same row twelve seconds apart would set the same
+/// class twice and animate once. The remount forced by the changing key on the
+/// span below is what makes the second one show.
+///
+/// Colours are the palette's own gain/loss/gold, written literally because
+/// keyframes cannot reach the Tailwind theme. They END on bone (#B1B1A9), which
+/// is what the cell inherits, so the element is already at its resting colour
+/// when the animation stops and nothing jumps at the end.
+const TICK_CSS = `
+.ark-tick {
+  border-radius: 3px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  animation-duration: 1.4s;
+  animation-timing-function: ease-out;
+}
+.ark-tick-up { animation-name: ark-tick-up; }
+.ark-tick-down { animation-name: ark-tick-down; }
+.ark-tick-flat { animation-name: ark-tick-flat; }
+@keyframes ark-tick-up {
+  from { color: #7FB069; background-color: rgba(127, 176, 105, 0.18); }
+  to { color: #B1B1A9; background-color: rgba(127, 176, 105, 0); }
+}
+@keyframes ark-tick-down {
+  from { color: #E58B72; background-color: rgba(229, 139, 114, 0.18); }
+  to { color: #B1B1A9; background-color: rgba(229, 139, 114, 0); }
+}
+@keyframes ark-tick-flat {
+  from { color: #C89848; background-color: rgba(200, 152, 72, 0.18); }
+  to { color: #B1B1A9; background-color: rgba(200, 152, 72, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ark-tick { animation: none; }
+}
+`;
+
+/// The price cell: the only figure on this page that moves on its own.
+function LivePrice({value, quote}: {value: string; quote: LiveQuote | undefined}) {
+  // Reading the clock during render is deliberate and the effect is cosmetic:
+  // the alternative is a timer per row to take the class off again. A row whose
+  // flash has expired simply renders as a plain number the next time anything
+  // re-renders it, which the poll guarantees within LIVE_POLL_MS.
+  const fresh = quote !== undefined && quote.seq > 0 && Date.now() - quote.at < FLASH_MS;
+  if (!fresh) return <>{formatTokenPrice(value)}</>;
+  const dir =
+    quote.dir > 0 ? "ark-tick-up" : quote.dir < 0 ? "ark-tick-down" : "ark-tick-flat";
+  return (
+    <span key={quote.seq} className={`ark-tick ${dir}`}>
+      {formatTokenPrice(value)}
+    </span>
+  );
+}
+
+export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("marketCap");
   const [page, setPage] = useState(1);
   const searchId = useId();
   const sortId = useId();
+
+  const live = useLivePrices();
+
+  // The server-rendered rows with live prices folded in, and the ONLY place the
+  // two are joined. Everything below - search, sort, paging, the cells - reads
+  // `rows` and cannot tell which figures came from where, which is what keeps
+  // the live layer from needing its own copy of any of that. A row whose pool
+  // has not traded is passed through by reference, so the common case allocates
+  // nothing.
+  //
+  // Price and market cap ONLY. Liquidity moves on every swap too, and could be
+  // rolled forward from the same logs, but mints and burns move it without a
+  // swap: a figure maintained from swaps alone would drift away from the pool
+  // silently and there would be nothing on screen to say so. 24h volume is
+  // worse - a trailing window cannot be advanced without also expiring its far
+  // edge, and the indexer sums it across every USDC pool a token trades in while
+  // this only follows the deepest one. Both stay at what the index measured, and
+  // the line under the controls says so.
+  const rows = useMemo(() => {
+    if (live.quotes.size === 0) return indexRows;
+    return indexRows.map((r) => {
+      const q = live.quotes.get(r.address.toLowerCase());
+      return q
+        ? {...r, priceUsdc6X18: q.priceUsdc6X18, marketCapUsdc6: q.marketCapUsdc6}
+        : r;
+    });
+  }, [indexRows, live.quotes]);
 
   // The index runs to thousands of rows and filtering re-sorts all of them, so
   // the input must not wait on that work to echo the keystroke.
@@ -103,9 +427,33 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
             r.address.toLowerCase().startsWith(q)
         )
       : rows;
+    // An unmeasured row is not a zero-volume row, but an ordering has to put it
+    // somewhere, and the honest place is in with the zeros: it joins that tie
+    // and is then ranked inside it by market cap, exactly as a measured zero is.
+    // Not below them - there is no rank an unmeasured value has earned, so it
+    // gets the same one a zero gets. Ordering is the ONE place the two are
+    // treated alike. This default lives HERE, inside the comparator, and nowhere
+    // near the data path: the cell still tells them apart, and it can only do
+    // that because page.tsx forwards the field bare instead of normalising it to
+    // "0" on the way in.
+    const vol = (r: ArcTokenRow) => r.volume24hUsdc6 ?? "0";
+
     const by: Record<Sort, (a: ArcTokenRow, b: ArcTokenRow) => number> = {
       marketCap: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       liquidity: (a, b) => cmpBig(b.liquidityUsdc6, a.liquidityUsdc6),
+      // Most of Arc does not trade on a given day, so this sort is a short head
+      // of real numbers sitting on a very long tail that all ties at zero. The
+      // tail is the design problem, not an edge case: with only the address
+      // tie-break under it, everything past the traded rows would be several
+      // hundred $0 rows in an order that looks arbitrary because it IS
+      // arbitrary, and the sort would read as broken.
+      //
+      // So ties fall back to market cap, this table's default ordering, which
+      // is the most useful thing an untraded row can be ranked by. The address
+      // tie-break in the sort() call below still runs last, so equal rows stay
+      // put across re-renders.
+      volume24h: (a, b) =>
+        cmpBig(vol(b), vol(a)) || cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       price: (a, b) => cmpBig(b.priceUsdc6X18, a.priceUsdc6X18),
       // Block height stands in for age. There is no timestamp in the index and
       // Arc runs at a steady ~0.5s per block, so ordering by block IS ordering
@@ -115,6 +463,23 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
     // Tie-break on address so equal rows keep a stable order across re-renders.
     return [...kept].sort((a, b) => by[sort](a, b) || a.address.localeCompare(b.address));
   }, [rows, deferred, sort]);
+
+  // Counted from the rows themselves so the sentence under the sort control can
+  // never drift away from the column beside it. Over `rows`, not `visible`: the
+  // fact being stated is about the index, and recomputing it per keystroke
+  // would make the line twitch while somebody types.
+  const volumeStats = useMemo(() => {
+    let measured = false;
+    let traded = 0;
+    for (const r of rows) {
+      if (r.volume24hUsdc6 === undefined) continue;
+      measured = true;
+      if (BigInt(r.volume24hUsdc6) > 0n) traded++;
+    }
+    return {measured, traded};
+  }, [rows]);
+
+  const sortLabel = SORTS.find((o) => o.id === sort)?.label ?? sort;
 
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   // Clamp on the way out instead of resetting from an effect. The search box is
@@ -130,6 +495,14 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
 
   return (
     <>
+      {/* Hoisted into <head> and deduped by href, so the keyframes exist once
+          however many rows are flashing. Kept in this file rather than in
+          globals.css because it is part of this component and meaningless
+          without it. */}
+      <style href="ark-live-tick" precedence="default">
+        {TICK_CSS}
+      </style>
+
       <div className="mt-8 flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-2 text-[12px] text-muted" htmlFor={searchId}>
           <span className="sr-only sm:not-sr-only">Search</span>
@@ -169,6 +542,85 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
         </label>
       </div>
 
+      {/* What is live and what is not, in one line, because the page above it
+          states a block number and an "indexed 2h ago" and a reader who is now
+          watching a price move needs to know which of these figures that block
+          still governs.
+
+          It names the block rather than a relative time on purpose: the block is
+          what was actually established, it does not need a clock ticking beside
+          it to stay true, and it lines up with the provenance line above the
+          table that names the INDEX block. Two block numbers that differ is the
+          honest picture - one for what was measured in a pass, one for how far
+          swaps have been followed since.
+
+          "Following swaps to" and not "live at": a pool that has not traded
+          since the index pass has no live quote at all, and its row is still the
+          index's figure. Saying the table is live as of a block would claim
+          every row had been checked at it. */}
+      <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[12px] text-muted/70">
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            live.live === null ? "bg-muted/40" : live.live ? "bg-gain" : "bg-loss"
+          }`}
+        />
+        {live.live === null ? (
+          <span>Checking for new swaps.</span>
+        ) : live.live === false ? (
+          <span>
+            {live.head > 0 ? (
+              <>
+                Live updates are failing, retrying. Swaps were followed to block{" "}
+                {live.head.toLocaleString("en-US")}
+                {live.quotes.size > 0
+                  ? `, updating ${live.quotes.size} price${live.quotes.size === 1 ? "" : "s"}`
+                  : ""}
+                ; every other figure is from the index pass.
+              </>
+            ) : (
+              <>Live updates are unavailable, retrying. Every figure below is from the index pass.</>
+            )}
+          </span>
+        ) : (
+          <span>
+            Following swaps to block {live.head.toLocaleString("en-US")}
+            {live.quotes.size > 0
+              ? ` · ${live.quotes.size} price${live.quotes.size === 1 ? "" : "s"} updated since the index pass`
+              : " · nothing has traded since the index pass"}
+            . Price and market cap follow new swaps; liquidity, 24h volume and the token list
+            itself are from the index pass.
+          </span>
+        )}
+      </p>
+
+      {/* The one line that keeps this sort from reading as a bug.
+          Sorted by volume, the table is a handful of real rows over a screen
+          of "$0", and a reader who is not told why assumes the column failed
+          to load. Named here, under the control that caused it and above the
+          first row of zeros, it is the finding instead: almost nothing on Arc
+          trades on a given day.
+
+          Only while the volume sort is active. The column carries the same
+          fact permanently, and a caveat that never goes away stops being read.
+
+          The wording deliberately does NOT say "in the last 24 hours". The
+          column header says 24h because that is what the indexer's field is
+          called, and inheriting a name is not the same as asserting a
+          measurement: the sampling window is the indexer's to define, it is not
+          visible from here, and a sentence stating a window we did not check is
+          the exact kind of confident prose this codebase keeps getting wrong.
+          "Show any volume" is true whatever the window turns out to be. */}
+      {sort === "volume24h" && (
+        <p className="mt-3 text-[12px] text-muted/70">
+          {volumeStats.measured
+            ? `${volumeStats.traded.toLocaleString("en-US")} of ${rows.length.toLocaleString(
+                "en-US"
+              )} indexed tokens show any volume. The rest tie at zero and hold market cap order below them.`
+            : "This index build carries no volume figures, so every row reads n/a and the order below is by market cap."}
+        </p>
+      )}
+
       {/* One live region for both facts. A second one on the pager would
           double-announce on every keystroke. */}
       <p aria-live="polite" className="sr-only">
@@ -184,17 +636,23 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
         // Wide content scrolls inside its own container rather than making the
         // page scroll sideways on a phone.
         <div className="mt-6 overflow-x-auto rounded-[8px] border border-line">
-          {/* 720, the same floor this table has always used, and the same six
-              columns. It briefly went to 680 on the belief that a column had
-              been removed; the venue column is still here, and the token cell
-              is about 40px WIDER for the avatar, so lowering the floor was the
-              wrong direction. It stays at 720 rather than going to 760 because
-              the avatar rides inside the token cell's existing min-w-[300px]
-              floor, which is what actually binds when the container narrows. */}
-          <table className="w-full min-w-[720px] border-collapse text-[13px]">
+          {/* 800: the long-standing 720 floor plus an allowance for the seventh
+              column, 24h volume, at roughly the width of the numeric columns
+              beside it. An allowance, not a measurement.
+
+              The history is worth keeping because it points the wrong way
+              twice. The floor once went DOWN to 680 on the belief that a column
+              had been removed, when the venue column was still here and the
+              token cell had just grown about 40px for the avatar. And the floor
+              is not usually what binds at all: the token cell's own
+              min-w-[300px] is, so this number only has to keep the numeric
+              columns from crushing before the container starts scrolling. */}
+          <table className="w-full min-w-[800px] border-collapse text-[13px]">
             <caption className="sr-only">
-              Tokens on Arc with a Uniswap v3 pool quoted in USDC, sorted by {sort}, page {current}{" "}
-              of {pageCount}
+              Tokens on Arc with a Uniswap v3 pool quoted in USDC, sorted by{" "}
+              {/* The label, not the raw id, which would read out as
+                  "sorted by volume24h". */}
+              {sortLabel.toLowerCase()}, page {current} of {pageCount}
             </caption>
             <thead>
               <tr className="border-b border-line bg-[#1B1E24] text-[11px] uppercase tracking-[0.08em] text-muted">
@@ -203,6 +661,13 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
                 <th scope="col" className="px-4 py-3 text-right font-medium">Price</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Market cap</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Liquidity</th>
+                {/* Volume sits after liquidity, not between price and market
+                    cap. Two reasons, and they agree: it is the other
+                    pool-derived fact, so it belongs next to liquidity rather
+                    than next to a supply-derived one, and it is the column that
+                    is empty for most rows, so it must not push itself between
+                    the two numbers people actually came to read. */}
+                <th scope="col" className="px-4 py-3 text-right font-medium">24h volume</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">DEX</th>
               </tr>
             </thead>
@@ -263,42 +728,87 @@ export function TokenIndex({rows}: {rows: ArcTokenRow[]}) {
                       </span>
                     </a>
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">{formatTokenPrice(r.priceUsdc6X18)}</td>
+                  {/* The live cell. The value itself is already merged into
+                      `r` above; this only decides whether it arrived recently
+                      enough to be worth marking. */}
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <LivePrice
+                      value={r.priceUsdc6X18}
+                      quote={live.quotes.get(r.address.toLowerCase())}
+                    />
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums text-bone">
                     {formatCompactUsd(BigInt(r.marketCapUsdc6))}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-muted">
                     {formatCompactUsd(BigInt(r.liquidityUsdc6))}
                   </td>
-                    {/* Venue. Yes, every row reads "Uniswap v3", and a reviewer
-                        removed this column on exactly that ground: the same
-                        objection that killed the fee column, stated once above
-                        the table rather than 543 times inside it. That argument
-                        is good, and it loses to two things.
+                  {/* Volume, and mostly the absence of it. Three states, kept
+                      apart on purpose:
 
-                        It was asked for, explicitly. And unlike fee, the value
-                        here is a fact somebody had to go and establish: sampling
-                        pool creations across Arc's whole history turns up exactly
-                        ONE v3 factory, and the two v2-style factories that exist
-                        hold 12 USDC pairs worth about $2,700 between them, nearly
-                        all test tokens. "Uniswap v3" is not a placeholder for a
-                        column we have not finished. It is the finding.
+                      absent    the volume pass did not run for this build, so
+                                nobody looked. Reads "n/a". It must never read
+                                "$0": that would turn a gap in our data into a
+                                claim about the chain. The tooltip says only
+                                that, and deliberately not WHY: an old index and
+                                a --skip-volume run both land here, and naming
+                                the wrong one is the same overreach as "$0".
+                      zero      measured, no swaps. Reads "$0", dimmed, because
+                                this is the common case and a full-weight screen
+                                of "$0" reads as a table that failed rather than
+                                a chain that is quiet.
+                      traded    the real number, in muted rather than bone, the
+                                same call the launches table makes: volume is
+                                context for the market cap beside it, not a
+                                headline of its own.
 
-                        The cell also carries the pool link, which is what keeps
-                        it from being the dead weight fee was: fee told you
-                        nothing and went nowhere. */}
-                    <td className="px-4 py-3">
-                      <a
-                        href={`https://arc-scan.org/address/${r.pool}`}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        title={`Uniswap v3 pool ${r.pool}, ${(r.fee / 10_000).toFixed(r.fee % 10_000 === 0 ? 0 : 2)}% fee`}
-                        className="whitespace-nowrap text-[12px] text-muted hover:text-gold-hi
-                          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+                      Zero is BigInt(v) === 0n, not v === "0", so the string form
+                      of the amount cannot change the reading. Real sub-dollar
+                      volume never falls into the zero bucket either:
+                      formatCompactUsd renders it "<$1". */}
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {r.volume24hUsdc6 === undefined ? (
+                      <span
+                        className="text-muted/40"
+                        title="Not measured: this index build carries no volume figures"
                       >
-                        Uniswap v3
-                      </a>
-                    </td>
+                        n/a
+                      </span>
+                    ) : BigInt(r.volume24hUsdc6) === 0n ? (
+                      <span className="text-muted/40">$0</span>
+                    ) : (
+                      <span className="text-muted">{formatCompactUsd(BigInt(r.volume24hUsdc6))}</span>
+                    )}
+                  </td>
+                  {/* Venue. Yes, every row reads "Uniswap v3", and a reviewer
+                      removed this column on exactly that ground: the same
+                      objection that killed the fee column, stated once above
+                      the table rather than 543 times inside it. That argument
+                      is good, and it loses to two things.
+
+                      It was asked for, explicitly. And unlike fee, the value
+                      here is a fact somebody had to go and establish: sampling
+                      pool creations across Arc's whole history turns up exactly
+                      ONE v3 factory, and the two v2-style factories that exist
+                      hold 12 USDC pairs worth about $2,700 between them, nearly
+                      all test tokens. "Uniswap v3" is not a placeholder for a
+                      column we have not finished. It is the finding.
+
+                      The cell also carries the pool link, which is what keeps
+                      it from being the dead weight fee was: fee told you
+                      nothing and went nowhere. */}
+                  <td className="px-4 py-3">
+                    <a
+                      href={`https://arc-scan.org/address/${r.pool}`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      title={`Uniswap v3 pool ${r.pool}, ${(r.fee / 10_000).toFixed(r.fee % 10_000 === 0 ? 0 : 2)}% fee`}
+                      className="whitespace-nowrap text-[12px] text-muted hover:text-gold-hi
+                        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+                    >
+                      Uniswap v3
+                    </a>
+                  </td>
                 </tr>
               ))}
             </tbody>

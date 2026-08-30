@@ -74,6 +74,15 @@ export default function TokensPage() {
     pool: t.pool,
     fee: t.fee,
     createdBlock: t.createdBlock,
+    // Forwarded BARE, with no `?? "0"`. That is not an oversight and it is not
+    // the line below it: an absent image and an absent volume mean opposite
+    // things. A token with no image has none and never will, so null is the
+    // truth. A token with no volume field has not been measured, and defaulting
+    // that to "0" would print "nothing traded" for all 544 rows on the strength
+    // of an index build that simply did not run the volume pass, whether because
+    // it predates the field or because it was run with --skip-volume. undefined
+    // survives the trip and the table renders it as "n/a".
+    volume24hUsdc6: t.volume24hUsdc6,
     // Optional, and permanently absent for the roughly one third of tokens
     // that expose neither logo() nor tokenURI(). Normalised to null here so a
     // row that has no image says so, rather than leaving the field undefined
@@ -81,9 +90,12 @@ export default function TokensPage() {
     image: t.image ?? null,
     // `description` and `links` are on ArcTokenRow because that type also types
     // the index file, and they are deliberately NOT forwarded to the client:
-    // the table renders neither. On the 2026-08-29 index that is 186
-    // descriptions and 236 link objects, 28KB of JSON, which would be inlined
+    // the table renders neither. On the index of block 18,184,571 that is 193
+    // descriptions and 243 link objects, 33KB of JSON, which would be inlined
     // into the flight payload of every page load for text nothing displays.
+    // Those counts drift with every index run: they read 186 and 236 until a
+    // regeneration added metadata for seven more tokens, which is why the block
+    // is named rather than a date.
     // Not ruinous, and not free either. Add them back here the day something on
     // this page renders them, and not before.
   }));
