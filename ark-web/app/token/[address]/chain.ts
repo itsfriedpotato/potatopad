@@ -1,0 +1,365 @@
+import {cache} from "react";
+import {parseAbi, type Address} from "viem";
+
+import {ARK_PORTAL} from "@/lib/arc";
+import {publicClient, USDC} from "@/lib/swap";
+
+/* ------------------------------------------------------------------------- *
+ * Every figure app/token/[address] renders, read from Arc at request time.
+ *
+ * This file replaced a block of hardcoded constants. The page it feeds used to
+ * answer with a token called "Forty Days", a $418,200 cap and 1,247 holders for
+ * ANY address typed into the URL, including addresses that hold no code. So the
+ * rule this module exists to enforce: a caller gets a value that was read from
+ * a contract, or it gets nothing and renders the absence. There is no third
+ * option and no default.
+ *
+ * That is why the return type is a discriminated union rather than an object
+ * with optional fields. An optional field invites `?? 0`, and a zero here is
+ * not "unknown" - it is the claim that a token has no liquidity, which is a
+ * measurement nobody took.
+ * ------------------------------------------------------------------------- */
+
+/// `0[xX]`, not `0x`. viem's own isAddress insists on a lowercase prefix, so
+/// pasting an address out of anything that upper-cased the whole string would
+/// otherwise be reported as "not an address". Same fix as the arc-token route.
+const ADDRESS_RE = /^0[xX][0-9a-fA-F]{40}$/;
+
+/// The Portal's `launches` mapping getter. Signature copied verbatim from
+/// components/FeeClaimCard.tsx rather than retyped: the first five fields pack
+/// into one slot, and a reordering here would silently hand back `processor`
+/// where `locker` belongs.
+///
+/// viem decodes a multi-output function POSITIONALLY whether or not the outputs
+/// are named, so these are indices, not keys. creator is 0, bonded is 4,
+/// pool is 5, tracker is 7.
+const portalAbi = parseAbi([
+  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
+]);
+
+/// ArkTaxToken's read surface. GENERATED, not transcribed: every entry below was
+/// taken from `forge inspect ArkTaxToken abi` and its selector checked against
+/// that output. `logo()` is 0xfb7f21eb. Two agents produced a wrong selector in
+/// one day by typing a signature by hand and running `cast sig` on their own
+/// typo, which validates the typo rather than the contract.
+const tokenAbi = parseAbi([
+  "function name() view returns (string)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
+  "function logo() view returns (string)",
+  "function currentTaxes() view returns (uint16 buyTaxBps, uint16 sellTaxBps)",
+  "function graduated() view returns (bool)",
+  "function mainPool() view returns (address)",
+  "function accumulatedTax() view returns (uint256)",
+  "function taxExpiry() view returns (uint256)",
+]);
+
+/// `fee()` is the reason this is here rather than imported from lib/swap: that
+/// file's poolAbi carries only what a swap needs. Kept local rather than added
+/// there because lib/arc.ts was edited by another agent mid-session, and a
+/// shared file is the wrong place to park a one-page requirement.
+const poolAbi = parseAbi([
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16,uint16,uint16,uint8,bool)",
+  "function liquidity() view returns (uint128)",
+  "function token0() view returns (address)",
+  "function fee() view returns (uint24)",
+]);
+
+const erc20BalanceAbi = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+
+/// Multicall3 answers about its own chain as well as aggregating. Asking for the
+/// block INSIDE the batch is what lets the page say "as of block N" and mean it:
+/// the number and the figures beside it came out of one `eth_call`.
+const multicall3Abi = parseAbi(["function getBlockNumber() view returns (uint256)"]);
+
+const ZERO: Address = "0x0000000000000000000000000000000000000000";
+const Q192 = 1n << 192n;
+
+/* ------------------------------- price math ------------------------------- */
+
+/**
+ * USDC 6dp-units per WHOLE token, scaled by 1e18. Divide by 1e24 for dollars,
+ * which is the scale {formatTokenPrice} takes.
+ *
+ * Uniswap's price is a ratio of RAW amounts and knows nothing about decimals, so
+ * an 18dp token quoted against the 6dp USDC view sits a factor of 1e12 from
+ * where a human would put it. `10 ** (decimals + 18)` folds in both the whole-
+ * token unit and the 1e18 the scale asks for.
+ *
+ * `tokenIsToken0` is READ from the pool, never inferred. 0x3600... sits about a
+ * fifth of the way up the address space, so roughly one token in five sorts
+ * below USDC, and getting this backwards is wrong by the price squared.
+ *
+ * Verified against the independent implementation in
+ * contracts-ark/tools/arc-tokens.mjs (`usdcPerTokenX18`), on live pool state for
+ * 0x8bcb...a4f0, which is a token1 pair and so exercises the inverted branch:
+ * both produce 2515011312819888644023 from the same sqrtPriceX96.
+ */
+function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: number): bigint {
+  if (sqrtPriceX96 <= 0n) return 0n;
+  // Full numerator first, then one division. Dividing early throws away every
+  // significant digit of a sub-cent price.
+  const scale = 10n ** (BigInt(decimals) + 18n);
+  return tokenIsToken0
+    ? (sqrtPriceX96 * sqrtPriceX96 * scale) / Q192
+    : (Q192 * scale) / (sqrtPriceX96 * sqrtPriceX96);
+}
+
+/* --------------------------------- shapes --------------------------------- */
+
+/// Amounts leave here as decimal strings. Some of them cross into a client
+/// component, where a bigint cannot go, and the rest are formatted by helpers
+/// that take strings. Keeping one representation means no call site has to
+/// remember which is which.
+export type PoolRead = {
+  pool: Address;
+  /// The pool's own fee tier, read rather than assumed. ArkPortal opens every
+  /// launch at 10000, but that is the Portal's constant, not this pool's.
+  fee: number;
+  tokenIsToken0: boolean;
+  /// Null when the pool has never been initialized, which is a real state and
+  /// not the same as a price of zero.
+  priceUsdc6X18: string | null;
+  marketCapUsdc6: string | null;
+  /// USDC actually sitting in the pool contract, in the 6dp view. A launch opens
+  /// single-sided, so a token nobody has bought yet holds none of it, and that
+  /// zero is a true reading rather than a failure.
+  liquidityUsdc6: string;
+  /// In-range v3 liquidity. Reported because it is what the swap quote is
+  /// computed against; it is not a dollar figure and is never formatted as one.
+  activeLiquidity: string;
+};
+
+export type TokenRead =
+  /// The URL segment is not 40 hex characters. Separated from the miss below
+  /// because "we could not read that token" is a false statement about a string
+  /// that was never a token.
+  | {kind: "bad-address"}
+  /// The chain could not be reached, or a read that must succeed did not. NOT
+  /// folded into `not-a-launch`: that branch asserts the Portal has no record of
+  /// this token, and an RPC timeout is not evidence of that.
+  | {kind: "unreadable"; address: string}
+  /// `launches(token).creator == 0`. The Portal's mapping is the authority, and
+  /// a zero creator is its way of saying it never launched this address. Says
+  /// nothing about whether the address holds a token.
+  | {kind: "not-a-launch"; address: string}
+  | {
+      kind: "ok";
+      address: Address;
+      creator: Address;
+      /// Struct index 4. The bond milestone is a latched flag: `bond()` sets it
+      /// once the price crosses the bond tick, and it moves no funds.
+      bonded: boolean;
+      /// Struct index 7. Zero when the launch configured no dividend share, and
+      /// the ONLY thing that makes "holders are paid automatically" a true
+      /// sentence about this token.
+      tracker: Address;
+      name: string;
+      symbol: string;
+      decimals: number;
+      totalSupply: string;
+      /// From logo(), already trimmed. Null when the token predates the getter
+      /// or returned something unusable. TokenAvatar does its own https and
+      /// non-local host validation on top.
+      logo: string | null;
+      buyTaxBps: number;
+      sellTaxBps: number;
+      /// False only before ArkPortal calls graduate(). While false, every
+      /// transfer touching the pool reverts, so trading is not open.
+      graduated: boolean;
+      /// Tax collected and waiting for a swap-back. DENOMINATED IN TOKENS, in
+      /// base units - not USDC, and never to be handed to formatUsd.
+      accumulatedTax: string | null;
+      /// Unix seconds after which currentTaxes() returns (0, 0). Zero means the
+      /// tax is permanent. Null when the read failed.
+      taxExpiry: string | null;
+      /// Null when mainPool() is unset or the pool could not be read. The page
+      /// renders the absence rather than zeros.
+      poolRead: PoolRead | null;
+      /// Present whenever poolRead is: the block the whole batch was answered at.
+      block: string | null;
+    };
+
+/* --------------------------------- reading -------------------------------- */
+
+const asString = (v: unknown): string | null => {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  return s ? s : null;
+};
+
+/**
+ * Everything the page knows about one token.
+ *
+ * cache() dedupes this between generateMetadata and the render, which are two
+ * separate entries into the module for a single request. It does not persist
+ * across requests, so nothing here is ever stale.
+ *
+ * NOTHING IN HERE MAY THROW. `next build` walks this route, and a page that
+ * throws during a read has no way to render the honest "could not read it"
+ * state that is the whole point of the exercise.
+ */
+export const readToken = cache(async (raw: string): Promise<TokenRead> => {
+  if (!ADDRESS_RE.test(raw)) return {kind: "bad-address"};
+  // Lowercased before it reaches viem. A mixed-case address that fails the
+  // EIP-55 checksum makes viem throw, and that throw would be reported as an
+  // RPC failure when the real fault is in the URL.
+  const address = raw.toLowerCase() as Address;
+
+  const pc = publicClient();
+
+  // Round 1. The Portal's mapping is the gate: everything after it is only
+  // meaningful for a token the Portal actually launched.
+  let launch: readonly [Address, number, number, boolean, boolean, Address, Address, Address, Address, bigint];
+  try {
+    launch = await pc.readContract({
+      address: ARK_PORTAL,
+      abi: portalAbi,
+      functionName: "launches",
+      args: [address],
+    });
+  } catch {
+    return {kind: "unreadable", address};
+  }
+
+  const creator = launch[0];
+  if (creator === ZERO) return {kind: "not-a-launch", address};
+
+  // Round 2. One eth_call through Multicall3, so the ten answers describe one
+  // block rather than ten moments.
+  const t = {address, abi: tokenAbi} as const;
+  let token;
+  try {
+    token = await pc.multicall({
+      allowFailure: true,
+      contracts: [
+        {...t, functionName: "name"},
+        {...t, functionName: "symbol"},
+        {...t, functionName: "decimals"},
+        {...t, functionName: "totalSupply"},
+        {...t, functionName: "currentTaxes"},
+        {...t, functionName: "graduated"},
+        {...t, functionName: "mainPool"},
+        {...t, functionName: "logo"},
+        {...t, functionName: "accumulatedTax"},
+        {...t, functionName: "taxExpiry"},
+      ],
+    });
+  } catch {
+    return {kind: "unreadable", address};
+  }
+
+  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, accruedR, expiryR] = token;
+
+  // The required seven. A launch that cannot answer these is not something to
+  // render half of: without decimals and supply there is no price and no market
+  // cap, and inventing either is the defect being removed.
+  if (
+    nameR.status !== "success" ||
+    symbolR.status !== "success" ||
+    decimalsR.status !== "success" ||
+    supplyR.status !== "success" ||
+    taxesR.status !== "success" ||
+    graduatedR.status !== "success" ||
+    mainPoolR.status !== "success"
+  ) {
+    return {kind: "unreadable", address};
+  }
+
+  const decimals = Number(decimalsR.result);
+  // A token reporting nonsense decimals would make 10n ** decimals either throw
+  // or produce a meaningless price. Refuse rather than publish the meaningless one.
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
+    return {kind: "unreadable", address};
+  }
+
+  const [buyTaxBps, sellTaxBps] = taxesR.result;
+  const mainPool = mainPoolR.result;
+
+  // logo() is optional for a real reason, not defensively: the live tokenImpl is
+  // an immutable on the Portal, and the getter was added after that Portal went
+  // out. Tokens from the current Portal have no logo() at all, so a revert here
+  // is the expected answer rather than a fault.
+  const logo = logoR.status === "success" ? asString(logoR.result) : null;
+
+  const base = {
+    kind: "ok" as const,
+    address,
+    creator,
+    bonded: launch[4],
+    tracker: launch[7],
+    name: nameR.result,
+    symbol: symbolR.result,
+    decimals,
+    totalSupply: supplyR.result.toString(),
+    logo,
+    buyTaxBps: Number(buyTaxBps),
+    sellTaxBps: Number(sellTaxBps),
+    graduated: graduatedR.result,
+    accumulatedTax: accruedR.status === "success" ? accruedR.result.toString() : null,
+    taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
+  };
+
+  if (mainPool === ZERO) return {...base, poolRead: null, block: null};
+
+  // Round 3. Price, depth and the block they were taken at, together in one
+  // call. The pool is mainPool() from the token itself, which setMainPool has
+  // already checked is a token/USDC pair.
+  const p = {address: mainPool, abi: poolAbi} as const;
+  let pool;
+  try {
+    pool = await pc.multicall({
+      allowFailure: true,
+      contracts: [
+        {...p, functionName: "slot0"},
+        {...p, functionName: "liquidity"},
+        {...p, functionName: "token0"},
+        {...p, functionName: "fee"},
+        {address: USDC, abi: erc20BalanceAbi, functionName: "balanceOf", args: [mainPool]},
+        {
+          address: pc.chain.contracts.multicall3.address,
+          abi: multicall3Abi,
+          functionName: "getBlockNumber",
+        },
+      ],
+    });
+  } catch {
+    return {...base, poolRead: null, block: null};
+  }
+
+  const [slot0R, liqR, token0R, feeR, depthR, blockR] = pool;
+  if (
+    slot0R.status !== "success" ||
+    liqR.status !== "success" ||
+    token0R.status !== "success" ||
+    feeR.status !== "success" ||
+    depthR.status !== "success"
+  ) {
+    return {...base, poolRead: null, block: null};
+  }
+
+  const sqrtPriceX96 = slot0R.result[0];
+  const tokenIsToken0 = token0R.result.toLowerCase() === address;
+  const price = priceUsdc6X18(sqrtPriceX96, tokenIsToken0, decimals);
+  // Market cap from the same price the header prints, so the two can never
+  // disagree. Cross-checked against the direct route
+  // (sqrtP^2 * supply / 2^192) on live state; both give 2515011312819.
+  const cap = (supplyR.result * price) / 10n ** (BigInt(decimals) + 18n);
+
+  return {
+    ...base,
+    poolRead: {
+      pool: mainPool,
+      fee: Number(feeR.result),
+      tokenIsToken0,
+      // A pool that was never initialized has sqrtPriceX96 == 0 and therefore no
+      // price at all. Zero would render as "$0.00", a price nobody quoted.
+      priceUsdc6X18: price === 0n ? null : price.toString(),
+      marketCapUsdc6: price === 0n ? null : cap.toString(),
+      liquidityUsdc6: depthR.result.toString(),
+      activeLiquidity: liqR.result.toString(),
+    },
+    block: blockR.status === "success" ? blockR.result.toString() : null,
+  };
+});

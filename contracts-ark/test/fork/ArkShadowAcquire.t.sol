@@ -307,20 +307,8 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         confirms self-consistency and nothing else.
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev The USDC the pool charges for exactly `wantGross` tokens, obtained by
-    ///      RUNNING an exact-output swap against it and rolling the state back.
-    ///
-    ///      Exact-output is the pool's own inverse, which is why it is used here
-    ///      rather than a closed form: `tools/supply-buy.mjs` solves the same
-    ///      inverse in JavaScript, and re-deriving it in Solidity would compare
-    ///      the model against a sibling of itself.
-    ///
-    ///      THE ROLLBACK IS CHECKED, not trusted. {ArcPoolFixture}'s HAZARD note
-    ///      says a shim USDC move can outlive a reverting frame because `vm.deal`
-    ///      is not journaled; snapshots are supposed to be the complete fix. If
-    ///      they ever are not, every figure this file prints is nonsense and the
-    ///      test would still be green, so the price and the pool balance are
-    ///      asserted back to where they started.
+    /// @dev Everything a probe must put back. A struct rather than three locals
+    ///      because the alternative is stack-too-deep in the caller.
     struct PoolState {
         uint160 sqrtPriceX96;
         uint256 tokenBalance;
@@ -333,6 +321,20 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         s.usdcBalance = IERC20(Arc.USDC).balanceOf(pool);
     }
 
+    /// @dev The USDC the pool charges for exactly `wantGross` tokens, obtained by
+    ///      RUNNING an exact-output swap against it and rolling the state back.
+    ///
+    ///      Exact-output is the pool's own inverse, which is why it is used here
+    ///      rather than a closed form: `tools/supply-buy.mjs` solves the same
+    ///      inverse in JavaScript, and re-deriving it in Solidity would compare
+    ///      the model against a sibling of itself.
+    ///
+    ///      THE ROLLBACK IS CHECKED, not trusted. {ArcPoolFixture}'s HAZARD note
+    ///      says a shim USDC move can outlive a reverting frame because `vm.deal`
+    ///      is not journaled; snapshots are supposed to be the complete fix. If
+    ///      they ever are not, every figure this file prints is nonsense and the
+    ///      test would still be green, so the price and both pool balances are
+    ///      asserted back to where they started.
     function _usdcInFor(address pool, address token, uint256 wantGross) internal returns (uint256 amountIn) {
         PoolState memory before = _poolState(pool, token);
 
@@ -483,6 +485,9 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
             assertEq(r.wallet.balance / 1e12, GAS_BUFFER_6, "the gas buffer did not survive the buy");
             assertGe(r.tokensGross, wantGross, "the pool delivered less gross than the row asked for");
 
+            // Per GROSS token, which is `buildPlan`'s own convention (it divides
+            // `amountIn` by `gross`, not by `net`). Comparing this against the
+            // planner's column per token LANDED would flatter the tax by 1%.
             r.avgPaidX18 = (r.usdcSpent6 * 1e18 * 1e18) / r.tokensGross;
 
             c.totalUsdc6 += r.usdcSpent6;
@@ -495,6 +500,33 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
 
         c.endSpotX18 = usdc6PerToken18X18(c.pool);
         c.taxPot = IERC20(c.token).balanceOf(c.token);
+        _assertUninterrupted(c);
+    }
+
+    /// @dev The ten buys are ONE unbroken sequence against one pool: each wallet
+    ///      opens at the price the last one left.
+    ///
+    ///      This is a check on the INSTRUMENT, not on the plan. Between every
+    ///      pair of rows sit two or three probe swaps that are supposed to have
+    ///      been rolled back. If a rollback ever leaked - which {ArcPoolFixture}'s
+    ///      HAZARD note says is exactly what an un-journaled `vm.deal` would do
+    ///      without snapshots - the price would jump here, every cost below it
+    ///      would be measured against a pool nobody bought from, and the suite
+    ///      would stay green. So it is asserted rather than assumed.
+    function _assertUninterrupted(Campaign memory c) internal pure {
+        assertEq(
+            c.rows[0].spotBeforeX18, c.openSpotX18, "the first wallet did not start at the opening price"
+        );
+        for (uint256 i = 1; i < WALLETS; ++i) {
+            assertEq(
+                c.rows[i].spotBeforeX18,
+                c.rows[i - 1].spotAfterX18,
+                "something moved the pool between two wallets"
+            );
+        }
+        assertEq(
+            c.rows[WALLETS - 1].spotAfterX18, c.endSpotX18, "the pool moved after the last wallet bought"
+        );
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -510,7 +542,9 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         console2.log("  opening FDV (usdc6)    ", c.openFdv6, " asked ", START_FDV);
         console2.log("  opening spot X18       ", c.openSpotX18);
         console2.log("");
-        console2.log("  w |    usdc6 spent |  planner usdc6 |    avg paid X18 |   cum pctsupply x1e4");
+        console2.log(
+            "  w | usdc6 spent | planner usdc6 | avg paid X18 | spot before X18 | spot after X18 | cum pctsup x1e4"
+        );
         uint256[10] memory planned = _plannedWalletUsdc6();
         for (uint256 i; i < WALLETS; ++i) {
             console2.log(
@@ -523,6 +557,10 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
                     vm.toString(planned[i]),
                     " | ",
                     vm.toString(c.rows[i].avgPaidX18),
+                    " | ",
+                    vm.toString(c.rows[i].spotBeforeX18),
+                    " | ",
+                    vm.toString(c.rows[i].spotAfterX18),
                     " | ",
                     vm.toString((c.rows[i].cumNet * 1_000_000) / SUPPLY)
                 )

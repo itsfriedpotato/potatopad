@@ -115,7 +115,17 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     string internal constant SYMBOL = "ARK";
     uint256 internal constant SUPPLY = 1_000_000_000e18;
 
-    /// @dev $3,000, the figure `tools/wallets.mjs --plan-fdv 3000` models from.
+    /// @dev The figure REQUESTED by `tools/wallets.mjs --plan-fdv 3000`, which is
+    ///      not the figure the launch opens at. See {EXPECTED_TICK_START_TOKEN0}.
+    ///
+    ///      That model now snaps to spacing 200 itself and prices its ladder off
+    ///      the reachable FDV rather than this one, using the two numbers this
+    ///      file measured. Its snap rule is NOT the Portal's, though - it floors
+    ///      toward negative infinity where {ArkPortal-_alignToSpacing} rounds to
+    ///      nearest - so the two agree at THIS supply and FDV by arithmetic
+    ///      coincidence and can differ by a full spacing (2.02%) at others. If
+    ///      the operator changes `--plan-fdv` or `--supply`, that agreement has
+    ///      to be re-established rather than assumed.
     uint256 internal constant START_FDV = 3_000e6;
 
     /// @dev NOT specified by the rehearsal brief, so it is taken from the pad's
@@ -344,17 +354,29 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
                             1 - THE FULL REHEARSAL
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev The common case: the launched address sorts BELOW `0x3600`, so the
-    ///      token is token0, the pool opens at the position's LOWER bound, and a
-    ///      buy pushes the tick UP.
+    /// @dev THE RARE LEG, ROUGHLY ONE LAUNCH IN FIVE. `0x3600...` sits about 21%
+    ///      up the address space, so only about a fifth of ground addresses sort
+    ///      BELOW it, and only those make the token token0. The pool then opens
+    ///      at the position's LOWER bound and a buy pushes the tick UP.
+    ///
+    ///      Do not "correct" this to the common case. The frequency and the
+    ///      mechanics point opposite ways here, which is exactly why it is easy
+    ///      to get backwards: token0 is the case a reader THINKS of as normal
+    ///      (price rises with buys) and is the one that happens least.
     function test_shadowLaunch_tokenIsToken0() public {
         _rehearse(true);
     }
 
-    /// @dev Roughly one launch in five. The token is token1, the pool opens at
-    ///      the position's UPPER bound, and a buy pushes the tick DOWN. The
-    ///      opening price is the same in dollars and the reciprocal in pool
-    ///      terms; getting that backwards is wrong by the price squared.
+    /// @dev THE COMMON LEG, ROUGHLY FOUR LAUNCHES IN FIVE. The token sorts above
+    ///      `0x3600`, so USDC is token0, the pool opens at the position's UPPER
+    ///      bound, and a buy pushes the tick DOWN. The opening price is the same
+    ///      in dollars and the reciprocal in pool terms; getting that backwards
+    ///      is wrong by the price squared.
+    ///
+    ///      This being the likely leg is what decides the SIGN of the opening
+    ///      price error - see {EXPECTED_TICK_START_TOKEN1}. The expected outcome
+    ///      is the $3,029.96 open, i.e. paying about 1% MORE than a flat $3,000
+    ///      model would predict, not less.
     function test_shadowLaunch_tokenIsToken1() public {
         _rehearse(false);
     }

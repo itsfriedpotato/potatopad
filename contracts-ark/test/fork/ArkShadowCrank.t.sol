@@ -293,6 +293,93 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertGt(b.paid, b.costWei, "the swap-back bounty does not cover its own gas at 25 gwei");
     }
 
+    /// @dev THE MARGINAL CASE, WHICH IS THE ONE THAT DECIDES IT.
+    ///
+    ///      The test above cranks a pot worth twice the trigger, because that is
+    ///      what a $400 opening buy produces. But a keeper never faces that
+    ///      choice: it faces the FIRST MOMENT the call is legal, when the pot has
+    ///      only just crossed $10 and the bounty is at its smallest it will ever
+    ///      be. If it is unprofitable anywhere it is unprofitable there, so that
+    ///      is the number the "permissionless core, bot as convenience" claim
+    ///      actually rests on. This walks the pot up in small buys until the
+    ///      trigger is crossed and measures exactly that.
+    ///
+    ///      It also measures the SECOND swap-back, which is TWICE AS CHEAP, and
+    ///      the reason is worth naming because it changes which number to quote.
+    ///      The first swap-back on a launch pays for everything that has never
+    ///      been written: four processor buckets and two counters going from
+    ///      zero to non-zero at 22,100 gas each instead of 5,000, plus 25,000 of
+    ///      account creation on each of the two destinations that have never
+    ///      held a balance. All of it is a ONE-OFF per launch. Quoting the first
+    ///      call as the running cost roughly doubles a keeper's apparent bill.
+    function test_theBountyAtTheTriggerIsTheMarginalDecision() public {
+        Launched memory l = _launch(true, _operatorConfig());
+        ArkTaxToken tok = ArkTaxToken(payable(l.token));
+
+        // Walk up to the trigger in small steps so the pot lands just over it
+        // rather than well past it. Bounded, because an unbounded loop would
+        // hide a threshold that never becomes reachable.
+        uint256 buys;
+        while (tok.accumulatedTax() < tok.swapBackThreshold() && buys < 40) {
+            _buy(l, alice, 20e6);
+            ++buys;
+        }
+        assertLt(buys, 40, "the pot never reached the trigger in 40 buys of $20");
+
+        Bounty memory first;
+        first.potTokens = tok.accumulatedTax();
+        first.thresholdTokens = tok.swapBackThreshold();
+
+        uint256 keeperBefore = keeper.balance;
+        vm.prank(keeper);
+        uint256 g0 = gasleft();
+        first.proceeds = tok.swapBack();
+        first.gasUsed = g0 - gasleft() + INTRINSIC_GAS;
+        first.paid = keeper.balance - keeperBefore;
+        first.costWei = first.gasUsed * GAS_PRICE_WEI;
+
+        // Round two, with both destinations already funded.
+        buys = 0;
+        while (tok.accumulatedTax() < tok.swapBackThreshold() && buys < 40) {
+            _buy(l, alice, 20e6);
+            ++buys;
+        }
+
+        Bounty memory second;
+        keeperBefore = keeper.balance;
+        vm.prank(keeper);
+        uint256 g1 = gasleft();
+        second.proceeds = tok.swapBack();
+        second.gasUsed = g1 - gasleft() + INTRINSIC_GAS;
+        second.paid = keeper.balance - keeperBefore;
+        second.costWei = second.gasUsed * GAS_PRICE_WEI;
+
+        console2.log("-- the bounty at the trigger --");
+        console2.log("   $20 buys to reach the trigger   ", buys);
+        console2.log("   FIRST  proceeds (usdc 1e-6)     ", ArkUnits.toUsdc6(first.proceeds));
+        console2.log("   FIRST  bounty   (usdc 1e-6)     ", ArkUnits.toUsdc6(first.paid));
+        console2.log("   FIRST  gas incl. intrinsic      ", first.gasUsed);
+        console2.log("   FIRST  gas cost (usdc 1e-6)     ", ArkUnits.toUsdc6(first.costWei));
+        console2.log("   FIRST  bounty/gas x1000         ", (first.paid * 1000) / first.costWei);
+        console2.log("   SECOND proceeds (usdc 1e-6)     ", ArkUnits.toUsdc6(second.proceeds));
+        console2.log("   SECOND bounty   (usdc 1e-6)     ", ArkUnits.toUsdc6(second.paid));
+        console2.log("   SECOND gas incl. intrinsic      ", second.gasUsed);
+        console2.log("   SECOND gas cost (usdc 1e-6)     ", ArkUnits.toUsdc6(second.costWei));
+        console2.log("   SECOND bounty/gas x1000         ", (second.paid * 1000) / second.costWei);
+
+        // Both must clear their own gas, or a quiet token has no keeper of any
+        // kind and the tax pot only ever moves when the project pays for it.
+        assertGt(first.paid, first.costWei, "the first swap-back at the trigger does not cover its gas");
+        assertGt(
+            second.paid, second.costWei, "a steady-state swap-back at the trigger does not cover its gas"
+        );
+        assertLt(
+            second.gasUsed,
+            first.gasUsed,
+            "the second swap-back was not cheaper: the first call's cold writes are not a one-off after all"
+        );
+    }
+
     /*//////////////////////////////////////////////////////////////
         2 - DISPATCH: THE FOUR BUCKETS, AND THE DESTINATIONS, TO THE WEI
     //////////////////////////////////////////////////////////////*/
@@ -651,13 +738,17 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         uint256 expectedCreator = intake - expectedFee;
 
         // The swap-back did NOT revert, and the leg that could be paid was paid.
-        assertEq(treasury.balance - treasuryBefore, expectedFee, "a failing creator push blocked the treasury");
+        assertEq(
+            treasury.balance - treasuryBefore, expectedFee, "a failing creator push blocked the treasury"
+        );
         assertEq(creatorWallet.balance, 0, "the rejector accepted native");
 
         // The amount parked rather than vanishing or reverting.
         assertEq(processor.claimable(creatorWallet), expectedCreator, "the failed push did not park");
         assertEq(processor.totalClaimable(), expectedCreator, "totalClaimable did not move with it");
-        assertEq(address(processor).balance, expectedCreator, "the processor is not holding the parked amount");
+        assertEq(
+            address(processor).balance, expectedCreator, "the processor is not holding the parked amount"
+        );
         assertEq(processor.untrackedNative18(), 0, "the parked amount reads as untracked");
 
         // The bucket was DEBITED, not restored. That is the deliberate
@@ -669,7 +760,9 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
         vm.prank(anyone);
         processor.dispatch();
-        assertEq(processor.claimable(creatorWallet), expectedCreator, "a second dispatch re-parked the amount");
+        assertEq(
+            processor.claimable(creatorWallet), expectedCreator, "a second dispatch re-parked the amount"
+        );
 
         // Recovery. The wallet becomes payable again and ANYBODY may push the
         // claim through - it pays `account`, not `msg.sender`, and forwards all
@@ -722,7 +815,9 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         uint256 expectedTreasury = ArkUnits.toNative18((quoteUsdc6 * LOCKER_TREASURY_BPS) / ArkConstants.BPS);
         uint256 expectedCreator = ArkUnits.toNative18(quoteUsdc6) - expectedTreasury;
 
-        assertEq(treasury.balance - treasuryBefore, expectedTreasury, "a failing creator push blocked the treasury");
+        assertEq(
+            treasury.balance - treasuryBefore, expectedTreasury, "a failing creator push blocked the treasury"
+        );
         assertEq(locker.claimableNative18(creator), expectedCreator, "the failed push did not park");
         assertEq(address(locker).balance, expectedCreator, "the locker is not holding the parked amount");
 
@@ -1074,7 +1169,9 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertGt(tokenLeg, 0, "a sell-only stretch earned no token fees, so the gap is not reachable");
 
         console2.log("-- sweep assumptions --");
-        console2.log("   parked, invisible to untrackedNative18 (1e-6)", ArkUnits.toUsdc6(processor.totalClaimable()));
+        console2.log(
+            "   parked, invisible to untrackedNative18 (1e-6)", ArkUnits.toUsdc6(processor.totalClaimable())
+        );
         console2.log("   sell-only fees: quote leg (usdc 1e-6)        ", quoteLeg);
         console2.log("   sell-only fees: token leg (18dp)             ", tokenLeg);
     }
@@ -1179,9 +1276,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         if (poolLiquidity == 0 || sqrtPriceX96 == 0) return 0;
         uint256 budget = (uint256(poolLiquidity) * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
         uint256 q96 = 1 << 96;
-        return tokenIs0
-            ? Math.mulDiv(budget, q96, sqrtPriceX96)
-            : Math.mulDiv(budget, sqrtPriceX96, q96);
+        return tokenIs0 ? Math.mulDiv(budget, q96, sqrtPriceX96) : Math.mulDiv(budget, sqrtPriceX96, q96);
     }
 
     /// @dev A local mirror of {ArkTaxToken-_spotQuoteUsdc6}, for reporting only.

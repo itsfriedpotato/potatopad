@@ -237,7 +237,20 @@ export async function POST(req: Request) {
     return Response.json({error: "image pinning failed"}, {status: 502});
   }
 
-  const data = (await res.json()) as {IpfsHash?: string};
+  // `res.ok` is not a promise that the body is JSON. A 200 carrying an HTML
+  // interstitial - a proxy, a CDN error page, a captive portal on the way out -
+  // makes this throw, and an uncaught throw hands the answer to the framework:
+  // 500, with a stack in the log and nothing the caller can act on. That would
+  // be the one dishonest status this route returns, because every other failure
+  // here is a deliberate one the create page knows how to explain. It is an
+  // upstream failure like the others, so it gets the same 502 and the same
+  // message, which is exactly true of it: no CID came back.
+  let data: {IpfsHash?: string};
+  try {
+    data = (await res.json()) as {IpfsHash?: string};
+  } catch {
+    return Response.json({error: "no CID returned by pinata"}, {status: 502});
+  }
   if (!data.IpfsHash) {
     return Response.json({error: "no CID returned by pinata"}, {status: 502});
   }

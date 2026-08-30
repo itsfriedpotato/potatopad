@@ -15,13 +15,17 @@ import {
   type Hex,
 } from "viem";
 
-import {arc, formatUsd} from "@/lib/arc";
+import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
 import {publicClient, walletClient} from "@/lib/swap";
-import {ARK_PORTAL} from "@/components/FeeClaimCard";
 
 /* ------------------------------------------------------------------ *
  * The Portal
  * ------------------------------------------------------------------ */
+
+/// `ARK_PORTAL` comes from `lib/arc.ts`, which is the ONE place it is defined
+/// and the one line a redeploy edits. `components/FeeClaimCard.tsx` re-exports
+/// it for older callers, and importing it from there instead pulls a 28KB
+/// "use client" module into this page's graph for the sake of one address.
 
 /// The launch surface, plus the two immutables this screen quotes to the
 /// creator, plus every custom error a launch can revert with.
@@ -34,10 +38,16 @@ import {ARK_PORTAL} from "@/components/FeeClaimCard";
 /// this form each struct sits next to its Solidity original and drift is
 /// visible by reading down the line. Mirrors, in order:
 ///
-///   TokenMeta    ArkPortal.sol:22-27
-///   TaxConfig    types/ArkTypes.sol:11-31
-///   LaunchParams ArkPortal.sol:35-45
-///   launch()     ArkPortal.sol:323
+///   TokenMeta    ArkPortal.sol, `struct TokenMeta`
+///   TaxConfig    types/ArkTypes.sol, `struct TaxConfig`
+///   LaunchParams ArkPortal.sol, `struct LaunchParams`
+///   launch()     ArkPortal.sol, `function launch`
+///
+/// Cited by DECLARATION, not by line. These four references were written as
+/// line ranges and were stale inside a day, because the same change that adds
+/// a field to `TokenMeta` also moves every line under it - so the numbers rot
+/// exactly when the mirror most needs re-reading, which is the one job this
+/// list has.
 ///
 /// The errors are not decoration. viem can only name a custom revert whose
 /// selector is in the ABI it was given; without these a bad tax split comes
@@ -97,7 +107,9 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 
 /// Not creator inputs. Every Ark launch opens on the same curve, and these are
 /// the values the contracts' own tests assert round-trip within 2%
-/// (`test/unit/ArkPortal.t.sol:398-400`).
+/// (`ArkPortalTest.test_Launch_PricesTheRequestedFdv_BothOrderings`, against the
+/// START_FDV / BOND_FDV constants at the top of that contract, which are these
+/// two numbers).
 ///
 /// THE UNITS ARE THE TRAP. `startFdvUsdc6` and `bondFdvUsdc6` are QUOTE-side
 /// numbers in the 6-decimal USDC view, and they are fully-diluted valuations of
@@ -254,7 +266,7 @@ function addressProblem(raw: string): "shape" | "checksum" | "zero" | null {
   const v = raw.trim();
   if (!HEX40.test(v)) return "shape";
   // The zero address is well formed and unchecksummed, so both tests above wave
-  // it through, and `ArkTaxToken.initialize:179-181` then reverts
+  // it through, and `ArkTaxToken.initialize` then reverts
   // CreatorWalletRequired. That revert arrives at the simulation, which runs
   // AFTER the image has been pinned, so a creator who leaves this at zero pays
   // for a pin to be told something the form already knew.
@@ -513,15 +525,17 @@ export default function CreatePage() {
   const burnBps = form.alloc.buyback * 100;
   const dividendBps = form.alloc.dividends * 100;
 
-  // ArkTaxToken.initialize:172-179. Both legs are capped at MAX_TAX_BPS and
-  // their SUM must be non-zero. The sliders already cannot exceed 10%, so the
-  // ceiling check is a belt on a fixed range rather than a live error.
+  // ArkTaxToken.initialize, TaxTooHigh / ZeroTaxNotAllowed. Both legs are
+  // capped at MAX_TAX_BPS and their SUM must be non-zero. The sliders already
+  // cannot exceed 10%, so the ceiling check is a belt on a fixed range rather
+  // than a live error.
   const taxTooHigh = buyTaxBps > 1_000 || sellTaxBps > 1_000;
   const taxError = buyTaxBps + sellTaxBps === 0;
-  // ArkTaxToken.initialize:176-178, exact equality against 10000.
+  // ArkTaxToken.initialize, AllocationMustSumTo10000: exact equality, not <=.
   const allocTotal = form.alloc.creator + form.alloc.buyback + form.alloc.dividends;
   const allocError = creatorBps + burnBps + dividendBps !== 10_000;
-  // ArkTaxToken.initialize:179-181: a creator share needs somewhere to send it.
+  // ArkTaxToken.initialize, CreatorWalletRequired: a creator share needs
+  // somewhere to send it.
   const walletRequired = creatorBps > 0;
   const walletMissing = walletRequired && form.creatorWallet.trim() === "";
   const walletFault =
