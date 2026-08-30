@@ -22,11 +22,24 @@ import {ArkConstants, TaxConfig} from "../src/types/ArkTypes.sol";
 /// @notice Launches one Ark tax token end to end: implementations, three clones,
 ///         a Uniswap v3 pool, a full-range position, and graduation.
 ///
-/// @dev This stands in for ArkPortal, which is milestone 3 and does not exist
-///      yet. It performs by hand exactly what the Portal will eventually do, in
-///      the same order, so the ordering contract is exercised for real rather
-///      than only in `ArkLifecycleTest`. When the Portal lands, this script
-///      should shrink to "call the Portal", not grow.
+/// @dev THIS IS NOT THE LAUNCHPAD. `ArkPortal` and `ArkFeeLocker` are built,
+///      tested and deployable - see `script/DeployArkInfra.s.sol`, which is the
+///      product's deploy path. This script is a SEPARATE artifact that launches
+///      one token by hand, and the difference is not cosmetic:
+///
+///        - the LP position is minted to the deploying EOA (`_mintFullRange`,
+///          `recipient: provider`) and is withdrawable at any time. There is no
+///          locker on this path;
+///        - `portal` on the token is that same EOA rather than a contract;
+///        - the deployer is permanently tax-exempt, with no setter to revoke it.
+///
+///      All three are readable on chain and none of them is true of a Portal
+///      launch. Use this script only when you want exactly this, and disclose
+///      those three properties if you do.
+///
+///      It performs by hand what the Portal does atomically, in the same order,
+///      so the ordering contract is exercised for real rather than only in
+///      `ArkLifecycleTest`. That is now its remaining value.
 ///
 ///      Rehearse on a fork before broadcasting anything:
 ///
@@ -169,7 +182,11 @@ contract DeployArk is Script {
                     totalSupply: p.supply,
                     supplyRecipient: p.deployer,
                     owner: p.cfg.creatorWallet,
-                    portal: p.deployer, // stands in for ArkPortal until milestone 3
+                    // An EOA, not `ArkPortal`. This path does not use the Portal;
+                    // see the header. `ArkTaxToken.initialize` exempts whatever
+                    // is passed here, so this is one of the two routes by which
+                    // the deployer ends up permanently untaxed.
+                    portal: p.deployer,
                     taxProcessor: address(d.processor),
                     dividendTracker: address(d.tracker),
                     extraExempt: extraExempt,
@@ -371,7 +388,14 @@ contract DeployArk is Script {
             console2.log("  recipient      ", p.deployer);
         }
         console2.log("");
-        console2.log("The LP position is held by the deployer. There is no locker yet;");
-        console2.log("that arrives with the Portal in milestone 3.");
+        console2.log("THE LP POSITION IS HELD BY THE DEPLOYER and is withdrawable at any time.");
+        console2.log("There is no locker on this path. The deployer is also permanently exempt");
+        console2.log("from both taxes, and `portal` on the token is the deployer's EOA. All");
+        console2.log("three are readable on chain; disclose them or do not use this script.");
+        console2.log("");
+        console2.log("For a locked launch, deploy the launchpad instead:");
+        console2.log("  forge script script/DeployArkInfra.s.sol --rpc-url $ARC_RPC_URL --broadcast");
+        console2.log("then launch through ArkPortal.launch(), which mints the position straight");
+        console2.log("into an ArkFeeLocker clone with no withdraw, no rescue and no sweep.");
     }
 }

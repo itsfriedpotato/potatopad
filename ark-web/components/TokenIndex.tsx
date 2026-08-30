@@ -147,9 +147,13 @@ type LiveQuote = {
   priceUsdc6X18: string;
   marketCapUsdc6: string;
   block: number;
-  /// Which way the price moved against what the reader was previously shown.
-  /// Computed by the route, because the route holds the whole chain of prices
-  /// (index price, then each swap) and the browser only sees the latest.
+  /// Which way the price moved against the one the route held before it.
+  /// Computed there, because the route holds the whole chain of prices (index
+  /// price, then each swap) and the browser only ever sees the latest.
+  ///
+  /// Usually the reader's previous figure too, but not guaranteed: two swaps
+  /// between polls arrive as one quote carrying the direction of the last leg
+  /// only. It tints the flash, never the number.
   dir: number;
   /// Client-side counter, and the flash element's key: a changing key remounts
   /// that element, which is what makes the CSS animation replay on a SECOND
@@ -168,12 +172,34 @@ type LiveState = {
   /// null until the first answer, so the UI can say "checking" instead of
   /// claiming to be live before it has spoken to anything.
   live: boolean | null;
+  /// The earliest block the quotes are founded on, and 0 before the first walk
+  /// finishes. Normally the block right after the index pass, which is what
+  /// lets the line under the controls say "since the index pass"; higher only
+  /// when the catch-up walk hit its page cap, and then that line names this
+  /// block instead of claiming coverage it does not have.
+  coveredFrom: number;
+  indexBlock: number;
 };
+
+/// Whether the live layer really does reach back to the index pass.
+///
+/// Zero means no walk has finished yet, which is not a truncation and must not
+/// read as one. The +1 is because coverage starts at the block AFTER the pass:
+/// the pass itself priced everything up to and including its own block.
+function reachesIndexPass(s: {coveredFrom: number; indexBlock: number}): boolean {
+  return s.coveredFrom === 0 || s.coveredFrom <= s.indexBlock + 1;
+}
 
 const NO_QUOTES = new Map<string, LiveQuote>();
 
 function useLivePrices(): LiveState {
-  const [state, setState] = useState<LiveState>({quotes: NO_QUOTES, head: 0, live: null});
+  const [state, setState] = useState<LiveState>({
+    quotes: NO_QUOTES,
+    head: 0,
+    live: null,
+    coveredFrom: 0,
+    indexBlock: 0,
+  });
 
   useEffect(() => {
     let stopped = false;
@@ -233,6 +259,8 @@ function useLivePrices(): LiveState {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as {
           head?: number;
+          indexBlock?: number;
+          coveredFrom?: number;
           live?: boolean | null;
           quotes?: {
             address: string;
@@ -254,6 +282,9 @@ function useLivePrices(): LiveState {
         // whole backfill as news.
         if (openedAtBlock === 0 && live === true) openedAtBlock = json.head ?? 0;
 
+        const coveredFrom = json.coveredFrom ?? 0;
+        const indexBlock = json.indexBlock ?? 0;
+
         const now = Date.now();
         const incoming = (json.quotes ?? []).map((q) => ({
           address: q.address.toLowerCase(),
@@ -273,7 +304,7 @@ function useLivePrices(): LiveState {
           if (incoming.length === 0) {
             // Nothing moved. Reuse the same Map so the merge memo downstream
             // does not rebuild 544 rows to change a block number in a caption.
-            return {quotes: prev.quotes, head: json.head ?? prev.head, live};
+            return {quotes: prev.quotes, head: json.head ?? prev.head, live, coveredFrom, indexBlock};
           }
           const quotes = new Map(prev.quotes);
           for (const q of incoming) {
@@ -284,13 +315,21 @@ function useLivePrices(): LiveState {
             if (held && held.block >= q.block) continue;
             quotes.set(q.address, q);
           }
-          return {quotes, head: json.head ?? prev.head, live};
+          return {quotes, head: json.head ?? prev.head, live, coveredFrom, indexBlock};
         });
         // A cold route answers `null` while its first chain read is still
-        // running, which resolves in a second or two. Waiting a full interval
-        // for it would make every deploy's first page load sit on "checking"
-        // for twelve seconds. Bounded: `null` can only persist as long as that
-        // first read, after which the answer is true or false.
+        // running. Waiting a full interval for it would make every deploy's
+        // first page load sit on "checking" for twelve seconds. Measured cold
+        // against the live index: `null` on the first poll, `true` on the next.
+        //
+        // Bounded by that first read, and the bound is no longer "a second or
+        // two". The read is a catch-up walk of up to 24 pages, each of which
+        // retries, so on a flapping endpoint `null` can hold for minutes and
+        // this 3s interval runs for all of them. Each of those polls also parks
+        // for the route's stale-serve timeout waiting on a walk it cannot help,
+        // so a tab in that state holds one request open for about 2.5s out of
+        // every 5.5. It costs the RPC nothing - the walk is shared and already
+        // in flight - but it is a 3-second poll, not a one-off.
         schedule(live === null ? 3_000 : LIVE_POLL_MS);
       } catch {
         if (stopped) return;
@@ -585,9 +624,19 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
         ) : (
           <span>
             Following swaps to block {live.head.toLocaleString("en-US")}
-            {live.quotes.size > 0
-              ? ` · ${live.quotes.size} price${live.quotes.size === 1 ? "" : "s"} updated since the index pass`
-              : " · nothing has traded since the index pass"}
+            {(() => {
+              // "since the index pass" is only said when the catch-up walk
+              // actually reached it. If it stopped at its page cap there is a
+              // stretch nobody read, and both the count and the "nothing traded"
+              // wording would be understating themselves by exactly the pools
+              // that traded inside the part we skipped.
+              const since = reachesIndexPass(live)
+                ? "the index pass"
+                : `block ${live.coveredFrom.toLocaleString("en-US")}`;
+              return live.quotes.size > 0
+                ? ` · ${live.quotes.size} price${live.quotes.size === 1 ? "" : "s"} updated since ${since}`
+                : ` · nothing has traded since ${since}`;
+            })()}
             . Price and market cap follow new swaps; liquidity, 24h volume and the token list
             itself are from the index pass.
           </span>

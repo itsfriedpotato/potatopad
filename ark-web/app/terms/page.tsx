@@ -110,12 +110,23 @@ export default function TermsPage() {
 
           <Section id="fees" kicker="Five" title="Fees, taxes, and the honest part">
             <p>
-              A creator can launch a plain token or a tax token. On a tax token the creator sets a
-              buy tax and a sell tax at launch, 0 to 10 percent each with at least one above zero,
+              Every launch, plain or tax, opens a Uniswap v3 pool at the 1 percent fee tier, and the
+              entire launch position is held by a contract with no owner and no withdrawal path. The
+              principal can never leave it. The swap fees it earns can: collecting them is
+              permissionless, and when anyone does, the token side is burned and the USDC side is
+              divided between the creator and the protocol treasury in a ratio fixed at deployment
+              and readable on-chain. So The Ark can earn from trading against a launch, including
+              while it is still on the curve. Read that ratio rather than assuming which way it
+              falls.
+            </p>
+            <p>
+              A creator can launch a plain token or a tax token. On a tax token the creator also sets
+              a buy tax and a sell tax at launch, 0 to 10 percent each with at least one above zero,
               and fixes how the collected tax is divided between the creator wallet, buybacks, and
-              holder dividends. Those rates and that split are written into the token at launch, are
-              visible on-chain, and can only ever be lowered afterwards. The Ark takes a protocol fee
-              out of the collected tax before that split, and takes no cut of the bonding curve.
+              holder dividends. The rates can only ever be lowered afterwards, never raised. The
+              division between the three is fixed outright and cannot be changed at all. The Ark
+              takes a protocol fee out of the collected tax before that division. All of it is
+              visible on-chain.
             </p>
             <p>
               The sell tax is best effort, and we would rather say so here than let you find out.

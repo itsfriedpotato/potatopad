@@ -313,10 +313,22 @@ let RPC_CANDIDATES = [
   "https://rpc.arc-scan.org",
 ];
 let RPC = RPC_CANDIDATES[0];
-/** Every endpoint that actually served a request. A run can be spread across
- *  several when one is flaky rather than down, and reporting only the last one
- *  to answer would name an endpoint that served two reads out of thirty. */
-const RPC_USED = new Set();
+/**
+ * Every endpoint that actually served a request, and HOW MANY it served.
+ *
+ * A run can be spread across several when one is flaky rather than down, and
+ * reporting only the last one to answer would name an endpoint that served two
+ * reads out of thirty.
+ *
+ * The counts are load bearing, not decoration. They are what picks the single
+ * URL handed to forge on the send path. A plain Set records insertion order, so
+ * "the first entry" is whichever endpoint answered FIRST, and on a run that
+ * failed over that is precisely the endpoint that then stopped answering. That
+ * shape was observed here, not imagined: a preflight in which baracat answered
+ * early, then failed over three separate times, still had baracat sitting first
+ * in insertion order at the end of the run.
+ */
+const RPC_USED = new Map();
 let rpcId = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -353,7 +365,7 @@ async function rpc(method, params, attempt = 0, endpointIndex = 0) {
       e.rpcAnswered = body.error.code !== -32005;
       throw e;
     }
-    RPC_USED.add(endpoint);
+    RPC_USED.set(endpoint, (RPC_USED.get(endpoint) ?? 0) + 1);
     return body.result;
   } catch (e) {
     if (e.rpcAnswered) throw e;
@@ -625,6 +637,31 @@ async function preflight(cfg, deployer, poolPredictable) {
 
   // --- deployer ---
   out.nonce = Number(BigInt(await rpc("eth_getTransactionCount", [deployer, "latest"])));
+
+  // "latest" counts mined transactions only. If the deployer already has one in
+  // flight, the launch lands at a higher nonce and every predicted address
+  // below is wrong with no error raised anywhere, which is the single failure
+  // this tool exists to prevent. One extra call buys the case away.
+  //
+  // HONEST LIMIT, twice over. An endpoint that does not index a mempool answers
+  // "pending" with the "latest" count, so this check can pass while saying
+  // nothing. And it is a snapshot: a transaction sent between this read and the
+  // broadcast moves the nonce just the same. It catches the case it can see and
+  // claims nothing about the case it cannot.
+  out.pendingNonce = null;
+  try {
+    out.pendingNonce = Number(BigInt(await rpc("eth_getTransactionCount", [deployer, "pending"])));
+  } catch (e) {
+    out.warnings.push(`could not read the pending nonce, so in-flight transactions are unchecked: ${e.message}`);
+  }
+  if (out.pendingNonce !== null && out.pendingNonce > out.nonce) {
+    out.fatal.push(
+      `the deployer has ${out.pendingNonce - out.nonce} transaction(s) in flight: the nonce is ` +
+        `${out.nonce} at latest and ${out.pendingNonce} at pending. Every address predicted below is ` +
+        "computed from the latest nonce and would be wrong. Wait for them to land, then rerun."
+    );
+  }
+
   out.native18 = BigInt(await rpc("eth_getBalance", [deployer, "latest"]));
   out.usdc6 = BigInt(await call(USDC, selector("balanceOf(address)") + hexWord(deployer)));
 
@@ -714,12 +751,21 @@ async function preflight(cfg, deployer, poolPredictable) {
     // an already priced pool at this address reverts the launch after roughly
     // 6M gas has been spent on the implementations and clones. This is the only
     // place that failure is catchable before the money is gone.
+    // Three outcomes, not two. "Could not read the price" is NOT "the pool is
+    // unpriced": collapsing them would report the survivable case on the
+    // evidence of no evidence, which is the same mistake the blocklist probe
+    // above refuses to make when isBlacklisted does not answer cleanly.
     let priced = null;
+    let priceReadError = "";
     try {
       const slot0 = await call(out.poolExisting, selector("slot0()"));
+      // A short return would reinterpret whatever bytes did come back as a
+      // price, so demand the whole first word rather than slicing hopefully.
+      // Note "0x" alone lands in the catch, which is where it belongs.
+      if (typeof slot0 !== "string" || slot0.length < 66) throw new Error(`slot0() returned ${slot0}`);
       priced = BigInt("0x" + slot0.slice(2, 66)) !== 0n;
-    } catch {
-      /* leave priced null and say so */
+    } catch (e) {
+      priceReadError = String(e.message ?? e);
     }
     if (priced === true) {
       out.fatal.push(
@@ -727,10 +773,17 @@ async function preflight(cfg, deployer, poolPredictable) {
           "pool.initialize unconditionally, so the launch will revert partway through. Change the " +
           "deployer, or burn a nonce, to move the token address."
       );
-    } else {
+    } else if (priced === false) {
       out.warnings.push(
         `a pool already exists at ${checksum(out.poolExisting)} but is not priced. DeployArk will ` +
           "reuse and price it, which is survivable and saves the createPool gas."
+      );
+    } else {
+      out.fatal.push(
+        `a pool already exists at ${checksum(out.poolExisting)} and its price COULD NOT BE READ ` +
+          `(${priceReadError}). Treat that as blocked rather than as good news: DeployArk calls ` +
+          "pool.initialize unconditionally, so if that pool is priced the launch reverts after " +
+          "roughly 6M gas. Read slot0() by hand before going any further."
       );
     }
   }
@@ -743,12 +796,21 @@ async function preflight(cfg, deployer, poolPredictable) {
 function main_report(cfg, deployer, pf, poolPredictable, keystoreAccount) {
   const p = (s = "") => console.log(s);
   const row = (k, v) => p(`  ${k.padEnd(26)}${v}`);
+  // A failed preflight does not just annotate this report, it invalidates the
+  // actionable half of it. Everything below is computed from state the
+  // preflight rejected, so the commands are withheld rather than printed with a
+  // caveat above them that scrolls off the top of a 200 line report.
+  const blocked = pf.fatal.length > 0;
 
   p();
-  p("  THE ARK: LAUNCH PLAN (dry run, nothing has been sent)");
+  p(
+    blocked
+      ? "  THE ARK: LAUNCH PLAN, BLOCKED BY THE PREFLIGHT (nothing has been sent)"
+      : "  THE ARK: LAUNCH PLAN (dry run, nothing has been sent)"
+  );
   p("  " + "-".repeat(78));
   row("chain", `Arc mainnet ${pf.chainId}, block ${pf.blockNumber}`);
-  row("rpc", [...RPC_USED].join(", ") || RPC);
+  row("rpc", [...RPC_USED].map(([url, n]) => `${url} (${n})`).join(", ") || RPC);
   row("deployer", checksum(deployer));
   p();
 
@@ -773,6 +835,7 @@ function main_report(cfg, deployer, pf, poolPredictable, keystoreAccount) {
   p();
 
   p("  ADDRESSES THIS LAUNCH WILL OCCUPY");
+  if (blocked) p("  UNRELIABLE: the preflight failed. Do not use these. Reasons are at the end.");
   p(`  All six are CREATE from the deployer at consecutive nonces starting ${pf.nonce}.`);
   p("  They are valid ONLY if the deployer sends nothing else first. One stray");
   p("  transaction shifts every address below, including the pool.");
@@ -807,7 +870,14 @@ function main_report(cfg, deployer, pf, poolPredictable, keystoreAccount) {
   row("native (18dp)", `${pf.native18} wei = ${usd18(pf.native18)}`);
   row("ERC-20 view (6dp)", `${pf.usdc6} = ${usd6(pf.usdc6)}`);
   row("1e12 relationship", pf.scaleConsistent ? "consistent" : "INCONSISTENT, see fatal above");
-  row("nonce", String(pf.nonce));
+  row(
+    "nonce",
+    pf.pendingNonce === null
+      ? `${pf.nonce} (latest; pending could not be read)`
+      : pf.pendingNonce > pf.nonce
+        ? `${pf.nonce} latest, ${pf.pendingNonce} PENDING: transactions are in flight`
+        : `${pf.nonce} (latest and pending agree, so nothing is in flight)`
+  );
   row(
     "USDC blocklist",
     pf.blacklisted === null
@@ -833,16 +903,43 @@ function main_report(cfg, deployer, pf, poolPredictable, keystoreAccount) {
   p("  Gas is measured from run-1788032850039.json, the last real launch from");
   p("  this script. It does NOT include the LP mint, which every Arc run defers,");
   p("  so it has never been observed here. Budget for it separately.");
+  // TWO funding bars, and they are different numbers. Checking only one leaves
+  // a gap, and which one is the gap depends on the gas price:
+  //
+  //   measured  seed + the gas actually observed on the last real launch
+  //   script    seed + a flat 1e18, which is what DeployArk._preflight
+  //             literally requires ("deployer underfunded for seed + gas")
+  //
+  // Neither dominates. The measured total is 11,000,175 gas, so it passes 1
+  // USDC only above about 91 gwei. Below that the script's flat headroom is the
+  // higher bar, and a balance sitting between the two reads as funded here and
+  // then reverts inside forge's simulation. Above it the reverse holds. So both
+  // are computed and the binding one is named.
   const gasCost18 = total * pf.gasPrice;
   const seed18 = cfg.seedUsdc6 * USDC_SCALE;
+  const needMeasured = gasCost18 + seed18;
+  const needScript = seed18 + 10n ** 18n;
+  const scriptBinds = needScript >= needMeasured;
+  const need = scriptBinds ? needScript : needMeasured;
   row("seed liquidity", usd6(cfg.seedUsdc6));
-  row("gas + seed", usd18(gasCost18 + seed18));
+  row("seed + measured gas", usd18(needMeasured));
+  row("seed + 1 USDC", `${usd18(needScript)}  <- DeployArk._preflight's own require`);
+  row("must hold", `${usd18(need)} (${scriptBinds ? "the script's require binds" : "measured gas binds"})`);
   row("deployer holds", usd18(pf.native18));
-  if (pf.native18 < gasCost18 + seed18) {
-    p("  UNDERFUNDED. DeployArk._preflight requires seed + about 1 USDC of headroom");
-    p("  and will refuse to broadcast.");
+  if (pf.native18 < need) {
+    p();
+    p(
+      scriptBinds
+        ? "  UNDERFUNDED. DeployArk._preflight requires the seed plus a flat 1 USDC and"
+        : "  UNDERFUNDED. The measured gas for this run exceeds the script's flat 1 USDC"
+    );
+    p(
+      scriptBinds
+        ? "  will revert in forge's simulation before anything is broadcast."
+        : "  of headroom, so the run would strand partway through even if forge started it."
+    );
   } else {
-    row("headroom after", usd18(pf.native18 - gasCost18 - seed18));
+    row("headroom after", usd18(pf.native18 - need));
   }
   p();
 
@@ -878,6 +975,26 @@ function main_report(cfg, deployer, pf, poolPredictable, keystoreAccount) {
   p();
   for (const line of envBlock(cfg)) p(`    export ${line}`);
   p();
+
+  if (blocked) {
+    // Withheld, not annotated. A caveat printed above a copy-pasteable command
+    // loses to the command: the exit code is already 1, and the thing that
+    // actually reaches the operator is the last screen of output.
+    p("  COMMANDS: WITHHELD");
+    p();
+    p("  The preflight failed, so nothing here is safe to run. Copying step 3 out");
+    p("  of a blocked run is how a launch spends 6M gas and then reverts, or lands");
+    p("  at addresses that are not the ones printed above.");
+    p();
+    for (const f of pf.fatal) p(`    - ${f}`);
+    p();
+    p("  Clear these, rerun, and the commands come back.");
+    p();
+    p("  STILL NEEDS A HUMAN, once the above is cleared");
+    for (const line of stillNeedsAHuman(cfg)) p(line);
+    p();
+    return;
+  }
 
   p("  COMMANDS");
   p();
@@ -925,23 +1042,36 @@ function main_report(cfg, deployer, pf, poolPredictable, keystoreAccount) {
   p();
 
   p("  STILL NEEDS A HUMAN");
-  p("  1. Supply, seed size and opening FDV. The defaults above are test values.");
-  p(`     As configured the opening FDV is ${usd6((cfg.totalSupply * cfg.seedUsdc6) / cfg.seedTokens18)}.`);
-  p("  2. The LP position is minted TO THE DEPLOYER and is not locked. There is");
-  p("     no locker on this path: ArkFeeLocker exists in src/ but only ArkPortal");
-  p("     mints into it, and ArkPortal has never been deployed. The README calls a");
-  p("     token launched by this script a test instrument for exactly this reason.");
-  p("     Decide deliberately whether The Ark's own token ships with an unlocked LP.");
-  p("  3. Treasury and creator wallet are the same address unless you set them");
-  p("     apart. With creatorBps at 10000 the protocol fee and the creator");
-  p("     proceeds then land in one wallet.");
-  p("  3a. Decide how to disclose the deployer's permanent tax exemption and its");
-  p("      permanent portal role. Both are visible on chain to anyone who looks.");
-  p("  4. Token artwork: use ark-web/public/brand/ark-roundel.png. Nothing on this");
-  p("     path writes it on chain, so it is a frontend and indexer input.");
-  p("  5. Verification on Blockscout, and the first swap to confirm the tax");
-  p("     actually skims, before pointing anyone at the token.");
+  for (const line of stillNeedsAHuman(cfg)) p(line);
   p();
+}
+
+/**
+ * The decisions no preflight can make, printed on the clean path and on the
+ * blocked one alike.
+ *
+ * Shared rather than duplicated because a blocked run is exactly when someone
+ * is about to change the config and rerun, so this is the list they need most.
+ */
+function stillNeedsAHuman(cfg) {
+  return [
+    "  1. Supply, seed size and opening FDV. The defaults above are test values.",
+    `     As configured the opening FDV is ${usd6((cfg.totalSupply * cfg.seedUsdc6) / cfg.seedTokens18)}.`,
+    "  2. The LP position is minted TO THE DEPLOYER and is not locked. There is",
+    "     no locker on this path: ArkFeeLocker exists in src/ but only ArkPortal",
+    "     mints into it, and ArkPortal has never been deployed. The README calls a",
+    "     token launched by this script a test instrument for exactly this reason.",
+    "     Decide deliberately whether The Ark's own token ships with an unlocked LP.",
+    "  3. Treasury and creator wallet are the same address unless you set them",
+    "     apart. With creatorBps at 10000 the protocol fee and the creator",
+    "     proceeds then land in one wallet.",
+    "  3a. Decide how to disclose the deployer's permanent tax exemption and its",
+    "      permanent portal role. Both are visible on chain to anyone who looks.",
+    "  4. Token artwork: use ark-web/public/brand/ark-roundel.png. Nothing on this",
+    "     path writes it on chain, so it is a frontend and indexer input.",
+    "  5. Verification on Blockscout, and the first swap to confirm the tax",
+    "     actually skims, before pointing anyone at the token.",
+  ];
 }
 
 /**
@@ -1093,6 +1223,19 @@ async function main() {
   const send = args.includes("--send");
   const keystoreAccount = flag("--account", process.env.ETH_KEYSTORE_ACCOUNT || null);
 
+  // --json promises a parseable document. On the send path forge's own output
+  // is inherited straight onto this stdout, so the two together produce JSON
+  // with a build log stapled through the middle of it, which a caller either
+  // fails to parse or, worse, parses partially.
+  if (asJson && send) {
+    console.error(
+      "\n  --json and --send cannot be combined: forge writes to this same stdout,\n" +
+        "  so the JSON would not survive. Take the dry run with --json, then send\n" +
+        "  on its own.\n"
+    );
+    process.exit(1);
+  }
+
   const deployer = (flag("--deployer", process.env.ARK_DEPLOYER_ADDRESS) || "").toLowerCase();
   if (!isAddress(deployer)) {
     console.error(
@@ -1132,7 +1275,7 @@ async function main() {
         {
           dryRun: !send,
           chainId: pf.chainId,
-          rpcUsed: [...RPC_USED],
+          rpcUsed: Object.fromEntries(RPC_USED), // endpoint -> requests it served
           deployer: checksum(deployer),
           config: {
             ...cfg,
@@ -1143,6 +1286,7 @@ async function main() {
           },
           env: envBlock(cfg),
           nonce: pf.nonce,
+          pendingNonce: pf.pendingNonce ?? null,
           predicted: Object.fromEntries(
             Object.entries(pf.predicted ?? {}).map(([k, v]) => [k, checksum(v)])
           ),
@@ -1172,6 +1316,14 @@ async function main() {
     if (pf.warnings.length) {
       console.log("  WARNINGS");
       for (const w of pf.warnings) console.log(`    - ${w}`);
+      console.log("");
+    }
+    // Repeated, on stdout, as the LAST thing printed. The first copy goes to
+    // stderr before a report that can run past two hundred lines, and on a
+    // combined terminal that is a copy nobody reads.
+    if (pf.fatal.length) {
+      console.log("  PREFLIGHT FAILED. NOTHING ABOVE IS SAFE TO RUN.");
+      for (const f of pf.fatal) console.log(`    - ${f}`);
       console.log("");
     }
   }
@@ -1210,10 +1362,12 @@ async function main() {
 
   const { spawnSync } = await import("node:child_process");
   const { fileURLToPath } = await import("node:url");
-  // forge takes one URL, so hand it an endpoint that demonstrably answered the
-  // preflight rather than the head of the candidate list, which may be the one
-  // that just failed over.
-  const forgeRpc = [...RPC_USED][0] ?? RPC_CANDIDATES[0];
+  // forge takes one URL, so hand it the endpoint that served the MOST of this
+  // preflight. Not the first one to answer: on a run that failed over, the
+  // first to answer is the one that then stopped answering, and it would still
+  // be first in insertion order.
+  const forgeRpc =
+    [...RPC_USED.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? RPC_CANDIDATES[0];
   const env = { ...process.env, ETH_KEYSTORE_ACCOUNT: keystoreAccount, ARC_RPC_URL: forgeRpc };
   // The child is spawned with --account, so it has no use for a raw key. A
   // child inherits the parent environment by default, so this is a deletion
@@ -1273,6 +1427,23 @@ async function main() {
     const { readFileSync } = await import("node:fs");
     const path = fileURLToPath(new URL("../broadcast/DeployArk.s.sol/5042/run-latest.json", import.meta.url));
     const record = JSON.parse(readFileSync(path, "utf8"));
+
+    // Who actually signed. The keystore decides that, not --deployer, and the
+    // check above it could only ask the operator to look. Here it is knowable:
+    // every broadcast entry carries `transaction.from`. If it is not the
+    // address every prediction was computed from, the report described a launch
+    // that did not happen, and the mint below would name the wrong recipient,
+    // which is a position minted to a wallet that is not the one holding the
+    // supply.
+    const signer = (record.transactions?.[0]?.transaction?.from ?? "").toLowerCase();
+    if (signer !== deployer) {
+      throw new Error(
+        `the broadcast was signed by ${signer || "an address this record does not name"}, not the ` +
+          `--deployer ${checksum(deployer)}. Build the mint against the signer, not against anything ` +
+          "printed above."
+      );
+    }
+
     const clone = record.transactions[3];
     const initToken = record.transactions.find((t) => (t.function ?? "").startsWith("initialize((string"));
     const token = clone?.contractAddress;

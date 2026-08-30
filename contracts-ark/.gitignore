@@ -17,4 +17,9 @@ remappings.txt
 tools/.watch-state.json
 .watch-state.json
 tools/watch.config.json
+
+# Keeper runtime state: block cursors and the per-token holder candidate set.
+# Regenerated on demand; large, and specific to one operator's launches.
+.sweep-state.json
+tools/.sweep-state.json
 arc-tokens.cursor.json

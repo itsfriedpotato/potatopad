@@ -110,11 +110,16 @@ export default function PrivacyPage() {
 
           <Section id="thirdparty" kicker="Five" title="Who else your browser talks to">
             <p>
-              Chain data read on our server reaches the RPC endpoint from us, not from you. Anything
-              your browser does directly, which includes signing a transaction, leaves your own
-              machine, so the RPC endpoint and your wallet software can see your IP address next to
-              your wallet address. Your wallet is a separate product with its own policy and often
-              its own default RPC provider.
+              Most chain data on this site is read by our server, so the RPC endpoint behind it sees
+              us rather than you. The trade panel on a token page is the exception: it reads chain
+              state from your own browser, including balances and approvals tied to the address you
+              connected, straight to the Arc RPC endpoint this site is configured with. That
+              endpoint sees your IP address next to whatever it is being asked about.
+            </p>
+            <p>
+              Signing and broadcasting a transaction goes somewhere else again. It leaves through
+              your wallet, over whatever provider your wallet uses, which is a separate product with
+              its own policy and usually its own default RPC.
             </p>
             <p>
               Following a link to the block explorer, or loading a logo from an off-list host, is a

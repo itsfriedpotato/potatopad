@@ -138,7 +138,22 @@ export function RiskGate() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-page/90 p-4 backdrop-blur-sm sm:items-center">
+    // Placement is done with AUTO MARGINS on the panel, not `items-end
+    // sm:items-center` on this container, and the difference is not cosmetic.
+    // Background scroll is locked while this is open and the overlay is the only
+    // scrollable thing left, so a panel taller than the viewport has to be
+    // scrollable HERE or the overflow is simply unreachable. Cross-axis
+    // centering puts the overflow at both ends and a scroll container cannot
+    // reach the top one, so on any viewport shorter than the panel it would cut
+    // off the heading and the risk copy while leaving Continue on screen: a risk
+    // notice acceptable without being readable. Auto margins collapse to zero
+    // once the item overflows, so the panel starts at the top and scrolls down
+    // instead.
+    //
+    // The auto margin also suppresses the row container's default
+    // `align-items: stretch`, which would otherwise pull the card to full
+    // viewport height.
+    <div className="fixed inset-0 z-50 flex justify-center overflow-y-auto bg-page/90 p-4 backdrop-blur-sm">
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -146,8 +161,8 @@ export function RiskGate() {
         aria-modal="true"
         aria-labelledby="risk-title"
         aria-describedby="risk-body"
-        className="w-full max-w-[460px] rounded-card border border-gold-lo/40 bg-card p-6 outline-none
-                   shadow-[0_24px_60px_rgba(8,10,14,0.72)] sm:p-7"
+        className="mt-auto w-full max-w-[460px] rounded-card border border-gold-lo/40 bg-card p-6
+                   outline-none shadow-[0_24px_60px_rgba(8,10,14,0.72)] sm:my-auto sm:p-7"
       >
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
           Before you board

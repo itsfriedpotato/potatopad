@@ -10,7 +10,9 @@
  *   --target N        percent of TOTAL SUPPLY to acquire across all wallets
  *   --wallets SPEC    addr:weight,... or addr:40%,... (percent OF THE TARGET)
  *   --plan            (default) price it, broadcast nothing
- *   --print-commands  emit the exact `cast send` lines, keys left as $VAR
+ *   --print-commands  emit the `cast send` lines, keys left as $VAR. A capped
+ *                     row comes out commented, because --execute refuses the
+ *                     same plan and these two send identical transactions.
  *   --execute         actually buy. Requires --max-usdc and a key per wallet.
  *   --check           read live balances and report what was actually acquired
  *   --json            machine-readable plan
@@ -292,8 +294,16 @@ function quoteBuy(st, usdcIn6) {
  * plan hits when a target is simply not buyable.
  *
  * It is an ASYMPTOTE, not a budget: the last few percent of it cost unbounded
- * money. Nothing should quote near it. `tokensToBoundary` is the limit the plan
- * actually uses when the boundary is known.
+ * money. `tokensToBoundary` is the limit the plan actually buys against when a
+ * boundary is known, and the pool's real token balance is the other cap.
+ *
+ * This is not one of those caps. It exists so the report can SAY when a cap
+ * sits near the asymptote, which is the case where the dollar figure beside it
+ * is a mathematical limit rather than a purchase. A pool whose position spans
+ * the whole range holds a real balance within a percent or two of this number,
+ * so "98% of the balance" is also ~97% of the asymptote, and the last slice of
+ * it prices at hundreds of times spot. Printing that total without saying so
+ * would be the most flattering possible reading of an unbuyable target.
  */
 function rangeMaxOut(st) {
   if (st.liquidity === 0n) return 0n;
@@ -368,18 +378,18 @@ function priceX18(sqrtP, tokenIsToken0, tokenDecimals) {
 }
 
 /**
- * Tick from sqrtPriceX96, in floating point.
+ * sqrtPriceX96 at a tick, in floating point rather than Uniswap's integer
+ * TickMath.
  *
- * A double carries 53 bits, so `Number(sqrtP)` has a relative error near 1e-16;
- * one tick is a relative price step of 1e-4. The conversion is therefore accurate
- * to roughly 1e-12 of a tick, and can only disagree with Uniswap's integer
- * version exactly on a boundary. Everything it feeds is a range indicator that
- * is printed as approximate, never an amount that goes into a transaction.
+ * This DOES size real transactions, so be clear about the error rather than
+ * waving at it: the result feeds `tokensToBoundary`, which is the cap a
+ * range-bound wallet buys, which becomes an `amountIn` in a `cast send`. A
+ * double carries 53 bits, so the returned sqrt price is off by about 1e-16
+ * relative, and the cap it produces is off by the same 1e-16. On a cap measured
+ * in whole tokens that is far below one wei, so it cannot move a quote; it is
+ * still a floating-point number standing where an exact one could stand, and
+ * the only reason that is acceptable is the size of the error.
  */
-const tickFromSqrt = (sqrtP) =>
-  Math.floor((Math.log(Number(sqrtP) / 2 ** 96) * 2) / Math.log(1.0001));
-
-/** sqrtPriceX96 at a tick, same floating-point caveat, same use. */
 function sqrtFromTick(tick) {
   const v = Math.pow(1.0001, Number(tick) / 2) * 2 ** 96;
   if (!isFinite(v) || v <= 0) return null;
@@ -1000,12 +1010,29 @@ function renderPlan(ctx, plan, pre, maxOut) {
     if (maxOut) {
       L(
         `  The most it will quote is ${maxOut.pctSupply.toFixed(2)}% of supply for about ` +
-          `${fmtUsd6(maxOut.usdc6, 0)}` + (rangeBound ? "." : ",")
+          `${fmtUsd6(maxOut.usdc6, 0)}.`
       );
       if (!rangeBound) {
         // Not hedged: main refuses to plan at all unless the quote is bounded by
         // a confirmed tick, so by here the arithmetic is exact.
         L(`  That is exact arithmetic against the pool as it stands, not a guess.`);
+        // ... but exact is not the same as buyable, and this is the one place the
+        // difference can hide. The cap is 98% of the pool's real token balance,
+        // and on a full-range position that is also ~97% of the asymptote, where
+        // the last slice prices at hundreds of times spot. Say so next to the
+        // number rather than leaving it to be inferred from the vs-spot column.
+        const asym = rangeMaxOut({
+          liquidity: pool0.liquidity, sqrtP: pool0.sqrtP, tokenIsToken0: pool0.tokenIsToken0,
+        });
+        const nearAsym = asym > 0n ? pctOf(plan.realCeiling, asym) : 0;
+        if (nearAsym >= 90) {
+          L(
+            `  It is not, however, a purchase anyone should expect to complete: that cap is ` +
+              `${nearAsym.toFixed(1)}%`
+          );
+          L(`  of this range's asymptote, and the last slice of it prices at hundreds of times`);
+          L(`  spot. Read the figure as the mathematical limit it is, not as a budget.`);
+        }
       }
     } else {
       L(`  This pool cannot deliver a meaningful share at any price.`);
@@ -1030,13 +1057,26 @@ function renderPlan(ctx, plan, pre, maxOut) {
   L("");
   L("  WHAT THIS PLAN CANNOT KNOW");
   const cappedPlan = plan.rows.some((r) => r.capped) || Boolean(plan.stopped);
+  // Headroom to the boundary is stated in TOKENS, not dollars, and that is not a
+  // style choice. In both orderings the tokens between here and a boundary are
+  // bounded by the range's own reserve, while the DOLLARS to get there are not:
+  // they go to the asymptote as the boundary approaches the end of the tick
+  // range. A full-range Ark pool therefore produced a straight-faced
+  // "$34,659,490,344,922,665,255,527,319,816,919 of buying away" against a pool
+  // holding $36k, which overflowed the line and told the reader nothing. Tokens
+  // are also the unit the plan's own total is in, so the two compare directly.
+  const limitTokens = tokensToBoundary(
+    {liquidity: pool0.liquidity, sqrtP: pool0.sqrtP, tokenIsToken0: pool0.tokenIsToken0},
+    ctx.limitSqrt
+  );
+  const headroom = limitTokens === null ? null : `${fmtTokens(limitTokens, tok.decimals)} ${tok.symbol}`;
   if (rangeBound) {
     // The plan was cut off AT the boundary rather than quoted through it. Saying
     // "the quotes are optimistic" here would be the wrong disclosure: they are
     // exact as far as they go, and the missing part is not priced at all.
     L(`  1. Liquidity is constant only between initialized ticks, and this plan was cut`);
     L(
-      `     off AT that boundary (tick ${limit.tick}, ${fmtUsd6(limit.usdc6, 0)} in). ` +
+      `     off AT that boundary (tick ${limit.tick}, ${headroom ?? "?"} of headroom). ` +
         `Every row above is exact`
     );
     L(`     arithmetic. What is NOT above is the rest of the target: real pools usually`);
@@ -1050,12 +1090,13 @@ function renderPlan(ctx, plan, pre, maxOut) {
     L(`     exact arithmetic rather than an upper bound.`);
     if (cappedPlan) L(`     Exact is not achievable: the pool's own balance is what binds above.`);
   } else {
-    L(`  1. Liquidity is constant only between initialized ticks. This plan spends`);
+    L(`  1. Liquidity is constant only between initialized ticks. This plan takes`);
     L(
-      `     ${fmtUsd6(plan.cumUsdc, 0)} and the range holds to tick ${limit.tick}, ` +
-        `${fmtUsd6(limit.usdc6, 0)} of buying away, so it`
+      `     ${fmtTokens(totalGross, tok.decimals)} ${tok.symbol} out of the ` +
+        `${headroom ?? "?"} this range holds before`
     );
-    L(`     stays inside and the quotes above are exact arithmetic, not a bound.`);
+    L(`     tick ${limit.tick}, so it stays inside and the quotes above are exact`);
+    L(`     arithmetic, not a bound.`);
     if (limit.kind === "scan-edge") {
       L(`     (That is the edge of a bounded bitmap scan, not a real tick. Nothing is`);
       L(`     initialized inside it, which is the part that matters.)`);
@@ -1078,13 +1119,18 @@ function renderPlan(ctx, plan, pre, maxOut) {
   L(`  FUNDING (USDC is the gas token, so a wallet cannot spend its whole balance)`);
   L(`  gas buffer ${fmtUsd6(gasBuffer6)} per wallet   ${gasNote}`);
   L("");
+  // Wide enough for a seven-figure buy plus cents plus a separating space.
+  // At padStart(13) a $1,653,069.47 row filled its column exactly and the
+  // balance, needs and shortfall figures printed as one unreadable run of
+  // digits, on precisely the raid-sized plan the columns exist to show.
+  const FW = 16;
   const fhead =
     "  " +
     "wallet".padEnd(16) +
-    "balance".padStart(13) +
-    "needs".padStart(13) +
-    "shortfall".padStart(13) +
-    "allowance".padStart(13) +
+    "balance".padStart(FW) +
+    "needs".padStart(FW) +
+    "shortfall".padStart(FW) +
+    "allowance".padStart(11) +
     "  key";
   L(fhead);
   L("  " + "-".repeat(fhead.length - 2));
@@ -1099,10 +1145,10 @@ function renderPlan(ctx, plan, pre, maxOut) {
     L(
       "  " +
         `${r.label} ${r.address.slice(0, 8)}…`.padEnd(16) +
-        fmtUsd6(r.balance6).padStart(13) +
-        fmtUsd6(r.need).padStart(13) +
-        (r.shortfall6 === 0n ? "-" : fmtUsd6(r.shortfall6)).padStart(13) +
-        (r.allowance6 >= r.usdcIn6 ? "ok" : "approve").padStart(13) +
+        fmtUsd6(r.balance6).padStart(FW) +
+        fmtUsd6(r.need).padStart(FW) +
+        (r.shortfall6 === 0n ? "-" : fmtUsd6(r.shortfall6)).padStart(FW) +
+        (r.allowance6 >= r.usdcIn6 ? "ok" : "approve").padStart(11) +
         "  " +
         keyTxt
     );
@@ -1153,6 +1199,11 @@ function buildCalls(r, tok, pool) {
   return [approve, swap];
 }
 
+/** Anything key-shaped, gone. Matches on shape, not on the value this run
+ *  happens to hold, so it also catches a key that reached the output by some
+ *  route this file did not think of. Addresses are 40 hex and survive. */
+const redactKeys = (s) => s.replace(/(0x)?[0-9a-fA-F]{64}/g, "[REDACTED]");
+
 /** The wallet flags for `cast`, plus a redacted copy for anything printed.
  *  The key value appears in the first and never in the second. */
 function walletFlags(r) {
@@ -1170,22 +1221,53 @@ function walletFlags(r) {
   return {real: null, shown: ["--account", "<KEYSTORE-NAME>"]};
 }
 
+/**
+ * The same transactions `--execute` would send, printed for the user to run.
+ *
+ * A CAPPED row is commented out, and so is everything after a stopped plan.
+ * These two paths send identical transactions, so they must refuse identical
+ * plans, and `--execute` refuses both: it will not run a plan that stopped, and
+ * `execute()` throws the moment a wallet caps. Printing a paste-ready `cast
+ * send` for a row the report has just labelled POOL-EMPTY is the same footgun
+ * without the guard, and it is the expensive one: a capped row is the wallet
+ * that pays a hundred times spot for what the pool has left. Commenting out is
+ * deliberate rather than omitting: the user asked to see the commands, and one
+ * that is visible and inert can still be read, costed, and un-commented on
+ * purpose.
+ */
 function printCommands(ctx, plan, pre) {
   const {tok, pool0} = ctx;
+  const blocked = plan.rows.some((r) => r.capped) || Boolean(plan.stopped);
   console.log("");
+  if (blocked) {
+    console.log("  # !! SOME LINES BELOW ARE COMMENTED OUT ON PURPOSE.");
+    console.log("  # A capped wallet buys what is left rather than its share of the target,");
+    console.log("  # at whatever that costs. --execute refuses this plan outright; this path");
+    console.log("  # sends the same transactions, so it will not hand you a paste-ready one.");
+    console.log("  # Re-run with a target the pool can deliver, or un-comment deliberately.");
+    console.log("");
+  }
   console.log("  # Run these yourself, in this order, waiting for each receipt.");
   console.log("  # POSIX shell quoting. The key is never expanded here.");
-  console.log(`  export ARC_RPC_URL=${RPC}`);
+  console.log(`  export ARC_RPC_URL="${RPC}"`);
   for (const r of pre) {
     const flags = walletFlags(r).shown.join(" ");
+    const off = r.capped ? (r.capped === "pool" ? "the pool has nothing else to sell" : "the liquidity range ends here") : null;
+    const p = off ? "  # " : "  ";
     console.log("");
     console.log(`  # wallet ${r.label}  ${r.address}  ${fmtUsd6(r.usdcIn6)} in`);
+    if (off) console.log(`  # DISABLED: capped, ${off}. This is not ${r.label}'s share of the target.`);
     for (const c of buildCalls(r, tok, pool0)) {
       console.log(
-        `  cast send ${c.to} "${c.sig}" ${c.args.map((a) => `"${a}"`).join(" ")} \\\n` +
-          `    --rpc-url "$ARC_RPC_URL" ${flags}`
+        `${p}cast send ${c.to} "${c.sig}" ${c.args.map((a) => `"${a}"`).join(" ")} \\\n` +
+          `${p}  --rpc-url "$ARC_RPC_URL" ${flags}`
       );
     }
+  }
+  if (plan.stopped) {
+    console.log("");
+    console.log(`  # wallet ${plan.stopped.label} and everything after it: NO COMMANDS.`);
+    console.log(`  # ${plan.stopped.reason}, so there is no amount to put in one.`);
   }
   console.log("");
   console.log("  # Amounts go stale. Re-run the plan if more than a few blocks pass,");
@@ -1199,11 +1281,18 @@ function castSend(c, flags, label) {
   const shown = ["send", c.to, c.sig, ...c.args, "--rpc-url", RPC, ...flags.shown];
   console.log(`    cast ${shown.join(" ")}`);
   const res = spawnSync("cast", args, {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]});
-  if (res.error) throw new Error(`${label}: could not run cast: ${res.error.message}`);
+  // Redacted for the same reason as stderr below: libuv writes this text, not
+  // this file, and a spawn failure can quote the argv back.
+  if (res.error) throw new Error(`${label}: could not run cast: ${redactKeys(String(res.error.message))}`);
   if (res.status !== 0) {
-    // cast's stderr can echo back arguments, but never the key: it is passed as
-    // its own argv entry and foundry does not print it back. Trim hard anyway.
-    throw new Error(`${label}: cast exited ${res.status}: ${String(res.stderr).slice(0, 400)}`);
+    // Redact rather than trust. The previous version of this line asserted that
+    // "foundry does not print it back" and passed 400 characters of another
+    // program's stderr straight into an exception, which is a claim about a
+    // tool this file does not control, made in the one place where being wrong
+    // writes a private key to the terminal and to any log capturing it. A
+    // failed argument parse is exactly the case that quotes the value back.
+    // 64 hex characters with or without 0x is the shape of the thing.
+    throw new Error(`${label}: cast exited ${res.status}: ${redactKeys(String(res.stderr)).slice(0, 400)}`);
   }
   let receipt;
   try {
@@ -1268,9 +1357,16 @@ async function execute(ctx, pre) {
     if (capped) {
       // Loud, and it stops the run. A capped wallet means the world moved since
       // the plan, and the rest of the sequence was sized against the old world.
+      //
+      // Be honest about what this can and cannot undo: main refuses a plan that
+      // is capped at plan time, so reaching here means the pool changed between
+      // the plan and this wallet. The wallets BEFORE this one have already
+      // bought and cannot be recalled. Stopping here caps the damage at a
+      // partial campaign; it does not prevent one.
       throw new Error(
         `wallet ${r.label}: the ${capped === "pool" ? "pool balance" : "liquidity range"} now caps this ` +
-          `buy below its share of the target. Re-run the plan; do not part-fill a sequence.`
+          `buy below its share of the target, after ${done.length} wallet(s) already bought. ` +
+          `Those cannot be undone. Re-plan against the pool as it now stands before continuing.`
       );
     }
 
@@ -1322,12 +1418,18 @@ async function execute(ctx, pre) {
 // ------------------------------------------------------------------ check ---
 
 /**
- * What the wallets actually hold now, against what the plan said.
+ * What the wallets actually hold now, against the share of supply that was
+ * asked for.
  *
- * Deliberately thin. It answers only "did these wallets get what we planned",
- * from live `balanceOf`. Concentration, the pool's own share, snipe timing and
- * the rest come from holders.mjs, which already replays the whole ledger; this
- * would be a worse second copy of it.
+ * The comparison is against the TARGET, not against a re-simulated plan. See
+ * the call site: a plan simulated after the buy quotes a pool the buy has
+ * already drained, and the shortfall it is supposed to expose is exactly what
+ * it would then hide.
+ *
+ * Deliberately thin. It answers only "did these wallets get the share we set
+ * out to get", from live `balanceOf`. Concentration, the pool's own share,
+ * snipe timing and the rest come from holders.mjs, which already replays the
+ * whole ledger; this would be a worse second copy of it.
  */
 async function runCheck(ctx, plannedByAddr) {
   const {tok} = ctx;
@@ -1342,7 +1444,7 @@ async function runCheck(ctx, plannedByAddr) {
   console.log(`  ${tok.name} ($${tok.symbol})   held by ${rows.length} configured wallet(s)`);
   console.log("");
   const head =
-    "  " + "wallet".padEnd(16) + "balance".padStart(20) + "%supply".padStart(9) + "planned".padStart(20) + "  status";
+    "  " + "wallet".padEnd(16) + "balance".padStart(20) + "%supply".padStart(9) + "target".padStart(20) + "  status";
   console.log(head);
   console.log("  " + "-".repeat(head.length - 2));
   for (const r of rows) {
@@ -1351,7 +1453,7 @@ async function runCheck(ctx, plannedByAddr) {
       planned === null
         ? "-"
         : r.bal >= planned
-        ? "at or above plan"
+        ? "at or above target"
         : `short by ${fmtTokens(planned - r.bal, tok.decimals)}`;
     console.log(
       "  " +
@@ -1370,6 +1472,11 @@ async function runCheck(ctx, plannedByAddr) {
       fmtTokens(total, tok.decimals).padStart(20) +
       pctOf(total, tok.totalSupply).toFixed(2).padStart(9)
   );
+  console.log(
+    "  " +
+      `target was ${ctx.targetPct.toFixed(2)}% of supply across these wallets. Balances include`
+  );
+  console.log(`  anything they already held, so a wallet that was not empty reads high.`);
   console.log("");
   console.log(`  These are balances, not a distribution. For concentration against`);
   console.log(`  circulating supply, who else holds, and snipe timing:`);
@@ -1387,7 +1494,8 @@ function usage() {
       "  node tools/supply-buy.mjs --token 0x.. --target N --wallets 0xa:3,0xb:2 [--fee 10000]",
       "",
       "modes: (default is plan only, nothing is broadcast)",
-      "  --print-commands   emit the cast send lines, keys left as $VAR",
+      "  --print-commands   emit the cast send lines, keys left as $VAR.",
+      "                     A capped row comes out commented out.",
       "  --execute          buy, re-quoting per wallet. Needs --max-usdc and keys.",
       "  --check            report what the wallets actually hold now",
       "  --json             machine-readable plan",
@@ -1465,6 +1573,29 @@ async function main() {
   // is exact. Percent of supply is therefore supply * pctX100 / 10000.
   const targetTokens = (tok.totalSupply * BigInt(Math.round(targetPct * 100))) / 10_000n;
 
+  // --check runs HERE, before the pool is priced, and compares against the
+  // stated target share rather than against a freshly simulated plan.
+  //
+  // Two bugs live in the obvious version. The first is that a plan simulated
+  // after the buy is priced against the pool the buy left behind, which holds
+  // far fewer tokens, so wallets cap and the "planned" column silently shrinks
+  // to what a second campaign could still get. A wallet that came up 68m short
+  // then read "at or above plan", and a wallet that got nothing at all was
+  // dropped from the report entirely. The second is that pricing at all makes
+  // --check depend on the tick bitmap: the run below refuses to continue when
+  // it cannot bound a quote, which would refuse to tell you what you own for a
+  // reason that has nothing to do with owning it.
+  //
+  // The target share is `targetTokens * bps`, which is a token count fixed when
+  // the user chose the target and is identical to what the plan quotes whenever
+  // nothing caps. It is what the user asked for, so it is what the result is
+  // measured against.
+  if (has("--check")) {
+    const planned = new Map(wallets.map((w) => [w.address, (targetTokens * BigInt(w.bps)) / 10_000n]));
+    await runCheck({tok, wallets, targetPct}, planned);
+    return;
+  }
+
   // Gas buffer, measured rather than guessed, then floored. The wallet pays for
   // its own transactions out of the balance it is spending.
   const gasPrice = BigInt(await rpc("eth_gasPrice", []));
@@ -1509,12 +1640,6 @@ async function main() {
 
   const plan = buildPlan(ctx);
   const pre = await preflight(plan.rows, gasBuffer6);
-
-  if (has("--check")) {
-    const planned = new Map(plan.rows.map((r) => [r.address, r.tokensNet]));
-    await runCheck(ctx, planned);
-    return;
-  }
 
   // Always, not only when the plan overflows: the "does not fit" block reports
   // it, and it is pure local arithmetic with no extra chain reads.
@@ -1589,6 +1714,19 @@ async function main() {
       );
     }
     if (plan.stopped) throw new Error("--execute refused: the plan does not complete against this pool");
+    // A capped row is refused here, not discovered mid-run. `execute` throws on
+    // a cap, but by the time it reaches wallet c it has already broadcast a and
+    // b, which is the part-filled sequence it is trying to avoid. The plan
+    // already knows, so the refusal belongs before the first transaction.
+    const cappedRows = plan.rows.filter((r) => r.capped);
+    if (cappedRows.length) {
+      throw new Error(
+        `--execute refused: wallet(s) ${cappedRows.map((r) => r.label).join(", ")} are capped by the ` +
+          `${cappedRows[0].capped === "pool" ? "pool's token balance" : "liquidity range"} and would buy ` +
+          `what is left rather than their share of the target, at whatever that costs. ` +
+          `Lower --target to something this pool can deliver.`
+      );
+    }
     if (plan.cumUsdc > ctx.maxUsdc6) {
       throw new Error(
         `--execute refused: the plan spends ${fmtUsd6(plan.cumUsdc)}, over the ${fmtUsd6(ctx.maxUsdc6)} ceiling`

@@ -4,29 +4,33 @@ import path from "node:path";
 /// Live prices for the Arc token index.
 ///
 /// /tokens is server-rendered from a periodic scan (public/arc-tokens.json),
-/// which means every figure on it is as old as the last index pass - block
-/// 18,184,571 was already 10,520 blocks (about 90 minutes) behind the chain when
-/// this route was written, and five of the twelve pools sampled at that moment
-/// had moved between 0.3% and 3.5%. This route is what closes that gap for the
-/// two figures that move on their own: price and market cap.
+/// which means every figure on it is as old as the last index pass, and the pass
+/// is manual and slow so it runs a long way behind. Block 18,184,571 was 10,520
+/// blocks (90 minutes) back when this route was written and 36,827 blocks (5.1
+/// hours) back a day later, by which point ten of the pools sampled had moved by
+/// as much as 28%. This route is what closes that gap for the two figures that
+/// move on their own: price and market cap.
 ///
 /// The shape is taken from potato.fm's live buy feed (web/lib/buys.ts), with one
 /// deliberate difference. There, every VISITOR polled and the /api/rpc proxy
 /// coalesced identical requests, which is why that file snaps its block range to
 /// a shared grid. Here the server is the only cursor holder, so there is nothing
-/// to coalesce against and grid-snapping would only add latency. The cost of
-/// this endpoint is therefore fixed at two upstream requests per refresh
-/// (eth_blockNumber + eth_getLogs), at most once per REFRESH_TTL_MS for the
-/// whole process, independent of how many people have the page open and of how
-/// many pools exist.
+/// to coalesce against and grid-snapping would only add latency.
+///
+/// The steady-state cost is two upstream requests per refresh (eth_blockNumber +
+/// one eth_getLogs), at most once per REFRESH_TTL_MS for the WHOLE process,
+/// independent of how many people have the page open and of how many pools
+/// exist. Measured: 0 to 2 swaps and under 2KB per tick. A cold process pays
+/// more, once, to catch up on however far the index pass has fallen behind - see
+/// MAX_BACKFILL_PAGES, which is where that cost is bounded and justified.
 ///
 /// What it does NOT do is poll per token or per pool. Uniswap v3's Swap topic is
 /// the same on every pool, so ONE eth_getLogs filtered by topic alone, with no
 /// address filter, covers the entire chain. Measured on Arc: a 9,000-block
-/// window returned 214 swaps across 37 pools in 255ms, and a 200-block window
-/// (about one refresh interval) returned 2 swaps in 1.8KB. Filtering by the 544
-/// pool addresses instead would be 544 addresses of request body for the same
-/// answer, and polling them individually would be 544 requests a tick.
+/// window returned 186 swaps across 55 pools (36 of them indexed) in 189ms and
+/// 161KB. Filtering by the 544 pool addresses instead would be 544 addresses of
+/// request body for the same answer, and polling them individually would be 544
+/// requests a tick.
 
 /// Route handlers are uncached by default, and this one reads the request URL,
 /// so it is dynamic either way. Stated anyway so no future build-time
@@ -60,22 +64,47 @@ const RPC_URL =
 /// decides whether this feature survives a busy day.
 const REFRESH_TTL_MS = 10_000;
 
-/// How far back a cold process looks on its first refresh.
-///
-/// Not a tuning knob: the index is typically an hour or more behind by the time
-/// anyone loads the page, so without a backfill the first visitor after a deploy
-/// would see index prices until something happened to trade. 9,000 blocks is
-/// about 75 minutes, and stays under Arc's 10,000-block eth_getLogs cap with
-/// room to spare (the cap is on the span, and an off-by-one against it fails the
-/// whole request rather than truncating it).
-const WARM_SPAN = 9_000n;
+/// Blocks per eth_getLogs call. Arc caps the span at 10,000 and refuses the
+/// whole request rather than truncating it, so this stays under with room for an
+/// off-by-one. About 75 minutes of chain.
 const MAX_SPAN = 9_000n;
 
-/// Ceiling on a single upstream call. Generous, because nothing user-facing
-/// waits on it (see SERVE_STALE_AFTER_MS) and because the cold backfill is a
-/// 186KB response: an 8s ceiling was tried first and a cold run through a proxy
-/// tripped it, which turned a slow first refresh into a reported outage. This
-/// only exists so a permanently hung socket eventually releases the lock.
+/// How many MAX_SPAN pages one refresh will walk to catch up.
+///
+/// The backfill was ONE page, and that was measured to be too few. The index
+/// pass is manual and slow, so it runs a long way behind: at block 18,220,945 it
+/// was 36,374 blocks back, 5.1 hours. Walking that whole gap found 54 indexed
+/// pools that had traded since the pass, of which only 23 had also traded inside
+/// the last 9,000 blocks. So a single-page backfill left 31 pools - well over
+/// half of everything that had moved - sitting on a five-hour-old price, and the
+/// moves being missed were not rounding: +42%, +18%, -7.9% on the pools sampled.
+///
+/// 24 pages is 216,000 blocks, about 30 hours, which covers an index pass that
+/// missed a day. Measured at roughly 250ms and 160KB per page, so a healthy cold
+/// walk is about 6 seconds and 25 upstream requests - eth_blockNumber plus 24
+/// pages - ONCE per process. Every refresh after it is a single page, because
+/// the cursor is then at the head.
+///
+/// The pessimistic bound is three times that, and saying 25 without saying so
+/// would understate it: RPC_TRIES retries every call, so a flapping endpoint
+/// costs up to 75 requests and, at RPC_TIMEOUT_MS an attempt plus backoff, can
+/// hold `inflight` for the better part of twenty minutes. No reader waits on
+/// that (SERVE_STALE_AFTER_MS), but for the whole stretch the route answers
+/// `live: null` and every open tab sits on its 3-second cold-start interval.
+/// That exposure is what buying a 30-hour catch-up costs, and it is why this
+/// number is 24 and not 200.
+///
+/// It is a cap and not a guarantee, which is why `coveredFrom` below is reported
+/// rather than assumed: past this the walk truncates and the UI has to stop
+/// saying "since the index pass".
+const MAX_BACKFILL_PAGES = 24;
+
+/// Ceiling on a single upstream call, so PER PAGE of the walk below, not per
+/// refresh. Generous, because nothing user-facing waits on it (see
+/// SERVE_STALE_AFTER_MS) and because a full page is a ~160KB response: an 8s
+/// ceiling was tried first and a cold run through a proxy tripped it, which
+/// turned a slow first refresh into a reported outage. This only exists so a
+/// permanently hung socket eventually releases the lock.
 const RPC_TIMEOUT_MS = 15_000;
 
 /// How long a REQUEST will wait on a refresh before answering with what the
@@ -96,7 +125,23 @@ type RpcLog = {
   topics: string[];
 };
 
-async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+/// Attempts per upstream call, and why there is more than one.
+///
+/// A refresh is now a WALK, and a walk is only as reliable as its worst page: a
+/// single failure discards the staged result and re-walks from the start on the
+/// next refresh. At the usual 5 pages that is a cheap retry 10 seconds later. At
+/// the 24-page cap it is not - the endpoint 504s under sustained use often
+/// enough that one was observed inside 15 sequential requests while this was
+/// being measured, which at that rate makes an unretried cold walk closer to a
+/// coin flip than a catch-up, each attempt costing another 24 requests.
+///
+/// Three attempts with 400ms then 800ms between them. Short, because nothing
+/// user-facing is waiting (see SERVE_STALE_AFTER_MS) and a page that is still
+/// failing after a second of backoff is an endpoint that is down rather than
+/// busy, which the 10-second refresh cycle already handles.
+const RPC_TRIES = 3;
+
+async function rpcOnce<T>(method: string, params: unknown[]): Promise<T> {
   const res = await fetch(RPC_URL, {
     method: "POST",
     headers: {"content-type": "application/json"},
@@ -121,6 +166,21 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   if (json.error) throw new Error(`${method}: ${json.error.message ?? "rpc error"}`);
   if (json.result === undefined) throw new Error(`${method}: no result`);
   return json.result;
+}
+
+async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < RPC_TRIES; i++) {
+    try {
+      return await rpcOnce<T>(method, params);
+    } catch (err) {
+      last = err;
+      // Every call this route makes is a read, so replaying one cannot do
+      // anything but cost a request.
+      if (i < RPC_TRIES - 1) await new Promise((r) => setTimeout(r, 400 * 2 ** i));
+    }
+  }
+  throw last instanceof Error ? last : new Error(`${method}: failed`);
 }
 
 /// USDC 6dp-units per whole token, scaled by 1e18 - the exact quantity the index
@@ -185,7 +245,17 @@ type Quote = {
   price: bigint;
   cap: bigint;
   block: number;
-  /// 1 up, -1 down, 0 unchanged, against whatever the reader was shown before.
+  /// 1 up, -1 down, 0 unchanged, against the price this route held immediately
+  /// before: the preceding swap in the same pool, or the index price if this is
+  /// the first swap since the pass.
+  ///
+  /// That is the reader's previous figure in the ordinary case of one swap per
+  /// poll, and only that case. Two swaps between polls collapse to one quote
+  /// carrying the direction of the LAST leg, so a pool that fell then rose by
+  /// less reports 1 while the number on screen goes down. Correcting it would
+  /// mean the route tracking what each client last received, which is per-client
+  /// state this deliberately does not keep - the whole design is one shared
+  /// cursor. It is a tint on a 4-second flash, not the figure itself.
   dir: number;
 };
 
@@ -199,6 +269,13 @@ let indexBlock = 0;
 let indexMtimeMs = -1;
 const quotes = new Map<string, Quote>();
 let scannedTo = 0n;
+/// The earliest block from which swaps have been followed WITHOUT a hole.
+///
+/// Normally the block after the index pass, which is what lets the UI say
+/// "since the index pass". It is only higher when a walk hit MAX_BACKFILL_PAGES
+/// and truncated, and the point of carrying it is that the reader is then told a
+/// block instead of a claim we did not earn.
+let coveredFrom = 0n;
 let lastRefreshMs = 0;
 let lastOk = false;
 let inflight: Promise<void> | null = null;
@@ -257,7 +334,13 @@ function loadIndex(): void {
     // anything we learned before it is no longer news - and re-serving it would
     // push a row BACKWARDS to an older price than the page was rendered with.
     for (const [addr, q] of quotes) if (q.block <= indexBlock) quotes.delete(addr);
-    if (BigInt(indexBlock) > scannedTo) scannedTo = BigInt(indexBlock);
+    if (BigInt(indexBlock) > scannedTo) {
+      scannedTo = BigInt(indexBlock);
+      // The new pass re-established every price at its own block, so coverage
+      // restarts from it. Left alone this would still name the block a previous,
+      // older index pass was truncated to.
+      coveredFrom = 0n;
+    }
   } catch {
     // A half-written file during a re-index. Keep the previous map and try again
     // on the next refresh; mtime is deliberately not advanced.
@@ -267,20 +350,49 @@ function loadIndex(): void {
 async function refresh(): Promise<void> {
   loadIndex();
 
+  // Nothing to price against. A missing or half-written index file leaves
+  // poolMeta empty, and every log the walk fetched would then be dropped by the
+  // `if (!meta)` test below.
+  //
+  // Skipping it is not a micro-optimisation. With no index, indexBlock is 0, so
+  // the window arithmetic starts the walk at block 1, decides the gap is past
+  // the cap, and asks for the full 24-page span: 25 upstream requests against a
+  // rate-limiting endpoint to learn precisely nothing. The single-window version
+  // this replaced cost one request in the same situation, which is how the case
+  // stayed invisible. Reachable in practice - a process that restarts while the
+  // indexer is rewriting the file lands here, and /tokens is showing "the index
+  // is being rebuilt" throughout, so there is nothing on screen to update.
+  //
+  // Reported as NOT live, because it is not: the page says live updates are
+  // unavailable rather than claiming to follow swaps it has no way to apply.
+  if (poolMeta.size === 0) {
+    lastRefreshMs = Date.now();
+    lastOk = false;
+    return;
+  }
+
   const head = BigInt(await rpc<string>("eth_blockNumber", []));
 
-  // A cold process backfills; a warm one continues from its cursor. Either way
-  // the window never reaches back past the index pass, because those swaps are
-  // already priced into the numbers the page was rendered with.
+  // A cold process backfills from the index pass; a warm one continues from its
+  // cursor. Either way the walk never reaches back past the pass, because those
+  // swaps are already priced into the numbers the page was rendered with.
   const floor = BigInt(indexBlock);
-  let from = scannedTo > 0n ? scannedTo + 1n : (head > WARM_SPAN ? head - WARM_SPAN : 0n);
+  let from = scannedTo > 0n ? scannedTo + 1n : floor + 1n;
   if (from <= floor) from = floor + 1n;
-  // A process that has been idle longer than the cap (nobody on the page for an
-  // hour) cannot ask for the whole gap: eth_getLogs is capped at 10,000 blocks
-  // and would refuse the request outright. Skipping the gap costs nothing a
-  // reader can see - a pool that traded only inside it keeps its index price,
-  // which is exactly the state every unobserved pool is already in.
-  if (head > from && head - from > MAX_SPAN) from = head - MAX_SPAN;
+
+  // Truncate the OLD end, never the new one. A pool that traded both before and
+  // after the cut gets its price from the later page regardless, so the blocks
+  // worth dropping are always the oldest ones. `hole` is the honest part: past
+  // the cap there is a stretch we did not read, and the response has to say so
+  // rather than let the UI keep claiming coverage from the index pass.
+  // +1n because the range is inclusive at both ends: without it a maximal walk
+  // is 216,001 blocks and takes a 25th page for one block.
+  const span = BigInt(MAX_BACKFILL_PAGES) * MAX_SPAN;
+  let hole = false;
+  if (head > from && head - from >= span) {
+    from = head - span + 1n;
+    hole = true;
+  }
   if (from > head) {
     // The chain has not produced a block since the last refresh.
     lastRefreshMs = Date.now();
@@ -288,39 +400,78 @@ async function refresh(): Promise<void> {
     return;
   }
 
-  const logs = await rpc<RpcLog[]>("eth_getLogs", [
-    {
-      fromBlock: "0x" + from.toString(16),
-      toBlock: "0x" + head.toString(16),
-      // Topic only, no address filter: one request for the whole chain.
-      topics: [SWAP_TOPIC],
-    },
-  ]);
+  // Staged, not merged as we go - and NOT because a partial walk would be
+  // incoherent. Pages run strictly forward from `from`, so a walk that dies on
+  // page 4 of 5 has read a contiguous prefix with no hole in it, and publishing
+  // that prefix with `scannedTo` moved to its last block would be perfectly
+  // sound. The reason is the anchor, not correctness: a fresh visitor takes
+  // `openedAtBlock` from the first head this route reports as live, so a cursor
+  // that crept forward mid-walk would let one anchor part way through and then
+  // flash every row the remaining pages delivered, as though thirty hours of
+  // backfill had just traded. See the commit block below.
+  const staged = new Map<string, Quote>();
 
-  // In log order, so the last swap in a pool is the one that wins.
-  for (const log of logs) {
-    const meta = poolMeta.get(log.address?.toLowerCase() ?? "");
-    // Not an indexed pool: a pool under the liquidity floor, a pair that is not
-    // quoted in USDC, a second fee tier of a token whose deepest pool is
-    // elsewhere, or a contract that simply emits this topic. 37 pools traded in
-    // the 9,000-block window measured and only 25 were indexed ones.
-    if (!meta) continue;
-    const block = Number(log.blockNumber);
-    if (!Number.isFinite(block) || block <= indexBlock) continue;
-    const sqrtP = decodeSwapSqrtPrice(log.data ?? "");
-    if (sqrtP === null || sqrtP === 0n) continue;
+  for (let lo = from; lo <= head; lo += MAX_SPAN) {
+    const hi = lo + MAX_SPAN - 1n > head ? head : lo + MAX_SPAN - 1n;
+    const logs = await rpc<RpcLog[]>("eth_getLogs", [
+      {
+        fromBlock: "0x" + lo.toString(16),
+        toBlock: "0x" + hi.toString(16),
+        // Topic only, no address filter: one request for the whole chain,
+        // whatever the pool count. Filtering by the 544 indexed pools instead
+        // would be 544 addresses of request body for the same answer, and
+        // polling them individually would be 544 requests a tick.
+        topics: [SWAP_TOPIC],
+      },
+    ]);
 
-    const price = usdcPerTokenX18(sqrtP, meta.usdcIsToken0, meta.decimals);
-    const prev = quotes.get(meta.token);
-    const before = prev ? prev.price : meta.indexPrice;
-    quotes.set(meta.token, {
-      price,
-      cap: capUsdc6(meta.supply, price, meta.decimals),
-      block,
-      dir: price > before ? 1 : price < before ? -1 : 0,
-    });
+    // In log order, so within a page the last swap in a pool wins.
+    for (const log of logs) {
+      const meta = poolMeta.get(log.address?.toLowerCase() ?? "");
+      // Not an indexed pool: one under the liquidity floor, a pair not quoted in
+      // USDC, a second fee tier of a token whose deepest pool is elsewhere, or a
+      // contract that simply emits this topic. Measured over 9,000 blocks: 55
+      // pools traded and 36 were indexed ones.
+      if (!meta) continue;
+      const block = Number(log.blockNumber);
+      if (!Number.isFinite(block) || block <= indexBlock) continue;
+      const sqrtP = decodeSwapSqrtPrice(log.data ?? "");
+      if (sqrtP === null || sqrtP === 0n) continue;
+
+      // Monotonic in block height, so the merge cannot walk a token backwards to
+      // an older price. Pages run forward and this is redundant today; it is
+      // what keeps the walk correct if it is ever reordered, retried per page,
+      // or resumed, and it costs one comparison.
+      const held = staged.get(meta.token);
+      if (held && held.block >= block) continue;
+
+      const price = usdcPerTokenX18(sqrtP, meta.usdcIsToken0, meta.decimals);
+      // The baseline for `dir` is the last price THIS ROUTE held: an earlier
+      // swap in this same walk, else the quote already being served, else the
+      // price the index published. Usually the reader's previous figure too, but
+      // not the same claim - see `Quote.dir`. Inside a backfill walk it is
+      // certainly not, because nobody was ever shown the intermediate legs.
+      const prev = held ?? quotes.get(meta.token);
+      const before = prev ? prev.price : meta.indexPrice;
+      staged.set(meta.token, {
+        price,
+        cap: capUsdc6(meta.supply, price, meta.decimals),
+        block,
+        dir: price > before ? 1 : price < before ? -1 : 0,
+      });
+    }
   }
 
+  // Commit. Everything from here down is synchronous, so a request either sees
+  // the whole walk or none of it, and `head` can never be published as scanned
+  // while the quotes behind it are still arriving - which is what would anchor a
+  // fresh visitor mid-walk and flash every row that landed after them.
+  for (const [token, q] of staged) {
+    const held = quotes.get(token);
+    if (held && held.block >= q.block) continue;
+    quotes.set(token, q);
+  }
+  if (hole || coveredFrom === 0n) coveredFrom = from;
   scannedTo = head;
   lastRefreshMs = Date.now();
   lastOk = true;
@@ -397,6 +548,12 @@ export async function GET(request: Request) {
       /// no quote here at all, which is the correct answer for it.
       head: Number(scannedTo),
       indexBlock,
+      /// The earliest block this quote set is founded on. Equal to indexBlock+1
+      /// in the normal case; higher only when the catch-up walk hit its page cap
+      /// and left an unread stretch behind it. The client compares the two and
+      /// changes what it claims, so that a truncated walk cannot go on being
+      /// described as covering everything since the index pass.
+      coveredFrom: Number(coveredFrom),
       /// Three states, not two. null means no refresh has finished yet, which
       /// is where a cold process answers from and is NOT the same as a failure:
       /// reporting it as one would open the page on "live updates are

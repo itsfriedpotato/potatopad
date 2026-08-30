@@ -29,23 +29,25 @@ export type KingToken = {
 };
 
 /// The crown, drawn rather than sourced, because it renders at 19x14 and nothing
-/// off the shelf survives that. Authored in a 95x70 box against that exact
-/// render size, so one unit is 0.2px and every edge below lands on a whole pixel
-/// instead of on a boundary antialiasing can close.
+/// off the shelf survives that. Authored in a 95x70 box, so one unit is 0.2px
+/// and the shape was drawn against the size it ships at rather than shrunk down
+/// from a large mark.
 ///
-/// Three prongs, not five. At this width a prong is about 5px across and the
-/// notch beside it about 4px deep; a fifth prong halves both and the top edge
-/// turns into a comb. The site's own mark already demonstrates the failure, per
-/// ASSET-REQUESTS 5.2: below roughly 36px its letters merge into one mass.
+/// Three prongs, not five. The points below sit 41.5 units apart, which is
+/// 8.3px on screen; five across the same run halves that to about 4px, and
+/// rendered that way the top edge starts reading as a comb rather than a crown.
+/// The site's own mark is the precedent, per ASSET-REQUESTS 5.2: below roughly
+/// 36px its letters merge into one mass.
 ///
-/// The 10-unit gap between the prongs and the band is the feature doing the
-/// describing, the same trick the GraduatedSeal's ark plays with its waterline.
-/// Rendered joined at 13px it is a single lump with a jagged top, which reads as
-/// a saw or a hill before it reads as a crown. Rendered both ways to check.
+/// The 10-unit gap between the prongs and the band is a preference, not a
+/// rescue. Rendered joined at this size the mark still reads as a crown, just a
+/// flatter and more generic one; the gap is what makes it heraldic, the same
+/// trick the GraduatedSeal's ark plays with its waterline. Both were rendered
+/// and compared, which is the only reason that is stated this narrowly.
 ///
-/// The finials are load-bearing for the same reason: a bare point antialiases
-/// away to nothing at 14px, and a crown whose points have gone is a fence. Each
-/// ball gives its prong a 2px cap that survives.
+/// The finials are the same order of choice. Dropped, the outer points survive
+/// but square off into blunt stubs. Each ball gives its prong a 2px round cap
+/// instead.
 function CrownMark({uid}: {uid: string}) {
   // Two crowns on one page carrying the same ids would be invalid markup, and
   // the address is free and already to hand.
@@ -63,9 +65,12 @@ function CrownMark({uid}: {uid: string}) {
             seal's 5/7 = 0.71, which leaves more ink standing, because this mark
             has an order of magnitude less of it to spend.
 
-            At 14px the result is a slightly ragged edge, not visible chipping.
-            The wear only becomes legible past roughly 40px, so the silhouette
-            above is drawn to read with the ink entirely intact. */}
+            Measured against the same crown with the mask off: at 19x14 this
+            lifts 0.4% of the ink and two pixels out of 280 differ at all, so
+            the wear is invisible at the size the card renders. Even at 152px
+            it is only a few specks. So it is here to keep the mark in the
+            seal's handling if it is ever drawn larger, and the silhouette above
+            is drawn to read with the ink entirely intact. */}
         <filter id={speckleId} filterUnits="userSpaceOnUse" x="0" y="0" width="95" height="70">
           <feTurbulence type="fractalNoise" baseFrequency="0.13" numOctaves="2" seed="5" result="noise" />
           <feComponentTransfer in="noise" result="patches">
@@ -110,6 +115,40 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
 
   const pct = Math.min(100, Math.round(token.boardingBps / 100));
 
+  // Rounding to a whole percent lies at BOTH ends of the curve, so the bar and
+  // the text each need their own value rather than sharing pct.
+  //
+  // Under half a percent rounds to 0. The card then paints an empty track under
+  // the word BOARDING, prints "0%", and tells a screen reader "0% boarded": a
+  // crown on a token the card itself says has done nothing, which is the
+  // message the `if (!token) return null` guard above exists to keep off the
+  // hero. Reaching it takes every climbing token under half a percent at once.
+  //
+  // Over 99.5% rounds to 100, and that is the likelier of the two by a wide
+  // margin, because the crown goes to the HIGHEST curve on the board, so this
+  // slot sits near the top of the range and almost never near the bottom. It
+  // fills the bar and prints "100%" on a card whose closing line reads "Closest
+  // to graduating", for a token the caller picked precisely because it has NOT
+  // graduated. Keyed on the bps rather than on a graduated flag, which this
+  // component is never handed; 10_000 bps is the curve being full.
+  //
+  // The bar takes design system 4.5's minimum fill of 2%, so a seat taken is
+  // always a seat visible. 4.5 sets no maximum, so the 99 ceiling is not its
+  // rule: it is this block's own invariant, that the number and the bar always
+  // agree about how far along the curve has got. The text borrows 4.4's "<$1"
+  // form rather than printing a number that is not true. Spelled out for the
+  // label because screen readers do not reliably announce "<" or ">".
+  const started = token.boardingBps > 0 && pct === 0;
+  const nearly = token.boardingBps < 10_000 && pct === 100;
+  const boarded = started ? "<1%" : nearly ? ">99%" : `${pct}%`;
+  const spoken = started ? "less than 1%" : nearly ? "more than 99%" : `${pct}%`;
+  // Math.max on the floor rather than `started ? 2`, because 4.5's floor is
+  // "whenever the true value is above 0", not "whenever it rounds to 0": at
+  // 50 bps pct is already 1, and a 1% fill is thinner than the 2% the rule
+  // asks for. Written the other way the bar steps 2, 1, 2 across 49/50/200 and
+  // goes backwards while the curve fills.
+  const fill = token.boardingBps === 0 ? 0 : nearly ? 99 : Math.max(2, pct);
+
   return (
     // 260px, up from 212. The hero's right third holds roughly 300 at lg, and at
     // the narrowest lg viewport this still leaves over 100px of clear painting
@@ -125,7 +164,7 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
     // behind it.
     <Link
       href={`/token/${token.address}`}
-      aria-label={`King of the hill: ${token.name}, ${pct}% boarded`}
+      aria-label={`King of the hill: ${token.name}, ${spoken} boarded`}
       className="group block w-[260px] rounded-[12px] border border-gold-lo bg-page/90 p-4 backdrop-blur-[2px]
         transition-colors hover:border-gold
         focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
@@ -162,7 +201,7 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
       </div>
       <div className="mt-1 flex items-baseline justify-between text-[14px] tabular-nums text-bone">
         <span>{formatCompactUsd(BigInt(token.marketCapUsdc6))}</span>
-        <span>{pct}%</span>
+        <span>{boarded}</span>
       </div>
 
       {/* The shared .ark-bar, which is what design system 4.5 asks for: literally
@@ -176,7 +215,7 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
           inside a link whose own label already carries that number, so it has no
           role of its own to announce twice. */}
       <div aria-hidden="true" className="ark-bar mt-2">
-        <i style={{width: `${pct}%`}} />
+        <i style={{width: `${fill}%`}} />
       </div>
 
       {/* The card's claim, stated once. Everything above says which token holds
