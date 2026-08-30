@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {GraduatedSeal} from "@/components/GraduatedSeal";
+import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
 import {ProgressBar} from "@/components/ProgressBar";
 import {formatCompactUsd} from "@/lib/arc";
 
@@ -303,6 +304,40 @@ const toRow = (t: BoardToken): BoardRow => ({
   launchedAt: t.launchedAt,
 });
 
+/// Furthest along the curve, graduated tokens excluded.
+///
+/// Pump.fun's version of this picks on a market-cap threshold. Picking on curve
+/// PROGRESS instead is the whole point of the slot: a dollar threshold makes the
+/// crown a lagging badge the largest token holds until something larger exists,
+/// where progress makes it a race with a finish line, and the holder is by
+/// definition the token about to do the interesting thing.
+///
+/// Graduated tokens are excluded for the same reason. One that has left the
+/// curve already crossed the line, and leaving it here would pin the crown
+/// permanently on whatever graduated last.
+///
+/// Ties break on market cap, then address, so the crown cannot flicker between
+/// two tokens sitting at the same percent across a re-render.
+const KING: KingToken | null = (() => {
+  const climbing = BOARD_TOKENS.filter((t) => !t.graduated);
+  if (climbing.length === 0) return null;
+  const best = [...climbing].sort(
+    (a, b) =>
+      b.boardingBps - a.boardingBps ||
+      (b.marketCapUsdc6 > a.marketCapUsdc6 ? 1 : b.marketCapUsdc6 < a.marketCapUsdc6 ? -1 : 0) ||
+      a.address.localeCompare(b.address)
+  )[0];
+  return {
+    address: best.address,
+    name: best.name,
+    ticker: best.ticker,
+    imageUrl: null,
+    marketCapUsdc6: best.marketCapUsdc6.toString(),
+    boardingBps: best.boardingBps,
+  };
+})();
+
+
 export default function BoardPage() {
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
@@ -346,6 +381,17 @@ export default function BoardPage() {
             className="absolute inset-0 opacity-[0.04] mix-blend-overlay"
             style={{backgroundImage: HERO_GRAIN}}
           />
+
+            {/* Over the hull on the right, which is the one large flat passage in
+                the painting with nothing happening in it. Hidden below lg: under
+                about 1024px the headline and the card fight for the same band,
+                and the headline wins. Nothing is lost there, since the same
+                token is the first card on the board immediately below. */}
+            <div className="pointer-events-none absolute inset-y-0 right-6 hidden items-center lg:flex">
+              <div className="pointer-events-auto">
+                <KingOfTheHill token={KING} />
+              </div>
+            </div>
 
           {/* Shadowed rather than scrimmed harder. The type crosses the meme
               procession, which is midtone, so a heavier gradient would be
