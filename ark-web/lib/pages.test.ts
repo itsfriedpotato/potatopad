@@ -4,7 +4,11 @@ import {readFileSync} from "node:fs";
 
 import {createPublicClient, http, parseAbi} from "viem";
 
-import {arc, ARK_PORTAL, formatCompactUsd, formatTokenPrice} from "./arc.js";
+// Deliberately NOT importing formatCompactUsd or formatTokenPrice. Every
+// figure below is compared against arithmetic done in this file: importing the
+// renderers to build the expected values is what made the numeric assertions
+// unable to fail. See the "figures, by value" block.
+import {arc, ARK_PORTAL} from "./arc.js";
 
 /* ------------------------------------------------------------------------- *
  * Every route, loaded from a running dev server, asserted on what came back.
@@ -444,6 +448,45 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   const {html} = await get("/");
   const links = [...new Set(urlAttributes(html).filter((h) => /^\/token\/0x/i.test(h)))];
 
+  // How many launches the Portal actually has. Read-only view call, and it is
+  // what makes the empty branch below an assertion rather than a shrug. That
+  // branch used to rest entirely on matching the page's own copy, and prose is
+  // how a check quietly stops checking: reword the empty state and the match
+  // becomes a no-op that still reports green. The chain cannot be reworded.
+  let launched: number | null = null;
+  try {
+    launched = Number(
+      await createPublicClient({chain: arc, transport: http()}).readContract({
+        address: ARK_PORTAL,
+        abi: parseAbi(["function tokenCount() view returns (uint256)"]),
+        functionName: "tokenCount",
+      }),
+    );
+  } catch {
+    launched = null;
+  }
+
+  // No verdict is available when we cannot read the Portal either: the board is
+  // entitled to render "could not reach the chain", and this run cannot tell
+  // that apart from a board that lost its cards. Skipping says so; asserting
+  // either way here would be guessing.
+  if (launched === null) {
+    return t.skip(`could not read ArkPortal ${ARK_PORTAL}.tokenCount(); no verdict possible`);
+  }
+
+  // The load-bearing assertion of the empty case, and the one no wording can
+  // satisfy: the board and the chain must agree about whether anything has
+  // launched. Ten invented cards fail this at tokenCount 0, which is the
+  // original defect, and a blank board fails it the moment a real launch
+  // exists, which is the defect that fixing the first one could introduce.
+  assert.equal(
+    links.length === 0,
+    launched === 0,
+    launched === 0
+      ? `ArkPortal has launched nothing and the board still shows ${links.length} token cards`
+      : `ArkPortal reports ${launched} launches and the board shows no token cards at all`,
+  );
+
   // Zero cards is a PASS, not a failure, and getting that backwards was the
   // test's own bug. It was written while the board served ten invented tokens,
   // so "no links" could only mean the page had broken. Now the board reads the
@@ -455,12 +498,36 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   // the page saying something: an empty board with no explanation looks like a
   // failed fetch, so the empty state is asserted instead.
   if (links.length === 0) {
+    // visible(), not the raw html. The same copy also sits in the RSC flight
+    // payload inside a <script>, so matching the raw document would pass on a
+    // page that had the sentence in its data and nothing on screen.
+    const v = visible(html);
+    // Secondary, and prose, so it is deliberately NOT what this branch rests
+    // on - the chain agreement above is. Kept because an empty board with no
+    // explanation reads as a failed fetch, and there is no structural signal
+    // over HTTP for "the page explained itself".
     assert.match(
-      html,
+      v,
       /No launches yet|Could not reach the chain/,
-      "the board showed no tokens AND did not say why, which reads as a broken page"
+      "the board showed no tokens AND did not say why, which reads as a broken page",
     );
-    return;
+    // And the actual defect, stated directly rather than left to the link
+    // check: a board with nothing on it prints no money. The page this file
+    // was written against showed ten market caps under exactly these
+    // conditions. `$FLOOD` does not match; `$1.3M` does.
+    const money = v.match(/\$\s?[\d,]+(?:\.\d+)?\s?[KMBT]?\b/);
+    assert.equal(
+      money,
+      null,
+      `the board has no tokens on it and still printed the figure "${money?.[0]}"`,
+    );
+    // Deliberately loud about what this does NOT cover. The Portal has launched
+    // nothing, so the cross-check below - the only assertion in this file that
+    // no wording can satisfy - has never run. It starts running by itself on
+    // the first launch, and until then the board's card rendering is untested.
+    return t.diagnostic(
+      "board is empty (the Portal has no launches), so the card cross-check did not run",
+    );
   }
 
   // The cross-check, and the reason this is the strongest assertion in the
@@ -506,6 +573,13 @@ test("a market cap that cannot be checked says on the page that it is invented",
   // to a visitor.
   const DISCLOSED = /placeholder|made up|not wired|no contracts are wired|example data/i;
 
+  // Counted, because both `continue`s below are exits that assert nothing, and
+  // a rule that quietly stops applying to every page it names is the same
+  // defect as a rule that never held. `/` already takes the first exit now
+  // that the board reads the Portal and prints no figures, so /launches is the
+  // only page still holding this test up.
+  let held = 0;
+
   for (const path of ["/", "/launches"]) {
     const {html} = await get(path);
     const v = visible(html);
@@ -522,6 +596,7 @@ test("a market cap that cannot be checked says on the page that it is invented",
     // word "placeholder" on a page of real prices.
     if (links.length > 0 && states.every((s) => s === "ok")) continue;
 
+    held++;
     assert.match(
       v,
       DISCLOSED,
@@ -530,6 +605,13 @@ test("a market cap that cannot be checked says on the page that it is invented",
         `which resolve to an Ark launch.`,
     );
   }
+
+  assert.ok(
+    held > 0,
+    "neither / nor /launches printed a market cap, so this test asserted nothing at " +
+      "all. That is either both pages being honestly empty or both having lost their " +
+      "figures to a render failure, and this test can no longer tell those apart.",
+  );
 });
 
 /* --------------- 2. the index states its own limits, in words -------------- */
@@ -574,26 +656,34 @@ test("/tokens prices the top row by value, so a 1e12 slip cannot pass", async (t
   if (SKIP) return t.skip(SKIP);
   if (!INDEX || INDEX.tokens.length === 0) return t.skip("no index to compare against");
 
-  const v = visible((await get("/tokens")).html);
+  const {html} = await get("/tokens");
   const top = INDEX.tokens[0];
+
+  // Columns are read by position, so a reorder must fail here with a message
+  // that says so rather than silently comparing the cap against the liquidity.
+  const headers = (html.match(/<th\b[\s\S]*?<\/th>/gi) ?? []).map(visible);
+  assert.deepEqual(
+    headers.slice(0, 5),
+    ["#", "Token", "Price", "Market cap", "Liquidity"],
+    "the /tokens columns moved; the cell indices below are now pointing at the wrong figures",
+  );
+
+  const cells = indexRowCells(html, top.address);
+  assert.ok(cells, `/tokens has no row for ${top.symbol}, the largest token in the index`);
 
   // On Arc the gas token IS USDC: native at 18dp and the ERC-20 view at 6dp
   // are one balance exactly 1e12 apart. Rendering the wrong one turns $2 into
-  // $2,000,000, and it looks entirely plausible, so it has to be caught by
-  // value rather than by shape.
-  assert.ok(
-    v.includes(formatTokenPrice(top.priceUsdc6X18)),
-    `top row price is not ${formatTokenPrice(top.priceUsdc6X18)}, the index value ` +
-      `for ${top.symbol} run through lib/arc`,
-  );
-  assert.ok(
-    v.includes(formatCompactUsd(BigInt(top.marketCapUsdc6))),
-    `top row market cap is not ${formatCompactUsd(BigInt(top.marketCapUsdc6))}`,
-  );
-  assert.ok(
-    v.includes(formatCompactUsd(BigInt(top.liquidityUsdc6))),
-    `top row liquidity is not ${formatCompactUsd(BigInt(top.liquidityUsdc6))}`,
-  );
+  // $2,000,000 and looks entirely plausible, so it is caught by VALUE.
+  //
+  // What "by value" has to mean, and did not: the figure is parsed back out of
+  // the served table and compared against arithmetic done in this file. The
+  // previous version compared the page against `formatTokenPrice(input)` and
+  // `formatCompactUsd(input)`, the same functions the page renders with, so
+  // both sides moved together. Mutating formatTokenPrice's scale by 100x and
+  // formatCompactUsd's by 10x each left this test GREEN.
+  assertPrice(cells![2], BigInt(top.priceUsdc6X18), `${top.symbol} price on /tokens`);
+  assertUsd(cells![3], BigInt(top.marketCapUsdc6), `${top.symbol} market cap on /tokens`);
+  assertUsd(cells![4], BigInt(top.liquidityUsdc6), `${top.symbol} liquidity on /tokens`);
 });
 
 /* ---------------- 5. pagination states the total, not implies it ----------- */
@@ -747,15 +837,20 @@ test("/arc-token renders the index's own numbers, not a rescaled copy", async (t
   const v = visible(html);
   assert.equal(status, 200);
 
-  assert.ok(v.includes(formatTokenPrice(row.priceUsdc6X18)), "price is not the index price");
-  assert.ok(
-    v.includes(formatCompactUsd(BigInt(row.marketCapUsdc6))),
-    "market cap is not the index market cap",
-  );
-  assert.ok(
-    v.includes(formatCompactUsd(BigInt(row.liquidityUsdc6))),
-    "liquidity is not the index liquidity",
-  );
+  // Each figure is found by the label printed beside it and compared as a
+  // NUMBER against the index integer. Comparing against formatTokenPrice's own
+  // output, which is what stood here, passed a 100x error in that formatter.
+  for (const [label, value, kind] of [
+    ["Price", row.priceUsdc6X18, "price"],
+    ["Market cap", row.marketCapUsdc6, "usd"],
+    ["Liquidity", row.liquidityUsdc6, "usd"],
+  ] as const) {
+    const shown = labelledUsd(v, label);
+    assert.ok(shown, `/arc-token prints no "${label}" figure for ${row.symbol}`);
+    if (kind === "price") assertPrice(shown!, BigInt(value), `${label} on /arc-token`);
+    else assertUsd(shown!, BigInt(value), `${label} on /arc-token`);
+  }
+
   assert.ok(
     v.includes(`block ${Number(INDEX!.generatedAtBlock).toLocaleString("en-US")}`),
     "no as-of block beside a market cap",
