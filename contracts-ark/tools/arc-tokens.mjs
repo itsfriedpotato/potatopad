@@ -3,7 +3,7 @@
  * Every token on Arc, by market cap. We are the indexer.
  *
  *   node tools/arc-tokens.mjs [--out FILE] [--rpc URL] [--full] [--top N]
- *                            [--min-liquidity USD] [--skip-metadata]
+ *                            [--min-liquidity USD] [--skip-metadata] [--skip-volume]
  *
  * Arc has no token API and GeckoTerminal does not index it, so a "top tokens"
  * list has to be built from chain state. Uniswap's factory emits PoolCreated for
@@ -32,12 +32,17 @@
  * liquidity is not a $40M token; it is a rounding error with a big number
  * attached, and the output says so rather than ranking it first.
  *
- * Last comes presentation metadata: logo(), tokenURI(), and the JSON a tokenURI
- * points at, giving each row an image, a description and social links. That pass
- * runs AFTER the liquidity floor, over the ~550 tokens that actually ship rather
- * than all 5,500 priced ones, and it is the only part of this tool that talks to
- * hosts the chain does not control. Everything it touches is deployer-supplied
- * text, so it is written to distrust every value it reads.
+ * Then 24h volume, from Uniswap's Swap event read chain-wide by topic. Depth says
+ * what is parked in a pool; volume says whether anyone is trading it, and the two
+ * disagree often enough that a list carrying only one of them misleads.
+ *
+ * Last comes presentation metadata: logo(), tokenURI(), metadataURI(), and the
+ * JSON those name - or, for a handful of tokens, return inline - giving each row
+ * an image, a description and social links.
+ * That pass runs AFTER the liquidity floor, over the ~550 tokens that actually
+ * ship rather than all 5,500 priced ones, and it is the only part of this tool
+ * that talks to hosts the chain does not control. Everything it touches is
+ * deployer-supplied text, so it is written to distrust every value it reads.
  */
 
 import fs from "node:fs";
@@ -79,6 +84,13 @@ async function rpc(method, params, attempt = 0) {
       // -32005 is the JSON-RPC "limit exceeded" code, and the node hands back
       // the wait it actually wants. Honour it instead of guessing a backoff.
       if (body.error.code === -32005 || res.status === 429) {
+        // A separate flag, not `retryAfterMs` truthiness. A node that answers
+        // "retry after 0 seconds" is still telling us it is throttling, and 0 is
+        // falsy: the check below read that as an ordinary error, so the run was
+        // throttled, retried five times with NO delay between attempts, and the
+        // THROTTLED report at the end stayed silent about all of it. Hosts do
+        // send 0 - gateway.pinata.cloud sends `Retry-After: 0`.
+        err.rateLimited = true;
         err.retryAfterMs = (body.error.data?.retry_after_seconds ?? 1) * 1000;
       }
       throw err;
@@ -87,8 +99,11 @@ async function rpc(method, params, attempt = 0) {
   } catch (e) {
     if (attempt >= 5) throw e;
     rpcStats.retries++;
-    if (e.retryAfterMs) rpcStats.rateLimited++;
-    await sleep(e.retryAfterMs ?? 250 * 2 ** attempt);
+    if (e.rateLimited) rpcStats.rateLimited++;
+    // The node's own figure is a FLOOR, not the whole answer. Sleeping exactly
+    // what it asks means sleeping zero when it says zero, which is a busy loop
+    // aimed at a node that has just asked for less traffic.
+    await sleep(Math.max(e.retryAfterMs ?? 0, 250 * 2 ** attempt));
     return rpc(method, params, attempt + 1);
   }
 }
@@ -97,7 +112,21 @@ const call = (to, data) => rpc("eth_call", [{to, data}, "latest"]);
 const hex = (n) => "0x" + n.toString(16);
 const wordAddr = (w) => "0x" + w.slice(-40).toLowerCase();
 
-function decodeString(ret) {
+/// Everything outside printable ASCII. The default filter: names, symbols and
+/// URIs are rendered into a page and read by people, and a token whose name is
+/// half control codes should land as its printable part rather than as a string
+/// that reformats whatever it is printed into.
+const NON_PRINTABLE = /[^\x20-\x7e]/g;
+
+/// C0 control characters only, for a string that is about to be JSON.parsed -
+/// see parseMetadataUri, which decodes a whole document out of a return value.
+/// JSON forbids a raw control character inside a string literal, so stripping
+/// these can only repair a document, never break a valid one, while the filter
+/// above would quietly delete the accented and emoji characters a description
+/// legitimately contains (one of the four inline documents on Arc has one).
+const CONTROL_CHARS = /[\x00-\x1f]/g;
+
+function decodeString(ret, strip = NON_PRINTABLE) {
   // Tolerant on purpose: a token with a broken name should still be listed with
   // its address, not drop out of the index.
   try {
@@ -105,7 +134,7 @@ function decodeString(ret) {
     if (b.length === 32) return b.toString("utf8").replace(/\0+$/, ""); // bytes32 name
     const off = Number(BigInt("0x" + b.subarray(0, 32).toString("hex")));
     const len = Number(BigInt("0x" + b.subarray(off, off + 32).toString("hex")));
-    return b.subarray(off + 32, off + 32 + len).toString("utf8").replace(/[^\x20-\x7e]/g, "");
+    return b.subarray(off + 32, off + 32 + len).toString("utf8").replace(strip, "");
   } catch {
     return "";
   }
@@ -148,11 +177,12 @@ function usdcPerTokenX18(sqrtP, usdcIsToken0, tokenDecimals) {
 const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
 const AGGREGATE3 = "0x82ad56cb"; // aggregate3((address,bool,bytes)[]) -> Result{bool,bytes}[]
 
-// Both are NO-ARGUMENT selectors. 0x3c130d90 is `tokenURI()`, NOT ERC-721's
+// All three are NO-ARGUMENT selectors. 0x3c130d90 is `tokenURI()`, NOT ERC-721's
 // `tokenURI(uint256)` (0xc87b56dd) - Arc's launchpads put one document on the
 // contract itself rather than one per NFT id. Do not "correct" these.
 const SEL_LOGO = "0xfb7f21eb";      // logo() -> string, an image URI directly
 const SEL_TOKEN_URI = "0x3c130d90"; // tokenURI() -> string, a URL to a JSON doc
+const SEL_METADATA_URI = "0x03ee438c"; // metadataURI() -> string, a URL OR a JSON doc
 
 /** Left-pad a hex value (with or without 0x) to one 32-byte ABI word. */
 const pad32 = (h) => String(h).replace(/^0x/, "").toLowerCase().padStart(64, "0");
@@ -236,10 +266,12 @@ async function multicallChunk(calls) {
     // Bisecting only helps a failure that depends on the SIZE of the chunk, and
     // the gas cap is the one that does. A rate limit does not: `rpc` has already
     // spent six attempts on this call, and splitting it turns one refused request
-    // into two, then four. Over 1,086 calls that is thousands of extra requests
-    // aimed at the endpoint that just asked us to slow down. Give the chunk up
-    // and let the count below say so.
-    if (e?.retryAfterMs) {
+    // into two, then four. Measured against a node that refuses everything, 16
+    // calls cost 180 HTTP requests bisecting and 12 giving up, so over the
+    // thousand-odd calls of a real pass this is thousands of extra requests aimed
+    // at the endpoint that just asked us to slow down. Give the chunk up and let
+    // the count below say so.
+    if (e?.rateLimited) {
       multicallStats.unanswered += calls.length;
       return calls.map(() => ({success: false, returnData: "0x"}));
     }
@@ -273,12 +305,38 @@ export async function multicall(calls, chunkSize = 150) {
 }
 
 // ---------------------------------------------------------------------------
-// Token metadata: logo(), tokenURI(), and the JSON a tokenURI points at.
+// Token metadata: logo(), tokenURI(), metadataURI(), and the JSON they point at.
 //
-// Coverage is measured, not assumed: across all 543 shipped tokens, 32 answer
-// logo() and 325 answer tokenURI(), 357 in total. So roughly a third of the
-// index has no image and never will, and the renderer needs a monogram fallback
-// rather than this pass needing to try harder.
+// Coverage is measured, not assumed. Over the 544 shipped tokens: 32 answer
+// logo(), 325 answer tokenURI(), and no token answers both, so 357 expose a URI
+// at all. 354 end up with an image.
+//
+// That gap of three is worth keeping straight, because it is the difference
+// between two numbers that get used interchangeably and should not be. Answering
+// a selector is not having a picture: one tokenURI is the string
+// "https://0.0.0.0:8080/api/v1/metadata/...", and a couple of documents fetch
+// cleanly and carry no usable `image`. The stderr line counts IMAGES, since an
+// image is the thing the page can draw.
+//
+// metadataURI() is the third source, and it is where the rest of the index is.
+// Measured over all 544 shipped rows rather than sampled: 56 answer it, and all
+// 56 are rows with NO image today, none of the 354 that already have one. The
+// three selectors are in fact EXACTLY disjoint - logo/tokenURI, logo/metadataURI
+// and tokenURI/metadataURI all overlap in zero tokens - so the precedence below
+// is defined for correctness and nothing currently reaches it.
+//
+// What those 56 are worth was measured by resolving all 190 imageless rows from
+// scratch, twice: 49 then 50 gained an image, 32 then 33 a description, 34 then
+// 35 a link set. The one row of spread is a single document whose host answered
+// 429 on the first run, which is the same instability META_RETRY_STATUS exists
+// for and the reason these are quoted as a range rather than a constant.
+//
+// So a full regeneration should land near 403 of 544 with an image, leaving
+// roughly a QUARTER of the index with none - it will never be all of it, and the
+// renderer still needs its monogram fallback.
+//
+// The 354 above is the artifact on disk, which predates this third source. The
+// two figures describe different runs and are not in conflict.
 //
 // Everything below this line is DEPLOYER-CONTROLLED input: the URIs, the hosts
 // they point at, the JSON those hosts return, and every string inside it. A
@@ -286,16 +344,28 @@ export async function multicall(calls, chunkSize = 150) {
 // `javascript:` URL into someone else's page.
 // ---------------------------------------------------------------------------
 
-// Pinata is the gateway this chain's own metadata already points at most often
-// (13 of the 46 non-Railway image hosts), so those CIDs are demonstrably pinned
-// somewhere it can serve them. A gateway nobody here uses may simply not hold
-// the block, and an unresolvable CID renders exactly like a broken image.
+// Pinata is the gateway this chain's own metadata already names most often: of
+// the 324 usable tokenURI documents, 15 sit somewhere other than the dominant
+// Railway host, and 13 of those 15 are gateway.pinata.cloud (the other two are
+// ipfs.io and thearch.fun). So these CIDs are pinned somewhere Pinata can serve
+// them, which a gateway nobody on this chain uses may not be, and an
+// unresolvable CID renders exactly like a broken image.
+//
+// This constant decides the gateway for nearly every logo() token: 31 of the 32
+// logo() values are a bare ipfs:// URI naming no gateway at all.
+//
+// It is also the one host in this set observed answering 429; the other two
+// serve too few documents to have been exercised either way. That is an argument
+// for backing off (see META_RETRY_STATUS), not for picking a gateway on the
+// strength of it being quieter, which would trade a known-good pin for an
+// unknown one.
 const IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
 
 // 10s, and the number is measured rather than picked. This was 5s, which sat
 // right on top of gateway.pinata.cloud's real latency: timing one CID six times
-// gave 4.8s, 5.8s, 6.0s, 6.3s, 4.9s, 4.9s, so a 5s deadline failed roughly half
-// its attempts on that host. The symptom was the worst kind - a token's image
+// gave 4.8s, 5.8s, 6.0s, 6.3s, 4.9s, 4.9s, and a later timing of a served
+// response came back at 4.99s. A 5s deadline therefore failed roughly half its
+// attempts on that host. The symptom was the worst kind - a token's image
 // present in one run and absent in the next, for no reason visible in the diff.
 // Only slow and dead hosts pay this, and eight of them are in flight at once.
 const META_TIMEOUT_MS = 10_000;
@@ -304,6 +374,33 @@ const META_MAX_REDIRECTS = 3;
 const META_CONCURRENCY = 8;
 const MAX_DESCRIPTION = 400;
 const MAX_URI_CHARS = 2048;
+
+// The deadline above was only half of that instability. The other half is that
+// gateway.pinata.cloud RATE LIMITS, and a 429 is not "this token has no
+// metadata": it hosts 13 of the 324 tokenURI documents, and under sustained
+// volume from one IP it answers 429 with `Retry-After: 0` (reproduced - a serial pass
+// over those 13 returned 429 thirteen times, while the same 13 fetched cleanly
+// once the budget had refilled). Retrying that IMMEDIATELY, which is what a bare
+// second attempt does, fails again for the same reason and writes the token off.
+// Symptom: coverage measured 341, 347, 354 and 354 across four runs inside
+// fifteen minutes (the first over 543 tokens, the other three over 544), and
+// every row that moved between them was one of those 13.
+//
+// So a throttling status gets real time before the next attempt, and whatever is
+// still lost at the end is counted. Ordinary failures keep the old policy: one
+// quick second try covers a dropped connection, and waiting past that only makes
+// a dead host cost more of the run.
+const META_RETRY_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+const META_RETRY_BACKOFF_MS = 2_000;
+const META_ATTEMPTS = 3;
+
+/// Documents given up on because the host kept answering 429 or 5xx.
+///
+/// Reported next to the coverage line. A coverage figure that moves between runs
+/// is worth nothing unless the reason is on screen beside it, and this is the
+/// reason: it is the difference between "a third of Arc has no logo", which is
+/// true and permanent, and "a gateway was busy", which is neither.
+export const metaStats = {throttled: 0};
 
 // Loopback, link-local, and the RFC1918 ranges. The real data contains a literal
 // "0.0.0.0:8080", so this is not a hypothetical threat model.
@@ -431,8 +528,14 @@ export async function readCapped(body) {
 /**
  * Fetch and parse a metadata document. Any failure is "no metadata", never a
  * thrown error: one dead deployer host must not cost the other 542 tokens.
+ *
+ * `outcome` is an optional out-parameter, set to {throttled: true} when the host
+ * answered with a status that says "ask again later" rather than "there is
+ * nothing here". The two are the same null to a caller that does not pass it,
+ * which keeps this callable as fetchMetadataDoc(url), but they need very
+ * different retries and only the caller can wait.
  */
-export async function fetchMetadataDoc(url) {
+export async function fetchMetadataDoc(url, outcome = {}) {
   // ONE deadline for the whole chain of hops, not one per hop. Per-hop timeouts
   // multiply, so three redirects would buy a slow host 20 seconds of our run.
   const signal = AbortSignal.timeout(META_TIMEOUT_MS);
@@ -461,7 +564,11 @@ export async function fetchMetadataDoc(url) {
         current = next;
         continue;
       }
-      if (!res.ok || !res.body) return null;
+      if (!res.ok) {
+        if (META_RETRY_STATUS.has(res.status)) outcome.throttled = true;
+        return null;
+      }
+      if (!res.body) return null;
       const text = await readCapped(res.body);
       if (text === null) return null;
       const doc = JSON.parse(text);
@@ -473,13 +580,102 @@ export async function fetchMetadataDoc(url) {
   return null;
 }
 
+/**
+ * One document, retried the way the hosts in this index actually fail.
+ *
+ * A throttling host gets a real wait; anything else gets one quick second try
+ * and is then written off. See META_RETRY_STATUS for why the distinction is not
+ * cosmetic.
+ */
+async function fetchDoc(url) {
+  for (let attempt = 0; attempt < META_ATTEMPTS; attempt++) {
+    const outcome = {};
+    const doc = await fetchMetadataDoc(url, outcome);
+    if (doc) return doc;
+    if (!outcome.throttled) {
+      // Dead host, non-JSON body, oversize body, bad redirect. A second attempt
+      // covers a dropped connection; a third would only make a dead host cost
+      // 30 seconds of the run instead of 20.
+      if (attempt >= 1) return null;
+      continue;
+    }
+    if (attempt === META_ATTEMPTS - 1) break;
+    // Jittered because all eight workers hit the same gateway and were throttled
+    // within a few hundred milliseconds of each other. Backing off in lockstep
+    // just spends the refilled budget on one synchronised burst and throttles
+    // the lot of them again.
+    await sleep(META_RETRY_BACKOFF_MS * 2 ** attempt + Math.random() * 500);
+  }
+  metaStats.throttled++;
+  return null;
+}
+
 /** A decoded string return, or null if the call did not really answer. */
 function uriFromResult(r) {
   // success:true with empty returnData is a fallback function politely doing
   // nothing, which is not an implementation of these selectors. Proxies do this.
   if (!r?.success || !r.returnData || r.returnData.length <= 2) return null;
-  const s = decodeString(r.returnData).trim().slice(0, MAX_URI_CHARS);
-  return s || null;
+  // Too long is REJECTED, not trimmed to fit. Slicing to MAX_URI_CHARS was the
+  // obvious reading of "cap it" and it is the wrong one: it also made
+  // publicHttpUrl's own `length > MAX_URI_CHARS` guard unreachable, because
+  // every string reaching it had already been cut to exactly the limit. A
+  // 3,000-character URI then shipped as a valid-looking 2,048-character URL
+  // pointing somewhere its deployer never wrote, which this process fetches.
+  // A truncated URL is not a shorter URL, it is a different one.
+  const s = decodeString(r.returnData).trim();
+  return s && s.length <= MAX_URI_CHARS ? s : null;
+}
+
+/**
+ * A metadataURI() return, which is one of TWO USABLE shapes and both are real on
+ * Arc. A third outcome, an empty string, is neither and falls out as null.
+ *
+ * Most answer with a URL. Some answer with the JSON DOCUMENT ITSELF, inline -
+ * CUSP returns about 5,090 characters beginning `{"description":"The platform
+ * token of Cusp...`. Which one it is has to be read off the string; there is
+ * nothing about the token that predicts it.
+ *
+ * Counted over all 544 shipped rows: 56 tokens answer metadataURI(), of which 50
+ * give a URL, 4 give a document inline (CUSP, BLOP, BANKAI, smoky) and 2 return
+ * an empty string.
+ *
+ * The inline shape is why this cannot go through uriFromResult: that slices to
+ * MAX_URI_CHARS, which is 2,048, and a document cut at 2,048 characters is not a
+ * shorter document, it is a JSON.parse failure. EVERY one of the four exceeds
+ * 2,048 - the shortest is about 3,330 characters and the longest about 9,730 -
+ * so the slice would lose all four, not merely the biggest.
+ *
+ * Returns {doc} for the inline shape, {url} for the fetchable one, or null.
+ */
+export function parseMetadataUri(r) {
+  if (!r?.success || !r.returnData || r.returnData.length <= 2) return null;
+  // CONTROL_CHARS, not the default filter: the document goes to JSON.parse and
+  // its prose is kept intact. See the constant.
+  const s = decodeString(r.returnData, CONTROL_CHARS).trim();
+  if (!s) return null;
+  if (s.startsWith("{")) {
+    // Capped like a fetched document. This is deployer-supplied bytes and
+    // JSON.parse will happily build an object out of every one of them.
+    //
+    // Characters against a BYTE cap, deliberately loose: this string is already
+    // whole in memory, bounded by whatever the node was willing to return from
+    // eth_call, so the cap is a bound on what gets PARSED rather than on what
+    // gets read. Multi-byte prose can therefore be up to 4x META_MAX_BYTES here,
+    // which is still a megabyte and still finite.
+    if (s.length > META_MAX_BYTES) return null;
+    try {
+      const doc = JSON.parse(s);
+      return doc && typeof doc === "object" ? {doc} : null;
+    } catch {
+      // Malformed, or truncated by the node's eth_call return limit. It is not a
+      // URL either, so there is nothing to fall back to.
+      return null;
+    }
+  }
+  // Not sliced: see uriFromResult. An over-long URI is refused, and refusing it
+  // here is what lets publicHttpUrl's length guard actually reject one.
+  const url = s.length <= MAX_URI_CHARS ? normaliseUri(s) : null;
+  return url ? {url} : null;
 }
 
 /** Deployer-controlled prose, trimmed to something a card can hold. */
@@ -494,14 +690,24 @@ function cleanDescription(raw) {
  * ("external_url":"", "telegram":""), and a present-but-empty object reads
  * downstream as "this token has links", so the field is omitted entirely when
  * nothing survives validation.
+ *
+ * TWO document shapes are read here. The launchpad behind most tokenURI
+ * documents nests socials under `properties` and calls the site `external_url`;
+ * the documents metadataURI() leads to put `twitter`, `telegram` and `website` at
+ * the top level (and `twitter` is this index's name for what the output calls
+ * `x`). Where a document somehow carries both spellings the nested one wins,
+ * because it is the shape every row shipped so far was built from and changing
+ * those rows is not what adding a source is for.
  */
 export function pickLinks(doc) {
   if (!doc || typeof doc !== "object") return null;
   const props = doc.properties && typeof doc.properties === "object" ? doc.properties : {};
   const links = {};
-  const x = publicHttpUrl(props.x);
-  const telegram = publicHttpUrl(props.telegram);
-  const website = publicHttpUrl(doc.external_url);
+  // publicHttpUrl returns null for a non-string, so `??` walks past the "" and
+  // null values that fill these fields without a type check at every step.
+  const x = publicHttpUrl(props.x) ?? publicHttpUrl(doc.x) ?? publicHttpUrl(doc.twitter);
+  const telegram = publicHttpUrl(props.telegram) ?? publicHttpUrl(doc.telegram);
+  const website = publicHttpUrl(doc.external_url) ?? publicHttpUrl(doc.website);
   if (x) links.x = x;
   if (telegram) links.telegram = telegram;
   if (website) links.website = website;
@@ -511,65 +717,140 @@ export function pickLinks(doc) {
 /**
  * Attach image/description/links to each row, in place.
  *
- * Two chain reads per token, batched through Multicall3 - 1,086 calls for the
- * shipped set, which sequentially would be 1,086 round trips on an endpoint that
- * throttles. Then at most one HTTP fetch per token that answered tokenURI().
+ * Three chain reads per token, batched through Multicall3: about 1,630 calls for
+ * today's shipped set, which sequentially would be 1,630 round trips on an
+ * endpoint that throttles. Measured, the two-selector version landed 1,090 calls
+ * in 8 eth_calls and 5 seconds. Then at most one HTTP fetch per token that named
+ * a document.
  */
 export async function resolveMetadata(rows, log = () => {}) {
   if (rows.length === 0) return {withImage: 0, total: 0};
+
+  // Both counters are module-level and cumulative, because the run is what they
+  // describe. The warnings below are about THIS pass though, and are printed
+  // against this pass's denominator, so they take a delta. A second call in one
+  // process otherwise reports things like "32 of 16 reads went unanswered".
+  const mc0 = {...multicallStats};
+  const meta0 = {...metaStats};
 
   const calls = [];
   for (const r of rows) {
     calls.push({target: r.address, allowFailure: true, callData: SEL_LOGO});
     calls.push({target: r.address, allowFailure: true, callData: SEL_TOKEN_URI});
+    calls.push({target: r.address, allowFailure: true, callData: SEL_METADATA_URI});
   }
-  log(`  reading logo()/tokenURI() for ${rows.length} tokens (${calls.length} calls via Multicall3)\n`);
+  log(`  reading logo()/tokenURI()/metadataURI() for ${rows.length} tokens (${calls.length} calls via Multicall3)\n`);
   const results = await multicall(calls);
+  const unanswered = multicallStats.unanswered - mc0.unanswered;
+  if (unanswered > 0) {
+    log(
+      `  WARNING: ${unanswered} of ${calls.length} chain reads went unanswered ` +
+        `after ${multicallStats.bisected - mc0.bisected} chunk retries (${multicallStats.lastError}).\n` +
+        `  Coverage below is a floor, not a measurement.\n`
+    );
+  }
 
-  // logo() is the image URI directly, so a token that answers it needs no HTTP
-  // fetch at all. tokenURI() needs the document behind it.
+  // PRECEDENCE, and it is the whole of it: logo() for the image, then the
+  // tokenURI() document, then the metadataURI() document. logo() first because it
+  // is an image URI held on chain, so it needs no fetch and cannot go stale behind
+  // a host that changes what it serves. tokenURI() ahead of metadataURI() only
+  // because it is the source every shipped row was built from; they are close to
+  // disjoint in practice (see the section header), so this ordering decides
+  // almost nothing and is written down so it does not have to be rediscovered.
   const queue = [];
+  const found = {logo: 0, tokenUri: 0, metadataUri: 0, inline: 0};
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const logo = imageUrl(uriFromResult(results[i * 2]));
-    if (logo) row.image = logo;
+    const logo = imageUrl(uriFromResult(results[i * 3]));
+    if (logo) { row.image = logo; found.logo++; }
+    // Ordered candidates. The first one that yields anything usable wins and the
+    // rest are never touched, so a token with one document costs one fetch.
+    const sources = [];
     // The tokenURI itself can be ipfs://, and it is fetched by THIS process, so
     // it goes through the same host validation as anything we would render.
-    const docUrl = normaliseUri(uriFromResult(results[i * 2 + 1]));
-    if (docUrl) queue.push({row, docUrl});
+    const docUrl = normaliseUri(uriFromResult(results[i * 3 + 1]));
+    if (docUrl) { sources.push({url: docUrl}); found.tokenUri++; }
+    const meta = parseMetadataUri(results[i * 3 + 2]);
+    if (meta) {
+      sources.push(meta);
+      found.metadataUri++;
+      if (meta.doc) found.inline++;
+    }
+    if (sources.length) queue.push({row, sources});
   }
+  log(
+    `  usable values: logo() ${found.logo}, tokenURI() ${found.tokenUri}, ` +
+      `metadataURI() ${found.metadataUri} (${found.inline} of them a document inline, needing no fetch)\n`
+  );
 
   const toFetch = queue.length;
-  log(`  fetching ${toFetch} metadata documents\n`);
+  log(`  resolving ${toFetch} metadata documents\n`);
   let fetched = 0;
+  /**
+   * Apply one document to a row. Returns whether ANYTHING usable came out of it,
+   * which is what decides whether the next source gets a turn.
+   *
+   * "The document loaded" is not the same as "the document answered", and the
+   * difference is not hypothetical: all four inline documents carry their image
+   * as a `data:` URI (webp for three, jpeg for BLOP), which imageUrl rejects and
+   * this index does not ship. A token holding one of those AND a tokenURI would
+   * lose a perfectly good image to a document that had nothing this pass can use.
+   *
+   * Falling through on a WHOLLY empty result is a partial guard, not a complete
+   * one, and the limit is worth stating rather than discovering: a first document
+   * that yields a description but no image still counts as used, so a second
+   * document's image is still lost. Closing that would mean iterating every
+   * source and merging field by field, and today it buys nothing - measured over
+   * all 544 shipped rows, NO token answers two of the three selectors, so no row
+   * has a second source to fall through to. Revisit it when one does.
+   */
+  const applyDoc = (row, doc) => {
+    let used = false;
+    // logo() wins for the image; see the precedence note above.
+    if (!row.image) {
+      const img = imageUrl(doc.image);
+      if (img) { row.image = img; used = true; }
+    }
+    const description = cleanDescription(doc.description);
+    if (description) { row.description = description; used = true; }
+    const links = pickLinks(doc);
+    if (links) { row.links = links; used = true; }
+    return used;
+  };
+
   await Promise.all(
     Array.from({length: META_CONCURRENCY}, async () => {
       while (queue.length) {
-        const {row, docUrl} = queue.pop();
-        // One retry, as a second line of defence only. The deadline above is what
-        // actually fixes the observed instability; this catches the ordinary
-        // dropped connection. Do not read it as a way to paper over a timeout
-        // that is too short - a host that is reliably slower than the deadline
-        // fails both attempts, which is exactly how the 5s value survived a
-        // count-based check that looked green twice in a row.
-        const doc = (await fetchMetadataDoc(docUrl)) ?? (await fetchMetadataDoc(docUrl));
-        if (doc) {
-          // logo() wins if both exist; it is the on-chain answer and cannot go
-          // stale behind a host that changes what it serves.
-          if (!row.image) {
-            const img = imageUrl(doc.image);
-            if (img) row.image = img;
-          }
-          const description = cleanDescription(doc.description);
-          if (description) row.description = description;
-          const links = pickLinks(doc);
-          if (links) row.links = links;
+        const {row, sources} = queue.pop();
+        for (const source of sources) {
+          // An inline document is already here; a URL costs a fetch. Retries live
+          // in fetchDoc, and they are not a way to paper over a deadline that is
+          // too short: a host reliably slower than the deadline fails every
+          // attempt, which is exactly how the 5s value survived a count-based
+          // check that looked green twice in a row. Two consecutive passes
+          // agreeing is a WEAK test here, because the failures cluster by host
+          // and by minute, so both passes tend to agree wrongly. What caught the
+          // throttling was comparing runs an hour apart.
+          const doc = source.doc ?? (await fetchDoc(source.url));
+          if (doc && applyDoc(row, doc)) break;
         }
-        if (++fetched % 25 === 0) log(`\r  fetched ${fetched}/${toFetch}`);
+        if (++fetched % 25 === 0) log(`\r  resolved ${fetched}/${toFetch}`);
       }
     })
   );
-  if (toFetch >= 25) log(`\r  fetched ${fetched}/${toFetch}\n`);
+  if (toFetch >= 25) log(`\r  resolved ${fetched}/${toFetch}\n`);
+  const throttled = metaStats.throttled - meta0.throttled;
+  if (throttled > 0) {
+    log(
+      // Fetches, not tokens: a token can name two documents, so this counts
+      // attempts rather than rows and has no denominator to be a fraction of.
+      `  WARNING: ${throttled} document fetches given up after ${META_ATTEMPTS} attempts ` +
+        `against a host answering 429 or 5xx.\n` +
+        `  Those tokens named a document and this run did not get it, so the\n` +
+        `  coverage line below is low by up to that many. Re-run before reading it as a\n` +
+        `  property of the chain.\n`
+    );
+  }
 
   const withImage = rows.filter((r) => r.image).length;
   return {withImage, total: rows.length};
@@ -603,6 +884,346 @@ async function scanPools(fromBlock, toBlock, onPage, checkpoint) {
   return pools;
 }
 
+// ---------------------------------------------------------------------------
+// 24h volume
+//
+// Liquidity says what is parked in a pool. Volume says whether anyone is trading
+// it, and a pool can hold six figures and not trade for a week.
+//
+// Uniswap v3 emits Swap from the POOL, not the factory, so there is no single
+// address to page. The cheap way round that is to query by TOPIC ONLY with no
+// address filter: every v3 swap on Arc, over the whole day, in ~18 requests at
+// the 10,000-block getLogs cap, and the pools we care about are picked out of the
+// result in memory. Measured, that is ~4,500 logs over 275 pools for a day.
+// Asking each pool for its own logs is the obvious shape and the wrong one: 5,533
+// USDC-quoted pools x 18 windows is close to a hundred thousand requests against
+// an endpoint that throttles, to read those same 4,500 logs.
+//
+// Which side of a swap is USDC comes from PoolCreated, not from a guess. Token
+// ordering is not fixed here (see the file header) and taking the wrong side
+// gives the trade size in the wrong asset, at 18 decimals, which is a number
+// nobody would notice was wrong in a column of dollar figures.
+// ---------------------------------------------------------------------------
+
+const SWAP_TOPIC = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
+
+// 24h at Arc's ~0.506s block time, used only as the starting guess and the
+// fallback: the window is re-anchored against real block timestamps below,
+// because a field called volume24h has to mean 24 hours even after the chain's
+// cadence drifts. Kept as the fallback for the run where a timestamp comes back
+// null or goes backwards.
+const BLOCKS_PER_DAY = 170_700n;
+
+// A window that fails is halved and retried, but only this far down. See the
+// call site: the reasoning is multicallChunk's, with a harder cap.
+const MAX_SWAP_BISECT = 3;
+
+// How far back the PRICE SERIES reaches, as a multiple of the volume window.
+//
+// Volume wants 24h because that is what the column says. A chart does not: only
+// about 26 pools chain-wide trade in a given 10,000-block window, so a 24h
+// series leaves nearly every token with one point or none, which is not a chart.
+// Seven days costs ~120 requests instead of ~18, still about twenty seconds, and
+// it is the difference between most active tokens having a line and almost none.
+const SERIES_DAYS = 7n;
+
+// Points kept per token. A chart this size cannot show more, and the index is
+// committed to the repo, so the cap is about payload as much as legibility.
+const MAX_SERIES_POINTS = 60;
+
+/**
+ * Thin a series to at most `max`, ACROSS ITS RANGE.
+ *
+ * Keeping "the last 60" is the obvious version and it is wrong: a token that
+ * traded heavily for one hour would render that hour and label it a week, which
+ * is a chart lying about its own x-axis rather than one that is merely coarse.
+ *
+ * The newest point survives exactly, always. It is where the headline price is
+ * read from, and a chart whose last point disagrees with the number printed
+ * above it reads as broken even when both are right.
+ */
+export function thinSeries(points, max = MAX_SERIES_POINTS) {
+  if (points.length <= max) return points;
+  const out = [];
+  const step = (points.length - 1) / (max - 1);
+  for (let k = 0; k < max - 1; k++) out.push(points[Math.round(k * step)]);
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+
+/**
+ * amount0 and amount1 from a Swap's data blob, SIGNED.
+ *
+ * The blob is (int256 amount0, int256 amount1, uint160 sqrtPriceX96,
+ * uint128 liquidity, int24 tick); only the first two words are read here.
+ *
+ * The sign is the whole point. In v3 the two amounts are the two directions of
+ * one trade: the side paid IN is positive, the side paid OUT is negative, so the
+ * pool's own balance change is what the event describes. Read as unsigned, that
+ * negative side comes out around 1.16e77 rather than a few hundred dollars, so
+ * this is not a bug that biases a figure, it is one that replaces it. The sign
+ * check in resolveVolume24h is what proves this decode on real logs.
+ */
+/**
+ * sqrtPriceX96 from a Swap's data blob: the pool price immediately AFTER the
+ * trade, which is what makes a replay of these logs a real price series rather
+ * than a reconstruction.
+ *
+ * Third word, and UNSIGNED, unlike the two amounts above it. uint160 never fills
+ * a 256-bit word, so a two's-complement read would never trip on real data and
+ * would be wrong in exactly the way nobody finds.
+ */
+export function decodeSwapSqrtPrice(data) {
+  const b = Buffer.from(String(data).replace(/^0x/, ""), "hex");
+  if (b.length < 96) return null;
+  return BigInt("0x" + b.subarray(64, 96).toString("hex"));
+}
+
+
+export function decodeSwapAmounts(data) {
+  const b = Buffer.from(String(data).replace(/^0x/, ""), "hex");
+  if (b.length < 64) return null;
+  const word = (i) => {
+    const v = BigInt("0x" + b.subarray(i * 32, i * 32 + 32).toString("hex"));
+    return v >= 1n << 255n ? v - (1n << 256n) : v; // two's complement
+  };
+  return {amount0: word(0), amount1: word(1)};
+}
+
+/** The block 24 hours back, measured off block timestamps rather than assumed. */
+async function dayWindow(latest) {
+  const timestampAt = async (n) => {
+    try {
+      const b = await rpc("eth_getBlockByNumber", [hex(n), false]);
+      return b?.timestamp ? BigInt(b.timestamp) : null;
+    } catch {
+      return null;
+    }
+  };
+  const guess = latest > BLOCKS_PER_DAY ? latest - BLOCKS_PER_DAY : 0n;
+  const [now, then] = await Promise.all([timestampAt(latest), timestampAt(guess)]);
+  let from = guess;
+  if (now !== null && then !== null && now > then) {
+    // Linear re-anchor from the sampled span. Clamped hard both ways: the point
+    // of measuring is a few percent of drift, and a garbage timestamp must not
+    // turn an 18-request pass into an 1,800-request one or shrink the window to
+    // nothing. Outside the clamp the guess is the better answer.
+    const span = ((latest - guess) * 86_400n) / (now - then);
+    if (span >= BLOCKS_PER_DAY / 4n && span <= BLOCKS_PER_DAY * 4n) {
+      from = latest > span ? latest - span : 0n;
+    }
+  }
+  const start = from === guess ? then : await timestampAt(from);
+  // Reported, not just used: "170,700 blocks" is only interpretable next to the
+  // hours it actually turned out to be.
+  const hours = now !== null && start !== null && now > start ? Number(now - start) / 3600 : null;
+  return {from, hours};
+}
+
+async function scanSwapWindow(from, to, depth, onLog, stats) {
+  try {
+    const logs = await rpc("eth_getLogs", [
+      {topics: [SWAP_TOPIC], fromBlock: hex(from), toBlock: hex(to)},
+    ]);
+    for (const lg of logs) onLog(lg);
+  } catch (e) {
+    // Same rule as multicallChunk: halving helps a failure that depends on the
+    // SIZE of the response, and this endpoint answers an oversized eth_getLogs
+    // with an HTML error page rather than an error object. It does not help a
+    // rate limit, which `rpc` has already spent six attempts on.
+    //
+    // The depth cap matters far more here than it does there. multicallChunk
+    // bisects 150 calls down to one; a 10,000-block window bisected to single
+    // blocks would be 10,000 requests aimed at a node that just failed. Three
+    // levels is at most 15 eth_getLogs CALLS for a window that never answers.
+    //
+    // Calls, not HTTP requests, and the two differ by up to six here: `rpc`
+    // spends six attempts inside each one before it throws, though only a call
+    // that fails every attempt costs all six. So a window that never
+    // answers costs up to 90 requests and around two minutes of backoff, which
+    // is the figure to compare against multicallChunk's 180 above - that comment
+    // counts HTTP requests, and the file should not measure the same thing two
+    // ways. It stays bounded either way; it is not free.
+    if (e?.rateLimited || depth >= MAX_SWAP_BISECT || from >= to) {
+      stats.blocksMissed += to - from + 1n;
+      stats.lastError = String(e?.message ?? e).slice(0, 120);
+      return;
+    }
+    const mid = from + (to - from) / 2n;
+    await scanSwapWindow(from, mid, depth + 1, onLog, stats);
+    await scanSwapWindow(mid + 1n, to, depth + 1, onLog, stats);
+  }
+}
+
+/**
+ * Attach volume24hUsdc6 to each row, in place. Returns what stderr has to say.
+ *
+ * `pools` is every PoolCreated record, and every USDC-quoted one is used, not
+ * just the pool each token was priced from: a token trading across two fee tiers
+ * traded on both, while `row.pool` names only the deepest.
+ *
+ * "0" on a row is a measurement - that token's pools emitted no Swap in the
+ * window - and most rows carry it. The field being ABSENT means the pass did not
+ * run at all. A consumer must not read those as the same thing.
+ */
+export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
+  const {from, hours} = await dayWindow(latest);
+
+  // Pool -> which side is USDC, and pool -> the other token. Both come straight
+  // off PoolCreated. The pricing pass derives the same fact the other way, as
+  // BigInt(USDC) < BigInt(token), and the two agree for all 5,533 USDC-quoted
+  // pools on Arc today - but the log is what the factory actually recorded and it
+  // needs no assumption about how the factory orders a pair.
+  const usdcIsToken0 = new Map();
+  const poolToken = new Map();
+  for (const p of pools) {
+    if (p.token0 !== USDC && p.token1 !== USDC) continue; // unpriceable, so no dollar volume
+    const pool = p.pool.toLowerCase();
+    usdcIsToken0.set(pool, p.token0 === USDC);
+    poolToken.set(pool, p.token0 === USDC ? p.token1 : p.token0);
+  }
+
+  const windows = Number((latest - from) / MAX_SPAN) + 1;
+  log(`  scanning Swap ${from}..${latest} (${windows} request${windows === 1 ? "" : "s"})\n`);
+
+  // The series reaches further back than the volume window and both come from
+  // ONE pass: scanning twice would double ~120 requests to read the same logs.
+  // Volume sums only from `from` forward; every log in the wider range gives a
+  // price point.
+  const seriesSpan = (latest - from) * SERIES_DAYS;
+  const seriesFrom = seriesSpan < latest ? latest - seriesSpan : 0n;
+  const pointsByPool = new Map(); // pool -> [{block, sqrtP}] in log order
+
+  const perPool = new Map(); // pool -> USDC volume, 6dp
+  const swapped = new Set(); // every pool that emitted a Swap, known to us or not
+  // `logs` is every Swap on the chain; `decoded` is the subset that belonged to a
+  // pool we know, which is the only subset signViolations can be a fraction of.
+  const stats = {logs: 0, decoded: 0, blocksMissed: 0n, signViolations: 0, lastError: ""};
+
+  const onLog = (lg) => {
+    stats.logs++;
+    const pool = String(lg.address).toLowerCase();
+    swapped.add(pool);
+    const side = usdcIsToken0.get(pool);
+    // Not one of ours: a token/token pair, or a v3 fork sharing the event
+    // signature. Counted below, because a pool set that matches NOTHING is a
+    // matching bug and reads exactly like a quiet chain otherwise.
+    if (side === undefined) return;
+    const a = decodeSwapAmounts(lg.data);
+    if (!a) return;
+    stats.decoded++;
+    // One side in, one side out. A zero side is legal (rounding), two same-signed
+    // sides are not, and are what an unsigned decode produces every single time.
+    if ((a.amount0 > 0n && a.amount1 > 0n) || (a.amount0 < 0n && a.amount1 < 0n)) stats.signViolations++;
+
+    // sqrtPriceX96 is the third word of the same blob: the pool price
+    // immediately AFTER this trade. Replaying it is the only real price
+    // history available on Arc, there being no indexer and no GeckoTerminal
+    // coverage. Verified on a live pool: the last Swap's sqrtPriceX96 equals
+    // that pool's current slot0 exactly.
+    const sqrtP = decodeSwapSqrtPrice(lg.data);
+    if (sqrtP !== null && sqrtP > 0n) {
+      let pts = pointsByPool.get(pool);
+      if (!pts) pointsByPool.set(pool, (pts = []));
+      pts.push({block: BigInt(lg.blockNumber), sqrtP});
+    }
+
+    // Volume stays 24h even though the scan is wider. Summing the whole
+    // range here would quietly turn volume24h into volume7d.
+    if (BigInt(lg.blockNumber) < from) return;
+    const usdc = side ? a.amount0 : a.amount1;
+    perPool.set(pool, (perPool.get(pool) ?? 0n) + (usdc < 0n ? -usdc : usdc));
+  };
+
+  for (let s = seriesFrom; s <= latest; s += MAX_SPAN) {
+    const e = s + MAX_SPAN - 1n > latest ? latest : s + MAX_SPAN - 1n;
+    await scanSwapWindow(s, e, 0, onLog, stats);
+  }
+
+  const byToken = new Map();
+  for (const [pool, vol] of perPool) {
+    const token = poolToken.get(pool);
+    byToken.set(token, (byToken.get(token) ?? 0n) + vol);
+  }
+
+  let traded = 0;
+  let charted = 0;
+  // One clock reading for the whole pass, so every series on this run shares
+  // an anchor and two tokens cannot disagree about when 'now' was.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const secPerBlock = (hours * 3600) / Number(latest - from + 1n);
+  for (const r of rows) {
+    const v = byToken.get(r.address) ?? 0n;
+    r.volume24hUsdc6 = v.toString();
+
+    // One price line per token, from every pool it trades in, ordered by
+    // block. Three swaps can share a block, so log arrival order breaks the
+    // tie: it is the order the chain actually executed them in.
+    const raw = [];
+    for (const [pool, pts] of pointsByPool) {
+      if (poolToken.get(pool) !== r.address) continue;
+      const side = usdcIsToken0.get(pool);
+      for (const pt of pts) {
+        raw.push({
+          block: pt.block,
+          price: usdcPerTokenX18(pt.sqrtP, side, r.decimals),
+        });
+      }
+    }
+    raw.sort((x, y) => (x.block < y.block ? -1 : x.block > y.block ? 1 : 0));
+
+    // A single point is not a chart, and shipping one invites a consumer to
+    // draw a flat line that asserts a stability nothing measured. Two is the
+    // floor for a line to mean anything.
+    if (raw.length >= 2) {
+      // Timestamps are DERIVED from block height at the window's measured
+      // cadence, not fetched: a timestamp per point would be thousands of
+      // calls. So the x-axis is approximate and drifts if block time varies.
+      // The prices are exact; only their spacing is inferred.
+      r.priceSeries = thinSeries(raw).map((pt) => ({
+        t: nowSec - Number(latest - pt.block) * secPerBlock,
+        p: pt.price.toString(),
+      }));
+      charted++;
+    }
+    if (v > 0n) traded++;
+  }
+
+  let matched = 0;
+  for (const pool of swapped) if (usdcIsToken0.has(pool)) matched++;
+
+  if (stats.signViolations > 0) {
+    log(
+      `  WARNING: ${stats.signViolations} of ${stats.decoded} decoded swaps had both amounts the same sign.\n` +
+        `  A v3 swap pays one side in and one out, so this means the int256 decode is wrong\n` +
+        `  and every figure below is nonsense. Do not publish this run.\n`
+    );
+  }
+  if (stats.blocksMissed > 0n) {
+    log(
+      `  WARNING: ${stats.blocksMissed} of ${latest - from + 1n} blocks went unread ` +
+        `(${stats.lastError}).\n  Volume below is a floor, not a measurement.\n`
+    );
+  }
+
+  return {
+    traded,
+    charted,
+    total: rows.length,
+    fromBlock: from,
+    blocks: latest - from + 1n,
+    hours,
+    logs: stats.logs,
+    decoded: stats.decoded,
+    poolsWithSwaps: swapped.size,
+    matched,
+    unmatched: swapped.size - matched,
+    signViolations: stats.signViolations,
+    blocksMissed: stats.blocksMissed,
+  };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
@@ -614,6 +1235,9 @@ async function main() {
   // chain does not control. --skip-metadata is the switch for when those hosts
   // are down, or when a run only needs prices.
   const skipMetadata = args.includes("--skip-metadata");
+  // --skip-volume drops the ~18 log requests at the end. Its real use is the
+  // mirror of the above: exercising the metadata pass without waiting on them.
+  const skipVolume = args.includes("--skip-volume");
 
   const latest = BigInt(await rpc("eth_blockNumber", []));
   const isFull = args.includes("--full");
@@ -799,6 +1423,38 @@ async function main() {
   // changes nothing there.
   const shipped = topN > 0 ? rows.slice(0, topN) : rows;
 
+  // Volume before metadata: this is chain data and cheap, and putting it behind a
+  // pass that waits on a dozen third-party hosts would mean a bad afternoon at
+  // gateway.pinata.cloud delaying a figure that has nothing to do with it.
+  let volume = null;
+  if (skipVolume) {
+    process.stderr.write("  volume: skipped (--skip-volume)\n");
+  } else {
+    volume = await resolveVolume24h(quoted, shipped, latest, (s) => process.stderr.write(s));
+    const span = volume.hours === null ? `${volume.blocks} blocks` : `${volume.blocks} blocks (${volume.hours.toFixed(1)}h)`;
+    process.stderr.write(`  volume: ${volume.traded} of ${volume.total} tokens traded in the last ${span}\n`);
+    process.stderr.write(
+      `  charted: ${volume.charted} of ${volume.total} tokens have 2+ price points over ` +
+        `${SERIES_DAYS} days
+`
+    );
+    // The second line is the check on the first. A matching bug - a case
+    // mismatch, a bad slice of PoolCreated's data - produces zero traded tokens,
+    // and so does a quiet day; only `unmatched` separates them, and neither
+    // number means anything alone.
+    //
+    // A handful unmatched is the normal reading: token/token pairs, and v3 forks
+    // sharing the event signature. Measured at 270 matched and 4 unmatched over a
+    // full day. It climbs when the PoolCreated scan above was interrupted, since
+    // the pool set then stops short of the blocks this window covers, which is
+    // the one case where a low volume figure is the tool's fault rather than the
+    // chain's. All of them unmatched means the two are not lining up at all.
+    process.stderr.write(
+      `          ${volume.logs} swaps across ${volume.poolsWithSwaps} pools, ` +
+        `${volume.matched} of them USDC pools we price, ${volume.unmatched} unknown to us\n`
+    );
+  }
+
   if (skipMetadata) {
     process.stderr.write("  metadata: skipped (--skip-metadata)\n");
   } else {
@@ -829,6 +1485,20 @@ async function main() {
     poolsScanned: allPools.length,
     totalPriced,
     minLiquidityUsdc6: minLiquidityUsdc6.toString(),
+    // Present only when the pass ran, and it carries the window it measured
+    // rather than the one it aimed at. A page labelling a column "24h" should be
+    // able to check that claim instead of trusting the field name; `hours` is
+    // null when the node would not give up a block timestamp.
+    ...(volume
+      ? {
+          volume24h: {
+            fromBlock: String(volume.fromBlock),
+            toBlock: String(latest),
+            hours: volume.hours === null ? null : Number(volume.hours.toFixed(2)),
+            tokensTraded: volume.traded,
+          },
+        }
+      : {}),
     tokens: shipped,
   };
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
@@ -843,11 +1513,16 @@ async function main() {
     if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
     return `$${n.toFixed(2)}`;
   };
-  console.log("  " + "symbol".padEnd(14) + "market cap".padStart(12) + "liquidity".padStart(13) + "  token");
-  console.log("  " + "-".repeat(84));
+  // Volume is in the table because it is the cheapest check on the whole pass: a
+  // column of dollar figures with one 1e20 in it is a wrong-side or unsigned
+  // decode, visible at a glance and invisible in the JSON.
+  console.log("  " + "symbol".padEnd(14) + "market cap".padStart(12) + "liquidity".padStart(13) +
+    "24h vol".padStart(13) + "  token");
+  console.log("  " + "-".repeat(97));
   for (const r of shipped.slice(0, 25)) {
     console.log("  " + (r.symbol || "?").slice(0, 13).padEnd(14) +
-      fmt(r.marketCapUsdc6).padStart(12) + fmt(r.liquidityUsdc6).padStart(13) + "  " + r.address);
+      fmt(r.marketCapUsdc6).padStart(12) + fmt(r.liquidityUsdc6).padStart(13) +
+      (r.volume24hUsdc6 === undefined ? "-" : fmt(r.volume24hUsdc6)).padStart(13) + "  " + r.address);
   }
 }
 

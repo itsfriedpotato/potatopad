@@ -5,6 +5,7 @@ import Link from "next/link";
 import type {Metadata} from "next";
 
 import {IndexAge} from "@/components/IndexAge";
+import {OffChainSeal} from "@/components/OffChainSeal";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice, formatUsd} from "@/lib/arc";
 import {CopyAddress} from "@/app/token/[address]/CopyAddress";
@@ -13,32 +14,46 @@ import {SwapPanel} from "./SwapPanel";
 /* ------------------------------------------------------------------------- *
  * A token that exists on Arc, not a token launched here.
  *
- * This is deliberately NOT app/token/[address]. That page is about an Ark
- * token and is built out of state only an Ark token has: buy and sell tax,
- * dividends, swapback, the graduation seal. An arbitrary Arc token has none of
- * it and there is nowhere to read it from, so forcing one page to serve both
- * would mean printing zeros for facts that do not exist.
+ * The LAYOUT deliberately mirrors app/token/[address]: same header cluster,
+ * same two-column grid with a sticky 340px aside, same card order down the left
+ * column, same type scale. Two token pages on one site that look like different
+ * products is the complaint this answers.
  *
- * Everything below comes from public/arc-tokens.json, the periodic chain scan.
+ * The CONTENT is not the same page and cannot be. That one is built out of
+ * state only an Ark token has - buy and sell tax, dividends, swapback, a
+ * bonding curve to graduate from - and it also carries a price chart and a 24h
+ * change that come from placeholder constants at the top of its file. None of
+ * that exists for an arbitrary Arc token, and nothing on this chain will sell
+ * it to us: there is no indexer, and our own scan records one price per pass.
+ * So the slots are honoured and their contents are replaced by what we can
+ * actually stand behind. Every departure below says which slot it is standing
+ * in and why the original could not be copied.
+ *
+ * Everything here comes from public/arc-tokens.json, the periodic chain scan.
  * No chain reads happen at request time.
  * ------------------------------------------------------------------------- */
 
-/// No generateStaticParams on purpose. Baking 543 pages at build time freezes
-/// every price at whatever the index held that morning, and the set of tokens
-/// changes between scans.
+/// No generateStaticParams on purpose. Baking a page per indexed token, 544 of
+/// them today, freezes every price at whatever the index held that morning, and
+/// the set of tokens changes between scans.
 ///
 /// That absence, not the revalidate below, is what keeps this route fresh. Next
-/// only enables ISR on a dynamic segment when generateStaticParams gives it
-/// params to bake, so with none this route renders on demand and re-reads the
-/// JSON: `next build` prints it as a `f`, and prerender-manifest.json lists no
-/// dynamicRoutes at all. Do not read the export below as the load-bearing part
-/// the way it genuinely is on app/tokens/page.tsx, which is a static `o` page
-/// with an initialRevalidateSeconds in that manifest. The sibling route
-/// app/token/[address] has no revalidate export and builds identically dynamic.
+/// only enables ISR on a dynamic segment when generateStaticParams hands it
+/// params to bake, so with none the route renders on demand: `next build`
+/// prints it as `ƒ`, and prerender-manifest.json lists no dynamicRoutes at all.
 ///
-/// Seconds. Kept as a ceiling on how long a host that does cache an on-demand
-/// render may reuse one, so the number is at least stated rather than left to a
-/// platform default.
+/// Measured under `next start`, not assumed. Requesting one token, editing its
+/// name in the JSON, then requesting the SAME url again returns the edited name
+/// on the very next request, and no x-nextjs-cache header appears. So the file
+/// is re-read every time and the export below is inert here. It is kept anyway,
+/// as a stated ceiling in case a host does cache an on-demand render, and
+/// because a later generateStaticParams would make it bite immediately.
+///
+/// Do NOT read this as the same situation as app/tokens/page.tsx, whose own
+/// comment calls its revalidate load-bearing and is right to: that page is a
+/// static `○` with an initialRevalidateSeconds in the manifest. The sibling
+/// app/token/[address] has no revalidate export and builds identically dynamic,
+/// which is the cleanest proof that the export is not what makes a route `ƒ`.
 export const revalidate = 300;
 
 type ArcToken = {
@@ -57,6 +72,11 @@ type ArcToken = {
   pool: string;
   fee: number;
   createdBlock: number;
+  /// Not emitted by the indexer yet, and optional rather than pending: every
+  /// row in today's index is missing it. When it lands it takes a stat slot;
+  /// until then the stats row is one narrower. Absent is never rendered as
+  /// zero, which would be a measurement nobody took.
+  volume24hUsdc6?: string;
   /// Optional, and permanently so: only about two thirds of indexed tokens
   /// expose any metadata at all. The page has to look finished without these,
   /// not degraded.
@@ -118,8 +138,13 @@ function cleanText(raw: unknown, max = 400): string | null {
 
 /// Same reasoning, sharper teeth: an href out of that metadata is a live XSS
 /// vector if it carries a javascript: scheme. Parse it and accept only http
-/// and https. Anything unparseable is dropped, which is also what happens to
-/// the one junk value in the index ("0.0.0.0:8080", not a URL at all).
+/// and https; anything unparseable is dropped.
+///
+/// No row in today's index trips this, and that is the indexer's doing rather
+/// than luck: it filters deployer URIs on the way in, including the loopback
+/// one this chain carries. So this is the second line of defence, kept because
+/// the file it reads is regenerated by a tool whose output this page should not
+/// take on trust.
 function httpUrl(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
   try {
@@ -157,6 +182,23 @@ function formatSupply(totalSupply: string, decimals: number): string | null {
 /// here even though it was not worth a column there.
 const formatFee = (fee: number) => `${(fee / 10_000).toFixed(fee % 10_000 === 0 ? 0 : 2)}%`;
 
+/// A 6dp USDC amount the index may or may not carry, as a bigint or nothing.
+///
+/// String in, because that is how every amount in this file crosses: a 6dp
+/// figure passes 2^53 at about $9bn and a JSON number would already have lost
+/// digits by the time it got here. Anything that is not a parseable
+/// non-negative integer string is treated as absent, so a field that arrives
+/// malformed drops the stat instead of throwing the page away.
+function optionalUsdc6(raw: string | undefined): bigint | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const v = BigInt(raw);
+    return v < 0n ? null : v;
+  } catch {
+    return null;
+  }
+}
+
 const LINK_FIELDS = [
   {key: "website", label: "Website"},
   {key: "x", label: "X"},
@@ -169,13 +211,15 @@ function Eyebrow({children}: {children: React.ReactNode}) {
   return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
 }
 
-/// min-w-0 and break-words are both load-bearing, and only on the Supply stat,
-/// which is the one carrying a deployer-chosen ticker. A grid item defaults to
-/// min-width:auto, so it refuses to shrink below its longest unbreakable run,
-/// and today's index holds a 20-character symbol ("USDC is for everyone" has
-/// spaces, but nothing stops the next one being 20 characters of solid text).
-/// Without these the stat pushes the card wider than the viewport on a phone
-/// and the whole page scrolls sideways.
+/// min-w-0 and break-words apply to every stat in the row, and are here BECAUSE
+/// of one of them: Supply, the only value carrying a deployer-chosen ticker. The
+/// rest are short formatted numbers, so the classes do nothing to them.
+///
+/// A grid item defaults to min-width:auto and so refuses to shrink below its
+/// longest unbreakable run. Today's index holds a 20-character symbol ("USDC is
+/// for everyone" happens to have spaces, but nothing stops the next one being 20
+/// solid characters), and without these the stat pushes the card wider than a
+/// phone viewport and the whole page scrolls sideways.
 function Stat({label, value}: {label: string; value: string}) {
   return (
     <div className="min-w-0">
@@ -259,12 +303,8 @@ function NotIndexed({address, index}: {address: string; index: Index | null}) {
   const floor = index?.minLiquidityUsdc6 ? formatUsd(BigInt(index.minLiquidityUsdc6), 0) : "$100";
 
   return (
-    <main className="mx-auto max-w-[1180px] px-10 py-12">
-      <Link href="/tokens" className={`text-[12px] text-muted transition-colors hover:text-bone ${FOCUS}`}>
-        &#8592; Arc tokens
-      </Link>
-
-      <h1 className="mt-6 font-display text-[34px] leading-tight text-bone">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
+      <h1 className="font-display text-[34px] leading-tight text-bone">
         {valid ? "Not in the index" : "Not an address"}
       </h1>
 
@@ -314,7 +354,7 @@ function NotIndexed({address, index}: {address: string; index: Index | null}) {
 
 function Rebuilding() {
   return (
-    <main className="mx-auto max-w-[1180px] px-10 py-12">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
       <h1 className="font-display text-[34px] leading-tight text-bone">Arc token</h1>
       {/* Never print our own build step at a visitor. The index is ours to
           produce, and if it is missing that is our problem. */}
@@ -347,13 +387,24 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
     if (href) links.push({label: field.label, href});
   }
 
-  return (
-    <main className="mx-auto max-w-[1180px] px-10 py-12">
-      <Link href="/tokens" className={`text-[12px] text-muted transition-colors hover:text-bone ${FOCUS}`}>
-        &#8592; Arc tokens
-      </Link>
+  // The stats row the Ark token page fills with market cap, 24h change,
+  // liquidity and holders. Two of those four are unavailable here and are not
+  // faked: nothing on Arc records a price yesterday to change from, and a
+  // holder count means walking every Transfer the token ever emitted, which the
+  // scan does not do. The row is filled instead with what the index does hold,
+  // and volume slots in as a fifth the day the indexer emits it.
+  const volume24h = optionalUsdc6(token.volume24hUsdc6);
+  const stats = [
+    {label: "Market cap", value: formatCompactUsd(BigInt(token.marketCapUsdc6))},
+    ...(volume24h === null ? [] : [{label: "24h volume", value: formatCompactUsd(volume24h)}]),
+    {label: "Liquidity", value: formatCompactUsd(BigInt(token.liquidityUsdc6))},
+    {label: "Supply", value: supply ? `${supply} ${symbol}` : "Unknown"},
+    {label: "Fee tier", value: formatFee(token.fee)},
+  ];
 
-      <header className="mt-6 flex flex-wrap items-start gap-x-6 gap-y-8">
+  return (
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
+      <header className="flex flex-wrap items-start gap-x-6 gap-y-8">
         {/* The address seeds the monogram tint, not the symbol: symbols are not
             unique on Arc. Two of today's top ten call themselves USDC, and 20
             rows do chain-wide, so a symbol-seeded tint paints them all alike. */}
@@ -382,95 +433,185 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
           </div>
         </div>
 
-        <div className="ml-auto text-right">
-          <Eyebrow>Price</Eyebrow>
-          <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
-            {formatTokenPrice(token.priceUsdc6X18)}
-          </p>
-          {/* Every number on this page is as of one block. Saying so next to
-              the largest of them keeps the whole page honest at a glance. */}
-          <p className="mt-2 text-[11px] text-muted/70">
-            block {Number(index.generatedAtBlock).toLocaleString("en-US")}
-            {index.generatedAt ? (
-              <>
-                {" · "}
-                <IndexAge iso={index.generatedAt} />
-              </>
-            ) : null}
-          </p>
+        {/* Price and stamp as one right-hand cluster, which is the Ark token
+            page's header arrangement exactly. */}
+        <div className="ml-auto flex items-center gap-8">
+          <div className="text-right">
+            <Eyebrow>Price</Eyebrow>
+            {/* formatTokenPrice, never PriceChart's formatPrice. They take
+                different scales - 1e24 here, 1e18 there - and feeding this
+                value to that one renders a $0.002 token as $2,026.61. */}
+            <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
+              {formatTokenPrice(token.priceUsdc6X18)}
+            </p>
+            {/* Every number on this page is as of one block. Saying so next to
+                the largest of them keeps the whole page honest at a glance. */}
+            <p className="mt-2 text-[11px] text-muted/70">
+              block {Number(index.generatedAtBlock).toLocaleString("en-US")}
+              {index.generatedAt ? (
+                <>
+                  {" · "}
+                  <IndexAge iso={index.generatedAt} />
+                </>
+              ) : null}
+            </p>
+          </div>
+
+          {/* The slot the Ark token page fills with GRADUATED. Leaving it empty
+              was the worse option: a page wearing that layout with a blank
+              corner reads as a token that has not graduated yet, and this one
+              was never on a curve to graduate from. The stamp says what is
+              actually true of it instead.
+
+              The 12 degree rotation costs the layout nothing. Every mark on the
+              seal sits inside a circle inscribed in its 96px box, so turning the
+              box only moves empty corners and the same pixels get painted: the
+              stamp needs no gutter of its own and overflows nothing.
+
+              shrink-0 because the row above is a flex container and this is the
+              one item in it holding a fixed size to defend. Nothing more is
+              needed on the wrapper: preflight already sets svg to display
+              block, and the sr-only span beside it is positioned out of flow. */}
+          <div className="shrink-0">
+            <OffChainSeal uid={token.address} size={96} />
+            {/* The seal is aria-hidden, so the claim lives in text - and in
+                more words than the stamp has room for, because "off-chain"
+                alone can be read as "not on a blockchain", which is false. */}
+            <span className="sr-only">
+              Off-chain. The Ark did not launch this token; we indexed it from the chain.
+            </span>
+          </div>
         </div>
       </header>
-
-      {/* Same reasoning as the h1. cleanText collapses whitespace but cannot
-          invent a break point, so 400 characters of solid text arrives intact
-          and would otherwise set the width of the page. */}
-      {description ? (
-        <p className="mt-8 max-w-[72ch] break-words text-[14px] leading-relaxed text-bone/90">
-          {description}
-        </p>
-      ) : null}
 
       <div className="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid gap-6">
           <Card>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-7 sm:grid-cols-4">
-              <Stat label="Market cap" value={formatCompactUsd(BigInt(token.marketCapUsdc6))} />
-              <Stat label="Liquidity" value={formatCompactUsd(BigInt(token.liquidityUsdc6))} />
-              <Stat label="Supply" value={supply ? `${supply} ${symbol}` : "Unknown"} />
-              <Stat label="Fee tier" value={formatFee(token.fee)} />
+            <div className="mb-5 flex items-baseline justify-between gap-4">
+              <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
+              {/* The Ark page's eyebrow here reads "Last 24 hours". Ours has to
+                  describe a single sample, not a window. */}
+              <Eyebrow>One price per scan</Eyebrow>
             </div>
+            {/* The chart's slot, kept and left honestly empty. No indexer covers
+                Arc and our own scan records one price per pass, so there is a
+                single observation and a line through one point is a line we
+                invented. The Ark page's chart is fed a hardcoded series at the
+                top of its file, which is exactly what must not be copied here.
 
-            {/* Where the Ark token page puts its chart. There is no price
-                history for an Arc token anywhere: no indexer covers this chain,
-                and our own index records exactly one price per scan. A line
-                drawn through a single point is a line we invented, which is
-                worse than no chart, so the absence is stated instead. */}
-            <p className="mt-7 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
-              No price history. The index is a periodic scan and records one price per pass, so
-              there is nothing to chart yet. Market cap is that price against the full supply,
-              which counts tokens that may never have moved.
-            </p>
+                min-h is eyeballed at roughly the height that chart occupies at
+                this column width, not derived from it. */}
+            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[#1B1E24] px-6 py-10 text-center">
+              <div>
+                <p className="text-[15px] text-bone">No price history to chart</p>
+                <p className="mx-auto mt-2.5 max-w-[46ch] text-[13px] leading-relaxed text-muted">
+                  The index is a periodic scan and records one price per pass, so this token has
+                  exactly one observation. A chart drawn from it would be drawing prices that
+                  never traded.
+                </p>
+              </div>
+            </div>
           </Card>
 
           <Card>
-            <h2 className="font-display text-[19px] leading-none text-bone">Pool</h2>
-            <p className="mt-3 max-w-[68ch] text-[13px] leading-relaxed text-muted">
-              Priced from a Uniswap v3 pool against USDC, which is also the token Arc charges gas
-              in. Liquidity above is the USDC sitting in that pool.
-            </p>
+            {/* Four across, five once volume lands. Written as two literal class
+                strings because Tailwind scans source text and never sees a
+                class assembled at runtime. */}
+            <div
+              className={`grid grid-cols-2 gap-x-6 gap-y-7 ${
+                stats.length === 5 ? "sm:grid-cols-5" : "sm:grid-cols-4"
+              }`}
+            >
+              {stats.map((s) => (
+                <Stat key={s.label} label={s.label} value={s.value} />
+              ))}
+            </div>
 
-            <dl className="mt-6 grid gap-x-6 gap-y-5 sm:grid-cols-2">
-              <div className="min-w-0">
-                <dt>
-                  <Eyebrow>Pool address</Eyebrow>
-                </dt>
-                <dd className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <CopyAddress address={token.pool} />
-                  {/* /address/, not /token/: a pool is a contract, and the
-                      explorer's token view would show an empty page. */}
-                  <OutLink href={`${EXPLORER}/address/${token.pool}`}>Arcscan</OutLink>
-                </dd>
-              </div>
-              <div>
-                <dt>
-                  <Eyebrow>Pool created at block</Eyebrow>
-                </dt>
-                {/* Block height, not a date. The index carries no timestamp for
-                    pool creation, and converting at an assumed block time would
-                    print a wall-clock figure that drifts away from the truth. */}
-                <dd className="mt-1.5 text-[19px] tabular-nums text-bone">
-                  {token.createdBlock.toLocaleString("en-US")}
-                </dd>
-              </div>
-            </dl>
+            {/* Attached to the stats, not to the chart slot it used to share,
+                because what it qualifies is the largest number in this row: a
+                cap taken against the whole supply rather than against anything
+                that has traded. */}
+            <p className="mt-7 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
+              Market cap is that one price against the full supply, which counts tokens that may
+              never have moved. Liquidity is the USDC sitting in the pool below.
+            </p>
           </Card>
+
+          {/* The Ark page's third row: a half-width card, with room beside it.
+              Here the neighbour appears only when the token brought its own
+              copy, and only about a third of the index carries one. So the
+              common case is Pool sitting alone at half width, which is where
+              Taxes sits on the Ark page. */}
+          <div className="grid gap-6 sm:grid-cols-2">
+            <Card>
+              <h2 className="font-display text-[19px] leading-none text-bone">Pool</h2>
+              <p className="mt-3 text-[13px] leading-relaxed text-muted">
+                Priced from a Uniswap v3 pool against USDC, which is also the token Arc charges
+                gas in.
+              </p>
+
+              {/* Single column, unlike the full-width version this replaced: at
+                  half the grid the two columns left a 42-character address and
+                  an eight-digit block about 150px each. */}
+              <dl className="mt-6 grid gap-y-5">
+                <div className="min-w-0">
+                  <dt>
+                    <Eyebrow>Pool address</Eyebrow>
+                  </dt>
+                  <dd className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <CopyAddress address={token.pool} />
+                    {/* /address/, not /token/: a pool is a contract, and the
+                        explorer's token view would show an empty page. */}
+                    <OutLink href={`${EXPLORER}/address/${token.pool}`}>Arcscan</OutLink>
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    <Eyebrow>Pool created at block</Eyebrow>
+                  </dt>
+                  {/* Block height, not a date. The index carries no timestamp
+                      for pool creation, and converting at an assumed block time
+                      would print a wall-clock figure that drifts away from the
+                      truth. */}
+                  <dd className="mt-1.5 text-[19px] tabular-nums text-bone">
+                    {token.createdBlock.toLocaleString("en-US")}
+                  </dd>
+                </div>
+              </dl>
+            </Card>
+
+            {description ? (
+              <Card>
+                <h2 className="font-display text-[19px] leading-none text-bone">Description</h2>
+                {/* break-words for the same reason as the h1: cleanText
+                    collapses whitespace but cannot invent a break point, so 400
+                    characters of solid text arrives intact and would otherwise
+                    set the width of the card. */}
+                <p className="mt-4 break-words text-[13px] leading-relaxed text-bone/90">
+                  {description}
+                </p>
+                <p className="mt-4 text-[12px] text-muted">
+                  From the token&apos;s own metadata, not from us.
+                </p>
+              </Card>
+            ) : null}
+          </div>
         </div>
 
         <aside className="lg:sticky lg:top-8">
-          <SwapPanel symbol={symbol} />
+          <SwapPanel
+            symbol={symbol}
+            token={token.address as `0x${string}`}
+            pool={token.pool as `0x${string}`}
+            fee={token.fee}
+            decimals={token.decimals}
+          />
           {/* This page borrows the Ark token page's layout on purpose, so it
               has to say plainly that it is not one. Nobody should read a
-              familiar frame as a claim that we vetted what is inside it. */}
+              familiar frame as a claim that we vetted what is inside it. The
+              stamp in the header carries the same claim in two words; this is
+              where it is spelled out, next to the only control that looks like
+              it might act on the reader's money. */}
           <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
             Indexed from the chain. The Ark did not launch this token, does not hold its keys and
             has not reviewed it.

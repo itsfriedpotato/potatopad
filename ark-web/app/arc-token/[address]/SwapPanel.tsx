@@ -1,104 +1,343 @@
 "use client";
 
-import {useState} from "react";
+import {useCallback, useEffect, useMemo, useState} from "react";
+import {formatUnits, parseUnits, type Address} from "viem";
+
+import {
+  encodeExactInputSingle,
+  erc20Abi,
+  GAS_BUFFER_USDC6,
+  impactBps,
+  maxSpendable,
+  poolAbi,
+  publicClient,
+  quoteExactInput,
+  SWAP_ROUTER,
+  USDC,
+  walletClient,
+} from "@/lib/swap";
 
 type Side = "buy" | "sell";
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
 
-/// The shape of the trade, deliberately inert.
+/// Slippage floor on every swap.
 ///
-/// A separate pass owns the swap itself: the wallet connection, the router
-/// call, and the quote. Until then this shows what trading will look like
-/// without printing a single figure it cannot back.
-///
-/// That restraint matters more here than on the Ark token page, whose sibling
-/// panel prints a "you receive (est.)" line off a placeholder price. There is
-/// no Quoter deployed on Arc at all, so an estimate on THIS page would be
-/// invented twice over: once for the route and once for the price impact. The
-/// side toggle and the amount field stay live because they are pure layout and
-/// a frozen screenshot of a panel reads as broken; the action does not, and
-/// says so rather than waiting to disappoint on click.
-export function SwapPanel({symbol}: {symbol: string}) {
+/// Not optional and not a preference. The quote below is computed from pool
+/// state assuming constant liquidity, so a trade crossing a tick boundary fills
+/// WORSE than quoted, and anyone trading between the quote and the mined block
+/// moves it further. amountOutMinimum is the only thing between a user and an
+/// arbitrarily bad fill, and a swap sent with zero there is precisely the shape
+/// a sandwich bot exists to find.
+const SLIPPAGE_BPS = 100n; // 1%
+
+type PoolState = {sqrtPriceX96: bigint; liquidity: bigint; usdcIsToken0: boolean};
+
+export function SwapPanel({
+  symbol,
+  token,
+  pool,
+  fee,
+  decimals,
+}: {
+  symbol: string;
+  token: Address;
+  pool: Address;
+  fee: number;
+  decimals: number;
+}) {
   const [side, setSide] = useState<Side>("buy");
   const [amount, setAmount] = useState("");
+  const [account, setAccount] = useState<Address | null>(null);
+  const [state, setState] = useState<PoolState | null>(null);
+  const [balance, setBalance] = useState<bigint | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [txHash, setTxHash] = useState<string | null>(null);
 
   const buying = side === "buy";
+  const inDecimals = buying ? 6 : decimals;
+
+  /// Pool state drives the quote, so it is read live and re-read after a trade
+  /// rather than taken from the index, which is a periodic scan and can be hours
+  /// stale. A quote off a stale price is worse than no quote, because it looks
+  /// exactly like a good one.
+  const loadPool = useCallback(async () => {
+    try {
+      const pc = publicClient();
+      const [slot0, liquidity, token0] = await Promise.all([
+        pc.readContract({address: pool, abi: poolAbi, functionName: "slot0"}),
+        pc.readContract({address: pool, abi: poolAbi, functionName: "liquidity"}),
+        pc.readContract({address: pool, abi: poolAbi, functionName: "token0"}),
+      ]);
+      setState({
+        sqrtPriceX96: slot0[0],
+        liquidity,
+        // Read, never assumed. 0x3600 sits about a fifth of the way up the
+        // address space, so roughly one token in five sorts below it and the
+        // direction of the swap flips.
+        usdcIsToken0: String(token0).toLowerCase() === USDC.toLowerCase(),
+      });
+    } catch {
+      setState(null);
+    }
+  }, [pool]);
+
+  useEffect(() => {
+    void loadPool();
+  }, [loadPool]);
+
+  const loadBalance = useCallback(
+    async (who: Address) => {
+      try {
+        const bal = await publicClient().readContract({
+          address: buying ? USDC : token,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [who],
+        });
+        setBalance(bal);
+      } catch {
+        setBalance(null);
+      }
+    },
+    [buying, token]
+  );
+
+  useEffect(() => {
+    if (account) void loadBalance(account);
+  }, [account, loadBalance]);
+
+  const amountIn = useMemo(() => {
+    try {
+      return amount.trim() ? parseUnits(amount.trim(), inDecimals) : 0n;
+    } catch {
+      return 0n;
+    }
+  }, [amount, inDecimals]);
+
+  const quote = useMemo(() => {
+    if (!state || amountIn <= 0n) return null;
+    // Direction in the pool's own terms: buying spends USDC, so USDC is the
+    // input, and zeroForOne is true only when USDC happens to be token0 here.
+    const zeroForOne = buying ? state.usdcIsToken0 : !state.usdcIsToken0;
+    const {amountOut} = quoteExactInput(amountIn, zeroForOne, state.sqrtPriceX96, state.liquidity, fee);
+    return {
+      amountOut,
+      impact: impactBps(amountIn, amountOut, state.sqrtPriceX96, zeroForOne, fee),
+      minOut: (amountOut * (10_000n - SLIPPAGE_BPS)) / 10_000n,
+    };
+  }, [state, amountIn, buying, fee]);
+
+  const connect = useCallback(async () => {
+    setError(null);
+    try {
+      const [addr] = await walletClient().requestAddresses();
+      setAccount(addr);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not connect.");
+    }
+  }, []);
+
+  const trade = useCallback(async () => {
+    if (!account || !quote || amountIn <= 0n) return;
+    setError(null);
+    setTxHash(null);
+    try {
+      const wc = walletClient();
+      const pc = publicClient();
+      const tokenIn = buying ? USDC : token;
+
+      const allowance = await pc.readContract({
+        address: tokenIn,
+        abi: erc20Abi,
+        functionName: "allowance",
+        args: [account, SWAP_ROUTER],
+      });
+
+      if (allowance < amountIn) {
+        setBusy("Approving");
+        // Exact amount, not the unlimited approval that is conventional here.
+        // A router later found to be broken can then only ever move what this
+        // one trade needed.
+        const approveHash = await wc.writeContract({
+          account,
+          chain: null,
+          address: tokenIn,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [SWAP_ROUTER, amountIn],
+        });
+        await pc.waitForTransactionReceipt({hash: approveHash});
+      }
+
+      setBusy("Swapping");
+      const hash = await wc.sendTransaction({
+        account,
+        chain: null,
+        to: SWAP_ROUTER,
+        data: encodeExactInputSingle({
+          tokenIn,
+          tokenOut: buying ? token : USDC,
+          fee,
+          recipient: account,
+          amountIn,
+          amountOutMinimum: quote.minOut,
+        }),
+        // ZERO, always. The router's WETH9() points at a 53-byte stub that
+        // reverts on every call, so every value-bearing path on this chain is
+        // dead. Same reason refundETH and unwrapWETH9 are never called even
+        // though both are present in the deployed bytecode.
+        value: 0n,
+      });
+      setTxHash(hash);
+      await pc.waitForTransactionReceipt({hash});
+      setAmount("");
+      await Promise.all([loadPool(), loadBalance(account)]);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Transaction failed.";
+      setError(msg.split("\n")[0].slice(0, 160));
+    } finally {
+      setBusy(null);
+    }
+  }, [account, quote, amountIn, buying, token, fee, loadPool, loadBalance]);
+
+  const spendable = balance === null ? null : buying ? maxSpendable(balance) : balance;
+  const overBalance = spendable !== null && amountIn > spendable;
+  const outDecimals = buying ? decimals : 6;
+  const outSymbol = buying ? symbol : "USDC";
+
+  const show = (v: bigint, d: number) =>
+    Number(formatUnits(v, d)).toLocaleString("en-US", {maximumFractionDigits: 6});
 
   return (
     <div className="rounded-card border border-line bg-card p-6">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-display text-[19px] leading-none text-bone">Trade</h2>
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">Not wired yet</span>
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">Uniswap v3</span>
       </div>
 
-      <div role="group" aria-label="Trade side"
-           className="mt-5 grid grid-cols-2 gap-1 rounded-[6px] bg-nav p-1">
+      <div role="group" aria-label="Trade side" className="mt-5 grid grid-cols-2 gap-1 rounded-[6px] bg-nav p-1">
         {(["buy", "sell"] as const).map((s) => (
-          <button key={s} type="button" onClick={() => setSide(s)} aria-pressed={side === s}
-                  className={`rounded-[4px] py-2 text-[13px] font-medium capitalize transition-colors ${FOCUS} ${
-                    side === s ? "bg-gold text-gold-on" : "text-muted hover:text-bone"
-                  }`}>
+          <button
+            key={s}
+            type="button"
+            onClick={() => {
+              setSide(s);
+              setAmount("");
+              setError(null);
+            }}
+            aria-pressed={side === s}
+            className={`rounded-[4px] py-2 text-[13px] font-medium capitalize transition-colors ${FOCUS} ${
+              side === s ? "bg-gold text-gold-on" : "text-muted hover:text-bone"
+            }`}
+          >
             {s}
           </button>
         ))}
       </div>
 
-      <label className="mt-6 block">
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
-          {buying ? "You pay" : "You sell"}
-        </span>
-        {/* The ring goes on the WRAPPER, not the input, so it surrounds the
-            whole field rather than just the text box inside it. has-[:focus-
-            visible] rather than focus-within on purpose: focus-within also
-            fires on a mouse click, and focus-visible is the whole point of the
-            rule. The border tint stays as the mouse-click affordance. */}
-        <span className="mt-1.5 flex items-center gap-3 rounded-[6px] border border-line bg-nav px-3.5 py-3
-                         focus-within:border-gold-lo has-[:focus-visible]:outline has-[:focus-visible]:outline-2
-                         has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-gold-hi">
+      <label className="mt-5 block">
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">You pay</span>
+        <div className="mt-2 flex items-center gap-2 rounded-[6px] border border-line bg-nav px-3 py-2.5">
           <input
             value={amount}
-            // Filtered rather than type="number", matching the Ark panel: a
-            // number input lets a scroll wheel silently change an amount.
-            onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1"))}
-            inputMode="decimal" placeholder="0.00"
-            // min-w-0 because an <input> carries an intrinsic min-content width
-            // of about twenty characters, and a flex item will not shrink below
-            // that on its own. Paired with the capped ticker beside it, that is
-            // what keeps the field inside the 340px aside.
-            className="w-full min-w-0 bg-transparent text-[20px] tabular-nums text-bone outline-none
-                       placeholder:text-muted/50"
+            onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
+            inputMode="decimal"
+            placeholder="0.00"
+            className={`min-w-0 flex-1 bg-transparent text-[18px] tabular-nums text-bone outline-none placeholder:text-muted/50 ${FOCUS}`}
           />
-          {/* The ticker is whatever the deployer typed, and today's index holds
-              one twenty characters long. Capped and truncated so a long one
-              eats the amount field rather than the width of the panel. The
-              full symbol is in the heading above, so nothing is lost here. */}
-          <span className="max-w-[45%] shrink-0 truncate font-display text-[15px] text-muted">
-            {buying ? "USDC" : symbol}
-          </span>
-        </span>
+          <span className="shrink-0 text-[13px] text-muted">{buying ? "USDC" : symbol}</span>
+        </div>
       </label>
 
-      <div className="mt-5 border-t border-line pt-4">
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">You receive</span>
-        {/* Where the Ark panel prints an estimate. A dash, not a zero: zero is a
-            quote, and this is the absence of one. */}
-        <p className="mt-1.5 text-[20px] tabular-nums text-muted">-</p>
-        <p className="mt-1 text-[12px] leading-relaxed text-muted">
-          No quote. Arc has no on-chain quoter deployed, so a figure here would be guesswork.
+      {spendable !== null && (
+        <div className="mt-1.5 flex items-baseline justify-between text-[11px] text-muted">
+          <span>
+            Balance {show(spendable, inDecimals)} {buying ? "USDC" : symbol}
+          </span>
+          <button
+            type="button"
+            onClick={() => setAmount(formatUnits(spendable, inDecimals))}
+            className={`text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+          >
+            Max
+          </button>
+        </div>
+      )}
+
+      {buying && spendable !== null && (
+        // Stated, because it is surprising and it is specific to this chain:
+        // USDC is what gas is paid in, so "max" cannot mean the whole balance
+        // or the swap cannot pay for itself.
+        <p className="mt-1 text-[10px] leading-relaxed text-muted/60">
+          Max leaves {formatUnits(GAS_BUFFER_USDC6, 6)} USDC for gas. On Arc, gas is paid in USDC.
         </p>
+      )}
+
+      <div className="mt-4 border-t border-line pt-4">
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">You receive</span>
+        <p className="mt-1.5 text-[20px] leading-none tabular-nums text-bone">
+          {quote ? `${show(quote.amountOut, outDecimals)} ${outSymbol}` : "-"}
+        </p>
+        {quote ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+            Price impact {(quote.impact / 100).toFixed(2)}%. Minimum received{" "}
+            {show(quote.minOut, outDecimals)} {outSymbol} after {Number(SLIPPAGE_BPS) / 100}% slippage.
+            <br />
+            {/* The caveat sits next to the number rather than in a tooltip. Arc
+                has no Quoter deployed, so this is computed from pool state
+                assuming the trade stays inside the current tick range. */}
+            Quoted from pool state, not a quoter. A large trade can fill below this.
+          </p>
+        ) : (
+          <p className="mt-2 text-[11px] text-muted">
+            {state ? "Enter an amount." : "Could not read the pool."}
+          </p>
+        )}
       </div>
 
-      {/* No focus ring here, deliberately: `disabled` takes the button out of
-          the tab order entirely, so focus-visible classes on it would never
-          match anything. It still reads out to a screen reader, as unavailable,
-          with the reason in the line above. */}
-      <button type="button" disabled aria-disabled="true"
-              className="mt-5 w-full cursor-not-allowed rounded-[6px] border border-gold-lo bg-nav py-3
-                         text-[14px] font-medium text-muted">
-        Swapping not live yet
-      </button>
+      {error && (
+        <p role="alert" className="mt-4 text-[12px] leading-relaxed text-loss">
+          {error}
+        </p>
+      )}
+
+      {txHash && (
+        <a
+          href={`https://arc-scan.org/tx/${txHash}`}
+          target="_blank"
+          rel="noreferrer noopener"
+          className={`mt-4 block text-[12px] text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+        >
+          View transaction
+        </a>
+      )}
+
+      {account ? (
+        <button
+          type="button"
+          onClick={trade}
+          disabled={!quote || busy !== null || overBalance}
+          className={`mt-5 w-full rounded-[6px] bg-gold py-3 text-[14px] font-medium text-gold-on transition-colors hover:bg-gold-hi disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
+        >
+          {busy ?? (overBalance ? "Not enough balance" : `${buying ? "Buy" : "Sell"} ${symbol}`)}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={connect}
+          className={`mt-5 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold transition-colors hover:border-gold hover:text-gold-hi ${FOCUS}`}
+        >
+          Connect wallet
+        </button>
+      )}
+
+      <p className="mt-3 text-[10px] leading-relaxed text-muted/60">
+        Transactions are submitted through your wallet and may be irreversible. The Ark did not
+        launch this token and has not reviewed it.
+      </p>
     </div>
   );
 }
