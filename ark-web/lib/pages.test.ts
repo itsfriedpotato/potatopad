@@ -72,15 +72,49 @@ function get(path: string): Promise<{status: number; html: string}> {
 
 /* ------------------------------- extraction ------------------------------- */
 
+/// Named entities React emits into text. Decoded AFTER the tags come out, never
+/// before, or a decoded `&lt;` would turn back into something the tag stripper
+/// eats.
+const ENTITY: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&#x27;": "'",
+  "&nbsp;": " ",
+  "&middot;": "·",
+  "&rsquo;": "’",
+  "&lsquo;": "‘",
+  "&ldquo;": "“",
+  "&rdquo;": "”",
+};
+
 /**
- * What a reader can actually see.
+ * What a reader can actually see IN THE PAGE BODY.
  *
- * Scripts go FIRST and this is the load-bearing step. Next inlines the whole
- * RSC flight payload into `<script>` tags, and that payload legitimately
- * contains the string "undefined" on every page in the app, 22 times on the
- * board and 580 times on /tokens. A grep for "undefined" over raw HTML is
- * therefore red on a perfectly clean page and green on nothing, which is the
- * definition of an assertion that cannot fail usefully.
+ * <head> comes out first, and that is not tidiness. Every step below strips
+ * tags but KEEPS their text, and `<title>` is text: without this line the page
+ * title is prepended to every result, so any assertion phrased as
+ * `v.includes("...")` is satisfied by the title alone and never looks at the
+ * body at all.
+ *
+ * That is not hypothetical. Mutation-tested twice, and it survived both:
+ *   - app/not-found.tsx `<h1>You missed the boat.</h1>` changed to "Page not
+ *     found." -> the 404 test stayed GREEN, matching metadata.title.
+ *   - app/token/[address] `<Shell title="Not an Ark launch">` changed to
+ *     "Nothing to see here" -> tokenPageState still answered "not-a-launch",
+ *     because it was reading `<title>Not an Ark launch - The Ark</title>`.
+ * The second one matters most: tokenPageState is what the board cross-check
+ * classifies with, so the whole page body could have been replaced and this
+ * file would have agreed the site was fine.
+ *
+ * Scripts go next. Next inlines the whole RSC flight payload into `<script>`
+ * tags, and that payload legitimately contains the string "undefined" on every
+ * page in the app, 22 times on the board and 580 times on /tokens. A grep for
+ * "undefined" over raw HTML is therefore red on a perfectly clean page and
+ * green on nothing, which is the definition of an assertion that cannot fail
+ * usefully.
  *
  * Comments go before tags because React writes `<!-- -->` separators between
  * adjacent text nodes: without stripping them, "block <!-- -->18,184,571"
@@ -88,10 +122,15 @@ function get(path: string): Promise<{status: number; html: string}> {
  */
 function visible(html: string): string {
   return html
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/i, " ")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<[^>]+>/g, " ")
+    // React escapes `<` on the way out, so formatCompactUsd's sub-dollar
+    // output reaches the browser as "&lt;$1". Undecoded, a search for "<$1"
+    // matches nothing and a search for "$0.00" would not know the difference.
+    .replace(/&(?:amp|lt|gt|quot|#39|#x27|nbsp|middot|rsquo|lsquo|ldquo|rdquo);/g, (e) => ENTITY[e])
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -102,6 +141,101 @@ function visible(html: string): string {
 /// address" and looks like the visitor mistyped.
 function urlAttributes(html: string): string[] {
   return [...html.matchAll(/\b(?:href|src|srcSet|action|content)="([^"]*)"/g)].map((m) => m[1]);
+}
+
+/* ---------------------------- figures, by value --------------------------- *
+ * Everything below exists because the string form of these checks cannot fail.
+ *
+ * The assertions here used to read `v.includes(formatCompactUsd(BigInt(x)))`:
+ * ask the formatter what it prints, then check the page printed it. Both sides
+ * are the same function on the same input, so a defect inside the function
+ * moves them together and the assertion certifies it. Mutation-tested, against
+ * the exact class of error the chain facts warn about:
+ *
+ *   lib/arc.ts  formatTokenPrice  10n**24n -> 10n**22n   (every price 100x)
+ *     -> "/tokens prices the top row by value, so a 1e12 slip cannot pass" GREEN
+ *     -> "/arc-token renders the index's own numbers"                      GREEN
+ *   lib/arc.ts  formatCompactUsd  / 1e6 -> / 1e5         (every cap 10x)
+ *     -> both GREEN again.
+ *
+ * Only the band check further down went red, and only because it parses the
+ * price back OUT of the HTML. So that is what these do: pull the figure the
+ * page printed, and compare it against arithmetic done here, in this file,
+ * from the index integer. formatCompactUsd has no other test anywhere in the
+ * repo, so this is its only coverage.
+ * -------------------------------------------------------------------------- */
+
+/// A dollar figure as a number, in any form this site prints one: "$2.0M",
+/// "$75.6K", "$1,234", "$0.002024". Null when the text carries no figure.
+function parseUsd(text: string): number | null {
+  const m = text.match(/\$([\d,]+(?:\.\d+)?)\s*([KMBT])?/);
+  if (!m) return null;
+  const mult: Record<string, number> = {K: 1e3, M: 1e6, B: 1e9, T: 1e12};
+  return Number(m[1].replace(/,/g, "")) * (m[2] ? mult[m[2]] : 1);
+}
+
+/// A rendered market cap or liquidity figure against the index's own integer.
+///
+/// The tolerance is the formatter's resolution rather than slack. Compact form
+/// carries one decimal, so "$1.0M" is anything from $0.95M to $1.05M, and the
+/// whole-dollar branch rounds. Six percent covers both, and leaves the 10x
+/// mutation above 894 percentage points outside it.
+function assertUsd(shown: string, usdc6: bigint, what: string) {
+  const truth = Number(usdc6) / 1e6;
+  // "<$1" is a real answer, not a stand-in: below a dollar, two decimals would
+  // round a live value to $0.00 and read as broken. It carries no figure to
+  // compare, so what is checked is that the page was right to say it.
+  if (/<\s*\$1\b/.test(shown)) {
+    assert.ok(truth > 0 && truth < 1, `${what} rendered "<$1" for $${truth}`);
+    return;
+  }
+  const n = parseUsd(shown);
+  assert.ok(n !== null, `${what}: no dollar figure in "${shown.slice(0, 90)}"`);
+  assert.ok(
+    Math.abs(n! - truth) <= Math.max(0.51, truth * 0.06),
+    `${what} renders $${n} where the index holds $${truth}. On Arc the 18dp ` +
+      `native and the 6dp ERC-20 view of USDC are one balance 1e12 apart, so a ` +
+      `scale slip here is a plausible-looking number and nothing else catches it.`,
+  );
+}
+
+/// A rendered token price against the index's `priceUsdc6X18` (USDC 6dp-units
+/// per whole token, scaled by 1e18: divide by 1e24 for dollars).
+///
+/// Two percent. formatTokenPrice truncates rather than rounds, to two decimals
+/// above a dollar and four significant digits below one, so the widest real
+/// error is under one percent at a price just over $1.
+function assertPrice(shown: string, priceUsdc6X18: bigint, what: string) {
+  const truth = Number(priceUsdc6X18) / 1e24;
+  if (truth === 0) {
+    assert.ok(!/\$/.test(shown), `${what} printed a price for an unpriced token`);
+    return;
+  }
+  const n = parseUsd(shown);
+  assert.ok(n !== null, `${what}: no price in "${shown.slice(0, 90)}"`);
+  assert.ok(
+    Math.abs(n! - truth) <= truth * 0.02,
+    `${what} renders $${n} where the index holds $${truth}`,
+  );
+}
+
+/// "Market cap $2.0M" -> "$2.0M". The stat lists on /arc-token print the label
+/// immediately before the value, so the label is what anchors the figure to a
+/// column; a bare search for the next "$" would read whichever number came
+/// first on the page.
+function labelledUsd(v: string, label: string): string | null {
+  return v.match(new RegExp(`${label}\\s+(<?\\s*\\$[\\d,.]+\\s*[KMBT]?)`))?.[1] ?? null;
+}
+
+/// The visible cells of the /tokens row for one address, taken from the served
+/// table rather than from the array behind it. Every row links to its own
+/// /arc-token page, which is what identifies the row.
+function indexRowCells(html: string, address: string): string[] | null {
+  const needle = `/arc-token/${address}`.toLowerCase();
+  const row = (html.match(/<tr\b[\s\S]*?<\/tr>/gi) ?? []).find((r) =>
+    r.toLowerCase().includes(needle),
+  );
+  return row ? (row.match(/<td\b[\s\S]*?<\/td>/gi) ?? []).map(visible) : null;
 }
 
 /// Absent-state headings on /token/[address]. The route answers 200 for every
@@ -310,7 +444,24 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   const {html} = await get("/");
   const links = [...new Set(urlAttributes(html).filter((h) => /^\/token\/0x/i.test(h)))];
 
-  assert.ok(links.length > 0, "the board linked to no token pages at all");
+  // Zero cards is a PASS, not a failure, and getting that backwards was the
+  // test's own bug. It was written while the board served ten invented tokens,
+  // so "no links" could only mean the page had broken. Now the board reads the
+  // Portal, which has launched nothing, and an empty board is the correct and
+  // honest render.
+  //
+  // The assertion that matters is not "there are cards" but "no card is
+  // invented", and that holds vacuously at zero. What must NOT hold vacuously is
+  // the page saying something: an empty board with no explanation looks like a
+  // failed fetch, so the empty state is asserted instead.
+  if (links.length === 0) {
+    assert.match(
+      html,
+      /No launches yet|Could not reach the chain/,
+      "the board showed no tokens AND did not say why, which reads as a broken page"
+    );
+    return;
+  }
 
   // The cross-check, and the reason this is the strongest assertion in the
   // file: it matches no copy and can be satisfied by no wording. It asks the

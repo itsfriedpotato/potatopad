@@ -47,6 +47,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  * rather than assuming this layout.
  */
 const POOL = {
+  address: "0x0069cb6f70e2f848405f4483f232274c720ce6f9",
+  block: 18184571,
   sqrtPriceX96: 1761001850485651927389308237810569834n,
   liquidity: 1740947843584580615n,
   feePpm: 10_000, // the 1% tier, in Uniswap's hundredths-of-a-bip units
@@ -95,6 +97,45 @@ function agreesWithModel(exact: bigint, model: number): boolean {
 }
 
 describe("quoteExactInput", () => {
+  /**
+   * The fixture's own provenance, which nothing else here can establish.
+   *
+   * Every other assertion in this file is anchored to POOL, and the
+   * constant-product cross-check shares that anchor, so between them they prove
+   * the FORMULA and say nothing about whether the numbers came from the block
+   * they claim. PUBLISHED_PRICE_USDC6_X18 is the one figure this repo did not
+   * compute in this file, and a transposed digit in it would be invisible: no
+   * change to lib/swap.ts can contradict a wrong fixture.
+   *
+   * So read it back out of the file it says it came from. This skips rather
+   * than fails once someone runs `npm run index:arc`, because the index moving
+   * on is routine and is not a defect in the quoter. The frozen literal stays
+   * frozen either way: re-reading the price at test time would silently
+   * re-anchor every expectation above to whatever block ran last.
+   */
+  it("uses a price the Arc token index really published at that block", (t) => {
+    const index = JSON.parse(
+      readFileSync(join(HERE, "..", "public", "arc-tokens.json"), "utf8"),
+    ) as {
+      chainId: number;
+      generatedAtBlock: string | number; // the indexer writes it as a string
+      tokens: {pool: string; priceUsdc6X18: string}[];
+    };
+    const at = Number(index.generatedAtBlock);
+    // The index only ever moves forward. Behind the fixture means the fixture
+    // block is wrong, not that the index is stale, so that fails rather than
+    // skips: otherwise the whole check could be switched off by raising
+    // POOL.block, which is exactly the edit someone makes to quiet it.
+    assert.ok(at >= POOL.block, `index is at block ${at}, BEHIND the fixture's ${POOL.block}`);
+    if (at !== POOL.block) {
+      return t.skip(`arc-tokens.json has moved on to block ${at}, past the fixture's ${POOL.block}`);
+    }
+    assert.equal(Number(index.chainId), 5042);
+    const row = index.tokens.find((tk) => tk.pool.toLowerCase() === POOL.address);
+    assert.ok(row, `pool ${POOL.address} is not in the index`);
+    assert.equal(BigInt(row.priceUsdc6X18), PUBLISHED_PRICE_USDC6_X18);
+  });
+
   /**
    * BUY leg. $1 of USDC into the Architects pool.
    *
@@ -507,7 +548,9 @@ describe("maxSpendable", () => {
     assert.equal(maxSpendable(0n), 0n);
     assert.equal(maxSpendable(1n), 0n);
     assert.equal(maxSpendable(249_999n), 0n);
-    // Exactly the buffer is not spendable: the comparison is strict.
+    // A balance of exactly the buffer spends nothing. Note this pins the VALUE,
+    // not the operator: `>` and `>=` both answer 0n here, because the other arm
+    // subtracts the buffer from itself. No assertion can tell those apart.
     assert.equal(maxSpendable(250_000n), 0n);
     assert.equal(maxSpendable(250_001n), 1n);
   });
@@ -642,11 +685,16 @@ describe("swap callers", () => {
     assert.ok(CALLERS.length >= 2, `expected the trade panels, found ${CALLERS.length}`);
   });
 
-  function sendBlocks(src: string): string[] {
+  /// Every `<name>(...)` call in the source, sliced on balanced parentheses so
+  /// the whole argument object comes back however it is wrapped. Matching on
+  /// structure rather than on a line shape means reformatting the panels cannot
+  /// break these, and cannot quietly disarm them either.
+  function callBlocks(src: string, name: string): string[] {
     const out: string[] = [];
-    for (let i = src.indexOf("sendTransaction("); i !== -1; i = src.indexOf("sendTransaction(", i + 1)) {
+    const needle = `${name}(`;
+    for (let i = src.indexOf(needle); i !== -1; i = src.indexOf(needle, i + 1)) {
       let depth = 0;
-      let j = i + "sendTransaction".length;
+      let j = i + name.length;
       for (; j < src.length; j++) {
         if (src[j] === "(") depth++;
         else if (src[j] === ")" && --depth === 0) break;
@@ -656,6 +704,8 @@ describe("swap callers", () => {
     return out;
   }
 
+  const sendBlocks = (src: string) => callBlocks(src, "sendTransaction");
+
   /// Only the blocks that actually send the swap. A panel is free to send other
   /// transactions; every rule below is about the router call.
   function swapBlocks(file: string): string[] {
@@ -664,6 +714,15 @@ describe("swap callers", () => {
     );
     assert.ok(blocks.length > 0, `no swap sendTransaction found in ${file}`);
     return blocks;
+  }
+
+  /// The contract calls naming one ERC-20 function, whatever the call is spelled
+  /// as: `writeContract({...})`, `readContract({...})`, or a simulate in front
+  /// of either.
+  function erc20Calls(src: string, fn: string): string[] {
+    return ["writeContract", "readContract", "simulateContract"]
+      .flatMap((c) => callBlocks(src, c))
+      .filter((b) => new RegExp(`functionName:\\s*["'\`]${fn}["'\`]`).test(b));
   }
 
   it("never sends value with a swap", () => {
@@ -713,8 +772,29 @@ describe("swap callers", () => {
         checked++;
       }
       // The approve, and the allowance read that decides whether to send one.
-      assert.match(src, /functionName:\s*"approve",\s*\n\s*args:\s*\[SWAP_ROUTER,/, file);
-      assert.match(src, /functionName:\s*"allowance",\s*\n\s*args:\s*\[account,\s*SWAP_ROUTER\]/, file);
+      for (const fn of ["approve", "allowance"]) {
+        const calls = erc20Calls(src, fn);
+        assert.ok(calls.length > 0, `${file} never calls ${fn}`);
+        for (const call of calls) {
+          const args = /\bargs:\s*\[([^\]]*)\]/.exec(call);
+          assert.ok(args, `${file}: no args on the ${fn} call`);
+          assert.ok(
+            args[1].split(",").some((a) => a.trim() === "SWAP_ROUTER"),
+            `${file}: ${fn} names a spender other than SWAP_ROUTER (${args[1].trim()})`,
+          );
+          // The approval is for exactly this trade, which is what both panels
+          // claim in a comment and nothing checked. An unlimited approval leaves
+          // a router later found to be broken able to move the whole balance
+          // rather than one trade's worth, and the comment would still read as
+          // though it could not.
+          if (fn === "approve") {
+            assert.ok(
+              args[1].split(",").some((a) => a.trim() === "amountIn"),
+              `${file}: approve grants something other than amountIn (${args[1].trim()})`,
+            );
+          }
+        }
+      }
     }
     assert.ok(checked >= 2, `expected both panels, checked ${checked}`);
     // And the exported address is the SwapRouter02 that lib/arc.ts names.

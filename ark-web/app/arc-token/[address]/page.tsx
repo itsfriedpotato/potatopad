@@ -478,7 +478,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
                 more words than the stamp has room for, because "off-chain"
                 alone can be read as "not on a blockchain", which is false. */}
             <span className="sr-only">
-              Off-chain. This token is on Arc; we indexed it from the chain.
+              Off-chain. The Ark did not launch this token; we indexed it from the chain.
             </span>
           </div>
         </div>
@@ -613,7 +613,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
               where it is spelled out, next to the only control that looks like
               it might act on the reader's money. */}
           <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
-            Indexed from the chain. This token is on Arc, does not hold its keys and
+            Indexed from the chain. The Ark did not launch this token, does not hold its keys and
             has not reviewed it.
           </p>
         </aside>
