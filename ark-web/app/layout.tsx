@@ -9,7 +9,7 @@ const sans = Inter({subsets: ["latin"], variable: "--font-sans", display: "swap"
 
 export const metadata: Metadata = {
   title: "The Ark",
-  description: "Every meme gets a seat.",
+  description: "Every idea gets a seat.",
 };
 
 export default function RootLayout({children}: {children: React.ReactNode}) {

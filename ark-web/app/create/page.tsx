@@ -169,7 +169,7 @@ export default function CreatePage() {
       <header className="mb-10">
         <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Board the ark</p>
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>
-        <p className="mt-3 text-[15px] text-muted">Every meme gets a seat.</p>
+        <p className="mt-3 text-[15px] text-muted">Every idea gets a seat.</p>
       </header>
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>

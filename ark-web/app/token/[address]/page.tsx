@@ -72,7 +72,7 @@ const signed = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
 
 export const metadata: Metadata = {
   title: `${TOKEN.name} ($${TOKEN.ticker}) · The Ark`,
-  description: "Every meme gets a seat.",
+  description: "Every idea gets a seat.",
 };
 
 /* --------------------------------- pieces --------------------------------- */

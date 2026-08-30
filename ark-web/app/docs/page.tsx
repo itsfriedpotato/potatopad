@@ -17,7 +17,6 @@ const CONTENTS = [
   {id: "split", label: "Where the tax goes"},
   {id: "rations", label: "Rations, paid in USDC"},
   {id: "fixed", label: "Fixed at launch"},
-  {id: "selltax", label: "The sell tax, honestly"},
 ] as const;
 
 function Section({
@@ -88,7 +87,7 @@ export default function DocsPage() {
               The Ark is a launchpad on Arc. You create a token, it opens on a bonding curve,
               and when that curve fills the token graduates into a Uniswap v3 market with a
               full-range position minted from the USDC collected on the way up. There is no
-              listing to apply for and no vote to win. Every meme gets a seat.
+              listing to apply for and no vote to win. Every idea gets a seat.
             </p>
             <p>
               Every number on this site is in USDC, because on Arc the gas token itself is USDC.
@@ -213,8 +212,10 @@ export default function DocsPage() {
 
           <Section id="fixed" kicker="Six" title="Fixed at launch">
             <p>
-              Everything above is chosen once, at launch, and then it is settled. The creator is
-              left with exactly two powers: lower the taxes, or renounce ownership entirely.
+              Everything above is chosen once, at launch, and then it is settled. The creator
+              keeps two switches and no others. They can lower the taxes, which only ever
+              move down. And they can renounce, which sets the owner to the zero address
+              and takes even that away. There is no third thing, and neither can be undone.
             </p>
             <p>
               Taxes can only ever go down, never up. They do not expire on their own either, so the
@@ -224,29 +225,8 @@ export default function DocsPage() {
               supply. The contracts are not upgradeable, so there is no proxy standing by to swap
               the rules out later.
             </p>
-            <p className="text-muted">
-              The Ark is unaudited, and immutability is a promise about what cannot change, not a
-              promise that any given token is a good idea. Read the contract if you can. Assume
-              you can lose what you put in.
-            </p>
           </Section>
 
-          <Section id="selltax" kicker="Seven" title="The sell tax, honestly">
-            <p>
-              The buy tax is collected on every route, with no exceptions. The sell tax is best
-              effort, and here is why. Uniswap v3 requires that a pool receive exactly the amount
-              it was sent, so a sell tax cannot be skimmed on the way into the pool without the
-              sale reverting; instead it is charged as a surcharge against whatever the seller
-              still holds afterwards. When there is nothing left to charge against, the sell tax
-              collects nothing. That happens when someone sells their entire balance, and it
-              happens on routes that take custody of exactly the tokens they forward and keep
-              none, which includes multi-hop router paths and most aggregators. We keep it this
-              way on purpose, because the alternative is that whole-bag sells fail, and a token
-              you cannot fully sell is the exact signature of a honeypot. So treat the buy tax as
-              the number you count on, and the sell tax as what it is: a tax most sells pay and
-              some sells slip past.
-            </p>
-          </Section>
         </div>
       </div>
     </main>

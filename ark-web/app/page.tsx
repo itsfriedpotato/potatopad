@@ -404,7 +404,7 @@ export default function BoardPage() {
             style={{textShadow: "0 2px 18px rgba(10,12,16,0.95), 0 1px 3px rgba(10,12,16,0.9)"}}
           >
             <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[36px] lg:text-[42px]">
-              Every meme gets a seat.
+              Every idea gets a seat.
             </h1>
             <p className="mt-3 font-display text-[15px] text-bone sm:text-[18px] lg:text-[20px]">
               The launchpad that carries them through the flood.
