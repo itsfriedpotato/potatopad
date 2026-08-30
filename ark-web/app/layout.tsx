@@ -17,7 +17,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
       <body className="font-sans bg-page text-bone antialiased">
         <Nav />
         {children}
-        <footer className="mx-auto max-w-[1180px] px-10 py-10 mt-16 border-t border-line
+        <footer className="mx-auto max-w-[1180px] px-4 sm:px-10 py-10 mt-16 border-t border-line
                            flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted/70">
           <span>The Ark. Nothing here is financial advice.</span>
           <span className="ml-auto flex gap-6">

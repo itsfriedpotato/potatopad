@@ -17,7 +17,7 @@ export const metadata = {
 /// nobody should have to enjoy the joke to find their way out.
 export default function NotFound() {
   return (
-    <main className="mx-auto max-w-[1180px] px-10 py-10">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-10">
       <div className="relative overflow-hidden rounded-[12px] border border-line">
         <Image
           src="/brand/ark-404.jpg"

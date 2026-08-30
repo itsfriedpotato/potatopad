@@ -50,7 +50,7 @@ function Section({
 
 export default function DocsPage() {
   return (
-    <main className="mx-auto max-w-[1180px] px-10 pt-12">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 pt-12">
       {/* The reading column sits inside the site container, so its left edge
           lines up with the logo and the footer rather than floating. */}
       <div className="max-w-[760px]">

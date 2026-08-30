@@ -165,7 +165,7 @@ export default function CreatePage() {
   };
 
   return (
-    <main className="mx-auto max-w-[720px] px-10 pb-24 pt-14">
+    <main className="mx-auto max-w-[720px] px-4 sm:px-10 pb-24 pt-14">
       <header className="mb-10">
         <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Board the ark</p>
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>

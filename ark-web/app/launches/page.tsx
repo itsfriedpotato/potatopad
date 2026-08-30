@@ -202,7 +202,7 @@ export default function LaunchesPage() {
   const boarding = rows.length - graduated;
 
   return (
-    <main className="mx-auto max-w-[1180px] px-10 pt-12">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 pt-12">
       <header className="max-w-[760px]">
         <p className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
           The manifest

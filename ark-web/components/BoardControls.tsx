@@ -54,6 +54,7 @@ export function BoardControls({
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("marketCap");
+  const [page, setPage] = useState(1);
   const sortId = useId();
 
   const visible = useMemo(() => {
@@ -74,6 +75,21 @@ export function BoardControls({
     return [...kept].sort((a, b) => by[sort](a, b) || a.address.localeCompare(b.address));
   }, [rows, filter, sort]);
 
+  // 20 is four rows of the five-across desktop grid, and ten rows of the
+  // two-across phone grid. Sized to the grid rather than picked, so a page is a
+  // whole number of rows at every breakpoint and the last row is never a lonely
+  // orphan card.
+  const PAGE_SIZE = 20;
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+
+  // Clamped on read, never written back. Filtering from 60 cards to 3 while
+  // sitting on page 3 has to render page 1, and a useEffect that corrects the
+  // state would do it one paint too late, after a frame of "no tokens" that
+  // reads as an empty filter.
+  const current = Math.min(page, pageCount);
+  const start = (current - 1) * PAGE_SIZE;
+  const pageRows = visible.slice(start, start + PAGE_SIZE);
+
   return (
     <>
       <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -91,7 +107,7 @@ export function BoardControls({
                 key={f.id}
                 role="radio"
                 aria-checked={on}
-                onClick={() => setFilter(f.id)}
+                onClick={() => { setFilter(f.id); setPage(1); }}
                 className={`h-9 rounded-[4px] px-4 text-[12px] uppercase tracking-[0.08em] transition-colors duration-150
                   focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
                   ${on ? "bg-gold text-gold-on" : "text-muted hover:text-bone"}`}
@@ -107,7 +123,7 @@ export function BoardControls({
           <select
             id={sortId}
             value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
+            onChange={(e) => { setSort(e.target.value as Sort); setPage(1); }}
             className="rounded-[4px] border border-line bg-[#1B1E24] px-3 py-2 text-[13px] text-bone
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           >
@@ -122,7 +138,7 @@ export function BoardControls({
 
       {/* Announced politely so a filter change is spoken without stealing focus. */}
       <p aria-live="polite" className="sr-only">
-        {visible.length} {visible.length === 1 ? "token" : "tokens"} shown
+        {visible.length} {visible.length === 1 ? "token" : "tokens"} shown, page {current} of {pageCount}
       </p>
 
       {visible.length === 0 ? (
@@ -130,11 +146,48 @@ export function BoardControls({
           Nothing here yet. Every meme gets a seat, but none has boarded on this filter.
         </p>
       ) : (
-        <ul className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {visible.map((row) => (
-            <li key={row.address}>{cards[row.address]}</li>
-          ))}
-        </ul>
+          <>
+            {/* Matches the density of the other board in this monorepo: two
+                across on a phone rather than one, so a thumb-scroll covers twice
+                the field. */}
+            <ul className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
+              {pageRows.map((row) => (
+                <li key={row.address}>{cards[row.address]}</li>
+              ))}
+            </ul>
+
+            {pageCount > 1 && (
+              <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
+                {/* The true total, stated. A reader should never have to infer how
+                    many tokens exist from the number on the last page button. */}
+                <p className="text-[12px] text-muted/70">
+                  {visible.length.toLocaleString("en-US")} tokens
+                  {" · "}showing {(start + 1).toLocaleString("en-US")}-
+                  {(start + pageRows.length).toLocaleString("en-US")}
+                </p>
+
+                <nav aria-label="Pagination" className="ml-auto flex items-center gap-1">
+                  <PagerButton onClick={() => setPage(current - 1)} disabled={current <= 1} label="Previous page">
+                    Prev
+                  </PagerButton>
+                  {pageWindow(current, pageCount).map((n, i) =>
+                    n === null ? (
+                      <span key={`gap-${i}`} aria-hidden="true" className="px-1 text-[12px] text-muted/50">
+                        ...
+                      </span>
+                    ) : (
+                      <PagerButton key={n} onClick={() => setPage(n)} active={n === current} label={`Page ${n}`}>
+                        {n}
+                      </PagerButton>
+                    )
+                  )}
+                  <PagerButton onClick={() => setPage(current + 1)} disabled={current >= pageCount} label="Next page">
+                    Next
+                  </PagerButton>
+                </nav>
+              </div>
+            )}
+          </>
       )}
     </>
   );
@@ -144,4 +197,54 @@ function cmpBig(a: string, b: string): number {
   const x = BigInt(a);
   const y = BigInt(b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/// Disabled rather than hidden at the ends, so the strip keeps its width and
+/// does not shift the next button out from under a thumb already moving.
+function PagerButton({
+  children,
+  onClick,
+  disabled,
+  active,
+  label,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      // 36px tall, under the 44px touch ideal, which is the compromise a
+      // numbered strip forces on a 390px screen. The horizontal padding carries
+      // the rest of the target.
+      className={`h-9 min-w-9 rounded-[4px] px-2.5 text-[12px] transition-colors
+        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
+        disabled:cursor-not-allowed disabled:opacity-35
+        ${active ? "bg-gold text-gold-on" : "text-muted hover:text-bone"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/// First, last, and the current page with one neighbour either side, gaps
+/// collapsed. Holds the strip near seven items however long the board gets,
+/// which is what stops it wrapping to a second line on a phone.
+function pageWindow(current: number, count: number): (number | null)[] {
+  if (count <= 7) return Array.from({length: count}, (_, i) => i + 1);
+  const out: (number | null)[] = [1];
+  const from = Math.max(2, current - 1);
+  const to = Math.min(count - 1, current + 1);
+  if (from > 2) out.push(null);
+  for (let n = from; n <= to; n++) out.push(n);
+  if (to < count - 1) out.push(null);
+  out.push(count);
+  return out;
 }

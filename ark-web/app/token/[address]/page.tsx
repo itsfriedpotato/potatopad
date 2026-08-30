@@ -101,7 +101,7 @@ export default async function TokenPage({params}: {params: Promise<{address: str
   const {address} = await params;
 
   return (
-    <main className="mx-auto max-w-[1180px] px-10 py-12">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
       <header className="flex flex-wrap items-start gap-x-6 gap-y-8">
         {TOKEN.imageUrl ? (
           <Image src={TOKEN.imageUrl} alt="" width={64} height={64}

@@ -26,7 +26,7 @@ export default function Error({
   }, [error]);
 
   return (
-    <main className="mx-auto flex max-w-[1180px] flex-col items-start px-10 py-24">
+    <main className="mx-auto flex max-w-[1180px] flex-col items-start px-4 sm:px-10 py-24">
       <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-gold">Something broke</p>
 
       <h1 className="max-w-[18ch] font-display text-[32px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[42px]">

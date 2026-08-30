@@ -305,9 +305,18 @@ const toRow = (t: BoardToken): BoardRow => ({
 
 export default function BoardPage() {
   return (
-    <main className="mx-auto max-w-[1180px] px-10">
+    <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
       <section className="pt-8">
-        <div className="relative h-[200px] overflow-hidden rounded-[12px] border border-line">
+        {/* Sized from the artwork rather than picked. hero-ark.png is 1600x520,
+            so at the 1100px content width the whole banner is 358px tall; the
+            old flat 200px threw away 44% of it and cropped the ark itself, which
+            is the one thing the picture is of. Desktop now shows the full frame.
+
+            It steps down rather than using aspect-[1600/520] because that keeps
+            shrinking: at a 360px phone the banner would be 117px tall, which is
+            shorter than the headline sitting on top of it. So narrow screens
+            keep a deliberate crop and object-position carries the ark. */}
+        <div className="relative h-[260px] overflow-hidden rounded-[12px] border border-line sm:h-[300px] lg:h-[358px]">
           {/* hero-ark.png is already a 1600x520 banner crop with the storm sky
               cut away, so this only has to choose a band within it. High, so
               the gangplank procession and the CryptoPunk in the doorway stay in
