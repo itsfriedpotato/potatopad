@@ -508,6 +508,161 @@ describe("the cumulative impact walk", () => {
     assert.equal(m.pctSupply, 19.6);
     assert.ok(m.usdc6 > planFor(1).cumUsdc, "the maximum costs less than 1% of supply");
   });
+
+  /**
+   * THE POOL'S FEE IS CHARGED, AND cumUsdc IS THE ONLY PLACE IT SHOWS.
+   *
+   * Added because mutation testing found the gap: deleting the fee from BOTH of
+   * its sites - `quoteBuy`'s `inLessFee` and `solveUsdcIn`'s gross-up - left
+   * every other assertion in this block green. A 1% fee on a plan that is
+   * already 6.3% above spot moves it to 5.3%, and the band above only demands
+   * 5%. Every other quote assertion here is RELATIVE (monotonic, chained,
+   * split-invariant), and a relative assertion is blind to a uniform fee error
+   * by construction.
+   *
+   * The differential is what discriminates. Solving for a fixed token OUTPUT
+   * makes sqrtNew fee-independent, so the fee cannot move the price or the
+   * tokens; the whole of it lands on the USDC. A 1% pool therefore has to be
+   * handed exactly 1/0.99 of what a 0% pool is handed for the same tokens.
+   *
+   * Fails if: the fee is dropped, applied twice, taken from the output instead
+   * of the input, or read from anywhere but `pool0.fee`.
+   */
+  it("charges the pool's fee, and charges it on the way IN", () => {
+    const free = buildPlan({
+      ...POOL,
+      pool0: { ...POOL.pool0, fee: 0 },
+      wallets: fleetOf([10_000]),
+    });
+    assert.equal(free.stopped, null);
+
+    for (const [fee, num, den] of [
+      [10_000, 1_000_000n, 990_000n], // 1%
+      [3_000, 1_000_000n, 997_000n], // 0.3%
+      [500, 1_000_000n, 999_500n], // 0.05%
+    ]) {
+      const paid = buildPlan({
+        ...POOL,
+        pool0: { ...POOL.pool0, fee },
+        wallets: fleetOf([10_000]),
+      });
+      assert.equal(paid.stopped, null);
+      const expected = (free.cumUsdc * num) / den;
+      assert.ok(
+        relDiff(paid.cumUsdc, expected) < 1e-6,
+        `a ${fee / 10_000}% pool charged ${paid.cumUsdc} where a fee-free one charged ` +
+          `${free.cumUsdc}; grossing that up gives ${expected}. The fee is not being charged.`,
+      );
+      // The other half of the claim: the fee is skimmed off the INPUT, so it
+      // must not move the price or the tokens delivered.
+      assert.equal(paid.endPrice, free.endPrice, "the fee moved the pool price");
+      assert.equal(paid.cumTokensNet, free.cumTokensNet, "the fee changed the tokens delivered");
+      assert.ok(paid.cumUsdc > free.cumUsdc, "a fee-charging pool cost no more than a free one");
+    }
+  });
+
+  /**
+   * THE AVERAGE PRICE PAID, TESTED BY VALUE.
+   *
+   * Also added after mutation testing: dropping the `1e18` out of `avgX18`'s
+   * scale left all 40 assertions green, because monotonicity survives any
+   * uniform scale error. `avgX18` is the column an operator reads as the price
+   * they paid, and it is quoted in spot's unit, so a scale slip here is the
+   * same $1-reads-as-$1,000,000 class the chain facts single out.
+   *
+   * Two independent pins. First the bracket, which is arithmetic rather than a
+   * recording: the average execution price of a buy that only moves the price up
+   * cannot be below where it started, and cannot exceed where it finished by
+   * more than the fee it was grossed up by (1/0.99 = 1.0101). Second the dollar
+   * band, stated in dollars, because that is the unit the error is visible in.
+   */
+  it("reports an average price in spot's unit, bracketed by the prices it moved between", () => {
+    const asDollars = (x18) => Number(x18) / 1e18 / 1e6;
+    for (const n of [1, 4, 7]) {
+      const plan = planFor(n);
+      assert.equal(plan.stopped, null);
+      for (const r of plan.rows) {
+        assert.ok(
+          r.priceBefore <= r.avgX18,
+          `${r.label} averaged ${r.avgX18} against a starting price of ${r.priceBefore}. ` +
+            `A buy cannot execute below the price it started at; the scale is wrong.`,
+        );
+        assert.ok(
+          r.avgX18 <= (r.priceAfter * 10_101n) / 10_000n,
+          `${r.label} averaged above where it finished, by more than the 1% fee explains`,
+        );
+        // In dollars, which is where a 1e12 or 1e18 slip stops looking plausible.
+        // Spot is $0.002024 and the campaign ends at $0.0022426, so every average
+        // sits inside this band and nothing else does.
+        const avg = asDollars(r.avgX18);
+        assert.ok(avg > 0.002 && avg < 0.0023, `${r.label} paid $${avg} per token`);
+        // And it is the price that explains the money: dollars spent over whole
+        // tokens received, computed in floats so the check does not reuse the
+        // bigint path it is checking.
+        const fromMoney = Number(r.usdcIn6) / 1e6 / (Number(r.tokensGross) / 1e18);
+        assert.ok(Math.abs(avg - fromMoney) / fromMoney < 1e-9, `$${avg} does not explain $${fromMoney}`);
+      }
+    }
+  });
+
+  /**
+   * vsSpotPct HAD NO ASSERTION AT ALL. Flipping its subtraction to
+   * `spot - avgX18` left the suite green, and turns the report line an operator
+   * reads to decide whether to proceed from "6.32% over spot" into "6.32% under
+   * spot", which reads as a bargain rather than as the cost of the campaign.
+   */
+  it("says the premium is OVER spot, and grows it down the fleet", () => {
+    const plan = planFor(4);
+    assert.equal(plan.rows[0].vsFirstPct, 0, "the first wallet is not its own baseline");
+    for (let i = 0; i < plan.rows.length; i++) {
+      const r = plan.rows[i];
+      assert.ok(r.vsSpotPct > 0, `${r.label} is reported as ${r.vsSpotPct}% vs spot, i.e. below it`);
+      // Agrees with the two numbers it is derived from, to the 0.01 the integer
+      // maths truncates to.
+      const exact = (Number(r.avgX18) / Number(plan.spot) - 1) * 100;
+      assert.ok(Math.abs(r.vsSpotPct - exact) < 0.011, `reported ${r.vsSpotPct}%, actually ${exact}%`);
+      if (i > 0) {
+        assert.ok(r.vsSpotPct > plan.rows[i - 1].vsSpotPct, "the premium does not grow");
+        assert.ok(r.vsFirstPct > 0, `${r.label} is reported as cheaper than the first wallet`);
+      }
+    }
+  });
+
+  /**
+   * THE RANGE CAP, WHICH NOTHING ELSE HERE REACHES.
+   *
+   * Every fixture above passes `limitSqrt: null`, so `tokensToBoundary` returns
+   * null on its first line and the whole `capped: "range"` path was unreachable
+   * from this suite: no assertion could have caught a defect in it, because
+   * nothing ran it. It is not a dead path in the tool. `execute` sizes its real
+   * transactions through the same `sizeBuy`, so this cap becomes an `amountIn`
+   * in a send.
+   *
+   * The limit is set 5% above spot (sqrt(1.05) = 1.024695), which the
+   * unconstrained campaign blows straight through: it ends 10.8% up.
+   */
+  it("stops AT the price limit it was given, and says which cap bound", () => {
+    const limitSqrt = (SQRT_P_2024 * 1_024_695n) / 1_000_000n;
+    const limited = buildPlan({ ...POOL, limitSqrt, wallets: fleetOf(equalShares(4)) });
+
+    assert.ok(limited.stopped, "a 5% limit did not stop a campaign that moves the price 10.8%");
+    // The RANGE reason, not the pool one. The pool still holds 200M tokens here,
+    // so a plan blaming the balance would be blaming the wrong thing, and an
+    // operator would go looking for liquidity that is already there.
+    assert.match(limited.stopped.reason, /liquidity range is exhausted/);
+    assert.doesNotMatch(limited.stopped.reason, /token balance/);
+    assert.equal(limited.stopped.label, "w3");
+    assert.deepEqual(limited.rows.map((r) => r.capped), [false, "range"]);
+
+    // It reaches the limit and does not go materially past it. Not `<=`: the
+    // inversion nudges upward and overshoots by about 5e-15 relative, the same
+    // rounding the pool-ceiling case above allows for.
+    const limitPrice = (limitSqrt * limitSqrt * 10n ** 18n * 10n ** 18n) / (Q96 * Q96);
+    assert.ok(relDiff(limited.endPrice, limitPrice) < 1e-9, "stopped somewhere other than the limit");
+    // And it bought strictly less than the uncapped campaign would have.
+    assert.ok(limited.cumTokensNet < planFor(4).cumTokensNet);
+    assert.ok(limited.cumUsdc < planFor(4).cumUsdc);
+  });
 });
 
 // ---------------------------------------------------------------------------

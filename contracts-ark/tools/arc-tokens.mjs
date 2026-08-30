@@ -953,6 +953,22 @@ export function thinSeries(points, max = MAX_SERIES_POINTS) {
 
 
 /**
+ * sqrtPriceX96 from a Swap's data blob: the pool price immediately AFTER the
+ * trade, which is what makes a replay of these logs a real price series rather
+ * than a reconstruction.
+ *
+ * Third word, and UNSIGNED, unlike the two amounts below it. uint160 never fills
+ * a 256-bit word, so a two's-complement read would never trip on real data and
+ * would be wrong in exactly the way nobody finds.
+ */
+export function decodeSwapSqrtPrice(data) {
+  const b = Buffer.from(String(data).replace(/^0x/, ""), "hex");
+  if (b.length < 96) return null;
+  return BigInt("0x" + b.subarray(64, 96).toString("hex"));
+}
+
+
+/**
  * amount0 and amount1 from a Swap's data blob, SIGNED.
  *
  * The blob is (int256 amount0, int256 amount1, uint160 sqrtPriceX96,
@@ -965,22 +981,6 @@ export function thinSeries(points, max = MAX_SERIES_POINTS) {
  * this is not a bug that biases a figure, it is one that replaces it. The sign
  * check in resolveVolume24h is what proves this decode on real logs.
  */
-/**
- * sqrtPriceX96 from a Swap's data blob: the pool price immediately AFTER the
- * trade, which is what makes a replay of these logs a real price series rather
- * than a reconstruction.
- *
- * Third word, and UNSIGNED, unlike the two amounts above it. uint160 never fills
- * a 256-bit word, so a two's-complement read would never trip on real data and
- * would be wrong in exactly the way nobody finds.
- */
-export function decodeSwapSqrtPrice(data) {
-  const b = Buffer.from(String(data).replace(/^0x/, ""), "hex");
-  if (b.length < 96) return null;
-  return BigInt("0x" + b.subarray(64, 96).toString("hex"));
-}
-
-
 export function decodeSwapAmounts(data) {
   const b = Buffer.from(String(data).replace(/^0x/, ""), "hex");
   if (b.length < 64) return null;

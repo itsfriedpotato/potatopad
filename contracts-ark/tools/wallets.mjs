@@ -440,6 +440,36 @@ export function equalShares(count) {
   return bps;
 }
 
+/**
+ * Uneven shares from a weight list, as integer basis points OF THE TARGET
+ * summing to exactly 10000.
+ *
+ * Equal shares are the safe default and they are also a signature: ten addresses
+ * holding 3.0000% each, bought in sequence in one block range, is a pattern any
+ * holder tool renders as one entity wearing ten hats. Uneven weights are the
+ * only thing here that changes that, and the tool should not pretend otherwise:
+ * it changes how the fleet LOOKS, not who controls it, and the funding transfers
+ * still come from one wallet and sit in the same Transfer log.
+ *
+ * Largest-remainder for the same reason as equalShares: the fleet must buy the
+ * whole target rather than 9999/10000 of it with the shortfall landing wherever
+ * the rounding fell.
+ */
+export function weightedShares(weights) {
+  const total = weights.reduce((a, w) => a + w, 0);
+  if (!(total > 0)) throw new Error("weights must sum to something above zero");
+  const exact = weights.map((w) => (w / total) * 10_000);
+  const bps = exact.map(Math.floor);
+  const short = 10_000 - bps.reduce((a, b) => a + b, 0);
+  // Hand the remainder to the largest fractional parts, not to the first N,
+  // which would systematically favour whichever wallet was listed first.
+  const order = exact
+    .map((v, i) => ({i, frac: v - Math.floor(v)}))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (let k = 0; k < short; k++) bps[order[k % order.length].i] += 1;
+  return bps;
+}
+
 const labelFor = (i) => `w${String(i + 1).padStart(2, "0")}`;
 
 /**
@@ -775,9 +805,18 @@ function renderPlan(v) {
   L(`  FLEET FILE  ${fleetFile}`);
   L(`  Losing that file loses every dollar in these wallets. There is no recovery.`);
   L("");
-  L(`  HAND IT TO supply-buy.mjs`);
-  L(`    node tools/supply-buy.mjs --token ${tok.address} --target ${targetPct} \\`);
-  L(`      --wallets ${rows.map((r) => `${r.address}:${(r.bps / 100).toFixed(2)}%`).join(",")}`);
+  // Only real addresses reach the spec. Rows for wallets that --create has not
+  // made yet emitted `null:5.00%`, which pastes cleanly into supply-buy.mjs and
+  // then dies there on something that was never an address.
+  const missing = rows.filter((r) => !r.address).length;
+  if (missing > 0) {
+    L(`  ${missing} of ${rows.length} wallets in this plan do not exist yet, so there is no`);
+    L(`  --wallets spec to hand over. Run the same command with --create first.`);
+  } else {
+    L(`  HAND IT TO supply-buy.mjs`);
+    L(`    node tools/supply-buy.mjs --token ${tok.address} --target ${targetPct} \\`);
+    L(`      --wallets ${rows.map((r) => `${r.address}:${(r.bps / 100).toFixed(2)}%`).join(",")}`);
+  }
   if (count > 26) {
     L(`    (over 26 wallets, supply-buy.mjs's inline labels run past 'z' into punctuation.`);
     L(`     Cosmetic only, but a --config file is easier to read at this size.)`);
@@ -974,7 +1013,9 @@ async function main() {
   }
   const maxSharePct = has("--max-share") ? Number(flag("--max-share", "")) : null;
   const explicit = has("--wallets") ? Number(flag("--wallets", "")) : null;
-  if (maxSharePct === null && explicit === null) {
+  // --weights also states the count, by giving one entry per wallet, so it
+  // satisfies the same requirement --max-share and --wallets do.
+  if (maxSharePct === null && explicit === null && !has("--weights")) {
     throw new Error(
       "give --max-share P (no wallet above P% of supply) or --wallets N. " +
         "The count is your constraint to state; this tool will not invent one."
@@ -1212,7 +1253,30 @@ async function main() {
     );
   }
 
-  const {count, why, cap} = deriveCount({targetPct, maxSharePct, explicit});
+  // --weights 5,3,2,1,1 gives an UNEVEN fleet. The list length is the count, so
+  // it cannot disagree with --wallets: passing both is rejected rather than one
+  // silently winning.
+  const weightsArg = has("--weights")
+    ? flag("--weights", "")
+        .split(",")
+        .map((x) => {
+          const n = Number(x.trim());
+          if (!Number.isFinite(n) || n <= 0) {
+            throw new Error(`--weights entry "${x.trim()}" is not a positive number`);
+          }
+          return n;
+        })
+    : null;
+  if (weightsArg && explicit !== null) {
+    throw new Error("give --weights or --wallets, not both: the weight list already sets the count");
+  }
+  const {count, why, cap} = weightsArg
+    ? {
+        count: weightsArg.length,
+        why: `--weights, ${weightsArg.length} entries in ratio ${weightsArg.join(":")}`,
+        cap: maxSharePct,
+      }
+    : deriveCount({targetPct, maxSharePct, explicit});
   // Shares are integer basis points OF THE TARGET and must total exactly 10000,
   // so past 10000 wallets there is nothing left to hand out: `equalShares` gives
   // the surplus wallets 0 bps, and buildPlan then reports the first of them as a
@@ -1231,7 +1295,10 @@ async function main() {
     );
   }
   const targetTokens = (tok.totalSupply * BigInt(Math.round(targetPct * 100))) / 10_000n;
-  const bps = equalShares(count);
+  // --weights turns the equal split into a stated one. The count comes from the
+  // list itself, so --weights and --wallets disagreeing is a user error rather
+  // than something to reconcile silently.
+  const bps = weightsArg ? weightedShares(weightsArg) : equalShares(count);
 
   // ---- the fleet ----------------------------------------------------------
   let fleet = readFleet(file);
