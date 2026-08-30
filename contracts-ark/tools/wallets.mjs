@@ -500,7 +500,7 @@ async function measureTransferGas(from, to) {
 
 function renderPlan(v) {
   const {
-    tok, pool0, poolPick, buyTax, targetPct, targetTokens, count, why, cap,
+    tok, pool0, poolPick, buyTax, targetPct, targetTokens, count, why, cap, plan: planDisclosure,
     fleetFile, fleet, rows, planN, plan1, compare, maxOut,
     gasPrice, gasBuffer6, gasNote, transferGas, transferSource,
     funder, funderBal6, funderGas6, fundTotal6, sendCount, limit, maxRowPct,
@@ -515,6 +515,24 @@ function renderPlan(v) {
       `holds ${fmtUsd6(poolPick.usdc6)} USDC and ${pctOf(pool0.poolTokenBalance, tok.totalSupply).toFixed(2)}% of supply`
   );
   L(`  spot ${fmtPriceX18(planN.spot)} per token   tick ${pool0.tick}`);
+
+  // A planned launch cannot open at the FDV you asked for, and the operator
+  // does not choose which way it misses. Said here, next to the numbers it
+  // moves, rather than left as a footnote.
+  if (planDisclosure) {
+    const p = planDisclosure;
+    L("");
+    L(`  YOU ASKED FOR $${p.requested.toLocaleString("en-US")} AND CANNOT HAVE IT`);
+    L(`  A v3 pool opens AT a tick, and the 1% tier's spacing is 200 ticks, which is`);
+    L(`  2.02% of price. The tick for this supply and FDV sits beside a boundary, so`);
+    L(`  the two possible orderings snap in OPPOSITE directions:`);
+    L(`    token sorts below USDC (about 1 in 5):  $${p.actual.toFixed(2)}`);
+    L(`    token sorts above USDC (about 4 in 5):  $${p.other.toFixed(2)}`);
+    L(`  The salt grind picks the address and the address picks the leg, so this is a`);
+    L(`  coin flip you do not call. Everything below is priced off $${p.actual.toFixed(2)}.`);
+    L(`  Measured on a fork launch of both legs, not derived: $2,969.96 and $3,029.96`);
+    L(`  for a $3,000 request on a 1e9 supply.`);
+  }
   if (buyTax.known) {
     L(`  buy tax ${(buyTax.buyBps / 100).toFixed(2)}% from ${buyTax.source}. Rows are grossed up.`);
   } else {
@@ -1011,7 +1029,7 @@ async function main() {
   // trades between the launch and your buys. A launch is public the moment it
   // lands, and anyone buying first moves the price against you and takes tokens
   // out of the range you planned to buy. These figures are the BEST case.
-  let tok, pool0, poolPick;
+  let tok, pool0, poolPick, planDisclosure = null;
   if (has("--plan-fdv")) {
     const startFdv = Number(flag("--plan-fdv", ""));
     const supplyWhole = Number(flag("--supply", "1000000000"));
@@ -1028,7 +1046,33 @@ async function main() {
     // Uniswap prices RAW amounts and knows nothing about decimals, so an 18dp
     // token quoted against the 6dp USDC view sits a factor of 1e12 from the
     // human price. Folded in once, here, rather than at each use.
-    const rawPa = Pa / 1e12;
+    const rawPaExact = Pa / 1e12;
+
+    // SNAP TO A TICK. A v3 pool cannot open at an arbitrary price, only AT a
+    // tick, and ArkPortal._tickForFdv aligns to the 1% tier's spacing of 200.
+    // One spacing is 2.02% of price, and for a 1e9 supply at a round dollar FDV
+    // the unsnapped tick lands within a hair of a boundary, so the snap is
+    // roughly a full half-spacing.
+    //
+    // Measured on a real fork launch, both legs, and reproduced independently
+    // here: a $3,000 request opens at $2,969.963132 when the token sorts as
+    // token0 and $3,029.957337 when it sorts as token1. That is a 2.02% spread
+    // in the price the operator actually buys into, and they do not choose it:
+    // the salt grind moves the address, the address decides the leg.
+    //
+    // Modelling the REQUESTED FDV rather than the reachable one made every
+    // figure in this plan about 1% wrong before the first buy, in a direction
+    // nobody picks. So the plan is now built from the snapped tick.
+    const SPACING = 200;
+    const tickExact = Math.log(rawPaExact) / Math.log(1.0001);
+    const tickSnapped = Math.floor(tickExact / SPACING) * SPACING;
+    const rawPa = Math.pow(1.0001, tickSnapped);
+    const openFdvActual = rawPa * 1e12 * supplyWhole;
+
+    // The other leg, for disclosure. Roughly 4 addresses in 5 sort ABOVE 0x3600,
+    // which makes USDC token0 and the token token1; the remaining fifth inverts.
+    const tickOther = Math.floor(-tickExact / SPACING) * SPACING;
+    const openFdvOther = (1 / Math.pow(1.0001, tickOther)) * 1e12 * supplyWhole;
 
     tok = {
       // The zero address, not a made-up one. It is valid 40-hex so checksum() and
@@ -1074,6 +1118,7 @@ async function main() {
     // whole supply and no quote side at all. The first dollar of USDC in that
     // pool is the first buy.
     poolPick = {pool: "0x0000000000000000000000000000000000000000", fee: feeTier, usdc6: 0n};
+    planDisclosure = {requested: startFdv, actual: openFdvActual, other: openFdvOther};
 
     // Self-check the constructed state against the input it came from. If the
     // implied FDV does not land back on --plan-fdv, the orientation or the 1e12
@@ -1082,10 +1127,15 @@ async function main() {
     // does not: 3e29 per token still renders as a number and still sums.
     const impliedRaw = (Number(pool0.sqrtP) / Q96) ** 2;      // usdcRaw per tokenRaw
     const impliedFdv = impliedRaw * 1e12 * supplyWhole;        // back to whole units
-    if (!(impliedFdv > startFdv * 0.98 && impliedFdv < startFdv * 1.02)) {
+    // Checked against the SNAPPED FDV, not the requested one. Comparing against
+    // the request would now fail on the correction itself, and widening the
+    // tolerance to absorb it would blind the check to the orientation bug it
+    // exists to catch, which is an error of the price SQUARED rather than 1%.
+    if (!(impliedFdv > openFdvActual * 0.995 && impliedFdv < openFdvActual * 1.005)) {
       throw new Error(
-        `constructed curve implies an FDV of $${impliedFdv.toPrecision(6)}, not the ` +
-          `$${startFdv} asked for. The orientation or the 1e12 scale is wrong; refusing to price it.`
+        `constructed curve implies an FDV of $${impliedFdv.toPrecision(8)}, not the ` +
+          `$${openFdvActual.toPrecision(8)} the tick snap actually reaches. The orientation or ` +
+          `the 1e12 scale is wrong; refusing to price it.`
       );
     }
   } else {
@@ -1308,7 +1358,7 @@ async function main() {
     (file === DEFAULT_FLEET ? "" : ` --file ${shPath(file)}`);
 
   renderPlan({
-    tok, pool0, poolPick, buyTax, targetPct, targetTokens, count, why, cap,
+    tok, pool0, poolPick, buyTax, targetPct, targetTokens, count, why, cap, plan: planDisclosure,
     fleetFile: file, fleet, rows, planN, plan1, compare, maxOut,
     gasPrice, gasBuffer6, gasNote, transferGas, transferSource,
     funder: funderArg, funderBal6, funderGas6, fundTotal6, sendCount, limit, maxRowPct,
