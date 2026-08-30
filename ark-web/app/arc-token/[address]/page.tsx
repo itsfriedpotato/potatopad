@@ -6,6 +6,7 @@ import type {Metadata} from "next";
 
 import {IndexAge} from "@/components/IndexAge";
 import {OffChainSeal} from "@/components/OffChainSeal";
+import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice, formatUsd} from "@/lib/arc";
 import {CopyAddress} from "@/app/token/[address]/CopyAddress";
@@ -77,6 +78,11 @@ type ArcToken = {
   /// until then the stats row is one narrower. Absent is never rendered as
   /// zero, which would be a measurement nobody took.
   volume24hUsdc6?: string;
+  /// Prices the pool actually printed, replayed from Uniswap Swap events over
+  /// the last seven days. Optional and usually absent: only about 26 pools trade
+  /// chain-wide in a given 10,000-block window, so most tokens genuinely have
+  /// nothing to plot and the chart renders its empty state rather than a line.
+  priceSeries?: {t: number; p: string}[];
   /// Optional, and permanently so: only about two thirds of indexed tokens
   /// expose any metadata at all. The page has to look finished without these,
   /// not degraded.
@@ -487,30 +493,26 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
       <div className="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid gap-6">
           <Card>
-            <div className="mb-5 flex items-baseline justify-between gap-4">
-              <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
-              {/* The Ark page's eyebrow here reads "Last 24 hours". Ours has to
-                  describe a single sample, not a window. */}
-              <Eyebrow>One price per scan</Eyebrow>
-            </div>
-            {/* The chart's slot, kept and left honestly empty. No indexer covers
-                Arc and our own scan records one price per pass, so there is a
-                single observation and a line through one point is a line we
-                invented. The Ark page's chart is fed a hardcoded series at the
-                top of its file, which is exactly what must not be copied here.
-
-                min-h is eyeballed at roughly the height that chart occupies at
-                this column width, not derived from it. */}
-            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[#1B1E24] px-6 py-10 text-center">
-              <div>
-                <p className="text-[15px] text-bone">No price history to chart</p>
-                <p className="mx-auto mt-2.5 max-w-[46ch] text-[13px] leading-relaxed text-muted">
-                  The index is a periodic scan and records one price per pass, so this token has
-                  exactly one observation. A chart drawn from it would be drawing prices that
-                  never traded.
-                </p>
-              </div>
-            </div>
+            <h2 className="mb-5 font-display text-[19px] leading-none text-bone">Price</h2>
+              {/* A real chart now, replayed from Uniswap Swap events. Every v3 Swap
+                  carries sqrtPriceX96, the pool price immediately after that trade, so
+                  seven days of logs reconstruct prices that genuinely traded. Verified
+                  exact: the last Swap's price equals the pool's live slot0 to the digit.
+              
+                  This slot used to say "no price history to chart", and that was true of
+                  the INDEX, which records one price per pass. It was never true of the
+                  chain. The component still renders the honest empty state for a token
+                  that has not traded, which is most of them.
+              
+                  GMGN is linked rather than embedded: it does index Arc, unlike
+                  GeckoTerminal, but sends x-frame-options SAMEORIGIN, so an iframe from
+                  here renders nothing. That header is enforced by the visitor's browser,
+                  which is why no amount of server-side work changes it. */}
+              <PriceSeriesChart
+                points={token.priceSeries ?? []}
+                symbol={symbol}
+                explorerUrl={`https://gmgn.ai/arc/token/${token.address}`}
+              />
           </Card>
 
           <Card>
