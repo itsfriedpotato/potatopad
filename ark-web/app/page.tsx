@@ -389,7 +389,12 @@ export default function BoardPage() {
                 about 1024px the headline and the card fight for the same band,
                 and the headline wins. Nothing is lost there, since the same
                 token is the first card on the board immediately below. */}
-            <div className="pointer-events-none absolute inset-y-0 right-6 hidden items-center lg:flex">
+            {/* z-10 is load-bearing, not decoration. The headline overlay below is
+                absolute inset-0, so it covers the WHOLE hero including this corner, and it
+                comes later in the DOM. Without a stacking order it paints on top and eats
+                every click on the card. pointer-events-auto does not help: the card is not
+                ignoring pointers, it is underneath something that is not. */}
+            <div className="pointer-events-none absolute inset-y-0 right-6 z-10 hidden items-center lg:flex">
               <div className="pointer-events-auto">
                 <KingOfTheHill token={KING} />
               </div>
