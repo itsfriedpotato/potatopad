@@ -11,18 +11,14 @@ import {useId, useMemo, useState} from "react";
 /// and the same shape survives when the placeholder array becomes a live read.
 export type BoardRow = {
   address: string;
-  ticker: string;
   /// 6dp USDC, as a decimal string.
   marketCapUsdc6: string;
-  volume24hUsdc6: string;
-  change24hBps: number;
   boardingBps: number;
   graduated: boolean;
-  launchedAt: number;
 };
 
 type Filter = "all" | "boarding" | "graduated";
-type Sort = "marketCap" | "volume" | "change" | "newest";
+type Sort = "marketCap" | "boarding";
 
 const FILTERS: {id: Filter; label: string}[] = [
   {id: "all", label: "All"},
@@ -30,11 +26,17 @@ const FILTERS: {id: Filter; label: string}[] = [
   {id: "graduated", label: "Graduated"},
 ];
 
+/// Only what can actually be read.
+///
+/// "24h volume", "24h change" and "Newest" were here and are gone. Arc has no
+/// price history: no indexer, and GeckoTerminal does not cover the chain. They
+/// worked only because the board was a hardcoded array that carried invented
+/// values for all three. A sort control is a promise that the column means
+/// something, and offering one over data nobody has is a quieter lie than
+/// printing the number.
 const SORTS: {id: Sort; label: string}[] = [
   {id: "marketCap", label: "Market cap"},
-  {id: "volume", label: "24h volume"},
-  {id: "change", label: "24h change"},
-  {id: "newest", label: "Newest"},
+  {id: "boarding", label: "Closest to graduating"},
 ];
 
 export function BoardControls({
@@ -66,9 +68,7 @@ export function BoardControls({
     // on exactly the tokens where the ordering matters most.
     const by: Record<Sort, (a: BoardRow, b: BoardRow) => number> = {
       marketCap: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
-      volume: (a, b) => cmpBig(b.volume24hUsdc6, a.volume24hUsdc6),
-      change: (a, b) => b.change24hBps - a.change24hBps,
-      newest: (a, b) => b.launchedAt - a.launchedAt,
+      boarding: (a, b) => b.boardingBps - a.boardingBps,
     };
     // Tie-break on address so the order is stable and a re-render cannot
     // reshuffle equal rows.

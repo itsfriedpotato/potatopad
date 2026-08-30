@@ -3,157 +3,20 @@ import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {GraduatedSeal} from "@/components/GraduatedSeal";
 import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
+import {readBoard, type BoardEntry} from "@/lib/board";
 import {ProgressBar} from "@/components/ProgressBar";
-import {formatCompactUsd} from "@/lib/arc";
+import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
 /// What one row of the board looks like. No contracts are wired yet, so the
 /// list below is invented, but the shape is what a real read hands back:
 /// market cap as a bigint at the 6-decimal USDC scale that lib/arc.ts formats,
 /// and the two rates as signed integer basis points, because a float that
 /// round-trips through JSON drifts and these end up in a sorted column.
-type BoardToken = {
-  address: `0x${string}`;
-  /// Full name. Not drawn on the card, but announced with the ticker, so a
-  /// screen reader gets "Gopher Wood" rather than nine spelled-out letters.
-  name: string;
-  /// Bare symbol, no leading $. The $ is presentation and belongs in the view.
-  ticker: string;
-  marketCapUsdc6: bigint;
-  /// Traded value over 24h, both sides, 6dp. Derivable from the pool's Swap
-  /// events without an indexer, which matters because GeckoTerminal does not
-  /// index Arc.
-  volume24hUsdc6: bigint;
-  change24hBps: number;
-  /// Unix seconds. Sorting by "newest" needs a launch time, and boardingBps is
-  /// not a proxy for it: a slow launch can sit below a fast one for days.
-  launchedAt: number;
-  /// Bonding-curve fill, 0 to 10_000.
-  boardingBps: number;
-  /// Derivable from boardingBps === 10_000, but a real read returns it on its
-  /// own: graduation is the Uniswap pool existing, not the curve arithmetic.
-  graduated: boolean;
-};
-
-/// PLACEHOLDER DATA. Ordered the way an indexer returns it, most recently
-/// traded first, which is why the market caps are not monotonic. Swapping this
-/// for a live read should touch nothing below it.
-///
-/// Every cap here is above $1,000 on purpose: formatCompactUsd prints two
-/// decimals below that ($864.00) where the design system asks for $864, and
-/// that belongs in lib/arc.ts as a shared fix rather than a second formatter
-/// on this page.
-const BOARD_TOKENS: readonly BoardToken[] = [
-  {
-    address: "0x8a3f1c9d4e2b7a6058c1d0e4f9b3a2c7d6e5f401",
-    name: "Cubit",
-    ticker: "CUBIT",
-    marketCapUsdc6: 1_284_500_000_000n,
-    volume24hUsdc6: 398195000000n,
-    launchedAt: 1788026400,
-    change24hBps: 624,
-    boardingBps: 10_000,
-    graduated: true,
-  },
-  {
-    address: "0x4d92e07b1a3c5f88b604c9d2e7f1a03b6c8d2e5a",
-    name: "Gopher Wood",
-    ticker: "GOPHER",
-    marketCapUsdc6: 61_400_000_000n,
-    volume24hUsdc6: 47278000000n,
-    launchedAt: 1787943600,
-    change24hBps: -318,
-    boardingBps: 8_740,
-    graduated: false,
-  },
-  {
-    address: "0xc1075b3e9a42f86d0cb571e3249fa8d60b7c3f91",
-    name: "Ararat",
-    ticker: "ARARAT",
-    marketCapUsdc6: 38_900_000_000n,
-    volume24hUsdc6: 5446000000n,
-    launchedAt: 1788022800,
-    change24hBps: 1_842,
-    boardingBps: 6_120,
-    graduated: false,
-  },
-  {
-    address: "0x2f68d40a7e15c3b94682fa5d30e19c07b84a6fd2",
-    name: "Olive Dove",
-    ticker: "DOVE",
-    marketCapUsdc6: 27_450_000_000n,
-    volume24hUsdc6: 14274000000n,
-    launchedAt: 1787770800,
-    change24hBps: 405,
-    boardingBps: 4_980,
-    graduated: false,
-  },
-  {
-    address: "0x9b40c72d63f508a1de7934b26e8f15c0a7d3924b",
-    name: "Raven",
-    ticker: "RAVEN",
-    marketCapUsdc6: 412_000_000_000n,
-    volume24hUsdc6: 24720000000n,
-    launchedAt: 1788028200,
-    change24hBps: -472,
-    boardingBps: 10_000,
-    graduated: true,
-  },
-  {
-    address: "0x06e93a5c8bd14720f69db30e71a4c8526f1be73d",
-    name: "Wojak Afloat",
-    ticker: "WOJAK",
-    marketCapUsdc6: 19_800_000_000n,
-    volume24hUsdc6: 18612000000n,
-    launchedAt: 1787425200,
-    change24hBps: -1_104,
-    boardingBps: 3_660,
-    graduated: false,
-  },
-  {
-    address: "0xb715824fa36e09d8c25b3f74e0912a6d8cf5401e",
-    name: "Missed The Boat",
-    ticker: "UNICORN",
-    marketCapUsdc6: 14_200_000_000n,
-    volume24hUsdc6: 3266000000n,
-    launchedAt: 1787986800,
-    change24hBps: 12_480,
-    boardingBps: 2_870,
-    graduated: false,
-  },
-  {
-    address: "0x53ac91062fd7b4680e3a95c17df248b0619e2c87",
-    name: "Rain Check",
-    ticker: "RAINCHK",
-    marketCapUsdc6: 9_640_000_000n,
-    volume24hUsdc6: 3952400000n,
-    launchedAt: 1787857200,
-    change24hBps: 0,
-    boardingBps: 1_930,
-    graduated: false,
-  },
-  {
-    address: "0xe2740b965d3fa8417c0962df8b15e43ac7509d26",
-    name: "Forty Days",
-    ticker: "FLOOD",
-    marketCapUsdc6: 7_310_000_000n,
-    volume24hUsdc6: 4970800000n,
-    launchedAt: 1788008400,
-    change24hBps: 268,
-    boardingBps: 1_180,
-    graduated: false,
-  },
-  {
-    address: "0x30c86f12a95e840bd3761f924ce80ab527d963f1",
-    name: "Plank Holder",
-    ticker: "PLANK",
-    marketCapUsdc6: 5_050_000_000n,
-    volume24hUsdc6: 555500000n,
-    launchedAt: 1788029100,
-    change24hBps: -2_015,
-    boardingBps: 640,
-    graduated: false,
-  },
-];
+// The BoardToken type and a BOARD_TOKENS array of ten invented tokens used to
+// live here: Cubit, Raven, Gopher Wood and others, with market caps, 24h
+// changes and GRADUATED seals. The board now reads lib/board.ts, which reads
+// the Portal. Deleted rather than commented out, because a placeholder array
+// in source is one import away from being on screen again.
 
 /// Monochrome film grain, so the surfaces read as canvas rather than screen.
 /// Generated rather than shipped as a PNG: it is one turbulence field, it costs
@@ -214,8 +77,12 @@ function LeftTheCurveRow() {
   );
 }
 
-function TokenCard({token}: {token: BoardToken}) {
-  const {address, name, ticker, graduated} = token;
+/// One card. Every value on it is a chain read: market cap and price from the
+/// pool, boarding from where the tick sits between launch and bond, graduated
+/// from the Portal's latched flag. There is no 24h change, because Arc has no
+/// price history to compute one from.
+function TokenCard({token}: {token: BoardEntry}) {
+  const {address, name, symbol: ticker, graduated} = token;
 
   return (
     // The whole card is one link, per the design system: a board of cards that
@@ -268,16 +135,20 @@ function TokenCard({token}: {token: BoardToken}) {
         {/* Label row and value row as one two-column grid, so the two columns
             stay locked to each other however wide the card gets. */}
         <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-1">
+          {/* Market cap and PRICE. The second column was "24h Change" and is
+              gone: Arc has no price history, so the old value came from the
+              hardcoded array and nothing else could have produced it. Price is
+              a live read, so it can stand where an invented delta stood. */}
           <span className="text-[10px] text-muted">Market Cap</span>
-          <span className="text-right text-[10px] text-muted">24h Change</span>
+          <span className="text-right text-[10px] text-muted">Price</span>
           {/* 13px at xl, where five columns leave each value about 78px to live
               in and a caret plus "+124.8%" wraps to two lines at 14px, which
               pushes that one card taller than the rest of its row. */}
           <span className="whitespace-nowrap text-[14px] font-medium tabular-nums text-bone xl:text-[13px]">
-            {formatCompactUsd(token.marketCapUsdc6)}
+            {formatCompactUsd(BigInt(token.marketCapUsdc6))}
           </span>
           <span className="whitespace-nowrap text-right text-[14px] font-medium tabular-nums xl:text-[13px]">
-            <ChangeValue bps={token.change24hBps} />
+            {formatTokenPrice(token.priceUsdc6X18)}
           </span>
         </div>
 
@@ -285,7 +156,7 @@ function TokenCard({token}: {token: BoardToken}) {
           {graduated ? (
             <LeftTheCurveRow />
           ) : (
-            <ProgressBar label="Boarding" pct={token.boardingBps / 100} />
+            <ProgressBar label="Boarding" pct={(token.boardingBps ?? 0) / 100} />
           )}
         </div>
       </article>
@@ -293,15 +164,14 @@ function TokenCard({token}: {token: BoardToken}) {
   );
 }
 
-const toRow = (t: BoardToken): BoardRow => ({
+/// Every field here is read from chain. There is deliberately no 24h change,
+/// no 24h volume and no launch time: none of the three is available on Arc, and
+/// carrying them was only possible while the board was invented.
+const toRow = (t: BoardEntry): BoardRow => ({
   address: t.address,
-  ticker: t.ticker,
-  marketCapUsdc6: t.marketCapUsdc6.toString(),
-  volume24hUsdc6: t.volume24hUsdc6.toString(),
-  change24hBps: t.change24hBps,
-  boardingBps: t.boardingBps,
+  marketCapUsdc6: t.marketCapUsdc6,
+  boardingBps: t.boardingBps ?? 0,
   graduated: t.graduated,
-  launchedAt: t.launchedAt,
 });
 
 /// Furthest along the curve, graduated tokens excluded.
@@ -318,27 +188,50 @@ const toRow = (t: BoardToken): BoardRow => ({
 ///
 /// Ties break on market cap, then address, so the crown cannot flicker between
 /// two tokens sitting at the same percent across a re-render.
-const KING: KingToken | null = (() => {
-  const climbing = BOARD_TOKENS.filter((t) => !t.graduated);
+/// Furthest along the curve, graduated tokens excluded.
+///
+/// Pump.fun crowns on a market-cap threshold. Crowning on curve PROGRESS is the
+/// point of the slot: a dollar threshold makes it a lagging badge the largest
+/// token holds until something larger exists, where progress makes it a race
+/// with a finish line, so the holder is the token about to do the interesting
+/// thing. Graduated tokens are excluded for the same reason.
+///
+/// Ties break on market cap and then address, so the crown cannot flicker
+/// between two tokens on the same percent across a re-render.
+function pickKing(entries: BoardEntry[]): KingToken | null {
+  const climbing = entries.filter((t) => !t.graduated && t.boardingBps !== null);
   if (climbing.length === 0) return null;
   const best = [...climbing].sort(
     (a, b) =>
-      b.boardingBps - a.boardingBps ||
-      (b.marketCapUsdc6 > a.marketCapUsdc6 ? 1 : b.marketCapUsdc6 < a.marketCapUsdc6 ? -1 : 0) ||
+      (b.boardingBps ?? 0) - (a.boardingBps ?? 0) ||
+      (BigInt(b.marketCapUsdc6) > BigInt(a.marketCapUsdc6)
+        ? 1
+        : BigInt(b.marketCapUsdc6) < BigInt(a.marketCapUsdc6)
+          ? -1
+          : 0) ||
       a.address.localeCompare(b.address)
   )[0];
   return {
     address: best.address,
     name: best.name,
-    ticker: best.ticker,
+    ticker: best.symbol,
     imageUrl: null,
-    marketCapUsdc6: best.marketCapUsdc6.toString(),
-    boardingBps: best.boardingBps,
+    marketCapUsdc6: best.marketCapUsdc6,
+    boardingBps: best.boardingBps ?? 0,
   };
-})();
+}
 
 
-export default function BoardPage() {
+export default async function BoardPage() {
+  // Read the Portal, do not invent. This page used to serve ten hardcoded
+  // tokens with market caps, 24h changes and GRADUATED seals, and no disclosure
+  // anywhere in the SERVED HTML: the "PLACEHOLDER DATA" note was a source
+  // comment, which a visitor never sees. Every card linked to a token page that
+  // answered "not an Ark launch", so the site contradicted itself in one click.
+  const board = await readBoard();
+  const entries = board ?? [];
+  const live = entries.map(toRow);
+  const king = pickKing(entries);
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
       <section className="pt-8">
@@ -396,7 +289,7 @@ export default function BoardPage() {
                 ignoring pointers, it is underneath something that is not. */}
             <div className="pointer-events-none absolute inset-y-0 right-6 z-10 hidden items-center lg:flex">
               <div className="pointer-events-auto">
-                <KingOfTheHill token={KING} />
+                <KingOfTheHill token={king} />
               </div>
             </div>
 
@@ -424,12 +317,36 @@ export default function BoardPage() {
           render prop cannot be passed either, and rendered elements can, which
           keeps the card markup server-side and puts only the filtering on the
           client. */}
-      <BoardControls
-        rows={BOARD_TOKENS.map(toRow)}
-        cards={Object.fromEntries(
-          BOARD_TOKENS.map((t) => [t.address, <TokenCard key={t.address} token={t} />])
-        )}
-      />
+      {board === null ? (
+        // Unreadable is NOT empty. "No launches yet" is a claim about the Portal, and
+        // an RPC failure is not evidence for it.
+        <p className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] text-muted">
+          Could not reach the chain to read the board. This says nothing about how many tokens have
+          launched.
+        </p>
+      ) : entries.length === 0 ? (
+        <div className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-6">
+          <p className="font-display text-[19px] text-bone">No launches yet</p>
+          <p className="mt-2 max-w-[62ch] text-[13px] leading-relaxed text-muted">
+            The Portal is live and has launched nothing so far. When it does, every token appears here,
+            read from the chain rather than from a list. Until then this board is empty on purpose: an
+            example token with an invented market cap is the one thing a launchpad board must never show.
+          </p>
+          <Link
+            href="/create"
+            className="mt-4 inline-block rounded-[6px] bg-gold px-[18px] py-[10px] text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+          >
+            Launch the first one
+          </Link>
+        </div>
+      ) : (
+        <BoardControls
+          rows={live}
+          cards={Object.fromEntries(
+            entries.map((t) => [t.address, <TokenCard key={t.address} token={t} />])
+          )}
+        />
+      )}
     </main>
   );
 }

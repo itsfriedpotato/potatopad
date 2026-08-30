@@ -1,0 +1,625 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {describe, it} from "node:test";
+import type {Address} from "viem";
+
+import {toNative18} from "./arc";
+import {
+  anyParked,
+  canClaim,
+  feeButton,
+  feeFigures,
+  hasPending,
+  isCreator,
+  pct,
+  pendingNote,
+  pendingUnreadable,
+  splitQuote,
+  usd,
+  usdFromNative18,
+  type FeeButtonAction,
+  type LockerView,
+} from "./fees";
+
+/* --------------------------------------------------------------------------- *
+ * What this file is for.
+ *
+ * `components/FeeClaimCard.tsx` tells a creator how much money they have and
+ * whether they can take it. Before the extraction these were expressions inside
+ * a component body, so the only way to check any of them was to point a wallet
+ * at a live launch and look at the screen. That is the standard that let a page
+ * ship a $418,200 market cap for an address holding no code.
+ *
+ * Every assertion below names an input that would break it.
+ * --------------------------------------------------------------------------- */
+
+const CREATOR = "0x1111111111111111111111111111111111111111" as Address;
+const TREASURY = "0x2222222222222222222222222222222222222222" as Address;
+const STRANGER = "0x3333333333333333333333333333333333333333" as Address;
+const LOCKER = "0x4444444444444444444444444444444444444444" as Address;
+
+const E18 = 10n ** 18n;
+/// Native wei per one unit of the 6dp ERC-20 view. The whole hazard in one const.
+const SCALE = 10n ** 12n;
+
+/// A bound vault that has read cleanly and accrued nothing. Every test starts
+/// here and changes exactly the fields it is about.
+function view(over: Partial<LockerView> = {}): LockerView {
+  return {
+    locker: LOCKER,
+    creator: CREATOR,
+    treasury: TREASURY,
+    // Today's `lockerTreasuryBps`. 10 to the treasury, 90 to the creator.
+    treasuryBps: 1000,
+    positionBound: true,
+    pendingKnown: true,
+    pendingQuoteUsdc6: 0n,
+    pendingTokenRaw18: 0n,
+    parkedCreatorNative18: 0n,
+    parkedTreasuryNative18: 0n,
+    ...over,
+  };
+}
+
+/* ------------------------------------------------------------------ split -- */
+
+describe("splitQuote mirrors ArkFeeLocker._splitQuote", () => {
+  it("gives the rounding remainder to the creator, never to the treasury", () => {
+    // ONE 6dp unit, which is 1e12 native wei, on a 10% split. The contract
+    // computes treasury = 1 * 1000 / 10000 = 0, then creator = 1 - 0 = 1.
+    //
+    // The obvious-looking alternative, `quote * (BPS - bps) / BPS`, gives
+    // 1 * 9000 / 10000 = 0 for the creator as well, and the unit is gone. On a
+    // fee stream that runs forever and harvests small amounts often, that is
+    // not a rounding curiosity, it is a leak with no recipient - the locker has
+    // no sweep and no withdraw, so the residue is stranded permanently.
+    assert.deepEqual(splitQuote(1n, 1000), {treasuryUsdc6: 0n, creatorUsdc6: 1n});
+  });
+
+  it("splits an amount that does not divide evenly the way the contract does", () => {
+    // 1_000_005 at 10%: treasury floors to 100_000, creator takes 900_005.
+    // Two independent multiplications give the creator 900_004 and lose a unit.
+    assert.deepEqual(splitQuote(1_000_005n, 1000), {
+      treasuryUsdc6: 100_000n,
+      creatorUsdc6: 900_005n,
+    });
+    // Spelled out, so the failure mode is named rather than implied.
+    const wrongCreator = (1_000_005n * (10_000n - 1000n)) / 10_000n;
+    assert.equal(wrongCreator, 900_004n);
+    assert.notEqual(wrongCreator, splitQuote(1_000_005n, 1000).creatorUsdc6);
+  });
+
+  it("the two halves always sum to the whole", () => {
+    for (const quote of [0n, 1n, 7n, 9_999n, 1_000_000n, 1_000_005n, 123_456_789n, 10n ** 18n]) {
+      for (const bps of [0, 1, 250, 1000, 3333, 9999, 10_000]) {
+        const {treasuryUsdc6, creatorUsdc6} = splitQuote(quote, bps);
+        assert.equal(
+          treasuryUsdc6 + creatorUsdc6,
+          quote,
+          `${quote} @ ${bps}bps did not conserve`
+        );
+        // The treasury side is the floored multiplication; the creator side is
+        // whatever is left. Both directions are asserted so a swap of the two
+        // fails here rather than paying the treasury the remainder.
+        assert.equal(treasuryUsdc6, (quote * BigInt(bps)) / 10_000n);
+      }
+    }
+  });
+
+  it("today's 1000 bps is a 10/90 split", () => {
+    assert.deepEqual(splitQuote(1_000_000n, 1000), {
+      treasuryUsdc6: 100_000n,
+      creatorUsdc6: 900_000n,
+    });
+  });
+
+  it("degenerate shares go entirely one way", () => {
+    assert.deepEqual(splitQuote(500n, 0), {treasuryUsdc6: 0n, creatorUsdc6: 500n});
+    assert.deepEqual(splitQuote(500n, 10_000), {treasuryUsdc6: 500n, creatorUsdc6: 0n});
+  });
+
+  it("splits in 6dp FIRST, so both halves are exact 1e12 multiples", () => {
+    // This is the other half of _splitQuote's comment, and it is the one that
+    // is invisible on screen. Split in 6dp and scale up and both payouts are
+    // whole ERC-20 units. Scale up first and split the native figure and the
+    // treasury's half carries sub-1e12 residue the ERC-20 view cannot
+    // represent: the books promise out more than the vault can move, and the
+    // last claimer is the one who finds out.
+    const quote = 1_000_005n;
+    const {treasuryUsdc6, creatorUsdc6} = splitQuote(quote, 1000);
+
+    const treasuryNative18 = toNative18(treasuryUsdc6);
+    const creatorNative18 = toNative18(creatorUsdc6);
+    assert.equal(treasuryNative18 % SCALE, 0n);
+    assert.equal(creatorNative18 % SCALE, 0n);
+    assert.equal(treasuryNative18 + creatorNative18, toNative18(quote));
+
+    // The wrong order, computed here rather than described, so this test can
+    // tell the difference.
+    const nativeFirst = (toNative18(quote) * 1000n) / 10_000n;
+    assert.equal(nativeFirst, 100_000_500_000_000_000n);
+    assert.equal(nativeFirst % SCALE, 500_000_000_000n); // unrepresentable residue
+    assert.notEqual(nativeFirst, treasuryNative18);
+  });
+
+  it("refuses a share outside 0..10000 instead of rendering a negative", () => {
+    // Unreachable against a real locker - `initialize` reverts above BPS and
+    // there is no setter - but a bps of 10001 would otherwise print a creator's
+    // share as a minus sign, which looks like a bug in the pool rather than in
+    // the caller.
+    assert.throws(() => splitQuote(1_000_000n, 10_001), RangeError);
+    assert.throws(() => splitQuote(1_000_000n, -1), RangeError);
+    assert.throws(() => splitQuote(1_000_000n, Number.NaN), RangeError);
+  });
+});
+
+describe("splitQuote is checked against the contract, not against a comment", () => {
+  // "Mirrors _splitQuote exactly" is a claim about a file in another package.
+  // Read that file. A comment asserting behaviour the code no longer has is the
+  // most common defect in this repo, and the version that matters here lives on
+  // the other side of a language boundary where nothing else can notice it
+  // drifting.
+  //
+  // Whitespace-normalised before matching. `contracts-ark/src/` belongs to
+  // somebody else and a `forge fmt` at a different line width must not turn a
+  // semantic claim into a red test about layout.
+  const sol = readFileSync(
+    new URL("../../contracts-ark/src/ArkFeeLocker.sol", import.meta.url),
+    "utf8"
+  ).replace(/\s+/g, " ");
+
+  it("still computes the treasury side as the floored multiplication", () => {
+    assert.match(sol, /uint256 treasuryUsdc6 = \(quoteUsdc6 \* treasuryBps\) \/ ArkConstants\.BPS;/);
+  });
+
+  it("still gives the creator the REMAINDER rather than a second product", () => {
+    assert.match(sol, /uint256 creatorUsdc6 = quoteUsdc6 - treasuryUsdc6;/);
+  });
+
+  it("still scales to native AFTER the split, on each half separately", () => {
+    // `toNative18(treasuryUsdc6)` and `toNative18(creatorUsdc6)`, not one
+    // conversion before the division. If these ever become a single scaled
+    // input, the 6dp-first property above stops being true of the contract and
+    // this module is mirroring something that no longer exists.
+    assert.match(sol, /_push\(treasury, ArkUnits\.toNative18\(treasuryUsdc6\)\);/);
+    assert.match(sol, /_push\(creator, ArkUnits\.toNative18\(creatorUsdc6\)\);/);
+  });
+
+  it("still parks on a failed push rather than reverting", () => {
+    // The reason a non-creator can hold a claimable balance at all, which is
+    // what the button state machine below has to allow for.
+    assert.match(sol, /claimableNative18\[to\] \+= amountNative18;/);
+    // And claim() pays msg.sender, which is why it is not creator-gated.
+    assert.match(sol, /amountNative18 = claimableNative18\[msg\.sender\];/);
+  });
+});
+
+/* ----------------------------------------------------------- unit boundary -- */
+
+describe("the 1e12 native/6dp boundary", () => {
+  it("renders 5 USDC of parked native fees as $5.00", () => {
+    // 5e18 native IS five dollars. Handed to a 6dp formatter without the
+    // conversion it reads as five trillion, which is the exact shape of the
+    // bug that renders a $5 balance as $5,000,000,000,000.
+    assert.equal(usdFromNative18(5n * E18), "$5.00");
+  });
+
+  it("renders one native 1e12 unit as the smallest nonzero amount", () => {
+    const smallest = usdFromNative18(SCALE);
+    assert.equal(smallest, "<$0.01");
+    // The two ways of getting this wrong, named so the assertion above cannot
+    // be satisfied by accident.
+    assert.notEqual(smallest, "$1,000,000.00"); // treated 1e12 native as 6dp
+    assert.notEqual(smallest, "$0.000005"); // treated 6dp units as native
+    assert.notEqual(smallest, "$0.00"); // rounded a real balance to nothing
+  });
+
+  it("anything below one 6dp unit is not representable and reads as zero", () => {
+    // The ERC-20 view cannot hold it, and neither can the display. Rounding
+    // DOWN is the safe direction: the figure is about to be compared against
+    // what a contract will actually move.
+    assert.equal(usdFromNative18(SCALE - 1n), "$0.00");
+    assert.equal(usdFromNative18(0n), "$0.00");
+  });
+
+  it("names the magnitude of the mistake it exists to prevent", () => {
+    // Same number, wrong door. If anyone reintroduces a raw `usd(native18)`
+    // call this is what the card would print for five dollars.
+    assert.equal(usd(5n * E18), "$5,000,000,000,000.00");
+    assert.notEqual(usd(5n * E18), usdFromNative18(5n * E18));
+  });
+
+  it("formats 6dp figures without inventing precision", () => {
+    assert.equal(usd(0n), "$0.00");
+    assert.equal(usd(1n), "<$0.01"); // a real hundredth of a cent, not "nothing"
+    assert.equal(usd(9_999n), "<$0.01");
+    assert.equal(usd(10_000n), "$0.01");
+    assert.equal(usd(1_234_567_890n), "$1,234.56");
+  });
+});
+
+describe("pct", () => {
+  it("prints a decimal only where the bps needs one", () => {
+    assert.equal(pct(0), "0%");
+    assert.equal(pct(1000), "10%"); // today's lockerTreasuryBps
+    assert.equal(pct(250), "2.5%"); // a fixed 0dp render would say "3%"
+    assert.equal(pct(10_000), "100%");
+  });
+});
+
+/* --------------------------------------------------------------- figures -- */
+
+describe("feeFigures keeps the two piles of money apart", () => {
+  it("never folds earned-but-uncollected into the claimable headline", () => {
+    // $1.00 sitting in the Uniswap position, $2.00 parked in the vault for the
+    // connected wallet. They are different kinds of money: the first cannot be
+    // withdrawn by anyone until someone runs collect(), and on the normal path
+    // collect() PUSHES it straight to the wallet so it never becomes claimable
+    // at all.
+    //
+    // web/components/HarvestCard.tsx computes `claimableWeth + accrued / 2` and
+    // labels it "Claimable". If anyone does that here, "Yours" reads $2.90
+    // instead of $2.00 and the button offers a claim() that reverts.
+    const f = feeFigures(
+      view({pendingQuoteUsdc6: 1_000_000n, parkedCreatorNative18: 2n * E18}),
+      2n * E18
+    );
+
+    assert.equal(f.earnedCreator, "$0.90");
+    assert.equal(f.earnedTreasury, "$0.10");
+    assert.equal(f.parkedCreator, "$2.00");
+    assert.equal(f.parkedTreasury, "$0.00");
+    assert.equal(f.yours, "$2.00");
+
+    // The sums that must not appear anywhere in the model.
+    const everyValue = Object.values(f);
+    assert.ok(!everyValue.includes("$2.90"), "parked + the creator's earned share");
+    assert.ok(!everyValue.includes("$3.00"), "parked + the whole accrual");
+  });
+
+  it("distinguishes an unknown balance from a zero one", () => {
+    // null is "the read has not landed, or it failed". Printing $0.00 there is
+    // a measurement nobody took.
+    assert.equal(feeFigures(view(), null).yours, "-");
+    assert.equal(feeFigures(view(), 0n).yours, "$0.00");
+  });
+
+  it("converts both parked legs out of native, not just the first", () => {
+    const f = feeFigures(view({parkedCreatorNative18: 3n * E18, parkedTreasuryNative18: 7n * E18}), 0n);
+    assert.equal(f.parkedCreator, "$3.00");
+    assert.equal(f.parkedTreasury, "$7.00");
+  });
+
+  it("anyParked is true for either side, so a visitor sees the vault is holding money", () => {
+    assert.equal(anyParked(view()), false);
+    assert.equal(anyParked(view({parkedCreatorNative18: 1n})), true);
+    assert.equal(anyParked(view({parkedTreasuryNative18: 1n})), true);
+  });
+});
+
+/* ---------------------------------------------------------------- states -- */
+
+describe("derived state", () => {
+  it("hasPending counts BOTH legs, because the token side still has a burn", () => {
+    assert.equal(hasPending(view()), false);
+    assert.equal(hasPending(view({pendingQuoteUsdc6: 1n})), true);
+    assert.equal(hasPending(view({pendingTokenRaw18: 1n})), true);
+    // A failed harvest read must not enable a crank on stale zeros.
+    assert.equal(hasPending(view({pendingKnown: false, pendingQuoteUsdc6: 1n})), false);
+    // collect() reverts with PositionNotBound when nothing is bound.
+    assert.equal(hasPending(view({positionBound: false, pendingQuoteUsdc6: 1n})), false);
+    assert.equal(hasPending(null), false);
+  });
+
+  it("pendingUnreadable separates a failed read from an unbound vault", () => {
+    // `pendingKnown` is initialised FROM `positionBound`, so both states have it
+    // false. A naive `!pendingKnown` collapses them and tells a creator whose
+    // launch has no position yet that the network is broken.
+    assert.equal(pendingUnreadable(view({positionBound: false, pendingKnown: false})), false);
+    assert.equal(pendingUnreadable(view({positionBound: true, pendingKnown: false})), true);
+    assert.equal(pendingUnreadable(view()), false);
+    assert.equal(pendingUnreadable(null), false);
+  });
+
+  it("canClaim treats an unknown balance as not claimable", () => {
+    // null is not zero, but it is not a green light either: claim() reverts with
+    // NothingToClaim on an empty balance, and enabling the button on a read that
+    // never landed costs the user a failed transaction to find out.
+    assert.equal(canClaim(null), false);
+    assert.equal(canClaim(0n), false);
+    assert.equal(canClaim(1n), true);
+  });
+
+  it("isCreator compares case-insensitively", () => {
+    // readContract returns a checksummed address; requestAddresses() may return
+    // a lowercase one. A `===` here tells a creator looking at their own launch
+    // that they are not the creator.
+    const mixed = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01" as Address;
+    const lower = mixed.toLowerCase() as Address;
+    assert.notEqual(mixed, lower); // the two really are different strings
+    assert.equal(isCreator(view({creator: mixed}), lower), true);
+    assert.equal(isCreator(view({creator: lower}), mixed), true);
+    assert.equal(isCreator(view({creator: mixed}), STRANGER), false);
+    assert.equal(isCreator(view(), null), false);
+    assert.equal(isCreator(null, CREATOR), false);
+  });
+});
+
+/* ---------------------------------------------------------------- button -- */
+
+type Row = {
+  name: string;
+  view: LockerView | null;
+  account: Address | null;
+  yoursNative18: bigint | null;
+  busy?: string | null;
+  label: string;
+  disabled: boolean;
+  action: FeeButtonAction;
+};
+
+const ROWS: Row[] = [
+  {
+    name: "no wallet connected",
+    view: view(),
+    account: null,
+    yoursNative18: null,
+    label: "Connect wallet",
+    disabled: false,
+    action: "connect",
+  },
+  {
+    name: "vault has no position bound yet",
+    view: view({positionBound: false, pendingKnown: false}),
+    account: CREATOR,
+    yoursNative18: 0n,
+    label: "No fees to collect",
+    disabled: true,
+    action: "none",
+  },
+  {
+    name: "position bound but the harvest read FAILED",
+    // The row this whole card exists for. "No fees to collect" here is a
+    // positive claim about the fees made from a call that did not complete.
+    view: view({pendingKnown: false}),
+    account: CREATOR,
+    yoursNative18: 0n,
+    label: "Cannot read fees",
+    disabled: true,
+    action: "none",
+  },
+  {
+    name: "read landed and the position has genuinely accrued nothing",
+    view: view(),
+    account: CREATOR,
+    yoursNative18: 0n,
+    label: "No fees to collect",
+    disabled: true,
+    action: "none",
+  },
+  {
+    name: "quote accrued, stranger cranking, nothing parked for them",
+    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    account: STRANGER,
+    yoursNative18: 0n,
+    label: "Collect fees",
+    disabled: false,
+    action: "collect",
+  },
+  {
+    name: "quote accrued, creator connected",
+    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    account: CREATOR,
+    yoursNative18: 0n,
+    label: "Collect & claim",
+    disabled: false,
+    action: "collect-and-claim",
+  },
+  {
+    name: "quote accrued and the stranger also has a parked balance",
+    view: view({pendingQuoteUsdc6: 1_000_000n, parkedTreasuryNative18: 5n * E18}),
+    account: STRANGER,
+    yoursNative18: 5n * E18,
+    label: "Collect & claim",
+    disabled: false,
+    action: "collect-and-claim",
+  },
+  {
+    name: "nothing accrued but money is parked for a NON-creator",
+    // claim() pays msg.sender and is not creator-gated. See the dedicated test.
+    view: view({parkedTreasuryNative18: 5n * E18}),
+    account: STRANGER,
+    yoursNative18: 5n * E18,
+    label: "Claim your fees",
+    disabled: false,
+    action: "claim",
+  },
+  {
+    name: "only the token leg accrued, which is still a burn to perform",
+    view: view({pendingTokenRaw18: E18}),
+    account: STRANGER,
+    yoursNative18: 0n,
+    label: "Collect fees",
+    disabled: false,
+    action: "collect",
+  },
+  {
+    name: "harvest read failed but the wallet still has money parked",
+    // A failed simulation must not lock somebody out of money already in the
+    // vault. The parked balance came from a separate read that succeeded.
+    view: view({pendingKnown: false, parkedCreatorNative18: 5n * E18}),
+    account: CREATOR,
+    yoursNative18: 5n * E18,
+    label: "Claim your fees",
+    disabled: false,
+    action: "claim",
+  },
+  {
+    name: "money parked for the creator, a STRANGER looking at it",
+    // The card renders "Parked in the vault / Creator $5.00" directly above a
+    // button reading "No fees to collect", and both are correct: the button
+    // speaks only about what the POOL has accrued and what THIS wallet can
+    // withdraw, which is nothing on both counts. It is not a claim that the
+    // vault is empty. Pinned because the two lines look like a contradiction and
+    // the tempting "fix" is to enable a claim() that would revert for them.
+    view: view({parkedCreatorNative18: 5n * E18}),
+    account: STRANGER,
+    yoursNative18: 0n,
+    label: "No fees to collect",
+    disabled: true,
+    action: "none",
+  },
+  {
+    name: "a collect is in flight",
+    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    account: CREATOR,
+    yoursNative18: 0n,
+    busy: "Collecting",
+    label: "Collecting...",
+    disabled: true,
+    action: "none",
+  },
+];
+
+describe("feeButton", () => {
+  for (const row of ROWS) {
+    it(row.name, () => {
+      const got = feeButton({
+        view: row.view,
+        account: row.account,
+        yoursNative18: row.yoursNative18,
+        busy: row.busy ?? null,
+      });
+      assert.deepEqual(got, {label: row.label, disabled: row.disabled, action: row.action});
+    });
+  }
+
+  it("labels an unbound vault and a failed read DIFFERENTLY", () => {
+    // Both have pendingKnown false and both disable the button, so it is easy to
+    // fold them into one branch. One of them would then be a lie.
+    const unbound = feeButton({
+      view: view({positionBound: false, pendingKnown: false}),
+      account: CREATOR,
+      yoursNative18: 0n,
+      busy: null,
+    });
+    const failed = feeButton({
+      view: view({pendingKnown: false}),
+      account: CREATOR,
+      yoursNative18: 0n,
+      busy: null,
+    });
+    assert.notEqual(unbound.label, failed.label);
+    assert.equal(failed.label, "Cannot read fees");
+  });
+
+  it("does not gate claim() on being the creator", () => {
+    // ArkFeeLocker.claim() reads claimableNative18[msg.sender] and pays
+    // msg.sender. A push parks for whoever it failed to reach - the treasury, a
+    // Safe, a redirected payout - and that address is entitled to withdraw it.
+    // Gating this on `isCreator` strands real money behind a disabled button.
+    const v = view({parkedTreasuryNative18: 5n * E18});
+    assert.equal(isCreator(v, STRANGER), false, "the fixture must not be the creator");
+
+    const got = feeButton({view: v, account: STRANGER, yoursNative18: 5n * E18, busy: null});
+    assert.equal(got.disabled, false);
+    assert.equal(got.action, "claim");
+    assert.equal(got.label, "Claim your fees");
+  });
+
+  it("shows a vault holding somebody else's money and still offers the stranger nothing", () => {
+    // The two halves of the row above, asserted together so the tension is on
+    // the record: the parked block IS rendered, and the button is still dead.
+    const v = view({parkedCreatorNative18: 5n * E18});
+    assert.equal(anyParked(v), true, "the parked block renders");
+    assert.equal(feeFigures(v, 0n).parkedCreator, "$5.00");
+    assert.equal(feeFigures(v, 0n).yours, "$0.00");
+
+    const got = feeButton({view: v, account: STRANGER, yoursNative18: 0n, busy: null});
+    assert.equal(got.disabled, true);
+    assert.equal(got.action, "none");
+
+    // And the creator of the same vault, on the same data, can take it.
+    const asCreator = feeButton({view: v, account: CREATOR, yoursNative18: 5n * E18, busy: null});
+    assert.equal(asCreator.action, "claim");
+    assert.equal(asCreator.disabled, false);
+  });
+
+  it("never enables a claim on a balance that was never read", () => {
+    // yoursNative18 === null is BOTH "not read yet" and "the read failed", so
+    // the label cannot honestly distinguish them without a third state in the
+    // component. What can be asserted is the safe half: an unread balance never
+    // enables a transaction.
+    const got = feeButton({view: view(), account: STRANGER, yoursNative18: null, busy: null});
+    assert.equal(got.disabled, true);
+    assert.equal(got.action, "none");
+  });
+
+  it("a transaction in flight disables the button whatever else is true", () => {
+    for (const row of ROWS) {
+      if (row.account === null) continue;
+      const got = feeButton({
+        view: row.view,
+        account: row.account,
+        yoursNative18: row.yoursNative18,
+        busy: "Claiming",
+      });
+      assert.equal(got.disabled, true, row.name);
+      assert.equal(got.label, "Claiming...", row.name);
+    }
+  });
+});
+
+/* ------------------------------------------------------------------ prose -- */
+
+describe("pendingNote", () => {
+  it("withholds rather than reporting zero when the read failed", () => {
+    const failed = pendingNote(view({pendingKnown: false}));
+    assert.match(failed, /^Could not read what the position has earned\./);
+    // The sentence must not claim anything about the size of the fees.
+    assert.ok(!/\bno fees\b/i.test(failed));
+  });
+
+  it("says an unbound vault has nothing to harvest, which is a different claim", () => {
+    const unbound = pendingNote(view({positionBound: false, pendingKnown: false}));
+    assert.match(unbound, /^No position is bound to this vault yet/);
+    assert.notEqual(unbound, pendingNote(view({pendingKnown: false})));
+  });
+
+  it("says the accrued figures are not claimable yet", () => {
+    // The prose that stops the rows above it reading as a balance.
+    const known = pendingNote(view({pendingQuoteUsdc6: 1_000_000n}));
+    assert.match(known, /^Not claimable yet\./);
+    assert.equal(known, pendingNote(view()));
+  });
+});
+
+/* ----------------------------------------------------------------- wiring -- */
+
+describe("FeeClaimCard uses this module rather than a private copy", () => {
+  const src = readFileSync(new URL("../components/FeeClaimCard.tsx", import.meta.url), "utf8");
+
+  it("imports its decisions from lib/fees", () => {
+    for (const name of ["feeButton", "feeFigures", "pendingNote", "hasPending", "canClaim"]) {
+      assert.ok(src.includes(name), `FeeClaimCard no longer uses ${name}`);
+    }
+    assert.match(src, /from "@\/lib\/fees"/);
+  });
+
+  it("crosses the 1e12 boundary in exactly one place, and it is not here", () => {
+    // Every dollar the card prints comes back from feeFigures. A `toUsdc6` or a
+    // `formatUsd` reappearing in the component means somebody added a figure
+    // that bypassed the tested conversion, which is how a $5 balance renders as
+    // $5,000,000,000,000.
+    assert.ok(!src.includes("toUsdc6"), "component converts units itself again");
+    assert.ok(!src.includes("formatUsd"), "component formats dollars itself again");
+  });
+
+  it("holds no button labels of its own", () => {
+    // If a label literal comes back into the component, the state machine has
+    // two implementations and only one of them is tested.
+    for (const label of ["No fees to collect", "Cannot read fees", "Collect & claim"]) {
+      assert.ok(!src.includes(label), `label "${label}" was re-inlined into the component`);
+    }
+  });
+});

@@ -1,0 +1,745 @@
+import {before, test, type TestContext} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+
+import {createPublicClient, http, parseAbi} from "viem";
+
+import {arc, ARK_PORTAL, formatCompactUsd, formatTokenPrice} from "./arc.js";
+
+/* ------------------------------------------------------------------------- *
+ * Every route, loaded from a running dev server, asserted on what came back.
+ *
+ * WHY THIS FILE EXISTS. app/token/[address] once shipped a `const TOKEN` and a
+ * `PRICE_SERIES` of 25 invented hourly prices at the top of the file. The route
+ * is `[address]`, so it served those constants under ANY address: requesting
+ * /token/0x1111...1111, which holds no code, returned a token called "Forty
+ * Days", a $418,200 market cap, 1,247 holders and a price chart. It compiled,
+ * it typechecked, and it looked right on screen. Nothing in the repo could tell
+ * the difference between that page and a working one, because nothing in the
+ * repo ever loaded it.
+ *
+ * So the unit under test here is the RESPONSE, not a component. Every
+ * assertion below is a claim about bytes a browser would receive.
+ *
+ * WHAT IT DELIBERATELY DOES NOT DO. No browser driver. There is no CI in this
+ * repo to run one, an un-run test is worse than no test, and the class of
+ * defect being defended against is visible in the server HTML anyway: a
+ * fabricated market cap is fabricated before a single line of JavaScript runs.
+ *
+ * RUNNING IT
+ *   terminal 1:  npm run dev        (ark-web, port 3100)
+ *   terminal 2:  npx tsx --test lib/pages.test.ts
+ *
+ * With no server, every test SKIPS with the command to start one. A suite that
+ * fails loudly when a hand-started server is absent gets deleted by the third
+ * person who trips over it, and then the coverage goes with it.
+ *
+ * READ-ONLY, ALWAYS. GET requests and view calls. Nothing here signs, sends or
+ * broadcasts anything.
+ * ------------------------------------------------------------------------- */
+
+const BASE = process.env.ARK_TEST_BASE_URL ?? "http://127.0.0.1:3100";
+
+/// Set by the `before` hook when the server does not answer. Non-null means
+/// every test skips with this text.
+let SKIP: string | null = null;
+
+/// Dev-server first hits COMPILE the route, and /tokens serializes 544 rows.
+/// A default 10s would report a slow compile as a broken page.
+const FETCH_TIMEOUT_MS = 120_000;
+
+/// One fetch per path for the whole run. Several tests read the same page and
+/// re-requesting would triple the wall clock for no extra coverage.
+const cache = new Map<string, Promise<{status: number; html: string}>>();
+
+function get(path: string): Promise<{status: number; html: string}> {
+  let hit = cache.get(path);
+  if (!hit) {
+    hit = (async () => {
+      const res = await fetch(`${BASE}${path}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        // Ask for the document, not the RSC payload. Next serves a different
+        // body on an `rsc: 1` header and every assertion here is about the
+        // HTML a browser is handed on a cold navigation.
+        headers: {accept: "text/html"},
+      });
+      return {status: res.status, html: await res.text()};
+    })();
+    cache.set(path, hit);
+  }
+  return hit;
+}
+
+/* ------------------------------- extraction ------------------------------- */
+
+/**
+ * What a reader can actually see.
+ *
+ * Scripts go FIRST and this is the load-bearing step. Next inlines the whole
+ * RSC flight payload into `<script>` tags, and that payload legitimately
+ * contains the string "undefined" on every page in the app, 22 times on the
+ * board and 580 times on /tokens. A grep for "undefined" over raw HTML is
+ * therefore red on a perfectly clean page and green on nothing, which is the
+ * definition of an assertion that cannot fail usefully.
+ *
+ * Comments go before tags because React writes `<!-- -->` separators between
+ * adjacent text nodes: without stripping them, "block <!-- -->18,184,571"
+ * never matches /block 18,184,571/.
+ */
+function visible(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/// URL-bearing attribute values. `visible()` throws these away with the rest of
+/// the tag, and a broken href is exactly where a stray value lands: a row whose
+/// address failed to read links to /token/undefined, which renders "Not an
+/// address" and looks like the visitor mistyped.
+function urlAttributes(html: string): string[] {
+  return [...html.matchAll(/\b(?:href|src|srcSet|action|content)="([^"]*)"/g)].map((m) => m[1]);
+}
+
+/// Absent-state headings on /token/[address]. The route answers 200 for every
+/// well-formed address, so the STATUS says nothing about what it decided; the
+/// h1 is the only signal, and each of these four means something different.
+type TokenPageState = "ok" | "not-a-launch" | "not-an-address" | "unreadable";
+
+function tokenPageState(html: string): TokenPageState {
+  const v = visible(html);
+  if (v.includes("Not an Ark launch")) return "not-a-launch";
+  if (v.includes("Not an address")) return "not-an-address";
+  if (v.includes("Could not read this token")) return "unreadable";
+  return "ok";
+}
+
+/* --------------------------------- fixtures -------------------------------- */
+
+/// The Arc-wide token index, the same file app/tokens and app/arc-token read.
+/// Expected strings are computed FROM it rather than pasted, so regenerating
+/// the index does not turn this file red for a reason that is not a defect.
+type IndexToken = {
+  address: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  totalSupply: string;
+  priceUsdc6X18: string;
+  marketCapUsdc6: string;
+  liquidityUsdc6: string;
+  pool: string;
+  fee: number;
+};
+type ArcIndex = {
+  generatedAtBlock: string;
+  poolsScanned: number;
+  totalPriced?: number;
+  minLiquidityUsdc6?: string;
+  tokens: IndexToken[];
+};
+
+function loadIndex(): ArcIndex | null {
+  try {
+    return JSON.parse(
+      readFileSync(new URL("../public/arc-tokens.json", import.meta.url), "utf8"),
+    ) as ArcIndex;
+  } catch {
+    return null;
+  }
+}
+
+const INDEX = loadIndex();
+
+/// Rows per page in components/TokenIndex. Duplicated rather than exported,
+/// on purpose: importing the constant would make the pagination test agree
+/// with the component by construction and assert nothing.
+const ROWS_PER_PAGE = 50;
+
+/// An address that holds no code, so no read can ever succeed against it. The
+/// literal URL from the original defect.
+const NOWHERE = "0x1111111111111111111111111111111111111111";
+
+/// Every route this site serves, and the status each must answer with.
+const ROUTES: {path: string; status: number; what: string}[] = [
+  {path: "/", status: 200, what: "the board"},
+  {path: "/tokens", status: 200, what: "the Arc token index"},
+  {path: "/launches", status: 200, what: "the launch manifest"},
+  {path: "/create", status: 200, what: "the launch form"},
+  {path: "/docs", status: 200, what: "the docs"},
+  {path: "/terms", status: 200, what: "the terms"},
+  {path: "/privacy", status: 200, what: "the privacy notice"},
+  {path: `/token/${NOWHERE}`, status: 200, what: "an Ark token page"},
+  {path: `/arc-token/${NOWHERE}`, status: 200, what: "an indexed Arc token page"},
+  {path: "/no-such-page-at-all-xyz", status: 404, what: "the 404"},
+];
+
+/// What the two blanket sweeps run over: every route, PLUS the busiest data
+/// page on the site. ROUTES points both token routes at NOWHERE, which renders
+/// an absent state with no figures on it at all, so sweeping only ROUTES would
+/// check for stray numbers on the two pages that print none. The top index row
+/// prints a price, a market cap, a liquidity figure, a supply, a fee tier and
+/// creator-supplied text, which is where a stand-in would actually surface.
+/// Taken by position rather than by symbol so a reordered index still resolves.
+const SWEPT: string[] = [
+  ...ROUTES.map((r) => r.path),
+  ...(INDEX?.tokens[0] ? [`/arc-token/${INDEX.tokens[0].address}`] : []),
+];
+
+before(async () => {
+  try {
+    const res = await fetch(`${BASE}/`, {signal: AbortSignal.timeout(15_000)});
+    if (!res.ok) SKIP = `dev server at ${BASE} answered ${res.status} on /, not 200`;
+    else await res.text();
+  } catch (err) {
+    SKIP =
+      `no dev server at ${BASE}. Start one with "npm run dev" in ark-web ` +
+      `(port 3100), or set ARK_TEST_BASE_URL. (${(err as Error).message})`;
+  }
+  // Warm every route in parallel so the dev server's on-demand compiles happen
+  // once, concurrently, instead of serially inside whichever test got there
+  // first and then reads as that test being slow.
+  if (!SKIP) await Promise.allSettled(SWEPT.map((path) => get(path)));
+});
+
+/* ------------------------------ 0. it answers ----------------------------- */
+
+test("every route answers with its own status, and none 500s", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  for (const route of ROUTES) {
+    const {status} = await get(route.path);
+    assert.equal(status, route.status, `${route.path} (${route.what}) answered ${status}`);
+  }
+});
+
+test("every route carries a real <title>", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  for (const route of ROUTES) {
+    const {html} = await get(route.path);
+    const title = html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+    // A page that lost its metadata renders the layout default or an empty
+    // tag, and both look fine on screen while every share of the link is
+    // untitled.
+    assert.ok(title.trim().length > 0, `${route.path} served an empty <title>`);
+    assert.ok(
+      !/undefined|NaN|\[object/.test(title),
+      `${route.path} title is "${title}"`,
+    );
+  }
+});
+
+/* ------------- 1. the defect this file was written to make loud ------------ */
+
+test("an address that does not exist gets no numbers at all", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const {status, html} = await get(`/token/${NOWHERE}`);
+  const v = visible(html);
+
+  assert.equal(status, 200);
+  assert.equal(
+    tokenPageState(html),
+    "not-a-launch",
+    "the Portal has no launch record for 0x1111..., so this must be the not-a-launch state",
+  );
+
+  // The literal fabrications. Named one by one because each was on screen.
+  for (const invented of ["Forty Days", "FORTY", "FLOOD", "1,247", "418,200"]) {
+    assert.ok(
+      !v.includes(invented),
+      `/token/${NOWHERE} rendered "${invented}". That is another token's ` +
+        `invented data served under an address that holds no code.`,
+    );
+  }
+
+  // No chart, by any means of drawing one. The old page drew 25 invented
+  // hourly prices here.
+  assert.ok(!/<canvas\b/i.test(html), "a canvas on a page with nothing to plot");
+  assert.ok(
+    !/<(?:polyline|path)\b[^>]*\bclass="[^"]*chart/i.test(html),
+    "an SVG chart on a page with nothing to plot",
+  );
+
+  // And no measurements of any kind. This is the assertion that survives a
+  // rename: whatever the labels are called, a page about an address we cannot
+  // read must not print a cap, a liquidity figure or a 24h move.
+  for (const label of ["Market cap", "Liquidity", "24h", "Holders", "Supply"]) {
+    assert.ok(
+      !v.includes(label),
+      `/token/${NOWHERE} rendered a "${label}" stat for an address with no code`,
+    );
+  }
+});
+
+test("a /token miss is noindex, because it answers 200 over an unbounded URL space", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  // app/token/[address]/page.tsx justifies answering 200 for any well-formed
+  // address by pointing at this tag. A comment claiming behaviour the code
+  // lacks is this repo's most common defect, so the claim is checked. The tag
+  // lives in <head>, which visible() discards, hence the raw match.
+  for (const path of [`/token/${NOWHERE}`, "/token/not-an-address"]) {
+    const {html} = await get(path);
+    const robots = html.match(/<meta name="robots" content="([^"]*)"/)?.[1] ?? "";
+    assert.match(
+      robots,
+      /noindex/,
+      `${path} answers 200 with robots="${robots}". Without noindex this route ` +
+        `offers a search engine an infinite supply of soft-404s.`,
+    );
+  }
+});
+
+test("a malformed address is told so, and is not read as a token", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const {status, html} = await get("/token/0xdeadbeef");
+  assert.equal(status, 200);
+  assert.equal(tokenPageState(html), "not-an-address");
+  assert.match(visible(html), /0x followed by 40 hexadecimal characters/);
+});
+
+test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const {html} = await get("/");
+  const links = [...new Set(urlAttributes(html).filter((h) => /^\/token\/0x/i.test(h)))];
+
+  assert.ok(links.length > 0, "the board linked to no token pages at all");
+
+  // The cross-check, and the reason this is the strongest assertion in the
+  // file: it matches no copy and can be satisfied by no wording. It asks the
+  // site whether it agrees with itself. /token/[address] resolves through
+  // ArkPortal.launches(), which is the only authority on what The Ark
+  // launched, so a card whose own link renders "Not an Ark launch" is a card
+  // for a token that does not exist.
+  const states = await Promise.all(
+    links.map(async (href) => [href, tokenPageState((await get(href)).html)] as const),
+  );
+  const invented = states.filter(([, s]) => s === "not-a-launch");
+  const unread = states.filter(([, s]) => s === "unreadable");
+
+  assert.equal(
+    unread.length,
+    0,
+    `the chain read failed for ${unread.length} of ${links.length} board links, so ` +
+      `this run cannot tell invented tokens from real ones. Check the Arc RPC.`,
+  );
+  assert.deepEqual(
+    invented.map(([h]) => h),
+    [],
+    `${invented.length} of ${links.length} tokens on the board do not exist: ` +
+      `their own /token pages answer "Not an Ark launch". app/page.tsx serves ` +
+      `BOARD_TOKENS, a hardcoded array, which is the same defect /token was ` +
+      `rebuilt to remove. Fix: read the board from ArkPortal.allTokens().`,
+  );
+});
+
+test("a market cap that cannot be checked says on the page that it is invented", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  // The rule, and it has to be stated carefully or it turns into a test that
+  // breaks the day the site starts working: a page may print market caps if
+  // either they can be checked, meaning every token it links to resolves to a
+  // real Ark launch, or it admits in the served HTML that they are made up.
+  // What it may not do is print confident dollar figures that are neither.
+  //
+  // /launches admits it: "Placeholder manifest. No contracts are wired to this
+  // page yet, so every number below is made up." / does not, and the source
+  // comment on app/page.tsx saying PLACEHOLDER DATA is worth exactly nothing
+  // to a visitor.
+  const DISCLOSED = /placeholder|made up|not wired|no contracts are wired|example data/i;
+
+  for (const path of ["/", "/launches"]) {
+    const {html} = await get(path);
+    const v = visible(html);
+
+    // Only pages that actually print money figures are held to this.
+    if (!(/Market ?cap/i.test(v) && /\$[\d,.]+[KMBT]?\b/.test(v))) continue;
+
+    const links = [...new Set(urlAttributes(html).filter((h) => /^\/token\/0x/i.test(h)))];
+    const states = await Promise.all(
+      links.map(async (href) => tokenPageState((await get(href)).html)),
+    );
+    // Backed by the chain: nothing to disclose. This branch is what keeps the
+    // assertion alive after the board is wired up, instead of demanding the
+    // word "placeholder" on a page of real prices.
+    if (links.length > 0 && states.every((s) => s === "ok")) continue;
+
+    assert.match(
+      v,
+      DISCLOSED,
+      `${path} prints market caps that lead nowhere real and does not say so. ` +
+        `${links.length} token links, ${states.filter((s) => s === "ok").length} of ` +
+        `which resolve to an Ark launch.`,
+    );
+  }
+});
+
+/* --------------- 2. the index states its own limits, in words -------------- */
+
+test("/tokens names its liquidity floor, its denominator and its as-of block", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+  if (!INDEX) return t.skip("public/arc-tokens.json is missing; run npm run index:arc");
+
+  const v = visible((await get("/tokens")).html);
+
+  // The floor. Without it the table sorts fabrications to the very top: the
+  // unfiltered scan led with a token priced off $1.64 of liquidity.
+  const floor = INDEX.minLiquidityUsdc6
+    ? `$${(Number(BigInt(INDEX.minLiquidityUsdc6)) / 1e6).toLocaleString("en-US")}`
+    : "$100";
+  assert.ok(
+    v.includes(`pools holding at least ${floor}`),
+    `/tokens does not state its ${floor} liquidity floor`,
+  );
+
+  // The denominator. 544 rows out of 5,527 priced is a very different claim
+  // from 544 rows, and only one of them is true.
+  if (INDEX.totalPriced) {
+    assert.ok(
+      v.includes(`of ${INDEX.totalPriced.toLocaleString("en-US")} priced`),
+      `/tokens shows ${INDEX.tokens.length} tokens without saying it is out of ` +
+        `${INDEX.totalPriced}, which reads as the whole chain`,
+    );
+  }
+
+  // The as-of block. A market-cap table with no as-of block reads as live, and
+  // this one is a periodic scan.
+  const block = Number(INDEX.generatedAtBlock).toLocaleString("en-US");
+  assert.ok(v.includes(`block ${block}`), `/tokens does not state the block it was scanned at`);
+
+  // NOT asserted: "indexed 3h ago". components/IndexAge is a client component
+  // returning null until mounted, so it is absent from the server HTML by
+  // design and an assertion on it could never pass over HTTP.
+});
+
+test("/tokens prices the top row by value, so a 1e12 slip cannot pass", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+  if (!INDEX || INDEX.tokens.length === 0) return t.skip("no index to compare against");
+
+  const v = visible((await get("/tokens")).html);
+  const top = INDEX.tokens[0];
+
+  // On Arc the gas token IS USDC: native at 18dp and the ERC-20 view at 6dp
+  // are one balance exactly 1e12 apart. Rendering the wrong one turns $2 into
+  // $2,000,000, and it looks entirely plausible, so it has to be caught by
+  // value rather than by shape.
+  assert.ok(
+    v.includes(formatTokenPrice(top.priceUsdc6X18)),
+    `top row price is not ${formatTokenPrice(top.priceUsdc6X18)}, the index value ` +
+      `for ${top.symbol} run through lib/arc`,
+  );
+  assert.ok(
+    v.includes(formatCompactUsd(BigInt(top.marketCapUsdc6))),
+    `top row market cap is not ${formatCompactUsd(BigInt(top.marketCapUsdc6))}`,
+  );
+  assert.ok(
+    v.includes(formatCompactUsd(BigInt(top.liquidityUsdc6))),
+    `top row liquidity is not ${formatCompactUsd(BigInt(top.liquidityUsdc6))}`,
+  );
+});
+
+/* ---------------- 5. pagination states the total, not implies it ----------- */
+
+test("/tokens states its true total rather than leaving it to be inferred", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+  if (!INDEX) return t.skip("public/arc-tokens.json is missing; run npm run index:arc");
+
+  const v = visible((await get("/tokens")).html);
+  const total = INDEX.tokens.length;
+  const lastPage = Math.ceil(total / ROWS_PER_PAGE);
+
+  // An earlier build shipped the top 300 of 543 and said so. Once a table
+  // paginates, a stated cap turns into a confident lie: "page 6 of 6" with 243
+  // rows missing and a search box that quietly cannot find them.
+  const stated = v.match(/([\d,]+) tokens · showing ([\d,]+)-([\d,]+)/);
+  assert.ok(stated, "/tokens does not print a 'N tokens · showing X-Y' summary");
+
+  const [, statedTotal, from, to] = stated;
+  // The one comparison that matters, and it catches an inferred total whether
+  // or not the inference happens to land on a round number. An earlier build
+  // shipped the top 300 of 543 and said so in the UI; once a table paginates,
+  // a stated cap stops being a limit and becomes a confident lie, "page 6 of
+  // 6" with 243 rows missing and a search box that quietly cannot find them.
+  assert.equal(
+    statedTotal,
+    total.toLocaleString("en-US"),
+    `/tokens says ${statedTotal} tokens; the index holds ${total}`,
+  );
+  assert.equal(from, "1");
+  assert.equal(
+    Number(to.replace(/,/g, "")),
+    Math.min(ROWS_PER_PAGE, total),
+    "page 1 does not end where a page of rows ends",
+  );
+
+  // Deliberately NOT asserted: that the stated total differs from lastPage x
+  // ROWS_PER_PAGE. It does today, 544 against 550, and it would read as proof
+  // the number was counted rather than inferred. But one index in fifty lands
+  // on an exact multiple of the page size, and on that scan a page behaving
+  // perfectly would fail. The equality above already catches an inferred
+  // total, round number or not.
+  assert.ok(
+    v.includes(`page 1 of ${lastPage}`),
+    `/tokens does not say "page 1 of ${lastPage}" for ${total} rows`,
+  );
+
+  // Every row reaches the browser, not a top slice. The last page has to be
+  // reachable for the count above to mean anything. Scoped to the strip
+  // between Prev and Next: `v.includes("11")` would be satisfied by any price
+  // on the page and would assert nothing at all.
+  const strip = v.match(/\bPrev\b(.*?)\bNext\b/)?.[1] ?? "";
+  assert.ok(
+    strip.split(/\s+/).includes(String(lastPage)),
+    `the pagination strip is "${strip.trim()}" and offers no way to reach page ${lastPage}`,
+  );
+});
+
+/* --------- 3. the risk gate cannot hide the documents it points at --------- */
+
+test("/terms and /privacy are served in full, gate or no gate", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const terms = visible((await get("/terms")).html);
+  assert.match(terms, /The Ark is software, not a broker, a bank, or an adviser/);
+  assert.match(terms, /We never take custody/);
+  assert.match(terms, /Anyone can launch here/);
+  assert.ok(terms.length > 2_000, `/terms served only ${terms.length} characters of text`);
+
+  const privacy = visible((await get("/privacy")).html);
+  assert.match(privacy, /no sign-up, no login/);
+  assert.match(privacy, /ark:risk/);
+  assert.ok(privacy.length > 1_500, `/privacy served only ${privacy.length} characters of text`);
+});
+
+test("the risk gate exempts the two routes it links to", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  // The gate is a client-side overlay: it is absent from every server render
+  // by design, so HTTP cannot observe whether it would cover /terms. The
+  // exemption set is the thing that decides, so the exemption set is what is
+  // checked. A consent dialog whose own Terms link opens a blurred, scroll-
+  // locked page behind the dialog is a dialog nobody can read before accepting.
+  const src = readFileSync(new URL("../components/RiskGate.tsx", import.meta.url), "utf8");
+  const open = src.match(/OPEN_ROUTES\s*=\s*new Set\(\[([^\]]*)\]\)/)?.[1] ?? "";
+  for (const route of ["/terms", "/privacy"]) {
+    assert.ok(
+      open.includes(`"${route}"`),
+      `RiskGate.OPEN_ROUTES does not exempt ${route}, so the gate covers the ` +
+        `document its own checkbox asks the visitor to accept`,
+    );
+  }
+});
+
+/* ------- 4. no stand-in numbers and no leaked JavaScript on any route ------ */
+
+test("no route renders NaN, undefined, Infinity or a $0.00 stand-in", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const forbidden: [string, RegExp][] = [
+    ["NaN", /\bNaN\b/],
+    ["undefined", /\bundefined\b/],
+    ["Infinity", /\bInfinity\b/],
+    ["[object Object]", /\[object \w+\]/],
+    // (?!\d) matters and is not pedantry: "$0.002024" is a real Architects
+    // price and contains "$0.00". Without the lookahead this assertion fires
+    // on 50 correct rows of /tokens, gets suppressed as noise, and then never
+    // catches the one real "$0.00" it exists for.
+    ["$0.00 stand-in", /\$0\.00(?!\d)/],
+  ];
+
+  for (const path of SWEPT) {
+    const v = visible((await get(path)).html);
+    for (const [label, re] of forbidden) {
+      const hit = v.match(re);
+      assert.equal(
+        hit,
+        null,
+        `${path} renders "${label}" to the reader: ` +
+          `...${v.slice(Math.max(0, (hit?.index ?? 0) - 70), (hit?.index ?? 0) + 70)}...`,
+      );
+    }
+  }
+});
+
+test("no route builds a link or an image URL out of a missing value", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  // visible() drops attributes with the rest of the tag, and href is where a
+  // missing address most often surfaces: /token/undefined answers 200 with
+  // "Not an address", which blames the visitor for the site's own gap.
+  for (const path of SWEPT) {
+    const {html} = await get(path);
+    for (const value of urlAttributes(html)) {
+      assert.ok(
+        !/\b(?:undefined|NaN|Infinity|null)\b|\[object/.test(value),
+        `${path} emitted the URL "${value}"`,
+      );
+    }
+  }
+});
+
+/* ------------- the indexed-token page, checked by value not shape ---------- */
+
+test("/arc-token renders the index's own numbers, not a rescaled copy", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+  const row = INDEX?.tokens.find((x) => x.symbol === "Architects");
+  if (!row) return t.skip("Architects is not in the current index");
+
+  const {status, html} = await get(`/arc-token/${row.address}`);
+  const v = visible(html);
+  assert.equal(status, 200);
+
+  assert.ok(v.includes(formatTokenPrice(row.priceUsdc6X18)), "price is not the index price");
+  assert.ok(
+    v.includes(formatCompactUsd(BigInt(row.marketCapUsdc6))),
+    "market cap is not the index market cap",
+  );
+  assert.ok(
+    v.includes(formatCompactUsd(BigInt(row.liquidityUsdc6))),
+    "liquidity is not the index liquidity",
+  );
+  assert.ok(
+    v.includes(`block ${Number(INDEX!.generatedAtBlock).toLocaleString("en-US")}`),
+    "no as-of block beside a market cap",
+  );
+
+  // The page must never imply we vouch for a token we merely scanned.
+  assert.match(v, /The Ark did not launch this token/);
+});
+
+test("the rendered price sits where a dollar price sits, not 1e12 away", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+  const row = INDEX?.tokens.find((x) => x.symbol === "Architects");
+  if (!row) return t.skip("Architects is not in the current index");
+
+  const v = visible((await get(`/arc-token/${row.address}`)).html);
+
+  // Parsed back OUT of the page, deliberately. Comparing against the index run
+  // through lib/arc would still pass if lib/arc itself carried the 1e12 error,
+  // and that formatter is exactly what this is defending. The band comes from
+  // a figure verified live against the Architects pool: $1 buys 489.37 at
+  // $0.002024. Two orders of magnitude of slack either side, which still
+  // leaves a 1e12 slip nine orders outside it.
+  const printed = v.match(/Price \$([\d,.]+)/)?.[1];
+  assert.ok(printed, "/arc-token printed no price at all");
+  const price = Number(printed!.replace(/,/g, ""));
+  assert.ok(
+    price > 0.0001 && price < 0.1,
+    `Architects rendered at $${printed}. A price outside $0.0001..$0.1 means the ` +
+      `18dp native and 6dp ERC-20 USDC scales were crossed somewhere.`,
+  );
+
+  // An independent cross-check on the cap, computed only from numbers the page
+  // itself printed: price x supply must be the market cap. 0.002024 x 1e9 is
+  // $2.02M, which is what "$2.0M" says. A scale error in either figure alone
+  // breaks this even if the band above still passes.
+  const cap = v.match(/Market cap \$([\d.]+)([KMBT])/);
+  assert.ok(cap, "/arc-token printed no market cap");
+  const mult: Record<string, number> = {K: 1e3, M: 1e6, B: 1e9, T: 1e12};
+  const capUsd = Number(cap![1]) * mult[cap![2]];
+  const supply = Number(BigInt(row.totalSupply) / 10n ** BigInt(row.decimals));
+  const ratio = capUsd / (price * supply);
+  assert.ok(
+    ratio > 0.95 && ratio < 1.05,
+    `market cap $${capUsd} is not price $${price} x supply ${supply} ` +
+      `(off by ${ratio.toFixed(3)}x)`,
+  );
+});
+
+/* ------------------------- the launch form's money ------------------------ */
+
+test("/create states the launch terms it commits the operator to", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const v = visible((await get("/create")).html);
+  // These four are what someone reads immediately before paying gas to launch.
+  // A blank or a zero here is a number the operator would discover afterwards.
+  for (const fact of ["1,000,000,000", "$2,500", "$69,000", "Supply", "Opening valuation", "Bond milestone"]) {
+    assert.ok(v.includes(fact), `/create does not state "${fact}"`);
+  }
+  assert.match(v, /gas is paid in USDC|On Arc, gas is paid in USDC/);
+});
+
+/* -------------------------- the docs and the 404 -------------------------- */
+
+test("/docs explains graduation and the USDC gas token", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const v = visible((await get("/docs")).html);
+  assert.match(v, /bonding curve/i);
+  assert.match(v, /graduate/i);
+  // The single fact most likely to be assumed away by anyone porting code from
+  // the potato.fm side of this repo, where the gas token is not the quote
+  // token.
+  assert.match(v, /on Arc the gas token itself is USDC/i);
+});
+
+test("a path that does not exist 404s and says so", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  const {status, html} = await get("/no-such-page-at-all-xyz");
+  const v = visible(html);
+  assert.equal(status, 404);
+  assert.match(v, /You missed the boat/);
+  // The escape routes are the only load-bearing part of a 404.
+  const hrefs = urlAttributes(html);
+  assert.ok(hrefs.includes("/"), "the 404 offers no way back to the board");
+});
+
+/* ---------------- the launch-day page, which nothing else covers ---------- */
+
+test("a real Ark launch renders its own page end to end", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  // Read-only. ArkPortal.allTokens is a public array, so index 0 reverts when
+  // nothing has launched.
+  let launched: string | null = null;
+  try {
+    const client = createPublicClient({chain: arc, transport: http()});
+    launched = await client.readContract({
+      address: ARK_PORTAL,
+      abi: parseAbi(["function allTokens(uint256) view returns (address)"]),
+      functionName: "allTokens",
+      args: [0n],
+    });
+  } catch {
+    launched = null;
+  }
+
+  if (!launched) {
+    // Not a failure, and the message is the point: as of writing, ArkPortal at
+    // ARK_PORTAL has launched zero tokens, so the `ok` branch of
+    // /token/[address] - the one that renders market cap, taxes, dividends and
+    // the fee-claim card, the page the operator will look at on launch day -
+    // has never been rendered against a real launch by anything, including
+    // this file. This test starts running by itself the moment that changes.
+    return t.skip(
+      `ArkPortal ${ARK_PORTAL} has no launches yet (or the Arc RPC is ` +
+        `unreachable), so the live token page cannot be exercised.`,
+    );
+  }
+
+  const {status, html} = await get(`/token/${launched}`);
+  const v = visible(html);
+  assert.equal(status, 200);
+  assert.equal(
+    tokenPageState(html),
+    "ok",
+    `/token/${launched} is a real Ark launch but rendered an absent state`,
+  );
+  for (const stat of ["Market cap", "Liquidity", "Supply", "Bond milestone", "Taxes"]) {
+    assert.ok(v.includes(stat), `the live token page is missing its "${stat}" stat`);
+  }
+  // Fee claiming is half of what the operator asked to be sure about, and the
+  // card resolves its own locker through the Portal.
+  assert.match(v, /fees|Fees/, "no fee section on a live launch page");
+  // Whatever it shows, it must not be a stand-in.
+  assert.ok(!/\bundefined\b|\bNaN\b/.test(v), "the live token page rendered a missing value");
+});

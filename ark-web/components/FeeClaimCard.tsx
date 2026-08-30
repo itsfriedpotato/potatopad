@@ -3,7 +3,17 @@
 import {useCallback, useEffect, useState} from "react";
 import {formatUnits, parseAbi, type Address} from "viem";
 
-import {formatUsd, toUsdc6} from "@/lib/arc";
+import {
+  anyParked,
+  canClaim,
+  feeButton,
+  feeFigures,
+  hasPending,
+  isCreator as isCreatorOf,
+  pct,
+  pendingNote,
+  type LockerView,
+} from "@/lib/fees";
 import {publicClient, walletClient} from "@/lib/swap";
 
 // Re-exported so existing importers keep working. The definition moved to
@@ -52,49 +62,13 @@ const lockerAbi = parseAbi([
   "function quoteIsToken0() view returns (bool)",
 ]);
 
-const BPS = 10_000n;
-
-/**
- * Everything the card needs about one launch's locker.
- *
- * THE UNIT SUFFIXES ARE LOAD-BEARING. Two scales meet in this component and they
- * are 1e12 apart:
- *
- *   - `...Usdc6`     the 6dp ERC-20 view at 0x3600, which is what the pool pays
- *                    the position in and what {formatUsd} expects.
- *   - `...Native18`  Arc's native balance, which is the SAME money at 1e12 the
- *                    size. `ArkFeeLocker.claimableNative18` is native, and the
- *                    field says so in its own name.
- *
- * A native figure handed to {formatUsd} without {toUsdc6} renders a trillion
- * times too large. Nothing here mixes the two without a conversion on the line.
- */
-type LockerView = {
-  locker: Address;
-  /// From the locker, not the Portal. They agree, but the locker is what pays.
-  creator: Address;
-  treasury: Address;
-  treasuryBps: number;
-  /// False when `positionId == 0`, i.e. the position was never bound and
-  /// {collect} reverts. Distinct from "accrued nothing", and shown differently.
-  positionBound: boolean;
-  /// Whether the two pending figures below actually came back. THREE outcomes,
-  /// not two: a bound position that accrued nothing, a position that was never
-  /// bound, and a harvest simulation that did not complete. The last one must
-  /// never render as zero - "no fees have accrued" on the strength of a call
-  /// that failed is exactly the lie this card exists to not tell.
-  pendingKnown: boolean;
-  /// Quote leg accrued in the Uniswap position and NOT yet harvested. Nobody can
-  /// claim this: it is still in the pool. USDC 6dp.
-  pendingQuoteUsdc6: bigint;
-  /// Launched-token leg accrued in the position. Burned by {collect}, never paid
-  /// to anyone. Token 18dp.
-  pendingTokenRaw18: bigint;
-  /// Parked in the locker because a direct payment failed. Native 18dp.
-  parkedCreatorNative18: bigint;
-  parkedTreasuryNative18: bigint;
-};
-
+/// `LockerView` - everything the card needs about one launch's locker - lives in
+/// `lib/fees.ts` along with every decision made from it: the treasury/creator
+/// split, the 1e12 native/6dp boundary, the button state machine and the three
+/// pending-note states. They are pure functions with a test file, because each
+/// of them is a statement about somebody's money that was previously only
+/// checkable by connecting a wallet and looking. This component reads the chain
+/// and renders; it does not decide.
 type Status =
   /// The address is unset or nothing is deployed at it. Today's state.
   | {kind: "unconfigured"}
@@ -105,27 +79,8 @@ type Status =
   | {kind: "unreadable"}
   | {kind: "ready"; view: LockerView};
 
-/// Sub-cent amounts round to "$0.00" through {formatUsd}, which reads as "there
-/// is nothing here" when there is. Name the smallness instead, the same way
-/// {formatCompactUsd} names its own floor.
-function usd(amountUsdc6: bigint): string {
-  if (amountUsdc6 > 0n && amountUsdc6 < 10_000n) return "<$0.01";
-  return formatUsd(amountUsdc6, 2);
-}
-
 function short(a: Address) {
   return `${a.slice(0, 6)}...${a.slice(-4)}`;
-}
-
-/// Basis points as a percentage, with a decimal ONLY where the value needs one.
-///
-/// `lockerTreasuryBps` is set per deployment anywhere in 0..10000 and nothing
-/// rounds it to a whole percent - `DeployArkInfra` only bounds it by
-/// `ArkConstants.BPS` - so a fixed zero-decimal render prints 250 bps as "3%"
-/// beside the exact dollar figure that 2.5% produced, and the two disagree on a
-/// card whose whole argument is that its numbers are the real ones.
-function pct(bps: number): string {
-  return `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 1)}%`;
 }
 
 /* --------------------------------- pieces --------------------------------- */
@@ -353,21 +308,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   const view = status?.kind === "ready" ? status.view : null;
 
-  // `collect()` succeeds on an empty position by design - keepers call it
-  // speculatively and a revert would turn "nothing to do" into a failed
-  // transaction. That makes the UI the only thing standing between a visitor and
-  // a transaction that costs gas and moves nothing, so the button is disabled
-  // rather than optimistic. Both legs count: a zero quote side with a non-zero
-  // token side still has a burn to perform.
-  const hasPending =
-    !!view &&
-    view.positionBound &&
-    view.pendingKnown &&
-    (view.pendingQuoteUsdc6 > 0n || view.pendingTokenRaw18 > 0n);
-  const yours = yoursNative18 ?? 0n;
-  const canClaim = yours > 0n;
-  const isCreator =
-    !!account && !!view && account.toLowerCase() === view.creator.toLowerCase();
+  // All three from lib/fees, which is where the reasoning behind each of them
+  // now lives beside a test that can fail.
+  const pending = hasPending(view);
+  const claimable = canClaim(yoursNative18);
+  const isCreator = isCreatorOf(view, account);
 
   const run = useCallback(async () => {
     if (!account || !view) return;
@@ -377,7 +322,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       const wc = walletClient();
       const pc = publicClient();
 
-      if (hasPending) {
+      if (pending) {
         setBusy("Collecting");
         const hash = await wc.writeContract({
           account,
@@ -421,7 +366,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     } finally {
       setBusy(null);
     }
-  }, [account, view, hasPending, load, loadYours]);
+  }, [account, view, pending, load, loadYours]);
 
   /* ------------------------------- states ------------------------------- */
 
@@ -507,28 +452,12 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   const v = status.view;
 
-  // The split, computed exactly as `_splitQuote` computes it: in 6dp FIRST, then
-  // the remainder to the creator. Multiplying twice, or scaling to native before
-  // splitting, produces figures the contract will not actually pay.
-  const pendingTreasuryUsdc6 = (v.pendingQuoteUsdc6 * BigInt(v.treasuryBps)) / BPS;
-  const pendingCreatorUsdc6 = v.pendingQuoteUsdc6 - pendingTreasuryUsdc6;
-  const anyParked = v.parkedCreatorNative18 > 0n || v.parkedTreasuryNative18 > 0n;
-
-  // `hasPending` folds "nothing accrued" together with "the harvest read did not
-  // complete", because both must disable the crank. The LABEL must not fold
-  // them: "No fees to collect" is a positive claim about the fees, and making it
-  // on the strength of a call that failed is the one thing this card exists not
-  // to do. The prose above already withholds the figures; the button agrees with
-  // it here rather than contradicting it.
-  const pendingUnreadable = v.positionBound && !v.pendingKnown;
-
-  let label: string;
-  if (busy) label = busy + "...";
-  else if (!hasPending && !canClaim)
-    label = pendingUnreadable ? "Cannot read fees" : "No fees to collect";
-  else if (!hasPending) label = "Claim your fees";
-  else if (isCreator || canClaim) label = "Collect & claim";
-  else label = "Collect fees";
+  // Five separate figures and NO TOTAL. `feeFigures` is the only thing that
+  // converts anything to dollars here, so the 1e12 native/6dp boundary is
+  // crossed in one tested place instead of at four call sites, and the two piles
+  // of money cannot be added together on the way to the screen.
+  const figures = feeFigures(v, yoursNative18);
+  const btn = feeButton({view: v, account, yoursNative18, busy});
 
   return (
     <Shell>
@@ -538,17 +467,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           <div className="mt-3 space-y-2">
             {/* Deliberately NOT summed with anything below. This money has not
                 moved yet and nobody can claim it until someone runs collect. */}
-            <Row label="Creator's share" value={usd(pendingCreatorUsdc6)} />
-            <Row label={`Treasury (${pct(v.treasuryBps)})`} value={usd(pendingTreasuryUsdc6)} />
+            <Row label="Creator's share" value={figures.earnedCreator} />
+            <Row label={`Treasury (${pct(v.treasuryBps)})`} value={figures.earnedTreasury} />
           </div>
         )}
-        <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">
-          {!v.positionBound
-            ? "No position is bound to this vault yet, so there is nothing to harvest."
-            : !v.pendingKnown
-              ? "Could not read what the position has earned. The figures are withheld rather than shown as zero, and collecting is disabled until the read succeeds."
-              : "Not claimable yet. Collect moves it out of the pool and pays both sides in the same transaction."}
-        </p>
+        <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">{pendingNote(v)}</p>
         {v.pendingKnown && v.pendingTokenRaw18 > 0n && (
           <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
             The fees also include{" "}
@@ -561,13 +484,13 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         )}
       </div>
 
-      {anyParked && (
+      {anyParked(v) && (
         <div className="mt-5 border-t border-line pt-5">
           <Eyebrow>Parked in the vault</Eyebrow>
           <div className="mt-3 space-y-2">
-            {/* Native 18dp on the way in, so toUsdc6 before formatUsd. */}
-            <Row label="Creator" value={usd(toUsdc6(v.parkedCreatorNative18))} />
-            <Row label="Treasury" value={usd(toUsdc6(v.parkedTreasuryNative18))} />
+            {/* Native 18dp on the way in. `feeFigures` did the 1e12 conversion. */}
+            <Row label="Creator" value={figures.parkedCreator} />
+            <Row label="Treasury" value={figures.parkedTreasury} />
           </div>
           <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">
             A collect could not pay these directly, so they wait here. Only the wallet they belong
@@ -580,11 +503,13 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         <Eyebrow>Yours</Eyebrow>
         {account ? (
           <>
-            <p className="mt-2 text-[20px] leading-none tabular-nums text-bone">
-              {yoursNative18 === null ? "-" : usd(toUsdc6(yoursNative18))}
-            </p>
+            {/* The connected wallet's own parked balance and NOTHING else. The
+                money above is still in the pool: adding it here would tell a
+                creator they can withdraw what nobody has harvested yet, which is
+                what the sibling HarvestCard does. */}
+            <p className="mt-2 text-[20px] leading-none tabular-nums text-bone">{figures.yours}</p>
             <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
-              {canClaim
+              {claimable
                 ? `Waiting for ${short(account)} to withdraw.`
                 : isCreator
                   ? "Nothing parked, which is the normal state. Collect pays your share straight to your wallet."
@@ -615,14 +540,14 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         </a>
       )}
 
-      {account ? (
+      {btn.action !== "connect" ? (
         <button
           type="button"
           onClick={() => void run()}
-          disabled={busy !== null || (!hasPending && !canClaim)}
+          disabled={btn.disabled}
           className={`mt-5 w-full rounded-[6px] bg-gold py-3 text-[14px] font-medium text-gold-on transition-colors hover:bg-gold-hi disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
         >
-          {label}
+          {btn.label}
         </button>
       ) : (
         <button
@@ -630,11 +555,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           onClick={() => void connect()}
           className={`mt-5 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold transition-colors hover:border-gold hover:text-gold-hi ${FOCUS}`}
         >
-          Connect wallet
+          {btn.label}
         </button>
       )}
 
-      {account && hasPending && !isCreator && !canClaim && (
+      {account && pending && !isCreator && !claimable && (
         // The permissionless crank, labelled so a visitor understands what they
         // are doing. Nothing here pays them; they are pushing somebody else's
         // fees out of the pool and paying the gas to do it.
