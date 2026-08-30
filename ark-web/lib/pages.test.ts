@@ -38,6 +38,11 @@ import {arc, ARK_PORTAL} from "./arc.js";
  * fails loudly when a hand-started server is absent gets deleted by the third
  * person who trips over it, and then the coverage goes with it.
  *
+ * Do NOT run `next build` while these are running. The build rewrites .next
+ * underneath the dev server, which then serves a page or two without their
+ * metadata, and the failure that comes back is "every route carries a real
+ * <title>" - a real-looking red with nothing behind it. Observed, not feared.
+ *
  * READ-ONLY, ALWAYS. GET requests and view calls. Nothing here signs, sends or
  * broadcasts anything.
  * ------------------------------------------------------------------------- */
@@ -367,6 +372,30 @@ test("every route carries a real <title>", async (t: TestContext) => {
     assert.ok(
       !/undefined|NaN|\[object/.test(title),
       `${route.path} title is "${title}"`,
+    );
+
+    // The head/body separation that every other assertion in this file rests
+    // on, stated as an invariant so a later edit to visible() cannot quietly
+    // undo it. It held for a while and then did not: `<title>` is text, so
+    // before the <head> strip the title was the FIRST thing in visible(), and
+    // any `v.includes("...")` matching it passed without reading the body.
+    // Mutation-tested - the 404's <h1> was replaced and this file stayed green
+    // off metadata.title alone.
+    //
+    // Checked per route rather than once, because the strip is one non-global
+    // lazy match: a route that somehow served two </head> would end it early
+    // and leak the rest of the head straight back in.
+    assert.equal(
+      (html.match(/<\/head>/gi) ?? []).length,
+      1,
+      `${route.path} served ${(html.match(/<\/head>/gi) ?? []).length} </head> tags; ` +
+        `visible() strips one lazily and would leak <head> text into the body`,
+    );
+    assert.ok(
+      !visible(html).startsWith(title.trim()),
+      `${route.path}: visible() begins with the page title, so it is returning ` +
+        `<head> text and every includes() assertion in this file can pass on ` +
+        `metadata while the body renders anything at all`,
     );
   }
 });
