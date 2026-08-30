@@ -307,31 +307,35 @@ export default function BoardPage() {
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
       <section className="pt-8">
-        {/* Sized from the artwork rather than picked. hero-ark.png is 1600x520,
-            so at the 1100px content width the whole banner is 358px tall; the
-            old flat 200px threw away 44% of it and cropped the ark itself, which
-            is the one thing the picture is of. Desktop now shows the full frame.
+        {/* Sized from the artwork rather than picked. hero-ark-full.png is the
+            full 1024x1024 painting, so object-cover scales it to the content
+            width and the box height decides how much of the canvas is on show.
 
-            It steps down rather than using aspect-[1600/520] because that keeps
-            shrinking: at a 360px phone the banner would be 117px tall, which is
-            shorter than the headline sitting on top of it. So narrow screens
-            keep a deliberate crop and object-position carries the ark. */}
-        <div className="relative h-[260px] overflow-hidden rounded-[12px] border border-line sm:h-[300px] lg:h-[358px]">
-          {/* hero-ark.png is already a 1600x520 banner crop with the storm sky
-              cut away, so this only has to choose a band within it. High, so
-              the gangplank procession and the CryptoPunk in the doorway stay in
-              frame and the hull keeps the right of the picture; the big
-              foreground portraits crop to their crowns at the bottom edge.
-              preload, not priority: priority is deprecated as of Next 16.
-              There is a hero-ark-mobile.png framed tight on the gangplank, for
-              whenever this grows real art direction with a <picture> source. */}
+            It steps 220/270/320 rather than using an aspect ratio, because a
+            square aspect would make the hero as tall as the viewport on desktop
+            and the band is the point: the interesting third of this painting is
+            horizontal. */}
+        <div className="relative h-[220px] overflow-hidden rounded-[12px] border border-line sm:h-[270px] lg:h-[320px]">
+          {/* Framed on the subject, not on the frame. The ark sits between
+              roughly 33% and 59% down this canvas, so the window is centred at
+              53%. That deliberately clips the top of the roof: letting the hull
+              run off the top edge makes it read as bigger than the frame, where
+              fitting the whole roofline in shrinks the ark into a distant object
+              with sky above it. The gangplank procession and the crowns of the
+              foreground memes carry the bottom edge.
+
+              The band above 33% is storm sky and bare branches. It reads as
+              atmosphere at full size and as empty grey in a short banner, which
+              is what the previous framing was spending its height on.
+
+              preload, not priority: priority is deprecated as of Next 16. */}
           <Image
-            src="/brand/hero-ark.png"
+            src="/brand/hero-ark-full.png"
             alt=""
             fill
             preload
             sizes="(max-width: 1180px) 100vw, 1100px"
-            className="object-cover object-[50%_8%]"
+            className="object-cover object-[50%_53%]"
           />
           {/* The scrim runs across at desktop, where there is room to the left
               of the ark, and turns to run up the frame on narrow screens, where

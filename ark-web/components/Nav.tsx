@@ -6,9 +6,12 @@ import {usePathname} from "next/navigation";
 import {useEffect, useId, useState} from "react";
 
 /// Logo only, no wordmark: the mark carries it, as specified.
+/// Launches is deliberately absent. It is a second view of what the Board
+/// already shows, and two nav entries onto the same data make a reader stop and
+/// work out the difference. The route still exists and the footer still links
+/// it, so nothing is orphaned; it just stops competing for the top level.
 const LINKS = [
   {href: "/", label: "Board"},
-  {href: "/launches", label: "Launches"},
   {href: "/tokens", label: "Arc tokens"},
   {href: "/docs", label: "Docs"},
 ];
