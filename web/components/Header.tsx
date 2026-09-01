@@ -130,7 +130,7 @@ export function Header() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search coins by name or symbol…"
-            className="w-full rounded-full border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
+            className="w-full rounded-full border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none transition-colors focus:border-amber-500/60"
           />
         </div>
 
@@ -163,7 +163,7 @@ export function Header() {
           </Link>
           <Link
             href="/create"
-            className={`whitespace-nowrap rounded-full bg-[#664C88] px-4 py-2 text-sm font-bold text-[#FFFFFF] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-colors hover:brightness-110 ${
+            className={`whitespace-nowrap rounded-full bg-[#664C88] px-4 py-2 text-sm font-bold text-[#FFFFFF] transition-colors hover:brightness-110 ${
               pathname === "/create" ? "" : ""
             }`}
           >
@@ -239,7 +239,7 @@ export function Header() {
         id="mobile-nav"
         ref={panelRef}
         tabIndex={-1}
-        className={`absolute inset-x-0 top-full border-b border-[#D5E0E7] bg-[#FFFFFF] px-4 pb-4 pt-3 shadow-2xl shadow-black/50 outline-none transition-[opacity,transform,visibility] duration-150 ease-out sm:px-8 md:hidden ${
+        className={`absolute inset-x-0 top-full border-b border-[#D5E0E7] bg-[#FFFFFF] px-4 pb-4 pt-3 outline-none transition-[opacity,transform,visibility] duration-150 ease-out sm:px-8 md:hidden ${
           menuOpen ? "visible translate-y-0 opacity-100" : "invisible -translate-y-2 opacity-0"
         }`}
       >
@@ -262,7 +262,7 @@ export function Header() {
         <Link
           href="/create"
           onClick={() => setMenuOpen(false)}
-          className="mt-3 flex min-h-[44px] items-center justify-center rounded-xl bg-[#664C88] px-4 text-sm font-bold text-[#FFFFFF] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#FFFFFF]"
+          className="mt-3 flex min-h-[44px] items-center justify-center rounded-xl bg-[#664C88] px-4 text-sm font-bold text-[#FFFFFF] transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#FFFFFF]"
         >
           Create +
         </Link>
@@ -275,7 +275,7 @@ export function Header() {
     <div
       aria-hidden
       onClick={() => setMenuOpen(false)}
-      className={`fixed inset-0 z-40 bg-black/60 transition-[opacity,visibility] duration-150 md:hidden ${
+      className={`fixed inset-0 z-40 bg-[#1B3158]/40 transition-[opacity,visibility] duration-150 md:hidden ${
         menuOpen ? "visible opacity-100" : "invisible opacity-0"
       }`}
     />
@@ -377,7 +377,7 @@ function ConnectedMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] py-1 shadow-xl shadow-black/40"
+          className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded border border-[#D5E0E7] bg-[#F4F6F8] py-1"
         >
           {myProfileHref && (
             <Link
