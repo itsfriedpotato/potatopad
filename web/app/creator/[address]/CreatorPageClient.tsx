@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Pencil, Share2, Sprout } from "lucide-react";
+import { Coins, Pencil, Share2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -26,7 +26,7 @@ import { useProfile } from "@/lib/profile/useProfile";
 import { useFollow } from "@/lib/follow/useFollow";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
 import { TokenCardSkeleton } from "@/components/Skeletons";
-import { SITE_NAME, SITE_VERB_PAST } from "@/lib/siteBrand";
+import { SITE_NAME, SITE_VERB, SITE_VERB_PAST } from "@/lib/siteBrand";
 
 const PAGE_SIZE = 50;
 
@@ -64,12 +64,12 @@ function Stat({
   sub?: string;
 }) {
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-[#1C1917] p-5">
-      <p className="text-[11px] font-mono uppercase tracking-wider text-[#D3C5AC]">
+    <div className="rounded-xl border border-[color:var(--rule)] bg-[color:var(--panel)] p-5">
+      <p className="text-[11px] font-mono uppercase tracking-wider text-[#41464C]">
         {label}
       </p>
-      <p className="mt-1 truncate font-mono text-lg font-bold text-[#E8E1DF]">{value}</p>
-      {sub && <p className="mt-1 text-xs text-[#78716C]">{sub}</p>}
+      <p className="mt-1 truncate font-mono text-lg font-bold text-[#1B3158]">{value}</p>
+      {sub && <p className="mt-1 text-xs text-[#41464C]">{sub}</p>}
     </div>
   );
 }
@@ -240,8 +240,8 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
   if (!valid || !address) {
     return (
       <div className="card mx-auto max-w-lg p-10 text-center">
-        <h2 className="text-lg font-bold text-[#E8E1DF]">Invalid address</h2>
-        <p className="mt-2 text-sm text-[#D3C5AC]">That URL is not a valid wallet address.</p>
+        <h2 className="text-lg font-bold text-[#1B3158]">Invalid address</h2>
+        <p className="mt-2 text-sm text-[#41464C]">That URL is not a valid wallet address.</p>
         <Link href="/" className="btn-secondary mt-5 inline-flex">
           Back to Discover
         </Link>
@@ -252,7 +252,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
   if (isLoading && allCreations.length === 0 && feedState !== "stale") {
     return (
       <div>
-        <div className="card mb-6 h-28 animate-pulse bg-[#1C1917]" />
+        <div className="card mb-6 h-28 animate-pulse bg-[#F4F6F8]" />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <TokenCardSkeleton key={i} />
@@ -265,8 +265,8 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
   if (feedState === "unavailable" && allCreations.length === 0) {
     return (
       <div className="card mx-auto max-w-lg p-10 text-center">
-        <h2 className="text-lg font-bold text-[#E8E1DF]">Creator activity unavailable</h2>
-        <p className="mt-2 text-sm text-[#D3C5AC]">
+        <h2 className="text-lg font-bold text-[#1B3158]">Creator activity unavailable</h2>
+        <p className="mt-2 text-sm text-[#41464C]">
           The launch feed could not be loaded. Try again in a moment.
         </p>
         <Link href="/" className="btn-secondary mt-5 inline-flex">
@@ -287,14 +287,14 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
       <div className="card mx-auto max-w-lg p-10 text-center">
         {isYou ? (
           <>
-            <Sprout className="mx-auto h-10 w-10 text-amber-500/80" aria-hidden />
-            <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">
-              Looking for your plants…
+            <Coins className="mx-auto h-10 w-10 text-amber-500/80" aria-hidden />
+            <h2 className="mt-4 text-lg font-bold text-[#1B3158]">
+              Looking for your {SITE_VERB_PAST} coins…
             </h2>
-            <p className="mt-2 text-sm text-[#D3C5AC]">
+            <p className="mt-2 text-sm text-[#41464C]">
               New launches can take a minute or two to show up here while the Discover feed
-              refreshes. If you just planted, stay on the token page from the success redirect,
-              then reopen this profile shortly — or plant your first coin below.
+              refreshes. If you just {SITE_VERB_PAST}, stay on the token page from the success
+              redirect and reopen this profile shortly. Or {SITE_VERB} your first coin below.
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <Link href="/create" className="btn-primary inline-flex">
@@ -307,14 +307,14 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
           </>
         ) : feedState === "stale" ? (
           <>
-            <h2 className="text-lg font-bold text-[#E8E1DF]">
-              No plants found in the last updated data
+            <h2 className="text-lg font-bold text-[#1B3158]">
+              No coins found in the last updated data
             </h2>
-            <p className="mt-2 text-sm text-[#D3C5AC]">
-              Cached snapshot may be incomplete — try again later.
+            <p className="mt-2 text-sm text-[#41464C]">
+              Cached snapshot may be incomplete. Try again later.
             </p>
             {scanCompletedAt > 0 && (
-              <p className="mt-2 text-xs text-[#78716C]">
+              <p className="mt-2 text-xs text-[#41464C]">
                 Last updated {new Date(scanCompletedAt).toLocaleString()}
               </p>
             )}
@@ -324,9 +324,9 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
           </>
         ) : (
           <>
-            <Sprout className="mx-auto h-10 w-10 text-green-500/70" aria-hidden />
-            <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">No coins planted yet</h2>
-            <p className="mt-2 text-sm text-[#D3C5AC]">
+            <Coins className="mx-auto h-10 w-10 text-neutral-600" aria-hidden />
+            <h2 className="mt-4 text-lg font-bold text-[#1B3158]">No coins {SITE_VERB_PAST} yet</h2>
+            <p className="mt-2 text-sm text-[#41464C]">
               {shortAddress(address)} hasn&apos;t {SITE_VERB_PAST} a coin on {SITE_NAME} yet.
               Anything they launch will show up here.
             </p>
@@ -346,22 +346,22 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
       {editing && profile && (
         <EditProfileModal profile={profile} onClose={() => setEditing(false)} />
       )}
-      <div className="mb-6 overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917]">
-        <div className="h-28 bg-gradient-to-br from-[#2C2928] to-[#1C1917] md:h-32" />
+      <div className="mb-6 overflow-hidden rounded-xl border border-[color:var(--rule)] bg-[color:var(--panel)]">
+        <div className="h-28 bg-[color:var(--panel)] md:h-32" />
         <div className="px-5 pb-5">
           <div className="-mt-12 flex flex-wrap items-end justify-start gap-4 sm:justify-between">
             <ProfileAvatar
               address={address}
               avatarUrl={profile?.avatarUrl}
               size="lg"
-              className="ring-4 ring-[#1C1917]"
+              className="ring-4 ring-[#F4F6F8]"
             />
             <div className="flex w-full flex-wrap items-center gap-2 pb-1 sm:w-auto">
               {isYou && profile && (
                 <button
                   type="button"
                   onClick={() => setEditing(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308] sm:min-h-0"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#D5E0E7] px-4 py-2 text-sm text-[#1B3158] transition-colors hover:border-[#664C88] sm:min-h-0"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                   Edit profile
@@ -370,7 +370,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
               <button
                 type="button"
                 onClick={shareProfile}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308] sm:min-h-0"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#D5E0E7] px-4 py-2 text-sm text-[#1B3158] transition-colors hover:border-[#664C88] sm:min-h-0"
               >
                 <Share2 className="h-3.5 w-3.5" />
                 Share profile
@@ -382,8 +382,8 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
                   disabled={followPending}
                   className={
                     isFollowing
-                      ? "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#4F4633] px-4 py-2 text-sm text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-50 sm:min-h-0"
-                      : "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#EAB308] bg-[#EAB308] px-4 py-2 text-sm font-semibold text-[#1C1917] transition-colors hover:bg-[#F7BE1D] disabled:opacity-50 sm:min-h-0"
+                      ? "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#D5E0E7] px-4 py-2 text-sm text-[#1B3158] transition-colors hover:border-[#664C88] disabled:opacity-50 sm:min-h-0"
+                      : "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#664C88] bg-[#664C88] px-4 py-2 text-sm font-semibold text-[#F4F6F8] transition-colors hover:bg-[#4F3A6B] disabled:opacity-50 sm:min-h-0"
                   }
                 >
                   {followPending ? "…" : isFollowing ? "Following" : "Follow"}
@@ -394,27 +394,27 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
 
           <div className="mt-4 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-bold text-[#E8E1DF]">
+              <h1 className="text-xl font-bold text-[#1B3158]">
                 {profile?.username ?? shortAddress(address)}
               </h1>
               {isYou && (
-                <span className="rounded-full border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-xs font-semibold text-[#EAB308]">
+                <span className="rounded-full border border-[#664C88]/40 bg-[#664C88]/10 px-2 py-0.5 text-xs font-semibold text-[#664C88]">
                   You
                 </span>
               )}
             </div>
             {profile?.bio && (
-              <p className="mt-1.5 max-w-prose text-sm text-[#D3C5AC]">{profile.bio}</p>
+              <p className="mt-1.5 max-w-prose text-sm text-[#41464C]">{profile.bio}</p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
               <AddressChip address={address} chainId={viewChainId} />
               <div className="flex items-center gap-4 text-sm">
-                <span className="text-[#D3C5AC]">
-                  <span className="font-bold text-[#E8E1DF]">{followers.toLocaleString("en-US")}</span>{" "}
+                <span className="text-[#41464C]">
+                  <span className="font-bold text-[#1B3158]">{followers.toLocaleString("en-US")}</span>{" "}
                   {followers === 1 ? "follower" : "followers"}
                 </span>
-                <span className="text-[#D3C5AC]">
-                  <span className="font-bold text-[#E8E1DF]">{following.toLocaleString("en-US")}</span>{" "}
+                <span className="text-[#41464C]">
+                  <span className="font-bold text-[#1B3158]">{following.toLocaleString("en-US")}</span>{" "}
                   following
                 </span>
               </div>
@@ -434,29 +434,29 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
           )}
 
           {walletChain !== undefined && walletChain !== viewChainId && (
-            <p className="mt-3 text-xs text-[#78716C]">
-              Showing {chainName(viewChainId)} plants. Switch your wallet to{" "}
+            <p className="mt-3 text-xs text-[#41464C]">
+              Showing {chainName(viewChainId)} coins. Switch your wallet to{" "}
               {chainName(viewChainId)} to trade.
             </p>
           )}
 
           {feedState === "stale" && (
-            <p className="mt-3 text-xs text-[#78716C]">
+            <p className="mt-3 text-xs text-[#41464C]">
               Last updated{" "}
               {scanCompletedAt > 0 ? new Date(scanCompletedAt).toLocaleString() : "unknown"}
             </p>
           )}
 
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="Coins planted" value={String(mine.length)} />
+          <Stat label={`Coins ${SITE_VERB_PAST}`} value={String(mine.length)} />
           <Stat
-            label="First plant"
-            value={first != null ? shortDate(first) : "—"}
+            label={`First ${SITE_VERB}`}
+            value={first != null ? shortDate(first) : "None"}
             sub={first != null ? timeAgo(first) : undefined}
           />
           <Stat
-            label="Latest plant"
-            value={latest != null ? timeAgo(latest) : "—"}
+            label={`Latest ${SITE_VERB}`}
+            value={latest != null ? timeAgo(latest) : "None"}
             sub={latest != null ? shortDate(latest) : undefined}
           />
           <Stat
@@ -472,12 +472,12 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
                           })} ETH`
                       : ""
                   }`
-                : "—"
+                : "None"
             }
             sub={
               topCoin
                 ? pageCount > 1
-                  ? "Highest MC on this page only (not all plants)"
+                  ? "Highest MC on this page only (not all coins)"
                   : "Among priced coins on this list"
                 : "Prices fill in as pools respond"
             }
@@ -487,19 +487,19 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
       </div>
 
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-lg font-bold text-[#E8E1DF] md:text-xl">
-          Coins planted
+        <h2 className="text-lg font-bold text-[#1B3158] md:text-xl">
+          Coins {SITE_VERB_PAST}
           {pricesQuery.isFetching && (
-            <span className="ml-2 text-xs font-normal text-[#78716C]">updating prices…</span>
+            <span className="ml-2 text-xs font-normal text-[#41464C]">updating prices…</span>
           )}
         </h2>
         {pageCount > 1 && (
-          <div className="flex items-center gap-2 text-xs text-[#78716C]">
+          <div className="flex items-center gap-2 text-xs text-[#41464C]">
             <button
               type="button"
               disabled={safePage <= 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#4F4633] px-3 py-1.5 text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-40 disabled:hover:border-[#4F4633] sm:min-h-0"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#D5E0E7] px-3 py-1.5 text-[#1B3158] transition-colors hover:border-[#664C88] disabled:opacity-40 disabled:hover:border-[#D5E0E7] sm:min-h-0"
             >
               Prev
             </button>
@@ -510,7 +510,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
               type="button"
               disabled={safePage >= pageCount - 1}
               onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#4F4633] px-3 py-1.5 text-[#E8E1DF] transition-colors hover:border-[#EAB308] disabled:opacity-40 disabled:hover:border-[#4F4633] sm:min-h-0"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#D5E0E7] px-3 py-1.5 text-[#1B3158] transition-colors hover:border-[#664C88] disabled:opacity-40 disabled:hover:border-[#D5E0E7] sm:min-h-0"
             >
               Next
             </button>

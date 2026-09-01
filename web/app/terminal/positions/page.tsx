@@ -18,6 +18,7 @@ import { hasLpRouter, lpRouter, LP_ROUTER_ABI, LP_ROUTER_FEE_BPS, NPM_APPROVAL_A
 import { amountsForLiquidity } from "@/lib/terminal/mintMath";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { tickToPrice } from "@/lib/terminal/v3math";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 /**
  * Portfolio: the connected wallet's Uniswap v3 liquidity across EVERY pool, as a
@@ -134,7 +135,7 @@ const collectPlan = (list: readonly { token0: Address; token1: Address }[]) => {
  */
 function rangeLabelFor(b: Bundle | undefined, tl: number, tu: number): string {
   const view = b?.view;
-  if (!view) return "—";
+  if (!view) return "-";
   const detail = b?.detail ?? null;
   const dec0 = view.token0.decimals;
   const dec1 = view.token1.decimals;
@@ -639,7 +640,7 @@ export default function PortfolioPage() {
       return { ...base, rangeLabel: m.rangeLabel, valueLabel: m.valueLabel, valueTitle: m.valueTitle, feesLabel: m.feesLabel, feesTitle: m.feesTitle, inRange: m.inRange };
     }
     if (bundles[pool] !== undefined) {
-      return { ...base, rangeLabel: "Range unavailable", valueLabel: "—", feesLabel: hasFees ? "unclaimed" : "0", inRange: false };
+      return { ...base, rangeLabel: "Range unavailable", valueLabel: "-", feesLabel: hasFees ? "unclaimed" : "0", inRange: false };
     }
     return null;
   };
@@ -688,7 +689,7 @@ export default function PortfolioPage() {
       rangeLabel: rangeLabelFor(bundles[pool], c.tickLower, c.tickUpper),
       // A group's value is a SUM, so one unpriced member would make it a precise
       // figure for part of the money — same rule the summary tiles follow.
-      valueLabel: pricedAll ? usd(c.valueUsd) : "—",
+      valueLabel: pricedAll ? usd(c.valueUsd) : "-",
       valueTitle: pricedAll ? undefined : "Not every position in this group is priced. Expand to see them individually.",
       feesLabel: pricedAll ? usd(feesUsd) : anyFees ? "unclaimed" : "0",
       feesTitle: pricedAll ? undefined : "Expand to see each position's unclaimed fees.",
@@ -713,7 +714,7 @@ export default function PortfolioPage() {
   // (and this is the normal cold load — the fee reads land before the pool
   // bundles do, so EVERY row is this branch at first).
   const placeholderRow = (key: string) => (
-    <tr key={key} className="border-t border-[#221b14]">
+    <tr key={key} className="border-t border-[#F4F6F8]">
       <td colSpan={2} className="px-3 py-3.5">
         <Sk className="h-5 w-full rounded" />
       </td>
@@ -763,18 +764,18 @@ export default function PortfolioPage() {
   }));
 
   return (
-    <div className="min-h-screen bg-[#0C0A09] px-4 py-6 sm:px-6">
+    <div className="min-h-screen bg-[#FFFFFF] px-4 py-6 sm:px-6">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-[#E8E1DF]">Portfolio</h1>
-          <p className="text-xs text-[#78716C]">Your Uniswap v3 liquidity across every pool</p>
+          <h1 className="text-lg font-bold text-[#1B3158]">Portfolio</h1>
+          <p className="text-xs text-[#41464C]">Your Uniswap v3 liquidity across every pool</p>
         </div>
         {/* Same secondary-button style as the screener header, so back-nav reads
             as a real control instead of muted grey text on near-black. Gold is
             reserved for the forward/primary action. */}
         <Link
           href="/terminal"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#3a2f22] bg-[#1C1714] px-4 py-2.5 text-xs font-semibold text-[#E8E1DF] shadow-sm shadow-black/40 transition-all hover:border-amber-500/50 hover:bg-[#241c14] hover:text-amber-300 active:scale-[0.98]"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#1B3158] transition-colors hover:border-amber-500 hover:bg-[#F4F6F8] hover:text-amber-500 active:scale-[0.98]"
         >
           <svg
             width={13}
@@ -794,13 +795,13 @@ export default function PortfolioPage() {
       </div>
 
       {!user ? (
-        <p className="py-16 text-center text-sm text-[#78716C]">Connect your wallet (top right) to see your positions.</p>
+        <p className="py-16 text-center text-sm text-[#41464C]">Connect your wallet (top right) to see your positions.</p>
       ) : skeleton ? (
         <div className="space-y-6">
           <Sk className="h-28 w-full rounded-2xl" />
-          <div className="overflow-hidden rounded-xl border border-[#2a2119] bg-[#17130f]">
+          <div className="overflow-hidden rounded-xl border border-[#F4F6F8] bg-[#F4F6F8]">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-3 border-b border-[#221b14] px-3 py-3.5 last:border-b-0">
+              <div key={i} className="flex items-center gap-3 border-b border-[#F4F6F8] px-3 py-3.5 last:border-b-0">
                 <Sk className="h-4 w-14 shrink-0" />
                 <Sk className="h-5 w-20 shrink-0 rounded-md" />
                 <Sk className="ml-auto h-4 w-20" />
@@ -812,7 +813,7 @@ export default function PortfolioPage() {
         </div>
       ) : groups.length === 0 ? (
         <div className="py-16 text-center">
-          <p className="text-sm text-[#78716C]">No open positions yet.</p>
+          <p className="text-sm text-[#41464C]">No open positions yet.</p>
           <Link href="/terminal" className="mt-2 inline-block text-xs text-amber-400 hover:text-amber-300">
             Find a pool and add liquidity →
           </Link>
@@ -833,18 +834,18 @@ export default function PortfolioPage() {
           />
 
           {anyRouted && (
-            <p className="mt-2 text-[11px] leading-relaxed text-[#78716C]">
-              {!approved ? "Claiming needs a one time approval first. " : ""}Claims go through the PotatoPad fee router: {LP_ROUTER_FEE_BPS / 100}% of the WETH side of each claim, one
+            <p className="mt-2 text-[11px] leading-relaxed text-[#41464C]">
+              {!approved ? "Claiming needs a one time approval first. " : ""}Claims go through the {SITE_NAME} fee router: {LP_ROUTER_FEE_BPS / 100}% of the WETH side of each claim, one
               position per transaction. Closing a position goes straight to Uniswap and is never charged.
             </p>
           )}
 
           {/* sm and up: one table, one <tbody> per pool. The band row's cells
               line up with the columns it subtotals. */}
-          <div className="mt-6 hidden overflow-x-auto rounded-xl border border-[#2a2119] bg-[#17130f] sm:block">
+          <div className="mt-6 hidden overflow-x-auto rounded-xl border border-[#F4F6F8] bg-[#F4F6F8] sm:block">
             <table className="w-full min-w-[560px] border-collapse text-sm">
               <thead>
-                <tr className="bg-[#100e0d] text-[10px] uppercase tracking-[0.12em] text-[#8A8079]">
+                <tr className="bg-[#FFFFFF] text-[10px] uppercase tracking-[0.12em] text-[#41464C]">
                   <th className="whitespace-nowrap py-2.5 pl-3 pr-3 text-left font-semibold">Position</th>
                   <th className="whitespace-nowrap px-3 py-2.5 text-left font-semibold">Status</th>
                   <th className="hidden whitespace-nowrap px-3 py-2.5 text-left font-semibold md:table-cell">Range</th>
@@ -889,7 +890,7 @@ export default function PortfolioPage() {
                     <div key={e.key} className="space-y-2">
                       <PortfolioGroupCard {...e.group} />
                       {e.group.expanded && (
-                        <div className="space-y-2 border-l border-[#2a2119] pl-2">
+                        <div className="space-y-2 border-l border-[#F4F6F8] pl-2">
                           {e.members.map((mem) => (mem.props ? <PortfolioPositionCard key={mem.key} {...mem.props} /> : <Sk key={mem.key} className="h-36 rounded-xl" />))}
                         </div>
                       )}

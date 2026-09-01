@@ -56,25 +56,29 @@ export default function CandleChart({
     const chart = createChart(boxRef.current, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#0C0A09" },
-        textColor: "#A8A29E",
-        fontFamily: "ui-monospace, SFMono-Regular, monospace",
+        background: { type: ColorType.Solid, color: "#FFFFFF" },
+        textColor: "#41464C",
+        fontFamily: "var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "rgba(255,255,255,0.04)" },
-        horzLines: { color: "rgba(255,255,255,0.04)" },
+        vertLines: { color: "#E8EDF1" },
+        horzLines: { color: "#E8EDF1" },
       },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: "rgba(255,255,255,0.08)" },
-      rightPriceScale: { borderColor: "rgba(255,255,255,0.08)" },
-      crosshair: { mode: 0 },
+      timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#D5E0E7" },
+      rightPriceScale: { borderColor: "#D5E0E7" },
+      crosshair: {
+        mode: 0,
+        vertLine: { color: "#41464C", labelBackgroundColor: "#1B3158" },
+        horzLine: { color: "#41464C", labelBackgroundColor: "#1B3158" },
+      },
     });
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: "#4ADE80",
-      downColor: "#F87171",
+      upColor: "#2F578C", // validator-blue
+      downColor: "#702718", // burnt-block
       borderVisible: false,
-      wickUpColor: "#4ADE80",
-      wickDownColor: "#F87171",
+      wickUpColor: "#2F578C",
+      wickDownColor: "#702718",
     });
     chartRef.current = chart;
     seriesRef.current = series;
@@ -148,7 +152,7 @@ export default function CandleChart({
         lines.push(
           series.createPriceLine({
             price,
-            color: "#EAB308",
+            color: "#664C88",
             lineWidth: 2,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -171,22 +175,22 @@ export default function CandleChart({
   }, [rangeLines?.min, rangeLines?.max, bounds]);
 
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09]">
-      <div className="flex items-center gap-1 border-b border-[#2a2119] px-2 py-1.5">
+    <div className="rounded-xl border border-[#F4F6F8] bg-[#FFFFFF]">
+      <div className="flex items-center gap-1 border-b border-[#F4F6F8] px-2 py-1.5">
         {RES.map((r) => (
           <button
             key={r.id}
             onClick={() => setRes(r.id)}
             className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-              res === r.id ? "bg-amber-500/10 text-amber-400" : "text-[#78716C] hover:text-[#A8A29E]"
+              res === r.id ? "bg-amber-500/10 text-amber-400" : "text-[#41464C] hover:text-[#41464C]"
             }`}
           >
             {r.label}
           </button>
         ))}
-        {state === "loading" && <span className="ml-2 text-[10px] text-[#57534E]">loading…</span>}
+        {state === "loading" && <span className="ml-2 text-[10px] text-[#41464C]">loading…</span>}
         {state === "error" && <span className="ml-2 text-[10px] text-red-400">chart unavailable</span>}
-        {state === "empty" && <span className="ml-2 text-[10px] text-[#57534E]">no candles yet</span>}
+        {state === "empty" && <span className="ml-2 text-[10px] text-[#41464C]">no candles yet</span>}
       </div>
       <div ref={boxRef} className="h-[520px] w-full" />
     </div>

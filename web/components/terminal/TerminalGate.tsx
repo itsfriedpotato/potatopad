@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAccount } from "wagmi";
 import { TERMINAL_MIN_USD, type TerminalAccess } from "@/lib/terminal/access";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 /**
  * Access gate for the LP terminal. Entry is "hold at least $20 of ANY potato.fm
@@ -136,7 +137,7 @@ const usd = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigi
  *
  * The vault art is a static asset generated once with gemini-3-pro-image-preview
  * (same model and call shape as /api/generate-art), not an emoji and not a
- * per-render API call. Its background is already near-#0C0A09, and the radial
+ * per-render API call. Its background is already near-#FFFFFF, and the radial
  * mask feathers the remaining edge so it dissolves into the page.
  */
 /**
@@ -158,27 +159,17 @@ function GateScreen({ status, access }: { status: Status; access: TerminalAccess
 
   return (
     <div className="mx-auto flex min-h-[calc(100vh-13rem)] w-full max-w-md flex-col items-center justify-center px-2 text-center">
-      <div className="relative mb-7">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute left-1/2 top-1/2 h-40 w-40 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500/20 blur-[64px] sm:h-52 sm:w-52"
-        />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/terminal-gate.jpg"
-          alt=""
-          aria-hidden
-          width={208}
-          height={208}
-          className="relative h-44 w-44 select-none object-contain sm:h-52 sm:w-52 [mask-image:radial-gradient(circle_at_50%_48%,#000_52%,transparent_76%)]"
-        />
-      </div>
+      {/* The gate used to open on a vault illustration: near-black art with a gold
+          bloom and a small potato at its foot, radial-masked onto a dark page. On
+          white the plate reads as a dark smudge and the mascot is off-brand, so
+          the gate is typographic now. /terminal-gate.jpg is still on disk. */}
+      <div className="mb-7 h-px w-16 bg-[color:var(--attention)]" aria-hidden />
 
       <p className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-amber-500/70">
         Liquidity Terminal
       </p>
 
-      <h1 className="text-balance text-2xl font-bold tracking-tight text-[#E8E1DF] sm:text-3xl">
+      <h1 className="text-balance text-2xl font-bold tracking-tight text-[#1B3158] sm:text-3xl">
         {status === "checking" ? (
           "Checking your bags"
         ) : denied ? (
@@ -190,28 +181,28 @@ function GateScreen({ status, access }: { status: Status; access: TerminalAccess
         )}
       </h1>
 
-      <p className="mt-3 text-pretty text-sm leading-relaxed text-[#8A8079]">
+      <p className="mt-3 text-pretty text-sm leading-relaxed text-[#41464C]">
         {status === "checking" && "One moment while we read your wallet."}
         {status === "error" &&
           "We couldn't read your holdings just now. Refresh in a moment and it should sort itself out."}
         {status === "idle" && (
           <>
             The terminal is open to anyone holding at least <Threshold>{usd(min)}</Threshold> of a coin launched on
-            potato.fm. Connect your wallet to check.
+            {SITE_NAME}. Connect your wallet to check.
           </>
         )}
         {denied && (
           <>
             The terminal is open to anyone holding at least <Threshold>{usd(min)}</Threshold> of a coin launched on
-            potato.fm. Any of them counts, at its current price.
+            {SITE_NAME}. Any of them counts, at its current price.
           </>
         )}
       </p>
 
       {denied && (
-        <div className="mt-6 flex w-full items-center justify-between rounded-xl border border-[#2a2119] bg-[#17130f] px-4 py-3">
-          <span className="text-[11px] uppercase tracking-[0.14em] text-[#78716C]">Your bag</span>
-          <span className="font-mono text-base font-bold tabular-nums text-[#E8E1DF]">{usd(access?.usd ?? 0)}</span>
+        <div className="mt-6 flex w-full items-center justify-between rounded-xl border border-[#F4F6F8] bg-[#F4F6F8] px-4 py-3">
+          <span className="text-[11px] uppercase tracking-[0.14em] text-[#41464C]">Your bag</span>
+          <span className="font-mono text-base font-bold tabular-nums text-[#1B3158]">{usd(access?.usd ?? 0)}</span>
         </div>
       )}
 
@@ -220,7 +211,7 @@ function GateScreen({ status, access }: { status: Status; access: TerminalAccess
           <>
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-5 py-3 text-xs font-bold text-[#0C0A09] shadow-sm shadow-amber-500/25 transition-all hover:bg-amber-400 active:scale-[0.98]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-5 py-3 text-xs font-bold text-[#FFFFFF] transition-colors hover:bg-amber-400 active:scale-[0.98]"
             >
               Buy tokens
               <svg
@@ -237,14 +228,14 @@ function GateScreen({ status, access }: { status: Status; access: TerminalAccess
                 <path d="m9 18 6-6-6-6" />
               </svg>
             </Link>
-            <p className="text-[10px] leading-relaxed text-[#57534E]">
+            <p className="text-[10px] leading-relaxed text-[#41464C]">
               Already holding? Your balance refreshes every 30 seconds.
             </p>
           </>
         ) : status === "checking" ? (
           <span
             aria-hidden
-            className="h-1.5 w-24 animate-pulse rounded-full bg-gradient-to-r from-transparent via-amber-500/50 to-transparent"
+            className="h-1.5 w-24 animate-pulse rounded-full bg-amber-200"
           />
         ) : (
           <ConnectButton />

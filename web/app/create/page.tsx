@@ -14,6 +14,7 @@ import { tokenHref } from "@/lib/robinhoodPublicClient";
 import { DESCRIPTION_MAX, tokenDescriptionHash } from "@/lib/feedback/message";
 import { signAction } from "@/lib/feedback/sign";
 import { formatEth, normalizeSocialUrl, resolveImageUri, tryParseEther } from "@/lib/format";
+import { SITE_NAME, SITE_VERB, SITE_VERB_PAST } from "@/lib/siteBrand";
 import { useVanitySalt, type LaunchKind } from "@/lib/vanity/useVanitySalt";
 import { ConnectGate } from "@/components/ConnectGate";
 import { NotDeployed } from "@/components/NotDeployed";
@@ -35,9 +36,9 @@ const CREATOR_HALF_PCT = 50;
 const MAX_CREATOR_CUT_PCT = CREATOR_HALF_PCT - 5;
 
 const inputCls =
-  "w-full rounded-lg border border-[#373433] bg-[#100E0D] px-4 py-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-[#EAB308] focus:ring-1 focus:ring-[#EAB308]/40";
+  "w-full rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] px-4 py-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none transition-colors focus:border-[#664C88] focus:ring-1 focus:ring-[#664C88]/40";
 const labelCls =
-  "text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC] font-mono";
+  "text-[11px] font-medium uppercase tracking-wider text-[#41464C] font-mono";
 
 // "Give the Poor" now launches a flat CASHBACK token (holder-rewards with the
 // creator locked to 0 — no tiers, no 9x, no keeper), so it works without any
@@ -370,10 +371,10 @@ export default function CreatePage() {
     <div className="w-full">
       <ConnectGate>
         <div className="mb-8">
-          <h1 className="text-3xl font-extrabold tracking-tight text-[#E8E1DF] md:text-4xl">
+          <h1 className="text-3xl font-extrabold tracking-tight text-[#1B3158] md:text-4xl">
             Plant Token
           </h1>
-          <p className="mt-2 text-sm text-[#D3C5AC] md:text-base">
+          <p className="mt-2 text-sm text-[#41464C] md:text-base">
             Deploy a fixed-supply token straight into permanently locked liquidity.
           </p>
         </div>
@@ -382,8 +383,8 @@ export default function CreatePage() {
           {/* LEFT: the form, split into section cards */}
           <form id="plant-form" onSubmit={onSubmit} className="space-y-6 lg:col-span-8">
             {/* SECTION 1: Basic Info */}
-            <section className="space-y-5 rounded-xl border border-[#373433]/60 bg-[#1D1B1A] p-6">
-              <h3 className="text-lg font-bold text-[#E8E1DF]">Basic Info</h3>
+            <section className="space-y-5 rounded-xl border border-[#D5E0E7]/60 bg-[#FFFFFF] p-6">
+              <h3 className="text-lg font-bold text-[#1B3158]">Basic Info</h3>
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
@@ -392,8 +393,8 @@ export default function CreatePage() {
                   </label>
                   <input
                     id="name"
-                    className={`${inputCls} ${nameBlocked ? "border-rose-900/60 bg-rose-950/10 text-rose-300" : ""}`}
-                    placeholder="Mashed Potato"
+                    className={`${inputCls} ${nameBlocked ? "border-[color:var(--notable)] bg-red-50 text-[color:var(--notable)]" : ""}`}
+                    placeholder={`My ${SITE_NAME} coin`}
                     value={name}
                     maxLength={48}
                     onChange={(e) => setName(e.target.value)}
@@ -406,7 +407,7 @@ export default function CreatePage() {
                   </label>
                   <input
                     id="symbol"
-                    className={`${inputCls} font-mono ${symbolBlocked ? "border-rose-900/60 bg-rose-950/10 text-rose-300" : ""}`}
+                    className={`${inputCls} font-mono ${symbolBlocked ? "border-[color:var(--notable)] bg-red-50 text-[color:var(--notable)]" : ""}`}
                     placeholder="MASH"
                     value={symbol}
                     maxLength={12}
@@ -417,22 +418,22 @@ export default function CreatePage() {
 
               <div className="space-y-1.5">
                 <label className={labelCls}>Logo art</label>
-                <label className="flex cursor-pointer items-center gap-4 rounded-xl border border-dashed border-[#373433] bg-[#100E0D] p-4 transition-colors hover:border-[#EAB308]/50">
-                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#373433] bg-[#0C0A09]">
+                <label className="flex cursor-pointer items-center gap-4 rounded-xl border border-dashed border-[#D5E0E7] bg-[#FFFFFF] p-4 transition-colors hover:border-[#664C88]/50">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#D5E0E7] bg-[#FFFFFF]">
                     {previewSrc ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={previewSrc} alt="" className="h-full w-full object-cover" />
                     ) : uploading ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-[#78716C]" />
+                      <Loader2 className="h-4 w-4 animate-spin text-[#41464C]" />
                     ) : (
-                      <ImageIcon className="h-5 w-5 text-[#4F4633]" />
+                      <ImageIcon className="h-5 w-5 text-[#908290]" />
                     )}
                   </div>
                   <div className="min-w-0">
-                    <span className="block text-sm font-semibold text-[#E8E1DF]">
+                    <span className="block text-sm font-semibold text-[#1B3158]">
                       {uploading ? "Uploading…" : "Upload image"}
                     </span>
-                    <span className="mt-0.5 block text-[11px] leading-snug text-[#78716C]">
+                    <span className="mt-0.5 block text-[11px] leading-snug text-[#41464C]">
                       PNG, JPG, GIF, WebP or SVG · up to 10 MB · animated GIFs play.
                     </span>
                   </div>
@@ -452,7 +453,7 @@ export default function CreatePage() {
                   <label htmlFor="description" className={labelCls}>
                     Description (optional)
                   </label>
-                  <span className="font-mono text-[10px] text-[#78716C]">
+                  <span className="font-mono text-[10px] text-[#41464C]">
                     {description.length}/{DESCRIPTION_MAX}
                   </span>
                 </div>
@@ -465,7 +466,7 @@ export default function CreatePage() {
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
-                <p className="text-[10px] leading-relaxed text-[#78716C]">
+                <p className="text-[10px] leading-relaxed text-[#41464C]">
                   Shown on your coin&apos;s page. You&apos;ll sign a free message after launch to
                   save it (no gas).
                 </p>
@@ -478,13 +479,13 @@ export default function CreatePage() {
                   type="button"
                   onClick={() => setSocialsOpen((v) => !v)}
                   aria-expanded={socialsOpen}
-                  className="flex w-full items-center justify-between rounded-lg border border-[#373433]/60 bg-[#100E0D] px-4 py-2.5 text-left transition-colors hover:border-[#4F4633]"
+                  className="flex w-full items-center justify-between rounded-lg border border-[#D5E0E7]/60 bg-[#FFFFFF] px-4 py-2.5 text-left transition-colors hover:border-[#D5E0E7]"
                 >
-                  <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC]">
+                  <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#41464C]">
                     Social links (optional)
                   </span>
                   <ChevronDown
-                    className={`h-4 w-4 text-[#78716C] transition-transform ${socialsOpen ? "rotate-180" : ""}`}
+                    className={`h-4 w-4 text-[#41464C] transition-transform ${socialsOpen ? "rotate-180" : ""}`}
                   />
                 </button>
                 {socialsOpen && (
@@ -526,7 +527,7 @@ export default function CreatePage() {
                         value={website}
                         onChange={(e) => setWebsite(e.target.value)}
                       />
-                      <p className="text-[10px] leading-relaxed text-[#78716C]">
+                      <p className="text-[10px] leading-relaxed text-[#41464C]">
                         Leave blank and your coin links to{" "}
                         {brand.url.replace(/^https?:\/\//, "")}.
                       </p>
@@ -537,8 +538,8 @@ export default function CreatePage() {
             </section>
 
             {/* SECTION 2: Tokenomics */}
-            <section className="space-y-5 rounded-xl border border-[#373433]/60 bg-[#1D1B1A] p-6">
-              <h3 className="text-lg font-bold text-[#E8E1DF]">Tokenomics</h3>
+            <section className="space-y-5 rounded-xl border border-[#D5E0E7]/60 bg-[#FFFFFF] p-6">
+              <h3 className="text-lg font-bold text-[#1B3158]">Tokenomics</h3>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -549,7 +550,7 @@ export default function CreatePage() {
                     type="button"
                     disabled={maxDevBuyWei === undefined}
                     onClick={() => maxDevBuyWei !== undefined && setDevBuy(formatEth(maxDevBuyWei))}
-                    className="font-mono text-[10px] text-[#78716C] transition-colors hover:text-[#F7BE1D] disabled:hover:text-[#78716C]"
+                    className="font-mono text-[10px] text-[#41464C] transition-colors hover:text-[#4F3A6B] disabled:hover:text-[#41464C]"
                     title="Fill the max dev buy"
                   >
                     Max {maxDevBuyWei !== undefined ? formatEth(maxDevBuyWei) : "…"} ETH
@@ -575,16 +576,16 @@ export default function CreatePage() {
                 )}
                 {poorOn && (
                   <p className="text-xs text-amber-400/90">
-                    Give to the Poor: all fees go to holders and everyone shares equally —
+                    Give to the Poor: all fees go to holders and everyone shares equally,
                     no tiers, no wallet-status limits.
                   </p>
                 )}
               </div>
 
-              <div className="space-y-3 border-t border-[#373433]/60 pt-5">
+              <div className="space-y-3 border-t border-[#D5E0E7]/60 pt-5">
                 <div className="flex items-baseline justify-between">
                   <label className={labelCls}>Fee model</label>
-                  <span className="text-[10px] text-[#78716C]">Standard unless you pick one</span>
+                  <span className="text-[10px] text-[#41464C]">Standard unless you pick one</span>
                 </div>
 
                 <div className="space-y-2">
@@ -599,25 +600,25 @@ export default function CreatePage() {
                       }}
                       className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left transition-colors ${
                         poorOn
-                          ? "border-[#CCFF00] bg-[#CCFF00]/10"
-                          : "border-[#373433] bg-[#100E0D] hover:border-[#4F4633]"
+                          ? "border-[#664C88] bg-[#664C88]/10"
+                          : "border-[#D5E0E7] bg-[#FFFFFF] hover:border-[#D5E0E7]"
                       }`}
                     >
-                      <HandHeart className={`h-5 w-5 shrink-0 ${poorOn ? "text-[#CCFF00]" : "text-[#78716C]"}`} />
+                      <HandHeart className={`h-5 w-5 shrink-0 ${poorOn ? "text-[#664C88]" : "text-[#41464C]"}`} />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-bold text-[#E8E1DF]">Give to the Poor</span>
-                        <span className="block text-[10px] leading-tight text-[#78716C]">
-                          All fees go to holders — flat cashback, everyone equal.
+                        <span className="block text-sm font-bold text-[#1B3158]">Give to the Poor</span>
+                        <span className="block text-[10px] leading-tight text-[#41464C]">
+                          All fees go to holders. Flat cashback, everyone equal.
                         </span>
                       </span>
                       <span
                         aria-hidden
                         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                          poorOn ? "bg-[#CCFF00]" : "bg-[#373433]"
+                          poorOn ? "bg-[#664C88]" : "bg-[#D5E0E7]"
                         }`}
                       >
                         <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-[#0C0A09] transition-transform ${
+                          className={`inline-block h-4 w-4 transform rounded-full bg-[#FFFFFF] transition-transform ${
                             poorOn ? "translate-x-4" : "translate-x-0.5"
                           }`}
                         />
@@ -631,7 +632,7 @@ export default function CreatePage() {
 
                 {/* Give to the Poor: fixed, all fees to holders. */}
                 {poorOn && (
-                  <div className="rounded-xl border border-[#373433]/60 bg-[#100E0D] p-4">
+                  <div className="rounded-xl border border-[#D5E0E7]/60 bg-[#FFFFFF] p-4">
                     <div className="flex items-center justify-between">
                       <span className={labelCls}>Fee split</span>
                       <span className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
@@ -644,10 +645,10 @@ export default function CreatePage() {
 
                 {/* Holder rewards: the creator sets their cut (default 0, all to holders). */}
                 {rewardsOn && !poorOn && (
-                  <div className="space-y-3 rounded-xl border border-[#373433]/60 bg-[#100E0D] p-4">
+                  <div className="space-y-3 rounded-xl border border-[#D5E0E7]/60 bg-[#FFFFFF] p-4">
                     <div className="flex items-baseline justify-between">
                       <label htmlFor="creatorcut" className={labelCls}>Your cut</label>
-                      <span className="font-mono text-xs tabular-nums text-[#D3C5AC]">
+                      <span className="font-mono text-xs tabular-nums text-[#41464C]">
                         You keep {creatorCutPct * 2}%
                       </span>
                     </div>
@@ -659,27 +660,27 @@ export default function CreatePage() {
                       step={10}
                       value={creatorCutPct * 2}
                       onChange={(e) => setCreatorCutPct(Number(e.target.value) / 2)}
-                      className="w-full accent-[#EAB308]"
+                      className="w-full accent-[#664C88]"
                     />
-                    <div className="flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
-                      <div className="bg-[#EAB308]" style={{ width: `${creatorCutPct * 2}%` }} />
+                    <div className="flex h-1.5 overflow-hidden rounded-full bg-[#FFFFFF]">
+                      <div className="bg-[#664C88]" style={{ width: `${creatorCutPct * 2}%` }} />
                       <div className="bg-emerald-500" style={{ width: `${100 - creatorCutPct * 2}%` }} />
                     </div>
                     <dl className="grid grid-cols-2 gap-2 text-center">
                       {[
-                        ["You", `${creatorCutPct * 2}%`, "bg-[#EAB308]"],
+                        ["You", `${creatorCutPct * 2}%`, "bg-[#664C88]"],
                         ["Holders", `${100 - creatorCutPct * 2}%`, "bg-emerald-500"],
                       ].map(([label, pct, dot]) => (
                         <div key={label}>
-                          <dt className="flex items-center justify-center gap-1 text-[9px] uppercase tracking-wider text-[#78716C]">
+                          <dt className="flex items-center justify-center gap-1 text-[9px] uppercase tracking-wider text-[#41464C]">
                             <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
                             {label}
                           </dt>
-                          <dd className="mt-0.5 font-mono text-xs tabular-nums text-[#E8E1DF]">{pct}</dd>
+                          <dd className="mt-0.5 font-mono text-xs tabular-nums text-[#1B3158]">{pct}</dd>
                         </div>
                       ))}
                     </dl>
-                    <p className="text-[10px] leading-relaxed text-[#78716C]">
+                    <p className="text-[10px] leading-relaxed text-[#41464C]">
                       Fixed at launch. Holders earn pro-rata as trades happen and keep it even if they
                       sell before harvesting.
                     </p>
@@ -692,47 +693,47 @@ export default function CreatePage() {
           {/* RIGHT: preview + submit, shield, stale-client, tx status */}
           <div className="space-y-6 lg:col-span-4 lg:sticky lg:top-24">
             {/* (a) Your Token preview + submit */}
-            <div className="space-y-5 rounded-xl border border-white/[0.08] bg-[#1C1917] p-6">
-              <h3 className="text-[11px] font-medium uppercase tracking-wider text-[#D3C5AC] font-mono">
+            <div className="space-y-5 rounded-xl border border-[color:var(--rule)] bg-[color:var(--panel)] p-6">
+              <h3 className="text-micro font-medium uppercase text-[color:var(--label)]">
                 Your Token
               </h3>
 
               <div className="flex items-center gap-4">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#373433] bg-[#100E0D]">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#D5E0E7] bg-[#FFFFFF]">
                   {previewSrc ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={previewSrc} alt="" className="h-full w-full object-cover" />
                   ) : (
-                    <ImageIcon className="h-5 w-5 text-[#4F4633]" />
+                    <ImageIcon className="h-5 w-5 text-[#908290]" />
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate text-base font-bold text-[#E8E1DF]">
+                  <div className="truncate text-base font-bold text-[#1B3158]">
                     {name || "Your Token"}
                   </div>
-                  <div className="truncate font-mono text-sm font-bold text-[#EAB308]">
+                  <div className="truncate font-mono text-sm font-bold text-[#664C88]">
                     {symbol || "TICKER"}
                   </div>
                 </div>
               </div>
 
-              <dl className="space-y-2.5 border-t border-white/[0.06] pt-4 text-xs">
+              <dl className="space-y-2.5 border-t border-[color:var(--rule)] pt-4 text-xs">
                 <div className="flex items-center justify-between">
-                  <dt className="text-[#D3C5AC]">Fee model</dt>
-                  <dd className="font-medium text-[#E8E1DF]">
+                  <dt className="text-[#41464C]">Fee model</dt>
+                  <dd className="font-medium text-[#1B3158]">
                     {poorOn ? "Give to the Poor" : rewardsOn ? "Holder rewards" : "Standard"}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="text-[#D3C5AC]">Liquidity</dt>
-                  <dd className="flex items-center gap-1 font-medium text-[#E8E1DF]">
-                    <Lock className="h-3.5 w-3.5 text-[#EAB308]" />
+                  <dt className="text-[#41464C]">Liquidity</dt>
+                  <dd className="flex items-center gap-1 font-medium text-[#1B3158]">
+                    <Lock className="h-3.5 w-3.5 text-[#664C88]" />
                     Locked
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="text-[#D3C5AC]">Dev buy</dt>
-                  <dd className="font-mono font-medium text-[#E8E1DF]">
+                  <dt className="text-[#41464C]">Dev buy</dt>
+                  <dd className="font-mono font-medium text-[#1B3158]">
                     {devBuy.trim() || "0"} ETH
                   </dd>
                 </div>
@@ -744,8 +745,8 @@ export default function CreatePage() {
                 disabled={!formValid || tx.busy || tx.confirmed || staleClient}
                 className={`w-full rounded-xl py-3.5 text-sm font-bold transition-all ${
                   formValid && !tx.busy && !tx.confirmed && !staleClient
-                    ? "bg-[#EAB308] text-[#0C0A09] hover:bg-[#F7BE1D]"
-                    : "cursor-not-allowed border border-[#373433] bg-[#221F1E] text-[#78716C]"
+                    ? "bg-[#664C88] text-[#FFFFFF] hover:bg-[#4F3A6B]"
+                    : "cursor-not-allowed border border-[#D5E0E7] bg-[#FFFFFF] text-[#41464C]"
                 }`}
               >
                 {submitLabel}
@@ -754,36 +755,36 @@ export default function CreatePage() {
 
             {/* (b) Anti-vampire shield — only surfaces when a name/symbol is blocked */}
             {vampBlocked && (
-              <div className="space-y-1.5 rounded-xl border border-rose-900/40 bg-rose-950/10 p-4">
-                <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-rose-400">
+              <div className="space-y-1.5 rounded border-l-2 border-[color:var(--notable)] bg-[color:var(--panel)] py-3 pl-4 pr-4">
+                <h4 className="text-micro font-medium uppercase text-[color:var(--notable)]">
                   Anti-vampire shield · blocked
                 </h4>
-                <p className="text-[11px] leading-relaxed text-rose-300/80">
+                <p className="text-[11px] leading-relaxed text-[color:var(--notable)]">
                   {nameBlocked ? "Name" : "Symbol"}{" "}
-                  <span className="font-mono font-bold text-white">
+                  <span className="font-mono font-bold text-[color:var(--ink)]">
                     {(nameBlocked ? name : symbol).trim()}
                   </span>{" "}
-                  matches a protected ancient runner. Duplicate launches are rejected on-chain — pick
-                  an original.
+                  matches a protected ancient runner. Duplicate launches are rejected on-chain, so pick an original.
                 </p>
               </div>
             )}
 
             {/* (c) Stale-client warning */}
             {staleClient && (
-              <div className="space-y-2 rounded-xl border border-amber-900/50 bg-amber-950/20 p-4">
-                <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">
+              <div className="space-y-2 rounded border-l-2 border-[color:var(--attention)] bg-[color:var(--panel)] py-3 pl-4 pr-4">
+                <h4 className="text-micro font-medium uppercase text-[color:var(--ink)]">
                   New version available
                 </h4>
-                <p className="text-[11px] leading-relaxed text-[#D3C5AC]">
+                <p className="text-[11px] leading-relaxed text-[#41464C]">
                   The launchpad contract was upgraded since this page loaded. Launching from this
-                  tab would plant your token on the retired contract. Reload to launch on the
-                  current one — your form entries will be lost, so copy anything you need first.
+                  tab would {SITE_VERB} your token on the retired contract. Reload and {SITE_VERB} on
+                  the current one. Your form entries will be lost, so copy anything you need
+                  first.
                 </p>
                 <button
                   type="button"
                   onClick={() => window.location.reload()}
-                  className="w-full rounded-lg bg-amber-500 py-2 text-[11px] font-bold uppercase tracking-widest text-[#0C0A09] hover:bg-amber-400"
+                  className="w-full rounded-lg bg-amber-500 py-2 text-[11px] font-bold uppercase tracking-widest text-[#FFFFFF] hover:bg-amber-400"
                 >
                   Reload page
                 </button>
@@ -791,7 +792,7 @@ export default function CreatePage() {
             )}
 
             {/* (d) Tx status */}
-            <TxStatus tx={tx} chainId={chainId} successLabel="Token planted, taking you to its page…" />
+            <TxStatus tx={tx} chainId={chainId} successLabel={`Token ${SITE_VERB_PAST}, taking you to its page…`} />
           </div>
         </div>
       </ConnectGate>

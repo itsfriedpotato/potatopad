@@ -19,7 +19,7 @@ export default function CreatePoolPage() {
   if (gate) return gate;
 
   return (
-    <div className="min-h-screen bg-[#0C0A09] px-4 py-8 sm:px-6 sm:py-14">
+    <div className="min-h-screen bg-[#FFFFFF] px-4 py-8 sm:px-6 sm:py-14">
       <CreatePoolCard />
     </div>
   );

@@ -52,7 +52,7 @@ export interface TVChartProps {
 
 const LIB_SRC = "/charting_library/charting_library.standalone.js";
 const LINESTYLE_DASHED = 2; // from the library: `declare const LINESTYLE_DASHED = 2`
-const GOLD = "#EAB308";
+const GOLD = "#664C88";
 
 /**
  * Per-bar multiplicative factor turning a raw token-denominated candle into the
@@ -228,8 +228,8 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
       locale: "en",
       autosize: true,
       theme: "dark",
-      toolbar_bg: "#0C0A09",
-      loading_screen: { backgroundColor: "#0C0A09", foregroundColor: GOLD },
+      toolbar_bg: "#FFFFFF",
+      loading_screen: { backgroundColor: "#FFFFFF", foregroundColor: GOLD },
       disabled_features: [
         "header_symbol_search",
         "symbol_search_hot_key",
@@ -248,18 +248,18 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
       overrides: {
         // TV's dark default is a gradient that ignores a flat color unless the
         // background type is explicitly solid.
-        "paneProperties.background": "#0C0A09",
+        "paneProperties.background": "#FFFFFF",
         "paneProperties.backgroundType": "solid",
-        "paneProperties.vertGridProperties.color": "rgba(255,255,255,0.04)",
-        "paneProperties.horzGridProperties.color": "rgba(255,255,255,0.04)",
-        "scalesProperties.textColor": "#A8A29E",
-        "scalesProperties.lineColor": "rgba(255,255,255,0.08)",
-        "mainSeriesProperties.candleStyle.upColor": "#4ADE80",
-        "mainSeriesProperties.candleStyle.downColor": "#F87171",
-        "mainSeriesProperties.candleStyle.borderUpColor": "#4ADE80",
-        "mainSeriesProperties.candleStyle.borderDownColor": "#F87171",
-        "mainSeriesProperties.candleStyle.wickUpColor": "#4ADE80",
-        "mainSeriesProperties.candleStyle.wickDownColor": "#F87171",
+        "paneProperties.vertGridProperties.color": "#E8EDF1",
+        "paneProperties.horzGridProperties.color": "#E8EDF1",
+        "scalesProperties.textColor": "#41464C",
+        "scalesProperties.lineColor": "#D5E0E7",
+        "mainSeriesProperties.candleStyle.upColor": "#3D6BA8",
+        "mainSeriesProperties.candleStyle.downColor": "#8A3620",
+        "mainSeriesProperties.candleStyle.borderUpColor": "#3D6BA8",
+        "mainSeriesProperties.candleStyle.borderDownColor": "#8A3620",
+        "mainSeriesProperties.candleStyle.wickUpColor": "#3D6BA8",
+        "mainSeriesProperties.candleStyle.wickDownColor": "#8A3620",
       },
     };
 
@@ -473,19 +473,19 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
   const pill = (active: boolean, disabled = false) =>
     `rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
       disabled
-        ? "cursor-not-allowed text-[#44403C]"
+        ? "cursor-not-allowed text-[#908290]"
         : active
           ? "bg-amber-500/10 text-amber-400"
-          : "text-[#78716C] hover:text-[#A8A29E]"
+          : "text-[#41464C] hover:text-[#41464C]"
     }`;
   // Only disable MCap once detail has settled — otherwise it flashes disabled on
   // every load. A pool with no market cap can only draw a flat $0 chart there.
   const mcapBlocked = detailSettled && !denomAvail.mcap;
 
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09]">
-      <div className="flex flex-wrap items-center gap-1 border-b border-[#2a2119] px-2 py-1.5">
-        <span className="mr-1 text-[10px] uppercase tracking-wide text-[#57534E]">Denom</span>
+    <div className="rounded-xl border border-[#F4F6F8] bg-[#FFFFFF]">
+      <div className="flex flex-wrap items-center gap-1 border-b border-[#F4F6F8] px-2 py-1.5">
+        <span className="mr-1 text-[10px] uppercase tracking-wide text-[#41464C]">Denom</span>
         <button type="button" onClick={() => toggle("price")} className={pill(mode === "price")}>
           Price
         </button>
@@ -499,9 +499,9 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
           MCap
         </button>
         {detailSettled && !denomAvail.price && (
-          <span className="ml-2 text-[10px] text-[#57534E]">no USD price · raw ratio</span>
+          <span className="ml-2 text-[10px] text-[#41464C]">no USD price · raw ratio</span>
         )}
-        {!chartReady && <span className="ml-2 text-[10px] text-[#57534E]">loading…</span>}
+        {!chartReady && <span className="ml-2 text-[10px] text-[#41464C]">loading…</span>}
       </div>
       <div ref={containerRef} className="h-[380px] w-full sm:h-[520px]" />
       <Script src={LIB_SRC} strategy="afterInteractive" onReady={() => setScriptReady(true)} />

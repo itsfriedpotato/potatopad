@@ -59,14 +59,14 @@ const shortAddr = (a: string): string => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /** Annualize a window's fee yield into an APR: 24h x365, 6h x1460, 1h x8760, 5m x105120. */
 const annualFactor = (w: Window): number => (w === "5m" ? 105_120 : w === "1h" ? 8760 : w === "6h" ? 1460 : 365);
 const aprPct = (feesUsd: number, tvlUsd: number, w: Window): string => {
-  if (tvlUsd < 1) return "—";
+  if (tvlUsd < 1) return "-";
   const apr = (feesUsd / tvlUsd) * annualFactor(w) * 100;
   if (apr >= 1_000_000) return ">1M%";
   if (apr >= 1000) return `${Math.round(apr).toLocaleString()}%`;
   return `${apr.toFixed(1)}%`;
 };
 const ageStr = (ms: number): string => {
-  if (!ms) return "—";
+  if (!ms) return "-";
   const d = ms / 86_400_000;
   if (d >= 1) return `${Math.floor(d)}d`;
   const h = ms / 3_600_000;
@@ -76,7 +76,7 @@ const ageStr = (ms: number): string => {
 
 /** Price with DexScreener-style subscript notation for tiny memecoin prices. */
 function Price({ n }: { n: number }) {
-  if (!n) return <span className="text-[#57534E]">—</span>;
+  if (!n) return <span className="text-[#41464C]">-</span>;
   if (n >= 1) return <>${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</>;
   if (n >= 0.01) return <>${n.toFixed(4)}</>;
   const dec = n.toFixed(20).split(".")[1] ?? "";
@@ -95,13 +95,13 @@ function Price({ n }: { n: number }) {
 
 function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
   const [err, setErr] = useState(false);
-  const cls = "h-7 w-7 shrink-0 rounded-full ring-2 ring-[#17130f] bg-[#1C1917] object-cover";
+  const cls = "h-7 w-7 shrink-0 rounded-full ring-2 ring-[#F4F6F8] bg-[#F4F6F8] object-cover";
   if (logo && !err) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={logo} alt={symbol} onError={() => setErr(true)} className={cls} />;
   }
   return (
-    <div className={`${cls} flex items-center justify-center text-[9px] font-semibold text-[#A8A29E]`}>
+    <div className={`${cls} flex items-center justify-center text-[9px] font-semibold text-[#41464C]`}>
       {symbol?.[0]?.toUpperCase() ?? "?"}
     </div>
   );
@@ -110,8 +110,8 @@ function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
 const VERSION_STYLE: Record<Protocol, string> = {
   v4: "border-violet-500/25 bg-violet-500/10 text-violet-300",
   v3: "border-sky-500/25 bg-sky-500/10 text-sky-400",
-  v2: "border-[#352a1f] bg-[#241c14] text-[#A8A29E]",
-  other: "border-[#352a1f] bg-[#241c14] text-[#78716C]",
+  v2: "border-[#D5E0E7] bg-[#F4F6F8] text-[#41464C]",
+  other: "border-[#D5E0E7] bg-[#F4F6F8] text-[#41464C]",
 };
 /** Short protocol label; a non-Uniswap dex shows its family (pons, curve, …). */
 const shortDex = (dex: string): string => dex.replace(/-robinhood$/, "").slice(0, 12);
@@ -130,7 +130,7 @@ function VersionBadge({ version, dex }: { version: Protocol; dex: string }) {
 /** Which pools the terminal's write paths (LP mint, swap) are wired for. */
 
 function Sparkline({ data, changePct }: { data: number[]; changePct: number }) {
-  if (!data || data.length < 2) return <span className="text-[#3F3B39]">—</span>;
+  if (!data || data.length < 2) return <span className="text-[#908290]">-</span>;
   const w = 60;
   const h = 20;
   const min = Math.min(...data);
@@ -139,7 +139,7 @@ function Sparkline({ data, changePct }: { data: number[]; changePct: number }) {
   const pts = data
     .map((v, i) => `${((i / (data.length - 1)) * w).toFixed(1)},${(h - ((v - min) / range) * h).toFixed(1)}`)
     .join(" ");
-  const color = changePct > 0.0005 ? "#4ADE80" : changePct < -0.0005 ? "#F87171" : "#A8A29E";
+  const color = changePct > 0.0005 ? "#3D6BA8" : changePct < -0.0005 ? "#8A3620" : "#41464C";
   return (
     <svg width={w} height={h} className="overflow-visible" aria-hidden>
       <polyline points={pts} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
@@ -152,7 +152,7 @@ function Sparkline({ data, changePct }: { data: number[]; changePct: number }) {
 type SortKey = "age" | "price" | "mcap" | "tvl" | "fees" | "feesTvl" | "vol" | "volTvl" | "txns" | "traders";
 const sortValue = (r: PoolRow, k: SortKey): number => {
   switch (k) {
-    // A pool with no `pool_created_at` gets ageMs 0 and renders "—". Sorting the
+    // A pool with no `pool_created_at` gets ageMs 0 and renders "-". Sorting the
     // raw 0 floats those unknowns to the TOP of the default (desc) sort as if they
     // were the oldest. Push them past the real values with the same -1 sentinel
     // feesTvl uses, so unknown age sorts to the BOTTOM.
@@ -418,8 +418,8 @@ export default function ScreenerView() {
       {/* header */}
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4 sm:items-end">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-[#E8E1DF] sm:text-3xl">Liquidity Terminal</h1>
-          <p className="mt-1.5 text-xs text-[#8A8079]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#1B3158] sm:text-3xl">Liquidity Terminal</h1>
+          <p className="mt-1.5 text-xs text-[#41464C]">
             Robinhood pools · Uniswap v3 concentrated liquidity · v4 soon · {visible.length} shown
           </p>
         </div>
@@ -434,7 +434,7 @@ export default function ScreenerView() {
               kind of action from the gold LP ones. */}
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#28403c] bg-[#141a19] px-4 py-2.5 text-xs font-semibold text-[#E8E1DF] shadow-sm shadow-black/40 transition-all hover:border-teal-400/50 hover:bg-[#182220] hover:text-teal-300 active:scale-[0.98]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#EEF3F9] bg-[#F4F6F8] px-4 py-2.5 text-xs font-semibold text-[#1B3158] transition-colors hover:border-[color:var(--link)] hover:bg-[#F4F6F8] hover:text-[color:var(--link)] active:scale-[0.98]"
           >
             <svg
               width={13}
@@ -456,7 +456,7 @@ export default function ScreenerView() {
           </Link>
           <button
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a2f22] bg-[#1C1714] px-4 py-2.5 text-xs font-semibold text-[#E8E1DF] shadow-sm shadow-black/40 transition-all hover:border-amber-500/50 hover:bg-[#241c14] hover:text-amber-300 active:scale-[0.98]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#1B3158] transition-colors hover:border-amber-500 hover:bg-[#F4F6F8] hover:text-amber-500 active:scale-[0.98]"
           >
             <span aria-hidden className="text-sm font-bold leading-none text-amber-400">
               +
@@ -465,7 +465,7 @@ export default function ScreenerView() {
           </button>
           <Link
             href="/terminal/positions"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-bold text-[#0C0A09] shadow-sm shadow-amber-500/25 transition-all hover:bg-amber-400 active:scale-[0.98]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-bold text-[#FFFFFF] transition-colors hover:bg-amber-400 active:scale-[0.98]"
           >
             Portfolio
             <svg
@@ -496,7 +496,7 @@ export default function ScreenerView() {
       </div>
 
       {/* controls: tabs, time window and search share one panel */}
-      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[#2a2119] bg-[#100e0d] p-2.5">
+      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[#F4F6F8] bg-[#FFFFFF] p-2.5">
         <div className="flex flex-wrap gap-1">
           {TABS.map((t) => (
             <button
@@ -504,8 +504,8 @@ export default function ScreenerView() {
               onClick={() => setTab(t.id)}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 tab === t.id
-                  ? "bg-amber-500 text-[#0C0A09]"
-                  : "text-[#8A8079] hover:bg-[#1C1917] hover:text-[#E8E1DF]"
+                  ? "bg-amber-500 text-[#FFFFFF]"
+                  : "text-[#41464C] hover:bg-[#F4F6F8] hover:text-[#1B3158]"
               }`}
             >
               {t.label}
@@ -513,17 +513,17 @@ export default function ScreenerView() {
           ))}
         </div>
 
-        <span aria-hidden className="hidden h-6 w-px shrink-0 bg-[#2a2119] sm:block" />
+        <span aria-hidden className="hidden h-6 w-px shrink-0 bg-[#F4F6F8] sm:block" />
 
-        <div className="flex gap-0.5 rounded-lg border border-[#2a2119] bg-[#17130f] p-0.5">
+        <div className="flex gap-0.5 rounded-lg border border-[#F4F6F8] bg-[#F4F6F8] p-0.5">
           {WINDOWS.map((w) => (
             <button
               key={w}
               onClick={() => setWin(w)}
               className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                 win === w
-                  ? "bg-[#2a2119] text-amber-400"
-                  : "text-[#57534E] hover:text-[#A8A29E]"
+                  ? "bg-[#F4F6F8] text-amber-400"
+                  : "text-[#41464C] hover:text-[#41464C]"
               }`}
             >
               {w}
@@ -541,7 +541,7 @@ export default function ScreenerView() {
             strokeWidth={2}
             strokeLinecap="round"
             aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#57534E]"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#41464C]"
           >
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
@@ -551,7 +551,7 @@ export default function ScreenerView() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search symbol or address…"
             aria-label="Search pools by symbol or address"
-            className="w-full rounded-lg border border-[#2a2119] bg-[#17130f] py-2 pl-8 pr-3 text-xs text-[#E8E1DF] placeholder-[#57534E] outline-none transition-colors focus:border-amber-500/60"
+            className="w-full rounded-lg border border-[#F4F6F8] bg-[#F4F6F8] py-2 pl-8 pr-3 text-xs text-[#1B3158] placeholder-[#41464C] outline-none transition-colors focus:border-amber-500/60"
           />
         </div>
       </div>
@@ -560,59 +560,59 @@ export default function ScreenerView() {
       {needsResolve && (
         <div className="mb-4">
           {resolveState.status === "resolving" && (
-            <p className="text-xs text-[#78716C]">Looking up that address on-chain…</p>
+            <p className="text-xs text-[#41464C]">Looking up that address on-chain…</p>
           )}
           {resolveState.status === "found" && (
             <Link
               href={`/terminal/${resolveState.pool}`}
-              className="group flex items-center justify-between gap-3 rounded-2xl border border-[#2a2119] bg-[#17130f] px-4 py-3 transition-colors hover:border-amber-500/40 hover:bg-[#1a140e]"
+              className="group flex items-center justify-between gap-3 rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] px-4 py-3 transition-colors hover:border-amber-500/40 hover:bg-[#F4F6F8]"
             >
               <span className="flex min-w-0 flex-col">
-                <span className="text-[10px] uppercase tracking-wider text-[#78716C]">
+                <span className="text-[10px] uppercase tracking-wider text-[#41464C]">
                   {resolveState.via === "token" ? "Token found · open its pool" : "Pool · not in the list"}
                 </span>
-                <span className="truncate font-mono text-sm text-[#E8E1DF]">
+                <span className="truncate font-mono text-sm text-[#1B3158]">
                   {shortAddr(resolveState.via === "token" ? resolveState.input : resolveState.pool)}
                 </span>
               </span>
-              <span className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#0C0A09] transition-colors group-hover:bg-amber-400">
+              <span className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] transition-colors group-hover:bg-amber-400">
                 Open pool →
               </span>
             </Link>
           )}
           {resolveState.status === "notfound" && (
-            <p className="text-xs text-[#78716C]">No pool found for that address.</p>
+            <p className="text-xs text-[#41464C]">No pool found for that address.</p>
           )}
           {resolveState.status === "unsupported" && (
-            <p className="text-xs text-[#78716C]">
+            <p className="text-xs text-[#41464C]">
               That address is a pool, but not a Uniswap v3 one. The terminal supports v3 pools only.
             </p>
           )}
           {resolveState.status === "error" && (
-            <p className="text-xs text-[#78716C]">Couldn&apos;t reach the chain. Try again.</p>
+            <p className="text-xs text-[#41464C]">Couldn&apos;t reach the chain. Try again.</p>
           )}
         </div>
       )}
 
       {/* symbol search: the loaded page has nothing, so we asked the whole chain */}
       {wantsSearch && searchState === "searching" && (
-        <p className="mb-4 text-xs text-[#78716C]">Searching every Robinhood pool for “{trimmedQuery}”…</p>
+        <p className="mb-4 text-xs text-[#41464C]">Searching every Robinhood pool for “{trimmedQuery}”…</p>
       )}
       {/* counts what actually renders (v4 rows are filtered out of `visible`) */}
       {wantsSearch && searchState === "done" && visible.length > 0 && (
-        <p className="mb-3 text-[11px] text-[#78716C]">
+        <p className="mb-3 text-[11px] text-[#41464C]">
           {visible.length === 1 ? "1 pool" : `${visible.length} pools`} found outside the ranked list.
         </p>
       )}
       {/* the launch index is still warming server-side: say so instead of
           claiming the token does not exist */}
       {wantsSearch && searchState === "warming" && (
-        <p className="mb-4 text-xs text-[#78716C]">
+        <p className="mb-4 text-xs text-[#41464C]">
           Still indexing our launches. Try that search again in a moment.
         </p>
       )}
       {wantsSearch && searchState === "error" && (
-        <p className="mb-4 text-xs text-[#78716C]">Search is unavailable right now. Try again.</p>
+        <p className="mb-4 text-xs text-[#41464C]">Search is unavailable right now. Try again.</p>
       )}
 
       {state === "loading" && <ScreenerSkeleton />}
@@ -623,16 +623,16 @@ export default function ScreenerView() {
         searchState !== "searching" &&
         searchState !== "warming" &&
         searchState !== "error" && (
-          <p className="py-10 text-center text-sm text-[#78716C]">
-            {tab === "favorites" ? "no favorites yet — tap ★ on a pool" : "no pools match"}
+          <p className="py-10 text-center text-sm text-[#41464C]">
+            {tab === "favorites" ? "no favorites yet, tap ★ on a pool" : "no pools match"}
           </p>
         )}
 
       {state === "ok" && visible.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-[#2a2119] bg-[#17130f]">
+        <div className="overflow-x-auto rounded-xl border border-[#F4F6F8] bg-[#F4F6F8]">
           <table className="w-full border-collapse text-sm sm:min-w-[1080px]">
             <thead>
-              <tr className="border-b border-[#2a2119] bg-[#100e0d] text-[10px] uppercase tracking-[0.12em] text-[#8A8079]">
+              <tr className="border-b border-[#F4F6F8] bg-[#FFFFFF] text-[10px] uppercase tracking-[0.12em] text-[#41464C]">
                 <Th className="w-8 pl-3 text-left">#</Th>
                 <Th className="text-left">Pool</Th>
                 <Th className="hidden text-center sm:table-cell">Trend</Th>
@@ -655,7 +655,7 @@ export default function ScreenerView() {
                   <tr
                     key={r.address}
                     onClick={() => router.push(`/terminal/${r.address}`)}
-                    className="cursor-pointer border-b border-[#221b14] transition-colors last:border-b-0 hover:bg-amber-500/[0.045]"
+                    className="cursor-pointer border-b border-[#F4F6F8] transition-colors last:border-b-0 hover:bg-amber-500/[0.045]"
                   >
                     <td className="py-2.5 pl-3 text-left">
                       <button
@@ -663,7 +663,7 @@ export default function ScreenerView() {
                         aria-pressed={faved}
                         aria-label={`${faved ? "Unfavorite" : "Favorite"} ${r.token0.symbol}/${r.token1.symbol}`}
                         title={faved ? "Unfavorite" : "Favorite"}
-                        className={`text-sm leading-none transition-colors ${faved ? "text-amber-400" : "text-[#44403C] hover:text-[#78716C]"}`}
+                        className={`text-sm leading-none transition-colors ${faved ? "text-amber-400" : "text-[#908290] hover:text-[#41464C]"}`}
                       >
                         <span aria-hidden>★</span>
                       </button>
@@ -674,11 +674,11 @@ export default function ScreenerView() {
                           <Avatar symbol={r.token0.symbol} logo={r.token0.logo} />
                           <Avatar symbol={r.token1.symbol} logo={r.token1.logo} />
                         </div>
-                        <span className="whitespace-nowrap text-sm font-bold text-[#E8E1DF]">
+                        <span className="whitespace-nowrap text-sm font-bold text-[#1B3158]">
                           {r.token0.symbol}
-                          <span className="font-medium text-[#8A8079]">/{r.token1.symbol}</span>
+                          <span className="font-medium text-[#41464C]">/{r.token1.symbol}</span>
                         </span>
-                        <span className="shrink-0 rounded-md border border-[#352a1f] bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-400/90">
+                        <span className="shrink-0 rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-400/90">
                           {feeLabel(r.feeTier)}
                         </span>
                         <VersionBadge version={r.version} dex={r.dex} />
@@ -689,21 +689,21 @@ export default function ScreenerView() {
                         <Sparkline data={r.sparkline} changePct={r.priceChangePct} />
                       </div>
                     </td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#8A8079] sm:table-cell">{ageStr(r.ageMs)}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#41464C] sm:table-cell">{ageStr(r.ageMs)}</td>
                     <td className="px-3 py-2.5 text-right">
-                      <div className="font-mono text-xs tabular-nums text-[#E8E1DF]"><Price n={r.priceUsd} /></div>
-                      <div className={`font-mono text-[10px] tabular-nums ${r.priceChangePct > 0.0005 ? "text-emerald-400" : r.priceChangePct < -0.0005 ? "text-red-400" : "text-[#57534E]"}`}>
+                      <div className="font-mono text-xs tabular-nums text-[#1B3158]"><Price n={r.priceUsd} /></div>
+                      <div className={`font-mono text-[10px] tabular-nums ${r.priceChangePct > 0.0005 ? "text-emerald-400" : r.priceChangePct < -0.0005 ? "text-red-400" : "text-[#41464C]"}`}>
                         {r.priceChangePct > 0 ? "+" : ""}{(r.priceChangePct * 100).toFixed(1)}%
                       </div>
                     </td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#8A8079] sm:table-cell">{r.mcapUsd ? usd(r.mcapUsd) : "—"}</td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs font-medium tabular-nums text-[#E8E1DF] sm:table-cell">{usd(r.tvlUsd)}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#41464C] sm:table-cell">{r.mcapUsd ? usd(r.mcapUsd) : "-"}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs font-medium tabular-nums text-[#1B3158] sm:table-cell">{usd(r.tvlUsd)}</td>
                     <td className="hidden px-3 py-2.5 text-right font-mono text-xs font-medium tabular-nums text-teal-400 sm:table-cell">{usd(r.feesUsd)}</td>
                     <td className="px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-amber-400">{aprPct(r.feesUsd, r.tvlUsd, win)}</td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#E8E1DF] sm:table-cell">{usd(r.volumeUsd)}</td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#8A8079] sm:table-cell">{r.volTvl ? ratio(r.volTvl) : "—"}</td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#8A8079] sm:table-cell">{r.txns.toLocaleString()}</td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#8A8079] sm:table-cell">{r.traders ? r.traders.toLocaleString() : "—"}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#1B3158] sm:table-cell">{usd(r.volumeUsd)}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#41464C] sm:table-cell">{r.volTvl ? ratio(r.volTvl) : "-"}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#41464C] sm:table-cell">{r.txns.toLocaleString()}</td>
+                    <td className="hidden px-3 py-2.5 text-right font-mono text-xs tabular-nums text-[#41464C] sm:table-cell">{r.traders ? r.traders.toLocaleString() : "-"}</td>
                   </tr>
                 );
               })}
@@ -721,15 +721,11 @@ export default function ScreenerView() {
 
 function StatCard({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
   return (
-    <div className="relative flex h-24 flex-col justify-between overflow-hidden rounded-xl border border-[#2a2119] bg-[#17130f] p-3 transition-colors hover:border-[#352a1f] hover:bg-[#1a140e] sm:h-28 sm:p-4">
+    <div className="relative flex h-24 flex-col justify-between overflow-hidden rounded-xl border border-[#F4F6F8] bg-[#F4F6F8] p-3 transition-colors hover:border-[#D5E0E7] hover:bg-[#F4F6F8] sm:h-28 sm:p-4">
       {/* gold wash — pointer-events-none so it never eats the card's hover */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-amber-500/[0.07] via-transparent to-transparent"
-      />
-      <div className="relative text-[10px] font-semibold uppercase tracking-[0.14em] text-[#8A8079]">{label}</div>
+      <div className="relative text-[10px] font-semibold uppercase tracking-[0.14em] text-[#41464C]">{label}</div>
       {/* value shrinks a step on phones so "$85.13M" cannot overflow a half-width card */}
-      <div className={`relative truncate font-mono text-xl font-bold tabular-nums sm:text-2xl ${accent ? "text-teal-400" : "text-[#E8E1DF]"}`}>
+      <div className={`relative truncate font-mono text-xl font-bold tabular-nums sm:text-2xl ${accent ? "text-teal-400" : "text-[#1B3158]"}`}>
         {value}
       </div>
     </div>
@@ -764,7 +760,7 @@ function Th({
         <button
           onClick={onClick}
           title={title}
-          className={`inline-flex items-center gap-1 uppercase tracking-[0.12em] transition-colors hover:text-[#E8E1DF] ${active ? "text-amber-400" : ""}`}
+          className={`inline-flex items-center gap-1 uppercase tracking-[0.12em] transition-colors hover:text-[#1B3158] ${active ? "text-amber-400" : ""}`}
         >
           {children}
           {active && (

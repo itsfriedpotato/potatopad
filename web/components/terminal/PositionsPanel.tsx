@@ -9,6 +9,7 @@ import { hasLpRouter, lpRouter, LP_ROUTER_ABI, LP_ROUTER_FEE_BPS, NPM_APPROVAL_A
 import { amountsForLiquidity } from "@/lib/terminal/mintMath";
 import type { PoolDetail, PoolLiquidityView } from "@/lib/terminal/providers/types";
 import { tickToPrice } from "@/lib/terminal/v3math";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 const WETH = WETH_ADDRESSES[robinhoodChain.id];
 
@@ -330,7 +331,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
   };
 
   return (
-    <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-4">
+    <div className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-bold text-teal-300">Your positions ({visible.length})</span>
         <div className="flex items-center gap-2">
@@ -343,11 +344,11 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                     closeAll();
                   }}
                   disabled={busy}
-                  className="rounded-md bg-red-500/90 px-2 py-0.5 text-[10px] font-semibold text-[#0C0A09] hover:bg-red-500 disabled:opacity-50"
+                  className="rounded-md bg-red-500/90 px-2 py-0.5 text-[10px] font-semibold text-[#FFFFFF] hover:bg-red-500 disabled:opacity-50"
                 >
                   {busy ? "…" : `Confirm close ${openPos.length}`}
                 </button>
-                <button onClick={() => setConfirmClose(null)} className="text-[10px] text-[#78716C] hover:text-[#A8A29E]">
+                <button onClick={() => setConfirmClose(null)} className="text-[10px] text-[#41464C] hover:text-[#41464C]">
                   Cancel
                 </button>
               </span>
@@ -356,7 +357,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                 onClick={() => setConfirmClose("all")}
                 disabled={busy}
                 title="Withdraw every position's liquidity + fees to your wallet (returns WETH + token)"
-                className="rounded-md border border-[#4a2f26] px-2 py-0.5 text-[10px] font-semibold text-red-300/90 hover:bg-red-500/10 disabled:opacity-50"
+                className="rounded-md border border-[#E3BDB3] px-2 py-0.5 text-[10px] font-semibold text-red-300/90 hover:bg-red-500/10 disabled:opacity-50"
               >
                 Close all ({openPos.length})
               </button>
@@ -365,7 +366,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
             <button
               onClick={collectAll}
               disabled={busy}
-              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${busy ? "cursor-not-allowed bg-[#1e1810] text-[#57534E]" : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"}`}
+              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${busy ? "cursor-not-allowed bg-[#F4F6F8] text-[#41464C]" : "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400"}`}
             >
               {busy ? "…" : `Collect all (${batchFees.length})`}
             </button>
@@ -373,8 +374,8 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
         </div>
       </div>
       {routerRoutes && (
-        <p className="mb-3 text-[10px] leading-relaxed text-[#78716C]">
-          {needsApproval ? "Claiming needs a one time approval first. " : ""}Claims go through the PotatoPad fee router: {LP_ROUTER_FEE_BPS / 100}% of the WETH side of each claim, whether you
+        <p className="mb-3 text-[10px] leading-relaxed text-[#41464C]">
+          {needsApproval ? "Claiming needs a one time approval first. " : ""}Claims go through the {SITE_NAME} fee router: {LP_ROUTER_FEE_BPS / 100}% of the WETH side of each claim, whether you
           claim one position or all of them. Closing a position goes straight to Uniswap and is never charged.
         </p>
       )}
@@ -385,12 +386,12 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
           const { amount0, amount1 } = amountsForLiquidity(sp, sqrtRatioAtTick(r.tl), sqrtRatioAtTick(r.tu), r.liq);
           const hasFees = r.fee0 > 0n || r.fee1 > 0n;
           return (
-            <div key={String(r.id)} className={`rounded-xl border border-[#2a2119] bg-[#1c1712] p-3 text-xs ${inRange && !closed ? "" : "opacity-80"}`}>
+            <div key={String(r.id)} className={`rounded-xl border border-[#F4F6F8] bg-[#F4F6F8] p-3 text-xs ${inRange && !closed ? "" : "opacity-80"}`}>
               <div className="mb-2 flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[11px] text-[#8A8079]">{rangeLabel(r.tl, r.tu)}</div>
+                  <div className="truncate font-mono text-[11px] text-[#41464C]">{rangeLabel(r.tl, r.tu)}</div>
                   <div
-                    className="mt-0.5 font-mono text-[15px] font-bold tabular-nums text-[#E8E1DF]"
+                    className="mt-0.5 font-mono text-[15px] font-bold tabular-nums text-[#1B3158]"
                     title={`${trim(amount0, dec0)} ${view.token0.symbol} + ${trim(amount1, dec1)} ${view.token1.symbol}`}
                   >
                     {hasUsd ? usd(usdVal(amount0, amount1)) : heldLabel(amount0, amount1)}
@@ -399,18 +400,18 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                 <span
                   title={
                     closed
-                      ? "Liquidity withdrawn — this empty NFT is still yours. Collect any remaining fees; it disappears once fees are 0."
+                      ? "Liquidity withdrawn. This empty NFT is still yours. Collect any remaining fees; it disappears once fees are 0."
                       : inRange
-                        ? "Current price is inside this range — it holds both tokens and earns fees."
-                        : "Current price is outside this range — it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges."
+                        ? "Current price is inside this range, so it holds both tokens and earns fees."
+                        : "Current price is outside this range, so it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges."
                   }
-                  className={`shrink-0 rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${closed ? "bg-[#241c14] text-[#57534E]" : inRange ? "bg-teal-400/15 text-teal-300" : "bg-[#241c14] text-[#8A8079]"}`}
+                  className={`shrink-0 rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${closed ? "bg-[#F4F6F8] text-[#41464C]" : inRange ? "bg-teal-400/15 text-teal-300" : "bg-[#F4F6F8] text-[#41464C]"}`}
                 >
                   {closed ? "Closed" : inRange ? "In range" : "Out of range"}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-[10px] text-[#78716C]" title={`${trim(r.fee0, dec0)} ${view.token0.symbol} · ${trim(r.fee1, dec1)} ${view.token1.symbol}`}>
+                <span className="min-w-0 truncate text-[10px] text-[#41464C]" title={`${trim(r.fee0, dec0)} ${view.token0.symbol} · ${trim(r.fee1, dec1)} ${view.token1.symbol}`}>
                   fees {hasUsd ? usd(usdVal(r.fee0, r.fee1)) : `${trim(r.fee0, dec0)} ${view.token0.symbol} · ${trim(r.fee1, dec1)} ${view.token1.symbol}`}
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -423,11 +424,11 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                             closeOne(r.id, r.liq);
                           }}
                           disabled={busy}
-                          className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#0C0A09] hover:bg-red-500 disabled:opacity-50"
+                          className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#FFFFFF] hover:bg-red-500 disabled:opacity-50"
                         >
                           {busy ? "…" : "Confirm"}
                         </button>
-                        <button onClick={() => setConfirmClose(null)} className="text-[10px] text-[#78716C] hover:text-[#A8A29E]">
+                        <button onClick={() => setConfirmClose(null)} className="text-[10px] text-[#41464C] hover:text-[#41464C]">
                           Cancel
                         </button>
                       </span>
@@ -436,7 +437,7 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                         onClick={() => setConfirmClose(r.id)}
                         disabled={busy}
                         title="Withdraw all liquidity + fees to your wallet (returns WETH + token)"
-                        className="rounded-md border border-[#4a2f26] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 hover:bg-red-500/10 disabled:opacity-50"
+                        className="rounded-md border border-[#E3BDB3] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 hover:bg-red-500/10 disabled:opacity-50"
                       >
                         Close
                       </button>
@@ -446,12 +447,12 @@ export default function PositionsPanel({ pool, detail }: { pool: string; detail?
                     onClick={() => collectOne(r.id)}
                     title={
                       needsApproval
-                        ? "One time only: approves the PotatoPad fee router so it can claim for you. Your position NFT stays in your wallet."
+                        ? `One time only: approves the ${SITE_NAME} fee router so it can claim for you. Your position NFT stays in your wallet.`
                         : routerRoutes
                           ? `Claim this position's fees. The router keeps ${LP_ROUTER_FEE_BPS / 100}% of the WETH side of the claim.`
                           : undefined
                     }
-                    className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${hasFees && !busy ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed text-[#57534E]"}`}
+                    className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${hasFees && !busy ? "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400" : "cursor-not-allowed text-[#41464C]"}`}
                   >
                     {busy ? "…" : needsApproval ? "Approve" : "Collect"}
                   </button>

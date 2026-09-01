@@ -61,15 +61,15 @@ export default function ApeInModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-[rgba(27,49,88,0.28)] p-4"
       onClick={onClose}
     >
       <div className="my-auto w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between px-1">
-          <span className="text-sm font-semibold text-[#E8E1DF]">
+          <span className="text-sm font-semibold text-[#1B3158]">
             {res.ok ? `Ape ${res.base.symbol}` : "Trade"}
           </span>
-          <button onClick={onClose} className="text-sm text-[#78716C] hover:text-[#E8E1DF]">
+          <button onClick={onClose} className="text-sm text-[#41464C] hover:text-[#1B3158]">
             ✕
           </button>
         </div>
@@ -82,7 +82,7 @@ export default function ApeInModal({
             chainId={robinhoodChain.id}
           />
         ) : (
-          <div className="rounded-xl border border-[#352a1f] bg-[#0C0A09] p-5 text-center text-xs text-[#78716C]">
+          <div className="rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-5 text-center text-xs text-[#41464C]">
             In-app swaps currently support WETH-paired pools only. {token0.symbol}/{token1.symbol} is quoted in a non-WETH
             asset, so trade it on the pool's DEX directly for now.
           </div>

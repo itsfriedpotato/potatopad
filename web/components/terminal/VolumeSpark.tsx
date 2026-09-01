@@ -29,11 +29,11 @@ export default function VolumeSpark({ pool }: { pool: string }) {
   const bw = W / vols.length;
   return (
     <div className="pt-2">
-      <div className="mb-1 text-[10px] uppercase tracking-wide text-[#78716C]">Volume · 48h</div>
+      <div className="mb-1 text-[10px] uppercase tracking-wide text-[#41464C]">Volume · 48h</div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: 42 }} preserveAspectRatio="none" aria-hidden>
         {vols.map((v, i) => {
           const h = Math.max(1, (v / max) * H);
-          return <rect key={i} x={i * bw} y={H - h} width={Math.max(0.5, bw - 0.6)} height={h} fill="#EAB308" opacity={0.55} />;
+          return <rect key={i} x={i * bw} y={H - h} width={Math.max(0.5, bw - 0.6)} height={h} fill="#664C88" opacity={0.55} />;
         })}
       </svg>
     </div>

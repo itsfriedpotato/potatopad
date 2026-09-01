@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
 import { PROOF_OF_POTATO_URL } from "@/lib/config";
+import { SITE_NAME, SITE_VENUE_LABEL } from "@/lib/siteBrand";
 
 export const metadata: Metadata = {
-  title: "Terms & Disclaimers: Potato Pad",
+  title: `Terms & Disclaimers: ${SITE_NAME}`,
 };
 
 const sections: Array<{ title: string; body: string[] }> = [
   {
     title: "No endorsement",
     body: [
-      "Potato Pad is permissionless software: anyone can create a token here without our review or approval. The tokens listed on this site are created and promoted by third parties. We do not endorse, recommend, vet, audit, or vouch for any token, its creator, or its community. Appearing on this site means nothing beyond the fact that someone paid gas to deploy it.",
+      `${SITE_NAME} is permissionless software: anyone can create a token here without our review or approval. The tokens listed on this site are created and promoted by third parties. We do not endorse, recommend, vet, audit, or vouch for any token, its creator, or its community. Appearing on this site means nothing beyond the fact that someone paid gas to deploy it.`,
     ],
   },
   {
@@ -21,14 +22,14 @@ const sections: Array<{ title: string; body: string[] }> = [
   {
     title: "Unaudited software, no warranty",
     body: [
-      "The Potato Pad smart contracts and this interface are an open-source demonstration. They are provided “as is”, without warranty of any kind, and have not undergone a professional security audit. Bugs may exist that cause partial or total loss of funds. Use entirely at your own risk.",
+      `The ${SITE_NAME} smart contracts and this interface are an open-source demonstration. They are provided “as is”, without warranty of any kind, and have not undergone a professional security audit. Bugs may exist that cause partial or total loss of funds. Use entirely at your own risk.`,
       "Launch liquidity positions are locked permanently and irreversibly by design. Nobody (including us) can withdraw the principal.",
     ],
   },
   {
     title: "Fees",
     body: [
-      "Every token launches into a Uniswap V3 pool at the 1% fee tier. Swap fees on the permanently locked liquidity position accrue and are split 50/50 between the token's creator and the protocol treasury. These fees are disclosed here and visible on-chain.",
+      `Every token launches into a ${SITE_VENUE_LABEL} pool at the 1% fee tier. Swap fees on the permanently locked liquidity position accrue and are split 50/50 between the token's creator and the protocol treasury. These fees are disclosed here and visible on-chain.`,
     ],
   },
   {
@@ -40,7 +41,7 @@ const sections: Array<{ title: string; body: string[] }> = [
   {
     title: "Third-party services",
     body: [
-      "Price charts may be provided by GeckoTerminal, and trading happens on Uniswap V3. Those services are independent of Potato Pad and carry their own terms.",
+      `Price charts may be provided by GeckoTerminal, and trading happens on ${SITE_VENUE_LABEL}. Those services are independent of ${SITE_NAME} and carry their own terms.`,
     ],
   },
 ];
@@ -68,7 +69,7 @@ export default function TermsPage() {
         <section>
           <h2 className="mb-2 font-semibold text-amber-500">Attribution</h2>
           <p className="text-sm leading-relaxed text-neutral-300">
-            Potato Pad is an open-source project made by{" "}
+            {SITE_NAME} is an open-source project made by{" "}
             <a
               href={PROOF_OF_POTATO_URL}
               target="_blank"

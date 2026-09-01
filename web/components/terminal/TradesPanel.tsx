@@ -5,7 +5,8 @@ import type { Trade } from "@/lib/terminal/providers/types";
 
 /**
  * Recent trades feed for the pool page (GT trades via /api/terminal/trades).
- * Buys green, sells red, newest first, with a maker chip and a tx link.
+ * Buys validator-blue, sells burnt-block, newest first, with a maker chip and a
+ * tx link. Arc has no green, so up is blue and down is brown.
  */
 
 const compact = (n: number): string => {
@@ -18,7 +19,7 @@ const compact = (n: number): string => {
 };
 
 function ago(ms: number): string {
-  if (!ms) return "—";
+  if (!ms) return "-";
   const s = Math.max(1, Math.floor((Date.now() - ms) / 1000));
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
@@ -29,7 +30,7 @@ function ago(ms: number): string {
 }
 
 function priceStr(n: number): string {
-  if (!n) return "—";
+  if (!n) return "-";
   if (n >= 1) return `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   if (n >= 0.0001) return `$${n.toPrecision(3)}`;
   return `$${n.toExponential(2)}`;
@@ -60,18 +61,18 @@ export default function TradesPanel({ pool }: { pool: string }) {
   }, [pool]);
 
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
-      <div className="mb-2 text-xs font-semibold text-[#E8E1DF]">Recent trades</div>
-      {state === "loading" && <p className="py-8 text-center text-xs text-[#57534E]">loading trades…</p>}
+    <div className="rounded-xl border border-[#F4F6F8] bg-[#FFFFFF] p-3">
+      <div className="mb-2 text-xs font-semibold text-[#1B3158]">Recent trades</div>
+      {state === "loading" && <p className="py-8 text-center text-xs text-[#41464C]">loading trades…</p>}
       {state === "error" && <p className="py-8 text-center text-xs text-red-400">trades unavailable</p>}
       {state === "ok" && (!trades || trades.length === 0) && (
-        <p className="py-8 text-center text-xs text-[#57534E]">no recent trades</p>
+        <p className="py-8 text-center text-xs text-[#41464C]">no recent trades</p>
       )}
       {state === "ok" && trades && trades.length > 0 && (
         <div className="max-h-[360px] overflow-y-auto">
           <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 bg-[#0C0A09]">
-              <tr className="text-[10px] uppercase tracking-wider text-[#78716C]">
+            <thead className="sticky top-0 bg-[#FFFFFF]">
+              <tr className="text-[10px] uppercase tracking-wider text-[#41464C]">
                 <th className="py-1 pr-2 text-left font-semibold">Time</th>
                 <th className="py-1 pr-2 text-left font-semibold">Type</th>
                 <th className="py-1 pr-2 text-right font-semibold">USD</th>
@@ -81,20 +82,20 @@ export default function TradesPanel({ pool }: { pool: string }) {
             </thead>
             <tbody className="font-mono tabular-nums">
               {trades.map((t, i) => (
-                <tr key={`${t.txHash}:${i}`} className="border-t border-[#1f1811]">
-                  <td className="py-1 pr-2 text-left text-[#78716C]">{ago(t.time)}</td>
+                <tr key={`${t.txHash}:${i}`} className="border-t border-[#F4F6F8]">
+                  <td className="py-1 pr-2 text-left text-[#41464C]">{ago(t.time)}</td>
                   <td className={`py-1 pr-2 text-left font-semibold ${t.side === "buy" ? "text-emerald-400" : "text-red-400"}`}>
                     {t.side}
                   </td>
-                  <td className="py-1 pr-2 text-right text-[#E8E1DF]">${compact(t.amountUsd)}</td>
-                  <td className="py-1 pr-2 text-right text-[#A8A29E]">{priceStr(t.priceUsd)}</td>
+                  <td className="py-1 pr-2 text-right text-[#1B3158]">${compact(t.amountUsd)}</td>
+                  <td className="py-1 pr-2 text-right text-[#41464C]">{priceStr(t.priceUsd)}</td>
                   <td className="py-1 text-right">
                     <a
                       href={`https://robinhoodchain.blockscout.com/tx/${t.txHash}`}
                       target="_blank"
                       rel="noreferrer noopener"
                       title={t.maker}
-                      className="text-[#78716C] transition-colors hover:text-amber-400"
+                      className="text-[#41464C] transition-colors hover:text-amber-400"
                     >
                       {t.maker.slice(0, 6)}…{t.maker.slice(-4)}
                     </a>

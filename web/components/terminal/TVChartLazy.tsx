@@ -10,7 +10,7 @@ import type { TVChartProps } from "./TVChart";
 const TVChart = dynamic(() => import("./TVChart"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[414px] w-full items-center justify-center rounded-xl border border-[#2a2119] bg-[#0C0A09] text-[11px] text-[#57534E] sm:h-[561px]">
+    <div className="flex h-[414px] w-full items-center justify-center rounded-xl border border-[#F4F6F8] bg-[#FFFFFF] text-[11px] text-[#41464C] sm:h-[561px]">
       loading chart…
     </div>
   ),

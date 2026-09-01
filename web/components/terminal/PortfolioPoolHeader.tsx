@@ -55,12 +55,12 @@ type BandProps = {
 
 function Avatar({ symbol, logo }: { symbol?: string; logo?: string }) {
   const [err, setErr] = useState(false);
-  const cls = "h-6 w-6 rounded-full ring-2 ring-[#100e0d] bg-[#1C1917] object-cover";
+  const cls = "h-6 w-6 rounded-full ring-2 ring-[#FFFFFF] bg-[#F4F6F8] object-cover";
   if (logo && !err) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={logo} alt={symbol ?? ""} onError={() => setErr(true)} className={cls} />;
   }
-  return <div className={`${cls} flex items-center justify-center text-[9px] font-semibold text-[#A8A29E]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
+  return <div className={`${cls} flex items-center justify-center text-[9px] font-semibold text-[#41464C]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
 }
 
 /** Pair avatars + SYM/SYM + fee tier, linking to the pool page. */
@@ -77,28 +77,28 @@ function PoolIdentity({ pool, symbol0, symbol1, logo0, logo1, feeTier, aprLabel,
           <Sk className="h-4 w-28" />
         ) : (
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-bold text-[#E8E1DF] transition-colors group-hover:text-teal-300">
+            <span className="truncate text-sm font-bold text-[#1B3158] transition-colors group-hover:text-teal-300">
               {symbol0}
-              <span className="font-medium text-[#57534E]">/</span>
+              <span className="font-medium text-[#41464C]">/</span>
               {symbol1}
             </span>
             {feeTier !== undefined && (
-              <span className="shrink-0 rounded border border-[#352a1f] bg-[#241c14] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-amber-400/90">{feeLabel(feeTier)}</span>
+              <span className="shrink-0 rounded border border-[#D5E0E7] bg-[#F4F6F8] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-amber-400/90">{feeLabel(feeTier)}</span>
             )}
-            <span className="shrink-0 text-[11px] text-[#57534E] transition-colors group-hover:text-amber-400/70" aria-hidden>
+            <span className="shrink-0 text-[11px] text-[#41464C] transition-colors group-hover:text-amber-400/70" aria-hidden>
               ↗
             </span>
           </span>
         )}
       </Link>
 
-      <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-[#78716C]">
+      <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-[#41464C]">
         {positionCount} position{positionCount === 1 ? "" : "s"}
       </span>
 
       {aprLabel && (
         <span
-          className="shrink-0 whitespace-nowrap text-[10px] uppercase tracking-wider text-[#78716C]"
+          className="shrink-0 whitespace-nowrap text-[10px] uppercase tracking-wider text-[#41464C]"
           title="The pool's own fee APR: its last 24h of fees over its TVL, annualized. This is the pool's rate, not your position's return. A concentrated position earns a multiple of it while in range, and nothing while out of range."
         >
           Pool APR <span className="font-mono text-[11px] font-bold normal-case tracking-normal tabular-nums text-amber-400">{aprLabel}</span>
@@ -123,11 +123,11 @@ function PoolActions({ collectCount, collectRemaining, closeCount, pending, onCo
                 onCloseAll();
               }}
               disabled={pending}
-              className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#0C0A09] transition-colors hover:bg-red-500 disabled:opacity-50"
+              className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#FFFFFF] transition-colors hover:bg-red-500 disabled:opacity-50"
             >
               {pending ? "…" : `Confirm close ${closeCount}`}
             </button>
-            <button onClick={() => setConfirmClose(false)} className="px-1 text-[10px] text-[#78716C] transition-colors hover:text-[#A8A29E]">
+            <button onClick={() => setConfirmClose(false)} className="px-1 text-[10px] text-[#41464C] transition-colors hover:text-[#41464C]">
               Cancel
             </button>
           </>
@@ -136,7 +136,7 @@ function PoolActions({ collectCount, collectRemaining, closeCount, pending, onCo
             onClick={() => setConfirmClose(true)}
             disabled={pending}
             title={`Withdraw all liquidity + fees from ${closeCount} position${closeCount === 1 ? "" : "s"} in this pool`}
-            className="rounded-md border border-[#4a2f26] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+            className="rounded-md border border-[#E3BDB3] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10 disabled:opacity-50"
           >
             Close all ({closeCount})
           </button>
@@ -151,7 +151,7 @@ function PoolActions({ collectCount, collectRemaining, closeCount, pending, onCo
               : `Claim fees from ${collectCount} position${collectCount === 1 ? "" : "s"} in this pool`
           }
           className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-            pending ? "cursor-not-allowed bg-[#1e1810] text-[#57534E]" : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+            pending ? "cursor-not-allowed bg-[#F4F6F8] text-[#41464C]" : "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400"
           }`}
         >
           {pending ? "…" : collectRemaining ? `Collect ${collectCount} of ${collectCount + collectRemaining}` : `Collect all (${collectCount})`}
@@ -165,7 +165,7 @@ function PoolActions({ collectCount, collectRemaining, closeCount, pending, onCo
 
 export function PortfolioPoolBandRow(p: BandProps) {
   return (
-    <tr className="border-t border-[#2a2119] bg-[#100e0d]">
+    <tr className="border-t border-[#F4F6F8] bg-[#FFFFFF]">
       {/* spans Position + Status, both of which render at every breakpoint */}
       <td colSpan={2} className="py-2.5 pl-3 pr-3 align-middle">
         <PoolIdentity
@@ -181,7 +181,7 @@ export function PortfolioPoolBandRow(p: BandProps) {
       </td>
       <td className="hidden md:table-cell" />
       <td className="px-3 py-2.5 text-right align-middle">
-        {p.priced && <span className="font-mono text-sm font-bold tabular-nums text-[#E8E1DF]" title="Total value of your positions in this pool">{usd(p.valueUsd)}</span>}
+        {p.priced && <span className="font-mono text-sm font-bold tabular-nums text-[#1B3158]" title="Total value of your positions in this pool">{usd(p.valueUsd)}</span>}
       </td>
       <td className="px-3 py-2.5 text-right align-middle">
         {p.priced && p.feesUsd > 0 && (
@@ -201,7 +201,7 @@ export function PortfolioPoolBandRow(p: BandProps) {
 
 export default function PortfolioPoolHeader(p: BandProps) {
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#100e0d] px-3 py-2.5">
+    <div className="rounded-xl border border-[#F4F6F8] bg-[#FFFFFF] px-3 py-2.5">
       <PoolIdentity
         pool={p.pool}
         symbol0={p.symbol0}
@@ -216,13 +216,13 @@ export default function PortfolioPoolHeader(p: BandProps) {
         <div className="flex items-end gap-4">
           {p.priced && (
             <div>
-              <div className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Pool value</div>
-              <div className="mt-0.5 font-mono text-sm font-bold tabular-nums text-[#E8E1DF]">{usd(p.valueUsd)}</div>
+              <div className="text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Pool value</div>
+              <div className="mt-0.5 font-mono text-sm font-bold tabular-nums text-[#1B3158]">{usd(p.valueUsd)}</div>
             </div>
           )}
           {p.priced && p.feesUsd > 0 && (
             <div>
-              <div className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Unclaimed</div>
+              <div className="text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Unclaimed</div>
               <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-teal-300">{usd(p.feesUsd)}</div>
             </div>
           )}

@@ -47,9 +47,9 @@ type Variant = "amber" | "lime" | "rose" | "neutral";
 
 const VARIANT: Record<Variant, string> = {
   amber: "bg-amber-500 text-neutral-950 hover:bg-amber-400",
-  lime: "border border-[#CCFF00]/30 bg-[#CCFF00]/10 text-[#CCFF00] hover:bg-[#CCFF00]/20",
+  lime: "border border-[#664C88]/30 bg-[#664C88]/10 text-[#664C88] hover:bg-[#664C88]/20",
   rose: "border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20",
-  neutral: "border border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-600 hover:text-white",
+  neutral: "border border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-500 hover:text-neutral-100",
 };
 
 function Btn({
@@ -117,7 +117,7 @@ function StatusPill({ status }: { status: string }) {
     <span
       className={`rounded border px-1.5 py-0.5 ${
         live
-          ? "border-[#CCFF00]/30 bg-[#CCFF00]/5 text-[#CCFF00]"
+          ? "border-[#664C88]/30 bg-[#664C88]/5 text-[#664C88]"
           : "border-neutral-700 bg-neutral-800 text-neutral-400"
       }`}
     >
@@ -136,7 +136,7 @@ export default function AdminPage() {
   if (!address || address.toLowerCase() !== ADMIN_ADDRESS) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
-        <Lock className="mb-3 h-8 w-8 text-neutral-700" />
+        <Lock className="mb-3 h-8 w-8 text-neutral-500" />
         <h1 className="text-lg font-bold text-neutral-100">Admin only</h1>
         <p className="mt-1 max-w-xs text-xs text-neutral-500">
           This console is restricted to the board admin. Connect the admin wallet to continue.
@@ -156,7 +156,7 @@ export default function AdminPage() {
           Curate author edits, moderate posts and wallets, and settle the weekly reward pot. Every action is
           signed with the admin wallet (gasless, no transaction).
         </p>
-        <p className="mt-2 font-mono text-[10px] uppercase tracking-widest text-neutral-600">
+        <p className="mt-2 text-micro uppercase text-neutral-400">
           Signed in as {short(address)}
         </p>
       </header>
@@ -190,7 +190,7 @@ function PendingEditsSection() {
             const rejecting = rejectEdit.isPending && rejectEdit.variables === e.id;
             return (
               <div key={e.id} className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-                <div className="mb-2 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-neutral-600">
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-micro uppercase text-neutral-400">
                   <span className="rounded border border-amber-900/30 bg-amber-500/5 px-1.5 py-0.5 text-amber-500/70">
                     Proposed
                   </span>
@@ -449,7 +449,7 @@ function RewardsSection() {
         >
           <Check className="h-3.5 w-3.5" /> Mark paid
         </Btn>
-        <p className="text-[10px] text-neutral-600">Uses the round id from the finalize field above.</p>
+        <p className="text-[10px] text-neutral-400">Uses the round id from the finalize field above.</p>
         <InlineError error={paidErr} />
       </div>
     </Section>
@@ -503,9 +503,9 @@ function RoundRow({
               <span className="flex items-center gap-2">
                 <span className="text-neutral-300">${w.amount_eth}</span>
                 {w.paid_tx ? (
-                  <span className="text-[#CCFF00]">paid</span>
+                  <span className="text-[#664C88]">paid</span>
                 ) : (
-                  <span className="text-neutral-600">unpaid</span>
+                  <span className="text-neutral-400">unpaid</span>
                 )}
               </span>
             </li>
