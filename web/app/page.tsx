@@ -31,6 +31,7 @@ import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { type TokenRow } from "@/components/TokenCard";
 import { TokenGrid } from "@/components/TokenGrid";
+import { HeroEyes } from "@/components/HeroEyes";
 import { StatStrip } from "@/components/StatStrip";
 import { TrendingNow } from "@/components/TrendingNow";
 
@@ -400,16 +401,10 @@ export default function DiscoverPage() {
           It is the one surface here where type is light on dark. White on
           protocol-navy measures 12.9:1. */}
       <section className="band relative overflow-hidden bg-[#1B3158]">
-        {/* Decorative. It carries no information the copy does not, so it is
-            alt="" and hidden from assistive tech. Below md it would crowd the
+        {/* The artwork. Decorative, so it is aria-hidden and carries no
+            information the headline does not. Below md it would crowd the
             headline into two words a line, so it simply does not render. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/argus/watch-band.webp"
-          alt=""
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[42%] object-cover object-left md:block"
-        />
+        <HeroEyes className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[46%] md:block" />
         <div className="band-inner relative py-12 md:py-16">
           <div className="max-w-2xl">
             {/* The page's only h1.

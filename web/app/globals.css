@@ -21,11 +21,11 @@
      * quantum-plum at roughly 3 percent over white, so it is the brand violet
      * rather than a generic grey. --page stays pure white and is what cards and
      * inputs use, so they read as raised against this. */
-    --tint: #faf9fd;
+    --tint: #f5f1fb;
     /* The panel tint moves into the same family. It used to be #F4F6F8, a
        blue-grey, which turns muddy sitting next to a lavender ground. This is
        plum-50 from the Tailwind ramp. */
-    --panel: #f3eff8;
+    --panel: #ebe4f5;
     --rule: #d5e0e7; /* static-ether */
     --ink: #1b3158; /* protocol-navy   12.91:1 */
     --body: #41464c; /* gray-700         9.52:1 */
