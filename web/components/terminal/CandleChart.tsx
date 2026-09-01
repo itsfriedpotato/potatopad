@@ -62,8 +62,8 @@ export default function CandleChart({
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#E8EDF1" },
-        horzLines: { color: "#E8EDF1" },
+        vertLines: { color: "#D5E0E7" },
+        horzLines: { color: "#D5E0E7" },
       },
       timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#D5E0E7" },
       rightPriceScale: { borderColor: "#D5E0E7" },

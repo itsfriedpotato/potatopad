@@ -693,7 +693,7 @@ export default function CreatePage() {
           {/* RIGHT: preview + submit, shield, stale-client, tx status */}
           <div className="space-y-6 lg:col-span-4 lg:sticky lg:top-24">
             {/* (a) Your Token preview + submit */}
-            <div className="space-y-5 rounded-xl border border-[color:var(--rule)] bg-[color:var(--panel)] p-6">
+            <div className="card-level-1 space-y-5 p-6">
               <h3 className="text-micro font-medium uppercase text-[color:var(--label)]">
                 Your Token
               </h3>
@@ -755,7 +755,7 @@ export default function CreatePage() {
 
             {/* (b) Anti-vampire shield — only surfaces when a name/symbol is blocked */}
             {vampBlocked && (
-              <div className="space-y-1.5 rounded border-l-2 border-[color:var(--notable)] bg-[color:var(--panel)] py-3 pl-4 pr-4">
+              <div className="rule-notable space-y-1.5 rounded bg-[color:var(--panel)] py-3 pr-4">
                 <h4 className="text-micro font-medium uppercase text-[color:var(--notable)]">
                   Anti-vampire shield · blocked
                 </h4>
@@ -771,7 +771,7 @@ export default function CreatePage() {
 
             {/* (c) Stale-client warning */}
             {staleClient && (
-              <div className="space-y-2 rounded border-l-2 border-[color:var(--attention)] bg-[color:var(--panel)] py-3 pl-4 pr-4">
+              <div className="rule-attention space-y-2 rounded bg-[color:var(--panel)] py-3 pr-4">
                 <h4 className="text-micro font-medium uppercase text-[color:var(--ink)]">
                   New version available
                 </h4>

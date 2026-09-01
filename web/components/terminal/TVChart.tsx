@@ -23,8 +23,8 @@ import type {
 
 /**
  * Full TradingView Advanced Chart for the pool page. Replaces the
- * lightweight-charts CandleChart with: a USD-Price / USD-MarketCap toggle,
- * dark theme matched to the app, and gold Max/Min lines overlaying the LP range.
+ * lightweight-charts CandleChart with: a USD-Price / USD-MarketCap toggle, the
+ * light Arc palette, and quantum-plum Max/Min lines overlaying the LP range.
  *
  * The library is loaded from the vendored standalone bundle via next/script and
  * only touches `window`, so this component is client-only (rendered through
@@ -52,7 +52,7 @@ export interface TVChartProps {
 
 const LIB_SRC = "/charting_library/charting_library.standalone.js";
 const LINESTYLE_DASHED = 2; // from the library: `declare const LINESTYLE_DASHED = 2`
-const GOLD = "#664C88";
+const ACCENT = "#664C88"; // quantum-plum, the Argus accent
 
 /**
  * Per-bar multiplicative factor turning a raw token-denominated candle into the
@@ -227,9 +227,9 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
       interval: "60" as ResolutionString,
       locale: "en",
       autosize: true,
-      theme: "dark",
+      theme: "light",
       toolbar_bg: "#FFFFFF",
-      loading_screen: { backgroundColor: "#FFFFFF", foregroundColor: GOLD },
+      loading_screen: { backgroundColor: "#FFFFFF", foregroundColor: ACCENT },
       disabled_features: [
         "header_symbol_search",
         "symbol_search_hot_key",
@@ -250,16 +250,20 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
         // background type is explicitly solid.
         "paneProperties.background": "#FFFFFF",
         "paneProperties.backgroundType": "solid",
-        "paneProperties.vertGridProperties.color": "#E8EDF1",
-        "paneProperties.horzGridProperties.color": "#E8EDF1",
+        "paneProperties.vertGridProperties.color": "#D5E0E7",
+        "paneProperties.horzGridProperties.color": "#D5E0E7",
         "scalesProperties.textColor": "#41464C",
         "scalesProperties.lineColor": "#D5E0E7",
-        "mainSeriesProperties.candleStyle.upColor": "#3D6BA8",
-        "mainSeriesProperties.candleStyle.downColor": "#8A3620",
-        "mainSeriesProperties.candleStyle.borderUpColor": "#3D6BA8",
-        "mainSeriesProperties.candleStyle.borderDownColor": "#8A3620",
-        "mainSeriesProperties.candleStyle.wickUpColor": "#3D6BA8",
-        "mainSeriesProperties.candleStyle.wickDownColor": "#8A3620",
+        "mainSeriesProperties.candleStyle.upColor": "#2F578C",
+        "mainSeriesProperties.candleStyle.downColor": "#702718",
+        "mainSeriesProperties.candleStyle.borderUpColor": "#2F578C",
+        "mainSeriesProperties.candleStyle.borderDownColor": "#702718",
+        "mainSeriesProperties.candleStyle.wickUpColor": "#2F578C",
+        "mainSeriesProperties.candleStyle.wickDownColor": "#702718",
+        // Crosshair and watermark had no override, so both kept TV dark defaults.
+        // The watermark must never be darker than the candles.
+        "paneProperties.crossHairProperties.color": "#41464C",
+        "symbolWatermarkProperties.color": "rgba(213,224,231,0.45)",
       },
     };
 
@@ -385,11 +389,11 @@ export default function TVChart({ pool, rangeLines, onRangeChange }: TVChartProp
             showInObjectsTree: false,
             text: title,
             overrides: {
-              "linetoolhorzline.linecolor": GOLD,
+              "linetoolhorzline.linecolor": ACCENT,
               "linetoolhorzline.linewidth": 2,
               "linetoolhorzline.linestyle": LINESTYLE_DASHED,
               "linetoolhorzline.showPrice": true,
-              "linetoolhorzline.textcolor": GOLD,
+              "linetoolhorzline.textcolor": ACCENT,
             },
           },
         );

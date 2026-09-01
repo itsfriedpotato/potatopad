@@ -64,7 +64,7 @@ function Stat({
   sub?: string;
 }) {
   return (
-    <div className="rounded-xl border border-[color:var(--rule)] bg-[color:var(--panel)] p-5">
+    <div className="card-level-1 p-5">
       <p className="text-[11px] font-mono uppercase tracking-wider text-[#41464C]">
         {label}
       </p>
@@ -346,7 +346,7 @@ export function CreatorPageClient({ address: raw }: { address: string }) {
       {editing && profile && (
         <EditProfileModal profile={profile} onClose={() => setEditing(false)} />
       )}
-      <div className="mb-6 overflow-hidden rounded-xl border border-[color:var(--rule)] bg-[color:var(--panel)]">
+      <div className="card-level-1 mb-6 overflow-hidden">
         <div className="h-28 bg-[color:var(--panel)] md:h-32" />
         <div className="px-5 pb-5">
           <div className="-mt-12 flex flex-wrap items-end justify-start gap-4 sm:justify-between">

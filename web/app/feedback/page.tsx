@@ -257,7 +257,7 @@ function ProposalRow({
 function RewardPot({ rewards }: { rewards: RewardsInfo | null }) {
   const pot = rewards?.potUsd ?? 50;
   return (
-    <div className="relative overflow-hidden rounded border-l-2 border-[color:var(--attention)] bg-[color:var(--panel)] p-5">
+    <div className="rule-attention relative overflow-hidden rounded bg-[color:var(--panel)] py-5 pr-5">
       <div className="relative z-10">
         <h3 className="mb-1 text-micro font-medium uppercase text-[color:var(--ink)]">
           Weekly Reward Pot
