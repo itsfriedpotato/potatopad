@@ -408,9 +408,9 @@ export default function DiscoverPage() {
           src="/argus/watch-band.webp"
           alt=""
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[46%] object-cover object-left md:block"
+          className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[42%] object-cover object-left md:block"
         />
-        <div className="band-inner relative py-16 md:py-24">
+        <div className="band-inner relative py-12 md:py-16">
           <div className="max-w-2xl">
             {/* The page's only h1.
                 
@@ -445,20 +445,6 @@ export default function DiscoverPage() {
                 Browse pools
               </Link>
             </div>
-            {/* The paragraph that used to sit above the buttons is gone, so the
-                facts ride here instead, in the tracked micro caps DESIGN.md uses
-                for its freshness and scan-range lines.
-
-                It states withdrawal and authority only, never value: a
-                single-sided V3 position lets sellers walk the price down its
-                range, so a locked pool is not price support. "Unaudited" is last
-                and is not softened, because the hero is where someone decides to
-                spend and the caveat should not be a footnote two screens down.
-
-                sky-sync on protocol-navy measures about 7.4:1. */}
-            <p className="mt-8 text-micro font-medium uppercase text-[#ACC6E9]">
-              No owner · No admin · Liquidity cannot be withdrawn · Unaudited
-            </p>
           </div>
         </div>
       </section>
@@ -471,12 +457,12 @@ export default function DiscoverPage() {
 
           StatStrip returns null when the numbers are missing or all zero, so
           this band collapses to nothing rather than ever saying that again. */}
-      <section className="band border-b border-[#D5E0E7] bg-[#F4F6F8] empty:hidden">
+      <section className="band border-b border-[#D5E0E7] bg-[color:var(--panel)] empty:hidden">
         <StatStrip />
       </section>
 
       {/* BAND 3, the launches. White ground, the tallest band. */}
-      <section className="band eye-field bg-[#FFFFFF]">
+      <section className="band eye-field bg-[color:var(--tint)]">
         <div className="band-inner space-y-6 py-14">
         {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
             hidden while searching or before the feed has loaded. */}
@@ -526,7 +512,7 @@ export default function DiscoverPage() {
                     type="button"
                     onClick={() => setSort(s.id)}
                     className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
-                      sort === s.id ? "bg-[#F4F6F8] text-[#1B3158]" : "text-[#41464C] hover:text-[#1B3158]"
+                      sort === s.id ? "bg-[color:var(--panel)] text-[#1B3158]" : "text-[#41464C] hover:text-[#1B3158]"
                     }`}
                   >
                     {s.id === "recent" && (
@@ -609,7 +595,7 @@ export default function DiscoverPage() {
           ground the ticker opened it. Three steps separated by 1px rules rather
           than sat in boxes, because a box here would be the only card left on
           the page. */}
-      <section className="band border-t border-[#D5E0E7] bg-[#F4F6F8]">
+      <section className="band border-t border-[#D5E0E7] bg-[color:var(--panel)]">
         <div className="band-inner py-16">
           <h2 className="font-display text-2xl font-light tracking-[-0.01em] text-[#1B3158]">
             How a launch works

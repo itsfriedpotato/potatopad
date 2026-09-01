@@ -11,7 +11,21 @@
 @layer base {
   :root {
     --page: #ffffff;
-    --panel: #f4f6f8;
+    /* The GROUND, and the reason the page stopped reading as unfinished.
+     *
+     * Pure white had nothing for a card to sit on: a white card with a 1px rule
+     * on a white page has one boundary and no depth, and the design forbids the
+     * shadow that would normally supply it. Tinting the ground instead means the
+     * cards lift off it for free, which is the flat way to get the same result.
+     *
+     * quantum-plum at roughly 3 percent over white, so it is the brand violet
+     * rather than a generic grey. --page stays pure white and is what cards and
+     * inputs use, so they read as raised against this. */
+    --tint: #faf9fd;
+    /* The panel tint moves into the same family. It used to be #F4F6F8, a
+       blue-grey, which turns muddy sitting next to a lavender ground. This is
+       plum-50 from the Tailwind ramp. */
+    --panel: #f3eff8;
     --rule: #d5e0e7; /* static-ether */
     --ink: #1b3158; /* protocol-navy   12.91:1 */
     --body: #41464c; /* gray-700         9.52:1 */
@@ -32,7 +46,11 @@
   }
 
   body {
-    @apply bg-[color:var(--page)] text-[color:var(--body)] antialiased;
+    @apply text-[color:var(--body)] antialiased;
+    /* Plain declaration rather than @apply bg-[color:var(--tint)]: that arbitrary
+       value compiled to nothing and left the body transparent, so only the bands
+       carried the tint and every gap between them fell back to white. */
+    background-color: var(--tint);
     font-family: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
   }
 
@@ -176,7 +194,7 @@
     background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2296%22%20height%3D%2296%22%20viewBox%3D%220%200%2096%2096%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23664C88%22%20stroke-width%3D%221.4%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M6%2026C6%2026%2014%2016%2026%2016C38%2016%2046%2026%2046%2026C46%2026%2038%2036%2026%2036C14%2036%206%2026%206%2026Z%22%2F%3E%3Ccircle%20cx%3D%2226%22%20cy%3D%2226%22%20r%3D%226%22%2F%3E%3Cpath%20d%3D%22M50%2074C50%2074%2058%2064%2070%2064C82%2064%2090%2074%2090%2074C90%2074%2082%2084%2070%2084C58%2084%2050%2074%2050%2074Z%22%2F%3E%3Ccircle%20cx%3D%2270%22%20cy%3D%2274%22%20r%3D%226%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
     background-repeat: repeat;
     background-size: 96px 96px;
-    opacity: 0.04;
+    opacity: 0.03;
   }
 }
 
