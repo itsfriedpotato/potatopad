@@ -27,20 +27,24 @@ export function TxStatus({
   const link = hash ? txUrl(chainId, hash) : undefined;
 
   let body: React.ReactNode = null;
-  let tone = "border-neutral-800 bg-neutral-900 text-neutral-300";
+  // Arc's palette has no green, so a confirmed transaction cannot be a green
+  // pill. It takes validator-blue and a failure takes burnt-block, the same up
+  // and down this product uses for a buy and a sell, so one vocabulary covers
+  // both. The words already say which is which; the colour only agrees with them.
+  let tone = "border-[#D5E0E7] bg-[#F4F6F8] text-[#41464C]";
 
   if (isPending) {
     body = "Confirm the transaction in your wallet…";
   } else if (isConfirming) {
     body = "Transaction submitted, waiting for confirmation…";
   } else if (reverted) {
-    tone = "border-red-500/30 bg-red-500/10 text-red-400";
+    tone = "border-[#702718]/30 bg-[#702718]/[0.06] text-[#702718]";
     body = "Transaction reverted on-chain.";
   } else if (confirmed) {
-    tone = "border-green-500/30 bg-green-500/10 text-green-400";
+    tone = "border-[#2F578C]/30 bg-[#2F578C]/[0.06] text-[#2F578C]";
     body = successLabel;
   } else if (error) {
-    tone = "border-red-500/30 bg-red-500/10 text-red-400";
+    tone = "border-[#702718]/30 bg-[#702718]/[0.06] text-[#702718]";
     body = errorMessage(error);
   }
 

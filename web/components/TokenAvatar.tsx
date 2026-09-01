@@ -2,12 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { imageProxyCandidates } from "@/lib/format";
-import { PotatoLogo } from "@/components/PotatoLogo";
+import { ArgusLogo } from "@/components/ArgusLogo";
 
 /**
- * Token avatar. If the launch supplied an `imageURI`, it's layered over a warm
- * generated potato tile — so a broken/blank image transparently falls back to
- * the generated look (the <img> hides itself on error, revealing the tile).
+ * Token avatar. If the launch supplied an `imageURI`, it's layered over a
+ * generated tile, so a broken or blank image transparently falls back to the
+ * generated look (the <img> hides itself on error, revealing the tile).
  *
  * IPFS URIs walk a small gateway list ({@link imageUriCandidates}) so a single
  * dead public gateway (e.g. ipfs.io) does not blank every Discover thumbnail.
@@ -42,10 +42,12 @@ function TokenAvatarImage({ imageURI }: { imageURI?: string }) {
 
   return (
     <>
-      {/* Solid dark backdrop so a transparent PNG shows on black — but only ONCE
-          the image has loaded. Until then the warm potato tile shows through, so
-          a slow gateway reads as "loading", not a black square. */}
-      {loaded && <div className="absolute inset-0 bg-black" />}
+      {/* Solid backdrop so a transparent PNG has something to sit on, but only
+          ONCE the image has loaded. Until then the generated tile shows through,
+          so a slow gateway reads as "loading" rather than as a blank square.
+          Panel rather than page white: a logo on a white ground still gets a
+          faint edge against the card instead of bleeding into it. */}
+      {loaded && <div className="absolute inset-0 bg-[#F4F6F8]" />}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         key={src}
@@ -87,36 +89,46 @@ export function TokenAvatar({
   className?: string;
 }) {
   const h = hashAddress(address);
-  // Warm earth/amber band so every potato looks home-grown.
-  const hue1 = 24 + (h % 26); // 24–49
-  const hue2 = 24 + ((h >> 8) % 26);
-  const light1 = 30 + ((h >> 16) % 14); // 30–43
-  const light2 = 15 + ((h >> 20) % 12); // 15–26
+  // Was a warm earth band at 15-43% lightness: a dark brown square, correct on
+  // the old dark page and wrong twice over on this one. It read as a hole in a
+  // white card, and the ArgusLogo painted over it is `text-neutral-100`, which
+  // the ramp inversion turned from near-white into ink navy. Ink on dark brown
+  // is invisible, so every token without an image lost its mark entirely.
+  //
+  // Rebanded to Arc's blue-to-violet arc (validator-blue 214 through
+  // quantum-plum 267) and lifted to 78-92% lightness, so the tile is a pale
+  // tint the ink logo reads on and the identicon stays deterministic per
+  // address, which is the only thing it has to be.
+  const hue1 = 214 + (h % 54); // 214-267
+  const hue2 = 214 + ((h >> 8) % 54);
+  const light1 = 86 + ((h >> 16) % 7); // 86-92
+  const light2 = 78 + ((h >> 20) % 7); // 78-84
   const angle = h % 360;
   const { box, icon } = SIZES[size];
 
   return (
     <div
       className={`relative flex items-center justify-center overflow-hidden ${
-        fill ? "aspect-square w-full" : `shrink-0 rounded-xl border border-neutral-800 ${box}`
+        fill ? "aspect-square w-full" : `shrink-0 rounded-xl border border-[#D5E0E7] ${box}`
       } ${className}`}
       style={{
         background: `linear-gradient(${angle}deg, hsl(${hue1} 55% ${light1}%), hsl(${hue2} 60% ${light2}%))`,
       }}
       aria-hidden
     >
-      <PotatoLogo className={`${fill ? "h-12 w-12" : icon} text-amber-200 drop-shadow-sm`} />
+      <ArgusLogo className={`${fill ? "h-12 w-12" : icon} text-neutral-100`} />
       <TokenAvatarImage
         key={`${address.toLowerCase()}|${imageURI ?? ""}`}
         imageURI={imageURI}
       />
-      {/* Fill-mode only: a very subtle inset vignette so any image (esp. a
-          white-background one) has a soft, intentional edge instead of bleeding
-          flush into the card's faint border and reading as a harsh light sliver.
-          Painted last so it sits over the image; scoped to grid cards so the
-          small sm/md/lg avatar boxes are untouched. */}
+      {/* Fill-mode only: an edge so an image with a white background does not
+          bleed flush into the card. Was an inset black vignette, which is the
+          glow-and-shadow depth this palette does not use and which on a light
+          card read as dirt around the artwork. Depth here is a 1px rule, so
+          that is what it is now. Painted last so it sits over the image; scoped
+          to grid cards so the small sm/md/lg avatar boxes are untouched. */}
       {fill && (
-        <div className="pointer-events-none absolute inset-0 rounded-t-xl shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35),inset_0_0_24px_rgba(0,0,0,0.25)]" />
+        <div className="pointer-events-none absolute inset-0 rounded-t-xl ring-1 ring-inset ring-[#D5E0E7]" />
       )}
     </div>
   );

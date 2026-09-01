@@ -47,14 +47,14 @@ export function ActivityTabs({
           ))}
         </div>
       ) : unavailable ? (
-        <p className="mt-6 pb-2 text-center text-sm text-[#78716C]">
+        <p className="mt-6 pb-2 text-center text-sm text-[#41464C]">
           History unavailable, this RPC caps log ranges.
         </p>
       ) : topHolders.length === 0 ? (
-        <p className="mt-6 pb-2 text-center text-sm text-[#78716C]">No holders found.</p>
+        <p className="mt-6 pb-2 text-center text-sm text-[#41464C]">No holders found.</p>
       ) : (
         <div className="mt-3">
-          <ul className="divide-y divide-white/[0.05]">
+          <ul className="divide-y divide-[#D5E0E7]">
             {topHolders.map((h, i) => {
               const pctBps = total > 0n ? Number((h.balance * 10000n) / total) : 0;
               const pct = (pctBps / 100).toLocaleString("en-US", {
@@ -63,26 +63,26 @@ export function ActivityTabs({
               const st = holderStatus(h.address);
               const toneCls =
                 st.tone === "pool"
-                  ? "bg-[#EAB308]/10 text-[#F7BE1D]"
+                  ? "bg-[#664C88]/10 text-[#4F3A6B]"
                   : st.tone === "creator"
-                    ? "bg-[#53EED8]/10 text-[#53EED8]"
+                    ? "bg-[#2F578C]/10 text-[#2F578C]"
                     : st.tone === "burnt"
                       ? "bg-orange-500/10 text-orange-400"
-                      : "bg-[#221F1E] text-[#78716C]";
+                      : "bg-[#F4F6F8] text-[#41464C]";
               const barFill =
                 st.tone === "pool"
-                  ? "bg-[#EAB308]/80"
+                  ? "bg-[#664C88]/80"
                   : st.tone === "burnt"
                     ? "bg-orange-500/50"
-                    : "bg-[#4F4633]";
+                    : "bg-[#D5E0E7]";
               return (
                 <li
                   key={h.address}
-                  className="flex items-center gap-3 rounded-md px-2 py-2.5 text-sm transition-colors hover:bg-[#2C2928]/30"
+                  className="flex items-center gap-3 rounded-md px-2 py-2.5 text-sm transition-colors hover:bg-[#F4F6F8]/30"
                 >
-                  <span className="w-5 shrink-0 font-mono text-xs text-[#78716C]">{i + 1}</span>
+                  <span className="w-5 shrink-0 tabular-nums text-xs text-[#41464C]">{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate">
-                    <span className="font-mono text-xs text-[#E8E1DF]">
+                    <span className="font-mono text-xs text-[#1B3158]">
                       {shortAddress(h.address)}
                     </span>
                     {st.text && (
@@ -95,14 +95,14 @@ export function ActivityTabs({
                     )}
                   </span>
                   <span className="hidden w-24 sm:block">
-                    <span className="block h-1.5 w-full overflow-hidden rounded-full bg-[#221F1E]">
+                    <span className="block h-1.5 w-full overflow-hidden rounded-full bg-[#D5E0E7]">
                       <span
                         className={`block h-full rounded-full ${barFill}`}
                         style={{ width: `${Math.min(100, pctBps / 100)}%` }}
                       />
                     </span>
                   </span>
-                  <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-[#E8E1DF]">
+                  <span className="w-16 shrink-0 text-right text-xs tabular-nums text-[#1B3158]">
                     {pct}%
                   </span>
                 </li>
@@ -121,8 +121,8 @@ export function ActivityTabs({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-        <Users className="h-4 w-4 text-[#F7BE1D]" />
+      <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+        <Users className="h-4 w-4 text-[#4F3A6B]" />
         Holders
       </h3>
       {body}

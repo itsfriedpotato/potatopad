@@ -39,9 +39,9 @@ export async function generateMetadata({
   const label = symbol ? ` ($${symbol})` : "";
   const description = name
     ? isCurve
-      ? `Trade ${name}${label} on ${SITE_NAME} — a bonding-curve launch, live on ${SITE_VENUE_LABEL} with liquidity locked forever.`
-      : `Trade ${name}${label} on ${SITE_NAME} — launched direct-to-${SITE_VENUE_LABEL}, single-sided liquidity locked forever.`
-    : `A token on ${SITE_NAME} — bonding-curve launch, live on ${SITE_VENUE_LABEL}, liquidity locked forever.`;
+      ? `Trade ${name}${label} on ${SITE_NAME}. A bonding-curve launch, live on ${SITE_VENUE_LABEL} with liquidity locked forever.`
+      : `Trade ${name}${label} on ${SITE_NAME}. Launched direct-to-${SITE_VENUE_LABEL}, single-sided liquidity locked forever.`
+    : `A token on ${SITE_NAME}. A bonding-curve launch, live on ${SITE_VENUE_LABEL}, liquidity locked forever.`;
 
   return {
     title,

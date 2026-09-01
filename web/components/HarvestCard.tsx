@@ -443,24 +443,24 @@ export function HarvestCard({
   if (isCashbackLaunch) return null;
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-        <Leaf className="h-4 w-4 text-[#EAB308]" />
+      <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+        <Leaf className="h-4 w-4 text-[#664C88]" />
         Creator fees
       </h3>
-      <p className="mt-1 text-xs text-[#78716C]">
+      <p className="mt-1 text-xs text-[#41464C]">
         Your 50% of WETH swap fees. Principal is locked forever and unruggable.
       </p>
       {isRedirected && (
-        <p className="mt-1 text-[11px] text-amber-400/80">
-          Fees redirected to {recipient.slice(0, 6)}…{recipient.slice(-4)} — that wallet claims here.
+        <p className="mt-1 text-[11px] text-[#41464C]">
+          Fees redirected to {recipient.slice(0, 6)}…{recipient.slice(-4)}. That wallet claims here.
         </p>
       )}
 
-      <div className="mt-4 rounded-lg border border-white/[0.08] bg-[#100E0D] p-3">
+      <div className="mt-4 rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-[#78716C]">Claimable</p>
-            <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#E8E1DF]">
+            <p className="text-xs text-[#41464C]">Claimable</p>
+            <p className="mt-0.5 text-sm font-semibold tabular-nums text-[#1B3158]">
               {headlineKnown ? `${formatEth(headlineWeth)} WETH` : "…"}
             </p>
           </div>

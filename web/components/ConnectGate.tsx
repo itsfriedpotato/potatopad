@@ -28,7 +28,7 @@ export function ConnectGate({
   if (!isConnected) {
     return (
       <div className="flex flex-col items-center gap-3 py-4 text-center">
-        <p className="text-sm text-neutral-400">Connect a wallet to continue.</p>
+        <p className="text-sm text-[#41464C]">Connect a wallet to continue.</p>
         <ConnectButton />
       </div>
     );
@@ -37,7 +37,7 @@ export function ConnectGate({
   if (!chain) {
     return (
       <div className="flex flex-col items-center gap-3 py-4 text-center">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-[#41464C]">
           Your wallet is on an unsupported network. Switch to continue.
         </p>
         <div className="flex flex-wrap justify-center gap-2">
@@ -60,7 +60,7 @@ export function ConnectGate({
   if (requireChainId !== undefined && chain.id !== requireChainId) {
     return (
       <div className="flex flex-col items-center gap-3 py-4 text-center">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-[#41464C]">
           This coin is on {chainName(requireChainId)}. Switch your wallet to trade it.
         </p>
         <button

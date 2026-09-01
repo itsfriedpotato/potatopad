@@ -146,35 +146,35 @@ export function HolderRewardsCard({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-        <Coins className="h-4 w-4 text-[#EAB308]" />
+      <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+        <Coins className="h-4 w-4 text-[#664C88]" />
         {isCashback ? "Cashback rewards" : "Holder rewards"}
       </h3>
 
       {/* The rewards-pool split (treasury's fixed half hidden), same framing as /create. */}
-      <div className="mt-4 rounded-lg border border-[#373433]/60 bg-[#100E0D] p-3.5">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+      <div className="mt-4 rounded-lg border border-[#D5E0E7]/60 bg-[#F4F6F8] p-3.5">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">
           Fee split
         </span>
-        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-[#221F1E]">
-          <div className="bg-[#EAB308]" style={{ width: `${creatorPct}%` }} />
-          <div className="bg-emerald-500" style={{ width: `${holderPct}%` }} />
+        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-[#D5E0E7]">
+          <div className="bg-[#664C88]" style={{ width: `${creatorPct}%` }} />
+          <div className="bg-[#2F578C]" style={{ width: `${holderPct}%` }} />
         </div>
-        <p className="mt-2 font-mono text-[10px] tabular-nums text-[#78716C]">
+        <p className="mt-2 text-[10px] tabular-nums text-[#41464C]">
           {creatorPct > 0 ? `Holders ${holderPct}% · Creator ${creatorPct}%` : "Holders 100%"}
         </p>
       </div>
 
-      <div className="mt-3 rounded-lg border border-[#53EED8]/20 bg-[#100E0D] p-3.5">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+      <div className="mt-3 rounded-lg border border-[#2F578C]/20 bg-[#F4F6F8] p-3.5">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">
           {isCashback ? "Your cashback" : "Your claimable"}
         </p>
-        <p className="mt-1 break-words font-mono text-2xl tabular-nums text-[#53EED8]">
+        <p className="mt-1 break-words text-2xl tabular-nums text-[#2F578C]">
           {formatEth(pending)}
-          <span className="ml-1 text-sm text-[#78716C]">ETH</span>
+          <span className="ml-1 text-sm text-[#41464C]">ETH</span>
         </p>
         {address && balance > 0n && (
-          <p className="mt-1 font-mono text-[10px] tabular-nums text-[#78716C]">
+          <p className="mt-1 text-[10px] tabular-nums text-[#41464C]">
             earning {sharePct < 0.01 ? "<0.01" : sharePct.toFixed(2)}% of the{" "}
             {isCashback ? "cashback" : "holder fee"} pool
           </p>
@@ -185,16 +185,16 @@ export function HolderRewardsCard({
           disabled={!canAct}
           className={`mt-3 w-full rounded-lg py-2.5 text-xs font-bold uppercase tracking-widest transition-colors ${
             canAct
-              ? "bg-[#EAB308] text-[#0C0A09] hover:bg-[#F7BE1D]"
-              : "cursor-not-allowed border border-white/[0.08] bg-[#221F1E] text-[#78716C]"
+              ? "bg-[#664C88] text-[#FFFFFF] hover:bg-[#4F3A6B]"
+              : "cursor-not-allowed border border-[#D5E0E7] bg-[#F4F6F8] text-[#41464C]"
           }`}
         >
           {actionLabel}
         </button>
         {unharvested > 0n && (
-          <p className="mt-2 text-center text-[10px] leading-relaxed text-[#78716C]">
-            Some of this is still in the pool. Claiming pulls it out for you —
-            no separate step, and it never changes your share.
+          <p className="mt-2 text-center text-[10px] leading-relaxed text-[#41464C]">
+            Some of this is still in the pool. Claiming pulls it out for you.
+            No separate step, and it never changes your share.
           </p>
         )}
       </div>
@@ -211,11 +211,11 @@ export function HolderRewardsCard({
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-white/[0.08] bg-[#100E0D] p-2.5">
-      <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+    <div className="rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-2.5">
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">
         {label}
       </dt>
-      <dd className="mt-1 break-words font-mono text-sm tabular-nums text-[#E8E1DF]">{value}</dd>
+      <dd className="mt-1 break-words text-sm tabular-nums text-[#1B3158]">{value}</dd>
     </div>
   );
 }

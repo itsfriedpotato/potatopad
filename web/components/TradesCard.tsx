@@ -20,7 +20,7 @@ type SideFilter = "all" | "buy" | "sell";
 const PAGE_SIZE = 15;
 
 /**
- * A trader's avatar. Base layer is a deterministic warm gradient (the identicon
+ * A trader's avatar. Base layer is a deterministic blue-violet gradient (the identicon
  * fallback); when the wallet is a registered user with a claimed picture, the
  * IPFS avatar fades in over it, proxied through /api/img via imageProxyCandidates
  * so a raw ipfs:// URI never hits an <img> directly.
@@ -32,8 +32,11 @@ function AccountAvatar({ address, avatarUrl }: { address: string; avatarUrl?: st
     for (let i = 0; i < s.length; i++) acc = (acc * 31 + s.charCodeAt(i)) | 0;
     return Math.abs(acc);
   }, [address]);
-  const hue1 = 24 + (h % 26);
-  const hue2 = 24 + ((h >> 8) % 26);
+  // Arc's blue-to-violet arc (validator-blue 214 through quantum-plum 267),
+  // not the old 24-49 warm-gold band. Nothing is drawn on top of this disc, so
+  // unlike the token tile it stays mid-dark and reads as a filled mark at 20px.
+  const hue1 = 214 + (h % 54);
+  const hue2 = 214 + ((h >> 8) % 54);
   const angle = h % 360;
 
   const candidates = useMemo(() => imageProxyCandidates(avatarUrl), [avatarUrl]);
@@ -43,9 +46,9 @@ function AccountAvatar({ address, avatarUrl }: { address: string; avatarUrl?: st
 
   return (
     <span
-      className="relative inline-block h-5 w-5 shrink-0 overflow-hidden rounded-full border border-white/[0.08]"
+      className="relative inline-block h-5 w-5 shrink-0 overflow-hidden rounded-full border border-[#D5E0E7]"
       style={{
-        background: `linear-gradient(${angle}deg, hsl(${hue1} 60% 40%), hsl(${hue2} 65% 22%))`,
+        background: `linear-gradient(${angle}deg, hsl(${hue1} 42% 46%), hsl(${hue2} 46% 30%))`,
       }}
       aria-hidden
     >
@@ -72,7 +75,7 @@ function AccountAvatar({ address, avatarUrl }: { address: string; avatarUrl?: st
   );
 }
 
-const TH = "px-3 py-2 text-left font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D3C5AC] whitespace-nowrap";
+const TH = "px-3 py-2 text-left text-[10px] font-medium uppercase tracking-[0.12em] text-[#41464C] whitespace-nowrap";
 const TD = "px-3 py-2.5 whitespace-nowrap align-middle";
 
 /**
@@ -156,15 +159,15 @@ export function TradesCard({
           setSide(e.target.value as SideFilter);
           setPage(1);
         }}
-        className="rounded-md border border-white/[0.08] bg-[#100E0D] px-2 py-1.5 font-mono text-xs text-[#D3C5AC] outline-none transition-colors hover:border-[rgba(234,179,8,0.4)] focus:border-[#EAB308]"
+        className="rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-2 py-1.5 text-xs text-[#41464C] outline-none transition-colors hover:border-[#664C88] focus:border-[#664C88]"
         aria-label="Filter trades by side"
       >
         <option value="all">All trades</option>
         <option value="buy">Buys</option>
         <option value="sell">Sells</option>
       </select>
-      <div className="flex items-center rounded-md border border-white/[0.08] bg-[#100E0D] px-2 py-1.5 transition-colors focus-within:border-[#EAB308]">
-        <span className="mr-1 font-mono text-xs text-[#78716C]">$</span>
+      <div className="flex items-center rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-2 py-1.5 transition-colors focus-within:border-[#664C88]">
+        <span className="mr-1 text-xs text-[#41464C]">$</span>
         <input
           type="number"
           min={0}
@@ -175,7 +178,7 @@ export function TradesCard({
             setPage(1);
           }}
           placeholder="Min size"
-          className="w-20 bg-transparent font-mono text-xs tabular-nums text-[#E8E1DF] placeholder-[#78716C] outline-none"
+          className="w-20 bg-transparent text-xs tabular-nums text-[#1B3158] placeholder-[#41464C] outline-none"
           aria-label="Minimum trade size in USD"
         />
       </div>
@@ -188,7 +191,7 @@ export function TradesCard({
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[560px] border-collapse text-sm">
           <thead>
-            <tr className="border-b border-white/[0.08]">
+            <tr className="border-b border-[#D5E0E7]">
               <th className={TH}>Account</th>
               <th className={TH}>Type</th>
               <th className={TH}>Amount</th>
@@ -200,10 +203,10 @@ export function TradesCard({
           <tbody>
             {isLoading && trades.length === 0
               ? Array.from({ length: 6 }).map((_, i) => (
-                  <tr key={`sk-${i}`} className="border-b border-white/[0.04]">
+                  <tr key={`sk-${i}`} className="border-b border-[#D5E0E7]">
                     {Array.from({ length: 6 }).map((__, j) => (
                       <td key={j} className={TD}>
-                        <div className="h-3.5 w-16 animate-pulse rounded bg-[#221F1E]" />
+                        <div className="h-3.5 w-16 animate-pulse rounded bg-[#F4F6F8]" />
                       </td>
                     ))}
                   </tr>
@@ -224,7 +227,7 @@ export function TradesCard({
       {/* pagination: only when the filtered set spans more than one page */}
       {filtered.length > PAGE_SIZE && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <span className="font-mono text-[11px] tabular-nums text-[#78716C]">
+          <span className="text-[11px] tabular-nums text-[#41464C]">
             {`Showing ${(currentPage - 1) * PAGE_SIZE + 1}-${Math.min(
               currentPage * PAGE_SIZE,
               filtered.length,
@@ -235,19 +238,19 @@ export function TradesCard({
               type="button"
               onClick={() => setPage(Math.max(1, currentPage - 1))}
               disabled={currentPage <= 1}
-              className="inline-flex min-h-[40px] items-center rounded-md border border-white/[0.08] bg-[#100E0D] px-3 py-2 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[rgba(234,179,8,0.4)] hover:text-[#F7BE1D] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/[0.08] disabled:hover:text-[#D3C5AC] sm:min-h-[34px] sm:py-1.5"
+              className="inline-flex min-h-[40px] items-center rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-3 py-2 text-xs text-[#41464C] transition-colors hover:border-[#664C88] hover:text-[#4F3A6B] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[#D5E0E7] disabled:hover:text-[#41464C] sm:min-h-[34px] sm:py-1.5"
               aria-label="Previous page of trades"
             >
               Prev
             </button>
-            <span className="min-w-[84px] text-center font-mono text-[11px] tabular-nums text-[#D3C5AC]">
+            <span className="min-w-[84px] text-center text-[11px] tabular-nums text-[#41464C]">
               {`Page ${currentPage} of ${totalPages}`}
             </span>
             <button
               type="button"
               onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
               disabled={currentPage >= totalPages}
-              className="inline-flex min-h-[40px] items-center rounded-md border border-white/[0.08] bg-[#100E0D] px-3 py-2 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[rgba(234,179,8,0.4)] hover:text-[#F7BE1D] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/[0.08] disabled:hover:text-[#D3C5AC] sm:min-h-[34px] sm:py-1.5"
+              className="inline-flex min-h-[40px] items-center rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-3 py-2 text-xs text-[#41464C] transition-colors hover:border-[#664C88] hover:text-[#4F3A6B] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[#D5E0E7] disabled:hover:text-[#41464C] sm:min-h-[34px] sm:py-1.5"
               aria-label="Next page of trades"
             >
               Next
@@ -258,7 +261,7 @@ export function TradesCard({
 
       {/* empty / unavailable states, in-card and graceful */}
       {!isLoading && !hasRows && (
-        <p className="mt-4 text-center text-xs text-[#78716C]">
+        <p className="mt-4 text-center text-xs text-[#41464C]">
           {unavailable
             ? "Trade history is unavailable right now. Please try again shortly."
             : trades.length > 0
@@ -285,11 +288,11 @@ export function TradesCard({
       {/* header: title + subtitle on the left, controls on the right */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-            <ArrowLeftRight className="h-4 w-4 text-[#F7BE1D]" />
+          <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+            <ArrowLeftRight className="h-4 w-4 text-[#4F3A6B]" />
             Trades
           </h3>
-          <p className="mt-1 text-[11px] text-[#78716C]">
+          <p className="mt-1 text-[11px] text-[#41464C]">
             Recent buy and sell activity for this coin.
           </p>
         </div>
@@ -328,7 +331,7 @@ function TradeRow({
     creator !== ZERO_ADDRESS &&
     t.account.toLowerCase() === creator.toLowerCase();
   return (
-    <tr className="border-b border-white/[0.04] transition-colors hover:bg-white/[0.02]">
+    <tr className="border-b border-[#D5E0E7] transition-colors hover:bg-[#F4F6F8]">
       <td className={TD}>
         <span className="flex items-center gap-2" title={t.account}>
           {(() => {
@@ -336,9 +339,11 @@ function TradeRow({
               <>
                 <AccountAvatar address={t.account} avatarUrl={profile?.avatarUrl} />
                 <span
-                  className={`max-w-[140px] truncate font-mono text-xs text-[#D3C5AC]${
-                    href ? " transition-colors group-hover/acct:text-[#F7BE1D]" : ""
-                  }`}
+                  // Mono only when this is actually an address. A registered
+                  // trader's username is a name, and names are not hashes.
+                  className={`max-w-[140px] truncate text-xs text-[#41464C]${
+                    registered ? "" : " font-mono"
+                  }${href ? " transition-colors group-hover/acct:text-[#4F3A6B]" : ""}`}
                 >
                   {displayName}
                 </span>
@@ -353,7 +358,7 @@ function TradeRow({
             );
           })()}
           {isCreator && (
-            <span className="ml-0.5 inline-flex shrink-0 items-center gap-0.5 rounded bg-[#53EED8]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#53EED8]">
+            <span className="ml-0.5 inline-flex shrink-0 items-center gap-0.5 rounded bg-[#2F578C]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#2F578C]">
               creator
             </span>
           )}
@@ -361,8 +366,8 @@ function TradeRow({
       </td>
       <td className={TD}>
         <span
-          className={`font-mono text-xs font-semibold uppercase tracking-wider ${
-            isBuy ? "text-[#22C55E]" : "text-[#EF4444]"
+          className={`text-xs font-semibold uppercase tracking-[0.12em] ${
+            isBuy ? "text-[#2F578C]" : "text-[#702718]"
           }`}
         >
           {isBuy ? "Buy" : "Sell"}
@@ -370,18 +375,18 @@ function TradeRow({
       </td>
       <td className={TD}>
         <span
-          className={`font-mono text-sm tabular-nums ${isBuy ? "text-[#22C55E]" : "text-[#EF4444]"}`}
+          className={`text-sm tabular-nums ${isBuy ? "text-[#2F578C]" : "text-[#702718]"}`}
         >
           {formatUsd(t.amountUsd)}
         </span>
       </td>
       <td className={TD}>
-        <span className="font-mono text-sm tabular-nums text-[#E8E1DF]">
+        <span className="text-sm tabular-nums text-[#1B3158]">
           {formatUsd(t.marketCapUsd)}
         </span>
       </td>
       <td className={TD}>
-        <span className="font-mono text-xs tabular-nums text-[#A8A29E]">{timeAgo(t.timestamp)}</span>
+        <span className="text-xs tabular-nums text-[#41464C]">{timeAgo(t.timestamp)}</span>
       </td>
       <td className={TD}>
         {explorer ? (
@@ -389,12 +394,12 @@ function TradeRow({
             href={explorer}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-mono text-xs text-[#78716C] underline decoration-white/20 underline-offset-2 transition-colors hover:text-[#F7BE1D]"
+            className="font-mono text-xs text-[#41464C] underline decoration-[#D5E0E7] underline-offset-2 transition-colors hover:text-[#4F3A6B]"
           >
             {shortAddress(t.txHash)}
           </a>
         ) : (
-          <span className="font-mono text-xs text-[#78716C]">{shortAddress(t.txHash)}</span>
+          <span className="font-mono text-xs text-[#41464C]">{shortAddress(t.txHash)}</span>
         )}
       </td>
     </tr>
