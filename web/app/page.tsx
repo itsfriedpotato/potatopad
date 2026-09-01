@@ -22,7 +22,6 @@ import { clPoolAbi } from "@/lib/venue";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 import { useProfiles } from "@/lib/profile/useProfile";
 import {
-  SITE_DESCRIPTION,
   SITE_VENUE_LABEL,
   SITE_VERB,
   SITE_VERB_PAST,
@@ -413,19 +412,32 @@ export default function DiscoverPage() {
         />
         <div className="band-inner relative py-16 md:py-24">
           <div className="max-w-2xl">
-            {/* The page's only h1, and the same sentence the Almanac opens with,
-                so the docs and the front door say one thing rather than two.
-                Space Grotesk light and tight, per Arc's own headline setting.
+            {/* The page's only h1.
+                
+                The obvious reading of the name is a trap: "we never sleep" is a
+                claim the myth itself refutes, since Argus was lulled asleep and
+                killed by the very trick he had used on Echidna, and it is also
+                false about this product, because nobody here is monitoring
+                anything. Borrowing the panopticon is worse, since a panopticon
+                works precisely because the watched CANNOT check whether anyone
+                is in the tower, and this is the inverse: the position is on
+                chain and the code is public.
 
-                There was an all-caps "People's launchpad" eyebrow above this. It
-                was noise: the same words already sit under the wordmark in the
-                header, a couple of inches up the page, so it said one thing
-                twice and delayed the sentence that matters. */}
+                So the sleeplessness belongs to the TRADERS, not to us. That is
+                both the honest version and the true one. */}
             <h1 className="font-display text-[2.25rem] font-light leading-[1.05] tracking-[-0.03em] text-[#FFFFFF] sm:text-[3rem] lg:text-display">
-              Launch a coin that is real from block one.
+              For traders who never sleep.
             </h1>
+            {/* Withdrawal and authority only, never value. A single-sided V3
+                position lets sellers walk the price down its range, so a locked
+                pool is not price support and this sentence must not imply it
+                is. The unaudited line stays in the hero rather than the footer,
+                because that is where someone decides to spend. */}
             <p className="mt-6 max-w-xl text-[17px] leading-[1.6] text-[#DCE7F2]">
-              {SITE_DESCRIPTION}
+              The whole supply goes into one {SITE_VENUE_LABEL} position, and that position
+              cannot be withdrawn. Not by the creator, and not by us, because there is no
+              owner and no admin function. The coin is tradable from the first block. The
+              code is open and unaudited, so read it before you spend.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               {/* .btn-primary is ink on white and would vanish on navy, so the
@@ -460,7 +472,7 @@ export default function DiscoverPage() {
       </section>
 
       {/* BAND 3, the launches. White ground, the tallest band. */}
-      <section className="band bg-[#FFFFFF]">
+      <section className="band eye-field bg-[#FFFFFF]">
         <div className="band-inner space-y-6 py-14">
         {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
             hidden while searching or before the feed has loaded. */}

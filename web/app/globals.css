@@ -148,6 +148,36 @@
   .band-inner {
     @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
   }
+
+  /* The eye field.
+   *
+   * A white page with nothing on it read as unfinished rather than calm, so the
+   * ground carries a faint tile of open eyes in quantum-plum. It is the mark's
+   * own motif at 4 percent, which is the level where it reads as a tint from
+   * reading distance and only resolves into eyes when you look for it.
+   *
+   * It is a repeating IMAGE, not a gradient, so it stays inside DESIGN.md 3's
+   * ban on gradients, glows and shadows: there is no soft falloff anywhere, just
+   * a flat pattern at a fixed opacity.
+   *
+   * Applied to a band's ::before rather than to the band, so it never tints the
+   * text sitting on it and never has to fight a child's own background. */
+  .eye-field {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .eye-field::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2296%22%20height%3D%2296%22%20viewBox%3D%220%200%2096%2096%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23664C88%22%20stroke-width%3D%221.4%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M6%2026C6%2026%2014%2016%2026%2016C38%2016%2046%2026%2046%2026C46%2026%2038%2036%2026%2036C14%2036%206%2026%206%2026Z%22%2F%3E%3Ccircle%20cx%3D%2226%22%20cy%3D%2226%22%20r%3D%226%22%2F%3E%3Cpath%20d%3D%22M50%2074C50%2074%2058%2064%2070%2064C82%2064%2090%2074%2090%2074C90%2074%2082%2084%2070%2084C58%2084%2050%2074%2050%2074Z%22%2F%3E%3Ccircle%20cx%3D%2270%22%20cy%3D%2274%22%20r%3D%226%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+    background-repeat: repeat;
+    background-size: 96px 96px;
+    opacity: 0.04;
+  }
 }
 
 /* Ticker-strip marquee: content is rendered twice, shift by exactly half. */

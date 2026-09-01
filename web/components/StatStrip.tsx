@@ -6,9 +6,10 @@ import { SITE_VERB_PAST } from "@/lib/siteBrand";
 
 interface SiteStats {
   tokensLaunched: number;
-  volume24Usd: number;
   marketCapUsd: number;
   liquidityUsd: number;
+  /** Cumulative since launch. Null while the server is still computing it. */
+  volumeAllTimeUsd: number | null;
   unavailable: boolean;
 }
 
@@ -45,11 +46,22 @@ export function StatStrip() {
 
   if (!data || data.unavailable) return null;
 
-  const figures = [
+  const figures: { label: string; value: number | null; fmt: (n: number) => string }[] = [
     { label: "Liquidity locked", value: data.liquidityUsd, fmt: formatUsd },
-    { label: `Coins ${SITE_VERB_PAST}`, value: data.tokensLaunched, fmt: (n: number) => n.toLocaleString("en-US") },
+    {
+      label: `Coins ${SITE_VERB_PAST}`,
+      value: data.tokensLaunched,
+      fmt: (n) => n.toLocaleString("en-US"),
+    },
     { label: "Market cap", value: data.marketCapUsd, fmt: formatUsd },
-    { label: "Volume, 24h", value: data.volume24Usd, fmt: formatUsd },
+    // All-time, not 24h. A day's volume on a pad this size is a few thousand
+    // dollars and reads as "nothing happens here"; the cumulative figure is the
+    // one that shows the pad has actually been used.
+    //
+    // NULL IS NOT ZERO here. The server returns null for this while it is still
+    // computing, so coercing it with ?? 0 would print "$0" and claim the pad has
+    // never traded. A dash says "not yet known", which is what is true.
+    { label: "Volume, all time", value: data.volumeAllTimeUsd, fmt: formatUsd },
   ];
 
   // Every figure zero means the feed is warm but has nothing in it yet, which is
@@ -72,7 +84,7 @@ export function StatStrip() {
         >
           <dt className="text-micro font-medium uppercase text-[#41464C]">{f.label}</dt>
           <dd className="mt-1.5 font-display text-2xl font-light tabular-nums text-[#1B3158]">
-            {f.fmt(f.value)}
+            {f.value === null ? "-" : f.fmt(f.value)}
           </dd>
         </div>
       ))}
