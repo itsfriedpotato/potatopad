@@ -109,7 +109,7 @@ export function StatusBar({
             // min-w-0 is load-bearing: without it a flex child refuses to shrink
             // below its content, and the truncate below silently does nothing.
             className={`flex min-w-0 flex-1 items-center gap-2 px-1.5 ${
-              i > 0 ? "border-l border-[#D5E0E7]" : ""
+              i > 0 ? "border-l border-[color:var(--rule)]" : ""
             }`}
           >
             <Icon className={`h-4 w-4 shrink-0 ${tone}`} aria-hidden />
@@ -133,7 +133,7 @@ export function StatusBar({
         );
       })}
 
-      {right && <div className="flex shrink-0 items-center gap-1.5 border-l border-[#D5E0E7] pl-2">{right}</div>}
+      {right && <div className="flex shrink-0 items-center gap-1.5 border-l border-[color:var(--rule)] pl-2">{right}</div>}
     </div>
   );
 }

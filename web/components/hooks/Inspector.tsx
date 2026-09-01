@@ -84,7 +84,7 @@ export function Inspector({ selected }: { selected: { op: Opcode } | null }) {
           position is that harm should be legible before anything else, and a
           warning below the parameter list is a warning someone scrolls past. */}
       {spec.dangerous && (
-        <div className="mt-2.5 flex gap-2 rounded-lg border border-[#D5E0E7] border-l-2 border-l-notable bg-[#FFFFFF] p-2">
+        <div className="mt-2.5 flex gap-2 card rounded-lg border-l-2 border-l-notable p-2">
           <TriangleAlert className="mt-[1px] h-3.5 w-3.5 shrink-0 text-notable" aria-hidden />
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-notable">This one can cost money</p>
@@ -102,7 +102,7 @@ export function Inspector({ selected }: { selected: { op: Opcode } | null }) {
         </p>
       )}
 
-      <div className="mt-3 border-t border-[#D5E0E7] pt-2.5">
+      <div className="mt-3 border-t border-[color:var(--rule)] pt-2.5">
         {/* "What plugs in" rather than "Inputs": the chip at the top of this same
             panel already says "Input" to mean a GROUP of blocks, and reusing the
             word two inches below it for parameters reads as the same thing. */}
@@ -136,7 +136,7 @@ export function Inspector({ selected }: { selected: { op: Opcode } | null }) {
       </div>
 
       {spec.outputUnit && (
-        <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-[#D5E0E7] pt-2.5">
+        <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-[color:var(--rule)] pt-2.5">
           <span className="text-[10px] font-semibold uppercase tracking-wide text-[#41464C]">Gives back</span>
           <span className="shrink-0 text-[10px] text-[#2F578C]">{spec.outputUnit}</span>
         </div>
@@ -145,7 +145,7 @@ export function Inspector({ selected }: { selected: { op: Opcode } | null }) {
       {/* Results are sinks on the canvas, so they carry no output pin. Say why,
           otherwise the missing pin reads as a block that failed to load. */}
       {spec.kind === "action" && (
-        <p className="mt-2.5 border-t border-[#D5E0E7] pt-2.5 text-[11px] leading-relaxed text-[#41464C]">
+        <p className="mt-2.5 border-t border-[color:var(--rule)] pt-2.5 text-[11px] leading-relaxed text-[#41464C]">
           This is where a graph ends. Nothing reads from a Result block, so it has no output to plug in anywhere.
         </p>
       )}

@@ -100,7 +100,7 @@ export function TokenCard({
     : quoteUsd !== null && row.marketCapEth != null && row.marketCapEth > 0
       ? row.marketCapEth * quoteUsd
       : 0;
-  const mc = mcapUsd > 0 ? formatUsd(mcapUsd) : "—";
+  const mc = mcapUsd > 0 ? formatUsd(mcapUsd) : "-";
   const profile = !hideCreatorLink && !row.ancient ? creatorHref(row.creator) : null;
   // Prefer the creator's profile name; fall back to the raw address in mono.
   const creatorLabel = row.creatorName ? (
@@ -122,7 +122,7 @@ export function TokenCard({
 
   // ── Ancient card: image, name, MC + 24h VOL, Ancient tag ──
   if (row.ancient) {
-    const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "—";
+    const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "-";
     return (
       <Link
         href={tokenHref(row.address, rowChainId)}

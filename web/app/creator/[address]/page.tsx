@@ -15,7 +15,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const label = shortAddress(address);
   return {
     title: `Creator ${label} · ${SITE_NAME}`,
-    description: `Coins ${SITE_VERB_PAST} on ${SITE_NAME} by ${label}. Existence metrics from on-chain TokenCreated events — not volume or holdings.`,
+    description: `Coins ${SITE_VERB_PAST} on ${SITE_NAME} by ${label}. Existence metrics from on-chain TokenCreated events, not volume or holdings.`,
     openGraph: {
       title: `Creator ${label} · ${SITE_NAME}`,
       description: `${SITE_NAME} creator profile for ${label}.`,

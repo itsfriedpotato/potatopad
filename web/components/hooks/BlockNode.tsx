@@ -63,7 +63,7 @@ export function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeType>) 
       // No shadow. Depth on this page is a 1px rule and the panel tint, and a
       // block that floats off the canvas on a drop shadow was drawn for black.
       className={`relative w-[224px] rounded-xl border bg-[#F4F6F8] transition-colors ${
-        selected ? "border-[#664C88]" : "border-[#D5E0E7]"
+        selected ? "border-[#664C88]" : "border-[color:var(--rule)]"
       }`}
     >
       <div className={`h-[3px] w-full rounded-t-[10px] ${style.bar}`} />
@@ -81,7 +81,7 @@ export function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeType>) 
       </div>
 
       {spec.params.length > 0 && (
-        <div className="border-t border-[#D5E0E7] px-3 py-2">
+        <div className="border-t border-[color:var(--rule)] px-3 py-2">
           {spec.params.map((param, i) => (
             <ParamRow
               key={i}
@@ -188,10 +188,10 @@ function ParamRow({
               suffix ? (suffix.length > 2 ? "pr-[38px]" : "pr-[20px]") : "pr-1.5"
             } ${
               wired
-                ? "cursor-not-allowed border-[#D5E0E7] bg-[#F4F6F8] text-[#2F578C]"
-                : "border-[#D5E0E7] bg-[#FFFFFF] text-[#1B3158] focus:border-[#2F578C]"
+                ? "cursor-not-allowed border-[color:var(--rule)] bg-[#F4F6F8] text-[#2F578C]"
+                : "border-[color:var(--rule)] bg-[#FFFFFF] text-[#1B3158] focus:border-[#2F578C]"
             }`}
-            value={wired ? (live ?? "—") : value}
+            value={wired ? (live ?? "-") : value}
             disabled={wired}
             title={wired ? "This value comes from the wire. Unplug it to type your own." : undefined}
             inputMode="decimal"

@@ -421,7 +421,7 @@ function Editor() {
     <div
       ref={shellRef}
       className={`relative h-full w-full overflow-hidden bg-[#FFFFFF] ${
-        fullscreen ? "rounded-none border-0" : "rounded-xl border border-[#D5E0E7]"
+        fullscreen ? "rounded-none border-0" : "rounded-xl border border-[color:var(--rule)]"
       }`}
     >
       <ReactFlow
@@ -650,20 +650,23 @@ function Editor() {
                 </div>
               )}
 
-              <div className="mt-2 border-t border-[#D5E0E7] pt-2" />
+              <div className="mt-2 border-t border-[color:var(--rule)] pt-2" />
               {errors.length > 0 ? (
-                <>
-                  <p className="mb-1.5 border-l-2 border-attention pl-2 text-[11px] font-semibold uppercase tracking-wide text-[#1B3158]">
-                    Not ready yet
-                  </p>
-                  <ul className="space-y-1 pl-2">
+                // The house attention rule from globals.css, running the full
+                // height of the block rather than just the heading, which is
+                // what "a 2px rule beside the paragraph" means. `pl-2` overrides
+                // the class's 16px inset: this panel is 232px wide and the full
+                // indent costs a seventh of the line.
+                <div className="rule-attention pl-2">
+                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide">Not ready yet</p>
+                  <ul className="space-y-1">
                     {errors.map((e, i) => (
                       <li key={i} className="text-[11px] leading-snug text-[#41464C]">
                         {e}
                       </li>
                     ))}
                   </ul>
-                </>
+                </div>
               ) : (
                 <>
                   <div className="flex items-center justify-between">
@@ -681,12 +684,12 @@ function Editor() {
                     ))}
                   </ul>
                   {badWires.length > 0 && (
-                    <div className="mt-2 space-y-1.5 border-t border-[#D5E0E7] pt-2">
+                    <div className="mt-2 space-y-1.5 border-t border-[color:var(--rule)] pt-2">
                       {badWires.map((b, i) => (
                         <button
                           key={i}
                           onClick={() => insertIfElse(b.targetId, b.paramIndex, b.sourceId)}
-                          className="w-full rounded-md border border-[#D5E0E7] border-l-2 border-l-attention bg-[#FFFFFF] px-2 py-1.5 text-left text-[11px] font-semibold text-[#1B3158] transition-colors hover:border-[#664C88] hover:border-l-attention"
+                          className="w-full card rounded-md border-l-2 border-l-attention px-2 py-1.5 text-left text-[11px] font-semibold text-[#1B3158] transition-colors hover:border-[#664C88] hover:border-l-attention"
                         >
                           Fix {b.label}: add an If / Else
                         </button>
@@ -694,7 +697,7 @@ function Editor() {
                     </div>
                   )}
                   {warnings.length > 0 && (
-                    <ul className="mt-2 space-y-1 border-t border-[#D5E0E7] pt-2">
+                    <ul className="mt-2 space-y-1 border-t border-[color:var(--rule)] pt-2">
                       {warnings.map((w, i) => (
                         <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-[#41464C]">
                           <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-attention" />
@@ -707,7 +710,7 @@ function Editor() {
                     <>
                       <button
                         onClick={() => setShowBytes((v) => !v)}
-                        className="mt-2 text-[10px] font-semibold text-[#2F578C] underline decoration-[#D5E0E7] underline-offset-2 transition-colors hover:text-[#1B3158]"
+                        className="mt-2 text-[10px] font-semibold text-[#2F578C] underline decoration-[color:var(--rule)] underline-offset-2 transition-colors hover:text-[#1B3158]"
                       >
                         {showBytes ? "Hide" : "Show"} the on-chain data ({(encoded.length - 2) / 2} bytes)
                       </button>

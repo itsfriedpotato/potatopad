@@ -93,7 +93,7 @@ function fmtDuration(seconds: number): string {
  * executed trades is a plausible way for the runner to hand back a NaN, and
  * "NaN%" printed in a headline tile is worse than admitting there is no answer.
  */
-const fmtPct = (pips: number) => (Number.isFinite(pips) ? `${pipsToPct(pips).toFixed(2)}%` : "—");
+const fmtPct = (pips: number) => (Number.isFinite(pips) ? `${pipsToPct(pips).toFixed(2)}%` : "-");
 
 const finite = (n: number) => (Number.isFinite(n) ? n : 0);
 
@@ -267,7 +267,7 @@ export function SimulatorPanel({ graph }: { graph: Graph | null }) {
       {notReady !== null && <p className="mt-2 text-[11px] leading-snug text-[#41464C]">{notReady}</p>}
 
       {run === null && notReady === null && (
-        <div className="mt-2.5 rounded-lg border border-dashed border-[#D5E0E7] px-3 py-4 text-center">
+        <div className="mt-2.5 rounded-lg border border-dashed border-[color:var(--rule)] px-3 py-4 text-center">
           <p className="text-[11px] font-semibold text-[#41464C]">Nothing has been run yet</p>
           <p className="mt-1 text-[11px] leading-relaxed text-[#41464C]">
             Press the button and the numbers appear here. Until then there is nothing to show, so nothing is shown.
@@ -276,7 +276,7 @@ export function SimulatorPanel({ graph }: { graph: Graph | null }) {
       )}
 
       {stale && (
-        <div className="mt-2.5 rounded-lg border border-[#D5E0E7] border-l-2 border-l-attention bg-[#FFFFFF] p-2.5">
+        <div className="mt-2.5 card rounded-lg border-l-2 border-l-attention p-2.5">
           <p className="text-[11px] leading-snug text-[#1B3158]">
             These numbers came from an earlier run. Something has changed since. Run it again to see what happens now.
           </p>
@@ -284,7 +284,7 @@ export function SimulatorPanel({ graph }: { graph: Graph | null }) {
       )}
 
       {run?.kind === "error" && (
-        <div className="mt-2.5 rounded-lg border border-[#D5E0E7] border-l-2 border-l-notable bg-[#FFFFFF] p-2.5">
+        <div className="mt-2.5 card rounded-lg border-l-2 border-l-notable p-2.5">
           <p className="text-[11px] font-bold uppercase tracking-wide text-notable">That run did not finish</p>
           <p className="mt-1 text-[11px] leading-snug text-[#41464C]">{run.message}</p>
         </div>
@@ -333,7 +333,7 @@ function Results({ result }: { result: ScenarioResult }) {
             is the opposite of what happened, so that case says so instead. */}
         <Tile
           label="Average fee"
-          value={executed === 0 ? "—" : fmtPct(totals.avgFeePips)}
+          value={executed === 0 ? "-" : fmtPct(totals.avgFeePips)}
           foot={
             executed === 0
               ? "nothing got through to charge"
@@ -378,7 +378,7 @@ function Results({ result }: { result: ScenarioResult }) {
 
       <FeeChart swaps={swaps} topPips={totals.maxFeePips} avgPips={totals.avgFeePips} />
 
-      <div className="mt-3 border-t border-[#D5E0E7] pt-2">
+      <div className="mt-3 border-t border-[color:var(--rule)] pt-2">
         <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#41464C]">What this run showed</p>
         {findings.length === 0 ? (
           <p className="text-[11px] leading-snug text-[#41464C]">Nothing stood out. This run was uneventful.</p>

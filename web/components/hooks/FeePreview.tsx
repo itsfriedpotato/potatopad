@@ -77,7 +77,7 @@ export function FeePreview({ graph }: { graph: Graph | null }) {
       </div>
 
       {samples.length === 0 ? (
-        <div className="flex h-[132px] items-center justify-center rounded-lg border border-dashed border-[#D5E0E7] text-[11px] text-[#41464C]">
+        <div className="flex h-[132px] items-center justify-center rounded-lg border border-dashed border-[color:var(--rule)] text-[11px] text-[#41464C]">
           Wire up a Set Swap Fee block to see the curve.
         </div>
       ) : (
