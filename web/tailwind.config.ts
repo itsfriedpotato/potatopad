@@ -127,6 +127,24 @@ const config: Config = {
         attention: "#E9A13F", // blockstream-gold
         notable: "#702718", // burnt-block, 10.54:1, safe as text
         unchecked: "#908290", // consensus-mauve, 3.63:1, marks and rules only
+        // The four surface and text roles, so `text-ink` and `bg-panel` work the
+        // way `text-notable` already does. They mirror the CSS vars in
+        // globals.css rather than replacing them: the vars are what the
+        // component classes are built from, these are for one-off utilities.
+        //
+        // The tree is still full of the literal hexes the mechanical pass wrote,
+        // and they are all correct. Converting them is a separate, deliberate
+        // pass, not a find-and-replace: these values also appear inside JS option
+        // objects, SVG fill attributes and Tailwind arbitrary values, where a
+        // class name is not a legal substitution. New code should reach for the
+        // token; old code is not wrong, only verbose.
+        page: "#FFFFFF",
+        panel: "#F4F6F8",
+        rule: "#D5E0E7", // static-ether
+        ink: "#1B3158", // protocol-navy, 12.91:1
+        body: "#41464C", // gray-700, 9.52:1
+        link: "#2F578C", // validator-blue, 7.34:1
+        argus: "#664C88", // quantum-plum, 7.11:1
       },
       fontFamily: {
         // Arc's own stack. Space Grotesk sets headlines light, large and tight;
