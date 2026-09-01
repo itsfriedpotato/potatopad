@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   addEdge,
   Background,
@@ -420,8 +420,8 @@ function Editor() {
     <LiveValuesContext.Provider value={live}>
     <div
       ref={shellRef}
-      className={`relative h-full w-full overflow-hidden bg-[#0C0A09] ${
-        fullscreen ? "rounded-none border-0" : "rounded-xl border border-[#2a2119]"
+      className={`relative h-full w-full overflow-hidden bg-[#FFFFFF] ${
+        fullscreen ? "rounded-none border-0" : "rounded-xl border border-[#D5E0E7]"
       }`}
     >
       <ReactFlow
@@ -449,21 +449,48 @@ function Editor() {
         // moves the panel to Inspect rather than making them find the tab.
         onNodeClick={() => setRightTab("inspect")}
         proOptions={{ hideAttribution: true }}
-        defaultEdgeOptions={{ style: { stroke: "#F59E0B", strokeWidth: 2 } }}
+        defaultEdgeOptions={{ style: { stroke: "#2F578C", strokeWidth: 2 } }}
+        /*
+         * React Flow's own theming, which Tailwind cannot reach.
+         *
+         * The library declares these as `--xy-*-default` INSIDE its `.react-flow`
+         * rule, so a wrapper div cannot win. The consumed names (no `-default`)
+         * are unset by the stylesheet, so setting them inline here is what
+         * actually takes. Everything left at the library default was drawn for
+         * a near-black canvas or for a generic light theme, and neither is Arc:
+         * the in-flight connection line is a #b1b1b7 hairline that all but
+         * vanishes at the moment it matters most, the selected edge is a foreign
+         * #555, and the drag-select box is a saturated #0059dc.
+         *
+         * `--xy-edge-stroke` is belt and braces: `defaultEdgeOptions` above is
+         * merged into every rendered edge, so nothing should ever fall through
+         * to it. It is set to the same blue so the two cannot disagree if that
+         * inline style is ever dropped.
+         */
+        style={
+          {
+            "--xy-connectionline-stroke": "#2F578C",
+            "--xy-connectionline-stroke-width": "2",
+            "--xy-edge-stroke": "#2F578C",
+            "--xy-edge-stroke-selected": "#664C88",
+            "--xy-selection-background-color": "rgba(47, 87, 140, 0.08)",
+            "--xy-selection-border": "1px dotted #2F578C",
+          } as CSSProperties
+        }
         // Scroll to zoom and drag to pan, so the on-canvas control buttons were
         // just a light-themed slab in the corner. Removed rather than restyled.
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#2a2119" />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#D5E0E7" />
       </ReactFlow>
 
       {/* Empty state. An empty grid with no instruction is where people give up. */}
       {nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center">
           <div className="max-w-[300px] text-center">
-            <p className="text-[13px] font-semibold text-[#C7C0B8]">Nothing here yet</p>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-[#78716C]">
+            <p className="text-[13px] font-semibold text-[#41464C]">Nothing here yet</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#41464C]">
               Pick a preset on the left to see a working example, or add blocks and wire them together. Every graph
-              ends at a <span className="text-amber-400">Set Swap Fee</span>.
+              ends at a <span className="font-semibold text-[#664C88]">Set Swap Fee</span>.
             </p>
           </div>
         </div>
@@ -473,21 +500,21 @@ function Editor() {
       <aside className="pointer-events-none absolute bottom-[74px] left-3 top-3 z-10 flex w-[164px] flex-col gap-1.5 sm:w-[176px]">
         <button
           onClick={() => setPaletteOpen((v) => !v)}
-          className="pointer-events-auto w-fit rounded-md border border-[#2a2119] bg-[#17130f]/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#A8A29E] backdrop-blur transition-colors hover:text-[#E8E1DF]"
+          className="pointer-events-auto w-fit card-level-1 rounded-md px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#41464C] transition-colors hover:text-[#1B3158]"
         >
           {paletteOpen ? "Hide blocks" : "Blocks"}
         </button>
 
         {paletteOpen && (
-          <div className="pointer-events-auto min-h-0 flex-1 overflow-y-auto rounded-xl border border-[#2a2119] bg-[#17130f]/95 p-2.5 backdrop-blur">
-            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">Presets</p>
+          <div className="pointer-events-auto min-h-0 flex-1 overflow-y-auto card-level-1 rounded-xl p-2.5">
+            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#41464C]">Presets</p>
             <div className="grid gap-1.5">
               {PRESETS.map((p) => (
                 <button
                   key={p.id}
                   onClick={() => loadPreset(p.build)}
                   title={p.blurb}
-                  className="rounded-lg border border-[#2a2119] bg-[#241c14] px-2 py-1.5 text-left text-[11px] font-semibold text-[#E8E1DF] transition-colors hover:border-amber-500/50"
+                  className="card rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-[#1B3158] transition-colors hover:border-[#664C88]"
                 >
                   {p.label}
                 </button>
@@ -496,7 +523,7 @@ function Editor() {
 
             {(["input", "transform", "action"] as const).map((kind) => (
               <div key={kind} className="mt-2.5">
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#41464C]">
                   {kind === "input" ? "Inputs" : kind === "transform" ? "Shape it" : "Result"}
                 </p>
                 <div className="grid gap-1">
@@ -506,7 +533,7 @@ function Editor() {
                       onClick={() => addBlock(s.op)}
                       title={s.blurb}
                       disabled={nodes.length >= MAX_NODES}
-                      className="truncate rounded-md border border-[#2a2119] bg-[#0C0A09] px-2 py-1 text-left text-[11px] text-[#C7C0B8] transition-colors hover:border-teal-400/50 hover:text-[#E8E1DF] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="truncate card rounded-md px-2 py-1 text-left text-[11px] text-[#41464C] transition-colors hover:border-[#2F578C] hover:text-[#1B3158] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       + {s.label}
                     </button>
@@ -517,7 +544,7 @@ function Editor() {
 
             <button
               onClick={clear}
-              className="mt-2.5 w-full rounded-md border border-[#4a2f26] px-2 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10"
+              className="mt-2.5 w-full card rounded-md px-2 py-1 text-[10px] font-semibold text-notable transition-colors hover:border-notable"
             >
               Clear canvas
             </button>
@@ -529,14 +556,14 @@ function Editor() {
       <aside className={`pointer-events-none absolute bottom-[74px] right-3 top-3 z-10 flex flex-col items-end gap-1.5 ${rightTab === "simulate" ? "w-[320px] sm:w-[420px]" : "w-[232px] sm:w-[264px]"}`}>
         <button
           onClick={() => setPanelOpen((v) => !v)}
-          className="pointer-events-auto w-fit rounded-md border border-[#2a2119] bg-[#17130f]/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#A8A29E] backdrop-blur transition-colors hover:text-[#E8E1DF]"
+          className="pointer-events-auto w-fit card-level-1 rounded-md px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#41464C] transition-colors hover:text-[#1B3158]"
         >
           {panelOpen ? "Hide preview" : "Preview"}
         </button>
 
         {panelOpen && (
           <div className="pointer-events-auto min-h-0 w-full flex-1 space-y-2 overflow-y-auto">
-            <div className="flex gap-1 rounded-lg border border-[#2a2119] bg-[#17130f]/95 p-1 backdrop-blur">
+            <div className="flex gap-1 card-level-1 rounded-lg p-1">
               {([
                 ["preview", "Preview"],
                 ["simulate", "Simulate"],
@@ -546,7 +573,7 @@ function Editor() {
                   key={id}
                   onClick={() => setRightTab(id)}
                   className={`flex-1 rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
-                    rightTab === id ? "bg-amber-500 text-[#0C0A09]" : "text-[#A8A29E] hover:text-[#E8E1DF]"
+                    rightTab === id ? "bg-[#664C88] text-[#FFFFFF]" : "text-[#41464C] hover:text-[#1B3158]"
                   }`}
                 >
                   {label}
@@ -555,29 +582,23 @@ function Editor() {
             </div>
 
             {rightTab === "preview" && (
-              <div className="[&>div]:bg-[#17130f]/95 [&>div]:backdrop-blur">
-                <FeePreview graph={errors.length === 0 ? graph : null} />
-              </div>
+              <FeePreview graph={errors.length === 0 ? graph : null} />
             )}
             {rightTab === "simulate" && (
-              <div className="[&>div]:bg-[#17130f]/95 [&>div]:backdrop-blur">
-                <SimulatorPanel graph={errors.length === 0 ? graph : null} />
-              </div>
+              <SimulatorPanel graph={errors.length === 0 ? graph : null} />
             )}
             {rightTab === "inspect" && (
-              <div className="[&>div]:bg-[#17130f]/95 [&>div]:backdrop-blur">
-                <Inspector selected={selected} />
-              </div>
+              <Inspector selected={selected} />
             )}
 
-            <div className="rounded-xl border border-[#2a2119] bg-[#17130f]/95 p-3 backdrop-blur">
+            <div className="card-level-1 rounded-xl p-3">
               <button
                 onClick={runCompile}
                 disabled={errors.length > 0}
                 className={`w-full rounded-lg px-3 py-2 text-[12px] font-bold transition-colors ${
                   errors.length > 0
-                    ? "cursor-not-allowed bg-[#241c14] text-[#57534E]"
-                    : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                    ? "cursor-not-allowed card text-[#41464C]"
+                    : "bg-[#664C88] text-[#FFFFFF] hover:bg-[#4F3A6B]"
                 }`}
               >
                 {compiled ? "Compile again" : "Compile"}
@@ -585,34 +606,34 @@ function Editor() {
 
               {compiled && (
                 <div
-                  className={`mt-2 rounded-lg border p-2.5 ${
-                    compiled.ok ? "border-teal-400/30 bg-teal-400/5" : "border-red-500/30 bg-red-500/5"
+                  className={`mt-2 card rounded-lg p-2.5 ${
+                    compiled.ok ? "" : "border-l-2 border-l-notable"
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <span
                       className={`text-[11px] font-bold uppercase tracking-wide ${
-                        compiled.ok ? "text-teal-300" : "text-red-300"
+                        compiled.ok ? "text-[#1B3158]" : "text-notable"
                       }`}
                     >
                       {compiled.ok ? "Compiled" : `${compiled.errors.length} problem${compiled.errors.length === 1 ? "" : "s"}`}
                     </span>
                     {compiled.ok && compiled.bytes && (
-                      <span className="font-mono text-[10px] tabular-nums text-[#78716C]">
+                      <span className="font-mono text-[10px] tabular-nums text-[#41464C]">
                         {compiled.nodeCount} blocks &middot; {compiled.bytes.length} bytes
                       </span>
                     )}
                   </div>
 
                   {compiled.errors.map((e, i) => (
-                    <p key={i} className="mt-1 text-[11px] leading-snug text-red-200/90">
+                    <p key={i} className="mt-1 text-[11px] leading-snug text-notable">
                       {e}
                     </p>
                   ))}
 
                   {compiled.ok && (
                     <>
-                      <p className="mt-1.5 text-[11px] leading-snug text-[#8A8079]">
+                      <p className="mt-1.5 text-[11px] leading-snug text-[#41464C]">
                         {compiled.warnings.length > 0
                           ? `It builds, with ${compiled.warnings.length} thing${compiled.warnings.length === 1 ? "" : "s"} worth a second look above.`
                           : "No problems found. This is ready to go on chain."}
@@ -620,7 +641,7 @@ function Editor() {
                       <button
                         disabled
                         title="The interpreter contract is not deployed yet, so nothing can launch from here."
-                        className="mt-2 w-full cursor-not-allowed rounded-md border border-[#2a2119] bg-[#241c14] px-2 py-1.5 text-[11px] font-semibold text-[#57534E]"
+                        className="mt-2 w-full cursor-not-allowed card-level-1 rounded-md px-2 py-1.5 text-[11px] font-semibold text-[#41464C]"
                       >
                         Launch for 0.05 ETH &middot; not wired up yet
                       </button>
@@ -629,15 +650,15 @@ function Editor() {
                 </div>
               )}
 
-              <div className="mt-2 border-t border-[#221b14] pt-2" />
+              <div className="mt-2 border-t border-[#D5E0E7] pt-2" />
               {errors.length > 0 ? (
                 <>
-                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-400">
+                  <p className="mb-1.5 border-l-2 border-attention pl-2 text-[11px] font-semibold uppercase tracking-wide text-[#1B3158]">
                     Not ready yet
                   </p>
-                  <ul className="space-y-1">
+                  <ul className="space-y-1 pl-2">
                     {errors.map((e, i) => (
-                      <li key={i} className="text-[11px] leading-snug text-[#C7C0B8]">
+                      <li key={i} className="text-[11px] leading-snug text-[#41464C]">
                         {e}
                       </li>
                     ))}
@@ -647,25 +668,25 @@ function Editor() {
                 <>
                   <div className="flex items-center justify-between">
                     <RiskChip level={caps?.risk ?? "safe"} />
-                    <span className="font-mono text-[10px] tabular-nums text-[#78716C]">
+                    <span className="font-mono text-[10px] tabular-nums text-[#41464C]">
                       {nodes.length}/{MAX_NODES} blocks
                     </span>
                   </div>
                   <ul className="mt-2 space-y-1">
                     {(caps?.findings ?? []).map((f, i) => (
-                      <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-[#8A8079]">
-                        <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#57534E]" />
+                      <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-[#41464C]">
+                        <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#41464C]" />
                         <span>{f}</span>
                       </li>
                     ))}
                   </ul>
                   {badWires.length > 0 && (
-                    <div className="mt-2 space-y-1.5 border-t border-[#221b14] pt-2">
+                    <div className="mt-2 space-y-1.5 border-t border-[#D5E0E7] pt-2">
                       {badWires.map((b, i) => (
                         <button
                           key={i}
                           onClick={() => insertIfElse(b.targetId, b.paramIndex, b.sourceId)}
-                          className="w-full rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-left text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/20"
+                          className="w-full rounded-md border border-[#D5E0E7] border-l-2 border-l-attention bg-[#FFFFFF] px-2 py-1.5 text-left text-[11px] font-semibold text-[#1B3158] transition-colors hover:border-[#664C88] hover:border-l-attention"
                         >
                           Fix {b.label}: add an If / Else
                         </button>
@@ -673,10 +694,10 @@ function Editor() {
                     </div>
                   )}
                   {warnings.length > 0 && (
-                    <ul className="mt-2 space-y-1 border-t border-[#221b14] pt-2">
+                    <ul className="mt-2 space-y-1 border-t border-[#D5E0E7] pt-2">
                       {warnings.map((w, i) => (
-                        <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-amber-200/80">
-                          <span className="mt-[1px] shrink-0">!</span>
+                        <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-[#41464C]">
+                          <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-attention" />
                           <span>{w}</span>
                         </li>
                       ))}
@@ -686,12 +707,12 @@ function Editor() {
                     <>
                       <button
                         onClick={() => setShowBytes((v) => !v)}
-                        className="mt-2 text-[10px] font-semibold text-[#78716C] underline decoration-[#2a2119] underline-offset-2 transition-colors hover:text-[#A8A29E]"
+                        className="mt-2 text-[10px] font-semibold text-[#2F578C] underline decoration-[#D5E0E7] underline-offset-2 transition-colors hover:text-[#1B3158]"
                       >
                         {showBytes ? "Hide" : "Show"} the on-chain data ({(encoded.length - 2) / 2} bytes)
                       </button>
                       {showBytes && (
-                        <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap rounded-lg border border-[#221b14] bg-[#0C0A09] p-2 font-mono text-[9px] leading-relaxed text-[#57534E] [overflow-wrap:anywhere]">
+                        <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap card rounded-lg p-2 font-mono text-[9px] leading-relaxed text-[#41464C] [overflow-wrap:anywhere]">
                           {encoded}
                         </pre>
                       )}
@@ -716,7 +737,7 @@ function Editor() {
               <button
                 onClick={toggleFullscreen}
                 title={fullscreen ? "Leave fullscreen (Esc)" : "Fill the screen"}
-                className="rounded-md border border-[#2a2119] bg-[#241c14] px-2 py-1 text-[10px] font-semibold text-[#A8A29E] transition-colors hover:text-[#E8E1DF]"
+                className="card rounded-md px-2 py-1 text-[10px] font-semibold text-[#41464C] transition-colors hover:text-[#1B3158]"
               >
                 {fullscreen ? "Exit full screen" : "Full screen"}
               </button>
@@ -724,14 +745,14 @@ function Editor() {
               <button
                 onClick={undo}
                 title="Undo (Ctrl+Z)"
-                className="rounded-md border border-[#2a2119] bg-[#241c14] px-2 py-1 text-[10px] font-semibold text-[#A8A29E] transition-colors hover:text-[#E8E1DF]"
+                className="card rounded-md px-2 py-1 text-[10px] font-semibold text-[#41464C] transition-colors hover:text-[#1B3158]"
               >
                 Undo
               </button>
               <button
                 onClick={redo}
                 title="Redo (Ctrl+Y)"
-                className="rounded-md border border-[#2a2119] bg-[#241c14] px-2 py-1 text-[10px] font-semibold text-[#A8A29E] transition-colors hover:text-[#E8E1DF]"
+                className="card rounded-md px-2 py-1 text-[10px] font-semibold text-[#41464C] transition-colors hover:text-[#1B3158]"
               >
                 Redo
               </button>
@@ -740,8 +761,8 @@ function Editor() {
                 disabled={errors.length > 0}
                 className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition-colors ${
                   errors.length > 0
-                    ? "cursor-not-allowed bg-[#241c14] text-[#57534E]"
-                    : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                    ? "cursor-not-allowed card text-[#41464C]"
+                    : "bg-[#664C88] text-[#FFFFFF] hover:bg-[#4F3A6B]"
                 }`}
               >
                 Compile
@@ -762,11 +783,17 @@ function Editor() {
  * on who they are is the shape of a honeypot, and burying that in grey body text
  * would make this editor complicit in whatever gets built with it.
  */
+/*
+ * Arc's palette has no green, so the quiet end of this scale is genuinely quiet:
+ * plain body text on the panel, no colour at all. That is what makes the loud end
+ * mean something. Gold cannot carry the words at 2.18:1, so caution is a 2px gold
+ * left rule with the label in ink, and severe takes the one dark red on the page.
+ */
 const RISK_STYLE: Record<RiskLevel, string> = {
-  safe: "bg-teal-400/10 text-teal-300",
-  notable: "bg-[#8A8079]/15 text-[#C7C0B8]",
-  caution: "bg-amber-500/15 text-amber-300",
-  severe: "bg-red-500/20 text-red-300",
+  safe: "text-[#41464C]",
+  notable: "text-[#1B3158]",
+  caution: "border-l-2 border-attention pl-1.5 text-[#1B3158]",
+  severe: "border-l-2 border-notable pl-1.5 text-notable",
 };
 
 function RiskChip({ level }: { level: RiskLevel }) {
