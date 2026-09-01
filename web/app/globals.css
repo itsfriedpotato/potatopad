@@ -120,6 +120,34 @@
   .mono {
     @apply font-mono text-[13px] leading-[1.4];
   }
+
+  /* Full-bleed horizontal bands.
+   *
+   * The page's structure IS the banding: white, then the panel tint, then deep
+   * navy, each running edge to edge. That is the only depth this design gets,
+   * because DESIGN.md 3 allows no shadow, no gradient and no glow.
+   *
+   * The trick is needed because app/layout.tsx wraps every page in a centred,
+   * padded max-w-6xl <main>, so a section cannot reach the viewport edge on its
+   * own. `margin-left: calc(50% - 50vw)` shifts a 100vw box so its centre lands
+   * on the centre of the containing block, and since <main> is itself centred,
+   * that is the centre of the viewport. The maths cancels the padding exactly
+   * rather than approximating around it.
+   *
+   * 100vw includes the scrollbar gutter, which would normally push the page
+   * sideways; html/body already carry `overflow-x: clip` (see above), so the
+   * overhang is clipped instead of becoming a horizontal scrollbar. Measured in
+   * the browser at 2560px: band left 0, width 2560, no scrollbar. */
+  .band {
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+  }
+
+  /* Content inside a band returns to the reading column. Mirrors <main>'s own
+     max-width and padding so banded and unbanded pages align on the same grid. */
+  .band-inner {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
 }
 
 /* Ticker-strip marquee: content is rendered twice, shift by exactly half. */

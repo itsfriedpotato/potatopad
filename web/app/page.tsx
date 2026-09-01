@@ -24,7 +24,6 @@ import { useProfiles } from "@/lib/profile/useProfile";
 import { useFlipGrid } from "@/lib/useFlip";
 import {
   SITE_DESCRIPTION,
-  SITE_NAME,
   SITE_VENUE_LABEL,
   SITE_VERB,
   SITE_VERB_PAST,
@@ -33,6 +32,7 @@ import {
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
+import { StatStrip } from "@/components/StatStrip";
 import { TrendingNow } from "@/components/TrendingNow";
 
 /**
@@ -387,42 +387,48 @@ export default function DiscoverPage() {
   const segBase = "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors";
 
   return (
-    <div className="space-y-5">
-      {/* The hero band. Arc's own artwork is a dark navy-to-plum field, so this is
-          the one surface on the site where the type is light on dark: the copy
-          panel is protocol-navy and the words on it are white, which measures
-          12.9:1. The artwork's own left edge samples at #153158, within a few
-          units of protocol-navy, so on desktop the two halves butt together
-          with no visible seam and the panel can still use the palette token.
+    // The page is a stack of full-bleed bands, so it cancels <main>'s own
+    // vertical padding and each band supplies its own.
+    <div className="-mb-8 -mt-8">
+      {/* BAND 1, the hero. Deep navy, edge to edge.
 
-          It stays up while searching. It carries the page's only <h1>, and a
-          heading that appears and disappears as you type is worse than a band
-          that sits still. */}
-      <section className="overflow-hidden rounded border border-[#D5E0E7]">
-        <div className="grid bg-[#1B3158] md:grid-cols-[1.15fr_1fr]">
-          <div className="flex flex-col justify-center px-6 py-10 sm:px-10 sm:py-12">
-            <div className="flex items-center gap-3">
-              {/* Plain <img>, matching the header mark: a small static PNG where
-                  next/image would add a request and save nothing. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/argus/logo.png" alt="" className="h-10 w-10 shrink-0" />
-              <span className="text-micro font-medium uppercase text-[#ACC6E9]">
-                People&apos;s launchpad
-              </span>
-            </div>
-            {/* The `display` size token, not an ad-hoc size: it carries Arc's own
-                headline proportion (3.5rem / 1.05 / -0.03em) so the tracking and
-                leading cannot drift from the design. Light weight, because Arc
-                sets headlines light, large and tight. */}
-            <h1 className="mt-5 font-display text-display font-light text-[#FFFFFF]">
-              {SITE_NAME}
+          This was previously a rounded, bordered box sitting on white, which is
+          exactly why the page read as "the old site, painted white": a card
+          cannot carry a page. As a band it becomes the ground itself, and Arc's
+          lattice artwork bleeds off the right edge instead of being framed.
+
+          It is the one surface here where type is light on dark. White on
+          protocol-navy measures 12.9:1. */}
+      <section className="band relative overflow-hidden bg-[#1B3158]">
+        {/* Decorative. It carries no information the copy does not, so it is
+            alt="" and hidden from assistive tech. Below md it would crowd the
+            headline into two words a line, so it simply does not render. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/argus/watch-band.webp"
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[46%] object-cover object-left md:block"
+        />
+        <div className="band-inner relative py-16 md:py-24">
+          <div className="max-w-2xl">
+            {/* The page's only h1, and the same sentence the Almanac opens with,
+                so the docs and the front door say one thing rather than two.
+                Space Grotesk light and tight, per Arc's own headline setting.
+
+                There was an all-caps "People's launchpad" eyebrow above this. It
+                was noise: the same words already sit under the wordmark in the
+                header, a couple of inches up the page, so it said one thing
+                twice and delayed the sentence that matters. */}
+            <h1 className="font-display text-[2.25rem] font-light leading-[1.05] tracking-[-0.03em] text-[#FFFFFF] sm:text-[3rem] lg:text-display">
+              Launch a coin that is real from block one.
             </h1>
-            <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[#DCE7F2]">
+            <p className="mt-6 max-w-xl text-[17px] leading-[1.6] text-[#DCE7F2]">
               {SITE_DESCRIPTION}
             </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              {/* .btn-primary is ink-on-white and would vanish here, so the hero
-                  carries its own inverted pair. */}
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              {/* .btn-primary is ink on white and would vanish on navy, so the
+                  hero carries its own inverted pair. */}
               <Link
                 href="/create"
                 className="btn bg-[#FFFFFF] text-[#1B3158] hover:bg-[#DCE7F2]"
@@ -437,145 +443,206 @@ export default function DiscoverPage() {
               </Link>
             </div>
           </div>
-          <div className="relative min-h-[140px] md:min-h-[260px]">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/argus/watch-band.webp"
-              alt=""
-              className="absolute inset-0 h-full w-full object-cover object-left"
-            />
-          </div>
         </div>
       </section>
 
-      {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
-          hidden while searching or before the feed has loaded. */}
-      {tab === "growing" && !query.trim() && !loading && trending.length >= 3 && (
-        <TrendingNow rows={trending} chainId={DEFAULT_ANALYTICS_CHAIN_ID} />
-      )}
-      {/* Unified header + controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          {/* h2, not h1: the hero band above owns the page's single h1. */}
-          <h2 className="font-display text-2xl font-bold text-[#1B3158]">
-            {isAncientTab ? "Ancient Heritage" : "Explore launches"}
-          </h2>
-          {isAncientTab && (
-            <p className="mt-1 text-xs text-[#41464C]">
-              Verified legacy runners from Noxa. Honored here, protected from copycats.
-            </p>
-          )}
-        </div>
+      {/* BAND 2, four aggregate figures on the panel tint.
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-          <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`${segBase} ${
-                  tab === t.id
-                    ? "bg-amber-500 text-[#FFFFFF]"
-                    : "text-[#41464C] hover:text-[#1B3158]"
-                }`}
-              >
-                {t.id === "growing" && (
-                  <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#2F578C] align-middle" />
-                )}
-                {t.label}
-              </button>
-            ))}
+          A scrolling launch ticker sat here first and was cut. With no recent
+          launches it announced "nothing launched yet", which is a full-width
+          band spending the best space on the page to report an absence.
+
+          StatStrip returns null when the numbers are missing or all zero, so
+          this band collapses to nothing rather than ever saying that again. */}
+      <section className="band border-b border-[#D5E0E7] bg-[#F4F6F8] empty:hidden">
+        <StatStrip />
+      </section>
+
+      {/* BAND 3, the launches. White ground, the tallest band. */}
+      <section className="band bg-[#FFFFFF]">
+        <div className="band-inner space-y-6 py-14">
+        {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
+            hidden while searching or before the feed has loaded. */}
+        {tab === "growing" && !query.trim() && !loading && trending.length >= 3 && (
+          <TrendingNow rows={trending} chainId={DEFAULT_ANALYTICS_CHAIN_ID} />
+        )}
+        {/* Unified header + controls */}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            {/* h2, not h1: the hero band above owns the page's single h1. */}
+            <h2 className="font-display text-2xl font-bold text-[#1B3158]">
+              {isAncientTab ? "Ancient Heritage" : "Explore launches"}
+            </h2>
+            {isAncientTab && (
+              <p className="mt-1 text-xs text-[#41464C]">
+                Verified legacy runners from Noxa. Honored here, protected from copycats.
+              </p>
+            )}
           </div>
 
-          {!isAncientTab && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
             <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
-              {SORTS.map((s) => (
+              {TABS.map((t) => (
                 <button
-                  key={s.id}
+                  key={t.id}
                   type="button"
-                  onClick={() => setSort(s.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
-                    sort === s.id ? "bg-[#F4F6F8] text-[#1B3158]" : "text-[#41464C] hover:text-[#1B3158]"
+                  onClick={() => setTab(t.id)}
+                  className={`${segBase} ${
+                    tab === t.id
+                      ? "bg-amber-500 text-[#FFFFFF]"
+                      : "text-[#41464C] hover:text-[#1B3158]"
                   }`}
                 >
-                  {s.id === "recent" && (
-                    // A quiet filled ink dot, DESIGN.md 1.4. The old marker was a
-                    // glowing warm dot, and glow is not part of a flat palette.
-                    <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#1B3158] align-middle animate-pulse" />
+                  {t.id === "growing" && (
+                    <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#2F578C] align-middle" />
                   )}
-                  {s.label}
+                  {t.label}
                 </button>
+              ))}
+            </div>
+
+            {!isAncientTab && (
+              <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
+                {SORTS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSort(s.id)}
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
+                      sort === s.id ? "bg-[#F4F6F8] text-[#1B3158]" : "text-[#41464C] hover:text-[#1B3158]"
+                    }`}
+                  >
+                    {s.id === "recent" && (
+                      // A quiet filled ink dot, DESIGN.md 1.4. The old marker was a
+                      // glowing warm dot, and glow is not part of a flat palette.
+                      <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#1B3158] align-middle animate-pulse" />
+                    )}
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile search — the header search bar is desktop-only (md:block). */}
+        <div className="relative md:hidden">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#41464C]" />
+          <input
+            type="search"
+            aria-label="Search coins by name or symbol"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search coins…"
+            className="w-full rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none focus:border-[#2F578C]"
+          />
+        </div>
+
+        <div>
+          {loading ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <CardSkeleton key={i} />
+              ))}
+            </div>
+          ) : activeRows.length === 0 ? (
+            <div className="mx-auto max-w-lg px-6 py-12 text-center">
+              {isAncientTab ? (
+                <>
+                  <Hourglass className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
+                  <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">No ancient tokens yet</h2>
+                  <p className="mt-2 text-sm text-[#41464C]">
+                    Couldn&apos;t load the pre-existing Robinhood runners right now. Try again in a
+                    moment.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <Rocket className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
+                  <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">
+                    Nothing {SITE_VERB_PAST} yet
+                  </h2>
+                  <p className="mt-2 text-sm text-[#41464C]">
+                    Be the first to {SITE_VERB} a coin. It goes straight onto {SITE_VENUE_LABEL},
+                    live from the first block.
+                  </p>
+                  <Link href="/create" className="btn-primary mt-5">
+                    {SITE_VERB_TITLE} the first coin
+                  </Link>
+                </>
+              )}
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="mx-auto max-w-lg px-6 py-12 text-center">
+              <h2 className="font-display text-lg font-bold text-[#1B3158]">No coins match</h2>
+              <p className="mt-2 text-sm text-[#41464C]">
+                {query.trim()
+                  ? `Nothing here matches “${query.trim()}”.`
+                  : "Nothing here yet."}
+              </p>
+            </div>
+          ) : (
+            <div ref={gridRef} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {visible.map((row) => (
+                <TokenCard key={`${row.chainId}:${row.address}`} row={row} />
               ))}
             </div>
           )}
         </div>
-      </div>
+        </div>
+      </section>
 
-      {/* Mobile search — the header search bar is desktop-only (md:block). */}
-      <div className="relative md:hidden">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#41464C]" />
-        <input
-          type="search"
-          aria-label="Search coins by name or symbol"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search coins…"
-          className="w-full rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none focus:border-[#2F578C]"
-        />
-      </div>
-
-      <div>
-        {loading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {Array.from({ length: 10 }).map((_, i) => (
-              <CardSkeleton key={i} />
-            ))}
-          </div>
-        ) : activeRows.length === 0 ? (
-          <div className="mx-auto max-w-lg px-6 py-12 text-center">
-            {isAncientTab ? (
-              <>
-                <Hourglass className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
-                <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">No ancient tokens yet</h2>
-                <p className="mt-2 text-sm text-[#41464C]">
-                  Couldn&apos;t load the pre-existing Robinhood runners right now. Try again in a
-                  moment.
+      {/* BAND 4, how a launch works. Panel tint, closing the page on the same
+          ground the ticker opened it. Three steps separated by 1px rules rather
+          than sat in boxes, because a box here would be the only card left on
+          the page. */}
+      <section className="band border-t border-[#D5E0E7] bg-[#F4F6F8]">
+        <div className="band-inner py-16">
+          <h2 className="font-display text-2xl font-light tracking-[-0.01em] text-[#1B3158]">
+            How a launch works
+          </h2>
+          <ol className="mt-8 grid gap-8 sm:grid-cols-3 sm:gap-0">
+            {[
+              {
+                n: "01",
+                title: "Name it",
+                body: `A name, a ticker and an image. The contract deploys straight away, with a fixed supply that can never change.`,
+              },
+              {
+                n: "02",
+                title: "It opens a pool",
+                body: `The whole supply mints into a single ${SITE_VENUE_LABEL} position, paired with your deposit. There is no separate curve contract to graduate from.`,
+              },
+              {
+                n: "03",
+                title: "The pool is locked",
+                body: `The position is locked forever, so the liquidity cannot be withdrawn, and the coin trades from the first block.`,
+              },
+            ].map((step, i) => (
+              <li
+                key={step.n}
+                className={`sm:px-8 ${
+                  i === 0
+                    ? "sm:pl-0"
+                    : "sm:border-l sm:border-[#D5E0E7]"
+                } ${i === 2 ? "sm:pr-0" : ""}`}
+              >
+                {/* The numeral is the structure. Large and light, so it reads as
+                    a folio rather than as a value the reader has to take in. */}
+                <p className="font-display text-3xl font-light text-[#908290]">
+                  {step.n}
                 </p>
-              </>
-            ) : (
-              <>
-                <Rocket className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
-                <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">
-                  Nothing {SITE_VERB_PAST} yet
-                </h2>
-                <p className="mt-2 text-sm text-[#41464C]">
-                  Be the first to {SITE_VERB} a coin. It goes straight onto {SITE_VENUE_LABEL},
-                  live from the first block.
+                <h3 className="mt-3 text-[15px] font-semibold text-[#1B3158]">
+                  {step.title}
+                </h3>
+                <p className="mt-2 text-sm leading-[1.6] text-[#41464C]">
+                  {step.body}
                 </p>
-                <Link href="/create" className="btn-primary mt-5">
-                  {SITE_VERB_TITLE} the first coin
-                </Link>
-              </>
-            )}
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="mx-auto max-w-lg px-6 py-12 text-center">
-            <h2 className="font-display text-lg font-bold text-[#1B3158]">No coins match</h2>
-            <p className="mt-2 text-sm text-[#41464C]">
-              {query.trim()
-                ? `Nothing here matches “${query.trim()}”.`
-                : "Nothing here yet."}
-            </p>
-          </div>
-        ) : (
-          <div ref={gridRef} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {visible.map((row) => (
-              <TokenCard key={`${row.chainId}:${row.address}`} row={row} />
+              </li>
             ))}
-          </div>
-        )}
-      </div>
+          </ol>
+        </div>
+      </section>
     </div>
   );
 }

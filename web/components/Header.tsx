@@ -104,15 +104,15 @@ export function Header() {
   return (
     <>
     <header className="relative z-50 border-b border-[#D5E0E7] bg-[#FFFFFF]/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
+      <div className="mx-auto flex h-24 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
         <Link href="/" className="flex shrink-0 items-center gap-2.5 md:gap-3">
           {/* The mark carries the whole brand, so it is never scaled below 28px, at
               which point the sphere of eyes is a dark smudge rather than a sphere of
-              eyes. 52px from `md` keeps 14px of air inside the 80px bar, the same
-              proportion the sibling app strikes with 68px inside 96px. It grew from
-              44px because a 34px carved wordmark next to a 44px mark reads as type
-              with a logo stuck on it, not as a lockup. */}
-          <span className="relative block h-10 w-10 shrink-0 overflow-hidden rounded-full md:h-[52px] md:w-[52px]">
+              eyes. 64px from `md` inside a 96px bar, which is the proportion the
+              sibling app strikes. It has grown twice: 44px read as type with a logo
+              stuck on it beside the 34px carved wordmark, and 52px still had the
+              wordmark leading. At 64px the mark leads and the name follows it. */}
+          <span className="relative block h-12 w-12 shrink-0 overflow-hidden rounded-full md:h-16 md:w-16">
             <img src="/argus/logo.png" alt="" className="h-full w-full rounded-full" />
             {/* The lid is positioned as a fraction of the mark, not in pixels, so the
                 two stay registered if the mark is ever resized again. The central
