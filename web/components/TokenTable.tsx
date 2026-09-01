@@ -98,7 +98,12 @@ function Row({ row, ancient }: { row: TokenRow; ancient: boolean }) {
   // be a dash on nearly every row. lastBuyAt is live: it comes from the Swap
   // watch this page already runs across every pool, and the feed already sorts
   // by it. It is also the field most likely to make the list feel alive.
-  const lastBuy = row.lastBuyAt ? timeAgo(row.lastBuyAt) : "-";
+  // UNIT TRAP: timeAgo takes SECONDS, and the two timestamps on a row are in
+  // different units. createdAt is unix seconds (a block timestamp), lastBuyAt is
+  // unix MILLISECONDS (Date.now() from the live Swap watch). Feeding it ms makes
+  // the value look far in the future, and timeAgo clamps a negative diff to 0, so
+  // every row renders "just now" and nothing errors.
+  const lastBuy = row.lastBuyAt ? timeAgo(Math.floor(row.lastBuyAt / 1000)) : "-";
 
   return (
     // `relative` on the row is what lets the single anchor below stretch across
@@ -140,7 +145,7 @@ function Row({ row, ancient }: { row: TokenRow; ancient: boolean }) {
             <Progress row={row} />
           </td>
           <td className={`${TD} hidden text-right text-[13px] tabular-nums text-[#41464C] sm:table-cell`}>
-            {row.createdAt ? timeAgo(row.createdAt * 1000) : "-"}
+            {row.createdAt ? timeAgo(row.createdAt) : "-"}
           </td>
           <td className={`${TD} hidden lg:table-cell`}>
             <span className="flex items-center gap-2 text-[13px] text-[#41464C]">
