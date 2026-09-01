@@ -31,7 +31,7 @@ import {
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { type TokenRow } from "@/components/TokenCard";
-import { TokenTable } from "@/components/TokenTable";
+import { TokenGrid } from "@/components/TokenGrid";
 import { StatStrip } from "@/components/StatStrip";
 import { TrendingNow } from "@/components/TrendingNow";
 
@@ -61,18 +61,18 @@ const SORTS: { id: SortId; label: string }[] = [
 
 type Slot0 = readonly [bigint, number, number, number, number, number, boolean];
 
-function RowSkeleton() {
+function CardSkeleton() {
   return (
     // Page white, not panel: `.skeleton` IS the panel tint, so a panel-filled
-    // shell would hide every bar it contains and the loading list would render
+    // shell would hide every bar it contains and the loading grid would render
     // as blank rectangles.
-    <div className="flex items-center gap-3 border-b border-[#D5E0E7] bg-[#FFFFFF] px-3 py-3">
-      <div className="skeleton h-8 w-8 shrink-0 rounded" />
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="skeleton h-3 w-40" />
-        <div className="skeleton h-2.5 w-20" />
+    <div className="overflow-hidden rounded border border-[#D5E0E7] bg-[#FFFFFF]">
+      <div className="skeleton aspect-square w-full rounded-none" />
+      <div className="space-y-2 p-3">
+        <div className="skeleton h-3 w-2/3" />
+        <div className="skeleton h-2.5 w-1/3" />
+        <div className="skeleton h-3 w-1/2" />
       </div>
-      <div className="skeleton h-3 w-20 shrink-0" />
     </div>
   );
 }
@@ -541,9 +541,9 @@ export default function DiscoverPage() {
 
         <div>
           {loading ? (
-            <div>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
               {Array.from({ length: 8 }).map((_, i) => (
-                <RowSkeleton key={i} />
+                <CardSkeleton key={i} />
               ))}
             </div>
           ) : activeRows.length === 0 ? (
@@ -583,7 +583,7 @@ export default function DiscoverPage() {
               </p>
             </div>
           ) : (
-            <TokenTable rows={visible} ancient={isAncientTab} />
+            <TokenGrid rows={visible} />
           )}
         </div>
         </div>
