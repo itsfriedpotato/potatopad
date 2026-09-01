@@ -2,57 +2,123 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * ARGUS. Arc-native, light, plain-spoken.
+ *
+ * Role tokens from design/DESIGN.md §1.2. Components should reach for these
+ * rather than for a hex, so the next palette change is one file again.
+ */
 @layer base {
+  :root {
+    --page: #ffffff;
+    --panel: #f4f6f8;
+    --rule: #d5e0e7; /* static-ether */
+    --ink: #1b3158; /* protocol-navy   12.91:1 */
+    --body: #41464c; /* gray-700         9.52:1 */
+    --label: #41464c;
+    --link: #2f578c; /* validator-blue   7.34:1 */
+    --argus: #664c88; /* quantum-plum     7.11:1 */
+    --attention: #e9a13f; /* blockstream-gold  2.18:1 — FILL AND RULES ONLY */
+    --notable: #702718; /* burnt-block     10.54:1 */
+    --unchecked: #908290; /* consensus-mauve  3.63:1 — MARKS AND RULES ONLY */
+  }
+
   /* Mobile safety net: never let a wide child cause sideways page scroll on a
      phone. `clip` (not `hidden`) so html/body don't become a block-axis
-     scrollport, which would break the sticky Header. Vertical page scroll and
-     the fixed ambient glow are unaffected. */
+     scrollport, which would break the sticky Header. */
   html,
   body {
     overflow-x: clip;
   }
 
   body {
-    @apply bg-[#0C0A09] text-[#E8E1DF] antialiased selection:bg-amber-500/30;
-    font-family: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+    @apply bg-[color:var(--page)] text-[color:var(--body)] antialiased;
+    font-family: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  /* The old dark theme tinted selection with gold at 30%. On white that is both
+     illegible and against the gold rule, so selection is sky-sync. */
+  ::selection {
+    background: #acc6e9;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+    color: var(--ink);
+  }
+
+  /* Never removed. design/DESIGN.md §3. */
+  :focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+  }
+
+  /* Every numeric column reads as a column. */
+  table {
+    font-variant-numeric: tabular-nums;
   }
 }
 
 @layer components {
+  /* Depth is a 1px rule and a panel tint. No shadow, no gradient, no glow. */
   .card {
-    @apply rounded-xl border border-white/[0.08] bg-[#1C1917];
+    @apply rounded border border-[color:var(--rule)] bg-[color:var(--page)];
   }
 
   .card-level-1 {
-    @apply rounded-xl border border-white/[0.08] bg-[#1C1917];
+    @apply rounded border border-[color:var(--rule)] bg-[color:var(--panel)];
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded px-4 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
   }
 
+  /* Solid ink, white text. The old primary was a gold fill with near-black
+     text; gold cannot carry text on a light page, and a gold fill next to
+     white would be the loudest thing on screen. */
   .btn-primary {
-    @apply btn bg-[#EAB308] text-[#0C0A09] hover:bg-[#F7BE1D];
+    @apply btn bg-[color:var(--ink)] text-white hover:bg-[#25406f];
   }
 
   .btn-secondary {
-    @apply btn border border-white/[0.08] bg-[#1C1917] text-[#A8A29E] hover:border-amber-500/40 hover:text-[#E8E1DF];
+    @apply btn border border-[color:var(--rule)] bg-[color:var(--page)] text-[color:var(--body)] hover:border-[color:var(--link)] hover:text-[color:var(--ink)];
   }
 
   .btn-danger {
-    @apply btn bg-red-500/20 text-red-400 ring-1 ring-inset ring-red-500/40 hover:bg-red-500/30;
+    @apply btn border border-[color:var(--notable)] bg-[color:var(--page)] text-[color:var(--notable)] hover:bg-[#f7efed];
   }
 
   .input {
-    @apply w-full rounded-lg border border-white/[0.08] bg-[#221F1E] px-3.5 py-2.5 text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60;
+    @apply w-full rounded border border-[color:var(--rule)] bg-[color:var(--page)] px-3.5 py-2.5 text-[color:var(--ink)] placeholder-[color:var(--unchecked)] outline-none transition-colors focus:border-[color:var(--link)];
   }
 
   .label {
-    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-neutral-500;
+    @apply mb-1.5 block text-micro font-medium uppercase text-[color:var(--label)];
   }
 
   .skeleton {
-    @apply animate-pulse rounded-lg bg-[#221F1E];
+    @apply animate-pulse rounded bg-[color:var(--panel)];
+  }
+
+  /* A paragraph that has something in it. §1.4. The rule carries the state and
+     the words stay ink, because gold is never text. */
+  .rule-attention {
+    @apply border-l-2 border-[color:var(--attention)] pl-4 text-[color:var(--ink)];
+  }
+
+  .rule-notable {
+    @apply border-l-2 border-[color:var(--notable)] pl-4 text-[color:var(--notable)];
+  }
+
+  .rule-argus {
+    @apply border-l-2 border-[color:var(--argus)] pl-4;
+  }
+
+  /* Addresses, block numbers, hashes. Nothing else. */
+  .mono {
+    @apply font-mono text-[13px] leading-[1.4];
   }
 }
 
@@ -79,16 +145,20 @@
 
 /* Live-buy feedback for the Discover grid ("Recent buys"). */
 @layer components {
-  /* Self-limiting green ring glow on a freshly-bought token card. TokenCard
-     keys it by the buy timestamp so back-to-back buys re-trigger the flash. */
+  /* Self-limiting ring on a freshly-bought token card. TokenCard keys it by the
+     buy timestamp so back-to-back buys re-trigger the flash. The old flash was
+     neon green (#CCFF00) on near-black; Arc has no green and the page is white,
+     so it is quantum-plum now. */
   .buy-flash-ring {
-    @apply pointer-events-none absolute inset-0 rounded-xl;
+    @apply pointer-events-none absolute inset-0 rounded;
     animation: buy-flash 1.4s ease-out both;
   }
 
   /* Small "bought" chip over the card image; fades away on its own. */
   .buy-chip {
-    @apply pointer-events-none absolute bottom-2 left-2 rounded border border-[#CCFF00]/40 bg-[#CCFF00]/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[#CCFF00] backdrop-blur-md;
+    /* Literal rgba, not an opacity modifier: Tailwind cannot derive an alpha
+       channel from a var() colour. */
+    @apply pointer-events-none absolute bottom-2 left-2 rounded border border-[rgba(102,76,136,0.4)] bg-[rgba(102,76,136,0.1)] px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-wider text-[color:var(--argus)];
     animation: buy-chip 2.6s ease-out both;
   }
 
@@ -103,20 +173,20 @@
   0% {
     opacity: 0;
     box-shadow:
-      inset 0 0 0 1px rgba(204, 255, 0, 0),
-      0 0 0 0 rgba(204, 255, 0, 0);
+      inset 0 0 0 1px rgba(102, 76, 136, 0),
+      0 0 0 0 rgba(102, 76, 136, 0);
   }
   25% {
     opacity: 1;
     box-shadow:
-      inset 0 0 0 1px rgba(204, 255, 0, 0.9),
-      0 0 22px 2px rgba(204, 255, 0, 0.35);
+      inset 0 0 0 1px rgba(102, 76, 136, 0.9),
+      0 0 0 3px rgba(102, 76, 136, 0.14);
   }
   100% {
     opacity: 0;
     box-shadow:
-      inset 0 0 0 1px rgba(204, 255, 0, 0),
-      0 0 0 0 rgba(204, 255, 0, 0);
+      inset 0 0 0 1px rgba(102, 76, 136, 0),
+      0 0 0 0 rgba(102, 76, 136, 0);
   }
 }
 

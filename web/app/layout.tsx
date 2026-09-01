@@ -1,12 +1,29 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { Manrope } from "next/font/google";
+import { DM_Sans, Space_Grotesk, Space_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 
-const manrope = Manrope({
+// Arc's own stack, so ARGUS reads as native to the chain it launches on rather
+// than as a separate product bolted alongside it. Space Mono is loaded for one
+// job only: addresses, block numbers and hashes.
+const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
-  variable: "--font-manrope",
+  weight: ["300", "400", "500"],
+  variable: "--font-space-grotesk",
+  display: "swap",
+});
+
+const dmSans = DM_Sans({
+  subsets: ["latin"],
+  variable: "--font-dm-sans",
+  display: "swap",
+});
+
+const spaceMono = Space_Mono({
+  subsets: ["latin"],
+  weight: ["400", "700"],
+  variable: "--font-space-mono",
   display: "swap",
 });
 import { Providers } from "./providers";
@@ -44,7 +61,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0a0a0a",
+  // The page is white now. A dark theme-colour would paint a black bar above a
+  // white page in mobile Chrome.
+  themeColor: "#ffffff",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -52,14 +71,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   // client at build. Prod-only so localhost / dev traffic never hits analytics.
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
   return (
-    <html lang="en" className={manrope.variable}>
+    <html
+      lang="en"
+      className={`${spaceGrotesk.variable} ${dmSans.variable} ${spaceMono.variable}`}
+    >
       <body>
-        {/* Ambient screen-glow: a single faint, neutral top light for terminal
-            depth. No warm tint — brand color is reserved for accents. */}
-        <div
-          aria-hidden
-          className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_70%_45%_at_50%_-8%,rgba(255,255,255,0.03),transparent_70%)]"
-        />
+        {/* The dark build had an ambient top glow for terminal depth. Arc's
+            aesthetic is spacious and flat: depth is a 1px rule and a panel tint,
+            no shadow and no gradient, so the glow is gone rather than inverted. */}
         {process.env.NODE_ENV === "production" && gaId && (
           <>
             <Script
