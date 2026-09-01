@@ -1,6 +1,6 @@
 "use client";
 
-import { Hourglass, Search, Sprout } from "lucide-react";
+import { Hourglass, Rocket, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
@@ -22,6 +22,14 @@ import { clPoolAbi } from "@/lib/venue";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 import { useProfiles } from "@/lib/profile/useProfile";
 import { useFlipGrid } from "@/lib/useFlip";
+import {
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_VENUE_LABEL,
+  SITE_VERB,
+  SITE_VERB_PAST,
+  SITE_VERB_TITLE,
+} from "@/lib/siteBrand";
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { TokenCard, type TokenRow } from "@/components/TokenCard";
@@ -55,7 +63,10 @@ type Slot0 = readonly [bigint, number, number, number, number, number, boolean];
 
 function CardSkeleton() {
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917]">
+    // Page white, not panel: `.skeleton` IS the panel tint, so a panel-filled
+    // shell would hide every bar it contains and the loading grid would render
+    // as ten blank rectangles.
+    <div className="overflow-hidden rounded-xl border border-[#D5E0E7] bg-[#FFFFFF]">
       <div className="skeleton aspect-square w-full rounded-none" />
       <div className="space-y-2 p-3">
         <div className="skeleton h-3 w-2/3" />
@@ -84,7 +95,7 @@ export default function DiscoverPage() {
   useEffect(() => setMounted(true), []);
   const isAncientTab = tab === "ancient";
 
-  // PotatoPad launches across EVERY deployed chain, spanning all pads (curve +
+  // Launches across EVERY deployed chain, spanning all pads (curve +
   // direct/legacy). Each row carries its own chainId; see useLaunchActivity.
   const { creations, unavailable: launchUnavailable, isLoading: launchLoading } =
     useLaunchActivity();
@@ -199,7 +210,7 @@ export default function DiscoverPage() {
   });
 
   const creatorAddresses = useMemo(() => creations.map((c) => c.creator), [creations]);
-  // ONE batched request resolves every planter name on this page, never one per card.
+  // ONE batched request resolves every creator name on this page, never one per card.
   const { data: creatorProfiles } = useProfiles(creatorAddresses);
 
   // The durable "ever-migrated" set, fetched ONCE for the whole grid. A curve
@@ -377,6 +388,66 @@ export default function DiscoverPage() {
 
   return (
     <div className="space-y-5">
+      {/* The hero band. Arc's own artwork is a dark navy-to-plum field, so this is
+          the one surface on the site where the type is light on dark: the copy
+          panel is protocol-navy and the words on it are white, which measures
+          12.9:1. The artwork's own left edge samples at #153158, within a few
+          units of protocol-navy, so on desktop the two halves butt together
+          with no visible seam and the panel can still use the palette token.
+
+          It stays up while searching. It carries the page's only <h1>, and a
+          heading that appears and disappears as you type is worse than a band
+          that sits still. */}
+      <section className="overflow-hidden rounded border border-[#D5E0E7]">
+        <div className="grid bg-[#1B3158] md:grid-cols-[1.15fr_1fr]">
+          <div className="flex flex-col justify-center px-6 py-10 sm:px-10 sm:py-12">
+            <div className="flex items-center gap-3">
+              {/* Plain <img>, matching the header mark: a small static PNG where
+                  next/image would add a request and save nothing. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/argus/logo.png" alt="" className="h-10 w-10 shrink-0" />
+              <span className="text-micro font-medium uppercase text-[#ACC6E9]">
+                People&apos;s launchpad
+              </span>
+            </div>
+            {/* The `display` size token, not an ad-hoc size: it carries Arc's own
+                headline proportion (3.5rem / 1.05 / -0.03em) so the tracking and
+                leading cannot drift from the design. Light weight, because Arc
+                sets headlines light, large and tight. */}
+            <h1 className="mt-5 font-display text-display font-light text-[#FFFFFF]">
+              {SITE_NAME}
+            </h1>
+            <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[#DCE7F2]">
+              {SITE_DESCRIPTION}
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              {/* .btn-primary is ink-on-white and would vanish here, so the hero
+                  carries its own inverted pair. */}
+              <Link
+                href="/create"
+                className="btn bg-[#FFFFFF] text-[#1B3158] hover:bg-[#DCE7F2]"
+              >
+                {SITE_VERB_TITLE} a coin
+              </Link>
+              <Link
+                href="/terminal"
+                className="btn border border-[#ACC6E9] text-[#DCE7F2] hover:border-[#FFFFFF] hover:text-[#FFFFFF]"
+              >
+                Browse pools
+              </Link>
+            </div>
+          </div>
+          <div className="relative min-h-[140px] md:min-h-[260px]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/argus/watch-band.webp"
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover object-left"
+            />
+          </div>
+        </div>
+      </section>
+
       {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
           hidden while searching or before the feed has loaded. */}
       {tab === "growing" && !query.trim() && !loading && trending.length >= 3 && (
@@ -385,18 +456,19 @@ export default function DiscoverPage() {
       {/* Unified header + controls */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-[#E8E1DF]">
-            {isAncientTab ? "Ancient Heritage" : "Explore Sprouts"}
-          </h1>
+          {/* h2, not h1: the hero band above owns the page's single h1. */}
+          <h2 className="font-display text-2xl font-bold text-[#1B3158]">
+            {isAncientTab ? "Ancient Heritage" : "Explore launches"}
+          </h2>
           {isAncientTab && (
-            <p className="mt-1 text-xs text-[#78716C]">
+            <p className="mt-1 text-xs text-[#41464C]">
               Verified legacy runners from Noxa. Honored here, protected from copycats.
             </p>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-          <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#221F1E] p-1">
+          <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -404,12 +476,12 @@ export default function DiscoverPage() {
                 onClick={() => setTab(t.id)}
                 className={`${segBase} ${
                   tab === t.id
-                    ? "bg-amber-500 text-[#0C0A09]"
-                    : "text-[#A8A29E] hover:text-[#E8E1DF]"
+                    ? "bg-amber-500 text-[#FFFFFF]"
+                    : "text-[#41464C] hover:text-[#1B3158]"
                 }`}
               >
                 {t.id === "growing" && (
-                  <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#53EED8] align-middle" />
+                  <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#2F578C] align-middle" />
                 )}
                 {t.label}
               </button>
@@ -417,18 +489,20 @@ export default function DiscoverPage() {
           </div>
 
           {!isAncientTab && (
-            <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#221F1E] p-1 font-mono">
+            <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
               {SORTS.map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setSort(s.id)}
                   className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
-                    sort === s.id ? "bg-[#2C2928] text-[#E8E1DF]" : "text-[#78716C] hover:text-[#A8A29E]"
+                    sort === s.id ? "bg-[#F4F6F8] text-[#1B3158]" : "text-[#41464C] hover:text-[#1B3158]"
                   }`}
                 >
                   {s.id === "recent" && (
-                    <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#FFB4AB] align-middle shadow-[0_0_6px_#FFB4AB] animate-pulse" />
+                    // A quiet filled ink dot, DESIGN.md 1.4. The old marker was a
+                    // glowing warm dot, and glow is not part of a flat palette.
+                    <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#1B3158] align-middle animate-pulse" />
                   )}
                   {s.label}
                 </button>
@@ -440,18 +514,17 @@ export default function DiscoverPage() {
 
       {/* Mobile search — the header search bar is desktop-only (md:block). */}
       <div className="relative md:hidden">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#41464C]" />
         <input
           type="search"
           aria-label="Search coins by name or symbol"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search coins…"
-          className="w-full rounded-xl border border-white/[0.08] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-amber-500/60"
+          className="w-full rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none focus:border-[#2F578C]"
         />
       </div>
 
-      {/* Container panel: amber accent for Growing, stone-gray for Ancients */}
       <div>
         {loading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -463,34 +536,36 @@ export default function DiscoverPage() {
           <div className="mx-auto max-w-lg px-6 py-12 text-center">
             {isAncientTab ? (
               <>
-                <Hourglass className="mx-auto h-10 w-10 text-amber-600/70" aria-hidden />
-                <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">No ancient tokens yet</h2>
-                <p className="mt-2 text-sm text-[#A8A29E]">
+                <Hourglass className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
+                <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">No ancient tokens yet</h2>
+                <p className="mt-2 text-sm text-[#41464C]">
                   Couldn&apos;t load the pre-existing Robinhood runners right now. Try again in a
                   moment.
                 </p>
               </>
             ) : (
               <>
-                <Sprout className="mx-auto h-10 w-10 text-green-500/70" aria-hidden />
-                <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">Nothing planted yet</h2>
-                <p className="mt-2 text-sm text-[#A8A29E]">
-                  Be the first to plant a coin. It launches straight onto Uniswap V3, live from the
-                  first block.
+                <Rocket className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
+                <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">
+                  Nothing {SITE_VERB_PAST} yet
+                </h2>
+                <p className="mt-2 text-sm text-[#41464C]">
+                  Be the first to {SITE_VERB} a coin. It goes straight onto {SITE_VENUE_LABEL},
+                  live from the first block.
                 </p>
                 <Link href="/create" className="btn-primary mt-5">
-                  Plant the first coin
+                  {SITE_VERB_TITLE} the first coin
                 </Link>
               </>
             )}
           </div>
         ) : visible.length === 0 ? (
           <div className="mx-auto max-w-lg px-6 py-12 text-center">
-            <h2 className="text-lg font-bold text-[#E8E1DF]">No coins match</h2>
-            <p className="mt-2 text-sm text-[#A8A29E]">
+            <h2 className="font-display text-lg font-bold text-[#1B3158]">No coins match</h2>
+            <p className="mt-2 text-sm text-[#41464C]">
               {query.trim()
-                ? `Nothing matches “${query.trim()}” in this patch of the field.`
-                : "Nothing in this patch of the field yet."}
+                ? `Nothing here matches “${query.trim()}”.`
+                : "Nothing here yet."}
             </p>
           </div>
         ) : (
