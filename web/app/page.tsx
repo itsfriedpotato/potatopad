@@ -423,22 +423,12 @@ export default function DiscoverPage() {
                 is in the tower, and this is the inverse: the position is on
                 chain and the code is public.
 
-                So the sleeplessness belongs to the TRADERS, not to us. That is
-                both the honest version and the true one. */}
+                So the sleeplessness belongs to the READER, not to us. It is also
+                the myth's actual mechanism: in Ovid the eyes rest in shifts, so
+                some are always open, which is why Argus was the watchman. */}
             <h1 className="font-display text-[2.25rem] font-light leading-[1.05] tracking-[-0.03em] text-[#FFFFFF] sm:text-[3rem] lg:text-display">
-              For traders who never sleep.
+              Some eyes never close.
             </h1>
-            {/* Withdrawal and authority only, never value. A single-sided V3
-                position lets sellers walk the price down its range, so a locked
-                pool is not price support and this sentence must not imply it
-                is. The unaudited line stays in the hero rather than the footer,
-                because that is where someone decides to spend. */}
-            <p className="mt-6 max-w-xl text-[17px] leading-[1.6] text-[#DCE7F2]">
-              The whole supply goes into one {SITE_VENUE_LABEL} position, and that position
-              cannot be withdrawn. Not by the creator, and not by us, because there is no
-              owner and no admin function. The coin is tradable from the first block. The
-              code is open and unaudited, so read it before you spend.
-            </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               {/* .btn-primary is ink on white and would vanish on navy, so the
                   hero carries its own inverted pair. */}
@@ -455,6 +445,20 @@ export default function DiscoverPage() {
                 Browse pools
               </Link>
             </div>
+            {/* The paragraph that used to sit above the buttons is gone, so the
+                facts ride here instead, in the tracked micro caps DESIGN.md uses
+                for its freshness and scan-range lines.
+
+                It states withdrawal and authority only, never value: a
+                single-sided V3 position lets sellers walk the price down its
+                range, so a locked pool is not price support. "Unaudited" is last
+                and is not softened, because the hero is where someone decides to
+                spend and the caveat should not be a footnote two screens down.
+
+                sky-sync on protocol-navy measures about 7.4:1. */}
+            <p className="mt-8 text-micro font-medium uppercase text-[#ACC6E9]">
+              No owner · No admin · Liquidity cannot be withdrawn · Unaudited
+            </p>
           </div>
         </div>
       </section>
