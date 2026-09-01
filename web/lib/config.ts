@@ -3,6 +3,17 @@ import { baseSepolia, hardhat } from "wagmi/chains";
 import { chainIconBackground, chainIconUrl } from "@/lib/chainIcons";
 import { SITE_NAME } from "@/lib/siteBrand";
 
+/** Canonical public origin. Also the website a coin gets when its creator leaves
+ *  the field blank, so explorers reading the launch metadata link somewhere real
+ *  instead of showing nothing.
+ *
+ *  Declared HERE, at the top, and not beside the other URL helpers at the foot
+ *  of the file. The venue table below is a module-scope object literal, so it is
+ *  evaluated the moment this module is imported, and it reads SITE_URL for the
+ *  brand each venue presents under. Left at the bottom, that read lands in the
+ *  temporal dead zone and every import of this file throws. */
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://potato.fm";
+
 /**
  * Robinhood Chain mainnet (Arbitrum Orbit L2, chainId 4663). Not in wagmi/chains
  * yet, so defined here. Uses the PUBLIC RPC for client reads — never embed a
@@ -991,7 +1002,3 @@ export function geckoTerminalPoolUrl(chainId: number, pool: string): string | un
 
 export const PROOF_OF_POTATO_URL = "https://proofofpotato.com";
 
-/** Canonical public origin. Also the website a coin gets when its creator leaves
- *  the field blank, so explorers reading the launch metadata link somewhere real
- *  instead of showing nothing. */
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://potato.fm";
