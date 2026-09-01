@@ -54,13 +54,20 @@ export function ChainBadge({
   const spec = CHAIN_ICONS[chainId];
   const name = chainName(chainId);
 
+  // One flat chip for every chain: a 1px rule, a panel fill and ink words.
+  //
+  // There used to be a per-chain tint here, `spec.chipClass`, tuned for a
+  // near-black page. Its text colours did not survive on white: Robinhood's
+  // measured 3.12:1 and Arc's 2.05:1, both under the 4.5:1 floor. It has since
+  // been deleted from lib/chainIcons.ts rather than recoloured, because the
+  // chain is already identified by its own logo mark and by the label, so the
+  // tint was carrying no information that was not already on screen twice.
+  const chip = `inline-flex shrink-0 items-center rounded border border-[#D5E0E7] bg-[#F4F6F8] text-[10px] font-semibold uppercase tracking-wide text-[#1B3158]`;
+
   // A chain with no logo yet still gets a readable text chip rather than nothing.
   if (!spec) {
     return (
-      <span
-        title={name}
-        className={`inline-flex shrink-0 items-center rounded border border-neutral-700 bg-neutral-800/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400 ${className}`}
-      >
+      <span title={name} className={`${chip} px-1.5 py-0.5 ${className}`}>
         {name}
       </span>
     );
@@ -69,7 +76,7 @@ export function ChainBadge({
   return (
     <span
       title={name}
-      className={`inline-flex shrink-0 items-center gap-1 rounded border py-0.5 text-[10px] font-semibold uppercase tracking-wide ${spec.chipClass} ${iconOnly ? "px-0.5" : "pl-0.5 pr-1.5"} ${className}`}
+      className={`${chip} gap-1 py-0.5 ${iconOnly ? "px-0.5" : "pl-0.5 pr-1.5"} ${className}`}
     >
       <ChainLogo chainId={chainId} />
       {!iconOnly && spec.label}

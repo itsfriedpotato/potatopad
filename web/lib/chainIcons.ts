@@ -31,9 +31,13 @@ export interface ChainIconSpec {
   background: string;
   /** Short label for the badge (the full chain name is the tooltip). */
   label: string;
-  /** Tailwind classes for the badge chip, tuned to the chain's brand colour. */
-  chipClass: string;
 }
+
+// There was a `chipClass` here: per-chain Tailwind classes that tinted the badge
+// toward each chain's brand colour. It is gone rather than recoloured. Its text
+// steps measured 3.12:1 and 2.05:1 on white, and ChainBadge had already stopped
+// reading it in favour of one flat compliant chip. Dead code that is also wrong
+// is worse than either on its own, because the next reader adopts it.
 
 export const CHAIN_ICONS: Record<number, ChainIconSpec> = {
   4663: {
@@ -41,14 +45,12 @@ export const CHAIN_ICONS: Record<number, ChainIconSpec> = {
     // Robinhood green.
     background: "#00C805",
     label: "Robinhood",
-    chipClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
   },
   5042002: {
     src: "/chains/arc.svg",
     // Arc's deep navy.
     background: "#0B1437",
     label: "Arc",
-    chipClass: "border-[#4C6FFF]/40 bg-[#4C6FFF]/10 text-[#9DB2FF]",
   },
 };
 
