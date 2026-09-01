@@ -224,3 +224,57 @@
     animation: none;
   }
 }
+
+/* The mark blinks.
+
+   Argus Panoptes never closed every eye at once, which is the entire reason he was
+   the watchman, so the one thing this animation must not do is shut the mark. The
+   lid falls over the big central eye only; the two dozen small eyes around it stay
+   open throughout. That is the myth stated in motion instead of only in the name.
+
+   It is a <span> laid over the artwork, not a second image: the logo is a flat PNG
+   and has no eyelid to animate. The lid is the same near-black as the sphere it sits
+   on and drops from `transform-origin: top`, which reads as a lid closing because
+   that is geometrically what it is.
+
+   Six seconds of nothing, then a fifth of a second of blink. Anything faster reads
+   as a spinner and pulls the eye off the page, which in a header is the whole cost
+   of having an animation at all. */
+@keyframes argus-blink {
+  0%,
+  94% {
+    transform: scaleY(0);
+  }
+  96.5% {
+    transform: scaleY(1);
+  }
+  99%,
+  100% {
+    transform: scaleY(0);
+  }
+}
+
+.argus-lid {
+  transform-origin: top center;
+  transform: scaleY(0);
+  animation: argus-blink 6.6s infinite;
+  /* Sampled off the artwork rather than guessed, so a closed lid disappears into the
+     sphere instead of reading as a dark rectangle sitting on it. */
+  background: #0c0c0c;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Set explicitly rather than left to a coincidence of keyframe order. The first
+     keyframe here is scaleY(0), so the lid is invisible and the mark simply never
+     blinks, which is the outcome we want. Had the keyframes been written the other
+     way round, asking for less motion would have welded the eye shut.
+
+     Stated as its own rule because this file has no blanket `animation-duration: 0`
+     policy to lean on: the reduced-motion block above names the three animations it
+     turns off one at a time, so a new animation is opted out here or not at all. */
+  .argus-lid {
+    animation: none !important;
+    transform: scaleY(0) !important;
+  }
+}

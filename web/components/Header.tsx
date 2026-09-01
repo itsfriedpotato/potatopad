@@ -105,17 +105,43 @@ export function Header() {
     <>
     <header className="relative z-50 border-b border-[#D5E0E7] bg-[#FFFFFF]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2">
-          <img src="/argus/logo.png" alt="" className="h-9 w-9 md:h-11 md:w-11" />
+        <Link href="/" className="flex shrink-0 items-center gap-2.5 md:gap-3">
+          {/* The mark carries the whole brand, so it is never scaled below 28px, at
+              which point the sphere of eyes is a dark smudge rather than a sphere of
+              eyes. 52px from `md` keeps 14px of air inside the 80px bar, the same
+              proportion the sibling app strikes with 68px inside 96px. It grew from
+              44px because a 34px carved wordmark next to a 44px mark reads as type
+              with a logo stuck on it, not as a lockup. */}
+          <span className="relative block h-10 w-10 shrink-0 overflow-hidden rounded-full md:h-[52px] md:w-[52px]">
+            <img src="/argus/logo.png" alt="" className="h-full w-full rounded-full" />
+            {/* The lid is positioned as a fraction of the mark, not in pixels, so the
+                two stay registered if the mark is ever resized again. The central
+                eye's white sclera sits at roughly 22-78% across and 30-60% down the
+                artwork; the lid is inset slightly inside that so it never clips the
+                small eyes on either side of it, which must stay open. The animation
+                itself, and why it is 6.6s, is in app/globals.css. */}
+            <span
+              aria-hidden
+              className="argus-lid pointer-events-none absolute left-[24%] top-[29%] h-[32%] w-[52%] rounded-b-[50%]"
+            />
+          </span>
           <span className="flex flex-col leading-none">
             {/* The wordmark reads from SITE_NAME rather than being spelled out, so
-                the higher.fm deployment stops introducing itself by this one's
-                name. Space Grotesk, light and tracked: Arc sets headlines light
-                and wide, and the wordmark is the smallest place that rule shows. */}
-            <span className="font-display text-lg font-light tracking-[0.18em] text-[#1B3158] md:text-xl">
+                the higher.fm deployment stops introducing itself by this one's name.
+                SITE_NAME is already capitalised, so these are real capitals rather
+                than an `uppercase` transform on mixed case, and a screen reader
+                announces the name instead of spelling out a styled string.
+
+                34px because Caesar Dressing ships a single 400 weight and sets small
+                for its point size: the presence a bold cut used to give the name has
+                to come from size instead. The old wordmark was 18/20px Space
+                Grotesk, which this face cannot survive being set at. */}
+            <span className="font-wordmark text-[24px] leading-none tracking-[0.03em] text-[#1B3158] md:text-[34px]">
               {SITE_NAME}
             </span>
-            <span className="mt-1 whitespace-nowrap text-[9px] font-medium uppercase tracking-[0.15em] text-[#41464C]">
+            {/* 10px, up from 9. The line under a 34px wordmark has to read as the
+                second line of a lockup rather than as a caption that drifted in. */}
+            <span className="mt-1.5 whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.15em] text-[#41464C]">
               People&apos;s launchpad
             </span>
           </span>

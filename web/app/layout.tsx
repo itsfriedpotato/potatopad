@@ -1,8 +1,36 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { DM_Sans, Space_Grotesk, Space_Mono } from "next/font/google";
+import { Caesar_Dressing, DM_Sans, Space_Grotesk, Space_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
+
+/**
+ * The wordmark only.
+ *
+ * Picked off a rendered comparison sheet rather than argued about. The first
+ * attempt was Cinzel, cut from first-century Roman inscriptional capitals, which
+ * is historically the right answer for a classical name and read as an ordinary
+ * serif. That is a verdict about how a wordmark lands, not about what the letters
+ * descend from. Caesar Dressing is carved instead of drawn: rough angular
+ * strokes, condensed caps, cut rather than written.
+ *
+ * No faux-Greek letterforms, ever. No sigma standing in for an E. That trick
+ * makes the one word on the site that must be read instantly harder to read, and
+ * the mark beside it already says which myth this is.
+ *
+ * Scoped to the wordmark and nowhere else. Headlines stay on Arc's Space Grotesk,
+ * because the point of using the chain's own type is that the pages look native
+ * to it, and a carved display face across the interface would undo that.
+ */
+const wordmark = Caesar_Dressing({
+  subsets: ["latin"],
+  // The face ships one weight. The name takes its presence from size and from the
+  // letterforms themselves rather than from a bold cut, which is why the header
+  // sets it larger than the grotesk it replaced.
+  weight: ["400"],
+  variable: "--font-wordmark",
+  display: "swap",
+});
 
 // Arc's own stack, so ARGUS reads as native to the chain it launches on rather
 // than as a separate product bolted alongside it. Space Mono is loaded for one
@@ -73,7 +101,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${spaceGrotesk.variable} ${dmSans.variable} ${spaceMono.variable}`}
+      className={`${spaceGrotesk.variable} ${dmSans.variable} ${spaceMono.variable} ${wordmark.variable}`}
     >
       <body>
         {/* The dark build had an ambient top glow for terminal depth. Arc's

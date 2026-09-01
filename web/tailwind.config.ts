@@ -150,6 +150,9 @@ const config: Config = {
         // Arc's own stack. Space Grotesk sets headlines light, large and tight;
         // DM Sans carries body and tables; Space Mono is for addresses, block
         // numbers and hashes, and nothing else.
+        // The wordmark alone. Carved capitals for a name out of Greek myth; the
+        // note in app/layout.tsx says why it goes no further than the name.
+        wordmark: ["var(--font-wordmark)", "Cinzel", "Georgia", "serif"],
         display: ["var(--font-space-grotesk)", "ui-sans-serif", "system-ui", "sans-serif"],
         sans: [
           "var(--font-dm-sans)",
