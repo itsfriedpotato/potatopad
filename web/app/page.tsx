@@ -21,7 +21,6 @@ import {
 import { clPoolAbi } from "@/lib/venue";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 import { useProfiles } from "@/lib/profile/useProfile";
-import { useFlipGrid } from "@/lib/useFlip";
 import {
   SITE_DESCRIPTION,
   SITE_VENUE_LABEL,
@@ -31,7 +30,8 @@ import {
 } from "@/lib/siteBrand";
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
-import { TokenCard, type TokenRow } from "@/components/TokenCard";
+import { type TokenRow } from "@/components/TokenCard";
+import { TokenTable } from "@/components/TokenTable";
 import { StatStrip } from "@/components/StatStrip";
 import { TrendingNow } from "@/components/TrendingNow";
 
@@ -61,17 +61,18 @@ const SORTS: { id: SortId; label: string }[] = [
 
 type Slot0 = readonly [bigint, number, number, number, number, number, boolean];
 
-function CardSkeleton() {
+function RowSkeleton() {
   return (
     // Page white, not panel: `.skeleton` IS the panel tint, so a panel-filled
-    // shell would hide every bar it contains and the loading grid would render
-    // as ten blank rectangles.
-    <div className="overflow-hidden rounded-xl border border-[#D5E0E7] bg-[#FFFFFF]">
-      <div className="skeleton aspect-square w-full rounded-none" />
-      <div className="space-y-2 p-3">
-        <div className="skeleton h-3 w-2/3" />
-        <div className="skeleton h-3 w-1/2" />
+    // shell would hide every bar it contains and the loading list would render
+    // as blank rectangles.
+    <div className="flex items-center gap-3 border-b border-[#D5E0E7] bg-[#FFFFFF] px-3 py-3">
+      <div className="skeleton h-8 w-8 shrink-0 rounded" />
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="skeleton h-3 w-40" />
+        <div className="skeleton h-2.5 w-20" />
       </div>
+      <div className="skeleton h-3 w-20 shrink-0" />
     </div>
   );
 }
@@ -360,11 +361,11 @@ export default function DiscoverPage() {
       .slice(0, 5);
   }, [padRows, isAncientTab]);
 
-  // FLIP reorder animation: whenever the visible order changes (a live buy
-  // bumping a card, a sort switch, a new launch), moved cards glide instead of
-  // jumping. Keys are token addresses — stable across re-sorts.
-  const visibleOrderKey = useMemo(() => visible.map((r) => r.address).join(","), [visible]);
-  const gridRef = useFlipGrid<HTMLDivElement>(visibleOrderKey);
+  // The FLIP reorder animation went with the card grid. It measured elements
+  // carrying data-flip-key, which table rows do not, so keeping the hook would
+  // have been a no-op running on every sort. A reorder reads fine without it in
+  // a table: the column headings hold still, which is what the animation
+  // existed to preserve.
 
   // Discover is a READ-ONLY browse surface over a combined, multi-chain feed, so
   // it must not be gated on the CONNECTED chain being deployed. Gating on that
@@ -470,7 +471,7 @@ export default function DiscoverPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             {/* h2, not h1: the hero band above owns the page's single h1. */}
-            <h2 className="font-display text-2xl font-bold text-[#1B3158]">
+            <h2 className="font-display text-question font-light text-[#1B3158]">
               {isAncientTab ? "Ancient Heritage" : "Explore launches"}
             </h2>
             {isAncientTab && (
@@ -540,9 +541,9 @@ export default function DiscoverPage() {
 
         <div>
           {loading ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              {Array.from({ length: 10 }).map((_, i) => (
-                <CardSkeleton key={i} />
+            <div>
+              {Array.from({ length: 8 }).map((_, i) => (
+                <RowSkeleton key={i} />
               ))}
             </div>
           ) : activeRows.length === 0 ? (
@@ -582,11 +583,7 @@ export default function DiscoverPage() {
               </p>
             </div>
           ) : (
-            <div ref={gridRef} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              {visible.map((row) => (
-                <TokenCard key={`${row.chainId}:${row.address}`} row={row} />
-              ))}
-            </div>
+            <TokenTable rows={visible} ancient={isAncientTab} />
           )}
         </div>
         </div>
