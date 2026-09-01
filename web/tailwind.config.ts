@@ -64,9 +64,13 @@ const PLUM = {
   50: "#F3EFF8",
   100: "#E7DFF0",
   200: "#CFBFE1",
-  300: "#8A6FB0",
-  400: "#664C88", // quantum-plum
-  500: "#664C88",
+  // Every step from 300 down is used as TEXT somewhere in the tree, so every
+  // step from 300 down clears 4.5:1 on white. 400 is deliberately a shade
+  // lighter than 500 so the many `bg-amber-500 hover:bg-amber-400` buttons
+  // actually change on hover instead of silently doing nothing.
+  300: "#7A5E9F", // 5.34:1
+  400: "#70558F", // 6.20:1
+  500: "#664C88", // quantum-plum, 7.11:1
   600: "#4F3A6B",
   700: "#412C5C", // cipher-violet
   800: "#35244B",
@@ -80,7 +84,7 @@ const config: Config = {
     extend: {
       colors: {
         // Inverted neutral ramp. Low numbers are dark (text), high numbers are
-        // light (surfaces) — the reverse of Tailwind's convention, which is what
+        // light (surfaces), the reverse of Tailwind's convention, which is what
         // makes the dark-site class names come out correct on a light page.
         neutral: {
           50: "#1B3158", // protocol-navy. Ink.
@@ -114,6 +118,15 @@ const config: Config = {
         orange: DOWN,
         violet: PLUM,
         fuchsia: PLUM,
+        // Semantic tokens for the states in design/DESIGN.md 1.4. `attention`
+        // exists because mapping amber onto plum left NO Tailwind token that
+        // produces Arc's gold, and the design calls for gold as a 2px left rule.
+        // It is a BORDER AND FILL COLOUR ONLY: at 2.18:1 on white it cannot
+        // carry text, so `text-attention` is always a bug. Reach for the
+        // `.rule-attention` component class in globals.css first.
+        attention: "#E9A13F", // blockstream-gold
+        notable: "#702718", // burnt-block, 10.54:1, safe as text
+        unchecked: "#908290", // consensus-mauve, 3.63:1, marks and rules only
       },
       fontFamily: {
         // Arc's own stack. Space Grotesk sets headlines light, large and tight;

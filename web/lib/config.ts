@@ -1,6 +1,7 @@
 import { defineChain, type Address, type Chain } from "viem";
 import { baseSepolia, hardhat } from "wagmi/chains";
 import { chainIconBackground, chainIconUrl } from "@/lib/chainIcons";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 /**
  * Robinhood Chain mainnet (Arbitrum Orbit L2, chainId 4663). Not in wagmi/chains
@@ -309,20 +310,20 @@ export interface VenueConfig {
   /** External trade link for a token on this venue, or undefined to hide it. */
   tradeUrl?: (token: string) => string;
   /**
-   * The PRODUCT a launch on this venue belongs to. The Uniswap pad is potato.fm;
-   * the up. pad is higher.fm. They are separate brands sharing one codebase, one
+   * The PRODUCT a launch on this venue belongs to. The Uniswap pad is ARGUS
+   * (formerly potato.fm); the up. pad is higher.fm. They are separate brands sharing one codebase, one
    * chain and one deployment, so this cannot be a build-time constant — a single
    * page can list tokens from both and each has to name its own home.
    *
-   * Anything user-facing that currently hardcodes "PotatoPad" or potato.fm and
-   * can render an up. token must read this instead.
+   * Anything user-facing that would otherwise hardcode a pad's name and can
+   * render an up. token must read this instead.
    */
   brand: BrandConfig;
 }
 
 /** The product identity a launch presents under. */
 export interface BrandConfig {
-  /** Display name, e.g. "PotatoPad" or "higher.fm". */
+  /** Display name, e.g. "ARGUS" or "higher.fm". */
   name: string;
   /** Canonical origin, and the fallback website stamped on a launch whose
    *  creator leaves the field blank. */
@@ -477,7 +478,12 @@ export const CHAINS: ChainConfig[] = [
         geckoTerminalDex: "uniswap-v3-robinhood",
         tradeUrl: (token) =>
           `https://app.uniswap.org/swap?outputCurrency=${token}&chain=robinhood`,
-        brand: { name: "PotatoPad", url: "https://potato.fm" },
+        // Reads the deployment's own identity rather than spelling out a name,
+        // so this stays correct after the rebrand and stays correct for
+        // higher.fm, which renders the same table. The URL stays SITE_URL rather
+        // than a hardcoded domain: the site is reachable at whatever
+        // NEXT_PUBLIC_SITE_URL says, and a guessed domain would be a dead link.
+        brand: { name: SITE_NAME, url: SITE_URL },
       },
       // up. — a ve(3,3) DEX on Robinhood whose v3 engine is Slipstream. Addresses
       // from https://up33.xyz/docs/security, each verified live via eth_call
@@ -701,12 +707,12 @@ export function venueForPad(chainId: number, pad: Pick<PadDeployment, "dex">): V
 }
 
 /**
- * The brand a launch on `dex` belongs to. potato.fm for Uniswap launches,
+ * The brand a launch on `dex` belongs to. This deployment for Uniswap launches,
  * higher.fm for up. launches. Falls back to the site-wide brand for a chain with
  * no venue table, which is every chain except Robinhood today.
  */
 export function brandFor(chainId: number, dex: Dex = "univ3"): BrandConfig {
-  return venueFor(chainId, dex)?.brand ?? { name: "PotatoPad", url: SITE_URL };
+  return venueFor(chainId, dex)?.brand ?? { name: SITE_NAME, url: SITE_URL };
 }
 
 /**

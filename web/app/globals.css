@@ -18,9 +18,9 @@
     --label: #41464c;
     --link: #2f578c; /* validator-blue   7.34:1 */
     --argus: #664c88; /* quantum-plum     7.11:1 */
-    --attention: #e9a13f; /* blockstream-gold  2.18:1 — FILL AND RULES ONLY */
+    --attention: #e9a13f; /* blockstream-gold  2.18:1  FILL AND RULES ONLY */
     --notable: #702718; /* burnt-block     10.54:1 */
-    --unchecked: #908290; /* consensus-mauve  3.63:1 — MARKS AND RULES ONLY */
+    --unchecked: #908290; /* consensus-mauve  3.63:1  MARKS AND RULES ONLY */
   }
 
   /* Mobile safety net: never let a wide child cause sideways page scroll on a
