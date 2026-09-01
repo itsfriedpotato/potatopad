@@ -41,18 +41,25 @@ const TH = "px-3 py-2.5 text-micro font-medium uppercase text-[#41464C]";
 const TD = "px-3 align-middle";
 
 function ModeChip({ row }: { row: TokenRow }) {
-  // One label per launch, in priority order. This is the product's actual
-  // differentiator and it used to be a 9px badge floating on user-supplied
-  // artwork, which is the least legible surface on the page.
+  // One label per launch, in priority order, and NOTHING for an ordinary one.
+  //
+  // Most rows being blank is the point, not a gap. DESIGN.md's first principle
+  // is that silence is the default state and only the exception is marked, so a
+  // mostly empty column in which the one unusual launch stands out is that rule
+  // applied to a list. Labelling every standard coin "Direct" would spend the
+  // column's entire signal saying "normal" forty times over.
+  //
+  // It is also the only place the fee modes become legible. They used to be 9px
+  // badges floating on user-supplied artwork, which is the least readable
+  // surface on the page.
   const mode = row.bonded
     ? "Migrated"
     : row.poor || row.cashback
       ? "Give to the Poor"
       : row.rewards
         ? "Rewards holders"
-        : row.curve
-          ? "Curve"
-          : "Direct";
+        : null;
+  if (!mode) return null;
   return (
     <span className="whitespace-nowrap rounded border border-[#D5E0E7] bg-[#FFFFFF] px-1.5 py-0.5 text-[11px] text-[#41464C]">
       {mode}
@@ -86,12 +93,18 @@ function Row({ row, ancient }: { row: TokenRow; ancient: boolean }) {
       ? row.marketCapEth * quoteUsd
       : 0;
   const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "-";
+  // Volume is only real for the Ancients, which are priced by GeckoTerminal.
+  // For pad launches GT indexes almost no pool, so a volume column there would
+  // be a dash on nearly every row. lastBuyAt is live: it comes from the Swap
+  // watch this page already runs across every pool, and the feed already sorts
+  // by it. It is also the field most likely to make the list feel alive.
+  const lastBuy = row.lastBuyAt ? timeAgo(row.lastBuyAt) : "-";
 
   return (
     // `relative` on the row is what lets the single anchor below stretch across
     // every cell: one link, so the row is one tab stop and one thing a screen
     // reader announces, but the whole row is the hit area.
-    <tr className="group relative border-b border-[#D5E0E7] transition-colors hover:bg-[#F4F6F8]">
+    <tr className="group relative h-16 border-b border-[#D5E0E7] transition-colors hover:bg-[#F4F6F8]">
       <td className={`${TD} py-2`}>
         <span className="flex items-center gap-3">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} />
@@ -119,7 +132,7 @@ function Row({ row, ancient }: { row: TokenRow; ancient: boolean }) {
         {mcapUsd > 0 ? formatUsd(mcapUsd) : "-"}
       </td>
       <td className={`${TD} hidden text-right text-[15px] tabular-nums text-[#41464C] lg:table-cell`}>
-        {vol}
+        {ancient ? vol : lastBuy}
       </td>
       {!ancient && (
         <>
@@ -173,7 +186,7 @@ export function TokenTable({ rows, ancient = false }: { rows: TokenRow[]; ancien
               Market cap
             </th>
             <th scope="col" className={`${TH} hidden text-right lg:table-cell`}>
-              Volume 24h
+              {ancient ? "Volume 24h" : "Last buy"}
             </th>
             {!ancient && (
               <>
