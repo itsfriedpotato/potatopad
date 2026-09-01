@@ -972,10 +972,20 @@ export const GECKOTERMINAL_NETWORKS: Record<number, string> = {
   ...byChain((c) => c.geckoTerminalNetwork),
 };
 
+/**
+ * The embedded GeckoTerminal chart.
+ *
+ * `light_chart` and `bg_color` are load-bearing for the ARGUS theme. They used
+ * to ask for a black chart, and TokenChart.tsx then ran a CSS sepia/hue-rotate
+ * filter over the iframe to warm that black toward the old amber-on-dark look.
+ * Remove the filter without changing this URL and you get a pure black rectangle
+ * sitting in a white card. The iframe is cross-origin, so CSS cannot reach
+ * inside it: the only way to light the chart is to ask the other side for it.
+ */
 export function geckoTerminalPoolUrl(chainId: number, pool: string): string | undefined {
   const network = GECKOTERMINAL_NETWORKS[chainId];
   return network
-    ? `https://www.geckoterminal.com/${network}/pools/${pool}?embed=1&info=0&swaps=0&light_chart=0&chart_type=market_cap&resolution=1m&bg_color=000000`
+    ? `https://www.geckoterminal.com/${network}/pools/${pool}?embed=1&info=0&swaps=0&light_chart=1&chart_type=market_cap&resolution=1m&bg_color=ffffff`
     : undefined;
 }
 
