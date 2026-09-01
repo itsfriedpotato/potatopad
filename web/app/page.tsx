@@ -31,7 +31,6 @@ import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
 import { type TokenRow } from "@/components/TokenCard";
 import { TokenGrid } from "@/components/TokenGrid";
-import { HeroEyes } from "@/components/HeroEyes";
 import { StatStrip } from "@/components/StatStrip";
 import { TrendingNow } from "@/components/TrendingNow";
 
@@ -401,10 +400,32 @@ export default function DiscoverPage() {
           It is the one surface here where type is light on dark. White on
           protocol-navy measures 12.9:1. */}
       <section className="band relative overflow-hidden bg-[#1B3158]">
-        {/* The artwork. Decorative, so it is aria-hidden and carries no
-            information the headline does not. Below md it would crowd the
-            headline into two words a line, so it simply does not render. */}
-        <HeroEyes className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[46%] md:block" />
+        {/* The artwork.
+
+            Generated with Gemini rather than drawn by hand, and it earns the
+            swap: the hand-drawn SVG was a scatter of eyes that read as a pattern,
+            where this is a scene. Argus at a wall of trading screens, watching
+            the screens rather than the viewer, which is the panopticon inversion
+            the whole brand rests on.
+
+            Prompted against the Arc palette so it is navy, violet and sky-sync
+            with nothing else in it, and composed with the left third deliberately
+            empty so the headline has somewhere to sit.
+
+            object-RIGHT, not object-left. The old lattice image had its subject
+            on the left, so it cropped from the left; this one puts Argus on the
+            right and leaves the left third empty on purpose, so cropping left
+            showed nothing but empty navy.
+
+            Decorative, so aria-hidden and alt="". Below md it would crowd the
+            headline into two words a line, so it does not render at all. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/argus/hero-watcher.webp"
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[58%] object-cover object-right md:block"
+        />
         <div className="band-inner relative py-12 md:py-16">
           <div className="max-w-2xl">
             {/* The page's only h1.
