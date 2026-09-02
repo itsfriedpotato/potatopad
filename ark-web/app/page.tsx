@@ -211,7 +211,10 @@ function pickKing(entries: BoardEntry[]): KingToken | null {
     address: best.address,
     name: best.name,
     ticker: best.symbol,
-    imageUrl: null,
+    // Was hardcoded null, from before board.ts read logo() at all. The crown is
+    // the most looked-at token on the page, so it was the most conspicuous place
+    // to draw a monogram for a token that has art.
+    imageUrl: best.logo,
     marketCapUsdc6: best.marketCapUsdc6,
     boardingBps: best.boardingBps ?? 0,
   };

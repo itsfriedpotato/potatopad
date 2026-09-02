@@ -46,14 +46,23 @@ export function Nav() {
           {/* The mark is SQUARE now, so the intrinsic size has to be too: these
               two numbers are next/image's aspect ratio, not a display size, and
               the old 132x72 reserves a letterbox a square mark cannot fill. */}
-          <Image
-            src="/brand/ark-logo.png"
-            alt="Argus"
-            width={512}
-            height={512}
-            priority
-            className="argus-mark h-[38px] w-auto object-contain sm:h-[46px]"
-          />
+          {/* A positioned box, because the lid is absolutely placed inside it.
+              Square and clipped to a circle: the mark IS a sphere, and the lid
+              is a rectangle that would otherwise show its corners. */}
+          <span className="relative block h-[38px] w-[38px] shrink-0 overflow-hidden rounded-full sm:h-[46px] sm:w-[46px]">
+            <Image
+              src="/brand/ark-logo.png"
+              alt="Argus"
+              width={512}
+              height={512}
+              priority
+              className="h-full w-full rounded-full object-contain"
+            />
+            <span
+              aria-hidden
+              className="argus-lid pointer-events-none absolute left-[20%] top-[26%] h-[38%] w-[60%] rounded-b-[50%]"
+            />
+          </span>
         </Link>
 
         {/* The four links plus the button need about 560px. Below that they wrap

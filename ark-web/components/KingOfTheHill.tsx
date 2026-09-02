@@ -176,10 +176,10 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
         <span className="text-[10px] uppercase tracking-[0.14em] text-gold">King of the hill</span>
       </div>
 
-      {/* 40px, above the 32 of design system 4.3. The call site hands this card
-          imageUrl: null, so the disc is never a logo and always the monogram,
-          which TokenAvatar sets at 0.46 of the diameter: 15px at 32, 18px at 40.
-          40 is also what squares the disc against the two-line stack beside it. */}
+      {/* 40px, above the 32 of design system 4.3, which is what squares the disc
+          against the two-line stack beside it. The call site now hands over the
+          token's real logo; when a token has none, TokenAvatar draws the
+          monogram at 0.46 of the diameter, so 18px here. */}
       <div className="mt-3 flex items-center gap-3">
         <TokenAvatar src={token.imageUrl ?? null} symbol={token.ticker} address={token.address} size={40} />
         <div className="min-w-0">
