@@ -4,12 +4,12 @@ pragma solidity 0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-import {IArkDividendTracker} from "./interfaces/IArkDividendTracker.sol";
-import {IArkTaxToken} from "./interfaces/IArkTaxToken.sol";
-import {ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
+import {IArgusDividendTracker} from "./interfaces/IArgusDividendTracker.sol";
+import {IArgusTaxToken} from "./interfaces/IArgusTaxToken.sol";
+import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 
-/// @title ArkDividendTracker
-/// @notice Pro-rata native-USDC dividends for holders of one Ark tax token.
+/// @title ArgusDividendTracker
+/// @notice Pro-rata native-USDC dividends for holders of one Argus tax token.
 ///
 /// @dev Ported from {PotatoRewardToken}'s X128 accumulator, which is live and
 ///      proven, with three deliberate departures. Each one is a place the source
@@ -31,13 +31,13 @@ import {ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
 ///
 ///      All amounts are native USDC at 18 decimals. Nothing here touches the
 ///      6-decimal ERC-20 view: payouts are native sends, so no dust split is
-///      needed. See {ArkUnits}.
+///      needed. See {ArgusUnits}.
 ///
 ///      EIP-1167 clone target: nothing is `immutable`, all config lands in
 ///      storage in {initialize}. (OpenZeppelin's ReentrancyGuard is clone-safe
 ///      as written - its check is `== ENTERED`, so an unconstructed slot of 0
 ///      reads as not-entered rather than permanently locked.)
-contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
+contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     /// @notice Largest batch {distributeDividend} will attempt.
     /// @dev A ceiling, not a target. Measured worst case is ~85k gas per holder
     ///      (cold slots, a first payout to an address that does not exist yet),
@@ -149,12 +149,12 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
 
     // ------------------------------------------------------------- lifecycle --
 
-    /// @param token_ the ArkTaxToken clone; the only address allowed to move shares
-    /// @param taxProcessor_ the ArkTaxProcessor clone; the only expected depositor
+    /// @param token_ the ArgusTaxToken clone; the only address allowed to move shares
+    /// @param taxProcessor_ the ArgusTaxProcessor clone; the only expected depositor
     /// @param minimumShareBalance_ dust filter, in TOKEN units (18dp)
     function initialize(address token_, address taxProcessor_, uint96 minimumShareBalance_) external {
-        if (_initialized) revert ArkErrors.AlreadyInitialized();
-        if (token_ == address(0) || taxProcessor_ == address(0)) revert ArkErrors.ZeroAddress();
+        if (_initialized) revert ArgusErrors.AlreadyInitialized();
+        if (token_ == address(0) || taxProcessor_ == address(0)) revert ArgusErrors.ZeroAddress();
         _initialized = true;
 
         token = token_;
@@ -166,19 +166,19 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         _excluded[address(this)] = true;
         _excluded[token_] = true;
         _excluded[taxProcessor_] = true;
-        _excluded[ArkConstants.DEAD] = true;
+        _excluded[ArgusConstants.DEAD] = true;
         _excluded[address(0)] = true;
     }
 
     // ----------------------------------------------------------- share hooks --
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     /// @dev Runs inside `pool.swap()` on every taxed trade. Kept deliberately
     ///      thin: no loops, no transfers, and the only external call is the
     ///      one-time pool lookup, which is a `staticcall` whose failure is
     ///      swallowed rather than bubbled.
     function setShare(address user, uint256 balance) external {
-        if (msg.sender != token) revert ArkErrors.OnlyToken();
+        if (msg.sender != token) revert ArgusErrors.OnlyToken();
         _syncPool();
 
         uint256 newShare = (_excluded[user] || balance < _effectiveMinShare()) ? 0 : balance;
@@ -203,8 +203,8 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
     /// @dev Applied to the filter's EFFECT rather than checked at initialize,
     ///      because an initialize-time check is not available here: both launch
     ///      paths construct the tracker BEFORE the token is initialized
-    ///      (ArkPortal initializes the tracker at :414 and the token at :435;
-    ///      DeployArk does the same), so `totalSupply()` reads zero at that
+    ///      (ArgusPortal initializes the tracker at :414 and the token at :435;
+    ///      DeployArgus does the same), so `totalSupply()` reads zero at that
     ///      moment and there is no supply to take a fraction of. Anyone adding a
     ///      third launch path will hit the same wall, and this clamp - not an
     ///      argument check - is what stands between a mis-set filter and a
@@ -220,7 +220,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         uint256 supply = _supply();
         if (supply == 0) return 0;
 
-        uint256 cap = (supply * MAX_MINIMUM_SHARE_BPS) / ArkConstants.BPS;
+        uint256 cap = (supply * MAX_MINIMUM_SHARE_BPS) / ArgusConstants.BPS;
         return configured > cap ? cap : configured;
     }
 
@@ -250,7 +250,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
     function _syncPool() internal {
         if (mainPool != address(0)) return;
 
-        (bool ok, bytes memory ret) = token.staticcall(abi.encodeWithSelector(IArkTaxToken.mainPool.selector));
+        (bool ok, bytes memory ret) = token.staticcall(abi.encodeWithSelector(IArgusTaxToken.mainPool.selector));
         if (!ok || ret.length < 32) return;
 
         // Decoded as uint256 and narrowed by hand: `abi.decode(ret, (address))`
@@ -298,7 +298,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
 
     // -------------------------------------------------------------- deposits --
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     function deposit() external payable {
         _deposit(msg.value);
     }
@@ -320,7 +320,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         uint256 supply = _supply();
         if (supply == 0) return true;
 
-        return currentShares >= (supply * HELD_FLUSH_MIN_SHARE_BPS) / ArkConstants.BPS;
+        return currentShares >= (supply * HELD_FLUSH_MIN_SHARE_BPS) / ArgusConstants.BPS;
     }
 
     function _deposit(uint256 amountNative18) internal {
@@ -361,7 +361,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         // recovers wei that each per-deposit floor had given away. Both sides
         // then claim it, the tracker promises ~1 wei per deposit more than it
         // holds, and the shortfall surfaces as the LAST claimer's payout failing
-        // - the residual-carry bug {ArkUnits} describes, in its other form.
+        // - the residual-carry bug {ArgusUnits} describes, in its other form.
         // Stranding it instead leaves a monotonically growing buffer of at most
         // one wei per deposit (X128 precision against an 18dp supply), which is
         // the same trade {PotatoRewardToken} makes.
@@ -372,19 +372,19 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
 
     // --------------------------------------------------------------- claiming --
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     function withdrawableDividendOf(address user) public view returns (uint256 amountNative18) {
         uint256 shares = _share[user];
         uint256 earned = shares == 0 ? 0 : (shares * (accPerShareX128 - _debtX128[user])) >> 128;
         return pending[user] + earned;
     }
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     function withdrawDividends() external nonReentrant returns (uint256 amountNative18) {
         return _withdrawFor(msg.sender);
     }
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     function withdrawDividendsFor(address user) external nonReentrant returns (uint256 amountNative18) {
         return _withdrawFor(user);
     }
@@ -409,7 +409,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
     ///      batch to protect, and a caller who asked for one payout needs to be
     ///      told it failed.
     function claim(address user) external nonReentrant returns (uint256 amountNative18) {
-        if (user == address(0)) revert ArkErrors.ZeroAddress();
+        if (user == address(0)) revert ArgusErrors.ZeroAddress();
 
         _settle(user);
 
@@ -442,7 +442,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
     ///      Repeatable, not a one-time fix: the holder keeps its share and keeps
     ///      accruing, so it will need to call this again for each new accrual.
     function claimTo(address destination) external nonReentrant returns (uint256 amountNative18) {
-        if (destination == address(0)) revert ArkErrors.ZeroAddress();
+        if (destination == address(0)) revert ArgusErrors.ZeroAddress();
 
         _settle(msg.sender);
 
@@ -458,7 +458,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         emit ClaimedTo(msg.sender, destination, amountNative18);
     }
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     /// @dev `skipped` counts every entry that produced no payment - zero address,
     ///      nothing owed, or a send that failed. A failure is one skipped entry,
     ///      never an aborted batch.
@@ -503,7 +503,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         // a keeper batches 200 holders through, and forwarding all gas would let
         // one hostile `receive()` eat 63/64 of the keeper's transaction. A holder
         // that legitimately needs more gas is paid by {claim} instead.
-        (bool ok,) = user.call{value: amountNative18, gas: ArkConstants.PAYOUT_GAS_STIPEND}("");
+        (bool ok,) = user.call{value: amountNative18, gas: ArgusConstants.PAYOUT_GAS_STIPEND}("");
         if (!ok) {
             // Mandatory on Arc, not defensive. Arc has TWO blocklists and only
             // one governs this line: the CONTRACT-level one that `0x3600` checks
@@ -534,7 +534,7 @@ contract ArkDividendTracker is IArkDividendTracker, ReentrancyGuard {
         return _debtX128[user];
     }
 
-    /// @inheritdoc IArkDividendTracker
+    /// @inheritdoc IArgusDividendTracker
     /// @dev The PERMANENT exclusion set only. The `minimumShareBalance` dust
     ///      filter is a separate, balance-dependent rule that would need a token
     ///      read to answer here; it shows up in {shareOf} instead.

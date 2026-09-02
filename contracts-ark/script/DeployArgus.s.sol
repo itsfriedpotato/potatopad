@@ -6,24 +6,24 @@ import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ArkDividendTracker} from "../src/ArkDividendTracker.sol";
-import {ArkTaxProcessor} from "../src/ArkTaxProcessor.sol";
-import {ArkTaxToken, InitParams} from "../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../src/ArgusDividendTracker.sol";
+import {ArgusTaxProcessor} from "../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken, InitParams} from "../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../src/libraries/TickMath.sol";
-import {ArkConstants, TaxConfig} from "../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../src/types/ArgusTypes.sol";
 
-/// @title DeployArk
-/// @notice Launches one Ark tax token end to end: implementations, three clones,
+/// @title DeployArgus
+/// @notice Launches one Argus tax token end to end: implementations, three clones,
 ///         a Uniswap v3 pool, a full-range position, and graduation.
 ///
-/// @dev THIS IS NOT THE LAUNCHPAD. `ArkPortal` and `ArkFeeLocker` are built,
-///      tested and deployable - see `script/DeployArkInfra.s.sol`, which is the
+/// @dev THIS IS NOT THE LAUNCHPAD. `ArgusPortal` and `ArgusFeeLocker` are built,
+///      tested and deployable - see `script/DeployArgusInfra.s.sol`, which is the
 ///      product's deploy path. This script is a SEPARATE artifact that launches
 ///      one token by hand, and the difference is not cosmetic:
 ///
@@ -39,23 +39,23 @@ import {ArkConstants, TaxConfig} from "../src/types/ArkTypes.sol";
 ///
 ///      It performs by hand what the Portal does atomically, in the same order,
 ///      so the ordering contract is exercised for real rather than only in
-///      `ArkLifecycleTest`. That is now its remaining value.
+///      `ArgusLifecycleTest`. That is now its remaining value.
 ///
 ///      Rehearse on a fork before broadcasting anything:
 ///
 ///        anvil --fork-url $ARC_RPC_URL --port 8545
-///        forge script script/DeployArk.s.sol --rpc-url http://localhost:8545 \
+///        forge script script/DeployArgus.s.sol --rpc-url http://localhost:8545 \
 ///          --broadcast --private-key $ANVIL_KEY
 ///
 ///      Then, and only then, against the real chain:
 ///
-///        forge script script/DeployArk.s.sol --rpc-url $ARC_RPC_URL \
+///        forge script script/DeployArgus.s.sol --rpc-url $ARC_RPC_URL \
 ///          --broadcast --private-key $ARK_DEPLOYER_KEY
 ///
 ///      Gas is cheap here in a way that is easy to misjudge: Arc's native asset
 ///      IS USDC at 18 decimals, so 1e18 wei == 1 USDC. A ~5M gas deploy at 25
 ///      gwei costs about 0.125 USDC. The seed liquidity is the only real money.
-contract DeployArk is Script {
+contract DeployArgus is Script {
     /// @dev Arc mainnet. Deliberately hardcoded rather than read from env: this
     ///      script mints a permanent public token and seeds it with real money,
     ///      so pointing it at the wrong chain by typo is not an acceptable
@@ -80,7 +80,7 @@ contract DeployArk is Script {
         string name;
         string symbol;
         uint256 supply;
-        uint16 arkFeeBps;
+        uint16 argusFeeBps;
         uint256 seedTokens18;
         uint256 seedUsdc6;
         address deployer;
@@ -97,7 +97,7 @@ contract DeployArk is Script {
         p.name = vm.envOr("ARK_TOKEN_NAME", _randomLabel(1, 8));
         p.symbol = vm.envOr("ARK_TOKEN_SYMBOL", _randomLabel(2, 5));
         p.supply = vm.envOr("ARK_TOTAL_SUPPLY", uint256(1_000_000_000e18));
-        p.arkFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(100))); // 1%
+        p.argusFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(100))); // 1%
         p.treasury = vm.envOr("ARK_TREASURY", p.deployer);
 
         // Seeding. Tokens are 18dp; USDC is the 6dp view. Getting these two
@@ -129,9 +129,9 @@ contract DeployArk is Script {
         address tokenImpl;
         address processorImpl;
         address trackerImpl;
-        ArkTaxToken token;
-        ArkTaxProcessor processor;
-        ArkDividendTracker tracker;
+        ArgusTaxToken token;
+        ArgusTaxProcessor processor;
+        ArgusDividendTracker tracker;
         address pool;
         uint256 tokenId;
         uint128 liquidity;
@@ -151,21 +151,21 @@ contract DeployArk is Script {
     function _launch(Params memory p) internal returns (Deployed memory d) {
         // 1. Implementations. One set can back every future launch; they are
         //    redeployed only when the contracts themselves change.
-        d.tokenImpl = address(new ArkTaxToken());
-        d.processorImpl = address(new ArkTaxProcessor());
-        d.trackerImpl = address(new ArkDividendTracker());
+        d.tokenImpl = address(new ArgusTaxToken());
+        d.processorImpl = address(new ArgusTaxProcessor());
+        d.trackerImpl = address(new ArgusDividendTracker());
 
         // 2. Clone all three BEFORE initializing any, because each needs the
         //    other two's addresses. The Portal must do this atomically in one
         //    transaction: a clone left uninitialized between transactions is
         //    front-runnable by anyone who calls initialize first.
-        d.token = ArkTaxToken(payable(Clones.clone(d.tokenImpl)));
-        d.processor = ArkTaxProcessor(payable(Clones.clone(d.processorImpl)));
-        d.tracker = ArkDividendTracker(payable(Clones.clone(d.trackerImpl)));
+        d.token = ArgusTaxToken(payable(Clones.clone(d.tokenImpl)));
+        d.processor = ArgusTaxProcessor(payable(Clones.clone(d.processorImpl)));
+        d.tracker = ArgusDividendTracker(payable(Clones.clone(d.trackerImpl)));
 
         // 3. Initialize, tracker first so the processor points at a live one.
         d.tracker.initialize(address(d.token), address(d.processor), p.cfg.minimumShareBalance);
-        d.processor.initialize(address(d.token), address(d.tracker), p.treasury, p.arkFeeBps, p.cfg);
+        d.processor.initialize(address(d.token), address(d.tracker), p.treasury, p.argusFeeBps, p.cfg);
 
         // The deployer is the LP executor and the NPM moves tokens on its
         // behalf, so both must be untaxed or seeding the pool pays the sell
@@ -183,8 +183,8 @@ contract DeployArk is Script {
                     totalSupply: p.supply,
                     supplyRecipient: p.deployer,
                     owner: p.cfg.creatorWallet,
-                    // An EOA, not `ArkPortal`. This path does not use the Portal;
-                    // see the header. `ArkTaxToken.initialize` exempts whatever
+                    // An EOA, not `ArgusPortal`. This path does not use the Portal;
+                    // see the header. `ArgusTaxToken.initialize` exempts whatever
                     // is passed here, so this is one of the two routes by which
                     // the deployer ends up permanently untaxed.
                     portal: p.deployer,
@@ -197,9 +197,9 @@ contract DeployArk is Script {
 
         // 4. Pool, created and priced BEFORE graduation so the pre-graduation
         //    block has a real address to enforce against.
-        d.pool = IUniswapV3Factory(V3_FACTORY).getPool(address(d.token), ArkUnits.USDC, FEE_1PCT);
+        d.pool = IUniswapV3Factory(V3_FACTORY).getPool(address(d.token), ArgusUnits.USDC, FEE_1PCT);
         if (d.pool == address(0)) {
-            d.pool = IUniswapV3Factory(V3_FACTORY).createPool(address(d.token), ArkUnits.USDC, FEE_1PCT);
+            d.pool = IUniswapV3Factory(V3_FACTORY).createPool(address(d.token), ArgusUnits.USDC, FEE_1PCT);
         }
         IUniswapV3Pool(d.pool).initialize(_sqrtPriceX96For(address(d.token), p.seedTokens18, p.seedUsdc6));
 
@@ -232,7 +232,7 @@ contract DeployArk is Script {
     /// @dev The approvals the deferred mint needs, done here so the follow-up is
     ///      one `cast send` with no setup in front of it.
     function _approveForMint(address token, uint256 tokenDesired18, uint256 usdcDesired6) internal {
-        IERC20(ArkUnits.USDC).approve(NPM, usdcDesired6);
+        IERC20(ArgusUnits.USDC).approve(NPM, usdcDesired6);
         IERC20(token).approve(NPM, tokenDesired18);
     }
 
@@ -270,7 +270,7 @@ contract DeployArk is Script {
         require(block.chainid == ARC_CHAIN_ID, "wrong chain: expected Arc 5042");
         require(V3_FACTORY.code.length > 0, "no v3 factory at the pinned address");
         require(NPM.code.length > 0, "no position manager at the pinned address");
-        require(ArkUnits.USDC.code.length > 0, "no USDC view at 0x3600");
+        require(ArgusUnits.USDC.code.length > 0, "no USDC view at 0x3600");
 
         require(
             IUniswapV3Factory(V3_FACTORY).feeAmountTickSpacing(FEE_1PCT) == 200,
@@ -278,7 +278,7 @@ contract DeployArk is Script {
         );
 
         require(
-            uint256(p.cfg.creatorBps) + p.cfg.burnBps + p.cfg.dividendBps == ArkConstants.BPS,
+            uint256(p.cfg.creatorBps) + p.cfg.burnBps + p.cfg.dividendBps == ArgusConstants.BPS,
             "allocation must sum to 10000"
         );
         require(p.seedTokens18 > 0 && p.seedTokens18 <= p.supply, "seed tokens exceed supply");
@@ -286,8 +286,8 @@ contract DeployArk is Script {
 
         // The seed is spent through the 6dp ERC-20 view, so it must be
         // representable there or the mint silently seeds less than intended.
-        uint256 seedNative18 = ArkUnits.toNative18(p.seedUsdc6);
-        require(ArkUnits.isRepresentable(seedNative18), "seed USDC is not 1e12-clean");
+        uint256 seedNative18 = ArgusUnits.toNative18(p.seedUsdc6);
+        require(ArgusUnits.isRepresentable(seedNative18), "seed USDC is not 1e12-clean");
 
         // Gas plus the seed. 1e18 wei == 1 USDC here, so this reads in dollars.
         uint256 needed = seedNative18 + 1e18; // seed + ~1 USDC of headroom for gas
@@ -318,7 +318,7 @@ contract DeployArk is Script {
         returns (uint160)
     {
         require(tokenAmount18 > 0 && usdcAmount6 > 0, "zero price");
-        bool usdc0 = uint160(ArkUnits.USDC) < uint160(token);
+        bool usdc0 = uint160(ArgusUnits.USDC) < uint160(token);
         (uint256 amount0, uint256 amount1) =
             usdc0 ? (usdcAmount6, tokenAmount18) : (tokenAmount18, usdcAmount6);
 
@@ -334,8 +334,8 @@ contract DeployArk is Script {
         internal
         returns (uint256 tokenId, uint128 liquidity)
     {
-        bool usdc0 = uint160(ArkUnits.USDC) < uint160(token);
-        (address token0, address token1) = usdc0 ? (ArkUnits.USDC, token) : (token, ArkUnits.USDC);
+        bool usdc0 = uint160(ArgusUnits.USDC) < uint160(token);
+        (address token0, address token1) = usdc0 ? (ArgusUnits.USDC, token) : (token, ArgusUnits.USDC);
         (uint256 desired0, uint256 desired1) =
             usdc0 ? (usdcDesired6, tokenDesired18) : (tokenDesired18, usdcDesired6);
 
@@ -362,7 +362,7 @@ contract DeployArk is Script {
 
     function _report(Params memory p, Deployed memory d) internal view {
         console2.log("");
-        console2.log("=== The Ark: launch complete ===");
+        console2.log("=== The Argus: launch complete ===");
         console2.log("chain            ", block.chainid);
         console2.log("name / symbol    ", p.name, p.symbol);
         console2.log("token            ", address(d.token));
@@ -376,12 +376,12 @@ contract DeployArk is Script {
         console2.log("seed tokens (18dp)", p.seedTokens18);
         console2.log("seed USDC   (6dp) ", p.seedUsdc6);
         if (p.skipLpMint) {
-            bool usdc0 = uint160(ArkUnits.USDC) < uint160(address(d.token));
+            bool usdc0 = uint160(ArgusUnits.USDC) < uint160(address(d.token));
             console2.log("");
             console2.log("LP NOT MINTED YET. Approvals are already in place; send the mint at the");
             console2.log("node, where the USDC precompile is real.");
-            console2.log("  token0         ", usdc0 ? ArkUnits.USDC : address(d.token));
-            console2.log("  token1         ", usdc0 ? address(d.token) : ArkUnits.USDC);
+            console2.log("  token0         ", usdc0 ? ArgusUnits.USDC : address(d.token));
+            console2.log("  token1         ", usdc0 ? address(d.token) : ArgusUnits.USDC);
             console2.log("  amount0Desired ", usdc0 ? p.seedUsdc6 : p.seedTokens18);
             console2.log("  amount1Desired ", usdc0 ? p.seedTokens18 : p.seedUsdc6);
             console2.log("  tickLower      ", int256(MIN_FULL_TICK));
@@ -395,8 +395,8 @@ contract DeployArk is Script {
         console2.log("three are readable on chain; disclose them or do not use this script.");
         console2.log("");
         console2.log("For a locked launch, deploy the launchpad instead:");
-        console2.log("  forge script script/DeployArkInfra.s.sol --rpc-url $ARC_RPC_URL --broadcast");
-        console2.log("then launch through ArkPortal.launch(), which mints the position straight");
-        console2.log("into an ArkFeeLocker clone with no withdraw, no rescue and no sweep.");
+        console2.log("  forge script script/DeployArgusInfra.s.sol --rpc-url $ARC_RPC_URL --broadcast");
+        console2.log("then launch through ArgusPortal.launch(), which mints the position straight");
+        console2.log("into an ArgusFeeLocker clone with no withdraw, no rescue and no sweep.");
     }
 }

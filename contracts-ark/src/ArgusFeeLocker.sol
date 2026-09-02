@@ -6,15 +6,15 @@ import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Recei
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 import {INonfungiblePositionManager, IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
-import {ArkUnits} from "./libraries/ArkUnits.sol";
-import {ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
+import {ArgusUnits} from "./libraries/ArgusUnits.sol";
+import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 
-/// @title ArkFeeLocker
+/// @title ArgusFeeLocker
 /// @notice Permanent vault for ONE launch's Uniswap v3 position.
 ///
 /// @dev THE POINT OF THIS CONTRACT IS THE FUNCTIONS IT DOES NOT HAVE.
 ///
-///      The Ark launches single-sided: the whole supply goes into one v3
+///      The Argus launches single-sided: the whole supply goes into one v3
 ///      position placed entirely above the starting price, so the pool IS the
 ///      bonding curve and the creator puts up nothing but gas. The flip side of
 ///      "the creator funded no liquidity" is "the creator must never be able to
@@ -25,7 +25,7 @@ import {ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
 ///      that reaches {INonfungiblePositionManager-decreaseLiquidity} or
 ///      `safeTransferFrom`. The principal cannot leave. Fees can.
 ///
-///      `test/unit/ArkFeeLocker.t.sol` enumerates this contract's entire
+///      `test/unit/ArgusFeeLocker.t.sol` enumerates this contract's entire
 ///      external surface out of the compiled artifact and asserts it against a
 ///      hardcoded list, so ADDING a function to this file fails the test rather
 ///      than depending on a reviewer noticing. If you are here to add one, that
@@ -56,7 +56,7 @@ import {ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
 ///
 ///      NO PRE-GRADUATION PHASE EXISTS IN THIS LINEAGE. The spec describes a
 ///      curve phase in which the pool does not yet trade and pool transfers are
-///      blocked; that is not how the Ark launches. The pool is created, priced
+///      blocked; that is not how the Argus launches. The pool is created, priced
 ///      and live from block one, so the Portal calls `setMainPool` and then
 ///      `graduate` on the token BEFORE minting the position here. Consequently
 ///      this locker starts earning fees on the very first swap and {collect} is
@@ -64,18 +64,18 @@ import {ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
 ///      anywhere on this path: there is nothing for it to gate.
 ///
 ///      SCALES. The pool pays in raw pool units, which on Arc means the QUOTE
-///      side (Arc's native-USDC view at {ArkUnits-USDC}) arrives at 6 decimals
+///      side (Arc's native-USDC view at {ArgusUnits-USDC}) arrives at 6 decimals
 ///      and the launched TOKEN side at 18. Those two numbers must never meet
-///      without {ArkUnits}. Every local here says which one it is.
+///      without {ArgusUnits}. Every local here says which one it is.
 ///
 ///      ORDERING. `0x3600...0000` sits about 21% up the address space, so
 ///      roughly one launched token in five sorts BELOW the quote asset and the
 ///      pair comes out reversed. Nothing here may assume an ordering: it is read
 ///      once at {bindPosition} from the position itself and cached.
-contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
+contract ArgusFeeLocker is IERC721Receiver, ReentrancyGuard {
     /// @dev Gas forwarded on each of the two fee pushes in {collect}.
     ///
-    ///      DELIBERATELY NOT {ArkConstants-PAYOUT_GAS_STIPEND}. That constant is
+    ///      DELIBERATELY NOT {ArgusConstants-PAYOUT_GAS_STIPEND}. That constant is
     ///      30k because the dividend tracker pays a BATCH of holders in a loop,
     ///      where a tight stipend is what bounds the batch's total cost and stops
     ///      one griefer eating everybody else's gas. Here there are exactly two
@@ -99,7 +99,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     // treasury, the same creator, the same split, on every launch. That mistake
     // compiles and deploys and looks fine.
 
-    /// @notice The ArkPortal that created this clone. The only address that may
+    /// @notice The ArgusPortal that created this clone. The only address that may
     ///         call {bindPosition}, and it may do so exactly once.
     address public portal;
 
@@ -132,7 +132,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     ///         position, not this, is what {collect} acts on.
     address public pool;
 
-    /// @notice True when {ArkUnits-USDC} is the pair's `token0`, i.e. the
+    /// @notice True when {ArgusUnits-USDC} is the pair's `token0`, i.e. the
     ///         launched token sorts ABOVE it. Read from the position at bind
     ///         time; see the ordering note on the contract.
     bool public quoteIsToken0;
@@ -198,7 +198,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     ///      `portal` and a position manager of their choosing, producing an
     ///      address with this contract's exact codehash whose "lock" secures
     ///      nothing. The codehash is therefore NOT proof that a launch's LP is
-    ///      locked. `ArkPortal.launches(token).locker` is the only authoritative
+    ///      locked. `ArgusPortal.launches(token).locker` is the only authoritative
     ///      answer to which locker belongs to which launch, and the position it
     ///      guards is the one {positionId} names.
     function initialize(
@@ -207,7 +207,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
         address creator_,
         uint16 treasuryBps_
     ) external {
-        if (_initialized) revert ArkErrors.AlreadyInitialized();
+        if (_initialized) revert ArgusErrors.AlreadyInitialized();
         _initialized = true;
 
         // Both destinations are required non-zero even when their share is
@@ -216,9 +216,9 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
         // silent burn of somebody's fee stream, and there is no setter to fix it
         // afterwards.
         if (address(positionManager_) == address(0) || treasury_ == address(0) || creator_ == address(0)) {
-            revert ArkErrors.ZeroAddress();
+            revert ArgusErrors.ZeroAddress();
         }
-        if (treasuryBps_ > ArkConstants.BPS) revert InvalidTreasuryShare();
+        if (treasuryBps_ > ArgusConstants.BPS) revert InvalidTreasuryShare();
 
         portal = msg.sender;
         positionManager = positionManager_;
@@ -244,7 +244,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     ///      `pool` are therefore checked AGAINST the position rather than
     ///      trusted.
     function bindPosition(uint256 tokenId, address token_, address pool_) external {
-        if (msg.sender != portal) revert ArkErrors.OnlyPortal();
+        if (msg.sender != portal) revert ArgusErrors.OnlyPortal();
         if (positionId != 0) revert PositionAlreadyBound();
         if (tokenId == 0 || token_ == address(0) || pool_ == address(0)) revert WrongPosition();
 
@@ -258,10 +258,10 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
         (,, address t0, address t1, uint24 fee,,,,,,,) = npm.positions(tokenId);
 
         // Exactly {token_, USDC}, in whichever order they sorted.
-        bool quoteIs0 = t0 == ArkUnits.USDC;
+        bool quoteIs0 = t0 == ArgusUnits.USDC;
         if (quoteIs0) {
             if (t1 != token_) revert PairMismatch();
-        } else if (t0 != token_ || t1 != ArkUnits.USDC) {
+        } else if (t0 != token_ || t1 != ArgusUnits.USDC) {
             revert PairMismatch();
         }
 
@@ -332,7 +332,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     /// @dev Splits THIS call's quote proceeds. Never `address(this).balance`.
     ///
     ///      That distinction is the whole reason this is its own function with
-    ///      its own comment. {ArkTaxToken-_swapBack} forwards
+    ///      its own comment. {ArgusTaxToken-_swapBack} forwards
     ///      `address(this).balance` on purpose - it holds nothing it owes to
     ///      anyone, so sweeping the lot is how stray native gets rescued. Here
     ///      the opposite is true: the contract's native balance also contains
@@ -348,13 +348,13 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     function _splitQuote(uint256 quoteUsdc6) private {
         if (quoteUsdc6 == 0) return;
 
-        uint256 treasuryUsdc6 = (quoteUsdc6 * treasuryBps) / ArkConstants.BPS;
+        uint256 treasuryUsdc6 = (quoteUsdc6 * treasuryBps) / ArgusConstants.BPS;
         // Remainder, not a second multiplication: rounding can only ever go to
         // the creator, and the two halves are guaranteed to sum to the whole.
         uint256 creatorUsdc6 = quoteUsdc6 - treasuryUsdc6;
 
-        _push(treasury, ArkUnits.toNative18(treasuryUsdc6));
-        _push(creator, ArkUnits.toNative18(creatorUsdc6));
+        _push(treasury, ArgusUnits.toNative18(treasuryUsdc6));
+        _push(creator, ArgusUnits.toNative18(creatorUsdc6));
     }
 
     /// @dev Push, or park. Never reverts - see {claimableNative18} for why that
@@ -386,7 +386,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
     ///      so it accrues to every holder rather than to two addresses. This is
     ///      what the stock.fun locker does and it is the settled answer here.
     ///
-    ///      Burned to {ArkConstants-DEAD} rather than address(0) because OZ's
+    ///      Burned to {ArgusConstants-DEAD} rather than address(0) because OZ's
     ///      ERC20 reverts on transfers to the zero address.
     ///
     ///      Non-reverting, like the quote pushes, and for the same reason: a
@@ -416,7 +416,7 @@ contract ArkFeeLocker is IERC721Receiver, ReentrancyGuard {
         if (burnTokens18 == 0) return;
 
         (bool ok, bytes memory ret) =
-            token_.call(abi.encodeWithSelector(IERC20.transfer.selector, ArkConstants.DEAD, burnTokens18));
+            token_.call(abi.encodeWithSelector(IERC20.transfer.selector, ArgusConstants.DEAD, burnTokens18));
         // A token that returns nothing is still a valid ERC-20; one that returns
         // `false` is a failure that did not revert. Both have to be handled or a
         // "successful" burn moves nothing.

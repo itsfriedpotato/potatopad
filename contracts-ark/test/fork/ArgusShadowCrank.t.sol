@@ -5,18 +5,18 @@ import {console2} from "forge-std/console2.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkConstants, ArkErrors, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants, ArgusErrors, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 import {NativeRejector} from "../utils/Fixtures.sol";
@@ -24,14 +24,14 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 /// @notice The revenue path cranked end to end, in the OPERATOR'S OWN CONFIG,
 ///         before any of it is done with money.
 ///
-/// @dev WHY THIS FILE EXISTS SEPARATELY FROM ArkPortalLifecycle.t.sol.
+/// @dev WHY THIS FILE EXISTS SEPARATELY FROM ArgusPortalLifecycle.t.sol.
 ///
 ///      That file proves the lifecycle works. It cannot answer the questions an
 ///      operator asks the night before a launch, for two reasons:
 ///
 ///        1. It runs a 30/20/50 creator/burn/dividend split at
 ///           `lockerTreasuryBps = 3000`. The Portal that is actually deployed on
-///           Arc mainnet - see DEPLOYED.md - carries `arkFeeBps = 100` and
+///           Arc mainnet - see DEPLOYED.md - carries `argusFeeBps = 100` and
 ///           `lockerTreasuryBps = 1000`, and the launch about to be made puts
 ///           `creatorBps = 10000` with burn and dividends at zero. Different
 ///           numbers, different rounding, different code paths (no tracker is
@@ -47,13 +47,13 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 ///      nobody cranks anything.
 ///
 ///      IT DELIBERATELY DOES NOT re-assert the launch shape, the LP lock, the
-///      bond flag, or tradeability. Those are ArkPortalLaunch.t.sol's and
-///      ArkPortalLifecycle.t.sol's, and a third file asserting them is a third
+///      bond flag, or tradeability. Those are ArgusPortalLaunch.t.sol's and
+///      ArgusPortalLifecycle.t.sol's, and a third file asserting them is a third
 ///      file to update.
 ///
 ///      WHAT THE WEI-EXACT CLAIM IS AND IS NOT. The claim "everything after the
 ///      1% protocol fee reaches the creator wallet, exactly" is a property of
-///      THIS CONFIG, not of the contract. {ArkTaxProcessor-_intake} runs three
+///      THIS CONFIG, not of the contract. {ArgusTaxProcessor-_intake} runs three
 ///      truncating divisions on the post-fee remainder and sweeps up to 2 wei of
 ///      dust into the treasury bucket. At `creatorBps = 10000` two of those
 ///      divisions are of zero and the DUST is provably zero, so the two
@@ -78,7 +78,7 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 ///      `BelowSwapBackThreshold` and `NothingToClaim` - and both are raised
 ///      before any USDC moves: `NothingToClaim` off a storage read alone,
 ///      `BelowSwapBackThreshold` after ONE view call on the pool (`slot0`,
-///      inside {ArkTaxToken-_sellAccumulated}, before it even reads
+///      inside {ArgusTaxToken-_sellAccumulated}, before it even reads
 ///      `liquidity()`) and before the swap. So there is nothing un-journaled to
 ///      roll back and a snapshot would only add noise. No test here expects a
 ///      SWAP to fail.
@@ -104,7 +104,7 @@ import {NativeRejector} from "../utils/Fixtures.sol";
 ///          in the mempool and a searcher can take it from an honest keeper by
 ///          paying more gas; that is a property of the chain, not of this code,
 ///          and no fork test can settle it.
-contract ArkShadowCrankTest is ArcPoolFixture {
+contract ArgusShadowCrankTest is ArcPoolFixture {
     /*//////////////////////////////////////////////////////////////
                   THE DEPLOYED PORTAL'S IMMUTABLES, COPIED
     //////////////////////////////////////////////////////////////*/
@@ -179,7 +179,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
                           PRICING GAS IN DOLLARS
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev The price ArkConstants' own cost note assumes, so the numbers this
+    /// @dev The price ArgusConstants' own cost note assumes, so the numbers this
     ///      file prints can be compared against the ones the source claims.
     ///      Arc's gas token IS USDC, so gas cost in dollars is just
     ///      `gas * price / 1e18` - there is no exchange rate to be wrong about,
@@ -192,7 +192,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      $0.0005 more profitable than it is.
     uint256 internal constant INTRINSIC_GAS = 21_000 + 4 * 16;
 
-    ArkPortal internal portal;
+    ArgusPortal internal portal;
 
     address internal tokenImpl;
     address internal processorImpl;
@@ -228,10 +228,10 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         creator = makeAddr("creator");
         creatorWallet = makeAddr("creatorWallet");
@@ -241,7 +241,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         keeper = makeAddr("keeper");
         anyone = makeAddr("anyone");
 
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),
             INonfungiblePositionManager(Arc.NPM),
             tokenImpl,
@@ -253,7 +253,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
             LOCKER_TREASURY_BPS,
             DEV_BUY_MAX_BPS
         );
-        vm.label(address(portal), "ArkPortal");
+        vm.label(address(portal), "ArgusPortal");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -292,8 +292,8 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertEq(block.chainid, Arc.CHAIN_ID, "the second fork is not Arc mainnet");
         assertGt(DEPLOYED_PORTAL.code.length, 0, "no contract at the address DEPLOYED.md names");
 
-        ArkPortal live = ArkPortal(DEPLOYED_PORTAL);
-        assertEq(uint256(live.arkFeeBps()), uint256(ARK_FEE_BPS), "the live Portal's protocol fee is not 1%");
+        ArgusPortal live = ArgusPortal(DEPLOYED_PORTAL);
+        assertEq(uint256(live.argusFeeBps()), uint256(ARK_FEE_BPS), "the live Portal's protocol fee is not 1%");
         assertEq(
             uint256(live.lockerTreasuryBps()),
             uint256(LOCKER_TREASURY_BPS),
@@ -352,13 +352,13 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///          and at these sizes that is a third of the bill.
     function _swapBackBountyEconomics(bool tokenIsToken0) internal {
         Launched memory l = _launch(tokenIsToken0, _operatorConfig());
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
 
         // BEFORE the threshold: refused, and nothing moves. This is the trigger
-        // working, not a fault, and it is the state every Ark token spends most
+        // working, not a fault, and it is the state every Argus token spends most
         // of its life in.
         assertEq(tok.accumulatedTax(), 0, "tax accrued before anyone traded");
-        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        vm.expectRevert(ArgusErrors.BelowSwapBackThreshold.selector);
         vm.prank(keeper);
         tok.swapBack();
 
@@ -386,7 +386,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         // about the size of the number, not its existence.
         assertEq(
             b.paid,
-            (b.proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / ArkConstants.BPS,
+            (b.proceeds * ArgusConstants.SWAPBACK_BOUNTY_BPS) / ArgusConstants.BPS,
             "the bounty is not 0.5% of realised proceeds"
         );
         assertEq(tok.accumulatedTax(), 0, "the pot did not drain");
@@ -397,15 +397,15 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         console2.log("-- swapBack bounty economics, tokenIsToken0 =", tokenIsToken0);
         console2.log("   pot at trigger (tokens 18dp) ", b.potTokens);
         console2.log("   trigger        (tokens 18dp) ", b.thresholdTokens);
-        console2.log("   proceeds       (usdc 1e-6)   ", ArkUnits.toUsdc6(b.proceeds));
-        console2.log("   bounty paid    (usdc 1e-6)   ", ArkUnits.toUsdc6(b.paid));
+        console2.log("   proceeds       (usdc 1e-6)   ", ArgusUnits.toUsdc6(b.proceeds));
+        console2.log("   bounty paid    (usdc 1e-6)   ", ArgusUnits.toUsdc6(b.paid));
         console2.log("   bounty paid    (wei native)  ", b.paid);
         console2.log("   gas used incl. intrinsic     ", b.gasUsed);
-        console2.log("   gas cost at 25 gwei (1e-6)   ", ArkUnits.toUsdc6(b.costWei));
-        console2.log("   net to keeper       (1e-6)   ", ArkUnits.toUsdc6(b.paid - b.costWei));
+        console2.log("   gas cost at 25 gwei (1e-6)   ", ArgusUnits.toUsdc6(b.costWei));
+        console2.log("   net to keeper       (1e-6)   ", ArgusUnits.toUsdc6(b.paid - b.costWei));
         console2.log("   bounty / gas x1000           ", (b.paid * 1000) / b.costWei);
 
-        // The claim under test, made falsifiable. ArkConstants asserts the
+        // The claim under test, made falsifiable. ArgusConstants asserts the
         // bounty is "$0.05 against $0.0063 of gas", i.e. ~8x. If a change to the
         // swap path ever pushes gas past the bounty, this is where it surfaces -
         // and at that moment nobody outside the project has a reason to crank
@@ -436,7 +436,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///
     ///      WHAT THE PREMIUM IS NOT is the four tax buckets warming up. An
     ///      earlier version of this note said it was, and it does not survive
-    ///      reading {ArkTaxProcessor-dispatch}: that function debits every
+    ///      reading {ArgusTaxProcessor-dispatch}: that function debits every
     ///      bucket back to ZERO at the end of every swap-back, so `creatorBucket`
     ///      and `treasuryBucket` go zero-to-non-zero on EVERY call and are not a
     ///      one-off at all - while at this allocation `burnBucket` and
@@ -449,7 +449,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      keeper's apparent bill.
     function test_theBountyAtTheTriggerIsTheMarginalDecision() public {
         Launched memory l = _launch(true, _operatorConfig());
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
 
         // Walk up to the trigger in small steps so the pot lands just over it
         // rather than well past it. Bounded, because an unbounded loop would
@@ -513,15 +513,15 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
         console2.log("-- the bounty at the trigger --");
         console2.log("   $20 buys to reach the trigger   ", buys);
-        console2.log("   FIRST  proceeds (usdc 1e-6)     ", ArkUnits.toUsdc6(first.proceeds));
-        console2.log("   FIRST  bounty   (usdc 1e-6)     ", ArkUnits.toUsdc6(first.paid));
+        console2.log("   FIRST  proceeds (usdc 1e-6)     ", ArgusUnits.toUsdc6(first.proceeds));
+        console2.log("   FIRST  bounty   (usdc 1e-6)     ", ArgusUnits.toUsdc6(first.paid));
         console2.log("   FIRST  gas incl. intrinsic      ", first.gasUsed);
-        console2.log("   FIRST  gas cost (usdc 1e-6)     ", ArkUnits.toUsdc6(first.costWei));
+        console2.log("   FIRST  gas cost (usdc 1e-6)     ", ArgusUnits.toUsdc6(first.costWei));
         console2.log("   FIRST  bounty/gas x1000         ", (first.paid * 1000) / first.costWei);
-        console2.log("   SECOND proceeds (usdc 1e-6)     ", ArkUnits.toUsdc6(second.proceeds));
-        console2.log("   SECOND bounty   (usdc 1e-6)     ", ArkUnits.toUsdc6(second.paid));
+        console2.log("   SECOND proceeds (usdc 1e-6)     ", ArgusUnits.toUsdc6(second.proceeds));
+        console2.log("   SECOND bounty   (usdc 1e-6)     ", ArgusUnits.toUsdc6(second.paid));
         console2.log("   SECOND gas incl. intrinsic      ", second.gasUsed);
-        console2.log("   SECOND gas cost (usdc 1e-6)     ", ArkUnits.toUsdc6(second.costWei));
+        console2.log("   SECOND gas cost (usdc 1e-6)     ", ArgusUnits.toUsdc6(second.costWei));
         console2.log("   SECOND bounty/gas x1000         ", (second.paid * 1000) / second.costWei);
         console2.log("   FIRST  gas, payout accounts warm ", warmAccountsGas);
         console2.log("   saved by pre-creating those three", first.gasUsed - warmAccountsGas);
@@ -572,7 +572,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      swap at all.
     ///
     ///      THE INTAKE IS `address(this).balance`, NOT THE PROCEEDS.
-    ///      {ArkTaxToken-_swapBack} forwards the token's WHOLE balance after
+    ///      {ArgusTaxToken-_swapBack} forwards the token's WHOLE balance after
     ///      paying the bounty, on purpose - there is no sweep function, so
     ///      native that arrived any other way would be stranded. On a launch
     ///      where nobody has donated, that is exactly `proceeds - bounty`, and
@@ -581,8 +581,8 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      than this arithmetic, not smaller.
     function _assertTaxSplitToTheWei(bool tokenIsToken0) internal {
         Launched memory l = _launch(tokenIsToken0, _operatorConfig());
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
 
         assertEq(l.tracker, address(0), "a dividend tracker was deployed for a launch that pays none");
 
@@ -596,9 +596,9 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         vm.prank(keeper);
         uint256 proceeds = tok.swapBack();
 
-        uint256 bounty = (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / ArkConstants.BPS;
+        uint256 bounty = (proceeds * ArgusConstants.SWAPBACK_BOUNTY_BPS) / ArgusConstants.BPS;
         uint256 intake = proceeds - bounty;
-        uint256 expectedFee = (intake * ARK_FEE_BPS) / ArkConstants.BPS;
+        uint256 expectedFee = (intake * ARK_FEE_BPS) / ArgusConstants.BPS;
         uint256 expectedCreator = intake - expectedFee;
 
         assertEq(keeper.balance - keeperBefore, bounty, "the keeper's bounty is not 0.5% of proceeds");
@@ -638,16 +638,16 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertEq(processor.claimable(treasury), 0, "the protocol fee parked instead of paying");
 
         console2.log("-- tax split, tokenIsToken0 =", tokenIsToken0);
-        console2.log("   proceeds       (usdc 1e-6) ", ArkUnits.toUsdc6(proceeds));
-        console2.log("   keeper bounty  (usdc 1e-6) ", ArkUnits.toUsdc6(bounty));
-        console2.log("   treasury 1%    (usdc 1e-6) ", ArkUnits.toUsdc6(expectedFee));
-        console2.log("   creator wallet (usdc 1e-6) ", ArkUnits.toUsdc6(expectedCreator));
+        console2.log("   proceeds       (usdc 1e-6) ", ArgusUnits.toUsdc6(proceeds));
+        console2.log("   keeper bounty  (usdc 1e-6) ", ArgusUnits.toUsdc6(bounty));
+        console2.log("   treasury 1%    (usdc 1e-6) ", ArgusUnits.toUsdc6(expectedFee));
+        console2.log("   creator wallet (usdc 1e-6) ", ArgusUnits.toUsdc6(expectedCreator));
     }
 
     /// @dev The bucket arithmetic, read directly, with no swap in the way.
     ///
     ///      `processTax()` is unauthenticated and payable by design - see
-    ///      {ArkTaxProcessor-_intake}, which explains why an auth check there
+    ///      {ArgusTaxProcessor-_intake}, which explains why an auth check there
     ///      would seal the token's tax pot shut - so a stranger paying the
     ///      processor exercises exactly the same code the token does. That is
     ///      the only way to observe all four buckets between an intake and a
@@ -668,7 +668,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      and at `creatorBps = 10000` the truncated wei can only go one place.
     function test_bucketArithmeticIsExactAtCreatorBps10000() public {
         Launched memory l = _launch(true, _operatorConfig());
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
 
         uint256 amount = 21_959_668_320_000_000_001; // ~$21.96, with a stray wei
         vm.deal(anyone, amount);
@@ -677,7 +677,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         processor.processTax{value: amount}();
 
         (uint256 c, uint256 b, uint256 d, uint256 t) = processor.buckets();
-        uint256 fee = (amount * ARK_FEE_BPS) / ArkConstants.BPS;
+        uint256 fee = (amount * ARK_FEE_BPS) / ArgusConstants.BPS;
 
         assertEq(t, fee, "the treasury bucket is not the 1% protocol fee");
         assertEq(c, amount - fee, "the creator bucket is not everything after the fee");
@@ -718,7 +718,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///
     ///      This is also the only place in this file where the burn and dividend
     ///      buckets are ever non-zero. Note what that does NOT amount to:
-    ///      {ArkTaxProcessor-executeBurn} is reached by NO test in this file,
+    ///      {ArgusTaxProcessor-executeBurn} is reached by NO test in this file,
     ///      this one included, because this one stops at the buckets and never
     ///      calls `dispatch()`. Every other test runs the operator's config,
     ///      where `burnBps` is zero and the burn leg does not exist at all. So
@@ -732,7 +732,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         cfg.dividendBps = 3_334;
 
         Launched memory l = _launch(true, cfg);
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
         assertTrue(l.tracker != address(0), "dividendBps > 0 and no tracker was deployed");
 
         // Same amount, same reason for the bare `vm.deal` - see the note on
@@ -742,11 +742,11 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         vm.prank(anyone);
         processor.processTax{value: amount}();
 
-        uint256 fee = (amount * ARK_FEE_BPS) / ArkConstants.BPS;
+        uint256 fee = (amount * ARK_FEE_BPS) / ArgusConstants.BPS;
         uint256 rest = amount - fee;
-        uint256 expectedCreator = (rest * cfg.creatorBps) / ArkConstants.BPS;
-        uint256 expectedBurn = (rest * cfg.burnBps) / ArkConstants.BPS;
-        uint256 expectedDividend = (rest * cfg.dividendBps) / ArkConstants.BPS;
+        uint256 expectedCreator = (rest * cfg.creatorBps) / ArgusConstants.BPS;
+        uint256 expectedBurn = (rest * cfg.burnBps) / ArgusConstants.BPS;
+        uint256 expectedDividend = (rest * cfg.dividendBps) / ArgusConstants.BPS;
         uint256 dust = rest - expectedCreator - expectedBurn - expectedDividend;
 
         (uint256 c, uint256 b, uint256 d, uint256 t) = processor.buckets();
@@ -782,12 +782,12 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///
     ///      `lockerTreasuryBps = 1000` is asymmetric, which matters: an even
     ///      split would make a treasury/creator swap in
-    ///      {ArkFeeLocker-_splitQuote} invisible. Rounding in that function can
+    ///      {ArgusFeeLocker-_splitQuote} invisible. Rounding in that function can
     ///      only ever favour the CREATOR, because the creator's half is computed
     ///      as the remainder.
     /// @dev A struct rather than a dozen locals because this frame is
     ///      stack-too-deep on 0.8.24 without via-IR otherwise - the same wall
-    ///      {ArkPortal-launch} and {ArkPortalLifecycleTest} both hit.
+    ///      {ArgusPortal-launch} and {ArgusPortalLifecycleTest} both hit.
     struct Harvest {
         uint256 treasuryBefore;
         uint256 creatorBefore;
@@ -801,7 +801,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
     function _assertLockerSplit(bool tokenIsToken0) internal {
         Launched memory l = _launch(tokenIsToken0, _operatorConfig());
-        ArkFeeLocker locker = ArkFeeLocker(payable(l.locker));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
 
         // Trade both ways so the position earns on BOTH legs: quote from the
         // buys, token from the sells. One-sided fees would only test half of the
@@ -815,7 +815,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         Harvest memory h;
         h.treasuryBefore = treasury.balance;
         h.creatorBefore = creator.balance;
-        h.deadBefore = IERC20(l.token).balanceOf(ArkConstants.DEAD);
+        h.deadBefore = IERC20(l.token).balanceOf(ArgusConstants.DEAD);
 
         {
             vm.prank(anyone);
@@ -832,14 +832,14 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertGt(h.quoteUsdc6, 0, "the position earned no quote-side fees from the buys");
         assertGt(h.tokenFees18, 0, "the position earned no token-side fees from the sells");
 
-        h.expectedTreasury = ArkUnits.toNative18((h.quoteUsdc6 * LOCKER_TREASURY_BPS) / ArkConstants.BPS);
-        h.expectedCreator = ArkUnits.toNative18(h.quoteUsdc6) - h.expectedTreasury;
+        h.expectedTreasury = ArgusUnits.toNative18((h.quoteUsdc6 * LOCKER_TREASURY_BPS) / ArgusConstants.BPS);
+        h.expectedCreator = ArgusUnits.toNative18(h.quoteUsdc6) - h.expectedTreasury;
 
         assertEq(treasury.balance - h.treasuryBefore, h.expectedTreasury, "the treasury's 10% is wrong");
         assertEq(creator.balance - h.creatorBefore, h.expectedCreator, "the creator's 90% is wrong");
         assertEq(
             (treasury.balance - h.treasuryBefore) + (creator.balance - h.creatorBefore),
-            ArkUnits.toNative18(h.quoteUsdc6),
+            ArgusUnits.toNative18(h.quoteUsdc6),
             "the split lost or invented quote"
         );
         assertEq(address(locker).balance, 0, "the locker kept quote it had already split");
@@ -848,7 +848,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
         // The token leg is burned, not paid. Nobody has an honest claim on it.
         assertEq(
-            IERC20(l.token).balanceOf(ArkConstants.DEAD) - h.deadBefore,
+            IERC20(l.token).balanceOf(ArgusConstants.DEAD) - h.deadBefore,
             h.tokenFees18,
             "the token leg was not burned"
         );
@@ -863,11 +863,11 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
         console2.log("-- locker collect, tokenIsToken0 =", tokenIsToken0);
         console2.log("   quote fees   (usdc 1e-6)  ", h.quoteUsdc6);
-        console2.log("   treasury 10% (usdc 1e-6)  ", ArkUnits.toUsdc6(h.expectedTreasury));
-        console2.log("   creator  90% (usdc 1e-6)  ", ArkUnits.toUsdc6(h.expectedCreator));
+        console2.log("   treasury 10% (usdc 1e-6)  ", ArgusUnits.toUsdc6(h.expectedTreasury));
+        console2.log("   creator  90% (usdc 1e-6)  ", ArgusUnits.toUsdc6(h.expectedCreator));
         console2.log("   token leg burned (18dp)   ", h.tokenFees18);
         console2.log("   gas incl. intrinsic       ", h.gasUsed);
-        console2.log("   gas cost at 25 gwei (1e-6)", ArkUnits.toUsdc6(h.gasUsed * GAS_PRICE_WEI));
+        console2.log("   gas cost at 25 gwei (1e-6)", ArgusUnits.toUsdc6(h.gasUsed * GAS_PRICE_WEI));
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -894,8 +894,8 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      a blocklisted treasury really lands in it.
     function test_aFailedCreatorPushParksAndClaimRecoversIt() public {
         Launched memory l = _launch(true, _operatorConfig());
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
 
         _buy(l, alice, OPENING_BUY_USDC6);
 
@@ -908,8 +908,8 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         vm.prank(keeper);
         uint256 proceeds = tok.swapBack();
 
-        uint256 intake = proceeds - (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / ArkConstants.BPS;
-        uint256 expectedFee = (intake * ARK_FEE_BPS) / ArkConstants.BPS;
+        uint256 intake = proceeds - (proceeds * ArgusConstants.SWAPBACK_BOUNTY_BPS) / ArgusConstants.BPS;
+        uint256 expectedFee = (intake * ARK_FEE_BPS) / ArgusConstants.BPS;
         uint256 expectedCreator = intake - expectedFee;
 
         // The swap-back did NOT revert, and the leg that could be paid was paid.
@@ -953,7 +953,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertEq(processor.claimable(creatorWallet), 0, "the entitlement survived being paid");
         _assertProcessorFullyDrained(processor);
 
-        vm.expectRevert(ArkTaxProcessor.NothingToClaim.selector);
+        vm.expectRevert(ArgusTaxProcessor.NothingToClaim.selector);
         vm.prank(anyone);
         processor.claim(creatorWallet);
     }
@@ -964,14 +964,14 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      the same idea, and both are on the critical path for the LP fee
     ///      stream, so both are exercised.
     ///
-    ///      Note the stipends differ: {ArkFeeLocker} forwards 100,000 gas on a
-    ///      push, {ArkTaxProcessor} forwards 30,000. A contract wallet can
+    ///      Note the stipends differ: {ArgusFeeLocker} forwards 100,000 gas on a
+    ///      push, {ArgusTaxProcessor} forwards 30,000. A contract wallet can
     ///      therefore be paid by one and parked by the other, which is worth
     ///      knowing before assuming a payout that worked once will work
     ///      everywhere.
     function test_aFailedLpFeePushParksAndTheOwnerClaimsIt() public {
         Launched memory l = _launch(true, _operatorConfig());
-        ArkFeeLocker locker = ArkFeeLocker(payable(l.locker));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
 
         _buy(l, alice, OPENING_BUY_USDC6);
         _sellFraction(l, alice, 3);
@@ -987,8 +987,8 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         (uint256 amount0, uint256 amount1) = locker.collect();
 
         uint256 quoteUsdc6 = locker.quoteIsToken0() ? amount0 : amount1;
-        uint256 expectedTreasury = ArkUnits.toNative18((quoteUsdc6 * LOCKER_TREASURY_BPS) / ArkConstants.BPS);
-        uint256 expectedCreator = ArkUnits.toNative18(quoteUsdc6) - expectedTreasury;
+        uint256 expectedTreasury = ArgusUnits.toNative18((quoteUsdc6 * LOCKER_TREASURY_BPS) / ArgusConstants.BPS);
+        uint256 expectedCreator = ArgusUnits.toNative18(quoteUsdc6) - expectedTreasury;
 
         assertEq(
             treasury.balance - treasuryBefore, expectedTreasury, "a failing creator push blocked the treasury"
@@ -1008,7 +1008,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertEq(address(locker).balance, 0, "the locker kept quote after everything was claimed");
 
         // Self-service means exactly that: a stranger cannot pull it.
-        vm.expectRevert(ArkFeeLocker.NothingToClaim.selector);
+        vm.expectRevert(ArgusFeeLocker.NothingToClaim.selector);
         vm.prank(anyone);
         locker.claim();
     }
@@ -1041,7 +1041,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      but that a MONTH of accrual does not put the pot into a state the
     ///      first crank cannot get it out of. There is a real mechanism by which
     ///      it could: `_sellAccumulated` sizes each slice against
-    ///      {ArkConstants-MAX_PRICE_IMPACT_BPS} of the pool's in-range reserve,
+    ///      {ArgusConstants-MAX_PRICE_IMPACT_BPS} of the pool's in-range reserve,
     ///      so a pot that outgrows that cap cannot be sold in one call. What the
     ///      cap does NOT do is revert - it sells `min(pot, cap)` - so an
     ///      oversized pot drains over several calls instead of none. That is the
@@ -1053,9 +1053,9 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      unclaimed revenue is invisible unless someone goes looking.
     function test_aMonthWithNobodyCranking() public {
         Launched memory l = _launch(true, _operatorConfig());
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
-        ArkFeeLocker locker = ArkFeeLocker(payable(l.locker));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
 
         Month memory m;
 
@@ -1151,10 +1151,10 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         _assertProcessorFullyDrained(processor);
 
         console2.log("   swapBack calls to drain it     ", m.calls);
-        console2.log("   recovered          (usdc 1e-6) ", ArkUnits.toUsdc6(m.recovered));
-        console2.log("   to creator wallet  (usdc 1e-6) ", ArkUnits.toUsdc6(creatorWallet.balance));
-        console2.log("   to treasury        (usdc 1e-6) ", ArkUnits.toUsdc6(treasury.balance));
-        console2.log("   to keeper (bounty) (usdc 1e-6) ", ArkUnits.toUsdc6(keeper.balance));
+        console2.log("   recovered          (usdc 1e-6) ", ArgusUnits.toUsdc6(m.recovered));
+        console2.log("   to creator wallet  (usdc 1e-6) ", ArgusUnits.toUsdc6(creatorWallet.balance));
+        console2.log("   to treasury        (usdc 1e-6) ", ArgusUnits.toUsdc6(treasury.balance));
+        console2.log("   to keeper (bounty) (usdc 1e-6) ", ArgusUnits.toUsdc6(keeper.balance));
 
         // And the LP side is equally unhurried: a month of pending fees collects
         // in one call, and the split is the same 10/90 it would have been on day
@@ -1168,7 +1168,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertGe(quoteUsdc6, m.pendingQuoteUsdc6, "the pending fees shrank while nobody collected");
         assertEq(
             (treasury.balance - treasuryBefore) + (creator.balance - creatorBefore),
-            ArkUnits.toNative18(quoteUsdc6),
+            ArgusUnits.toNative18(quoteUsdc6),
             "a month of pending fees did not split cleanly"
         );
     }
@@ -1185,7 +1185,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      `[MIN_USABLE_TICK, tickStart]`, and Uniswap counts a position as
     ///      in-range only while `tickLower <= tick < tickUpper`, so at exactly
     ///      `tickStart` the position is OUT of range and `pool.liquidity()` reads
-    ///      ZERO. With zero in-range liquidity {ArkTaxToken-_safeSellCap} returns
+    ///      ZERO. With zero in-range liquidity {ArgusTaxToken-_safeSellCap} returns
     ///      zero, the slice is zero, and `swapBack()` reverts
     ///      `NothingToSwapBack` for EVERY slice size - which is why the sized
     ///      overload cannot rescue it either. sweep.mjs treats this as
@@ -1231,7 +1231,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      SECOND, and this is the bigger gap: zero in-range liquidity is only
     ///      ONE of the two ways a swap-back can refuse forever. The other is a
     ///      CAP-SIZED slice that still misses the 85% floor, which
-    ///      {ArkTaxToken-_sellAccumulated} names in its own comments - the cap
+    ///      {ArgusTaxToken-_sellAccumulated} names in its own comments - the cap
     ///      comes off `pool.liquidity()`, which is IN-RANGE liquidity only, so a
     ///      third-party concentrated position sitting on the current tick makes
     ///      the pool look deeper than it is a few ticks away, and the automatic
@@ -1243,7 +1243,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///      about the NO-ARG path, not about the contract.
     function test_ordinaryTradingCannotReachTheZeroLiquidityStall() public {
         Launched memory l = _launch(false, _operatorConfig()); // the reversed ordering
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
 
         // THE ONE ZERO-LIQUIDITY WINDOW THIS LAUNCH SHAPE HAS, and it is the
         // opening one. Surprising and worth stating: in the reversed ordering
@@ -1256,7 +1256,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         // In that window the pot is empty, so the refusal is the THRESHOLD, not
         // the liquidity. Nothing is stranded, because there is nothing there.
         assertEq(tok.accumulatedTax(), 0, "tax existed before anyone traded");
-        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        vm.expectRevert(ArgusErrors.BelowSwapBackThreshold.selector);
         vm.prank(keeper);
         tok.swapBack();
 
@@ -1332,9 +1332,9 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///          Asserted below by measuring both legs after a sell-only stretch.
     function test_sweepDecisionAssumptions() public {
         Launched memory l = _launch(true, _operatorConfig());
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
-        ArkFeeLocker locker = ArkFeeLocker(payable(l.locker));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
 
         _buy(l, alice, OPENING_BUY_USDC6);
 
@@ -1374,7 +1374,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
         console2.log("-- sweep assumptions --");
         console2.log(
-            "   parked, invisible to untrackedNative18 (1e-6)", ArkUnits.toUsdc6(processor.totalClaimable())
+            "   parked, invisible to untrackedNative18 (1e-6)", ArgusUnits.toUsdc6(processor.totalClaimable())
         );
         console2.log("   sell-only fees: quote leg (usdc 1e-6)        ", quoteLeg);
         console2.log("   sell-only fees: token leg (18dp)             ", tokenLeg);
@@ -1403,7 +1403,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
     function _params(TaxConfig memory cfg) internal pure returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Shadow",
+            name: "Argus Shadow",
             symbol: "ARKS",
             totalSupply: SUPPLY,
             startFdvUsdc6: START_FDV,
@@ -1426,10 +1426,10 @@ contract ArkShadowCrankTest is ArcPoolFixture {
 
         assertEq(l.tokenIsToken0, tokenIsToken0, "the salt grind landed the wrong side of USDC");
 
-        vm.label(l.token, "ArkToken");
-        vm.label(l.pool, "Pool(ArkToken/USDC 1%)");
-        vm.label(l.processor, "ArkTaxProcessor");
-        vm.label(l.locker, "ArkFeeLocker");
+        vm.label(l.token, "ArgusToken");
+        vm.label(l.pool, "Pool(ArgusToken/USDC 1%)");
+        vm.label(l.processor, "ArgusTaxProcessor");
+        vm.label(l.locker, "ArgusFeeLocker");
     }
 
     /// @dev Buys through SwapRouter02, the path a real buyer takes, so the tax
@@ -1456,7 +1456,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     ///
     ///      This used to leave a 5% sliver behind, on the argument that the sell
     ///      tax is a surcharge on the seller's REMAINING balance so a literal
-    ///      max-sell pays none - see {ArkTaxToken-_update}, which proves that
+    ///      max-sell pays none - see {ArgusTaxToken-_update}, which proves that
     ///      clamp and calls it unavoidable. The argument is correct and it is
     ///      the reason the sliver was WRONG here. The surcharge it preserved was
     ///      5% of the seller's balance, about 5.2M tokens on the run this file
@@ -1473,7 +1473,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         sellViaRouter02(l.token, who, IERC20(l.token).balanceOf(who), 0);
     }
 
-    function _assertProcessorFullyDrained(ArkTaxProcessor processor) internal view {
+    function _assertProcessorFullyDrained(ArgusTaxProcessor processor) internal view {
         (uint256 c, uint256 b, uint256 d, uint256 t) = processor.buckets();
         assertEq(c + b + d + t, 0, "a bucket still holds quote");
         assertEq(processor.totalClaimable(), 0, "a payout is still parked");
@@ -1481,7 +1481,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         assertEq(processor.untrackedNative18(), 0, "the processor holds untracked quote");
     }
 
-    /// @dev A local mirror of {ArkTaxToken-_safeSellCap}, for reporting only.
+    /// @dev A local mirror of {ArgusTaxToken-_safeSellCap}, for reporting only.
     ///      Nothing is ASSERTED against it - it exists so the month report can
     ///      state how close the pot came to the one-slice ceiling, which is the
     ///      number that decides whether a backlog drains in one call or ten.
@@ -1491,12 +1491,12 @@ contract ArkShadowCrankTest is ArcPoolFixture {
         returns (uint256)
     {
         if (poolLiquidity == 0 || sqrtPriceX96 == 0) return 0;
-        uint256 budget = (uint256(poolLiquidity) * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
+        uint256 budget = (uint256(poolLiquidity) * ArgusConstants.MAX_PRICE_IMPACT_BPS) / ArgusConstants.BPS;
         uint256 q96 = 1 << 96;
         return tokenIs0 ? Math.mulDiv(budget, q96, sqrtPriceX96) : Math.mulDiv(budget, sqrtPriceX96, q96);
     }
 
-    /// @dev A local mirror of {ArkTaxToken-_spotQuoteUsdc6}, for reporting only.
+    /// @dev A local mirror of {ArgusTaxToken-_spotQuoteUsdc6}, for reporting only.
     function _spotQuoteUsdc6(uint256 amountTokens, uint160 sqrtPriceX96, bool tokenIs0)
         internal
         pure
@@ -1510,7 +1510,7 @@ contract ArkShadowCrankTest is ArcPoolFixture {
     }
 
     /// @notice A user salt whose launch lands the requested side of `0x3600`.
-    /// @dev Mirrors {ArkPortal-_grindSalt} at `tries == 0` rather than calling
+    /// @dev Mirrors {ArgusPortal-_grindSalt} at `tries == 0` rather than calling
     ///      `predictToken`, for cost: `predictToken` runs the whole grind and
     ///      every iteration is a real `getPool` against Arc's factory over RPC.
     ///      Safe to shortcut because the grind returns its first candidate

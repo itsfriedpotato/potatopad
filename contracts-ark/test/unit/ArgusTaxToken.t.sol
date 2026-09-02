@@ -6,11 +6,11 @@ import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
-import {IArkTaxToken} from "../../src/interfaces/IArkTaxToken.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
+import {IArgusTaxToken} from "../../src/interfaces/IArgusTaxToken.sol";
 import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {TaxConfig, ArkConstants, ArkErrors} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {TaxConfig, ArgusConstants, ArgusErrors} from "../../src/types/ArgusTypes.sol";
 
 interface IERC20Min {
     function balanceOf(address) external view returns (uint256);
@@ -56,7 +56,7 @@ contract MockV3Pool {
 
     address public immutable token0;
     address public immutable token1;
-    address public immutable arkToken;
+    address public immutable argusToken;
     uint24 public constant fee = 10_000; // 1%, Arc's live tier
     int24 public constant tickSpacing = 200;
 
@@ -79,10 +79,10 @@ contract MockV3Pool {
 
     bool public locked;
 
-    constructor(address arkToken_, bool arkIsToken0, uint160 sqrtPriceX96_, uint128 liquidity_) {
-        arkToken = arkToken_;
-        token0 = arkIsToken0 ? arkToken_ : ArkUnits.USDC;
-        token1 = arkIsToken0 ? ArkUnits.USDC : arkToken_;
+    constructor(address argusToken_, bool argusIsToken0, uint160 sqrtPriceX96_, uint128 liquidity_) {
+        argusToken = argusToken_;
+        token0 = argusIsToken0 ? argusToken_ : ArgusUnits.USDC;
+        token1 = argusIsToken0 ? ArgusUnits.USDC : argusToken_;
         sqrtPriceX96 = sqrtPriceX96_;
         liquidity = liquidity_;
     }
@@ -129,10 +129,10 @@ contract MockV3Pool {
         address tokenOut = zeroForOne ? token1 : token0;
 
         // Pay out first, then demand payment in the callback - the real ordering.
-        if (tokenOut == arkToken) {
-            IERC20Min(arkToken).transfer(recipient, amountOut);
+        if (tokenOut == argusToken) {
+            IERC20Min(argusToken).transfer(recipient, amountOut);
         } else {
-            (bool ok,) = payable(recipient).call{value: amountOut * ArkUnits.SCALE}("");
+            (bool ok,) = payable(recipient).call{value: amountOut * ArgusUnits.SCALE}("");
             require(ok, "payout failed");
         }
 
@@ -165,9 +165,9 @@ contract MockV3Pool {
     function _held(address t) private view returns (uint256) {
         // On Arc a USDC balance IS the native balance, 1e12 apart.
         return
-            t == arkToken
-                ? IERC20Min(arkToken).balanceOf(address(this))
-                : address(this).balance / ArkUnits.SCALE;
+            t == argusToken
+                ? IERC20Min(argusToken).balanceOf(address(this))
+                : address(this).balance / ArgusUnits.SCALE;
     }
 
     receive() external payable {}
@@ -203,12 +203,12 @@ contract MockSwapRouter is IUniswapV3SwapCallback {
 
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external {
         require(msg.sender == _pool, "bad pool");
-        if (reenterSwapBackOn != address(0)) IArkTaxToken(reenterSwapBackOn).swapBack();
+        if (reenterSwapBackOn != address(0)) IArgusTaxToken(reenterSwapBackOn).swapBack();
 
         uint256 owed = amount0Delta > 0 ? uint256(amount0Delta) : uint256(amount1Delta);
         address tokenIn = abi.decode(data, (address));
         if (tokenIn == address(0)) {
-            (bool ok,) = payable(msg.sender).call{value: owed * ArkUnits.SCALE}("");
+            (bool ok,) = payable(msg.sender).call{value: owed * ArgusUnits.SCALE}("");
             require(ok, "pay failed");
         } else {
             IERC20Min(tokenIn).transferFrom(_payer, msg.sender, owed);
@@ -307,27 +307,27 @@ contract ReenteringTracker {
     }
 
     function setShare(address, uint256) external {
-        IArkTaxToken(token).swapBack();
+        IArgusTaxToken(token).swapBack();
     }
 }
 
 /// @notice A keeper contract with no `receive`: its bounty cannot be paid.
 contract BountyRejecter {
     function go(address token) external {
-        IArkTaxToken(token).swapBack();
+        IArgusTaxToken(token).swapBack();
     }
 }
 
 /// @notice A keeper that tries to swapBack again from inside its bounty
 ///         payout, i.e. the reentrancy the guard exists for.
 contract ReenteringKeeper {
-    IArkTaxToken public token;
+    IArgusTaxToken public token;
     bool public reentrySucceeded;
     bytes public reentryError;
     bool private _tried;
 
     function go(address t) external {
-        token = IArkTaxToken(t);
+        token = IArgusTaxToken(t);
         token.swapBack();
     }
 
@@ -335,7 +335,7 @@ contract ReenteringKeeper {
         if (_tried) return;
         _tried = true;
         (bool ok, bytes memory err) =
-            address(token).call(abi.encodeWithSelector(IArkTaxToken.swapBack.selector));
+            address(token).call(abi.encodeWithSelector(IArgusTaxToken.swapBack.selector));
         reentrySucceeded = ok;
         reentryError = err;
     }
@@ -345,7 +345,7 @@ contract ReenteringKeeper {
 // Tests
 // ---------------------------------------------------------------------------
 
-contract ArkTaxTokenTest is Test {
+contract ArgusTaxTokenTest is Test {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
 
     /// @dev A REAL CIDv1, 66 bytes, not `ipfs://x`. Length is the whole cost
@@ -355,7 +355,7 @@ contract ArkTaxTokenTest is Test {
     ///      expensive, realistic one so nothing else here is measured cheap.
     string internal constant LOGO_URI = "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
     /// @dev The pool holds 800M tokens against $80k of native USDC, i.e. a
-    ///      $0.0001 token - a plausible post-graduation Ark pool.
+    ///      $0.0001 token - a plausible post-graduation Argus pool.
     uint256 internal constant POOL_TOKENS = 800_000_000e18;
     uint256 internal constant POOL_USDC6 = 80_000e6;
 
@@ -365,16 +365,16 @@ contract ArkTaxTokenTest is Test {
     address internal constant BOB = address(0xB0B);
     address internal constant KEEPER = address(0x4EEBE2);
 
-    ArkTaxToken internal impl;
-    ArkTaxToken internal token;
+    ArgusTaxToken internal impl;
+    ArgusTaxToken internal token;
     MockV3Pool internal pool;
     MockTaxProcessor internal processor;
     MockDividendTracker internal tracker;
 
-    bool internal arkIsToken0 = true;
+    bool internal argusIsToken0 = true;
 
     function setUp() public {
-        impl = new ArkTaxToken();
+        impl = new ArgusTaxToken();
         _launch(500, 500, 0);
     }
 
@@ -400,11 +400,11 @@ contract ArkTaxTokenTest is Test {
     function _launch(uint16 buyBps, uint16 sellBps, uint32 duration) internal {
         processor = new MockTaxProcessor();
         tracker = new MockDividendTracker();
-        token = ArkTaxToken(payable(Clones.clone(address(impl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(impl))));
         pool = new MockV3Pool(
             address(token),
-            arkIsToken0,
-            _sqrtPriceX96(arkIsToken0),
+            argusIsToken0,
+            _sqrtPriceX96(argusIsToken0),
             uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6))
         );
         vm.deal(address(pool), 1_000_000e18);
@@ -426,7 +426,7 @@ contract ArkTaxTokenTest is Test {
         returns (InitParams memory)
     {
         return InitParams({
-            name: "Ark Tax Token",
+            name: "Argus Tax Token",
             symbol: "ARKT",
             logoURI: LOGO_URI,
             totalSupply: SUPPLY,
@@ -441,8 +441,8 @@ contract ArkTaxTokenTest is Test {
     }
 
     /// @dev sqrt(token1/token0) * 2^96, from the pool's intended reserves.
-    function _sqrtPriceX96(bool arkIsZero) internal pure returns (uint160) {
-        (uint256 amount1, uint256 amount0) = arkIsZero ? (POOL_USDC6, POOL_TOKENS) : (POOL_TOKENS, POOL_USDC6);
+    function _sqrtPriceX96(bool argusIsZero) internal pure returns (uint160) {
+        (uint256 amount1, uint256 amount0) = argusIsZero ? (POOL_USDC6, POOL_TOKENS) : (POOL_TOKENS, POOL_USDC6);
         return uint160(Math.sqrt(Math.mulDiv(amount1, 1 << 192, amount0)));
     }
 
@@ -455,7 +455,7 @@ contract ArkTaxTokenTest is Test {
     }
 
     function _sellDirection() internal view returns (bool zeroForOne) {
-        return arkIsToken0;
+        return argusIsToken0;
     }
 
     /// @dev Several tests call `swapBack()` directly, which pays this contract
@@ -487,7 +487,7 @@ contract ArkTaxTokenTest is Test {
     }
 
     /// @dev The opposite rate is pinned at 10% throughout, never 0: a launch
-    ///      with both rates at zero is rejected on purpose (it is a plain Ark
+    ///      with both rates at zero is rejected on purpose (it is a plain Argus
     ///      token, not this launch mode). It never fires here - these cases only
     ///      buy.
     function test_buy_taxMatrix() public {
@@ -561,7 +561,7 @@ contract ArkTaxTokenTest is Test {
     function test_preGraduation_poolTransfersBlocked_walletTransfersAllowed() public {
         processor = new MockTaxProcessor();
         tracker = new MockDividendTracker();
-        token = ArkTaxToken(payable(Clones.clone(address(impl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(impl))));
         pool = new MockV3Pool(address(token), true, _sqrtPriceX96(true), 1e18);
         token.initialize(_params(500, 500, 0, address(tracker)));
 
@@ -576,11 +576,11 @@ contract ArkTaxTokenTest is Test {
 
         // Nobody else may open a market early, in either direction.
         vm.prank(ALICE);
-        vm.expectRevert(ArkErrors.PreGraduationPoolTransfer.selector);
+        vm.expectRevert(ArgusErrors.PreGraduationPoolTransfer.selector);
         token.transfer(address(pool), 1e18);
 
         vm.prank(address(pool));
-        vm.expectRevert(ArkErrors.PreGraduationPoolTransfer.selector);
+        vm.expectRevert(ArgusErrors.PreGraduationPoolTransfer.selector);
         token.transfer(ALICE, 1e18);
 
         // Wallet to wallet is fine.
@@ -678,7 +678,7 @@ contract ArkTaxTokenTest is Test {
         MockSwapRouter router = new MockSwapRouter();
 
         uint256 balance = token.balanceOf(ALICE);
-        // Exactly what the Ark UI caps a sell at: balance / (1 + tax).
+        // Exactly what the Argus UI caps a sell at: balance / (1 + tax).
         uint256 amount = (balance * 10_000) / 11_000;
 
         vm.prank(ALICE);
@@ -695,38 +695,38 @@ contract ArkTaxTokenTest is Test {
 
     function test_initialize_rejectsBuyTaxAboveCap() public {
         InitParams memory p = _params(1_001, 0, 0, address(tracker));
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.TaxTooHigh.selector);
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.TaxTooHigh.selector);
         t.initialize(p);
     }
 
     function test_initialize_rejectsSellTaxAboveCap() public {
         InitParams memory p = _params(0, 1_001, 0, address(tracker));
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.TaxTooHigh.selector);
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.TaxTooHigh.selector);
         t.initialize(p);
     }
 
     function test_initialize_rejectsZeroTax() public {
         InitParams memory p = _params(0, 0, 0, address(tracker));
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.ZeroTaxNotAllowed.selector);
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.ZeroTaxNotAllowed.selector);
         t.initialize(p);
     }
 
     function test_initialize_rejectsAllocationThatDoesNotSumTo10000() public {
         InitParams memory p = _params(500, 500, 0, address(tracker));
         p.config.creatorBps = 4_001;
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.AllocationMustSumTo10000.selector);
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.AllocationMustSumTo10000.selector);
         t.initialize(p);
     }
 
     function test_initialize_rejectsZeroCreatorWalletWhenCreatorPaid() public {
         InitParams memory p = _params(500, 500, 0, address(tracker));
         p.config.creatorWallet = address(0);
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.CreatorWalletRequired.selector);
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.CreatorWalletRequired.selector);
         t.initialize(p);
     }
 
@@ -736,27 +736,27 @@ contract ArkTaxTokenTest is Test {
         p.config.burnBps = 5_000;
         p.config.dividendBps = 5_000;
         p.config.creatorWallet = address(0);
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(p);
         assertEq(t.totalSupply(), SUPPLY);
     }
 
     function test_initialize_rejectsMissingTrackerWhenDividendsArePaid() public {
         InitParams memory p = _params(500, 500, 0, address(0));
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         t.initialize(p);
     }
 
     function test_initialize_isOneShot() public {
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         token.initialize(_params(500, 500, 0, address(tracker)));
     }
 
     /// @dev A clone target nobody can seize: the implementation is born
     ///      initialized.
     function test_implementationCannotBeInitialized() public {
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         impl.initialize(_params(500, 500, 0, address(tracker)));
     }
 
@@ -764,8 +764,8 @@ contract ArkTaxTokenTest is Test {
     ///      make every clone read the implementation's value. Two clones with
     ///      different configs must disagree.
     function test_clonesDoNotShareConfiguration() public {
-        ArkTaxToken a = ArkTaxToken(payable(Clones.clone(address(impl))));
-        ArkTaxToken b = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken a = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken b = ArgusTaxToken(payable(Clones.clone(address(impl))));
 
         InitParams memory pa = _params(100, 200, 0, address(tracker));
         pa.name = "Alpha";
@@ -807,7 +807,7 @@ contract ArkTaxTokenTest is Test {
     /// @dev THE POINT OF THE WHOLE FEATURE, and the one assertion that must never
     ///      be "fixed" to match the code. `0xfb7f21eb` is the selector explorers,
     ///      wallets and `tools/arc-tokens.mjs` staticcall FIRST when they want art
-    ///      for an Arc token. Rename the getter and every Ark token silently
+    ///      for an Arc token. Rename the getter and every Argus token silently
     ///      renders as a blank monogram; nothing reverts, nothing logs, the art
     ///      just never appears. Independently checkable: `cast sig 'logo()'`.
     ///      The last third is the one that matters: a RAW staticcall of the four
@@ -815,8 +815,8 @@ contract ArkTaxTokenTest is Test {
     ///      bytecode. The two `.selector` assertions are compile-time algebra and
     ///      would both survive a getter that never made it into the runtime.
     function test_logo_selectorIsTheOneIndexersProbe() public view {
-        assertEq(ArkTaxToken.logo.selector, bytes4(0xfb7f21eb));
-        assertEq(ArkTaxToken.logo.selector, bytes4(keccak256("logo()")));
+        assertEq(ArgusTaxToken.logo.selector, bytes4(0xfb7f21eb));
+        assertEq(ArgusTaxToken.logo.selector, bytes4(keccak256("logo()")));
 
         (bool ok, bytes memory ret) = address(token).staticcall(hex"fb7f21eb");
         assertTrue(ok, "0xfb7f21eb is not answered by the deployed token");
@@ -831,7 +831,7 @@ contract ArkTaxTokenTest is Test {
     ///      not a revert - a probing indexer must be able to ask and be told
     ///      "none", which is a different answer from a failed staticcall.
     function test_logo_emptyIsAllowedAndReturnsEmpty() public {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         InitParams memory p = _params(500, 500, 0, address(tracker));
         p.logoURI = "";
         t.initialize(p);
@@ -841,7 +841,7 @@ contract ArkTaxTokenTest is Test {
     }
 
     /// @dev No setter, by any of the names one would plausibly be given. This
-    ///      probe is only meaningful because {ArkTaxToken} has a `receive()` but
+    ///      probe is only meaningful because {ArgusTaxToken} has a `receive()` but
     ///      NO `fallback()`: a call carrying four bytes of calldata cannot reach
     ///      `receive()`, so an unimplemented selector genuinely reverts rather
     ///      than being silently swallowed into a passing test.
@@ -880,7 +880,7 @@ contract ArkTaxTokenTest is Test {
         InitParams memory p = _params(500, 500, 0, address(tracker));
         p.logoURI = "ipfs://replacement";
 
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         token.initialize(p);
 
         assertEq(token.logo(), LOGO_URI);
@@ -889,8 +889,8 @@ contract ArkTaxTokenTest is Test {
     /// @dev The clone trap again, applied to the new string. Two clones off one
     ///      implementation must not share artwork.
     function test_logo_clonesDoNotShareIt() public {
-        ArkTaxToken a = ArkTaxToken(payable(Clones.clone(address(impl))));
-        ArkTaxToken b = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken a = ArgusTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken b = ArgusTaxToken(payable(Clones.clone(address(impl))));
 
         InitParams memory pa = _params(500, 500, 0, address(tracker));
         pa.logoURI = "ipfs://alpha";
@@ -918,7 +918,7 @@ contract ArkTaxTokenTest is Test {
     ///      `""` costs about 2.8k for the cold slot touch and the zero-write, and
     ///      a creator who supplies no art still pays it. Add 2.8k to each delta
     ///      for the cost of the field against a build that does not have it, which
-    ///      is the number {ArkPortal-TokenMeta} quotes.
+    ///      is the number {ArgusPortal-TokenMeta} quotes.
     ///
     ///      Length is the whole story, and it is a STEP function, not a slope.
     ///      Solidity packs a string of 31 bytes or fewer into a single slot with
@@ -950,17 +950,17 @@ contract ArkTaxTokenTest is Test {
         assertGt(cidV1 - empty, 65_000);
         assertLt(cidV1 - empty, 110_000);
 
-        // The headline. `AUDIT-MAINNET.md` records a real `ArkPortal.launch()`
+        // The headline. `AUDIT-MAINNET.md` records a real `ArgusPortal.launch()`
         // on Arc at 6.44M to 6.63M gas, so hold the worst case under 2% of the
         // cheaper end of that. NOT the 11M figure in the same document: that one
-        // is the whole 15-transaction `DeployArk` infrastructure sequence, paid
+        // is the whole 15-transaction `DeployArgus` infrastructure sequence, paid
         // once, not per launch.
         assertLt(cidV1 - empty, 6_440_000 / 50);
     }
 
     /// @dev Gas consumed by one clone's `initialize` with the given artwork.
     function _initGas(string memory logoURI) private returns (uint256) {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         InitParams memory p = _params(500, 500, 0, address(tracker));
         p.logoURI = logoURI;
 
@@ -974,42 +974,42 @@ contract ArkTaxTokenTest is Test {
     // -----------------------------------------------------------------------
 
     function test_setMainPool_onlyPortal() public {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
         MockV3Pool p = new MockV3Pool(address(t), true, _sqrtPriceX96(true), 1e18);
 
-        vm.expectRevert(ArkErrors.OnlyPortal.selector);
+        vm.expectRevert(ArgusErrors.OnlyPortal.selector);
         t.setMainPool(address(p));
     }
 
     function test_setMainPool_isOneShot() public {
         MockV3Pool p2 = new MockV3Pool(address(token), true, _sqrtPriceX96(true), 1e18);
         vm.prank(PORTAL);
-        vm.expectRevert(ArkErrors.PoolAlreadySet.selector);
+        vm.expectRevert(ArgusErrors.PoolAlreadySet.selector);
         token.setMainPool(address(p2));
     }
 
     /// @dev A pool against anything but Arc's native-USDC view would mis-scale
     ///      every proceeds figure by 1e12, silently.
     function test_setMainPool_rejectsNonUsdcPair() public {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
         MockV3Pool wrong = new MockV3Pool(address(this), true, _sqrtPriceX96(true), 1e18);
 
         vm.prank(PORTAL);
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         t.setMainPool(address(wrong));
     }
 
     function test_graduate_requiresPoolAndPortal() public {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
 
         vm.prank(PORTAL);
-        vm.expectRevert(ArkErrors.PoolNotSet.selector);
+        vm.expectRevert(ArgusErrors.PoolNotSet.selector);
         t.graduate();
 
-        vm.expectRevert(ArkErrors.OnlyPortal.selector);
+        vm.expectRevert(ArgusErrors.OnlyPortal.selector);
         t.graduate();
     }
 
@@ -1025,11 +1025,11 @@ contract ArkTaxTokenTest is Test {
         assertEq(sellBps, 300);
 
         vm.prank(CREATOR);
-        vm.expectRevert(ArkErrors.TaxesNotDownOnly.selector);
+        vm.expectRevert(ArgusErrors.TaxesNotDownOnly.selector);
         token.reduceTaxes(401, 300);
 
         vm.prank(CREATOR);
-        vm.expectRevert(ArkErrors.TaxesNotDownOnly.selector);
+        vm.expectRevert(ArgusErrors.TaxesNotDownOnly.selector);
         token.reduceTaxes(400, 301);
     }
 
@@ -1046,7 +1046,7 @@ contract ArkTaxTokenTest is Test {
 
     function test_reduceTaxes_onlyOwner() public {
         vm.prank(ALICE);
-        vm.expectRevert(ArkErrors.OnlyOwner.selector);
+        vm.expectRevert(ArgusErrors.OnlyOwner.selector);
         token.reduceTaxes(0, 0);
     }
 
@@ -1056,11 +1056,11 @@ contract ArkTaxTokenTest is Test {
         assertEq(token.owner(), address(0));
 
         vm.prank(CREATOR);
-        vm.expectRevert(ArkErrors.OnlyOwner.selector);
+        vm.expectRevert(ArgusErrors.OnlyOwner.selector);
         token.reduceTaxes(0, 0);
 
         vm.prank(CREATOR);
-        vm.expectRevert(ArkErrors.OnlyOwner.selector);
+        vm.expectRevert(ArgusErrors.OnlyOwner.selector);
         token.renounce();
     }
 
@@ -1094,7 +1094,7 @@ contract ArkTaxTokenTest is Test {
     function test_revertingTracker_buysAndSellsStillSucceed() public {
         RevertingTracker bad = new RevertingTracker();
         processor = new MockTaxProcessor();
-        token = ArkTaxToken(payable(Clones.clone(address(impl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(impl))));
         pool = new MockV3Pool(
             address(token), true, _sqrtPriceX96(true), uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6))
         );
@@ -1109,7 +1109,7 @@ contract ArkTaxTokenTest is Test {
         vm.stopPrank();
 
         vm.expectEmit(true, false, false, false, address(token));
-        emit ArkTaxToken.ShareSyncFailed(ALICE);
+        emit ArgusTaxToken.ShareSyncFailed(ALICE);
         vm.prank(address(pool));
         token.transfer(ALICE, 1_000_000e18);
         assertEq(token.accumulatedTax(), 50_000e18, "buy still taxed");
@@ -1129,7 +1129,7 @@ contract ArkTaxTokenTest is Test {
     function test_gasBurningTracker_cannotGriefTrades() public {
         GasBurningTracker bad = new GasBurningTracker();
         processor = new MockTaxProcessor();
-        token = ArkTaxToken(payable(Clones.clone(address(impl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(impl))));
         pool = new MockV3Pool(
             address(token), true, _sqrtPriceX96(true), uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6))
         );
@@ -1159,7 +1159,7 @@ contract ArkTaxTokenTest is Test {
     function test_trackerReenteringSwapBack_cannotBreakTheTrade() public {
         ReenteringTracker bad = new ReenteringTracker();
         processor = new MockTaxProcessor();
-        token = ArkTaxToken(payable(Clones.clone(address(impl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(impl))));
         bad.setToken(address(token));
         pool = new MockV3Pool(
             address(token), true, _sqrtPriceX96(true), uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6))
@@ -1212,7 +1212,7 @@ contract ArkTaxTokenTest is Test {
     function test_trackerWithoutSyncPool_cannotFailTheLaunch() public {
         RevertingTracker noSync = new RevertingTracker();
         processor = new MockTaxProcessor();
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         MockV3Pool p = new MockV3Pool(address(t), true, _sqrtPriceX96(true), 1e18);
         t.initialize(_params(500, 500, 0, address(noSync)));
 
@@ -1234,9 +1234,9 @@ contract ArkTaxTokenTest is Test {
         uint256 potBefore = token.accumulatedTax();
 
         vm.prank(address(pool));
-        token.transfer(ArkConstants.DEAD, amount);
+        token.transfer(ArgusConstants.DEAD, amount);
 
-        assertEq(token.balanceOf(ArkConstants.DEAD), amount, "burn was skimmed");
+        assertEq(token.balanceOf(ArgusConstants.DEAD), amount, "burn was skimmed");
         assertEq(token.accumulatedTax(), potBefore, "buyback paid buy tax");
     }
 
@@ -1255,14 +1255,14 @@ contract ArkTaxTokenTest is Test {
 
     function test_swapBack_belowThresholdReverts() public {
         _fundAccumulator(token.swapBackThreshold() - 1);
-        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        vm.expectRevert(ArgusErrors.BelowSwapBackThreshold.selector);
         token.swapBack();
     }
 
     function test_swapBack_beforeGraduationReverts() public {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
-        vm.expectRevert(ArkErrors.PoolNotSet.selector);
+        vm.expectRevert(ArgusErrors.PoolNotSet.selector);
         t.swapBack();
     }
 
@@ -1278,7 +1278,7 @@ contract ArkTaxTokenTest is Test {
         assertEq(token.accumulatedTax(), 0, "pot not drained");
         assertEq(token.balanceOf(address(token)), 0);
 
-        uint256 bounty = (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
+        uint256 bounty = (proceeds * ArgusConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
         assertEq(KEEPER.balance - keeperBefore, bounty, "bounty");
         assertEq(processor.receivedNative18(), proceeds - bounty, "processor share");
         assertEq(address(token).balance, 0, "token should hold no native afterwards");
@@ -1290,11 +1290,11 @@ contract ArkTaxTokenTest is Test {
     function test_swapBack_proceedsAreExactlyOneE12Multiples() public {
         _fundAccumulator(5_000_000e18);
         uint256 proceeds = token.swapBack();
-        assertTrue(ArkUnits.isRepresentable(proceeds), "proceeds are not a 1e12 multiple");
+        assertTrue(ArgusUnits.isRepresentable(proceeds), "proceeds are not a 1e12 multiple");
     }
 
     function test_swapBack_worksWhenTheTokenIsToken1() public {
-        arkIsToken0 = false;
+        argusIsToken0 = false;
         _launch(500, 500, 0);
         assertFalse(token.tokenIsToken0());
 
@@ -1308,7 +1308,7 @@ contract ArkTaxTokenTest is Test {
     function test_swapBack_fillFloorRejectsABadFill() public {
         _fundAccumulator(5_000_000e18);
         pool.setHaircutBps(8_400); // just under the 85% floor
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         token.swapBack();
     }
 
@@ -1326,7 +1326,7 @@ contract ArkTaxTokenTest is Test {
     function test_swapBack_rejectsAPartialFill() public {
         _fundAccumulator(5_000_000e18);
         pool.setFillBps(5_000);
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         token.swapBack();
     }
 
@@ -1388,7 +1388,7 @@ contract ArkTaxTokenTest is Test {
         pool.setSwapLiquidity(reported / 50);
         _fundAccumulator(45_000_000e18);
 
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         token.swapBack();
 
         uint256 potBefore = token.accumulatedTax();
@@ -1421,13 +1421,13 @@ contract ArkTaxTokenTest is Test {
 
     function test_swapBack_sizedCallStillRequiresTheThreshold() public {
         _fundAccumulator(token.swapBackThreshold() - 1);
-        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        vm.expectRevert(ArgusErrors.BelowSwapBackThreshold.selector);
         token.swapBack(1_000e18, 0);
     }
 
     function test_swapBack_zeroSizeReverts() public {
         _fundAccumulator(5_000_000e18);
-        vm.expectRevert(ArkErrors.NothingToSwapBack.selector);
+        vm.expectRevert(ArgusErrors.NothingToSwapBack.selector);
         token.swapBack(0, 0);
     }
 
@@ -1448,11 +1448,11 @@ contract ArkTaxTokenTest is Test {
     }
 
     function test_swapCallback_rejectsUnexpectedCaller() public {
-        vm.expectRevert(ArkErrors.UnexpectedCallback.selector);
+        vm.expectRevert(ArgusErrors.UnexpectedCallback.selector);
         token.uniswapV3SwapCallback(1e18, -1e6, "");
 
         vm.prank(address(pool));
-        vm.expectRevert(ArkErrors.UnexpectedCallback.selector);
+        vm.expectRevert(ArgusErrors.UnexpectedCallback.selector);
         token.uniswapV3SwapCallback(1e18, -1e6, "");
     }
 
@@ -1463,7 +1463,7 @@ contract ArkTaxTokenTest is Test {
         _fundAccumulator(5_000_000e18);
 
         uint256 proceeds = token.swapBack();
-        uint256 bounty = (proceeds * ArkConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
+        uint256 bounty = (proceeds * ArgusConstants.SWAPBACK_BOUNTY_BPS) / 10_000;
         assertEq(processor.receivedNative18(), proceeds + 7e18 - bounty, "stranded native stuck");
         assertEq(address(token).balance, 0);
     }
@@ -1497,7 +1497,7 @@ contract ArkTaxTokenTest is Test {
         processor.setDispatchReverts(true);
 
         vm.expectEmit(false, false, false, false, address(token));
-        emit ArkTaxToken.DispatchFailed();
+        emit ArgusTaxToken.DispatchFailed();
         uint256 proceeds = token.swapBack();
 
         assertGt(proceeds, 0, "swap-back must still succeed");
@@ -1510,7 +1510,7 @@ contract ArkTaxTokenTest is Test {
         // 5M tokens at the fixture's $0.0001 is about $500 of value.
         _fundAccumulator(5_000_000e18);
 
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         token.swapBack(type(uint256).max, 1_000e18);
 
         uint256 proceeds = token.swapBack(type(uint256).max, 100e18);
@@ -1523,7 +1523,7 @@ contract ArkTaxTokenTest is Test {
         _fundAccumulator(5_000_000e18);
         pool.setHaircutBps(8_400); // under the fill floor
 
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         token.swapBack(type(uint256).max, 0);
     }
 
@@ -1537,7 +1537,7 @@ contract ArkTaxTokenTest is Test {
     ///      itself: the fixture pool holds 800M tokens against $80k, so a token
     ///      is worth $0.0001 and $10 is 100,000 tokens.
     function test_trigger_firesAtTenDollarsOfValue() public view {
-        uint256 expected = (ArkConstants.MIN_SWAPBACK_VALUE_USDC6 * POOL_TOKENS) / POOL_USDC6;
+        uint256 expected = (ArgusConstants.MIN_SWAPBACK_VALUE_USDC6 * POOL_TOKENS) / POOL_USDC6;
         assertEq(expected, 100_000e18, "fixture arithmetic drifted");
         assertApproxEqRel(token.swapBackThreshold(), expected, 1e15, "trigger is not $10");
     }
@@ -1566,7 +1566,7 @@ contract ArkTaxTokenTest is Test {
         uint256 threshold = token.swapBackThreshold();
 
         _fundAccumulator(threshold - 1);
-        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        vm.expectRevert(ArgusErrors.BelowSwapBackThreshold.selector);
         token.swapBack();
 
         _fundAccumulator(1);
@@ -1582,14 +1582,14 @@ contract ArkTaxTokenTest is Test {
         assertEq(token.swapBackThreshold(), token.minSwapBackTokens(), "floor did not bind");
 
         _fundAccumulator(token.minSwapBackTokens() - 1);
-        vm.expectRevert(ArkErrors.BelowSwapBackThreshold.selector);
+        vm.expectRevert(ArgusErrors.BelowSwapBackThreshold.selector);
         token.swapBack();
     }
 
-    /// @dev A batch reader sweeping every Ark token must not blow up on one that
+    /// @dev A batch reader sweeping every Argus token must not blow up on one that
     ///      has not graduated, so this sentinels rather than reverting.
     function test_trigger_returnsSentinelBeforeAPoolIsSet() public {
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(impl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(impl))));
         t.initialize(_params(500, 500, 0, address(tracker)));
         assertEq(t.swapBackThreshold(), type(uint256).max, "should sentinel, not revert");
     }
@@ -1640,7 +1640,7 @@ contract ArkTaxTokenTest is Test {
         }
 
         address[7] memory holders =
-            [ALICE, BOB, PORTAL, address(pool), address(token), address(processor), ArkConstants.DEAD];
+            [ALICE, BOB, PORTAL, address(pool), address(token), address(processor), ArgusConstants.DEAD];
         uint256 sum;
         for (uint256 i; i < holders.length; ++i) {
             sum += token.balanceOf(holders[i]);

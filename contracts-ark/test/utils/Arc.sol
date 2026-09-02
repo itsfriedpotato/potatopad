@@ -21,7 +21,7 @@ library Arc {
     address internal constant UNIVERSAL_ROUTER = 0x49423aaE94f2daECA4fFc10F68b249160382e596;
 
     /// @dev The quote token: an ERC-20 view onto the native USDC balance, at 6
-    ///      decimals. See {ArkUnits}.
+    ///      decimals. See {ArgusUnits}.
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
 
     /// @dev SwapRouter02.WETH9() points here, and it is a 53-byte stub that

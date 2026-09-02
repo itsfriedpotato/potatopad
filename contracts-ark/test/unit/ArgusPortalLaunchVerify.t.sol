@@ -5,32 +5,32 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 
-import {MockFactory, MockNPM, MockNativeUsdc, MockPool} from "./ArkPortal.t.sol";
+import {MockFactory, MockNPM, MockNativeUsdc, MockPool} from "./ArgusPortal.t.sol";
 
 /// @title Second-opinion probes on the launch/curve lens.
 ///
 /// @dev Written to CHECK another agent's report in
-///      `test/unit/ArkPortalLaunchAttack.t.sol`, not to re-run it. Two of the
+///      `test/unit/ArgusPortalLaunchAttack.t.sol`, not to re-run it. Two of the
 ///      three tests here exist to bound a claim that file makes more strongly
 ///      than the code supports; the third is the control that makes its headline
 ///      finding precise rather than merely loud.
 ///
 ///      Read-only with respect to `src/`.
-contract ArkPortalLaunchVerifyTest is Test {
+contract ArgusPortalLaunchVerifyTest is Test {
     uint256 private constant SUPPLY = 1_000_000_000e18;
     uint256 private constant START_FDV = 2_500e6;
     uint256 private constant BOND_FDV = 69_000e6;
@@ -38,7 +38,7 @@ contract ArkPortalLaunchVerifyTest is Test {
 
     address private constant TREASURY = address(0x7EA5);
 
-    ArkPortal private portal;
+    ArgusPortal private portal;
     MockFactory private factory;
     MockNPM private npm;
 
@@ -48,19 +48,19 @@ contract ArkPortalLaunchVerifyTest is Test {
     address private lockerImpl;
 
     function setUp() public {
-        vm.etch(ArkUnits.USDC, address(new MockNativeUsdc()).code);
-        vm.allowCheatcodes(ArkUnits.USDC);
-        vm.label(ArkUnits.USDC, "ArcUSDC");
+        vm.etch(ArgusUnits.USDC, address(new MockNativeUsdc()).code);
+        vm.allowCheatcodes(ArgusUnits.USDC);
+        vm.label(ArgusUnits.USDC, "ArcUSDC");
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         factory = new MockFactory();
         npm = new MockNPM(factory);
 
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(address(factory)),
             INonfungiblePositionManager(address(npm)),
             tokenImpl,
@@ -99,7 +99,7 @@ contract ArkPortalLaunchVerifyTest is Test {
         returns (LaunchParams memory)
     {
         return LaunchParams({
-            name: "Ark Verify",
+            name: "Argus Verify",
             symbol: "ARKV",
             totalSupply: supply,
             startFdvUsdc6: startFdv,
@@ -116,7 +116,7 @@ contract ArkPortalLaunchVerifyTest is Test {
         for (uint256 i; i < 4_000; ++i) {
             bytes32 s = bytes32(i);
             address predicted = portal.predictToken(creator, s);
-            if ((uint160(predicted) < uint160(ArkUnits.USDC)) == wantTokenIsToken0) return s;
+            if ((uint160(predicted) < uint160(ArgusUnits.USDC)) == wantTokenIsToken0) return s;
         }
         revert("no salt found for that ordering");
     }
@@ -141,10 +141,10 @@ contract ArkPortalLaunchVerifyTest is Test {
         // about 3.1% of supply at a $2,500 opening FDV, so the Portal's own swap
         // trips the cap and the whole launch reverts. Note the cap does not
         // clamp: it kills the launch.
-        vm.deal(eoa, ArkUnits.toNative18(80e6));
+        vm.deal(eoa, ArgusUnits.toNative18(80e6));
         vm.prank(eoa);
-        vm.expectRevert(ArkPortal.DevBuyExceedsCap.selector);
-        portal.launch{value: ArkUnits.toNative18(80e6)}(p, _meta(), salt);
+        vm.expectRevert(ArgusPortal.DevBuyExceedsCap.selector);
+        portal.launch{value: ArgusUnits.toNative18(80e6)}(p, _meta(), salt);
     }
 
     /// @dev And the second half of the control: the same $80, spent one
@@ -162,10 +162,10 @@ contract ArkPortalLaunchVerifyTest is Test {
         (,,,,, address pool,,,,) = portal.launches(token);
 
         Buyer buyer = new Buyer();
-        vm.deal(address(buyer), ArkUnits.toNative18(80e6));
+        vm.deal(address(buyer), ArgusUnits.toNative18(80e6));
         buyer.buy(pool, false, 80e6);
 
-        uint256 bps = (IERC20(token).balanceOf(address(buyer)) * ArkConstants.BPS) / SUPPLY;
+        uint256 bps = (IERC20(token).balanceOf(address(buyer)) * ArgusConstants.BPS) / SUPPLY;
         emit log_named_uint("third party, $80, next tx, supply bps", bps);
         assertGt(bps, DEV_BUY_MAX_BPS, "a plain buyer did not clear the cap");
     }
@@ -244,7 +244,7 @@ contract ArkPortalLaunchVerifyTest is Test {
         uint256 deadBefore = 0;
         vm.prank(creator);
         try portal.launch(p, _meta(), salt) returns (address token) {
-            residue = IERC20(token).balanceOf(ArkConstants.DEAD) - deadBefore;
+            residue = IERC20(token).balanceOf(ArgusConstants.DEAD) - deadBefore;
             return (true, residue, supply / 1000);
         } catch {
             return (false, 0, supply / 1000);
@@ -254,7 +254,7 @@ contract ArkPortalLaunchVerifyTest is Test {
 
 /// @dev A plain buyer. Pays the pool the Arc way: an ERC-20 `transfer` on the
 ///      6-decimal view of its own native balance, which is what the Portal's own
-///      callback does at `src/ArkPortal.sol:700`.
+///      callback does at `src/ArgusPortal.sol:700`.
 contract Buyer {
     address private _pool;
 
@@ -272,6 +272,6 @@ contract Buyer {
         int256 owed = amount0Delta > 0 ? amount0Delta : amount1Delta;
         require(owed > 0, "nothing owed");
         // forge-lint: disable-next-line(unsafe-typecast)
-        IERC20(ArkUnits.USDC).transfer(msg.sender, uint256(owed));
+        IERC20(ArgusUnits.USDC).transfer(msg.sender, uint256(owed));
     }
 }

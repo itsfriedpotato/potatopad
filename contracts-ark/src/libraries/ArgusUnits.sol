@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-/// @title ArkUnits
+/// @title ArgusUnits
 /// @notice The one place that knows Arc's native asset has two decimal scales.
 ///
 /// Arc's gas token IS USDC, and it is reachable two ways that are the SAME
@@ -29,7 +29,7 @@ pragma solidity 0.8.24;
 /// Amounts carry their scale in the name everywhere in this codebase:
 /// `...Native18` or `...Usdc6`. A wrong scale is otherwise invisible and will
 /// pass a test that is wrong in the same direction.
-library ArkUnits {
+library ArgusUnits {
     /// @dev Arc's ERC-20 view onto the native USDC balance. 6 decimals.
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
 

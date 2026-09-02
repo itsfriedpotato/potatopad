@@ -7,15 +7,15 @@ import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
 import {INonfungiblePositionManager, IUniswapV3Factory} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
-import {ArkConstants, ArkErrors, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, ArgusErrors, TaxConfig} from "../../src/types/ArgusTypes.sol";
 
 interface IUniswapV3SwapCallback {
     function uniswapV3SwapCallback(int256, int256, bytes calldata) external;
@@ -44,11 +44,11 @@ contract MockNativeUsdc {
     error InsufficientBalance(address from, uint256 have, uint256 want);
 
     function balanceOf(address account) external view returns (uint256) {
-        return account.balance / ArkUnits.SCALE;
+        return account.balance / ArgusUnits.SCALE;
     }
 
     function transfer(address to, uint256 amountUsdc6) external returns (bool) {
-        uint256 amountNative18 = amountUsdc6 * ArkUnits.SCALE;
+        uint256 amountNative18 = amountUsdc6 * ArgusUnits.SCALE;
         uint256 have = msg.sender.balance;
         if (have < amountNative18) revert InsufficientBalance(msg.sender, have, amountNative18);
         // Debit first, then re-read, or a self-transfer mints from nothing.
@@ -150,7 +150,7 @@ contract MockPool {
         // Pay out first, then demand payment in the callback: the real ordering.
         // The mock only ever sells the launched token, which is the only
         // direction the Portal swaps in.
-        require((zeroForOne ? token1 : token0) != ArkUnits.USDC, "mock only sells the token");
+        require((zeroForOne ? token1 : token0) != ArgusUnits.USDC, "mock only sells the token");
         IERC20(zeroForOne ? token1 : token0).transfer(recipient, amountOut);
 
         uint256 before = _held(zeroForOne ? token0 : token1);
@@ -213,7 +213,7 @@ contract MockPool {
 
     function _held(address t) private view returns (uint256) {
         return
-            t == ArkUnits.USDC ? address(this).balance / ArkUnits.SCALE : IERC20(t).balanceOf(address(this));
+            t == ArgusUnits.USDC ? address(this).balance / ArgusUnits.SCALE : IERC20(t).balanceOf(address(this));
     }
 
     receive() external payable {}
@@ -392,7 +392,7 @@ contract MockNPM {
                                  TESTS
 //////////////////////////////////////////////////////////////////////////*/
 
-contract ArkPortalTest is Test {
+contract ArgusPortalTest is Test {
     /// @dev Redeclared locally: `expectEmit` needs an event in this file's scope.
     event Bonded(address indexed token, address indexed pool, uint256 positionId);
 
@@ -403,7 +403,7 @@ contract ArkPortalTest is Test {
     address private constant CREATOR = address(0xC0FFEE);
     address private constant TREASURY = address(0x7EA5);
 
-    ArkPortal private portal;
+    ArgusPortal private portal;
     MockFactory private factory;
     MockNPM private npm;
 
@@ -416,19 +416,19 @@ contract ArkPortalTest is Test {
         // Arc's quote asset, at its real address. Everything downstream - the
         // pool's pair check, the token's `setMainPool`, the locker's bind - keys
         // off this exact address.
-        vm.etch(ArkUnits.USDC, address(new MockNativeUsdc()).code);
-        vm.allowCheatcodes(ArkUnits.USDC);
-        vm.label(ArkUnits.USDC, "ArcUSDC");
+        vm.etch(ArgusUnits.USDC, address(new MockNativeUsdc()).code);
+        vm.allowCheatcodes(ArgusUnits.USDC);
+        vm.label(ArgusUnits.USDC, "ArcUSDC");
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         factory = new MockFactory();
         npm = new MockNPM(factory);
 
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(address(factory)),
             INonfungiblePositionManager(address(npm)),
             tokenImpl,
@@ -459,7 +459,7 @@ contract ArkPortalTest is Test {
 
     function _params(uint16 dividendBps) private pure returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Test",
+            name: "Argus Test",
             symbol: "ARKT",
             totalSupply: SUPPLY,
             startFdvUsdc6: START_FDV,
@@ -481,11 +481,11 @@ contract ArkPortalTest is Test {
         return _saltForOn(portal, wantTokenIsToken0);
     }
 
-    function _saltForOn(ArkPortal p, bool wantTokenIsToken0) private view returns (bytes32) {
+    function _saltForOn(ArgusPortal p, bool wantTokenIsToken0) private view returns (bytes32) {
         for (uint256 i; i < 4_000; ++i) {
             bytes32 s = bytes32(i);
             address predicted = p.predictToken(CREATOR, s);
-            if ((uint160(predicted) < uint160(ArkUnits.USDC)) == wantTokenIsToken0) return s;
+            if ((uint160(predicted) < uint160(ArgusUnits.USDC)) == wantTokenIsToken0) return s;
         }
         revert("no salt found for that ordering");
     }
@@ -494,8 +494,8 @@ contract ArkPortalTest is Test {
     ///      only way to reach a dev buy large enough to hit the bond tick and so
     ///      the only way to exercise a PARTIAL fill. At the 2% cap the cap always
     ///      trips first, and the refund branch would never run under test.
-    function _uncappedPortal() private returns (ArkPortal) {
-        return new ArkPortal(
+    function _uncappedPortal() private returns (ArgusPortal) {
+        return new ArgusPortal(
             IUniswapV3Factory(address(factory)),
             INonfungiblePositionManager(address(npm)),
             tokenImpl,
@@ -505,7 +505,7 @@ contract ArkPortalTest is Test {
             TREASURY,
             100,
             5_000,
-            ArkConstants.BPS
+            ArgusConstants.BPS
         );
     }
 
@@ -517,10 +517,10 @@ contract ArkPortalTest is Test {
         if (devBuyNative18 != 0) vm.deal(CREATOR, devBuyNative18);
         vm.prank(CREATOR);
         token = portal.launch{value: devBuyNative18}(_params(dividendBps), _meta(), salt);
-        assertEq(uint160(token) < uint160(ArkUnits.USDC), tokenIsToken0, "launched on the wrong side of USDC");
+        assertEq(uint160(token) < uint160(ArgusUnits.USDC), tokenIsToken0, "launched on the wrong side of USDC");
     }
 
-    function _launchOf(address token) private view returns (ArkPortal.Launch memory l) {
+    function _launchOf(address token) private view returns (ArgusPortal.Launch memory l) {
         (
             address creator,
             int24 tickStart,
@@ -533,7 +533,7 @@ contract ArkPortalTest is Test {
             address locker,
             uint256 positionId
         ) = portal.launches(token);
-        l = ArkPortal.Launch({
+        l = ArgusPortal.Launch({
             creator: creator,
             tickStart: tickStart,
             tickBond: tickBond,
@@ -563,10 +563,10 @@ contract ArkPortalTest is Test {
     ///      quote". A launch that consumed quote is a launch the creator paid
     ///      for, and the whole premise is that they did not.
     function _assertSingleSided(address token) private view {
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
         assertEq(l.pool.balance, 0, "pool holds quote: the launch was not single-sided");
-        assertEq(IERC20(ArkUnits.USDC).balanceOf(l.pool), 0, "pool holds quote through the ERC-20 view");
+        assertEq(IERC20(ArgusUnits.USDC).balanceOf(l.pool), 0, "pool holds quote through the ERC-20 view");
 
         // The supply went into the position, not into the Portal or the creator.
         assertEq(IERC20(token).balanceOf(address(portal)), 0, "portal kept tokens");
@@ -581,12 +581,12 @@ contract ArkPortalTest is Test {
     /// @dev The launch carries `imageURI` to two readers with nothing in common,
     ///      and this asserts they agree. The EVENT is the ordered feed our own
     ///      indexer follows. The GETTER is the only thing an explorer or a wallet
-    ///      that never heard of Ark can find, because they discover art by
+    ///      that never heard of Argus can find, because they discover art by
     ///      staticcalling `logo()` on the token.
     ///
     ///      Emitting and storing is therefore not duplication, and this test is
     ///      what stops a later "cleanup" from deleting one of them: drop the
-    ///      store and every Ark token renders as a blank monogram everywhere off
+    ///      store and every Argus token renders as a blank monogram everywhere off
     ///      our own site; drop the emit and our indexer has to backfill by
     ///      calling every token it has ever seen.
     ///
@@ -604,7 +604,7 @@ contract ArkPortalTest is Test {
         address token = portal.launch(_params(5_000), meta, salt);
 
         // Reader 1: the getter every third-party indexer probes.
-        assertEq(ArkTaxToken(payable(token)).logo(), art, "logo() does not carry the artwork");
+        assertEq(ArgusTaxToken(payable(token)).logo(), art, "logo() does not carry the artwork");
 
         // Reader 2: the log, decoded exactly as an indexer would.
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -620,7 +620,7 @@ contract ArkPortalTest is Test {
                 abi.decode(logs[i].data, (string, string, address, string, string, string, string));
             assertEq(imageURI, art, "event does not carry the artwork");
             // The whole claim, in one line.
-            assertEq(imageURI, ArkTaxToken(payable(token)).logo(), "event and getter disagree");
+            assertEq(imageURI, ArgusTaxToken(payable(token)).logo(), "event and getter disagree");
         }
         assertTrue(found, "no TokenCreated event");
     }
@@ -638,7 +638,7 @@ contract ArkPortalTest is Test {
             assertFalse(ok, sigs[i]);
         }
 
-        assertEq(ArkTaxToken(payable(token)).logo(), _meta().imageURI);
+        assertEq(ArgusTaxToken(payable(token)).logo(), _meta().imageURI);
     }
 
     /// @dev A creator who supplies no art launches fine, and `logo()` answers
@@ -652,8 +652,8 @@ contract ArkPortalTest is Test {
         vm.prank(CREATOR);
         address token = portal.launch(_params(5_000), meta, salt);
 
-        assertEq(ArkTaxToken(payable(token)).logo(), "");
-        assertEq(bytes(ArkTaxToken(payable(token)).logo()).length, 0);
+        assertEq(ArgusTaxToken(payable(token)).logo(), "");
+        assertEq(bytes(ArgusTaxToken(payable(token)).logo()).length, 0);
     }
 
     /// @dev Two launches from one Portal, off one token implementation, must not
@@ -668,9 +668,9 @@ contract ArkPortalTest is Test {
         address b = portal.launch(_params(5_000), metaB, bytes32(uint256(2)));
         vm.stopPrank();
 
-        assertEq(ArkTaxToken(payable(a)).logo(), "ipfs://alpha");
-        assertEq(ArkTaxToken(payable(b)).logo(), "ipfs://beta");
-        assertEq(ArkTaxToken(payable(tokenImpl)).logo(), "", "the implementation itself carries art");
+        assertEq(ArgusTaxToken(payable(a)).logo(), "ipfs://alpha");
+        assertEq(ArgusTaxToken(payable(b)).logo(), "ipfs://beta");
+        assertEq(ArgusTaxToken(payable(tokenImpl)).logo(), "", "the implementation itself carries art");
     }
 
     function test_Launch_PoolOpensExactlyAtTheStartTick_TokenIsToken0() public {
@@ -686,7 +686,7 @@ contract ArkPortalTest is Test {
     ///      non-zero quote amount, which is how a "single-sided" launch quietly
     ///      stops being one.
     function _assertOpensAtStartTick(address token) private view {
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
         (uint160 sqrtP, int24 tick,,,,,) = MockPool(payable(l.pool)).slot0();
         assertEq(tick, l.tickStart, "pool did not open at the start tick");
         assertEq(sqrtP, TickMath.getSqrtRatioAtTick(l.tickStart), "price is off the tick boundary");
@@ -711,10 +711,10 @@ contract ArkPortalTest is Test {
     ///      in dollars is a fall in pool terms. Getting it backwards makes
     ///      `bond()` satisfiable in the launch block.
     function test_Launch_BondTickSitsTheRightSideOfStart_BothOrderings() public {
-        ArkPortal.Launch memory a = _launchOf(_launch(true, 5_000, 0));
+        ArgusPortal.Launch memory a = _launchOf(_launch(true, 5_000, 0));
         assertTrue(a.tickBond > a.tickStart, "token0: bond tick must be above start");
 
-        ArkPortal.Launch memory b = _launchOf(_launch(false, 5_000, 0));
+        ArgusPortal.Launch memory b = _launchOf(_launch(false, 5_000, 0));
         assertTrue(b.tickBond < b.tickStart, "token1: bond tick must be below start");
     }
 
@@ -740,12 +740,12 @@ contract ArkPortalTest is Test {
     ///      admin.
     function _assertLockerHoldsThePosition(bool tokenIsToken0) private {
         address token = _launch(tokenIsToken0, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
         assertTrue(l.positionId != 0, "no position");
         assertEq(npm.ownerOf(l.positionId), l.locker, "position is not held by the locker");
 
-        ArkFeeLocker locker = ArkFeeLocker(payable(l.locker));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
         assertEq(locker.positionId(), l.positionId, "locker did not bind the position");
         assertEq(locker.token(), token, "locker bound the wrong token");
         assertEq(locker.pool(), l.pool, "locker bound the wrong pool");
@@ -757,15 +757,15 @@ contract ArkPortalTest is Test {
         assertEq(locker.quoteIsToken0(), !tokenIsToken0, "locker has the fee legs the wrong way round");
         assertEq(
             MockPool(payable(l.pool)).token0(),
-            tokenIsToken0 ? token : ArkUnits.USDC,
+            tokenIsToken0 ? token : ArgusUnits.USDC,
             "the pool did not sort the way the launch believed"
         );
     }
 
     function test_Launch_LockerIsTaxExemptSoFeesArriveWhole() public {
         address token = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
-        assertTrue(ArkTaxToken(payable(token)).isExempt(l.locker), "locker is not exempt");
+        ArgusPortal.Launch memory l = _launchOf(token);
+        assertTrue(ArgusTaxToken(payable(token)).isExempt(l.locker), "locker is not exempt");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -778,11 +778,11 @@ contract ArkPortalTest is Test {
     ///      can.
     function test_Launch_EveryCloneIsAlreadyInitialized() public {
         address token = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
         address[] memory exempt = new address[](0);
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
-        ArkTaxToken(payable(token))
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusTaxToken(payable(token))
             .initialize(
                 InitParams({
                     name: "x",
@@ -799,15 +799,15 @@ contract ArkPortalTest is Test {
                 })
             );
 
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
-        ArkTaxProcessor(payable(l.processor))
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusTaxProcessor(payable(l.processor))
             .initialize(address(this), address(this), address(this), 0, _cfg(5_000));
 
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
-        ArkDividendTracker(payable(l.tracker)).initialize(address(this), address(this), 0);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusDividendTracker(payable(l.tracker)).initialize(address(this), address(this), 0);
 
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
-        ArkFeeLocker(payable(l.locker))
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusFeeLocker(payable(l.locker))
             .initialize(INonfungiblePositionManager(address(npm)), address(this), address(this), 0);
     }
 
@@ -815,17 +815,17 @@ contract ArkPortalTest is Test {
     ///      implementation somebody else can claim is worth pinning.
     ///
     ///      TWO OF THE FOUR LOCK THEMSELVES AND TWO DO NOT, and the asymmetry is
-    ///      recorded here rather than hidden: {ArkTaxToken} and {ArkFeeLocker}
-    ///      set `_initialized` in their constructors; {ArkTaxProcessor} and
-    ///      {ArkDividendTracker} have no constructor at all, so a stranger can
+    ///      recorded here rather than hidden: {ArgusTaxToken} and {ArgusFeeLocker}
+    ///      set `_initialized` in their constructors; {ArgusTaxProcessor} and
+    ///      {ArgusDividendTracker} have no constructor at all, so a stranger can
     ///      initialize those two implementations. It is not exploitable through
     ///      the Portal - a clone delegatecalls the implementation's CODE and uses
     ///      its OWN storage, so whatever the implementation holds is never read -
     ///      but it is an inconsistency their owners should close.
     function test_Launch_ImplementationsThatLockThemselvesStayLocked() public {
         address[] memory exempt = new address[](0);
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
-        ArkTaxToken(payable(tokenImpl))
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusTaxToken(payable(tokenImpl))
             .initialize(
                 InitParams({
                     name: "x",
@@ -842,8 +842,8 @@ contract ArkPortalTest is Test {
                 })
             );
 
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
-        ArkFeeLocker(payable(lockerImpl))
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusFeeLocker(payable(lockerImpl))
             .initialize(INonfungiblePositionManager(address(npm)), address(this), address(this), 0);
     }
 
@@ -851,16 +851,16 @@ contract ArkPortalTest is Test {
     ///      names the other two.
     function test_Launch_ThePartsPointAtEachOther() public {
         address token = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
-        assertEq(ArkTaxToken(payable(token)).taxProcessor(), l.processor);
-        assertEq(ArkTaxToken(payable(token)).dividendTracker(), l.tracker);
-        assertEq(ArkTaxToken(payable(token)).portal(), address(portal));
-        assertEq(ArkTaxToken(payable(token)).owner(), CREATOR);
-        assertEq(ArkTaxProcessor(payable(l.processor)).token(), token);
-        assertEq(ArkTaxProcessor(payable(l.processor)).dividendTracker(), l.tracker);
-        assertEq(ArkDividendTracker(payable(l.tracker)).token(), token);
-        assertEq(ArkDividendTracker(payable(l.tracker)).taxProcessor(), l.processor);
+        assertEq(ArgusTaxToken(payable(token)).taxProcessor(), l.processor);
+        assertEq(ArgusTaxToken(payable(token)).dividendTracker(), l.tracker);
+        assertEq(ArgusTaxToken(payable(token)).portal(), address(portal));
+        assertEq(ArgusTaxToken(payable(token)).owner(), CREATOR);
+        assertEq(ArgusTaxProcessor(payable(l.processor)).token(), token);
+        assertEq(ArgusTaxProcessor(payable(l.processor)).dividendTracker(), l.tracker);
+        assertEq(ArgusDividendTracker(payable(l.tracker)).token(), token);
+        assertEq(ArgusDividendTracker(payable(l.tracker)).taxProcessor(), l.processor);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -869,26 +869,26 @@ contract ArkPortalTest is Test {
 
     function test_Launch_SkipsTheTrackerWhenDividendsAreOff() public {
         address token = _launch(true, 0, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
         assertEq(l.tracker, address(0), "a tracker was deployed for a dividend-free launch");
-        assertEq(ArkTaxToken(payable(token)).dividendTracker(), address(0), "token has a tracker");
+        assertEq(ArgusTaxToken(payable(token)).dividendTracker(), address(0), "token has a tracker");
         // The processor's `initialize` rejects address(0), so it gets the DEAD
         // sentinel. Unreachable: dividendBps is 0, so its dividend bucket can
         // never be non-zero and the only branch that calls this address is
         // guarded on exactly that.
         assertEq(
-            ArkTaxProcessor(payable(l.processor)).dividendTracker(),
-            ArkConstants.DEAD,
+            ArgusTaxProcessor(payable(l.processor)).dividendTracker(),
+            ArgusConstants.DEAD,
             "processor should hold the sentinel"
         );
-        assertEq(ArkTaxProcessor(payable(l.processor)).dividendBps(), 0);
-        (,, uint256 dividendBucket,) = ArkTaxProcessor(payable(l.processor)).buckets();
+        assertEq(ArgusTaxProcessor(payable(l.processor)).dividendBps(), 0);
+        (,, uint256 dividendBucket,) = ArgusTaxProcessor(payable(l.processor)).buckets();
         assertEq(dividendBucket, 0);
     }
 
     function test_Launch_DeploysTheTrackerWhenDividendsAreOn() public {
-        ArkPortal.Launch memory l = _launchOf(_launch(true, 5_000, 0));
+        ArgusPortal.Launch memory l = _launchOf(_launch(true, 5_000, 0));
         assertTrue(l.tracker != address(0), "no tracker for a dividend launch");
     }
 
@@ -934,13 +934,13 @@ contract ArkPortalTest is Test {
     ///      inverted price, and only the reversed ordering would show it.
     function _assertGraduatedAtLaunch(bool tokenIsToken0) private {
         address token = _launch(tokenIsToken0, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
-        assertTrue(ArkTaxToken(payable(token)).graduated(), "token did not graduate at launch");
-        assertEq(ArkTaxToken(payable(token)).mainPool(), l.pool, "main pool is not the launch pool");
+        assertTrue(ArgusTaxToken(payable(token)).graduated(), "token did not graduate at launch");
+        assertEq(ArgusTaxToken(payable(token)).mainPool(), l.pool, "main pool is not the launch pool");
         assertEq(l.tokenIsToken0, tokenIsToken0, "the Portal recorded the wrong ordering");
         assertEq(
-            ArkTaxToken(payable(token)).tokenIsToken0(),
+            ArgusTaxToken(payable(token)).tokenIsToken0(),
             l.tokenIsToken0,
             "token disagrees with the Portal about the ordering"
         );
@@ -949,11 +949,11 @@ contract ArkPortalTest is Test {
     function test_Launch_OnlyThePortalCanSetThePoolOrGraduate() public {
         address token = _launch(true, 5_000, 0);
         vm.prank(address(portal));
-        vm.expectRevert(ArkErrors.PoolAlreadySet.selector);
-        ArkTaxToken(payable(token)).setMainPool(address(0xdead));
+        vm.expectRevert(ArgusErrors.PoolAlreadySet.selector);
+        ArgusTaxToken(payable(token)).setMainPool(address(0xdead));
 
-        vm.expectRevert(ArkErrors.OnlyPortal.selector);
-        ArkTaxToken(payable(token)).graduate();
+        vm.expectRevert(ArgusErrors.OnlyPortal.selector);
+        ArgusTaxToken(payable(token)).graduate();
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -971,7 +971,7 @@ contract ArkPortalTest is Test {
     function _assertDevBuy(bool tokenIsToken0) private {
         uint256 sent = 20e18; // $20, comfortably under the 2%-of-supply cap
         address token = _launch(tokenIsToken0, 5_000, sent);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
 
         uint256 got = IERC20(token).balanceOf(CREATOR);
         assertTrue(got != 0, "dev buy delivered nothing");
@@ -982,7 +982,7 @@ contract ArkPortalTest is Test {
         // only ever saw the 6-decimal view.
         uint256 spent = sent - CREATOR.balance;
         assertEq(l.pool.balance, spent, "the pool did not receive what the creator spent");
-        assertTrue(ArkUnits.isRepresentable(spent), "spend is not 1e12-clean");
+        assertTrue(ArgusUnits.isRepresentable(spent), "spend is not 1e12-clean");
         assertEq(address(portal).balance, 0, "the Portal kept quote");
         assertEq(IERC20(token).balanceOf(address(portal)), 0, "the Portal kept tokens");
 
@@ -1003,7 +1003,7 @@ contract ArkPortalTest is Test {
         bytes32 salt = _saltFor(true);
         vm.deal(CREATOR, 2_000e18);
         vm.prank(CREATOR);
-        vm.expectRevert(ArkPortal.DevBuyExceedsCap.selector);
+        vm.expectRevert(ArgusPortal.DevBuyExceedsCap.selector);
         portal.launch{value: 2_000e18}(_params(5_000), _meta(), salt);
     }
 
@@ -1011,7 +1011,7 @@ contract ArkPortalTest is Test {
         bytes32 salt = _saltFor(false);
         vm.deal(CREATOR, 2_000e18);
         vm.prank(CREATOR);
-        vm.expectRevert(ArkPortal.DevBuyExceedsCap.selector);
+        vm.expectRevert(ArgusPortal.DevBuyExceedsCap.selector);
         portal.launch{value: 2_000e18}(_params(5_000), _meta(), salt);
     }
 
@@ -1020,7 +1020,7 @@ contract ArkPortalTest is Test {
     /// @dev THE REFUND BRANCH. A dev buy big enough to reach the bond tick is
     ///      clamped by the price limit, so the pool takes only part of the input
     ///      and the rest has to come back. Nothing smaller reaches it: the clamp
-    ///      sells roughly 80% of supply, so under any sane {ArkPortal-devBuyMaxBps}
+    ///      sells roughly 80% of supply, so under any sane {ArgusPortal-devBuyMaxBps}
     ///      the cap trips first and this path is unreachable. Hence the second,
     ///      uncapped Portal.
     ///
@@ -1037,7 +1037,7 @@ contract ArkPortalTest is Test {
     }
 
     function _assertPartialFillRefund(bool tokenIsToken0) private {
-        ArkPortal open = _uncappedPortal();
+        ArgusPortal open = _uncappedPortal();
         bytes32 salt = _saltForOn(open, tokenIsToken0);
 
         uint256 sent = 20_000e18; // far more than the curve can absorb to the bond tick
@@ -1051,7 +1051,7 @@ contract ArkPortalTest is Test {
         assertGt(refunded, 0, "a clamped dev buy refunded nothing");
         assertEq(sent - refunded, pool.balance, "spend and refund do not account for what was sent");
         assertEq(address(open).balance, 0, "the Portal kept quote");
-        assertTrue(ArkUnits.isRepresentable(sent - refunded), "spend is not 1e12-clean");
+        assertTrue(ArgusUnits.isRepresentable(sent - refunded), "spend is not 1e12-clean");
 
         // The clamp landed exactly on the bond tick, in either ordering.
         (, int24 tick,,,,,) = MockPool(payable(pool)).slot0();
@@ -1082,12 +1082,12 @@ contract ArkPortalTest is Test {
     function test_DevBuy_RevertsWhenTheCreatorCannotTakeItsRefund() public {
         NativeRefuser refuser = new NativeRefuser();
         vm.deal(address(refuser), 1e11);
-        vm.expectRevert(ArkPortal.RefundFailed.selector);
+        vm.expectRevert(ArgusPortal.RefundFailed.selector);
         refuser.launch(portal, _params(5_000), _meta(), bytes32(uint256(1)), 1e11);
     }
 
     function test_Callback_RejectsAnyoneNotMidSwap() public {
-        vm.expectRevert(ArkPortal.UnexpectedCallback.selector);
+        vm.expectRevert(ArgusPortal.UnexpectedCallback.selector);
         portal.uniswapV3SwapCallback(1, 0, "");
     }
 
@@ -1098,14 +1098,14 @@ contract ArkPortalTest is Test {
     function test_Bond_RevertsBeforeTheTickIsCrossed_TokenIsToken0() public {
         address token = _launch(true, 5_000, 0);
         assertFalse(portal.bondable(token));
-        vm.expectRevert(ArkPortal.NotBonded.selector);
+        vm.expectRevert(ArgusPortal.NotBonded.selector);
         portal.bond(token);
     }
 
     function test_Bond_RevertsBeforeTheTickIsCrossed_TokenIsToken1() public {
         address token = _launch(false, 5_000, 0);
         assertFalse(portal.bondable(token));
-        vm.expectRevert(ArkPortal.NotBonded.selector);
+        vm.expectRevert(ArgusPortal.NotBonded.selector);
         portal.bond(token);
     }
 
@@ -1113,33 +1113,33 @@ contract ArkPortalTest is Test {
     ///      test would pass on an off-by-one comparison in either direction.
     function test_Bond_RevertsOneTickShort_BothOrderings() public {
         address a = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory la = _launchOf(a);
+        ArgusPortal.Launch memory la = _launchOf(a);
         MockPool(payable(la.pool)).setSqrtPriceX96(TickMath.getSqrtRatioAtTick(la.tickBond - 1));
         assertFalse(portal.bondable(a), "token0 bonded a tick early");
 
         address b = _launch(false, 5_000, 0);
-        ArkPortal.Launch memory lb = _launchOf(b);
+        ArgusPortal.Launch memory lb = _launchOf(b);
         MockPool(payable(lb.pool)).setSqrtPriceX96(TickMath.getSqrtRatioAtTick(lb.tickBond + 1));
         assertFalse(portal.bondable(b), "token1 bonded a tick early");
     }
 
     function test_Bond_LatchesAtTheTick_TokenIsToken0() public {
         address token = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
         MockPool(payable(l.pool)).setSqrtPriceX96(TickMath.getSqrtRatioAtTick(l.tickBond));
         _assertBonds(token, l);
     }
 
     function test_Bond_LatchesAtTheTick_TokenIsToken1() public {
         address token = _launch(false, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
         MockPool(payable(l.pool)).setSqrtPriceX96(TickMath.getSqrtRatioAtTick(l.tickBond));
         _assertBonds(token, l);
     }
 
-    function _assertBonds(address token, ArkPortal.Launch memory l) private {
+    function _assertBonds(address token, ArgusPortal.Launch memory l) private {
         assertTrue(portal.bondable(token), "not bondable at the bond tick");
-        assertEq(portal.curveProgressBps(token), ArkConstants.BPS, "progress should be complete");
+        assertEq(portal.curveProgressBps(token), ArgusConstants.BPS, "progress should be complete");
 
         vm.expectEmit(true, true, false, true, address(portal));
         emit Bonded(token, l.pool, l.positionId);
@@ -1148,7 +1148,7 @@ contract ArkPortalTest is Test {
         assertTrue(_launchOf(token).bonded, "flag did not latch");
         assertFalse(portal.bondable(token), "still bondable after bonding");
 
-        vm.expectRevert(ArkPortal.AlreadyBonded.selector);
+        vm.expectRevert(ArgusPortal.AlreadyBonded.selector);
         portal.bond(token);
     }
 
@@ -1157,7 +1157,7 @@ contract ArkPortalTest is Test {
     ///      observable change is a flag.
     function test_Bond_MovesNoFundsAndNoPosition() public {
         address token = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory l = _launchOf(token);
+        ArgusPortal.Launch memory l = _launchOf(token);
         MockPool(payable(l.pool)).setSqrtPriceX96(TickMath.getSqrtRatioAtTick(l.tickBond));
 
         uint256 poolTokens = IERC20(token).balanceOf(l.pool);
@@ -1173,14 +1173,14 @@ contract ArkPortalTest is Test {
     }
 
     function test_Bond_RevertsForAnUnknownToken() public {
-        vm.expectRevert(ArkPortal.UnknownToken.selector);
+        vm.expectRevert(ArgusPortal.UnknownToken.selector);
         portal.bond(address(0xBEEF));
         assertFalse(portal.bondable(address(0xBEEF)));
     }
 
     function test_CurveProgress_StartsAtZeroAndRises_BothOrderings() public {
         address a = _launch(true, 5_000, 0);
-        ArkPortal.Launch memory la = _launchOf(a);
+        ArgusPortal.Launch memory la = _launchOf(a);
         assertEq(portal.curveProgressBps(a), 0, "token0 starts above zero");
         MockPool(payable(la.pool))
             .setSqrtPriceX96(TickMath.getSqrtRatioAtTick((la.tickStart + la.tickBond) / 2));
@@ -1189,7 +1189,7 @@ contract ArkPortalTest is Test {
         assertLt(mid, 6_000);
 
         address b = _launch(false, 5_000, 0);
-        ArkPortal.Launch memory lb = _launchOf(b);
+        ArgusPortal.Launch memory lb = _launchOf(b);
         assertEq(portal.curveProgressBps(b), 0, "token1 starts above zero");
         MockPool(payable(lb.pool))
             .setSqrtPriceX96(TickMath.getSqrtRatioAtTick((lb.tickStart + lb.tickBond) / 2));
@@ -1206,7 +1206,7 @@ contract ArkPortalTest is Test {
         LaunchParams memory p = _params(5_000);
         p.bondFdvUsdc6 = p.startFdvUsdc6;
         vm.prank(CREATOR);
-        vm.expectRevert(ArkPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusPortal.InvalidConfig.selector);
         portal.launch(p, _meta(), bytes32(0));
     }
 
@@ -1217,19 +1217,19 @@ contract ArkPortalTest is Test {
         LaunchParams memory p = _params(5_000);
         p.bondFdvUsdc6 = p.startFdvUsdc6 + 1;
         vm.prank(CREATOR);
-        vm.expectRevert(ArkPortal.TickRangeInvalid.selector);
+        vm.expectRevert(ArgusPortal.TickRangeInvalid.selector);
         portal.launch(p, _meta(), bytes32(0));
     }
 
     function test_Launch_RevertsOnAZeroSupplyOrZeroFdv() public {
         LaunchParams memory p = _params(5_000);
         p.totalSupply = 0;
-        vm.expectRevert(ArkPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusPortal.InvalidConfig.selector);
         portal.launch(p, _meta(), bytes32(0));
 
         p = _params(5_000);
         p.startFdvUsdc6 = 0;
-        vm.expectRevert(ArkPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusPortal.InvalidConfig.selector);
         portal.launch(p, _meta(), bytes32(0));
     }
 
@@ -1241,7 +1241,7 @@ contract ArkPortalTest is Test {
         // The start tick depends on the ordering, the supply and the FDV - never
         // on the address - so a first token0-ordered launch tells us exactly
         // where the next one will be priced.
-        ArkPortal.Launch memory baseline = _launchOf(_launch(true, 5_000, 0));
+        ArgusPortal.Launch memory baseline = _launchOf(_launch(true, 5_000, 0));
         bytes32 salt = _saltFor(true);
 
         // One wei above the tick boundary: the tick still reads correctly, and
@@ -1249,7 +1249,7 @@ contract ArkPortalTest is Test {
         factory.setPreInitPrice(TickMath.getSqrtRatioAtTick(baseline.tickStart) + 1);
 
         vm.prank(CREATOR);
-        vm.expectRevert(ArkPortal.PoolMispriced.selector);
+        vm.expectRevert(ArgusPortal.PoolMispriced.selector);
         portal.launch(_params(5_000), _meta(), salt);
     }
 
@@ -1260,7 +1260,7 @@ contract ArkPortalTest is Test {
     function test_Launch_GrindsPastASquattedAddress() public {
         bytes32 salt = bytes32(uint256(7));
         address squatted = portal.predictToken(CREATOR, salt);
-        factory.createPool(squatted, ArkUnits.USDC, 10_000);
+        factory.createPool(squatted, ArgusUnits.USDC, 10_000);
 
         assertTrue(portal.predictToken(CREATOR, salt) != squatted, "grind did not move on");
 
@@ -1278,8 +1278,8 @@ contract ArkPortalTest is Test {
     }
 
     function test_Constructor_RejectsABrokenWiring() public {
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
-        new ArkPortal(
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
+        new ArgusPortal(
             IUniswapV3Factory(address(factory)),
             INonfungiblePositionManager(address(npm)),
             address(0),
@@ -1292,8 +1292,8 @@ contract ArkPortalTest is Test {
             200
         );
 
-        vm.expectRevert(ArkPortal.InvalidConfig.selector);
-        new ArkPortal(
+        vm.expectRevert(ArgusPortal.InvalidConfig.selector);
+        new ArgusPortal(
             IUniswapV3Factory(address(factory)),
             INonfungiblePositionManager(address(npm)),
             tokenImpl,
@@ -1334,7 +1334,7 @@ contract ArkPortalTest is Test {
     }
 
     function test_Views_LaunchFdvRevertsForAnUnknownToken() public {
-        vm.expectRevert(ArkPortal.UnknownToken.selector);
+        vm.expectRevert(ArgusPortal.UnknownToken.selector);
         portal.launchFdv(address(0xBEEF));
     }
 }
@@ -1346,7 +1346,7 @@ contract ArkPortalTest is Test {
 /// @notice A creator that cannot take its refund back.
 contract NativeRefuser {
     function launch(
-        ArkPortal portal,
+        ArgusPortal portal,
         LaunchParams memory p,
         TokenMeta memory meta,
         bytes32 salt,

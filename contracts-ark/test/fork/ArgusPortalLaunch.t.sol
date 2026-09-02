@@ -4,25 +4,25 @@ pragma solidity 0.8.24;
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 
 /// @notice The Portal's launch, against the REAL Uniswap v3 on forked Arc.
 ///
-/// @dev WHY THIS FILE EXISTS, given `test/unit/ArkPortal.t.sol` already covers
+/// @dev WHY THIS FILE EXISTS, given `test/unit/ArgusPortal.t.sol` already covers
 ///      the same ground on both orderings.
 ///
 ///      It covers it against `MockNPM` - a reimplementation of Uniswap's
@@ -46,7 +46,7 @@ import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 ///      position manager proves the launch.
 ///
 ///      So the load-bearing assertion here is that `launch()` RETURNS AT ALL:
-///      {ArkPortal-_mintCurve} reverts `NotSingleSided` on any non-zero quote
+///      {ArgusPortal-_mintCurve} reverts `NotSingleSided` on any non-zero quote
 ///      consumed, and it reads that from what the real position manager
 ///      reported taking. The balance checks below are the same claim in
 ///      observable form.
@@ -64,12 +64,12 @@ import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 ///      written so every call they make is expected to SUCCEED; see the HAZARD
 ///      note on {ArcPoolFixture} for why a failing one would need
 ///      {ArcPoolFixture-callAndRollBack}.
-contract ArkPortalLaunchTest is ArcPoolFixture {
+contract ArgusPortalLaunchTest is ArcPoolFixture {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
     uint256 internal constant START_FDV = 2_500e6; // $2,500
     uint256 internal constant BOND_FDV = 69_000e6; // $69,000
 
-    ArkPortal internal portal;
+    ArgusPortal internal portal;
 
     address internal tokenImpl;
     address internal processorImpl;
@@ -83,16 +83,16 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         creator = makeAddr("creator");
         treasury = makeAddr("treasury");
         buyer = makeAddr("buyer");
 
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),
             INonfungiblePositionManager(Arc.NPM),
             tokenImpl,
@@ -125,7 +125,7 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
 
     function _params() internal view returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Fork",
+            name: "Argus Fork",
             symbol: "ARKF",
             totalSupply: SUPPLY,
             startFdvUsdc6: START_FDV,
@@ -140,7 +140,7 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
 
     /// @notice A user salt whose launch lands the requested side of `0x3600`.
     ///
-    /// @dev Recomputed here rather than probed through {ArkPortal-predictToken},
+    /// @dev Recomputed here rather than probed through {ArgusPortal-predictToken},
     ///      and the reason is cost, not purity: `predictToken` runs the whole
     ///      grind, and every iteration of that grind is a real `getPool` against
     ///      Arc's factory over RPC. A few thousand of those to find the reversed
@@ -231,10 +231,10 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
         // Graduated during the launch, before the mint. Without it the token's
         // own pre-graduation pool block would have rejected the curve mint and
         // the launch could not have reached this line at all.
-        assertTrue(ArkTaxToken(payable(token)).graduated(), "token did not graduate at launch");
-        assertEq(ArkTaxToken(payable(token)).mainPool(), pool, "main pool is not the launch pool");
+        assertTrue(ArgusTaxToken(payable(token)).graduated(), "token did not graduate at launch");
+        assertEq(ArgusTaxToken(payable(token)).mainPool(), pool, "main pool is not the launch pool");
         assertEq(
-            ArkTaxToken(payable(token)).tokenIsToken0(),
+            ArgusTaxToken(payable(token)).tokenIsToken0(),
             tokenIsToken0,
             "the token disagrees with the Portal about the ordering"
         );
@@ -277,7 +277,7 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
 
         // The locker's own view of which leg is quote. Inverted, it would pay
         // the treasury in launched tokens and burn the USDC.
-        ArkFeeLocker l = ArkFeeLocker(payable(locker));
+        ArgusFeeLocker l = ArgusFeeLocker(payable(locker));
         assertEq(l.quoteIsToken0(), !tokenIsToken0, "the locker has the fee legs the wrong way round");
         assertEq(l.positionId(), positionId, "the locker did not bind the position");
         assertEq(l.token(), token, "the locker bound the wrong token");
@@ -306,7 +306,7 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
     ///      per whole token, derived from `slot0` through
     ///      {ArcPoolFixture-usdc6PerToken18X18}, which branches on `token0()`
     ///      independently of anything the Portal computed - and requires it to
-    ///      RISE. It also requires {ArkPortal-curveProgressBps} to rise with it,
+    ///      RISE. It also requires {ArgusPortal-curveProgressBps} to rise with it,
     ///      which ties the Portal's own ordering-aware progress maths to a real
     ///      dollar price rather than to its own tick convention.
     ///
@@ -339,7 +339,7 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
 
         uint256 progress = portal.curveProgressBps(token);
         assertGt(progress, 0, "the curve did not register any progress");
-        assertLt(progress, ArkConstants.BPS, "a $50 buy should not have bonded the launch");
+        assertLt(progress, ArgusConstants.BPS, "a $50 buy should not have bonded the launch");
         assertFalse(portal.bondable(token), "a $50 buy should not have reached the bond tick");
     }
 
@@ -368,13 +368,13 @@ contract ArkPortalLaunchTest is ArcPoolFixture {
 
         uint256 delivered = IERC20(token).balanceOf(creator);
         assertTrue(delivered != 0, "the dev buy delivered nothing");
-        assertLe(delivered, (SUPPLY * 200) / ArkConstants.BPS, "the dev buy exceeded its cap");
+        assertLe(delivered, (SUPPLY * 200) / ArgusConstants.BPS, "the dev buy exceeded its cap");
 
         // Quote conservation: what did not come back is exactly what the pool
         // took, and the Portal kept none of it.
         uint256 spent = sent - creator.balance;
         assertEq(pool.balance, spent, "the pool did not receive what the creator spent");
-        assertTrue(ArkUnits.isRepresentable(spent), "the spend is not a clean 1e12 multiple");
+        assertTrue(ArgusUnits.isRepresentable(spent), "the spend is not a clean 1e12 multiple");
         assertEq(address(portal).balance, 0, "the Portal kept quote");
         assertEq(IERC20(token).balanceOf(address(portal)), 0, "the Portal kept tokens");
 

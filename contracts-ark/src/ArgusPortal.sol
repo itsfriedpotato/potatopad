@@ -7,18 +7,18 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-import {ArkDividendTracker} from "./ArkDividendTracker.sol";
-import {ArkFeeLocker} from "./ArkFeeLocker.sol";
-import {ArkTaxProcessor} from "./ArkTaxProcessor.sol";
-import {ArkTaxToken, InitParams} from "./ArkTaxToken.sol";
+import {ArgusDividendTracker} from "./ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "./ArgusFeeLocker.sol";
+import {ArgusTaxProcessor} from "./ArgusTaxProcessor.sol";
+import {ArgusTaxToken, InitParams} from "./ArgusTaxToken.sol";
 import {INonfungiblePositionManager, IUniswapV3Factory, IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
-import {ArkUnits} from "./libraries/ArkUnits.sol";
+import {ArgusUnits} from "./libraries/ArgusUnits.sol";
 import {TickMath} from "./libraries/TickMath.sol";
-import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
+import {ArgusConstants, ArgusErrors, TaxConfig} from "./types/ArgusTypes.sol";
 
 /// @notice Socials and artwork for a launch.
 ///
-/// @dev The three socials are carried in the {ArkPortal-TokenCreated} event and
+/// @dev The three socials are carried in the {ArgusPortal-TokenCreated} event and
 ///      NOWHERE else: nothing on-chain reads them, no third party probes for
 ///      them, and the token would be paying to store a string it cannot use.
 ///
@@ -27,10 +27,10 @@ import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
 ///      the token - `logo()`, then `tokenURI()`, then `metadataURI()` - because
 ///      that is what the other Arc launchpads expose. An event is invisible to
 ///      all of them, and 34% of tokens on this chain already render as a blank
-///      monogram. So it goes into the token too, as {ArkTaxToken-logo}.
+///      monogram. So it goes into the token too, as {ArgusTaxToken-logo}.
 ///
 ///      MEASURED, not estimated, by
-///      {ArkTaxTokenTest-test_logo_gasCostOfStoringTheURI}. Cost of the whole
+///      {ArgusTaxTokenTest-test_logo_gasCostOfStoringTheURI}. Cost of the whole
 ///      field, against a build with no field at all: 2.8k for an empty URI (the
 ///      cold slot touch and a zero-write, which a creator who supplies no art
 ///      still pays), 20.3k at 31 bytes or fewer, 64.7k for a 53-byte
@@ -43,7 +43,7 @@ import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
 ///      Budget for the CIDv1 number.
 ///
 ///      Against a real launch that number is noise. `AUDIT-MAINNET.md` records
-///      `ArkPortal.launch()` on Arc at 6.44M to 6.63M gas, so the worst case is
+///      `ArgusPortal.launch()` on Arc at 6.44M to 6.63M gas, so the worst case is
 ///      about 1.4% of a launch. NOTE THE UNITS BEFORE REDOING THIS ARITHMETIC:
 ///      the gas token on Arc is USDC, so at the 40 gwei those broadcasts were
 ///      priced at, 87.0k gas is 87.0e3 * 40e-9 = 0.0035 native, i.e. about a
@@ -84,14 +84,14 @@ struct LaunchParams {
     /// @dev Opening valuation. The pool is initialized here, and the entire supply
     ///      sits in one position starting at exactly this price.
     uint256 startFdvUsdc6;
-    /// @dev Milestone valuation. Crossing it makes {ArkPortal-bond} callable. It
-    ///      moves no funds - see the note on {ArkPortal-bond}.
+    /// @dev Milestone valuation. Crossing it makes {ArgusPortal-bond} callable. It
+    ///      moves no funds - see the note on {ArgusPortal-bond}.
     uint256 bondFdvUsdc6;
     TaxConfig tax;
 }
 
-/// @title ArkPortal
-/// @notice Launches one Ark tax token, its pool, its curve position and its
+/// @title ArgusPortal
+/// @notice Launches one Argus tax token, its pool, its curve position and its
 ///         permanent LP lock, in a single transaction that costs the creator
 ///         nothing but gas.
 ///
@@ -111,16 +111,16 @@ struct LaunchParams {
 ///      progress marker once the price crosses the bond tick.
 ///
 ///      **THE PRE-GRADUATION POOL BLOCK DOES NOT APPLY TO THIS LINEAGE.**
-///      {ArkTaxToken} carries a `graduated` gate that turns the tax on and, before
+///      {ArgusTaxToken} carries a `graduated` gate that turns the tax on and, before
 ///      it flips, rejects every transfer touching `mainPool`. The spec that gate
-///      came from assumes a curve phase in which no market exists yet. The Ark has
+///      came from assumes a curve phase in which no market exists yet. The Argus has
 ///      no such phase, so the Portal calls `setMainPool` and then `graduate`
 ///      DURING the launch, before the position is minted. If you are here to
 ///      "restore" a pre-graduation window, there is nothing for it to gate: the
 ///      only transfer it could block is the Portal's own curve mint.
 ///
 ///      **The LP is never held by the creator or by us.** The position NFT is
-///      minted directly to an {ArkFeeLocker} clone, which has no withdraw, no
+///      minted directly to an {ArgusFeeLocker} clone, which has no withdraw, no
 ///      rescue and no sweep. The Portal never owns it, so the Portal cannot be
 ///      compelled to give it up.
 ///
@@ -129,7 +129,7 @@ struct LaunchParams {
 ///      changing them means deploying a new Portal, which leaves every launched
 ///      token untouched. That is a deliberately smaller surface than
 ///      `PotatoCurvePad`, which keeps an admin for its anti-vampire name list.
-contract ArkPortal is ReentrancyGuard {
+contract ArgusPortal is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     // ------------------------------------------------------------ constants --
@@ -162,8 +162,8 @@ contract ArkPortal is ReentrancyGuard {
     // Immutables are correct HERE and wrong in the clone targets. The Portal is
     // deployed once and its code is its own; a clone delegatecalls into an
     // implementation, so an immutable there would give every launch the same
-    // value. That is why {ArkTaxToken}, {ArkTaxProcessor}, {ArkDividendTracker}
-    // and {ArkFeeLocker} keep all config in storage and this contract does not.
+    // value. That is why {ArgusTaxToken}, {ArgusTaxProcessor}, {ArgusDividendTracker}
+    // and {ArgusFeeLocker} keep all config in storage and this contract does not.
 
     // SCREAMING_SNAKE_CASE is what forge-lint wants for an immutable and it is
     // not what these are called, deliberately. They are the Portal's PUBLIC API -
@@ -182,12 +182,12 @@ contract ArkPortal is ReentrancyGuard {
     address public immutable feeLockerImpl;
 
     /// @notice Protocol destination for both revenue streams: the tax fee (via
-    ///         {ArkTaxProcessor}) and a share of LP fees (via {ArkFeeLocker}).
+    ///         {ArgusTaxProcessor}) and a share of LP fees (via {ArgusFeeLocker}).
     address public immutable treasury;
 
     /// @notice Protocol cut of the TAX stream, skimmed off the top of every
     ///         inflow by the processor.
-    uint16 public immutable arkFeeBps;
+    uint16 public immutable argusFeeBps;
 
     /// @notice Protocol cut of the LP FEE stream's quote side. The creator takes
     ///         the remainder. Two separate numbers because they are two separate
@@ -233,7 +233,7 @@ contract ArkPortal is ReentrancyGuard {
     address[] public allTokens;
 
     /// @dev Set immediately before the dev-buy `pool.swap()` and cleared
-    ///      immediately after, exactly as {PotatoCurvePad} and {ArkTaxToken} do
+    ///      immediately after, exactly as {PotatoCurvePad} and {ArgusTaxToken} do
     ///      it. Outside that window every callback is rejected, so nobody can use
     ///      the callback to make this contract pay out a balance it holds.
     address private _expectedPoolCallback;
@@ -296,7 +296,7 @@ contract ArkPortal is ReentrancyGuard {
         address trackerImpl_,
         address feeLockerImpl_,
         address treasury_,
-        uint16 arkFeeBps_,
+        uint16 argusFeeBps_,
         uint16 lockerTreasuryBps_,
         uint16 devBuyMaxBps_
     ) {
@@ -304,10 +304,10 @@ contract ArkPortal is ReentrancyGuard {
             address(v3Factory_) == address(0) || address(positionManager_) == address(0)
                 || tokenImpl_ == address(0) || processorImpl_ == address(0) || trackerImpl_ == address(0)
                 || feeLockerImpl_ == address(0) || treasury_ == address(0)
-        ) revert ArkErrors.ZeroAddress();
+        ) revert ArgusErrors.ZeroAddress();
         if (
-            arkFeeBps_ > MAX_ARK_FEE_BPS || lockerTreasuryBps_ > ArkConstants.BPS || devBuyMaxBps_ == 0
-                || devBuyMaxBps_ > ArkConstants.BPS
+            argusFeeBps_ > MAX_ARK_FEE_BPS || lockerTreasuryBps_ > ArgusConstants.BPS || devBuyMaxBps_ == 0
+                || devBuyMaxBps_ > ArgusConstants.BPS
         ) revert InvalidConfig();
 
         // Checked rather than assumed: every tick in this contract is snapped to
@@ -322,7 +322,7 @@ contract ArkPortal is ReentrancyGuard {
         trackerImpl = trackerImpl_;
         feeLockerImpl = feeLockerImpl_;
         treasury = treasury_;
-        arkFeeBps = arkFeeBps_;
+        argusFeeBps = argusFeeBps_;
         lockerTreasuryBps = lockerTreasuryBps_;
         devBuyMaxBps = devBuyMaxBps_;
     }
@@ -332,7 +332,7 @@ contract ArkPortal is ReentrancyGuard {
     /// @dev Everything one launch produces, in a memory struct rather than as
     ///      locals. Not tidiness: a memory struct costs ONE stack slot for its
     ///      pointer while the same fields as locals cost one each, and `launch`
-    ///      is stack-too-deep on 0.8.24 without via-IR otherwise. `DeployArk`
+    ///      is stack-too-deep on 0.8.24 without via-IR otherwise. `DeployArgus`
     ///      hit the same wall at fifteen locals.
     struct Built {
         address token;
@@ -361,7 +361,7 @@ contract ArkPortal is ReentrancyGuard {
     ///
     /// @param salt Caller entropy. Only the resulting address depends on it, and
     ///        {predictToken} tells you which address that will be.
-    /// @return token the launched {ArkTaxToken} clone
+    /// @return token the launched {ArgusTaxToken} clone
     ///
     /// @dev ATOMIC BY NECESSITY, not by preference. Every clone here is deployed
     ///      and initialized inside this one transaction, because an EIP-1167
@@ -458,12 +458,12 @@ contract ArkPortal is ReentrancyGuard {
         b.processor = Clones.clone(processorImpl);
         // Skipped entirely when nothing would ever be sent to it. That is a whole
         // contract deployment saved on every launch that does not pay dividends,
-        // and {ArkTaxToken} explicitly permits a zero tracker in that case.
+        // and {ArgusTaxToken} explicitly permits a zero tracker in that case.
         b.tracker = p.tax.dividendBps > 0 ? Clones.clone(trackerImpl) : address(0);
         b.locker = Clones.clone(feeLockerImpl);
 
         if (b.tracker != address(0)) {
-            ArkDividendTracker(payable(b.tracker)).initialize(b.token, b.processor, p.tax.minimumShareBalance);
+            ArgusDividendTracker(payable(b.tracker)).initialize(b.token, b.processor, p.tax.minimumShareBalance);
         }
 
         // THE ONE ASYMMETRY IN THIS FUNCTION, and it is a wart worth naming. The
@@ -475,14 +475,14 @@ contract ArkPortal is ReentrancyGuard {
         // ever calls this address is guarded by `dividendAmt != 0`. If the
         // processor ever relaxes its check to "required only when dividendBps > 0",
         // delete this and pass the zero address on both sides.
-        ArkTaxProcessor(payable(b.processor))
+        ArgusTaxProcessor(payable(b.processor))
             .initialize(
-                b.token, b.tracker == address(0) ? ArkConstants.DEAD : b.tracker, treasury, arkFeeBps, p.tax
+                b.token, b.tracker == address(0) ? ArgusConstants.DEAD : b.tracker, treasury, argusFeeBps, p.tax
             );
 
         // The locker takes its Portal from `msg.sender`, so this call must be
         // ours and must be in this transaction.
-        ArkFeeLocker(payable(b.locker)).initialize(positionManager, treasury, msg.sender, lockerTreasuryBps);
+        ArgusFeeLocker(payable(b.locker)).initialize(positionManager, treasury, msg.sender, lockerTreasuryBps);
 
         _initToken(b, p);
 
@@ -501,7 +501,7 @@ contract ArkPortal is ReentrancyGuard {
         address[] memory extraExempt = new address[](1);
         extraExempt[0] = b.locker;
 
-        ArkTaxToken(payable(b.token))
+        ArgusTaxToken(payable(b.token))
             .initialize(
                 InitParams({
                     name: p.name,
@@ -528,7 +528,7 @@ contract ArkPortal is ReentrancyGuard {
 
     /// @dev Create the pool, price it, and hand it to the token.
     function _openPool(Built memory b, LaunchParams calldata p) private {
-        b.tokenIsToken0 = uint160(b.token) < uint160(ArkUnits.USDC);
+        b.tokenIsToken0 = uint160(b.token) < uint160(ArgusUnits.USDC);
 
         b.tickStart = _tickForFdv(b.tokenIsToken0, p.totalSupply, p.startFdvUsdc6);
         b.tickBond = _tickForFdv(b.tokenIsToken0, p.totalSupply, p.bondFdvUsdc6);
@@ -559,8 +559,8 @@ contract ArkPortal is ReentrancyGuard {
 
         uint160 sqrtStart = TickMath.getSqrtRatioAtTick(b.tickStart);
 
-        address pool = v3Factory.getPool(b.token, ArkUnits.USDC, POOL_FEE);
-        if (pool == address(0)) pool = v3Factory.createPool(b.token, ArkUnits.USDC, POOL_FEE);
+        address pool = v3Factory.getPool(b.token, ArgusUnits.USDC, POOL_FEE);
+        if (pool == address(0)) pool = v3Factory.createPool(b.token, ArgusUnits.USDC, POOL_FEE);
         (uint160 existing,,,,,,) = IUniswapV3Pool(pool).slot0();
         if (existing == 0) IUniswapV3Pool(pool).initialize(sqrtStart);
         b.pool = pool;
@@ -581,7 +581,7 @@ contract ArkPortal is ReentrancyGuard {
         (uint160 got, int24 gotTick,,,,,) = IUniswapV3Pool(pool).slot0();
         if (got != sqrtStart || gotTick != b.tickStart) revert PoolMispriced();
 
-        ArkTaxToken(payable(b.token)).setMainPool(pool);
+        ArgusTaxToken(payable(b.token)).setMainPool(pool);
 
         // Graduate NOW, before the position exists. See the contract note: this
         // lineage has no pre-graduation phase, so the `graduated` gate would
@@ -589,7 +589,7 @@ contract ArkPortal is ReentrancyGuard {
         // has to happen before the mint for a second reason - `graduated` is what
         // turns the token-level tax on, and a token that graduated later would
         // trade untaxed for however long that took.
-        ArkTaxToken(payable(b.token)).graduate();
+        ArgusTaxToken(payable(b.token)).graduate();
     }
 
     /// @dev The single-sided curve position: the whole supply, one range, zero
@@ -604,8 +604,8 @@ contract ArkPortal is ReentrancyGuard {
         uint256 used1;
         (b.positionId, b.liquidity, used0, used1) = positionManager.mint(
             INonfungiblePositionManager.MintParams({
-                token0: b.tokenIsToken0 ? b.token : ArkUnits.USDC,
-                token1: b.tokenIsToken0 ? ArkUnits.USDC : b.token,
+                token0: b.tokenIsToken0 ? b.token : ArgusUnits.USDC,
+                token1: b.tokenIsToken0 ? ArgusUnits.USDC : b.token,
                 fee: POOL_FEE,
                 tickLower: b.tickLower,
                 tickUpper: b.tickUpper,
@@ -637,9 +637,9 @@ contract ArkPortal is ReentrancyGuard {
         // launched - a holder tool reading the Portal's balance would report the
         // pad as a holder of something it cannot sell and does not want.
         uint256 residue = supply - tokenUsed;
-        if (residue != 0) IERC20(b.token).safeTransfer(ArkConstants.DEAD, residue);
+        if (residue != 0) IERC20(b.token).safeTransfer(ArgusConstants.DEAD, residue);
 
-        ArkFeeLocker(payable(b.locker)).bindPosition(b.positionId, b.token, b.pool);
+        ArgusFeeLocker(payable(b.locker)).bindPosition(b.positionId, b.token, b.pool);
     }
 
     // ------------------------------------------------------------- dev buy --
@@ -665,8 +665,8 @@ contract ArkPortal is ReentrancyGuard {
     ///      before the tokens land and the remainder be refunded exactly.
     function _devBuy(Built memory b) private {
         uint256 sentNative18 = msg.value;
-        (uint256 spendableNative18,) = ArkUnits.splitDust(sentNative18);
-        uint256 amountUsdc6 = ArkUnits.toUsdc6(spendableNative18);
+        (uint256 spendableNative18,) = ArgusUnits.splitDust(sentNative18);
+        uint256 amountUsdc6 = ArgusUnits.toUsdc6(spendableNative18);
 
         if (amountUsdc6 != 0) {
             // Bounded by the bond tick, so a dev buy can never carry a launch
@@ -701,7 +701,7 @@ contract ArkPortal is ReentrancyGuard {
             // THE CAP LIVES HERE BECAUSE THE TOKEN NO LONGER HAS ONE. The design
             // this was written against said "capped by the token's anti-snipe
             // maxWallet"; anti-snipe was subsequently declined at the user's
-            // decision and REMOVED from {ArkTaxToken} (commit "rename liquidate
+            // decision and REMOVED from {ArgusTaxToken} (commit "rename liquidate
             // to swapBack, and decline anti-snipe"), so there is nothing to read.
             //
             // The cap is kept anyway, and the distinction matters. Declining
@@ -715,14 +715,14 @@ contract ArkPortal is ReentrancyGuard {
             //
             // It is a bound on ONE swap in ONE transaction, not a transfer
             // restriction: no other buyer is affected, and nothing here survives
-            // the launch. Set {devBuyMaxBps} to {ArkConstants-BPS} at deployment
+            // the launch. Set {devBuyMaxBps} to {ArgusConstants-BPS} at deployment
             // to remove it entirely.
-            if (tokensOut > (b.supply * devBuyMaxBps) / ArkConstants.BPS) revert DevBuyExceedsCap();
+            if (tokensOut > (b.supply * devBuyMaxBps) / ArgusConstants.BPS) revert DevBuyExceedsCap();
 
             IERC20(b.token).safeTransfer(msg.sender, tokensOut);
-            emit DevBuy(b.token, msg.sender, ArkUnits.toNative18(spentUsdc6), tokensOut);
+            emit DevBuy(b.token, msg.sender, ArgusUnits.toNative18(spentUsdc6), tokensOut);
 
-            sentNative18 -= ArkUnits.toNative18(spentUsdc6);
+            sentNative18 -= ArgusUnits.toNative18(spentUsdc6);
         }
 
         // Whatever the pool did not take, including the sub-1e12 remainder that
@@ -741,7 +741,7 @@ contract ArkPortal is ReentrancyGuard {
     ///      transfer moves the same balance either way - one asset, two views -
     ///      and `transfer` is additionally the leg that does NOT consult the
     ///      chain's contract-level blocklist, which `transferFrom` does (on the
-    ///      spender). Same reasoning as {ArkTaxProcessor-uniswapV3SwapCallback}.
+    ///      spender). Same reasoning as {ArgusTaxProcessor-uniswapV3SwapCallback}.
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external {
         if (msg.sender != _expectedPoolCallback || _expectedPoolCallback == address(0)) {
             revert UnexpectedCallback();
@@ -752,7 +752,7 @@ contract ArkPortal is ReentrancyGuard {
         if (owed <= 0) revert UnexpectedCallback();
         // casting to 'uint256' is safe because owed > 0 was just checked
         // forge-lint: disable-next-line(unsafe-typecast)
-        IERC20(ArkUnits.USDC).safeTransfer(msg.sender, uint256(owed));
+        IERC20(ArgusUnits.USDC).safeTransfer(msg.sender, uint256(owed));
     }
 
     // ----------------------------------------------------------------- bond --
@@ -814,7 +814,7 @@ contract ArkPortal is ReentrancyGuard {
     function curveProgressBps(address token) external view returns (uint256) {
         Launch storage l = launches[token];
         if (l.creator == address(0)) revert UnknownToken();
-        if (l.bonded) return ArkConstants.BPS;
+        if (l.bonded) return ArgusConstants.BPS;
 
         (, int24 tick,,,,,) = IUniswapV3Pool(l.pool).slot0();
         // Put the two ends in ascending tick order first, then measure. In a
@@ -825,10 +825,10 @@ contract ArkPortal is ReentrancyGuard {
         int256 done = l.tokenIsToken0 ? int256(tick) - int256(lo) : int256(hi) - int256(tick);
 
         if (done <= 0) return 0;
-        if (done >= span) return ArkConstants.BPS;
+        if (done >= span) return ArgusConstants.BPS;
         // casting to 'uint256' is safe because 0 < done < span
         // forge-lint: disable-next-line(unsafe-typecast)
-        return uint256((done * int256(uint256(ArkConstants.BPS))) / span);
+        return uint256((done * int256(uint256(ArgusConstants.BPS))) / span);
     }
 
     /// @notice The valuations the launch ACTUALLY opened and bonds at, which are
@@ -877,7 +877,7 @@ contract ArkPortal is ReentrancyGuard {
             predicted = Clones.predictDeterministicAddress(tokenImpl, salt, address(this));
             if (
                 predicted.code.length == 0
-                    && v3Factory.getPool(predicted, ArkUnits.USDC, POOL_FEE) == address(0)
+                    && v3Factory.getPool(predicted, ArgusUnits.USDC, POOL_FEE) == address(0)
             ) return (predicted, salt);
         }
         revert LaunchGriefed();
@@ -902,7 +902,7 @@ contract ArkPortal is ReentrancyGuard {
     ///      SILENTLY, and that exact mistake initialized a rehearsal pool in this
     ///      project at 1.5e7 times the intended price.
     ///
-    ///      Q128 rather than the Q192 form in `DeployArk._sqrtPriceX96For`, and
+    ///      Q128 rather than the Q192 form in `DeployArgus._sqrtPriceX96For`, and
     ///      the difference is range, not style. `sqrt` of a uint256 returns at
     ///      most 128 bits, so the Q192 form cannot express a `sqrtPriceX96` above
     ///      2**128 at all, and `mulDiv` REVERTS (an OZ panic, not our error) once
@@ -911,7 +911,7 @@ contract ArkPortal is ReentrancyGuard {
     ///      at Q128 and shifting the result by 32 covers the full v3 range.
     ///
     ///      The precision given up is irrelevant HERE and would not be in
-    ///      `DeployArk`. That script initializes a pool AT the price it derives.
+    ///      `DeployArgus`. That script initializes a pool AT the price it derives.
     ///      This one only uses the price to pick a tick, and then initializes at
     ///      `getSqrtRatioAtTick` of that tick exactly.
     ///

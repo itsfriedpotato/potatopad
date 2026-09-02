@@ -7,20 +7,20 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {console2} from "forge-std/console2.sol";
 import {Vm} from "forge-std/Vm.sol";
 
-import {DeployArkInfra} from "../../script/DeployArkInfra.s.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {DeployArgusInfra} from "../../script/DeployArgusInfra.s.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {INonfungiblePositionManager, IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
-import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
+import {DeployArgusInfraHarness} from "./DeployArgusInfraScript.t.sol";
 
 /// @notice A DRESS REHEARSAL of the launch the operator is about to broadcast:
-///         `script/DeployArkInfra.s.sol` run with the operator's real chosen
-///         immutables, then "The Ark" / ARK launched through the Portal it
+///         `script/DeployArgusInfra.s.sol` run with the operator's real chosen
+///         immutables, then "The Argus" / ARK launched through the Portal it
 ///         produced, against real Uniswap v3 and real Arc USDC on a pinned
 ///         mainnet fork.
 ///
@@ -37,8 +37,8 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///      clearance for the number the ladder starts from. Whoever validates the
 ///      ladder needs a different file.
 ///
-///      HOW THIS DIFFERS FROM THE FORK TESTS ALREADY HERE. `ArkPortalLaunch` and
-///      `ArkPortalLifecycle` launch through a Portal a test constructed by hand
+///      HOW THIS DIFFERS FROM THE FORK TESTS ALREADY HERE. `ArgusPortalLaunch` and
+///      `ArgusPortalLifecycle` launch through a Portal a test constructed by hand
 ///      with test-shaped config - a $2,500 FDV, 5% taxes, a 3,000 bps locker
 ///      share, a 200 bps dev-buy cap and a `makeAddr` treasury. This one runs
 ///      the DEPLOY SCRIPT's own code path with the four values that are about to
@@ -47,9 +47,9 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///      the mechanism.
 ///
 ///      It also covers a combination no fork test reached before this one:
-///      `dividendBps == 0`, which sends {ArkPortal-_deployClones} down the
+///      `dividendBps == 0`, which sends {ArgusPortal-_deployClones} down the
 ///      zero-tracker branch (no tracker clone at all; the processor is handed
-///      {ArkConstants-DEAD} as a sentinel, because its `initialize` rejects a
+///      {ArgusConstants-DEAD} as a sentinel, because its `initialize` rejects a
 ///      zero tracker unconditionally). Every fork launch that predates this file
 ///      uses `dividendBps = 5000`. It works - but if a dividend-free launch had
 ///      reverted, that would have been a finding about the operator's config
@@ -67,8 +67,8 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///      enters the shim, nor the precompile the shim stands in for. Every other
 ///      touch is a `balanceOf` or a `.balance` READ, and the fixture's
 ///      real/emulated table marks `balanceOf` real. The "pool holds zero USDC"
-///      assertion is therefore not shim-dependent. {ArkPortalPrecompileProbe} in
-///      `DeployArkInfraScript.t.sol` already established the same thing the hard
+///      assertion is therefore not shim-dependent. {ArgusPortalPrecompileProbe} in
+///      `DeployArgusInfraScript.t.sol` already established the same thing the hard
 ///      way, by running a no-dev-buy launch on a fork with the precompiles left
 ///      raw; this file cites that rather than re-proving it.
 ///
@@ -78,7 +78,7 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///      is the pool's price ratio, so reading that flip backwards is wrong by
 ///      the price squared - a $3,000 launch would be recorded as $3M or $3. The
 ///      salt is ground until each leg comes up, exactly as
-///      `ArkPortalLifecycle.t.sol` does, and each leg asserts the ordering it
+///      `ArgusPortalLifecycle.t.sol` does, and each leg asserts the ordering it
 ///      actually got so a drifting grind fails loudly instead of quietly testing
 ///      the same leg twice.
 ///
@@ -87,14 +87,14 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///
 ///        - NO DEV BUY. `devBuyMaxBps = 10000` is asserted as an immutable and
 ///          never exercised. The dev-buy path is the only part of a launch that
-///          moves USDC, and it has its own coverage in `ArkPortalLaunch.t.sol`.
+///          moves USDC, and it has its own coverage in `ArgusPortalLaunch.t.sol`.
 ///        - NO FEE SPLIT. `lockerTreasuryBps = 1000` is asserted as stored
-///          config; {ArkFeeLocker-collect} and `_splitQuote` never run here, so
+///          config; {ArgusFeeLocker-collect} and `_splitQuote` never run here, so
 ///          nothing below shows a dollar reaching the treasury or the creator.
 ///        - NO TAX. The 100/100 bps taxes are handed to `initialize` and never
 ///          charged: this file never trades. Worth carrying to whoever prices
 ///          the ladder, though, because it is a bigger term than the tick snap
-///          this file exists to measure: {ArkTaxToken-_update} takes the buy tax
+///          this file exists to measure: {ArgusTaxToken-_update} takes the buy tax
 ///          out of the tokens the POOL delivers (`value - taxTokens` reaches the
 ///          buyer), so at 100 bps a fleet that means to END UP holding 30% of
 ///          supply has to buy 30.303% gross, not 30%.
@@ -102,7 +102,7 @@ import {DeployArkInfraHarness} from "./DeployArkInfraScript.t.sol";
 ///          EVM and neither revm nor {ArcPoolFixture} reproduces that at all, so
 ///          nothing here says the treasury address can actually be paid.
 ///        - AND THE BIG ONE: only the OPENING PRICE of the wallets.mjs model.
-contract ArkShadowLaunchTest is ArcPoolFixture {
+contract ArgusShadowLaunchTest is ArcPoolFixture {
     /*//////////////////////////////////////////////////////////////
               THE OPERATOR'S REAL, ABOUT-TO-BE-PERMANENT CONFIG
     //////////////////////////////////////////////////////////////*/
@@ -119,7 +119,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
                           THE LAUNCH BEING REHEARSED
     //////////////////////////////////////////////////////////////*/
 
-    string internal constant NAME = "The Ark";
+    string internal constant NAME = "The Argus";
     string internal constant SYMBOL = "ARK";
     uint256 internal constant SUPPLY = 1_000_000_000e18;
 
@@ -129,7 +129,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      That model now snaps to spacing 200 itself and prices its ladder off
     ///      the reachable FDV rather than this one, using the two numbers this
     ///      file measured, and it carries a faithful port of
-    ///      {ArkPortal-_alignToSpacing} - truncate toward zero, round to nearest,
+    ///      {ArgusPortal-_alignToSpacing} - truncate toward zero, round to nearest,
     ///      ties away - including the floor `getTickAtSqrtRatio` applies before
     ///      alignment.
     ///
@@ -164,7 +164,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      slot plus one slot per 32 bytes of data. Every existing test
     ///      round-trips the short form, so the multi-slot write and read that a
     ///      real IPFS URI takes had never been exercised through a launch. This
-    ///      is also the case {ArkPortal-TokenMeta} prices at 87.0k gas.
+    ///      is also the case {ArgusPortal-TokenMeta} prices at 87.0k gas.
     string internal constant IMAGE_URI = "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
 
     /*//////////////////////////////////////////////////////////////
@@ -175,7 +175,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      independently, and the budget is itemised because the whole point of
     ///      the FDV assertion is that its tolerance be defensible.
     ///
-    ///        100 - {ArkPortal-_alignToSpacing} snaps to the NEAREST multiple of
+    ///        100 - {ArgusPortal-_alignToSpacing} snaps to the NEAREST multiple of
     ///              the 1% tier's spacing of 200, so half a spacing is the
     ///              irreducible term and it dominates everything else here.
     ///          2 - the Portal's own price derivation truncates twice: `Math.sqrt`
@@ -223,8 +223,8 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     uint256 internal constant MAX_FDV_DRIFT = 1.1e16;
 
     /// @dev THE EXACT OPENING TICKS FOR THIS EXACT LAUNCH, recorded rather than
-    ///      derived, and pinned so a change to {ArkPortal-_tickForFdv} or to
-    ///      {ArkPortal-_alignToSpacing} cannot move the operator's opening price
+    ///      derived, and pinned so a change to {ArgusPortal-_tickForFdv} or to
+    ///      {ArgusPortal-_alignToSpacing} cannot move the operator's opening price
     ///      silently. They are a pure function of the supply and the requested
     ///      FDV - the token's address selects the LEG, not the tick - so these
     ///      are deterministic and will not flake.
@@ -285,7 +285,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     int24 internal constant EXPECTED_TICK_START_TOKEN0 = -403_600;
     int24 internal constant EXPECTED_TICK_START_TOKEN1 = 403_400;
 
-    /// @dev The Portal's own {ArkPortal-launchFdv} view against the FDV this test
+    /// @dev The Portal's own {ArgusPortal-launchFdv} view against the FDV this test
     ///      reads out of `slot0`. Tight, because both describe the same tick and
     ///      the only difference is rounding: this is a consistency check on the
     ///      number the website shows, not a second opinion on the price.
@@ -295,11 +295,11 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
                                   STATE
     //////////////////////////////////////////////////////////////*/
 
-    DeployArkInfraHarness internal harness;
-    DeployArkInfra.Deployed internal infra;
-    ArkPortal internal portal;
+    DeployArgusInfraHarness internal harness;
+    DeployArgusInfra.Deployed internal infra;
+    ArgusPortal internal portal;
 
-    /// @dev Launches the token and, as {ArkFeeLocker-creator}, is paid the
+    /// @dev Launches the token and, as {ArgusFeeLocker-creator}, is paid the
     ///      creator share of the LP fees.
     address internal creator;
     /// @dev Paid the creator share of the TAX stream. A different address from
@@ -325,12 +325,12 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        creator = makeAddr("arkCreator");
-        creatorWallet = makeAddr("arkCreatorWallet");
-        deployer = makeAddr("arkDeployer");
+        creator = makeAddr("argusCreator");
+        creatorWallet = makeAddr("argusCreatorWallet");
+        deployer = makeAddr("argusDeployer");
 
-        harness = new DeployArkInfraHarness();
-        vm.label(address(harness), "DeployArkInfraHarness");
+        harness = new DeployArgusInfraHarness();
+        vm.label(address(harness), "DeployArgusInfraHarness");
 
         // The script is preflight-then-deploy, so the rehearsal runs the gate
         // too, pranked as a funded deployer because `_preflight` reads
@@ -348,8 +348,8 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
 
         infra = harness.deploy(_infraConfig());
         portal = infra.portal;
-        vm.label(address(portal), "ArkPortal");
-        vm.label(TREASURY, "ArkTreasury");
+        vm.label(address(portal), "ArgusPortal");
+        vm.label(TREASURY, "ArgusTreasury");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -362,7 +362,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      SECOND launchpad and leaving every token this one launched pointing
     ///      at the first.
     ///
-    ///      `DeployArkInfraScript.t.sol` already asserts that the constructor
+    ///      `DeployArgusInfraScript.t.sol` already asserts that the constructor
     ///      wires all ten arguments into the right slots. This asserts the
     ///      VALUES, which is a different claim: that one is about the code, this
     ///      one is about the operator's choice.
@@ -390,7 +390,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
             0x934DEA9Ab179De155db10519aA89a8C418C50705,
             "treasury is not the operator's address"
         );
-        assertEq(uint256(portal.arkFeeBps()), 100, "arkFeeBps is not 100");
+        assertEq(uint256(portal.argusFeeBps()), 100, "argusFeeBps is not 100");
         assertEq(uint256(portal.lockerTreasuryBps()), 1_000, "lockerTreasuryBps is not 1000");
         assertEq(uint256(portal.devBuyMaxBps()), 10_000, "devBuyMaxBps is not 10000");
 
@@ -488,10 +488,10 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      2. The launched tick sits within {MAX_TICK_DRIFT} of a tick derived
     ///         HERE by different arithmetic. {ArcPoolFixture-sqrtPriceX96For}
     ///         builds the price from a pair of RAW amounts at Q192 and takes one
-    ///         square root; {ArkPortal-_sqrtPriceX96FromFdv} works at Q128 and
+    ///         square root; {ArgusPortal-_sqrtPriceX96FromFdv} works at Q128 and
     ///         shifts the result up by 32. Two roads to the same tick.
     ///
-    ///      3. {ArkPortal-launchFdv}, the view the website prints, agrees with
+    ///      3. {ArgusPortal-launchFdv}, the view the website prints, agrees with
     ///         (1). NOTED AS A CONSISTENCY CHECK AND NOTHING MORE: that view runs
     ///         `_fdvFromTick`, which is the Portal's own inverse of the function
     ///         that produced the tick, so reading $3,000 back out of it proves
@@ -540,7 +540,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
         // the FDV drops below `supply / 2**64`. At a 1e27 supply that floor is
         // about $54. This launch is at $3,000, i.e. 55x clear of it. The Portal's
         // own Q128 form has no such limit; see the note on
-        // {ArkPortal-_sqrtPriceX96FromFdv}.
+        // {ArgusPortal-_sqrtPriceX96FromFdv}.
         int24 want = TickMath.getTickAtSqrtRatio(sqrtPriceX96For(s.token, SUPPLY, START_FDV));
         int24 drift = s.tickStart - want;
         if (drift < 0) drift = -drift;
@@ -579,7 +579,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
                         THE LOCKER OWNS THE POSITION
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev TWO CLAIMS THAT LOOK LIKE ONE. "Owned by a fresh ArkFeeLocker" is
+    /// @dev TWO CLAIMS THAT LOOK LIKE ONE. "Owned by a fresh ArgusFeeLocker" is
     ///      about the NFT's owner; "the locker is bound to it" is about the
     ///      locker's own storage. A locker that holds a position it never bound
     ///      would report `positionId == 0` and its `collect()` would revert
@@ -589,7 +589,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     ///      locker's own header says why: every EIP-1167 clone of the same
     ///      implementation shares a codehash, so a codehash proves the SHAPE of
     ///      the contract and nothing about which launch it belongs to.
-    ///      `ArkPortal.launches(token).locker` is the only authoritative answer,
+    ///      `ArgusPortal.launches(token).locker` is the only authoritative answer,
     ///      and that is what is read here.
     function _assertLockerOwnsAndIsBoundToThePosition(Shadow memory s) internal view {
         assertTrue(s.locker != address(0), "no locker");
@@ -602,7 +602,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
             "the position is not owned by the locker"
         );
 
-        ArkFeeLocker locker = ArkFeeLocker(payable(s.locker));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(s.locker));
         assertEq(locker.positionId(), s.positionId, "the locker is not bound to the position it holds");
         assertEq(locker.token(), s.token, "the locker is bound to a different token");
         assertEq(locker.pool(), s.pool, "the locker is bound to a different pool");
@@ -645,7 +645,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     /// @dev THROUGH A REAL LAUNCH, which is the whole point of asserting it here
     ///      rather than in the unit suite. A direct `initialize` on a clone
     ///      proves the setter stores what it is handed; this proves the string
-    ///      survives {ArkPortal-launch} handing it to `_deployClones` as
+    ///      survives {ArgusPortal-launch} handing it to `_deployClones` as
     ///      `Built.logoURI`, into {InitParams}, and out again - a path with
     ///      calldata, memory and storage hops in it, on a 66-byte value that does
     ///      not fit the single-slot short-string layout every other fixture uses.
@@ -658,7 +658,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
         assertEq(bytes(IMAGE_URI).length, 66, "the fixture URI is no longer a real 66-byte CIDv1");
         assertGt(bytes(IMAGE_URI).length, 31, "the fixture URI fits one slot: wrong storage layout");
 
-        assertEq(ArkTaxToken(payable(s.token)).logo(), IMAGE_URI, "logo() is not the imageURI that went in");
+        assertEq(ArgusTaxToken(payable(s.token)).logo(), IMAGE_URI, "logo() is not the imageURI that went in");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -666,9 +666,9 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
     //////////////////////////////////////////////////////////////*/
 
     /// @dev EXHAUSTIVE, NOT APPROXIMATE. The other fork tests check the pool's
-    ///      balance against the supply within 0.1%, because {ArkPortal-_mintCurve}
+    ///      balance against the supply within 0.1%, because {ArgusPortal-_mintCurve}
     ///      accepts `tokenUsed >= supply - supply/1000` and sends whatever
-    ///      rounding leaves behind to {ArkConstants-DEAD}. Naming the residue
+    ///      rounding leaves behind to {ArgusConstants-DEAD}. Naming the residue
     ///      instead of tolerating it turns a band into an equation: every wei of
     ///      the supply is in the pool or in the burn address, and nowhere else.
     ///
@@ -687,7 +687,7 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
         assertEq(token.totalSupply(), SUPPLY, "the supply is not 1,000,000,000");
 
         uint256 inPool = token.balanceOf(s.pool);
-        uint256 burned = token.balanceOf(ArkConstants.DEAD);
+        uint256 burned = token.balanceOf(ArgusConstants.DEAD);
         assertEq(inPool + burned, SUPPLY, "the supply is not fully accounted for by pool + burn");
 
         // The dust is real but must stay dust. `_mintCurve` itself refuses more
@@ -781,24 +781,24 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
         // branch the operator's config takes and no other fork test reaches it.
         assertEq(s.tracker, address(0), "a dividend tracker was deployed for a dividend-free launch");
 
-        assertTrue(ArkTaxToken(payable(token)).graduated(), "the token did not graduate during the launch");
-        assertEq(ArkTaxToken(payable(token)).mainPool(), s.pool, "the token points at a different pool");
+        assertTrue(ArgusTaxToken(payable(token)).graduated(), "the token did not graduate during the launch");
+        assertEq(ArgusTaxToken(payable(token)).mainPool(), s.pool, "the token points at a different pool");
 
         // The identity the operator is actually launching. Cheap, and the only
         // thing in this file that would catch a rehearsal of the wrong token.
-        assertEq(ArkTaxToken(payable(token)).name(), NAME, "the token is not named The Ark");
-        assertEq(ArkTaxToken(payable(token)).symbol(), SYMBOL, "the token's symbol is not ARK");
+        assertEq(ArgusTaxToken(payable(token)).name(), NAME, "the token is not named The Argus");
+        assertEq(ArgusTaxToken(payable(token)).symbol(), SYMBOL, "the token's symbol is not ARK");
 
         _assertCreatedEventCarriedTheImageUri(token);
 
         vm.label(token, "ARK");
         vm.label(s.pool, "Pool(ARK/USDC 1%)");
-        vm.label(s.locker, "ArkFeeLocker");
-        vm.label(s.processor, "ArkTaxProcessor");
+        vm.label(s.locker, "ArgusFeeLocker");
+        vm.label(s.processor, "ArgusTaxProcessor");
     }
 
     /// @dev The event and the getter serve DIFFERENT READERS - see the note on
-    ///      {ArkPortal-TokenMeta}: the event is the ordered feed our own indexer
+    ///      {ArgusPortal-TokenMeta}: the event is the ordered feed our own indexer
     ///      follows, `logo()` is the only thing a wallet that never heard of us
     ///      can find. So they are asserted separately, and a launch that emitted
     ///      one URI while storing another would be caught by exactly one of them.
@@ -847,9 +847,9 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
         ) = portal.launches(token);
     }
 
-    function _infraConfig() internal pure returns (DeployArkInfra.Config memory c) {
+    function _infraConfig() internal pure returns (DeployArgusInfra.Config memory c) {
         c.treasury = TREASURY;
-        c.arkFeeBps = ARK_FEE_BPS;
+        c.argusFeeBps = ARK_FEE_BPS;
         c.lockerTreasuryBps = LOCKER_TREASURY_BPS;
         c.devBuyMaxBps = DEV_BUY_MAX_BPS;
     }
@@ -887,8 +887,8 @@ contract ArkShadowLaunchTest is ArcPoolFixture {
 
     /// @notice A user salt whose launch lands the requested side of `0x3600`.
     ///
-    /// @dev Mirrors {ArkPortal-_grindSalt} at `tries == 0` rather than calling
-    ///      {ArkPortal-predictToken}, for cost: `predictToken` re-runs the grind
+    /// @dev Mirrors {ArgusPortal-_grindSalt} at `tries == 0` rather than calling
+    ///      {ArgusPortal-predictToken}, for cost: `predictToken` re-runs the grind
     ///      and every iteration is a real `getPool` against Arc's factory over
     ///      RPC. Safe to shortcut because the grind returns its first candidate
     ///      whenever nothing occupies the predicted address, which holds here -

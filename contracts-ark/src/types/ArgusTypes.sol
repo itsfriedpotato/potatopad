@@ -12,7 +12,7 @@ struct TaxConfig {
     /// @dev 0..1000 (max 10%). Skimmed on transfers OUT of the main pool.
     uint16 buyTaxBps;
     /// @dev 0..1000 (max 10%). Charged as a surcharge on the seller's REMAINING
-    ///      balance - never deducted from what the pool receives. See ArkErrors.
+    ///      balance - never deducted from what the pool receives. See ArgusErrors.
     uint16 sellTaxBps;
     /// @dev creatorBps + burnBps + dividendBps MUST equal 10000. They split the
     ///      tax inflow AFTER the protocol fee has been skimmed off the top.
@@ -30,7 +30,7 @@ struct TaxConfig {
     uint96 minimumShareBalance;
 }
 
-library ArkConstants {
+library ArgusConstants {
     uint16 internal constant BPS = 10_000;
 
     /// @dev Hard ceiling on either tax, enforced at initialize AND in
@@ -70,8 +70,8 @@ library ArkConstants {
     ///      tick boundaries.
     ///
     ///      Shared, and deliberately so. Both swap paths against the pool size
-    ///      themselves with this: {ArkTaxToken-swapBack} selling the tax
-    ///      accumulator, and {ArkTaxProcessor-executeBurn} spending the burn
+    ///      themselves with this: {ArgusTaxToken-swapBack} selling the tax
+    ///      accumulator, and {ArgusTaxProcessor-executeBurn} spending the burn
     ///      bucket the other way. They are the same guard against the same pool,
     ///      and the two grew the same deadlock independently - an uncapped swap
     ///      whose size ratchets past its own slippage floor and then reverts
@@ -146,7 +146,7 @@ library ArkConstants {
     uint256 internal constant PAYOUT_GAS_STIPEND = 30_000;
 }
 
-library ArkErrors {
+library ArgusErrors {
     error AlreadyInitialized();
     error NotInitialized();
 

@@ -4,17 +4,17 @@ pragma solidity 0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {TaxConfig} from "../../src/types/ArkTypes.sol";
+import {TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 
@@ -25,7 +25,7 @@ interface INpmFactory {
 }
 
 /// @dev The ERC-721 half of the real position manager. Declared in the test for
-///      the same reason `ArkPortalLifecycle.t.sol` declares it: these are the
+///      the same reason `ArgusPortalLifecycle.t.sol` declares it: these are the
 ///      functions `src/` must never be able to call.
 interface INpmErc721 {
     function transferFrom(address from, address to, uint256 tokenId) external;
@@ -35,24 +35,24 @@ interface INpmErc721 {
 
 /// @notice Two probes on the LP lock that the existing suite does not make.
 ///
-/// @dev NEITHER IS AN ESCAPE FROM THE LOCK. `ArkPortalLifecycle._probeEscape`
+/// @dev NEITHER IS AN ESCAPE FROM THE LOCK. `ArgusPortalLifecycle._probeEscape`
 ///      already proves the position cannot leave. These cover the two claims
 ///      beside it that nothing checks:
 ///
-///      1. `ArkPortal` takes `v3Factory` and `positionManager` as two separate,
-///         unvalidated immutables, and `ArkFeeLocker.bindPosition` identifies a
+///      1. `ArgusPortal` takes `v3Factory` and `positionManager` as two separate,
+///         unvalidated immutables, and `ArgusFeeLocker.bindPosition` identifies a
 ///         pool by `(token0, token1, fee)` alone. A v3 pool is actually
 ///         identified by `(factory, token0, token1, fee)`. Both are only sound
 ///         while the NPM's own `factory()` is the factory the Portal was given,
 ///         and nothing anywhere asserts that. So assert it.
 ///
-///      2. `ArkFeeLocker.onERC721Received` is documented as closing the gap of
+///      2. `ArgusFeeLocker.onERC721Received` is documented as closing the gap of
 ///         "a stranger `safeTransferFrom`-ing an unrelated position into an
 ///         unbound locker". It closes the `safeTransferFrom` door only. Plain
 ///         `transferFrom` never invokes the hook, so a stranger can strand any
 ///         position in any locker, bound or not. What matters is what that does
 ///         to the locker, and the answer is nothing - which is what this proves.
-contract ArkLockProbeTest is ArcPoolFixture {
+contract ArgusLockProbeTest is ArcPoolFixture {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
     uint256 internal constant START_FDV = 2_500e6;
     uint256 internal constant BOND_FDV = 69_000e6;
@@ -61,7 +61,7 @@ contract ArkLockProbeTest is ArcPoolFixture {
     uint16 internal constant LOCKER_TREASURY_BPS = 3_000;
     uint16 internal constant DEV_BUY_MAX_BPS = 200;
 
-    ArkPortal internal portal;
+    ArgusPortal internal portal;
     address internal tokenImpl;
     address internal processorImpl;
     address internal trackerImpl;
@@ -76,10 +76,10 @@ contract ArkLockProbeTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         creator = makeAddr("probeCreator");
         creatorWallet = makeAddr("probeCreatorWallet");
@@ -87,7 +87,7 @@ contract ArkLockProbeTest is ArcPoolFixture {
         attacker = makeAddr("probeAttacker");
         buyer = makeAddr("probeBuyer");
 
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),
             INonfungiblePositionManager(Arc.NPM),
             tokenImpl,
@@ -105,7 +105,7 @@ contract ArkLockProbeTest is ArcPoolFixture {
               1 - THE UNCHECKED COUPLING BETWEEN THE TWO IMMUTABLES
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev `ArkPortal` creates the pool through `v3Factory` and then mints into
+    /// @dev `ArgusPortal` creates the pool through `v3Factory` and then mints into
     ///      it through `positionManager`, which resolves the pool by CREATE2
     ///      from ITS OWN `factory` immutable. If the two ever disagree the
     ///      Portal's `createPool` and the NPM's `pool.mint` address different
@@ -116,12 +116,12 @@ contract ArkLockProbeTest is ArcPoolFixture {
         assertEq(
             INpmFactory(Arc.NPM).factory(),
             Arc.V3_FACTORY,
-            "the NPM resolves pools from a different factory than ArkPortal creates them on"
+            "the NPM resolves pools from a different factory than ArgusPortal creates them on"
         );
         assertEq(
             INpmFactory(address(portal.positionManager())).factory(),
             address(portal.v3Factory()),
-            "ArkPortal's two Uniswap immutables point at different deployments"
+            "ArgusPortal's two Uniswap immutables point at different deployments"
         );
     }
 
@@ -196,7 +196,7 @@ contract ArkLockProbeTest is ArcPoolFixture {
         assertTrue(foreignId != lockedId, "the attacker somehow got the locked id");
 
         // --- door one: the documented one, and it is shut -----------------
-        vm.expectRevert(ArkFeeLocker.WrongPosition.selector);
+        vm.expectRevert(ArgusFeeLocker.WrongPosition.selector);
         vm.prank(attacker);
         INpmErc721(Arc.NPM).safeTransferFrom(attacker, locker, foreignId);
         assertEq(INpmErc721(Arc.NPM).ownerOf(foreignId), attacker, "safeTransferFrom moved it anyway");
@@ -211,13 +211,13 @@ contract ArkLockProbeTest is ArcPoolFixture {
         );
 
         // --- and it changes nothing about the lock ------------------------
-        ArkFeeLocker lock = ArkFeeLocker(payable(locker));
+        ArgusFeeLocker lock = ArgusFeeLocker(payable(locker));
         assertEq(lock.positionId(), lockedId, "the donation re-pointed the locker");
         assertEq(INpmErc721(Arc.NPM).ownerOf(lockedId), locker, "the locked position moved");
 
         // Rebinding onto the donated position is refused, so a stranger cannot
         // even offer the locker a position it might prefer.
-        vm.expectRevert(ArkFeeLocker.PositionAlreadyBound.selector);
+        vm.expectRevert(ArgusFeeLocker.PositionAlreadyBound.selector);
         vm.prank(address(portal));
         lock.bindPosition(foreignId, token, pool);
 
@@ -262,7 +262,7 @@ contract ArkLockProbeTest is ArcPoolFixture {
 
     function _params() internal view returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Lock Probe",
+            name: "Argus Lock Probe",
             symbol: "ARKLP",
             totalSupply: SUPPLY,
             startFdvUsdc6: START_FDV,
@@ -284,7 +284,7 @@ contract ArkLockProbeTest is ArcPoolFixture {
         return TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
     }
 
-    /// @dev Mirrors {ArkPortal-_grindSalt} at `tries == 0`, like the other fork
+    /// @dev Mirrors {ArgusPortal-_grindSalt} at `tries == 0`, like the other fork
     ///      files do, so the launch lands above `0x3600` and the token is token0.
     function _saltForToken0() internal view returns (bytes32) {
         for (uint256 i; i < 4_000; ++i) {

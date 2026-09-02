@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-/// @title IArkTaxProcessor
+/// @title IArgusTaxProcessor
 /// @notice Splits tax income into four buckets and pushes them out. One clone
 ///         per launch. All amounts are native USDC (18dp).
 ///
 /// @dev Money arrives from two places and ends up in the same buckets either
 ///      way: from the Portal while the token is on the curve (already native, no
 ///      swap-back needed) and from the token itself after graduation (proceeds
-///      of {IArkTaxToken-swapBack}).
+///      of {IArgusTaxToken-swapBack}).
 ///
 ///      Splitting happens at RECEIPT; paying out happens later in {dispatch},
 ///      which is permissionless. That separation is what lets a failing
 ///      destination be parked instead of blocking the other three.
-interface IArkTaxProcessor {
+interface IArgusTaxProcessor {
     event TaxReceived(address indexed from, uint256 amountNative18, uint256 feeNative18);
     event Dispatched(uint256 creator, uint256 burn, uint256 dividend, uint256 treasury);
     event PayoutParked(address indexed to, uint256 amountNative18);

@@ -7,10 +7,10 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {IArkTaxProcessor} from "../../src/interfaces/IArkTaxProcessor.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkConstants, ArkErrors, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {IArgusTaxProcessor} from "../../src/interfaces/IArgusTaxProcessor.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants, ArgusErrors, TaxConfig} from "../../src/types/ArgusTypes.sol";
 
 interface IUniswapV3SwapCallback {
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external;
@@ -52,7 +52,7 @@ contract MockArcUsdc {
 contract MockTaxToken is ERC20 {
     address public mainPool;
 
-    constructor() ERC20("Mock Ark", "MARK") {
+    constructor() ERC20("Mock Argus", "MARK") {
         _mint(msg.sender, 1_000_000_000e18);
     }
 
@@ -201,11 +201,11 @@ contract AcceptingTracker {
 ///      all gas, because a real deposit costs more than the 30k stipend. That
 ///      makes it the reentrancy surface worth testing.
 contract ReenteringTracker {
-    ArkTaxProcessor public processor;
+    ArgusTaxProcessor public processor;
     bool public tried;
     bool public reentrySucceeded;
 
-    function arm(ArkTaxProcessor p) external {
+    function arm(ArgusTaxProcessor p) external {
         processor = p;
     }
 
@@ -225,11 +225,11 @@ contract ReenteringTracker {
 ///      warmed all four bucket slots by then - but sits close enough to the limit
 ///      to make a flaky test.
 contract ReentrantDepositTracker {
-    ArkTaxProcessor public processor;
+    ArgusTaxProcessor public processor;
     uint256 public feedBack;
     bool public tried;
 
-    function arm(ArkTaxProcessor p, uint256 amount) external {
+    function arm(ArgusTaxProcessor p, uint256 amount) external {
         processor = p;
         feedBack = amount;
     }
@@ -242,12 +242,12 @@ contract ReentrantDepositTracker {
 }
 
 contract ClaimReenterer {
-    ArkTaxProcessor public processor;
+    ArgusTaxProcessor public processor;
     bool public tried;
     bool public reentrySucceeded;
     uint256 public sink;
 
-    function arm(ArkTaxProcessor p) external {
+    function arm(ArgusTaxProcessor p) external {
         processor = p;
     }
 
@@ -270,9 +270,9 @@ contract ClaimReenterer {
 
 // ------------------------------------------------------------------- tests --
 
-contract ArkTaxProcessorTest is Test {
-    ArkTaxProcessor internal implementation;
-    ArkTaxProcessor internal processor;
+contract ArgusTaxProcessorTest is Test {
+    ArgusTaxProcessor internal implementation;
+    ArgusTaxProcessor internal processor;
 
     MockTaxToken internal token;
     MockV3Pool internal pool;
@@ -292,9 +292,9 @@ contract ArkTaxProcessorTest is Test {
     uint128 internal constant DEEP_LIQUIDITY = 1e20;
 
     function setUp() public {
-        vm.etch(ArkUnits.USDC, address(new MockArcUsdc()).code);
+        vm.etch(ArgusUnits.USDC, address(new MockArcUsdc()).code);
 
-        implementation = new ArkTaxProcessor();
+        implementation = new ArgusTaxProcessor();
         token = new MockTaxToken();
         pool = new MockV3Pool();
         tracker = new AcceptingTracker();
@@ -323,8 +323,8 @@ contract ArkTaxProcessorTest is Test {
     ///      `vm.expectRevert` immediately before `initialize` - putting it before
     ///      the clone's CREATE instead makes the deployment itself the expected
     ///      revert and the test passes for the wrong reason.
-    function _clone() internal returns (ArkTaxProcessor) {
-        return ArkTaxProcessor(payable(Clones.clone(address(implementation))));
+    function _clone() internal returns (ArgusTaxProcessor) {
+        return ArgusTaxProcessor(payable(Clones.clone(address(implementation))));
     }
 
     function _deploy(
@@ -335,7 +335,7 @@ contract ArkTaxProcessorTest is Test {
         uint16 creatorBps,
         uint16 burnBps,
         uint16 dividendBps
-    ) internal returns (ArkTaxProcessor p) {
+    ) internal returns (ArgusTaxProcessor p) {
         p = _clone();
         p.initialize(
             address(token),
@@ -355,10 +355,10 @@ contract ArkTaxProcessorTest is Test {
     ///      quoted price, a fill rate, and inventory to pay out.
     function _graduate(bool usdcIsToken0, uint256 fillNum, uint256 fillDen) internal {
         if (usdcIsToken0) {
-            pool.setTokens(ArkUnits.USDC, address(token));
+            pool.setTokens(ArgusUnits.USDC, address(token));
             pool.setPrice(uint160(Math.sqrt(TOKENS_PER_USDC6 << 192)));
         } else {
-            pool.setTokens(address(token), ArkUnits.USDC);
+            pool.setTokens(address(token), ArgusUnits.USDC);
             // Price is token1/token0, so the inverse when USDC is token1.
             pool.setPrice(uint160(Math.sqrt((1 << 192) / TOKENS_PER_USDC6)));
         }
@@ -391,14 +391,14 @@ contract ArkTaxProcessorTest is Test {
     ///      the failure that actually matters - this contract no longer tracking
     ///      it, which is what re-introducing a local copy would do.
     function _budget6(uint256 reserve6) internal pure returns (uint256) {
-        return (reserve6 * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
+        return (reserve6 * ArgusConstants.MAX_PRICE_IMPACT_BPS) / ArgusConstants.BPS;
     }
 
     function _tracked() internal view returns (uint256) {
         return _trackedOf(processor);
     }
 
-    function _trackedOf(ArkTaxProcessor p) internal view returns (uint256) {
+    function _trackedOf(ArgusTaxProcessor p) internal view returns (uint256) {
         (uint256 c, uint256 b, uint256 d, uint256 t) = p.buckets();
         return c + b + d + t + p.totalClaimable();
     }
@@ -410,47 +410,47 @@ contract ArkTaxProcessorTest is Test {
         assertEq(processor.dividendTracker(), address(tracker));
         assertEq(processor.creatorWallet(), creator);
         assertEq(processor.treasury(), treasury);
-        assertEq(processor.arkFeeBps(), FEE_BPS);
+        assertEq(processor.argusFeeBps(), FEE_BPS);
         assertEq(processor.creatorBps(), 5000);
         assertEq(processor.burnBps(), 3000);
         assertEq(processor.dividendBps(), 2000);
     }
 
     function test_Initialize_RevertsOnReuse() public {
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         processor.initialize(
             address(token), address(tracker), treasury, FEE_BPS, _config(creator, 5000, 3000, 2000)
         );
     }
 
     function test_Initialize_RevertsWhenAllocationDoesNotSum() public {
-        ArkTaxProcessor p = _clone();
-        vm.expectRevert(ArkErrors.AllocationMustSumTo10000.selector);
+        ArgusTaxProcessor p = _clone();
+        vm.expectRevert(ArgusErrors.AllocationMustSumTo10000.selector);
         p.initialize(address(token), address(tracker), treasury, FEE_BPS, _config(creator, 5000, 3000, 1999));
     }
 
     function test_Initialize_RevertsWithoutACreatorWallet() public {
-        ArkTaxProcessor p = _clone();
-        vm.expectRevert(ArkErrors.CreatorWalletRequired.selector);
+        ArgusTaxProcessor p = _clone();
+        vm.expectRevert(ArgusErrors.CreatorWalletRequired.selector);
         p.initialize(
             address(token), address(tracker), treasury, FEE_BPS, _config(address(0), 5000, 3000, 2000)
         );
     }
 
     function test_Initialize_AllowsZeroCreatorWalletWhenCreatorBpsIsZero() public {
-        ArkTaxProcessor p = _deploy(address(tracker), address(0), treasury, FEE_BPS, 0, 5000, 5000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(0), treasury, FEE_BPS, 0, 5000, 5000);
         assertEq(p.creatorWallet(), address(0));
     }
 
     function test_Initialize_RejectsAnAbsurdProtocolFee() public {
-        ArkTaxProcessor p = _clone();
-        vm.expectRevert(ArkTaxProcessor.FeeTooHigh.selector);
+        ArgusTaxProcessor p = _clone();
+        vm.expectRevert(ArgusTaxProcessor.FeeTooHigh.selector);
         p.initialize(address(token), address(tracker), treasury, 1001, _config(creator, 5000, 3000, 2000));
     }
 
     function test_Initialize_RevertsOnZeroAddress() public {
-        ArkTaxProcessor p = _clone();
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        ArgusTaxProcessor p = _clone();
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         p.initialize(
             address(token), address(tracker), address(0), FEE_BPS, _config(creator, 5000, 3000, 2000)
         );
@@ -489,7 +489,7 @@ contract ArkTaxProcessorTest is Test {
 
     function test_Intake_ZeroBpsBucketStaysExactlyZero() public {
         // Rounding dust must not leak into an allocation the creator set to 0.
-        ArkTaxProcessor p = _deploy(address(tracker), creator, treasury, FEE_BPS, 10000, 0, 0);
+        ArgusTaxProcessor p = _deploy(address(tracker), creator, treasury, FEE_BPS, 10000, 0, 0);
         vm.deal(address(this), 7);
         p.processTax{value: 7}();
 
@@ -508,7 +508,7 @@ contract ArkTaxProcessorTest is Test {
     ///      fee and an allocation entirely in one bucket, which is where the
     ///      truncation remainder is largest.
     function testFuzz_ProcessTax_CannotRevertAtAnyAmountOrConfig(uint128 amount, bool extreme) public {
-        ArkTaxProcessor p = extreme
+        ArgusTaxProcessor p = extreme
             ? _deploy(address(tracker), creator, treasury, 1000, 10000, 0, 0)
             : _deploy(address(tracker), creator, treasury, FEE_BPS, 5000, 3000, 2000);
 
@@ -523,7 +523,7 @@ contract ArkTaxProcessorTest is Test {
     ///      rate reads 0, so everything lands in the treasury bucket. Still no
     ///      revert - an `initialized` guard on this path would be the seal.
     function test_ProcessTax_DoesNotRevertOnAnUninitializedClone() public {
-        ArkTaxProcessor bare = _clone();
+        ArgusTaxProcessor bare = _clone();
         vm.deal(address(this), 1 ether);
         bare.processTax{value: 1 ether}();
         assertEq(bare.totalReceivedNative18(), 1 ether);
@@ -606,7 +606,7 @@ contract ArkTaxProcessorTest is Test {
         assertEq(creator.balance, 475 ether);
         assertEq(treasury.balance, 50 ether);
         assertEq(tracker.totalDeposited(), 190 ether);
-        assertEq(token.balanceOf(ArkConstants.DEAD), 285 ether * TOKENS_PER_USDC6 / 1e12);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), 285 ether * TOKENS_PER_USDC6 / 1e12);
 
         assertEq(_tracked(), 0);
         assertEq(address(processor).balance, 0);
@@ -621,13 +621,13 @@ contract ArkTaxProcessorTest is Test {
 
     function test_Dispatch_CreatorFailureParksAndTheRestStillGoOut() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
 
         vm.expectEmit(true, false, false, true, address(p));
-        emit IArkTaxProcessor.PayoutParked(address(blocked), 475 ether);
+        emit IArgusTaxProcessor.PayoutParked(address(blocked), 475 ether);
         p.dispatch();
 
         assertEq(p.claimable(address(blocked)), 475 ether);
@@ -643,7 +643,7 @@ contract ArkTaxProcessorTest is Test {
         RejectingWallet blockedTreasury = new RejectingWallet();
         DownTracker deadTracker = new DownTracker();
 
-        ArkTaxProcessor p = _deploy(
+        ArgusTaxProcessor p = _deploy(
             address(deadTracker), address(blockedCreator), address(blockedTreasury), FEE_BPS, 5000, 3000, 2000
         );
 
@@ -667,7 +667,7 @@ contract ArkTaxProcessorTest is Test {
 
     function test_Dispatch_RetriesTheDividendPushOnTheNextCall() public {
         DownTracker deadTracker = new DownTracker();
-        ArkTaxProcessor p = _deploy(address(deadTracker), creator, treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(deadTracker), creator, treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
@@ -685,7 +685,7 @@ contract ArkTaxProcessorTest is Test {
 
     function test_Dispatch_ReentrancyFromTheDividendPushIsBlocked() public {
         ReenteringTracker hostile = new ReenteringTracker();
-        ArkTaxProcessor p = _deploy(address(hostile), creator, treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(hostile), creator, treasury, FEE_BPS, 5000, 3000, 2000);
         hostile.arm(p);
 
         vm.deal(address(this), 1_000 ether);
@@ -711,7 +711,7 @@ contract ArkTaxProcessorTest is Test {
     ///      it for next time.
     function test_Dispatch_CreditArrivingMidDispatchIsDeferredNotDestroyed() public {
         ReentrantDepositTracker hostile = new ReentrantDepositTracker();
-        ArkTaxProcessor p = _deploy(address(hostile), creator, treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(hostile), creator, treasury, FEE_BPS, 5000, 3000, 2000);
         hostile.arm(p, 100 ether);
 
         vm.deal(address(this), 1_000 ether);
@@ -737,7 +737,7 @@ contract ArkTaxProcessorTest is Test {
     ///      too expensive for one still gets paid by the other.
     function test_Claim_ParkedThenClaimedByAnExpensiveWallet() public {
         ExpensiveReceiver wallet = new ExpensiveReceiver();
-        ArkTaxProcessor p = _deploy(address(tracker), address(wallet), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(wallet), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
@@ -755,19 +755,19 @@ contract ArkTaxProcessorTest is Test {
     }
 
     function test_Claim_RevertsWhenNothingIsParked() public {
-        vm.expectRevert(ArkTaxProcessor.NothingToClaim.selector);
+        vm.expectRevert(ArgusTaxProcessor.NothingToClaim.selector);
         processor.claim(creator);
     }
 
     function test_Claim_RevertsWhenTheRecipientStillCannotBePaid() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
         p.dispatch();
 
-        vm.expectRevert(ArkTaxProcessor.PayoutFailed.selector);
+        vm.expectRevert(ArgusTaxProcessor.PayoutFailed.selector);
         p.claim(address(blocked));
         // Still owed: the failed pull rolled back rather than consuming it.
         assertEq(p.claimable(address(blocked)), 475 ether);
@@ -777,7 +777,7 @@ contract ArkTaxProcessorTest is Test {
     ///      recipient has room to re-enter.
     function test_Claim_ReentrancyIsBlocked() public {
         ClaimReenterer attacker = new ClaimReenterer();
-        ArkTaxProcessor p = _deploy(address(tracker), address(attacker), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(attacker), treasury, FEE_BPS, 5000, 3000, 2000);
         attacker.arm(p);
 
         vm.deal(address(this), 1_000 ether);
@@ -807,7 +807,7 @@ contract ArkTaxProcessorTest is Test {
     ///      can move its own already-parked funds.
     function test_ClaimTo_RescuesAParkedPayoutForABlocklistedDestination() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
@@ -815,7 +815,7 @@ contract ArkTaxProcessorTest is Test {
 
         // Parked, and the ordinary pull cannot land it either.
         assertEq(p.claimable(address(blocked)), 475 ether);
-        vm.expectRevert(ArkTaxProcessor.PayoutFailed.selector);
+        vm.expectRevert(ArgusTaxProcessor.PayoutFailed.selector);
         p.claim(address(blocked));
 
         // The destination signs for itself and nominates a reachable address.
@@ -831,7 +831,7 @@ contract ArkTaxProcessorTest is Test {
     ///      never where the next dispatch sends money.
     function test_ClaimTo_DoesNotChangeWhereFutureTaxIsSent() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         vm.deal(address(this), 2_000 ether);
         p.processTax{value: 1_000 ether}();
@@ -851,7 +851,7 @@ contract ArkTaxProcessorTest is Test {
     function test_ClaimTo_CannotTouchAnotherAccountsParkedFunds() public {
         RejectingWallet blockedCreator = new RejectingWallet();
         RejectingWallet blockedTreasury = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(
+        ArgusTaxProcessor p = _deploy(
             address(tracker), address(blockedCreator), address(blockedTreasury), FEE_BPS, 5000, 3000, 2000
         );
 
@@ -869,19 +869,19 @@ contract ArkTaxProcessorTest is Test {
 
     function test_ClaimTo_RevertsWithNothingParked() public {
         vm.prank(creator);
-        vm.expectRevert(ArkTaxProcessor.NothingToClaim.selector);
+        vm.expectRevert(ArgusTaxProcessor.NothingToClaim.selector);
         processor.claimTo(treasury);
     }
 
     function test_ClaimTo_RevertsOnTheZeroDestination() public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
         p.dispatch();
 
         vm.prank(address(blocked));
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         p.claimTo(address(0));
     }
 
@@ -895,7 +895,7 @@ contract ArkTaxProcessorTest is Test {
 
         processor.dispatch();
 
-        assertEq(token.balanceOf(ArkConstants.DEAD), expectedTokens);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), expectedTokens);
         assertEq(processor.burnBucket(), 0);
         assertEq(address(pool).balance, 285 ether, "the pool was paid in native");
     }
@@ -906,7 +906,7 @@ contract ArkTaxProcessorTest is Test {
 
         processor.dispatch();
 
-        assertEq(token.balanceOf(ArkConstants.DEAD), (285 ether / 1e12) * TOKENS_PER_USDC6);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), (285 ether / 1e12) * TOKENS_PER_USDC6);
         assertEq(processor.burnBucket(), 0);
     }
 
@@ -922,17 +922,17 @@ contract ArkTaxProcessorTest is Test {
         _graduate(true, 1, 1);
         processor.dispatch();
         assertEq(processor.burnBucket(), 0);
-        assertGt(token.balanceOf(ArkConstants.DEAD), 0);
+        assertGt(token.balanceOf(ArgusConstants.DEAD), 0);
     }
 
     function test_Burn_ExecuteBurnIsSelfOnly() public {
-        vm.expectRevert(ArkTaxProcessor.OnlySelf.selector);
+        vm.expectRevert(ArgusTaxProcessor.OnlySelf.selector);
         processor.executeBurn(1 ether, 0);
     }
 
     function test_Burn_PortalPathIsAnExplicitStub() public {
         vm.prank(address(processor));
-        vm.expectRevert(ArkTaxProcessor.NotImplemented.selector);
+        vm.expectRevert(ArgusTaxProcessor.NotImplemented.selector);
         processor.executeBurn(1 ether, 0);
     }
 
@@ -944,7 +944,7 @@ contract ArkTaxProcessorTest is Test {
 
         processor.dispatch();
 
-        assertEq(token.balanceOf(ArkConstants.DEAD), 0);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), 0);
         assertEq(processor.burnBucket(), 285 ether, "burn pot retained for a retry");
         assertEq(creator.balance, 475 ether, "and the rest still dispatched");
     }
@@ -954,7 +954,7 @@ contract ArkTaxProcessorTest is Test {
         _pay(1_000 ether);
 
         processor.dispatch();
-        assertGt(token.balanceOf(ArkConstants.DEAD), 0);
+        assertGt(token.balanceOf(ArgusConstants.DEAD), 0);
         assertEq(processor.burnBucket(), 0);
     }
 
@@ -964,7 +964,7 @@ contract ArkTaxProcessorTest is Test {
         _graduate(true, 1, 1);
 
         // Sized so the burn bucket lands at 3e12 + 7 wei.
-        ArkTaxProcessor p = _deploy(address(tracker), creator, treasury, 0, 0, 10000, 0);
+        ArgusTaxProcessor p = _deploy(address(tracker), creator, treasury, 0, 0, 10000, 0);
         vm.deal(address(this), 3e12 + 7);
         p.processTax{value: 3e12 + 7}();
         assertEq(p.burnBucket(), 3e12 + 7);
@@ -972,14 +972,14 @@ contract ArkTaxProcessorTest is Test {
         p.dispatch();
 
         assertEq(p.burnBucket(), 7, "dust retained, not spent and not lost");
-        assertEq(token.balanceOf(ArkConstants.DEAD), 3 * TOKENS_PER_USDC6);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), 3 * TOKENS_PER_USDC6);
         assertEq(address(p).balance, 7);
     }
 
     function test_Burn_AmountTooSmallToSwapIsRetained() public {
         _graduate(true, 1, 1);
 
-        ArkTaxProcessor p = _deploy(address(tracker), creator, treasury, 0, 0, 10000, 0);
+        ArgusTaxProcessor p = _deploy(address(tracker), creator, treasury, 0, 0, 10000, 0);
         vm.deal(address(this), 999);
         p.processTax{value: 999}();
 
@@ -1021,7 +1021,7 @@ contract ArkTaxProcessorTest is Test {
         uint256 bucketBefore = processor.burnBucket();
         processor.dispatch();
 
-        assertGt(token.balanceOf(ArkConstants.DEAD), 0, "the burn did not happen at all");
+        assertGt(token.balanceOf(ArgusConstants.DEAD), 0, "the burn did not happen at all");
         assertLt(processor.burnBucket(), bucketBefore, "no progress: this is the deadlock");
 
         // Spent the depth budget, not the whole bucket.
@@ -1053,7 +1053,7 @@ contract ArkTaxProcessorTest is Test {
     ///      token`. Keying the branch on the wrong leg is the mistake this pins,
     ///      and it is invisible in one ordering because the two branches only
     ///      disagree when the pair is sorted the other way round. Reading the
-    ///      budget from {ArkConstants} rather than a literal is what makes this
+    ///      budget from {ArgusConstants} rather than a literal is what makes this
     ///      fail if anyone re-introduces a local copy of the constant.
     function test_Burn_CapKeysOffTheInputTokenReserveInBothOrderings() public {
         // USDC as token0: its virtual reserve is L/sqrtP.
@@ -1103,7 +1103,7 @@ contract ArkTaxProcessorTest is Test {
         assertEq(processor.burnBucket(), 285 ether, "retained for a retry");
         assertEq(creator.balance, 475 ether, "and the rest still dispatched");
 
-        vm.expectRevert(ArkTaxProcessor.PoolTooThinToBurn.selector);
+        vm.expectRevert(ArgusTaxProcessor.PoolTooThinToBurn.selector);
         processor.burnSlice(1 ether, 0);
     }
 
@@ -1120,7 +1120,7 @@ contract ArkTaxProcessorTest is Test {
         assertEq(spent, 5 ether);
         assertGt(burned, 0);
         assertEq(processor.burnBucket(), before - 5 ether);
-        assertEq(token.balanceOf(ArkConstants.DEAD), burned);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), burned);
     }
 
     function test_BurnSlice_IsCappedByBothTheBucketAndPoolDepth() public {
@@ -1144,7 +1144,7 @@ contract ArkTaxProcessorTest is Test {
 
         // A bound above what the swap returns rejects it, even though the spot
         // floor alone would have passed.
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         processor.burnSlice(10 ether, wouldGet + 1);
 
         // At exactly what it returns, it lands.
@@ -1159,7 +1159,7 @@ contract ArkTaxProcessorTest is Test {
         _graduate(true, 1, 2); // sandwiched to 50% of the quoted price
         _pay(1_000 ether);
 
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         processor.burnSlice(10 ether, 0);
 
         assertEq(processor.burnBucket(), 285 ether, "nothing should have moved");
@@ -1172,7 +1172,7 @@ contract ArkTaxProcessorTest is Test {
         _graduate(true, 1, 2); // sandwiched
         _pay(1_000 ether);
 
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         processor.burnSlice(10 ether, 1);
     }
 
@@ -1183,13 +1183,13 @@ contract ArkTaxProcessorTest is Test {
         _pay(1_000 ether);
 
         processor.dispatch(); // swallows the failure, retains the bucket
-        assertEq(token.balanceOf(ArkConstants.DEAD), 0);
+        assertEq(token.balanceOf(ArgusConstants.DEAD), 0);
         assertEq(processor.burnBucket(), 285 ether);
     }
 
     function test_BurnSlice_RevertsWhenThereIsNothingToBurn() public {
         _graduate(true, 1, 1);
-        vm.expectRevert(ArkTaxProcessor.NothingToBurn.selector);
+        vm.expectRevert(ArgusTaxProcessor.NothingToBurn.selector);
         processor.burnSlice(1 ether, 0);
     }
 
@@ -1198,7 +1198,7 @@ contract ArkTaxProcessorTest is Test {
         _graduate(true, 1, 2); // 50% fill, deep pool so the clamp does not bind
         _pay(1_000 ether);
 
-        vm.expectRevert(ArkErrors.SlippageFloorBreached.selector);
+        vm.expectRevert(ArgusErrors.SlippageFloorBreached.selector);
         processor.burnSlice(10 ether, 0);
 
         // And nothing moved.
@@ -1217,14 +1217,14 @@ contract ArkTaxProcessorTest is Test {
 
     function test_Callback_RejectsAStranger() public {
         _graduate(true, 1, 1);
-        vm.expectRevert(ArkErrors.UnexpectedCallback.selector);
+        vm.expectRevert(ArgusErrors.UnexpectedCallback.selector);
         processor.uniswapV3SwapCallback(int256(1e6), -int256(1e18), "");
     }
 
     function test_Callback_RejectsADeltaThatWouldPayNothing() public {
         _graduate(true, 1, 1);
         vm.prank(address(pool));
-        vm.expectRevert(ArkErrors.UnexpectedCallback.selector);
+        vm.expectRevert(ArgusErrors.UnexpectedCallback.selector);
         processor.uniswapV3SwapCallback(-int256(1e6), int256(1e18), "");
     }
 
@@ -1234,7 +1234,7 @@ contract ArkTaxProcessorTest is Test {
     ///         always exactly what its buckets and parked payouts claim.
     function testFuzz_Conservation(uint96[6] calldata amounts, bool graduated) public {
         RejectingWallet blocked = new RejectingWallet();
-        ArkTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
+        ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
 
         if (graduated) _graduate(true, 1, 1);
 

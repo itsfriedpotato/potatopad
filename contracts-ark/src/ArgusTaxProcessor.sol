@@ -6,15 +6,15 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-import {IArkDividendTracker} from "./interfaces/IArkDividendTracker.sol";
-import {IArkTaxProcessor} from "./interfaces/IArkTaxProcessor.sol";
-import {IArkTaxToken} from "./interfaces/IArkTaxToken.sol";
+import {IArgusDividendTracker} from "./interfaces/IArgusDividendTracker.sol";
+import {IArgusTaxProcessor} from "./interfaces/IArgusTaxProcessor.sol";
+import {IArgusTaxToken} from "./interfaces/IArgusTaxToken.sol";
 import {IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
-import {ArkUnits} from "./libraries/ArkUnits.sol";
+import {ArgusUnits} from "./libraries/ArgusUnits.sol";
 import {TickMath} from "./libraries/TickMath.sol";
-import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
+import {ArgusConstants, ArgusErrors, TaxConfig} from "./types/ArgusTypes.sol";
 
-/// @title ArkTaxProcessor
+/// @title ArgusTaxProcessor
 /// @notice Splits one launch's tax income four ways and pushes it out. All
 ///         amounts are native USDC at 18 decimals.
 ///
@@ -29,7 +29,7 @@ import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
 ///      all.
 ///
 ///      **Push cheap, pull generous.** Every push forwards
-///      {ArkConstants-PAYOUT_GAS_STIPEND}. A recipient that needs more than that
+///      {ArgusConstants-PAYOUT_GAS_STIPEND}. A recipient that needs more than that
 ///      does not lose anything: the amount parks in {claimable} and {claim}
 ///      pays it out with full gas. Forwarding all gas instead would hand a
 ///      hostile creator wallet a way to burn 63/64 of the transaction and strand
@@ -38,7 +38,7 @@ import {ArkConstants, ArkErrors, TaxConfig} from "./types/ArkTypes.sol";
 ///      EIP-1167 clone target: nothing is `immutable` (an `immutable` lives in
 ///      the implementation's bytecode, so every clone would silently read the
 ///      implementation's value). All config is written in {initialize}.
-contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
+contract ArgusTaxProcessor is IArgusTaxProcessor, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     /// @dev Sanity ceiling on the protocol fee. The spec's figure is 500 (5%);
@@ -66,7 +66,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
 
     /// @dev Slot 0: 20 + 4x2 bytes.
     address public token;
-    uint16 public arkFeeBps;
+    uint16 public argusFeeBps;
     uint16 public creatorBps;
     uint16 public burnBps;
     uint16 public dividendBps;
@@ -85,15 +85,15 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     uint256 public totalReceivedNative18;
     uint256 public totalClaimable;
 
-    /// @inheritdoc IArkTaxProcessor
+    /// @inheritdoc IArgusTaxProcessor
     mapping(address => uint256) public claimable;
 
     // ------------------------------------------------------------- lifecycle --
 
-    /// @param token_ the ArkTaxToken clone this processor serves
-    /// @param dividendTracker_ the ArkDividendTracker clone
-    /// @param treasury_ the Ark treasury, which receives the protocol fee
-    /// @param arkFeeBps_ protocol fee, skimmed off the top of every inflow
+    /// @param token_ the ArgusTaxToken clone this processor serves
+    /// @param dividendTracker_ the ArgusDividendTracker clone
+    /// @param treasury_ the Argus treasury, which receives the protocol fee
+    /// @param argusFeeBps_ protocol fee, skimmed off the top of every inflow
     /// @param cfg the creator's launch config; only the allocation fields and
     ///        `creatorWallet` are read, but the whole struct is taken so the
     ///        factory hands the token and the processor the same source of truth
@@ -101,26 +101,26 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         address token_,
         address dividendTracker_,
         address treasury_,
-        uint16 arkFeeBps_,
+        uint16 argusFeeBps_,
         TaxConfig calldata cfg
     ) external {
-        if (_initialized) revert ArkErrors.AlreadyInitialized();
+        if (_initialized) revert ArgusErrors.AlreadyInitialized();
         if (token_ == address(0) || dividendTracker_ == address(0) || treasury_ == address(0)) {
-            revert ArkErrors.ZeroAddress();
+            revert ArgusErrors.ZeroAddress();
         }
-        if (arkFeeBps_ > MAX_ARK_FEE_BPS) revert FeeTooHigh();
-        if (uint256(cfg.creatorBps) + cfg.burnBps + cfg.dividendBps != ArkConstants.BPS) {
-            revert ArkErrors.AllocationMustSumTo10000();
+        if (argusFeeBps_ > MAX_ARK_FEE_BPS) revert FeeTooHigh();
+        if (uint256(cfg.creatorBps) + cfg.burnBps + cfg.dividendBps != ArgusConstants.BPS) {
+            revert ArgusErrors.AllocationMustSumTo10000();
         }
         if (cfg.creatorBps > 0 && cfg.creatorWallet == address(0)) {
-            revert ArkErrors.CreatorWalletRequired();
+            revert ArgusErrors.CreatorWalletRequired();
         }
         _initialized = true;
 
         token = token_;
         dividendTracker = dividendTracker_;
         treasury = treasury_;
-        arkFeeBps = arkFeeBps_;
+        argusFeeBps = argusFeeBps_;
 
         creatorWallet = cfg.creatorWallet;
         creatorBps = cfg.creatorBps;
@@ -130,7 +130,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
 
     // ----------------------------------------------------------------- intake --
 
-    /// @inheritdoc IArkTaxProcessor
+    /// @inheritdoc IArgusTaxProcessor
     /// @dev Unauthenticated and NOT `nonReentrant`, both deliberately. That is
     ///      not an oversight - see {_intake}, which explains why a guard here
     ///      would seal the token's tax pot shut.
@@ -138,7 +138,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         _intake(msg.sender, msg.value);
     }
 
-    /// @inheritdoc IArkTaxProcessor
+    /// @inheritdoc IArgusTaxProcessor
     /// @dev Unauthenticated and NOT `nonReentrant`. See {_intake}.
     function processBondingCurveTax() external payable {
         _intake(msg.sender, msg.value);
@@ -161,12 +161,12 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     function _intake(address from, uint256 amountNative18) internal {
         if (amountNative18 == 0) return;
 
-        uint256 fee = (amountNative18 * arkFeeBps) / ArkConstants.BPS;
+        uint256 fee = (amountNative18 * argusFeeBps) / ArgusConstants.BPS;
         uint256 rest = amountNative18 - fee;
 
-        uint256 creatorCut = (rest * creatorBps) / ArkConstants.BPS;
-        uint256 burnCut = (rest * burnBps) / ArkConstants.BPS;
-        uint256 dividendCut = (rest * dividendBps) / ArkConstants.BPS;
+        uint256 creatorCut = (rest * creatorBps) / ArgusConstants.BPS;
+        uint256 burnCut = (rest * burnBps) / ArgusConstants.BPS;
+        uint256 dividendCut = (rest * dividendBps) / ArgusConstants.BPS;
 
         // Three truncating divisions lose up to 2 wei between them. It has to
         // land somewhere or the buckets stop summing to what arrived; it goes to
@@ -185,7 +185,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
 
     // --------------------------------------------------------------- dispatch --
 
-    /// @inheritdoc IArkTaxProcessor
+    /// @inheritdoc IArgusTaxProcessor
     /// @dev Order is section 7's: creator, dividends, burn, treasury.
     ///
     ///      Every bucket is debited by its SNAPSHOT (`-=`, never `= 0`) before
@@ -234,7 +234,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         if (dividendAmt != 0) {
             dividendBucket -= dividendAmt;
             (bool ok,) = dividendTracker.call{value: dividendAmt}(
-                abi.encodeWithSelector(IArkDividendTracker.deposit.selector)
+                abi.encodeWithSelector(IArgusDividendTracker.deposit.selector)
             );
             if (ok) {
                 dividendPaid = dividendAmt;
@@ -253,7 +253,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
             burnBucket -= burnAmt;
             try this.executeBurn(burnAmt, 0) returns (uint256 spent, uint256) {
                 burnSpent = spent > burnAmt ? burnAmt : spent;
-                burnBucket += burnAmt - burnSpent; // sub-1e12 remainder, see {ArkUnits}
+                burnBucket += burnAmt - burnSpent; // sub-1e12 remainder, see {ArgusUnits}
             } catch {
                 burnBucket += burnAmt;
                 emit BurnFailed(burnAmt);
@@ -272,7 +272,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     /// @dev Push with a claimable fallback, ported from
     ///      {PotatoFeeLocker._payTreasury}. Never reverts.
     function _push(address to, uint256 amountNative18) internal {
-        (bool ok,) = to.call{value: amountNative18, gas: ArkConstants.PAYOUT_GAS_STIPEND}("");
+        (bool ok,) = to.call{value: amountNative18, gas: ArgusConstants.PAYOUT_GAS_STIPEND}("");
         if (ok) {
             emit PayoutSent(to, amountNative18);
             return;
@@ -300,7 +300,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      Where future money is sent is still unchangeable by anyone. A
     ///      blocklisted address can still SIGN; it just cannot receive.
     function claimTo(address destination) external nonReentrant returns (uint256 amountNative18) {
-        if (destination == address(0)) revert ArkErrors.ZeroAddress();
+        if (destination == address(0)) revert ArgusErrors.ZeroAddress();
 
         amountNative18 = claimable[msg.sender];
         if (amountNative18 == 0) revert NothingToClaim();
@@ -339,7 +339,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      {dispatch} can `try`/`catch` it: a failed buyback must roll back its
     ///      own partial state and leave the other three buckets alone.
     /// @return spentNative18 what actually left the contract
-    /// @return tokensBurned tokens delivered to {ArkConstants-DEAD}
+    /// @return tokensBurned tokens delivered to {ArgusConstants-DEAD}
     ///
     /// @dev Spends AT MOST what the pool can absorb, never the whole bucket on
     ///      demand. Without that clamp this deadlocks, and permanently: realised
@@ -352,7 +352,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      public, so anyone can sell enough token in to drop the reserve under
     ///      `burnBucket / 0.165` and strand the pot for good.
     ///
-    ///      The clamp is {ArkTaxToken-_safeSellCap} mirrored onto the USDC side -
+    ///      The clamp is {ArgusTaxToken-_safeSellCap} mirrored onto the USDC side -
     ///      same 5% impact budget, same derivation, opposite leg of the pair - so
     ///      the two swap paths in this system cannot drift apart. At a 5% budget
     ///      the realised ratio is 0.99/1.05 = 0.943, comfortably inside the floor,
@@ -364,7 +364,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     {
         if (msg.sender != address(this)) revert OnlySelf();
 
-        address pool = IArkTaxToken(token).mainPool();
+        address pool = IArgusTaxToken(token).mainPool();
         if (pool == address(0)) {
             // Pre-graduation the buyback has to run through the Portal's curve
             // (`buybackAndBurn`), which is milestone 3. Until the pool exists
@@ -375,11 +375,11 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
 
         // Only 1e12 multiples survive the 6-decimal ERC-20 view the pool prices
         // in. Floor and keep the remainder on the books.
-        (uint256 spendable,) = ArkUnits.splitDust(amountNative18);
+        (uint256 spendable,) = ArgusUnits.splitDust(amountNative18);
         if (spendable == 0) revert BurnAmountTooSmall();
 
-        uint256 amountUsdc6 = ArkUnits.toUsdc6(spendable);
-        bool zeroForOne = IUniswapV3Pool(pool).token0() == ArkUnits.USDC;
+        uint256 amountUsdc6 = ArgusUnits.toUsdc6(spendable);
+        bool zeroForOne = IUniswapV3Pool(pool).token0() == ArgusUnits.USDC;
 
         // Clamp to what the pool can absorb, THEN quote the clamped size.
         uint256 expectedOut;
@@ -397,13 +397,13 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         // native in instead of out. Output goes straight to the dead address -
         // the token exempts it, so the buy is not taxed on the way.
         (int256 amount0, int256 amount1) =
-            IUniswapV3Pool(pool).swap(ArkConstants.DEAD, zeroForOne, exactIn, priceLimit, "");
+            IUniswapV3Pool(pool).swap(ArgusConstants.DEAD, zeroForOne, exactIn, priceLimit, "");
 
         // Exact-input: the side we pay comes back positive, the side we receive
         // negative. Anything else means the pool is not the pair we think it is.
         int256 paidDelta = zeroForOne ? amount0 : amount1;
         int256 outDelta = zeroForOne ? amount1 : amount0;
-        if (paidDelta < 0 || outDelta > 0) revert ArkErrors.UnexpectedCallback();
+        if (paidDelta < 0 || outDelta > 0) revert ArgusErrors.UnexpectedCallback();
 
         // casting to 'uint256' is safe because outDelta <= 0 was just checked
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -412,19 +412,19 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         // that REPLACED the spot floor would let `minTokensOut = 0` switch the
         // protocol's own protection off on a permissionless entry point, and 0 is
         // exactly what a lazy integrator passes. The caller can only tighten.
-        if (tokensBurned < (expectedOut * ArkConstants.SLIPPAGE_FLOOR_BPS) / ArkConstants.BPS) {
-            revert ArkErrors.SlippageFloorBreached();
+        if (tokensBurned < (expectedOut * ArgusConstants.SLIPPAGE_FLOOR_BPS) / ArgusConstants.BPS) {
+            revert ArgusErrors.SlippageFloorBreached();
         }
-        if (tokensBurned < minTokensOut) revert ArkErrors.SlippageFloorBreached();
+        if (tokensBurned < minTokensOut) revert ArgusErrors.SlippageFloorBreached();
 
         // casting to 'uint256' is safe because paidDelta >= 0 was just checked
         // forge-lint: disable-next-line(unsafe-typecast)
-        spentNative18 = ArkUnits.toNative18(uint256(paidDelta));
+        spentNative18 = ArgusUnits.toNative18(uint256(paidDelta));
         emit Burned(spentNative18, tokensBurned);
     }
 
     /// @notice Burn a caller-chosen slice of the bucket. Permissionless.
-    /// @dev The counterpart to {IArkTaxToken-swapBack}'s sized form, and here
+    /// @dev The counterpart to {IArgusTaxToken-swapBack}'s sized form, and here
     ///      for the same reason: {_safeSpendCap} reads `liquidity()`, which
     ///      OVERSTATES available depth when the position is concentrated and the
     ///      price sits near a tick boundary, since the liquidity past that
@@ -460,18 +460,18 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     ///      stack.
     ///
     ///      This leans on ONE invariant held by the token: `mainPool` is set once
-    ///      and never changes (ArkErrors.PoolAlreadySet). A token that let its
+    ///      and never changes (ArgusErrors.PoolAlreadySet). A token that let its
     ///      pool be reassigned would let the new address call here and drain the
     ///      processor's whole native balance in one call.
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external {
-        if (msg.sender != IArkTaxToken(token).mainPool()) revert ArkErrors.UnexpectedCallback();
+        if (msg.sender != IArgusTaxToken(token).mainPool()) revert ArgusErrors.UnexpectedCallback();
 
-        bool zeroIsUsdc = IUniswapV3Pool(msg.sender).token0() == ArkUnits.USDC;
+        bool zeroIsUsdc = IUniswapV3Pool(msg.sender).token0() == ArgusUnits.USDC;
         int256 owed = zeroIsUsdc ? amount0Delta : amount1Delta;
-        if (owed <= 0) revert ArkErrors.UnexpectedCallback();
+        if (owed <= 0) revert ArgusErrors.UnexpectedCallback();
 
         // On Arc this ERC-20 transfer moves the native balance - one asset, two
-        // views. No wrapping, no approve, no WETH. See {ArkUnits}.
+        // views. No wrapping, no approve, no WETH. See {ArgusUnits}.
         //
         // `transfer`, and therefore a direct `pool.swap` paid from this callback,
         // is the reason the buyback does not go through a router. `0x3600`'s
@@ -480,7 +480,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         // put this processor under that check on every single burn, for no gain.
         // casting to 'uint256' is safe because owed > 0 was just checked
         // forge-lint: disable-next-line(unsafe-typecast)
-        IERC20(ArkUnits.USDC).safeTransfer(msg.sender, uint256(owed));
+        IERC20(ArgusUnits.USDC).safeTransfer(msg.sender, uint256(owed));
     }
 
     /// @dev Caps the input at what the pool can absorb and quotes THAT size, off
@@ -506,7 +506,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
     }
 
     /// @dev Largest USDC input that keeps this swap's price impact inside
-    ///      {ArkConstants-MAX_PRICE_IMPACT_BPS}. {ArkTaxToken-_safeSellCap} mirrored onto the
+    ///      {ArgusConstants-MAX_PRICE_IMPACT_BPS}. {ArgusTaxToken-_safeSellCap} mirrored onto the
     ///      other leg of the pair: same budget, same derivation, and the result
     ///      lands in the USDC side's own raw 6dp units, so it compares directly
     ///      against `amountUsdc6` with no scaling.
@@ -527,7 +527,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
         returns (uint256)
     {
         if (poolLiquidity == 0 || sqrtPriceX96 == 0) return 0;
-        uint256 budget = (uint256(poolLiquidity) * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
+        uint256 budget = (uint256(poolLiquidity) * ArgusConstants.MAX_PRICE_IMPACT_BPS) / ArgusConstants.BPS;
         // token0 reserve is L/sqrtP, token1 reserve is L*sqrtP.
         return usdcIsToken0 ? Math.mulDiv(budget, Q96, sqrtPriceX96) : Math.mulDiv(budget, sqrtPriceX96, Q96);
     }
@@ -553,7 +553,7 @@ contract ArkTaxProcessor is IArkTaxProcessor, ReentrancyGuard {
 
     // ------------------------------------------------------------------ views --
 
-    /// @inheritdoc IArkTaxProcessor
+    /// @inheritdoc IArgusTaxProcessor
     function buckets()
         external
         view

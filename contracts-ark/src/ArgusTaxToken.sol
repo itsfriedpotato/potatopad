@@ -5,15 +5,15 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {IArkTaxToken} from "./interfaces/IArkTaxToken.sol";
-import {IArkTaxProcessor} from "./interfaces/IArkTaxProcessor.sol";
-import {IArkDividendTracker} from "./interfaces/IArkDividendTracker.sol";
+import {IArgusTaxToken} from "./interfaces/IArgusTaxToken.sol";
+import {IArgusTaxProcessor} from "./interfaces/IArgusTaxProcessor.sol";
+import {IArgusDividendTracker} from "./interfaces/IArgusDividendTracker.sol";
 import {IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
-import {ArkUnits} from "./libraries/ArkUnits.sol";
+import {ArgusUnits} from "./libraries/ArgusUnits.sol";
 import {TickMath} from "./libraries/TickMath.sol";
-import {TaxConfig, ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
+import {TaxConfig, ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 
-/// @notice The one tracker entry point that lives outside {IArkDividendTracker}.
+/// @notice The one tracker entry point that lives outside {IArgusDividendTracker}.
 /// @dev The tracker discovers `mainPool` lazily, by staticcalling back into the
 ///      token from inside `setShare`. That discovery is the single most expensive
 ///      share update there is, and it lands on whichever unlucky trade happens to
@@ -22,17 +22,17 @@ import {TaxConfig, ArkConstants, ArkErrors} from "./types/ArkTypes.sol";
 ///      rather than imported because it is an extension the tracker offers, not
 ///      part of the contract the token is written against - every call to it is
 ///      best-effort.
-interface IArkDividendTrackerSync {
+interface IArgusDividendTrackerSync {
     function syncPool() external;
 }
 
-/// @notice Everything {ArkTaxToken-initialize} needs. The Portal builds this.
+/// @notice Everything {ArgusTaxToken-initialize} needs. The Portal builds this.
 struct InitParams {
     string name;
     string symbol;
-    /// @dev The artwork, surfaced on-chain by {ArkTaxToken-logo}. May be empty.
+    /// @dev The artwork, surfaced on-chain by {ArgusTaxToken-logo}. May be empty.
     ///      The Portal passes its `TokenMeta.imageURI` straight through; see the
-    ///      note on {ArkTaxToken-logo} for why this one string is stored when the
+    ///      note on {ArgusTaxToken-logo} for why this one string is stored when the
     ///      other three socials are not.
     string logoURI;
     uint256 totalSupply;
@@ -54,7 +54,7 @@ struct InitParams {
     TaxConfig config;
 }
 
-/// @title ArkTaxToken
+/// @title ArgusTaxToken
 /// @notice A creator-configured tax token that trades on a Uniswap v3 pool.
 ///
 /// @dev Extends OpenZeppelin's {ERC20} DIRECTLY, and that is load-bearing. An
@@ -69,12 +69,12 @@ struct InitParams {
 ///      clone would silently read the implementation's value - the same tax
 ///      rate, the same creator wallet, on every launch. All config lives in
 ///      storage, written once by {initialize}.
-contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
-    using ArkUnits for uint256;
+contract ArgusTaxToken is ERC20, ReentrancyGuard, IArgusTaxToken {
+    using ArgusUnits for uint256;
 
     uint256 private constant Q96 = 1 << 96;
 
-    /// @dev Gas ceiling on each {IArkDividendTracker-setShare}. Sized against the
+    /// @dev Gas ceiling on each {IArgusDividendTracker-setShare}. Sized against the
     ///      real implementation's measured cost, not a guess: 2.5k on the
     ///      unchanged-share early-out, ~52k median, ~69k for a first-time holder
     ///      (three cold SSTOREs plus the one-off staticcall to {mainPool}), and a
@@ -100,7 +100,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     /// @notice The creator. May only ever call {reduceTaxes} and {renounce}.
     address public owner;
 
-    /// @notice The Ark Portal: launches the token, runs the bonding curve, and
+    /// @notice The Argus Portal: launches the token, runs the bonding curve, and
     ///         performs the graduation LP mint. Tax-exempt.
     address public portal;
 
@@ -132,7 +132,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     uint256 public launchedAt;
 
     /// @notice Dust guard under the quote-value trigger, in tokens. Fixed at
-    ///         launch; see {ArkConstants-MIN_SWAPBACK_SUPPLY_DIVISOR} for why it is
+    ///         launch; see {ArgusConstants-MIN_SWAPBACK_SUPPLY_DIVISOR} for why it is
     ///         set far below anything that can bind honestly.
     uint256 public minSwapBackTokens;
 
@@ -150,7 +150,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      {_trySetShare}: a revert here would revert the trade.
     event ShareSyncFailed(address indexed user);
 
-    /// @dev The processor refused the follow-on {IArkTaxProcessor-dispatch}. The
+    /// @dev The processor refused the follow-on {IArgusTaxProcessor-dispatch}. The
     ///      swap-back itself still succeeded; the buckets are simply still
     ///      sitting in the processor waiting for someone to call it.
     event DispatchFailed();
@@ -172,28 +172,28 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      the flat form is stack-too-deep on 0.8.24 without via-IR, in the
     ///      compiler's own ABI decoder.
     function initialize(InitParams calldata p) external {
-        if (_initialized) revert ArkErrors.AlreadyInitialized();
+        if (_initialized) revert ArgusErrors.AlreadyInitialized();
         _initialized = true;
 
         TaxConfig calldata cfg = p.config;
-        if (cfg.buyTaxBps > ArkConstants.MAX_TAX_BPS || cfg.sellTaxBps > ArkConstants.MAX_TAX_BPS) {
-            revert ArkErrors.TaxTooHigh();
+        if (cfg.buyTaxBps > ArgusConstants.MAX_TAX_BPS || cfg.sellTaxBps > ArgusConstants.MAX_TAX_BPS) {
+            revert ArgusErrors.TaxTooHigh();
         }
-        if (cfg.buyTaxBps + cfg.sellTaxBps == 0) revert ArkErrors.ZeroTaxNotAllowed();
-        if (uint256(cfg.creatorBps) + cfg.burnBps + cfg.dividendBps != ArkConstants.BPS) {
-            revert ArkErrors.AllocationMustSumTo10000();
+        if (cfg.buyTaxBps + cfg.sellTaxBps == 0) revert ArgusErrors.ZeroTaxNotAllowed();
+        if (uint256(cfg.creatorBps) + cfg.burnBps + cfg.dividendBps != ArgusConstants.BPS) {
+            revert ArgusErrors.AllocationMustSumTo10000();
         }
         if (cfg.creatorBps > 0 && cfg.creatorWallet == address(0)) {
-            revert ArkErrors.CreatorWalletRequired();
+            revert ArgusErrors.CreatorWalletRequired();
         }
         if (
             p.portal == address(0) || p.taxProcessor == address(0) || p.supplyRecipient == address(0)
                 || p.totalSupply == 0
         ) {
-            revert ArkErrors.ZeroAddress();
+            revert ArgusErrors.ZeroAddress();
         }
         // A tracker is optional only when nothing would ever be sent to it.
-        if (cfg.dividendBps > 0 && p.dividendTracker == address(0)) revert ArkErrors.ZeroAddress();
+        if (cfg.dividendBps > 0 && p.dividendTracker == address(0)) revert ArgusErrors.ZeroAddress();
 
         _tokenName = p.name;
         _tokenSymbol = p.symbol;
@@ -207,15 +207,15 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         launchedAt = block.timestamp;
         if (cfg.taxDuration != 0) taxExpiry = block.timestamp + cfg.taxDuration;
 
-        // The trigger itself is a dollar figure and lives in ArkConstants. Only
+        // The trigger itself is a dollar figure and lives in ArgusConstants. Only
         // the dust guard is supply-relative, so only it needs resolving here.
-        minSwapBackTokens = p.totalSupply / ArkConstants.MIN_SWAPBACK_SUPPLY_DIVISOR;
+        minSwapBackTokens = p.totalSupply / ArgusConstants.MIN_SWAPBACK_SUPPLY_DIVISOR;
 
         isExempt[address(this)] = true;
         isExempt[p.portal] = true;
         isExempt[p.taxProcessor] = true;
         if (p.dividendTracker != address(0)) isExempt[p.dividendTracker] = true;
-        isExempt[ArkConstants.DEAD] = true;
+        isExempt[ArgusConstants.DEAD] = true;
         isExempt[address(0)] = true;
         for (uint256 i; i < p.extraExempt.length; ++i) {
             isExempt[p.extraExempt[i]] = true;
@@ -240,18 +240,18 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      because it is the one graduation seeds and the one aggregators route
     ///      to.
     function setMainPool(address pool) external {
-        if (msg.sender != portal) revert ArkErrors.OnlyPortal();
-        if (mainPool != address(0)) revert ArkErrors.PoolAlreadySet();
-        if (pool == address(0)) revert ArkErrors.ZeroAddress();
+        if (msg.sender != portal) revert ArgusErrors.OnlyPortal();
+        if (mainPool != address(0)) revert ArgusErrors.PoolAlreadySet();
+        if (pool == address(0)) revert ArgusErrors.ZeroAddress();
 
         address t0 = IUniswapV3Pool(pool).token0();
         address t1 = IUniswapV3Pool(pool).token1();
         // The quote leg must be Arc's native-USDC view, because that is what the
         // 6dp -> 18dp conversion in `swapBack()` assumes. A pool against
         // anything else would silently mis-scale every proceeds figure by 1e12.
-        bool zeroIsThis = t0 == address(this) && t1 == ArkUnits.USDC;
-        bool oneIsThis = t1 == address(this) && t0 == ArkUnits.USDC;
-        if (!zeroIsThis && !oneIsThis) revert ArkErrors.ZeroAddress();
+        bool zeroIsThis = t0 == address(this) && t1 == ArgusUnits.USDC;
+        bool oneIsThis = t1 == address(this) && t0 == ArgusUnits.USDC;
+        if (!zeroIsThis && !oneIsThis) revert ArgusErrors.ZeroAddress();
 
         mainPool = pool;
         tokenIsToken0 = zeroIsThis;
@@ -265,8 +265,8 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     /// @dev Separate from {setMainPool} so the pre-graduation pool block has a
     ///      registered pool to enforce against for the whole curve phase.
     function graduate() external {
-        if (msg.sender != portal) revert ArkErrors.OnlyPortal();
-        if (mainPool == address(0)) revert ArkErrors.PoolNotSet();
+        if (msg.sender != portal) revert ArgusErrors.OnlyPortal();
+        if (mainPool == address(0)) revert ArgusErrors.PoolNotSet();
         graduated = true;
 
         emit Graduated(mainPool);
@@ -284,7 +284,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     function _syncPool() private {
         address tracker = dividendTracker;
         if (tracker == address(0)) return;
-        try IArkDividendTrackerSync(tracker).syncPool() {} catch {}
+        try IArgusDividendTrackerSync(tracker).syncPool() {} catch {}
     }
 
     // - ERC20 metadata (clone storage, not constructor storage) --
@@ -316,7 +316,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      market. What the launch event says and what the getter says can
     ///      therefore never diverge.
     ///
-    ///      There is no `tokenURI()` alongside this. See {ArkPortal-TokenMeta}.
+    ///      There is no `tokenURI()` alongside this. See {ArgusPortal-TokenMeta}.
     function logo() external view returns (string memory) {
         return _logoURI;
     }
@@ -335,7 +335,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
             // Phase A: the Portal charges tax in native on the curve, so no
             // token-level tax runs. Only wallet-to-wallet moves are allowed -
             // nobody gets to open a market before graduation does.
-            if (from == mainPool || to == mainPool) revert ArkErrors.PreGraduationPoolTransfer();
+            if (from == mainPool || to == mainPool) revert ArgusErrors.PreGraduationPoolTransfer();
             super._update(from, to, value);
         } else {
             (uint16 buyTaxBps, uint16 sellTaxBps) = currentTaxes();
@@ -344,7 +344,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
                 // BUY. The pool transfers OUT, so skimming here never touches the
                 // pool's input-side balance check. Safe with SwapRouter,
                 // Universal Router, and every aggregator.
-                uint256 taxTokens = (value * buyTaxBps) / ArkConstants.BPS;
+                uint256 taxTokens = (value * buyTaxBps) / ArgusConstants.BPS;
                 if (taxTokens != 0) {
                     super._update(from, address(this), taxTokens);
                     super._update(from, to, value - taxTokens);
@@ -376,7 +376,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
                 // input before paying the pool. See the report notes.
                 super._update(from, to, value);
 
-                uint256 surchargeTokens = (value * sellTaxBps) / ArkConstants.BPS;
+                uint256 surchargeTokens = (value * sellTaxBps) / ArgusConstants.BPS;
                 uint256 remaining = balanceOf(from);
                 if (surchargeTokens > remaining) surchargeTokens = remaining;
                 if (surchargeTokens != 0) super._update(from, address(this), surchargeTokens);
@@ -416,7 +416,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      revert is a honeypot no matter how honest the intent. The tracker is
     ///      an accounting convenience; the token must trade without it.
     function _trySetShare(address tracker, address user) private {
-        try IArkDividendTracker(tracker).setShare{gas: SHARE_SYNC_GAS}(user, balanceOf(user)) {}
+        try IArgusDividendTracker(tracker).setShare{gas: SHARE_SYNC_GAS}(user, balanceOf(user)) {}
         catch {
             emit ShareSyncFailed(user);
         }
@@ -424,7 +424,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
     // - swap-back --
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     function swapBack() external nonReentrant returns (uint256 proceedsNative18) {
         // No explicit floor on the permissionless path: an unattended keeper has
         // no view on price, so the spot-derived fill floor is its only bound.
@@ -468,7 +468,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     function _swapBack(uint256 maxTokens, uint256 minOutNative18) private returns (uint256 proceedsNative18) {
-        if (!graduated) revert ArkErrors.PoolNotSet();
+        if (!graduated) revert ArgusErrors.PoolNotSet();
 
         // The trigger is unchanged by sizing: a sized call is the same
         // swap-back in smaller slices, never a way to sell below the threshold.
@@ -484,9 +484,9 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // 1e12 the size, so proceeds are always an exact 1e12 multiple and go
         // straight back out as `{value:}`.
         proceedsNative18 = receivedUsdc6.toNative18();
-        if (proceedsNative18 < minOutNative18) revert ArkErrors.SlippageFloorBreached();
+        if (proceedsNative18 < minOutNative18) revert ArgusErrors.SlippageFloorBreached();
 
-        uint256 bountyNative18 = (proceedsNative18 * ArkConstants.SWAPBACK_BOUNTY_BPS) / ArkConstants.BPS;
+        uint256 bountyNative18 = (proceedsNative18 * ArgusConstants.SWAPBACK_BOUNTY_BPS) / ArgusConstants.BPS;
 
         // A caller that cannot receive native forfeits its bounty; it does NOT
         // get to revert the swap-back. Reverting here would let a contract
@@ -505,7 +505,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // Everything left, not just this swap's proceeds: there is deliberately
         // no sweep function on this contract, so native that arrived any other
         // way would otherwise be stranded here forever.
-        IArkTaxProcessor(taxProcessor).processTax{value: address(this).balance}();
+        IArgusTaxProcessor(taxProcessor).processTax{value: address(this).balance}();
 
         emit SwappedBack(soldTokens, proceedsNative18, msg.sender, bountyNative18);
 
@@ -527,7 +527,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // the tax pot's only exit by making one destination fail. The processor
         // parks failures internally for exactly this reason; this is the same
         // guarantee one level up.
-        try IArkTaxProcessor(taxProcessor).dispatch() {}
+        try IArgusTaxProcessor(taxProcessor).dispatch() {}
         catch {
             emit DispatchFailed();
         }
@@ -552,7 +552,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
             // reads and the number enforced here cannot disagree by a rounding
             // step and hand it an unexplainable revert.
             if (accumulatedTokens < _thresholdTokens(sqrtPriceX96, tokenIs0)) {
-                revert ArkErrors.BelowSwapBackThreshold();
+                revert ArgusErrors.BelowSwapBackThreshold();
             }
 
             uint128 poolLiquidity = IUniswapV3Pool(pool).liquidity();
@@ -576,7 +576,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
             uint256 capTokens = _safeSellCap(sqrtPriceX96, poolLiquidity, tokenIs0);
             sellTokens = accumulatedTokens < capTokens ? accumulatedTokens : capTokens;
             if (maxTokens < sellTokens) sellTokens = maxTokens;
-            if (sellTokens == 0) revert ArkErrors.NothingToSwapBack();
+            if (sellTokens == 0) revert ArgusErrors.NothingToSwapBack();
 
             expectedUsdc6 = _spotQuoteUsdc6(sellTokens, sqrtPriceX96, tokenIs0);
         }
@@ -599,19 +599,19 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         // partial fill would otherwise feed a wrong output-per-token observation
         // into the EMA and move the threshold on bad data.
         soldTokens = uint256(tokenIs0 ? amount0 : amount1);
-        if (soldTokens != sellTokens) revert ArkErrors.SlippageFloorBreached();
+        if (soldTokens != sellTokens) revert ArgusErrors.SlippageFloorBreached();
 
         {
             // Negating the output delta before checking its sign would turn a
             // (nonsensical) positive into a balance-sized uint, and the only
             // thing catching it downstream would be an arithmetic overflow.
             int256 outDelta = tokenIs0 ? amount1 : amount0;
-            if (outDelta >= 0) revert ArkErrors.SlippageFloorBreached();
+            if (outDelta >= 0) revert ArgusErrors.SlippageFloorBreached();
             // forge-lint: disable-next-line(unsafe-typecast)
             receivedUsdc6 = uint256(-outDelta);
         }
-        if (receivedUsdc6 * ArkConstants.BPS < expectedUsdc6 * ArkConstants.SLIPPAGE_FLOOR_BPS) {
-            revert ArkErrors.SlippageFloorBreached();
+        if (receivedUsdc6 * ArgusConstants.BPS < expectedUsdc6 * ArgusConstants.SLIPPAGE_FLOOR_BPS) {
+            revert ArgusErrors.SlippageFloorBreached();
         }
     }
 
@@ -628,14 +628,14 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     ///      `transfer`, and we pay it with a plain internal balance move.
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external {
         if (msg.sender != _expectedPoolCallback || _expectedPoolCallback == address(0)) {
-            revert ArkErrors.UnexpectedCallback();
+            revert ArgusErrors.UnexpectedCallback();
         }
         // Only ever one positive delta, and it is always this token: `swapBack`
         // is the only caller and it only ever sells. Rejecting a non-positive
         // delta is not paranoia about Uniswap - it stops a two-sided-zero swap
         // from casting a negative int256 into a balance-sized uint256.
         int256 owedDelta = amount0Delta > 0 ? amount0Delta : amount1Delta;
-        if (owedDelta <= 0) revert ArkErrors.UnexpectedCallback();
+        if (owedDelta <= 0) revert ArgusErrors.UnexpectedCallback();
         // forge-lint: disable-next-line(unsafe-typecast)
         uint256 owedTokens = uint256(owedDelta);
 
@@ -648,12 +648,12 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     /// @dev Largest input that keeps this swap's price impact inside
-    ///      {ArkConstants-MAX_PRICE_IMPACT_BPS}, where the derivation lives. Both
+    ///      {ArgusConstants-MAX_PRICE_IMPACT_BPS}, where the derivation lives. Both
     ///      branches reduce to the same thing: a fixed fraction of the pool's
     ///      in-range virtual reserve of THIS token.
     ///
-    ///      The constant is shared with {ArkTaxProcessor-executeBurn}, which caps
-    ///      the same way in the opposite direction. Read it from ArkConstants, do
+    ///      The constant is shared with {ArgusTaxProcessor-executeBurn}, which caps
+    ///      the same way in the opposite direction. Read it from ArgusConstants, do
     ///      not re-declare it here: the two paths guard the same pool against the
     ///      same failure, and a local copy is how they drift apart.
     function _safeSellCap(uint160 sqrtPriceX96, uint128 poolLiquidity, bool tokenIs0)
@@ -662,7 +662,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         returns (uint256)
     {
         if (poolLiquidity == 0 || sqrtPriceX96 == 0) return 0;
-        uint256 budget = (uint256(poolLiquidity) * ArkConstants.MAX_PRICE_IMPACT_BPS) / ArkConstants.BPS;
+        uint256 budget = (uint256(poolLiquidity) * ArgusConstants.MAX_PRICE_IMPACT_BPS) / ArgusConstants.BPS;
         // token0 reserve is L/sqrtP, token1 reserve is L·sqrtP.
         return tokenIs0 ? Math.mulDiv(budget, Q96, sqrtPriceX96) : Math.mulDiv(budget, sqrtPriceX96, Q96);
     }
@@ -691,7 +691,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
     }
 
     /// @dev How many tokens are currently worth
-    ///      {ArkConstants-MIN_SWAPBACK_VALUE_USDC6}, floored by the dust
+    ///      {ArgusConstants-MIN_SWAPBACK_VALUE_USDC6}, floored by the dust
     ///      guard. The inverse of {_spotQuoteUsdc6}: value / price rather than
     ///      amount * price, which is why the branches are the mirror image.
     ///
@@ -715,7 +715,7 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         uint256 floorTokens = minSwapBackTokens;
         if (sqrtPriceX96 == 0) return type(uint256).max;
 
-        uint256 valueUsdc6 = ArkConstants.MIN_SWAPBACK_VALUE_USDC6;
+        uint256 valueUsdc6 = ArgusConstants.MIN_SWAPBACK_VALUE_USDC6;
         uint256 tokens = tokenIs0
             // value is token1, so tokens = value / (sqrtP/2^96)^2
             ? Math.mulDiv(Math.mulDiv(valueUsdc6, Q96, sqrtPriceX96), Q96, sqrtPriceX96)
@@ -725,10 +725,10 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
         return tokens < floorTokens ? floorTokens : tokens;
     }
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     function swapBackThreshold() external view returns (uint256) {
         address pool = mainPool;
-        // Sentinel rather than a revert: a batch reader sweeping every Ark token
+        // Sentinel rather than a revert: a batch reader sweeping every Argus token
         // must not blow up on one that has not graduated.
         if (pool == address(0)) return type(uint256).max;
         (uint160 sqrtPriceX96,,,,,,) = IUniswapV3Pool(pool).slot0();
@@ -737,42 +737,42 @@ contract ArkTaxToken is ERC20, ReentrancyGuard, IArkTaxToken {
 
     // - owner functions (there are exactly two) --
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     /// @dev Down-only, and zero is a legal destination: turning the tax off early
     ///      is the same promise as letting it expire. `buyTaxBps + sellTaxBps > 0`
     ///      is an initialize-time check about picking the right launch mode, not
     ///      a floor the creator is trapped above.
     function reduceTaxes(uint16 newBuyBps, uint16 newSellBps) external {
-        if (msg.sender != owner) revert ArkErrors.OnlyOwner();
+        if (msg.sender != owner) revert ArgusErrors.OnlyOwner();
         TaxConfig storage cfg = _config;
         if (newBuyBps > cfg.buyTaxBps || newSellBps > cfg.sellTaxBps) {
-            revert ArkErrors.TaxesNotDownOnly();
+            revert ArgusErrors.TaxesNotDownOnly();
         }
         cfg.buyTaxBps = newBuyBps;
         cfg.sellTaxBps = newSellBps;
         emit TaxesReduced(newBuyBps, newSellBps);
     }
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     function renounce() external {
-        if (msg.sender != owner) revert ArkErrors.OnlyOwner();
+        if (msg.sender != owner) revert ArgusErrors.OnlyOwner();
         emit OwnershipRenounced(owner);
         owner = address(0);
     }
 
     // - views --
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     function accumulatedTax() external view returns (uint256) {
         return balanceOf(address(this));
     }
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     function config() external view returns (TaxConfig memory) {
         return _config;
     }
 
-    /// @inheritdoc IArkTaxToken
+    /// @inheritdoc IArgusTaxToken
     function currentTaxes() public view returns (uint16 buyTaxBps, uint16 sellTaxBps) {
         if (taxExpiry != 0 && block.timestamp >= taxExpiry) return (0, 0);
         return (_config.buyTaxBps, _config.sellTaxBps);

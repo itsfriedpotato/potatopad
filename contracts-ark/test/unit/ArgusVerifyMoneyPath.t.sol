@@ -5,9 +5,9 @@ import {Test} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 
 address constant ARC_USDC2 = 0x3600000000000000000000000000000000000000;
 
@@ -19,7 +19,7 @@ contract VStubProcessor {
 
 /// @dev The part of a v3 `swap` that still has to run AFTER the payer's input
 ///      transfer lands: the `IIA` balance re-check, the `Swap` LOG3, the unlock
-///      SSTORE and the payout. Copied in shape from ArkMoneyPathProbe's
+///      SSTORE and the payout. Copied in shape from ArgusMoneyPathProbe's
 ///      `PoolTail` so the two sweeps are comparable.
 contract VPoolTail {
     address public token0;
@@ -37,9 +37,9 @@ contract VPoolTail {
         int24 tick
     );
 
-    constructor(address ark_, bool arkIs0) {
-        ark = ark_;
-        (token0, token1) = arkIs0 ? (ark_, ARC_USDC2) : (ARC_USDC2, ark_);
+    constructor(address argus_, bool argusIs0) {
+        ark = argus_;
+        (token0, token1) = argusIs0 ? (argus_, ARC_USDC2) : (ARC_USDC2, argus_);
     }
 
     function sell(uint256 amount) external {
@@ -83,7 +83,7 @@ contract VSeller {
 ///      2. GRANULARITY. The original bound on severity is a sweep at 128-gas
 ///         steps, which cannot rule out a narrow window. These re-sweep the
 ///         profitable routes one gas at a time.
-contract ArkVerifyMoneyPath is Test {
+contract ArgusVerifyMoneyPath is Test {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
 
     address internal constant PORTAL = address(0xF0);
@@ -91,20 +91,20 @@ contract ArkVerifyMoneyPath is Test {
     address internal constant ATTACKER = address(0xA77ACC);
     address internal constant VICTIM = address(0x71C71);
 
-    ArkTaxToken internal tokenImpl;
-    ArkDividendTracker internal trackerImpl;
-    ArkTaxToken internal token;
-    ArkDividendTracker internal tracker;
+    ArgusTaxToken internal tokenImpl;
+    ArgusDividendTracker internal trackerImpl;
+    ArgusTaxToken internal token;
+    ArgusDividendTracker internal tracker;
     VStubProcessor internal processor;
     VPoolTail internal pool;
 
     function setUp() public {
-        tokenImpl = new ArkTaxToken();
-        trackerImpl = new ArkDividendTracker();
+        tokenImpl = new ArgusTaxToken();
+        trackerImpl = new ArgusDividendTracker();
         processor = new VStubProcessor();
 
-        tracker = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
-        token = ArkTaxToken(payable(Clones.clone(address(tokenImpl))));
+        tracker = ArgusDividendTracker(payable(Clones.clone(address(trackerImpl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(tokenImpl))));
         pool = new VPoolTail(address(token), uint160(address(token)) < uint160(ARC_USDC2));
 
         tracker.initialize(address(token), address(processor), 0);
@@ -156,7 +156,7 @@ contract ArkVerifyMoneyPath is Test {
         vm.cool(address(token));
         vm.prank(ATTACKER);
         (ok,) = address(token).call{gas: g}(
-            abi.encodeWithSignature("transfer(address,uint256)", ArkConstants.DEAD, balance)
+            abi.encodeWithSignature("transfer(address,uint256)", ArgusConstants.DEAD, balance)
         );
         desynced = ok && token.balanceOf(ATTACKER) == 0 && tracker.shareOf(ATTACKER) == balance;
         vm.revertToStateAndDelete(snap);
@@ -418,7 +418,7 @@ contract ArkVerifyMoneyPath is Test {
         vm.cool(address(token));
         vm.prank(ATTACKER);
         (bool ok,) = address(token).call{gas: 95_000}(
-            abi.encodeWithSignature("transfer(address,uint256)", ArkConstants.DEAD, balance)
+            abi.encodeWithSignature("transfer(address,uint256)", ArgusConstants.DEAD, balance)
         );
         assertTrue(ok);
         assertEq(token.balanceOf(ATTACKER), 0, "tokens gone");
@@ -451,8 +451,8 @@ contract ArkVerifyMoneyPath is Test {
     ///      (`_syncPool` returns early once `mainPool` is set, `_supply` caches),
     ///      so this is an upper bound and not a sample.
     function test_setShareCannotExceedTheGasCap() public {
-        ArkDividendTracker tr = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
-        ArkTaxToken t = ArkTaxToken(payable(Clones.clone(address(tokenImpl))));
+        ArgusDividendTracker tr = ArgusDividendTracker(payable(Clones.clone(address(trackerImpl))));
+        ArgusTaxToken t = ArgusTaxToken(payable(Clones.clone(address(tokenImpl))));
         tr.initialize(address(t), address(processor), 0);
         t.initialize(
             InitParams({

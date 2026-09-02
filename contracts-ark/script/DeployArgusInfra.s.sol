@@ -3,27 +3,27 @@ pragma solidity 0.8.24;
 
 import {Script, console2} from "forge-std/Script.sol";
 
-import {ArkDividendTracker} from "../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../src/ArkFeeLocker.sol";
-import {ArkPortal} from "../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../src/ArgusFeeLocker.sol";
+import {ArgusPortal} from "../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../src/ArgusTaxToken.sol";
 import {INonfungiblePositionManager, IUniswapV3Factory} from "../src/interfaces/IUniswapV3.sol";
-import {ArkConstants} from "../src/types/ArkTypes.sol";
+import {ArgusConstants} from "../src/types/ArgusTypes.sol";
 
-/// @title DeployArkInfra
-/// @notice The one-time infrastructure deploy for the Ark launchpad: four clone
-///         implementations and the {ArkPortal} that mints from them.
+/// @title DeployArgusInfra
+/// @notice The one-time infrastructure deploy for the Argus launchpad: four clone
+///         implementations and the {ArgusPortal} that mints from them.
 ///
-/// @dev THIS IS THE PRODUCT'S DEPLOY PATH. `script/DeployArk.s.sol` is the other
+/// @dev THIS IS THE PRODUCT'S DEPLOY PATH. `script/DeployArgus.s.sol` is the other
 ///      one, and they are two different artifacts with two different guarantee
 ///      sets:
 ///
-///        - `DeployArk` launches ONE token by hand. The LP position is minted to
+///        - `DeployArgus` launches ONE token by hand. The LP position is minted to
 ///          the deploying EOA and is withdrawable at any time, `portal` on the
-///          token is that same EOA, and there is no {ArkFeeLocker} anywhere.
+///          token is that same EOA, and there is no {ArgusFeeLocker} anywhere.
 ///        - This script deploys the Portal ONCE. Every token launched through
-///          `ArkPortal.launch()` afterwards mints its position straight into a
+///          `ArgusPortal.launch()` afterwards mints its position straight into a
 ///          fresh locker clone that has no withdraw, no rescue and no sweep.
 ///
 ///      Run this one if you are launching the launchpad. Run it ONCE per chain:
@@ -34,14 +34,14 @@ import {ArkConstants} from "../src/types/ArkTypes.sol";
 ///      NOTHING HERE MOVES USDC OR ANY TOKEN. Five `new` expressions and two
 ///      factory view calls - one in {_preflight} and one the Portal's own
 ///      constructor makes; no `transferFrom`, no pool, no mint. So the `0xef`
-///      precompile problem that forces `ARK_SKIP_LP_MINT=true` on `DeployArk`
+///      precompile problem that forces `ARK_SKIP_LP_MINT=true` on `DeployArgus`
 ///      does not exist on this script, and it can simulate and broadcast in one
 ///      go.
 ///
 ///      THE SAME IS TRUE OF A LAUNCH, WITH ONE EXCEPTION, and it was measured
-///      rather than argued - see {ArkPortalPrecompileProbe} in
-///      `test/fork/DeployArkInfraScript.t.sol`, which forks Arc with the
-///      precompile LEFT RAW. `ArkPortal.launch()` with no dev buy SUCCEEDS
+///      rather than argued - see {ArgusPortalPrecompileProbe} in
+///      `test/fork/DeployArgusInfraScript.t.sol`, which forks Arc with the
+///      precompile LEFT RAW. `ArgusPortal.launch()` with no dev buy SUCCEEDS
 ///      there: the curve mint is single-sided, so the position manager has no
 ///      quote to pull and no USDC mutating path is reached. `launch()` WITH a
 ///      dev buy FAILS there, because the swap callback pays the pool in USDC.
@@ -55,21 +55,21 @@ import {ArkConstants} from "../src/types/ArkTypes.sol";
 ///      worth rehearsing, and a dev buy inside that launch is the one step
 ///      anvil cannot execute:
 ///
-///        forge test --match-path 'test/fork/DeployArkInfraScript.t.sol' -vv
+///        forge test --match-path 'test/fork/DeployArgusInfraScript.t.sol' -vv
 ///
 ///      Then broadcast:
 ///
-///        forge script script/DeployArkInfra.s.sol --rpc-url $ARC_RPC_URL \
+///        forge script script/DeployArgusInfra.s.sol --rpc-url $ARC_RPC_URL \
 ///          --broadcast --private-key $ARK_DEPLOYER_KEY
 ///
-///      CONFIG COMES FROM ENV AND HAS NO DEFAULTS. `DeployArk` reads its config
+///      CONFIG COMES FROM ENV AND HAS NO DEFAULTS. `DeployArgus` reads its config
 ///      through `vm.envOr` with test defaults, so an omitted variable there does
 ///      not fail, it silently launches a different token. Every value this script
 ///      hands the constructor is permanent, so `vm.envAddress` / `vm.envUint` are
 ///      used bare: a missing variable reverts and names itself.
-contract DeployArkInfra is Script {
+contract DeployArgusInfra is Script {
     /// @dev Arc mainnet. Hardcoded rather than read from env for the same reason
-    ///      `DeployArk` hardcodes it: this script publishes a permanent public
+    ///      `DeployArgus` hardcodes it: this script publishes a permanent public
     ///      contract, so pointing it at the wrong chain by typo is not an
     ///      acceptable failure mode. A fork reports the forked chain's id, so a
     ///      rehearsal satisfies the check for free.
@@ -88,7 +88,7 @@ contract DeployArkInfra is Script {
     uint24 internal constant FEE_1PCT = 10_000;
     int24 internal constant SPACING_1PCT = 200;
 
-    /// @dev A HAND COPY of `ArkPortal.MAX_ARK_FEE_BPS`, which is `private` and so
+    /// @dev A HAND COPY of `ArgusPortal.MAX_ARK_FEE_BPS`, which is `private` and so
     ///      cannot be read from here. It is checked again by the constructor, so
     ///      the consequence of drift is a confusing failure at the `new`, never a
     ///      Portal deployed above the ceiling. If you change it there, change it
@@ -100,11 +100,11 @@ contract DeployArkInfra is Script {
     ///
     ///      MEASURED, and the intuition it replaces was wrong in the direction
     ///      that costs money. "Five deploys and no pool creation, so cheaper
-    ///      than `DeployArk`" is false: a dry run of this script against Arc
+    ///      than `DeployArgus`" is false: a dry run of this script against Arc
     ///      reports 13,371,640 gas across its five transactions, with
-    ///      `ArkPortal` alone at 4,593,436 - about what `createPool` costs -
+    ///      `ArgusPortal` alone at 4,593,436 - about what `createPool` costs -
     ///      against the 11,000,175 the audit clocked for the whole fifteen-
-    ///      transaction `DeployArk` sequence. A Portal is simply a large
+    ///      transaction `DeployArgus` sequence. A Portal is simply a large
     ///      contract. forge priced that same run at 60 gwei and asked for
     ///      0.802e18, so 1e18 was a prediction with 25% of margin on top, not a
     ///      floor.
@@ -121,7 +121,7 @@ contract DeployArkInfra is Script {
     ///      the old one launched pointing at the old one.
     struct Config {
         address treasury;
-        uint16 arkFeeBps;
+        uint16 argusFeeBps;
         uint16 lockerTreasuryBps;
         uint16 devBuyMaxBps;
     }
@@ -131,7 +131,7 @@ contract DeployArkInfra is Script {
         address processorImpl;
         address trackerImpl;
         address lockerImpl;
-        ArkPortal portal;
+        ArgusPortal portal;
     }
 
     function run() external {
@@ -150,16 +150,16 @@ contract DeployArkInfra is Script {
     //////////////////////////////////////////////////////////////*/
 
     /// @dev `ARK_PORTAL_`-prefixed and not sharing a single name with
-    ///      `DeployArk`. That script already reads `ARK_TREASURY` and
+    ///      `DeployArgus`. That script already reads `ARK_TREASURY` and
     ///      `ARK_FEE_BPS`, forge auto-loads `.env`, and an operator who has
     ///      configured a token launch would otherwise have that configuration
     ///      silently supplied to a set of forever-immutables belonging to a
     ///      different contract.
     function _readConfig() internal view returns (Config memory c) {
         c.treasury = vm.envAddress("ARK_PORTAL_TREASURY");
-        c.arkFeeBps = _bps("ARK_PORTAL_FEE_BPS", MAX_ARK_FEE_BPS);
-        c.lockerTreasuryBps = _bps("ARK_PORTAL_LOCKER_TREASURY_BPS", ArkConstants.BPS);
-        c.devBuyMaxBps = _bps("ARK_PORTAL_DEV_BUY_MAX_BPS", ArkConstants.BPS);
+        c.argusFeeBps = _bps("ARK_PORTAL_FEE_BPS", MAX_ARK_FEE_BPS);
+        c.lockerTreasuryBps = _bps("ARK_PORTAL_LOCKER_TREASURY_BPS", ArgusConstants.BPS);
+        c.devBuyMaxBps = _bps("ARK_PORTAL_DEV_BUY_MAX_BPS", ArgusConstants.BPS);
     }
 
     function _bps(string memory key, uint256 max) internal view returns (uint16) {
@@ -243,12 +243,12 @@ contract DeployArkInfra is Script {
     ///      is never read by anything. A stranger may initialize these and it
     ///      changes nothing about any launch.
     function _deploy(Config memory c) internal returns (Deployed memory d) {
-        d.tokenImpl = address(new ArkTaxToken());
-        d.processorImpl = address(new ArkTaxProcessor());
-        d.trackerImpl = address(new ArkDividendTracker());
-        d.lockerImpl = address(new ArkFeeLocker());
+        d.tokenImpl = address(new ArgusTaxToken());
+        d.processorImpl = address(new ArgusTaxProcessor());
+        d.trackerImpl = address(new ArgusDividendTracker());
+        d.lockerImpl = address(new ArgusFeeLocker());
 
-        d.portal = new ArkPortal(
+        d.portal = new ArgusPortal(
             IUniswapV3Factory(V3_FACTORY),
             INonfungiblePositionManager(NPM),
             d.tokenImpl,
@@ -256,7 +256,7 @@ contract DeployArkInfra is Script {
             d.trackerImpl,
             d.lockerImpl,
             c.treasury,
-            c.arkFeeBps,
+            c.argusFeeBps,
             c.lockerTreasuryBps,
             c.devBuyMaxBps
         );
@@ -272,10 +272,10 @@ contract DeployArkInfra is Script {
     ///      what was asked for. That is also why `Config` is not a parameter
     ///      here: there is nothing in it this function should trust.
     function _report(Deployed memory d) internal view {
-        ArkPortal p = d.portal;
+        ArgusPortal p = d.portal;
 
         console2.log("");
-        console2.log("=== The Ark: launchpad infrastructure deployed ===");
+        console2.log("=== The Argus: launchpad infrastructure deployed ===");
         console2.log("chain             ", block.chainid);
         console2.log("deployer          ", msg.sender);
         console2.log("");
@@ -287,7 +287,7 @@ contract DeployArkInfra is Script {
         console2.log("trackerImpl       ", p.trackerImpl());
         console2.log("feeLockerImpl     ", p.feeLockerImpl());
         console2.log("treasury          ", p.treasury());
-        console2.log("arkFeeBps         ", uint256(p.arkFeeBps()));
+        console2.log("argusFeeBps         ", uint256(p.argusFeeBps()));
         console2.log("lockerTreasuryBps ", uint256(p.lockerTreasuryBps()));
         console2.log("devBuyMaxBps      ", uint256(p.devBuyMaxBps()));
         console2.log("");
@@ -297,7 +297,7 @@ contract DeployArkInfra is Script {
         console2.log("");
         console2.log("What each of the four you chose fixes forever:");
         console2.log("  treasury          receives the tax protocol fee AND the locker's LP-fee share");
-        console2.log("  arkFeeBps         protocol cut of the TAX stream, out of 10000");
+        console2.log("  argusFeeBps         protocol cut of the TAX stream, out of 10000");
         console2.log("  lockerTreasuryBps protocol cut of the LP FEE quote side; the creator takes the rest");
         console2.log("  devBuyMaxBps      ceiling on one launch's dev buy; 10000 disables the cap");
         console2.log("");

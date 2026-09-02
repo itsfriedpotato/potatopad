@@ -5,9 +5,9 @@ import {Test} from "forge-std/Test.sol";
 import {Clones} from "openzeppelin-contracts/contracts/proxy/Clones.sol";
 import {Math} from "openzeppelin-contracts/contracts/utils/math/Math.sol";
 
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {TaxConfig} from "../../src/types/ArgusTypes.sol";
 
 interface IERC20Min {
     function balanceOf(address) external view returns (uint256);
@@ -18,7 +18,7 @@ interface IUniswapV3SwapCallback {
     function uniswapV3SwapCallback(int256, int256, bytes calldata) external;
 }
 
-/// @notice {MockV3Pool} from ArkTaxToken.t.sol with ONE knob added: the pool can
+/// @notice {MockV3Pool} from ArgusTaxToken.t.sol with ONE knob added: the pool can
 ///         report an output delta it does not actually pay in native.
 ///
 /// @dev This is the boundary the fork shim cannot execute. On Arc the pool's
@@ -30,7 +30,7 @@ contract ShortPayingPool {
 
     address public immutable token0;
     address public immutable token1;
-    address public immutable arkToken;
+    address public immutable argusToken;
     uint24 public constant fee = 10_000;
     int24 public constant tickSpacing = 200;
 
@@ -42,10 +42,10 @@ contract ShortPayingPool {
 
     bool public locked;
 
-    constructor(address arkToken_, uint160 sqrtPriceX96_, uint128 liquidity_) {
-        arkToken = arkToken_;
-        token0 = arkToken_;
-        token1 = ArkUnits.USDC;
+    constructor(address argusToken_, uint160 sqrtPriceX96_, uint128 liquidity_) {
+        argusToken = argusToken_;
+        token0 = argusToken_;
+        token1 = ArgusUnits.USDC;
         sqrtPriceX96 = sqrtPriceX96_;
         liquidity = liquidity_;
     }
@@ -74,15 +74,15 @@ contract ShortPayingPool {
         (amount0, amount1) = (int256(amountIn), -int256(amountOut));
 
         // ... but only `nativePayBps` of it is actually credited.
-        uint256 paid = (amountOut * ArkUnits.SCALE * nativePayBps) / 10_000;
+        uint256 paid = (amountOut * ArgusUnits.SCALE * nativePayBps) / 10_000;
         if (paid != 0) {
             (bool ok,) = payable(recipient).call{value: paid}("");
             require(ok, "payout failed");
         }
 
-        uint256 balanceBefore = IERC20Min(arkToken).balanceOf(address(this));
+        uint256 balanceBefore = IERC20Min(argusToken).balanceOf(address(this));
         IUniswapV3SwapCallback(msg.sender).uniswapV3SwapCallback(amount0, amount1, data);
-        require(IERC20Min(arkToken).balanceOf(address(this)) >= balanceBefore + amountIn, "IIA");
+        require(IERC20Min(argusToken).balanceOf(address(this)) >= balanceBefore + amountIn, "IIA");
 
         locked = false;
     }
@@ -125,17 +125,17 @@ contract SpyProcessor {
 ///      owner and no sweep."
 ///
 ///      These tests execute exactly that scenario against unmodified
-///      `src/ArkTaxToken.sol` and it does not happen. Three guards in the source
+///      `src/ArgusTaxToken.sol` and it does not happen. Three guards in the source
 ///      already absorb it:
 ///
-///        1. `ArkTaxToken.sol:473-476` - the bounty is a low-level `call` whose
+///        1. `ArgusTaxToken.sol:473-476` - the bounty is a low-level `call` whose
 ///           failure is swallowed (`if (!ok) bountyNative18 = 0;`). A CALL with
 ///           value greater than the balance returns 0 on the stack; it does not
 ///           revert the caller.
-///        2. `ArkTaxToken.sol:480` - `processTax{value: address(this).balance}`
+///        2. `ArgusTaxToken.sol:480` - `processTax{value: address(this).balance}`
 ///           sends the ACTUAL balance, never the arithmetic `proceedsNative18`,
 ///           so it cannot over-send.
-///        3. `ArkTaxProcessor._intake` - `if (amountNative18 == 0) return;`, so
+///        3. `ArgusTaxProcessor._intake` - `if (amountNative18 == 0) return;`, so
 ///           a zero-value `processTax` cannot revert either.
 ///
 ///      The pot is not sealed. It drains, with a mis-sized or forfeited bounty,
@@ -151,15 +151,15 @@ contract SwapBackNativeMirrorTest is Test {
     address internal constant ALICE = address(0xA11CE);
     address internal constant KEEPER = address(0x4EEBE2);
 
-    ArkTaxToken internal impl;
-    ArkTaxToken internal token;
+    ArgusTaxToken internal impl;
+    ArgusTaxToken internal token;
     ShortPayingPool internal pool;
     SpyProcessor internal processor;
 
     function setUp() public {
-        impl = new ArkTaxToken();
+        impl = new ArgusTaxToken();
         processor = new SpyProcessor();
-        token = ArkTaxToken(payable(Clones.clone(address(impl))));
+        token = ArgusTaxToken(payable(Clones.clone(address(impl))));
 
         pool = new ShortPayingPool(
             address(token), _sqrtPriceX96(), uint128(Math.sqrt(POOL_TOKENS * POOL_USDC6))
@@ -168,7 +168,7 @@ contract SwapBackNativeMirrorTest is Test {
 
         token.initialize(
             InitParams({
-                name: "Ark Tax Token",
+                name: "Argus Tax Token",
                 symbol: "ARKT",
                 logoURI: "",
                 totalSupply: SUPPLY,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-/// @title IArkDividendTracker
+/// @title IArgusDividendTracker
 /// @notice Pro-rata native-USDC dividends with no staking and no opt-in: holding
 ///         is enough. One clone per launch.
 ///
@@ -20,7 +20,7 @@ pragma solidity 0.8.24;
 ///         On Arc this is mandatory rather than defensive: the chain enforces a
 ///         blocklist at runtime, so a native send to a blocklisted holder reverts
 ///         inside the EVM and would otherwise brick an entire batch.
-interface IArkDividendTracker {
+interface IArgusDividendTracker {
     event ShareUpdated(address indexed user, uint256 oldShare, uint256 newShare);
     event Deposited(uint256 amountNative18, uint256 accPerShareX128);
     event Claimed(address indexed user, address indexed caller, uint256 amountNative18);

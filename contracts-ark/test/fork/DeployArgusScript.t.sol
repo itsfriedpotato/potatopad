@@ -3,15 +3,15 @@ pragma solidity 0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {DeployArk} from "../../script/DeployArk.s.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {TaxConfig} from "../../src/types/ArkTypes.sol";
+import {DeployArgus} from "../../script/DeployArgus.s.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 
 /// @dev Exposes the script's internals so a test can drive the real launch
 ///      sequence rather than a copy of it.
-contract DeployArkHarness is DeployArk {
+contract DeployArgusHarness is DeployArgus {
     function launch(Params memory p) external returns (Deployed memory) {
         return _launch(p);
     }
@@ -37,7 +37,7 @@ contract DeployArkHarness is DeployArk {
     }
 }
 
-/// @notice Rehearsal for `script/DeployArk.s.sol` against real Arc mainnet state.
+/// @notice Rehearsal for `script/DeployArgus.s.sol` against real Arc mainnet state.
 ///
 /// @dev Why this exists instead of an anvil dry run, which is the obvious move
 ///      and does not work: anvil is revm, so it cannot execute Arc's `0xef`
@@ -53,25 +53,25 @@ contract DeployArkHarness is DeployArk {
 ///      real prices. It does NOT prove the raw USDC transfer path, because that
 ///      is shimmed - but that path is already known good, since it is what the
 ///      live launchpad on Arc does on every buy.
-contract DeployArkScriptTest is ArcPoolFixture {
-    DeployArkHarness internal harness;
+contract DeployArgusScriptTest is ArcPoolFixture {
+    DeployArgusHarness internal harness;
     address internal treasuryAddr;
     address internal creatorAddr;
 
     function setUp() public {
         setUpArcFork();
-        harness = new DeployArkHarness();
-        vm.label(address(harness), "DeployArkHarness");
+        harness = new DeployArgusHarness();
+        vm.label(address(harness), "DeployArgusHarness");
         treasuryAddr = makeAddr("treasury");
         creatorAddr = makeAddr("creator");
     }
 
-    function _params() internal view returns (DeployArk.Params memory p) {
+    function _params() internal view returns (DeployArgus.Params memory p) {
         p.deployer = address(harness);
-        p.name = "Ark Rehearsal";
+        p.name = "Argus Rehearsal";
         p.symbol = "ARKR";
         p.supply = 1_000_000_000e18;
-        p.arkFeeBps = 500;
+        p.argusFeeBps = 500;
         p.treasury = treasuryAddr;
         p.seedTokens18 = 200_000_000e18;
         p.seedUsdc6 = 100e6;
@@ -91,10 +91,10 @@ contract DeployArkScriptTest is ArcPoolFixture {
     ///      thing it produced. A launch that deploys cleanly but cannot be
     ///      bought is not a successful launch.
     function test_scriptLaunchesAWorkingMarket() public {
-        DeployArk.Params memory p = _params();
+        DeployArgus.Params memory p = _params();
         fundUsdc6(address(harness), p.seedUsdc6 + 10e6); // seed + gas headroom
 
-        DeployArk.Deployed memory d = harness.launch(p);
+        DeployArgus.Deployed memory d = harness.launch(p);
 
         assertTrue(address(d.token) != address(0), "no token");
         assertTrue(d.pool != address(0), "no pool");
@@ -122,10 +122,10 @@ contract DeployArkScriptTest is ArcPoolFixture {
     ///      a redeploy, corrects. Assert an actual number rather than trusting
     ///      the helper agrees with itself.
     function test_scriptPricesThePoolAsIntended() public {
-        DeployArk.Params memory p = _params();
+        DeployArgus.Params memory p = _params();
         fundUsdc6(address(harness), p.seedUsdc6 + 10e6);
 
-        DeployArk.Deployed memory d = harness.launch(p);
+        DeployArgus.Deployed memory d = harness.launch(p);
 
         // 100 USDC against 200M tokens is 5e-7 USDC per token. usdc6PerToken18X18
         // reports 6dp USDC per whole 18dp token, scaled by 1e18, so that is
@@ -137,14 +137,14 @@ contract DeployArkScriptTest is ArcPoolFixture {
     /// @dev Preflight is the only thing standing between a typo and a permanent
     ///      public token seeded with real money, so its refusals are load-bearing.
     function test_preflightRefusesAnUnfundedDeployer() public {
-        DeployArk.Params memory p = _params();
+        DeployArgus.Params memory p = _params();
         vm.deal(address(harness), 0);
         vm.expectRevert(bytes("deployer underfunded for seed + gas"));
         harness.preflight(p);
     }
 
     function test_preflightRefusesABrokenAllocation() public {
-        DeployArk.Params memory p = _params();
+        DeployArgus.Params memory p = _params();
         fundUsdc6(address(harness), p.seedUsdc6 + 10e6);
         p.cfg.creatorBps = 4_000; // now sums to 11000
         vm.expectRevert(bytes("allocation must sum to 10000"));
@@ -152,7 +152,7 @@ contract DeployArkScriptTest is ArcPoolFixture {
     }
 
     function test_preflightRefusesSeedingMoreThanTheSupply() public {
-        DeployArk.Params memory p = _params();
+        DeployArgus.Params memory p = _params();
         fundUsdc6(address(harness), p.seedUsdc6 + 10e6);
         p.seedTokens18 = p.supply + 1;
         vm.expectRevert(bytes("seed tokens exceed supply"));
@@ -162,7 +162,7 @@ contract DeployArkScriptTest is ArcPoolFixture {
     /// @dev The chain guard is hardcoded rather than env-driven precisely so a
     ///      typo cannot reach it. Prove it actually fires.
     function test_preflightRefusesTheWrongChain() public {
-        DeployArk.Params memory p = _params();
+        DeployArgus.Params memory p = _params();
         fundUsdc6(address(harness), p.seedUsdc6 + 10e6);
         vm.chainId(1);
         vm.expectRevert(bytes("wrong chain: expected Arc 5042"));
@@ -221,10 +221,10 @@ contract DeployArkScriptTest is ArcPoolFixture {
     /// @dev Random is the DEFAULT, not the only option: a real launch still needs
     ///      to name itself.
     function test_envStillOverridesTheRandomLabels() public {
-        vm.setEnv("ARK_TOKEN_NAME", "The Ark");
+        vm.setEnv("ARK_TOKEN_NAME", "The Argus");
         vm.setEnv("ARK_TOKEN_SYMBOL", "ARK");
-        DeployArk.Params memory p = harness.readParams();
-        assertEq(p.name, "The Ark");
+        DeployArgus.Params memory p = harness.readParams();
+        assertEq(p.name, "The Argus");
         assertEq(p.symbol, "ARK");
     }
 }

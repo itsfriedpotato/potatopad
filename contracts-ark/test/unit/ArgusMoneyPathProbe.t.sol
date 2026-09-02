@@ -5,12 +5,12 @@ import {Test} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
 import {INonfungiblePositionManager} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 address constant ARC_USDC = 0x3600000000000000000000000000000000000000;
@@ -52,9 +52,9 @@ contract PoolTail {
         int24 tick
     );
 
-    constructor(address ark_, bool arkIs0) {
-        ark = ark_;
-        (token0, token1) = arkIs0 ? (ark_, ARC_USDC) : (ARC_USDC, ark_);
+    constructor(address argus_, bool argusIs0) {
+        ark = argus_;
+        (token0, token1) = argusIs0 ? (argus_, ARC_USDC) : (ARC_USDC, argus_);
     }
 
     function sell(uint256 amount) external {
@@ -92,7 +92,7 @@ interface ISwapCallback {
     function uniswapV3SwapCallback(int256, int256, bytes calldata) external;
 }
 
-/// @notice Enough of a v3 pool for {ArkTaxToken-swapBack} to run end to end:
+/// @notice Enough of a v3 pool for {ArgusTaxToken-swapBack} to run end to end:
 ///         real constant-liquidity exact-input math, the payout-then-callback
 ///         ordering, and the `IIA` balance re-check that makes a skimming token
 ///         revert. Only the token-selling direction is used.
@@ -108,9 +108,9 @@ contract SwapPool {
     uint128 public liquidity;
     bool private _locked;
 
-    constructor(address ark_, bool arkIs0, uint160 sqrtPriceX96_, uint128 liquidity_) {
-        ark = ark_;
-        (token0, token1) = arkIs0 ? (ark_, ARC_USDC) : (ARC_USDC, ark_);
+    constructor(address argus_, bool argusIs0, uint160 sqrtPriceX96_, uint128 liquidity_) {
+        ark = argus_;
+        (token0, token1) = argusIs0 ? (argus_, ARC_USDC) : (ARC_USDC, argus_);
         sqrtPriceX96 = sqrtPriceX96_;
         liquidity = liquidity_;
     }
@@ -133,7 +133,7 @@ contract SwapPool {
             zeroForOne ? (int256(amountIn), -int256(amountOut)) : (-int256(amountOut), int256(amountIn));
 
         // The token is always the input leg here, so the payout is native.
-        (bool paid,) = payable(recipient).call{value: amountOut * ArkUnits.SCALE}("");
+        (bool paid,) = payable(recipient).call{value: amountOut * ArgusUnits.SCALE}("");
         require(paid, "payout");
 
         uint256 before = IERC20(ark).balanceOf(address(this));
@@ -199,7 +199,7 @@ contract HeavyProcessor {
     receive() external payable {}
 }
 
-/// @dev Position manager, only as much of it as {ArkFeeLocker} touches.
+/// @dev Position manager, only as much of it as {ArgusFeeLocker} touches.
 contract MiniNpm {
     address public token0;
     address public token1;
@@ -244,7 +244,7 @@ contract MiniNpm {
         // The quote leg is native on Arc; only that leg is exercised here.
         uint256 quote = token0 == ARC_USDC ? amount0 : amount1;
         if (quote != 0) {
-            (bool ok,) = p.recipient.call{value: ArkUnits.toNative18(quote)}("");
+            (bool ok,) = p.recipient.call{value: ArgusUnits.toNative18(quote)}("");
             require(ok, "npm payout");
         }
     }
@@ -281,7 +281,7 @@ contract Blocklisted {
     }
 
     function claimFrom(address locker) external returns (uint256) {
-        return ArkFeeLocker(payable(locker)).claim();
+        return ArgusFeeLocker(payable(locker)).claim();
     }
 }
 
@@ -291,7 +291,7 @@ contract Blocklisted {
 
 /// @notice Adversarial probe of two money paths. Neither test asserts a
 ///         behaviour anyone designed; both assert what the code actually does.
-contract ArkMoneyPathProbe is Test {
+contract ArgusMoneyPathProbe is Test {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
 
     /// @dev 63 * 1125. EIP-150 leaves the parent 1/64 of what it forwarded, and
@@ -307,17 +307,17 @@ contract ArkMoneyPathProbe is Test {
     address internal constant ATTACKER = address(0xA77ACC);
     address internal constant VICTIM = address(0x71C71);
 
-    ArkTaxToken internal tokenImpl;
-    ArkDividendTracker internal trackerImpl;
+    ArgusTaxToken internal tokenImpl;
+    ArgusDividendTracker internal trackerImpl;
 
-    ArkTaxToken internal token;
-    ArkDividendTracker internal tracker;
+    ArgusTaxToken internal token;
+    ArgusDividendTracker internal tracker;
     StubProcessor internal processor;
     PoolTail internal pool;
 
     function setUp() public {
-        tokenImpl = new ArkTaxToken();
-        trackerImpl = new ArkDividendTracker();
+        tokenImpl = new ArgusTaxToken();
+        trackerImpl = new ArgusDividendTracker();
         processor = new StubProcessor();
         (token, tracker, pool) = _launch(0);
 
@@ -331,10 +331,10 @@ contract ArkMoneyPathProbe is Test {
 
     function _launch(uint96 minimumShareBalance)
         internal
-        returns (ArkTaxToken t, ArkDividendTracker tr, PoolTail p)
+        returns (ArgusTaxToken t, ArgusDividendTracker tr, PoolTail p)
     {
-        tr = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
-        t = ArkTaxToken(payable(Clones.clone(address(tokenImpl))));
+        tr = ArgusDividendTracker(payable(Clones.clone(address(trackerImpl))));
+        t = ArgusTaxToken(payable(Clones.clone(address(tokenImpl))));
         p = new PoolTail(address(t), uint160(address(t)) < uint160(ARC_USDC));
 
         tr.initialize(address(t), address(processor), minimumShareBalance);
@@ -370,7 +370,7 @@ contract ArkMoneyPathProbe is Test {
         vm.deal(address(p), 1 ether);
     }
 
-    function _measureSetShare(ArkDividendTracker tr, address t, address user, uint256 balance)
+    function _measureSetShare(ArgusDividendTracker tr, address t, address user, uint256 balance)
         internal
         returns (uint256 used)
     {
@@ -391,7 +391,7 @@ contract ArkMoneyPathProbe is Test {
     ///         gas limit, today, at the current `SHARE_SYNC_GAS` of 200k.
     ///
     /// @dev Both the README ("if a FUTURE `setShare` grows past the cap") and
-    ///      {ArkTaxToken}'s own comment ("UNDERSIZING this is SILENT and
+    ///      {ArgusTaxToken}'s own comment ("UNDERSIZING this is SILENT and
     ///      permanent") attribute this failure mode to the constant being too
     ///      small. It is not the constant. `gas:` is a CEILING, so the child
     ///      also gets starved whenever the caller sizes the transaction so that
@@ -415,7 +415,7 @@ contract ArkMoneyPathProbe is Test {
         vm.cool(address(token));
         vm.prank(ATTACKER);
         (bool ok,) = address(token).call{gas: 100_000}(
-            abi.encodeWithSignature("transfer(address,uint256)", ArkConstants.DEAD, balance)
+            abi.encodeWithSignature("transfer(address,uint256)", ArgusConstants.DEAD, balance)
         );
 
         assertTrue(ok, "the transfer itself succeeded");
@@ -449,7 +449,7 @@ contract ArkMoneyPathProbe is Test {
 
             vm.prank(ATTACKER);
             (bool ok,) = address(token).call{gas: g}(
-                abi.encodeWithSignature("transfer(address,uint256)", ArkConstants.DEAD, balance)
+                abi.encodeWithSignature("transfer(address,uint256)", ArgusConstants.DEAD, balance)
             );
             bool hit = ok && token.balanceOf(ATTACKER) == 0 && tracker.shareOf(ATTACKER) != 0;
             vm.revertToState(snap);
@@ -479,7 +479,7 @@ contract ArkMoneyPathProbe is Test {
             uint256 snap = vm.snapshotState();
             vm.prank(ATTACKER);
             (bool ok,) = address(token).call{gas: g}(
-                abi.encodeWithSignature("transfer(address,uint256)", ArkConstants.DEAD, balance)
+                abi.encodeWithSignature("transfer(address,uint256)", ArgusConstants.DEAD, balance)
             );
             bool hit = ok && token.balanceOf(ATTACKER) == 0 && tracker.shareOf(ATTACKER) != 0;
             vm.revertToState(snap);
@@ -560,7 +560,7 @@ contract ArkMoneyPathProbe is Test {
         vm.cool(address(token));
         vm.prank(ATTACKER);
         (bool ok,) = address(token).call{gas: 100_000}(
-            abi.encodeWithSignature("transfer(address,uint256)", ArkConstants.DEAD, balance)
+            abi.encodeWithSignature("transfer(address,uint256)", ArgusConstants.DEAD, balance)
         );
         assertTrue(ok);
         assertEq(tracker.shareOf(ATTACKER), tracker.totalShares(), "denominator still equals the shares");
@@ -602,7 +602,7 @@ contract ArkMoneyPathProbe is Test {
     ///         `totalSupplyCache` is written. Above {BAND_FLOOR}, and one-shot -
     ///         the first call that succeeds caches the supply.
     function test_setShareCost_firstHolderWithSupplyResolve() public {
-        (ArkTaxToken t2, ArkDividendTracker tr2,) = _launch(uint96(SUPPLY / 1000));
+        (ArgusTaxToken t2, ArgusDividendTracker tr2,) = _launch(uint96(SUPPLY / 1000));
         assertEq(tr2.totalSupplyCache(), 0, "supply not yet resolved");
 
         uint256 used = _measureSetShare(tr2, address(t2), VICTIM, 5_000_000e18);
@@ -618,8 +618,8 @@ contract ArkMoneyPathProbe is Test {
     // 2. swapBack's automatic dispatch() is caller-suppressible
     // =====================================================================
 
-    /// @notice {ArkTaxToken-_swapBack} ends with `try dispatch() {} catch {}`,
-    ///         and the comment above it (ArkTaxToken.sol:484-501) says that
+    /// @notice {ArgusTaxToken-_swapBack} ends with `try dispatch() {} catch {}`,
+    ///         and the comment above it (ArgusTaxToken.sol:484-501) says that
     ///         dispatching there "caps the prize at a single swap-back of
     ///         accrual - about $10 at the trigger - which is not worth anyone's
     ///         float." The whole dividend-sniping argument rests on that cap.
@@ -632,7 +632,7 @@ contract ArkMoneyPathProbe is Test {
     ///      bounty plus an undispatched bucket. 284 completed swap-backs across
     ///      the sweep, none with dispatch suppressed.
     function test_swapBack_dispatchCannotBeSuppressedByTheCaller() public {
-        (ArkTaxToken t,, HeavyProcessor proc,) = _launchTradable();
+        (ArgusTaxToken t,, HeavyProcessor proc,) = _launchTradable();
 
         // Accumulate tax worth well over the $10 trigger.
         vm.prank(PORTAL);
@@ -665,20 +665,20 @@ contract ArkMoneyPathProbe is Test {
 
     function _launchTradable()
         internal
-        returns (ArkTaxToken t, ArkDividendTracker tr, HeavyProcessor proc, SwapPool p)
+        returns (ArgusTaxToken t, ArgusDividendTracker tr, HeavyProcessor proc, SwapPool p)
     {
         uint256 poolTokens = 800_000_000e18;
         uint256 poolUsdc6 = 80_000e6;
 
         proc = new HeavyProcessor();
-        tr = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
-        t = ArkTaxToken(payable(Clones.clone(address(tokenImpl))));
+        tr = ArgusDividendTracker(payable(Clones.clone(address(trackerImpl))));
+        t = ArgusTaxToken(payable(Clones.clone(address(tokenImpl))));
 
-        bool arkIs0 = uint160(address(t)) < uint160(ARC_USDC);
-        (uint256 a1, uint256 a0) = arkIs0 ? (poolUsdc6, poolTokens) : (poolTokens, poolUsdc6);
+        bool argusIs0 = uint160(address(t)) < uint160(ARC_USDC);
+        (uint256 a1, uint256 a0) = argusIs0 ? (poolUsdc6, poolTokens) : (poolTokens, poolUsdc6);
         p = new SwapPool(
             address(t),
-            arkIs0,
+            argusIs0,
             uint160(Math.sqrt(Math.mulDiv(a1, 1 << 192, a0))),
             uint128(Math.sqrt(poolTokens * poolUsdc6))
         );
@@ -718,13 +718,13 @@ contract ArkMoneyPathProbe is Test {
     }
 
     // =====================================================================
-    // 3. ArkFeeLocker parks LP fees with no way back out
+    // 3. ArgusFeeLocker parks LP fees with no way back out
     // =====================================================================
 
     /// @notice A blocklisted `creator` (or `treasury`) has its LP fee share
-    ///         parked by {ArkFeeLocker-collect} and can never retrieve it.
+    ///         parked by {ArgusFeeLocker-collect} and can never retrieve it.
     ///
-    /// @dev {ArkTaxProcessor-claimTo} and {ArkDividendTracker-claimTo} both
+    /// @dev {ArgusTaxProcessor-claimTo} and {ArgusDividendTracker-claimTo} both
     ///      exist for exactly this case, and both carry a docstring calling the
     ///      redirect the mandatory fix on Arc: a blocklisted address can still
     ///      SIGN, it just cannot receive. README's risk register repeats it -
@@ -748,7 +748,7 @@ contract ArkMoneyPathProbe is Test {
         npm.setPair(ARC_USDC, address(launchToken));
         p.setPair(ARC_USDC, address(launchToken));
 
-        ArkFeeLocker locker = ArkFeeLocker(payable(Clones.clone(address(new ArkFeeLocker()))));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(Clones.clone(address(new ArgusFeeLocker()))));
         locker.initialize(INonfungiblePositionManager(address(npm)), TREASURY, address(badCreator), 3_000);
         npm.mintTo(address(locker), 1);
         locker.bindPosition(1, address(launchToken), address(p));
@@ -764,7 +764,7 @@ contract ArkMoneyPathProbe is Test {
         assertEq(address(locker).balance, 0.7e18, "and the money really is here");
 
         // The only exit repeats the send that was refused.
-        vm.expectRevert(ArkFeeLocker.NativeTransferFailed.selector);
+        vm.expectRevert(ArgusFeeLocker.NativeTransferFailed.selector);
         badCreator.claimFrom(address(locker));
 
         // And there is no other exit: no claimTo, no sweep, no owner, and
@@ -790,7 +790,7 @@ contract ArkMoneyPathProbe is Test {
         npm.setPair(ARC_USDC, address(launchToken));
         p.setPair(ARC_USDC, address(launchToken));
 
-        ArkFeeLocker locker = ArkFeeLocker(payable(Clones.clone(address(new ArkFeeLocker()))));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(Clones.clone(address(new ArgusFeeLocker()))));
         locker.initialize(INonfungiblePositionManager(address(npm)), TREASURY, CREATOR, 3_000);
 
         bytes memory callData = abi.encodeWithSignature("claimTo(address)", VICTIM);
@@ -803,7 +803,7 @@ contract ArkMoneyPathProbe is Test {
         assertFalse(trackerOk);
         assertEq(
             bytes4(trackerRet),
-            ArkDividendTracker.NothingToClaim.selector,
+            ArgusDividendTracker.NothingToClaim.selector,
             "tracker: the function exists and answered"
         );
     }

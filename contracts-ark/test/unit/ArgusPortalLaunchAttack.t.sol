@@ -6,37 +6,37 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 
-import {MockFactory, MockNPM, MockNativeUsdc, MockPool} from "./ArkPortal.t.sol";
+import {MockFactory, MockNPM, MockNativeUsdc, MockPool} from "./ArgusPortal.t.sol";
 
 /// @notice A launcher that is a CONTRACT rather than an EOA.
 ///
-/// @dev The whole finding is that this is allowed. `ArkPortal.launch` is
+/// @dev The whole finding is that this is allowed. `ArgusPortal.launch` is
 ///      `nonReentrant`, so nothing here re-enters it - the extra buy and the
 ///      bond happen AFTER `launch` returns, in the same transaction, which the
 ///      guard does not and cannot cover.
 contract LaunchSniper {
-    ArkPortal public portal;
+    ArgusPortal public portal;
     address public pool;
     address public token;
 
     receive() external payable {}
 
     function run(
-        ArkPortal portal_,
+        ArgusPortal portal_,
         LaunchParams calldata p,
         TokenMeta calldata meta,
         bytes32 salt,
@@ -73,16 +73,16 @@ contract LaunchSniper {
         int256 owed = amount0Delta > 0 ? amount0Delta : amount1Delta;
         require(owed > 0, "nothing owed");
         // forge-lint: disable-next-line(unsafe-typecast)
-        IERC20(ArkUnits.USDC).transfer(msg.sender, uint256(owed));
+        IERC20(ArgusUnits.USDC).transfer(msg.sender, uint256(owed));
     }
 }
 
-/// @title Adversarial probes on ArkPortal.launch and the curve.
+/// @title Adversarial probes on ArgusPortal.launch and the curve.
 ///
 /// @dev Read-only with respect to `src/`. Every test here documents a property
 ///      the contracts DO have; two of them document a property a comment in
-///      `src/ArkPortal.sol` claims and the code does not deliver.
-contract ArkPortalLaunchAttackTest is Test {
+///      `src/ArgusPortal.sol` claims and the code does not deliver.
+contract ArgusPortalLaunchAttackTest is Test {
     uint256 private constant SUPPLY = 1_000_000_000e18;
     uint256 private constant START_FDV = 2_500e6; // $2,500
     uint256 private constant BOND_FDV = 69_000e6; // $69,000
@@ -92,7 +92,7 @@ contract ArkPortalLaunchAttackTest is Test {
 
     address private constant TREASURY = address(0x7EA5);
 
-    ArkPortal private portal;
+    ArgusPortal private portal;
     MockFactory private factory;
     MockNPM private npm;
 
@@ -102,14 +102,14 @@ contract ArkPortalLaunchAttackTest is Test {
     address private lockerImpl;
 
     function setUp() public {
-        vm.etch(ArkUnits.USDC, address(new MockNativeUsdc()).code);
-        vm.allowCheatcodes(ArkUnits.USDC);
-        vm.label(ArkUnits.USDC, "ArcUSDC");
+        vm.etch(ArgusUnits.USDC, address(new MockNativeUsdc()).code);
+        vm.allowCheatcodes(ArgusUnits.USDC);
+        vm.label(ArgusUnits.USDC, "ArcUSDC");
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         factory = new MockFactory();
         npm = new MockNPM(factory);
@@ -117,8 +117,8 @@ contract ArkPortalLaunchAttackTest is Test {
         portal = _portalWithCap(DEV_BUY_MAX_BPS);
     }
 
-    function _portalWithCap(uint16 capBps) private returns (ArkPortal) {
-        return new ArkPortal(
+    function _portalWithCap(uint16 capBps) private returns (ArgusPortal) {
+        return new ArgusPortal(
             IUniswapV3Factory(address(factory)),
             INonfungiblePositionManager(address(npm)),
             tokenImpl,
@@ -157,7 +157,7 @@ contract ArkPortalLaunchAttackTest is Test {
         returns (LaunchParams memory)
     {
         return LaunchParams({
-            name: "Ark Test",
+            name: "Argus Test",
             symbol: "ARKT",
             totalSupply: supply,
             startFdvUsdc6: startFdv,
@@ -170,11 +170,11 @@ contract ArkPortalLaunchAttackTest is Test {
         return TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
     }
 
-    function _saltFor(ArkPortal p, address creator, bool wantTokenIsToken0) private view returns (bytes32) {
+    function _saltFor(ArgusPortal p, address creator, bool wantTokenIsToken0) private view returns (bytes32) {
         for (uint256 i; i < 4_000; ++i) {
             bytes32 s = bytes32(i);
             address predicted = p.predictToken(creator, s);
-            if ((uint160(predicted) < uint160(ArkUnits.USDC)) == wantTokenIsToken0) return s;
+            if ((uint160(predicted) < uint160(ArgusUnits.USDC)) == wantTokenIsToken0) return s;
         }
         revert("no salt found for that ordering");
     }
@@ -183,7 +183,7 @@ contract ArkPortalLaunchAttackTest is Test {
         FINDING: devBuyMaxBps is void inside the launch transaction
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev `src/ArkPortal.sol:646-664` justifies the cap with: "The dev buy is
+    /// @dev `src/ArgusPortal.sol:646-664` justifies the cap with: "The dev buy is
     ///      not that: it executes inside the launch transaction, at the opening
     ///      tick, with no market to compete against. Uncapped, a creator takes
     ///      ~30% of supply for a few hundred dollars before a single other buyer
@@ -201,8 +201,8 @@ contract ArkPortalLaunchAttackTest is Test {
         LaunchSniper sniper = new LaunchSniper();
         bytes32 salt = _saltFor(portal, address(sniper), tokenIsToken0);
 
-        // buyTaxBps == 0 is legal: `ArkTaxToken.initialize` only rejects
-        // buy + sell == 0 (`src/ArkTaxToken.sol:176`). So the follow-up buy is
+        // buyTaxBps == 0 is legal: `ArgusTaxToken.initialize` only rejects
+        // buy + sell == 0 (`src/ArgusTaxToken.sol:176`). So the follow-up buy is
         // untaxed too, and the only cost on the way in is the pool's own 1%
         // fee. The exit is NOT measured here: `MockPool.swap` refuses to sell
         // the launched token, so the round-trip economics are out of scope for
@@ -212,17 +212,17 @@ contract ArkPortalLaunchAttackTest is Test {
         uint256 devBuy = 40e18; // ~1.6% of supply: comfortably under the 2% cap
         uint256 extra = 500e6; // $500 straight at the pool
 
-        vm.deal(address(sniper), devBuy + ArkUnits.toNative18(extra));
+        vm.deal(address(sniper), devBuy + ArgusUnits.toNative18(extra));
         address token = sniper.run(portal, p, _meta(), salt, devBuy, extra, false);
 
         uint256 held = IERC20(token).balanceOf(address(sniper));
-        uint256 capTokens = (SUPPLY * DEV_BUY_MAX_BPS) / ArkConstants.BPS;
+        uint256 capTokens = (SUPPLY * DEV_BUY_MAX_BPS) / ArgusConstants.BPS;
 
-        emit log_named_uint("supply bps held by the launcher", (held * ArkConstants.BPS) / SUPPLY);
+        emit log_named_uint("supply bps held by the launcher", (held * ArgusConstants.BPS) / SUPPLY);
         emit log_named_uint("devBuyMaxBps", DEV_BUY_MAX_BPS);
 
         assertGt(held, capTokens * 5, "the launcher did not clear five times the cap");
-        assertGt((held * ArkConstants.BPS) / SUPPLY, 1_500, "expected well over 15% of supply for $540");
+        assertGt((held * ArgusConstants.BPS) / SUPPLY, 1_500, "expected well over 15% of supply for $540");
     }
 
     /// @dev The same bypass, sized to the sentence the comment actually makes:
@@ -240,10 +240,10 @@ contract ArkPortalLaunchAttackTest is Test {
         bytes32 salt = _saltFor(portal, address(sniper), true);
         LaunchParams memory p = _params(SUPPLY, START_FDV, BOND_FDV, _cfg(buyTaxBps, 1_000, address(sniper)));
 
-        vm.deal(address(sniper), ArkUnits.toNative18(extraUsdc6));
+        vm.deal(address(sniper), ArgusUnits.toNative18(extraUsdc6));
         address token = sniper.run(portal, p, _meta(), salt, 0, extraUsdc6, false);
 
-        bps = (IERC20(token).balanceOf(address(sniper)) * ArkConstants.BPS) / SUPPLY;
+        bps = (IERC20(token).balanceOf(address(sniper)) * ArgusConstants.BPS) / SUPPLY;
         emit log_named_uint("buyTaxBps                ", buyTaxBps);
         emit log_named_uint("usdc6 spent              ", extraUsdc6);
         emit log_named_uint("supply bps held afterward", bps);
@@ -274,12 +274,12 @@ contract ArkPortalLaunchAttackTest is Test {
         uint256 devBuy = 40e18;
         uint256 extra = 12_000e6; // $12,000 carries $2,500 FDV past $69,000
 
-        vm.deal(address(sniper), devBuy + ArkUnits.toNative18(extra));
+        vm.deal(address(sniper), devBuy + ArgusUnits.toNative18(extra));
         address token = sniper.run(portal, p, _meta(), salt, devBuy, extra, true);
 
         (,,,, bool bonded,,,,,) = portal.launches(token);
         assertTrue(bonded, "the launch did not bond in its own transaction");
-        assertEq(portal.curveProgressBps(token), ArkConstants.BPS, "progress not complete");
+        assertEq(portal.curveProgressBps(token), ArgusConstants.BPS, "progress not complete");
     }
 
     /// @dev And the latch never unsets, so the price does not have to stay
@@ -293,7 +293,7 @@ contract ArkPortalLaunchAttackTest is Test {
         LaunchParams memory p = _params(SUPPLY, START_FDV, BOND_FDV, _cfg(0, 1_000, address(sniper)));
 
         uint256 extra = 12_000e6;
-        vm.deal(address(sniper), ArkUnits.toNative18(extra));
+        vm.deal(address(sniper), ArgusUnits.toNative18(extra));
         address token = sniper.run(portal, p, _meta(), salt, 0, extra, true);
 
         (, int24 tickStart,,, bool bonded, address pool,,,,) = portal.launches(token);
@@ -302,7 +302,7 @@ contract ArkPortalLaunchAttackTest is Test {
         MockPool(payable(pool)).setSqrtPriceX96(TickMath.getSqrtRatioAtTick(tickStart));
         (,,,, bool stillBonded,,,,,) = portal.launches(token);
         assertTrue(stillBonded, "the flag unlatched");
-        assertEq(portal.curveProgressBps(token), ArkConstants.BPS, "progress fell back once the price did");
+        assertEq(portal.curveProgressBps(token), ArgusConstants.BPS, "progress fell back once the price did");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -346,7 +346,7 @@ contract ArkPortalLaunchAttackTest is Test {
         vm.prank(creator);
         address token = portal.launch(p, _meta(), salt);
 
-        uint256 residue = IERC20(token).balanceOf(ArkConstants.DEAD);
+        uint256 residue = IERC20(token).balanceOf(ArgusConstants.DEAD);
         uint256 predicted = Math.sqrt(supply / startFdv) + 2;
 
         emit log_named_uint("supply         ", supply);
@@ -373,7 +373,7 @@ contract ArkPortalLaunchAttackTest is Test {
         LaunchParams memory p = _params(4, 1e6, 20e6, _cfg(500, 500, creator));
 
         vm.prank(creator);
-        vm.expectRevert(ArkPortal.SeedFailed.selector);
+        vm.expectRevert(ArgusPortal.SeedFailed.selector);
         portal.launch(p, _meta(), salt);
     }
 
@@ -389,7 +389,7 @@ contract ArkPortalLaunchAttackTest is Test {
     ///      No gain was constructed from that control - the only launch-visible
     ///      property of the address is `tokenIsToken0`, and both orderings are
     ///      handled. Recorded so the liveness framing in
-    ///      `src/ArkPortal.sol:803-813` is not read as "the address is random".
+    ///      `src/ArgusPortal.sol:803-813` is not read as "the address is random".
     function test_Grind_APrefixSquatterSelectsTheLaunchedAddress() public {
         address creator = address(0xCAFE);
         bytes32 userSalt = bytes32(uint256(7));
@@ -402,8 +402,8 @@ contract ArkPortalLaunchAttackTest is Test {
         assertEq(portal.predictToken(creator, userSalt), candidates[0], "grind did not start at 0");
 
         // The griefer creates the 1% pool on candidates 0 and 1 only.
-        factory.createPool(candidates[0], ArkUnits.USDC, 10_000);
-        factory.createPool(candidates[1], ArkUnits.USDC, 10_000);
+        factory.createPool(candidates[0], ArgusUnits.USDC, 10_000);
+        factory.createPool(candidates[1], ArgusUnits.USDC, 10_000);
 
         assertEq(
             portal.predictToken(creator, userSalt), candidates[2], "prefix squatting did not steer the launch"
@@ -436,7 +436,7 @@ contract ArkPortalLaunchAttackTest is Test {
         Windows that are NOT open, asserted rather than assumed
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev The refund at `src/ArkPortal.sol:677` hands control to the launcher
+    /// @dev The refund at `src/ArgusPortal.sol:677` hands control to the launcher
     ///      while `launch`'s guard is still held. That window is strictly worse
     ///      for the attacker than waiting: `bond` shares the same
     ///      `ReentrancyGuard`, so it is blocked there and is only reachable once
@@ -460,20 +460,20 @@ contract ArkPortalLaunchAttackTest is Test {
         );
 
         // And after the transaction, the same call reaches the body.
-        vm.expectRevert(ArkPortal.UnknownToken.selector);
+        vm.expectRevert(ArgusPortal.UnknownToken.selector);
         portal.bond(address(0xdead));
     }
 }
 
 /// @dev Re-enters the Portal from the refund `.call` at
-///      `src/ArkPortal.sol:677`, recording what came back rather than
+///      `src/ArgusPortal.sol:677`, recording what came back rather than
 ///      reverting - a revert here would roll the record back with it.
 contract RefundReenterer {
-    ArkPortal private _portal;
+    ArgusPortal private _portal;
     bytes4 public reentrantBondRevert;
 
     function run(
-        ArkPortal portal_,
+        ArgusPortal portal_,
         LaunchParams calldata p,
         TokenMeta calldata meta,
         bytes32 salt,
@@ -486,7 +486,7 @@ contract RefundReenterer {
     receive() external payable {
         if (address(_portal) == address(0)) return;
         (bool ok, bytes memory err) =
-            address(_portal).call(abi.encodeWithSelector(ArkPortal.bond.selector, address(0xdead)));
+            address(_portal).call(abi.encodeWithSelector(ArgusPortal.bond.selector, address(0xdead)));
         require(!ok, "bond succeeded mid-launch");
         reentrantBondRevert = bytes4(err);
     }

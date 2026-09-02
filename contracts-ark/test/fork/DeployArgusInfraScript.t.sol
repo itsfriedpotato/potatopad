@@ -3,20 +3,20 @@ pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 
-import {DeployArkInfra} from "../../script/DeployArkInfra.s.sol";
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {DeployArgusInfra} from "../../script/DeployArgusInfra.s.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {INonfungiblePositionManager, IUniswapV3Factory} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 
 /// @dev Exposes the script's internals so a test drives the real deploy sequence
-///      rather than a copy of it. Same shape as {DeployArkHarness}.
-contract DeployArkInfraHarness is DeployArkInfra {
+///      rather than a copy of it. Same shape as {DeployArgusHarness}.
+contract DeployArgusInfraHarness is DeployArgusInfra {
     function deploy(Config memory c) external returns (Deployed memory) {
         return _deploy(c);
     }
@@ -42,7 +42,7 @@ contract DeployArkInfraHarness is DeployArkInfra {
     }
 }
 
-/// @notice Rehearsal for `script/DeployArkInfra.s.sol` against real Arc mainnet
+/// @notice Rehearsal for `script/DeployArgusInfra.s.sol` against real Arc mainnet
 ///         state.
 ///
 /// @dev WHY A FORK TEST FOR FIVE `new` EXPRESSIONS. The Portal's constructor
@@ -63,23 +63,23 @@ contract DeployArkInfraHarness is DeployArkInfra {
 ///      moves USDC, and moving USDC in a fork test goes through
 ///      {ArcPoolFixture}'s un-journaled shim, whose balance writes survive a
 ///      revert. Nothing here needs it, so nothing here risks it. The dev-buy path
-///      has its own coverage in `test/fork/ArkPortalLaunch.t.sol`, and
-///      {ArkPortalPrecompileProbe} at the bottom of this file uses it once, on a
+///      has its own coverage in `test/fork/ArgusPortalLaunch.t.sol`, and
+///      {ArgusPortalPrecompileProbe} at the bottom of this file uses it once, on a
 ///      separate shim-free fork, for a call it expects to FAIL.
-contract DeployArkInfraScriptTest is ArcPoolFixture {
+contract DeployArgusInfraScriptTest is ArcPoolFixture {
     uint256 internal constant SUPPLY = 1_000_000_000e18;
     uint256 internal constant START_FDV = 2_500e6; // $2,500
     uint256 internal constant BOND_FDV = 69_000e6; // $69,000
 
-    DeployArkInfraHarness internal harness;
+    DeployArgusInfraHarness internal harness;
     address internal treasuryAddr;
     address internal creatorAddr;
     address internal deployerAddr;
 
     function setUp() public {
         setUpArcFork();
-        harness = new DeployArkInfraHarness();
-        vm.label(address(harness), "DeployArkInfraHarness");
+        harness = new DeployArgusInfraHarness();
+        vm.label(address(harness), "DeployArgusInfraHarness");
         treasuryAddr = makeAddr("treasury");
         creatorAddr = makeAddr("creator");
         deployerAddr = makeAddr("deployer");
@@ -89,9 +89,9 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      other. Three of the four are bps and two of those share a maximum;
     ///      an assertion that passes because every value is 500 proves the
     ///      arguments arrived, not that they arrived in the right slots.
-    function _config() internal view returns (DeployArkInfra.Config memory c) {
+    function _config() internal view returns (DeployArgusInfra.Config memory c) {
         c.treasury = treasuryAddr;
-        c.arkFeeBps = 137;
+        c.argusFeeBps = 137;
         c.lockerTreasuryBps = 4_200;
         c.devBuyMaxBps = 311;
     }
@@ -106,10 +106,10 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      actually deployed and for having code, so a Portal wired to an
     ///      address that merely looks plausible cannot pass.
     function test_deployWiresEveryPortalImmutable() public {
-        DeployArkInfra.Config memory c = _config();
-        DeployArkInfra.Deployed memory d = harness.deploy(c);
+        DeployArgusInfra.Config memory c = _config();
+        DeployArgusInfra.Deployed memory d = harness.deploy(c);
 
-        ArkPortal p = d.portal;
+        ArgusPortal p = d.portal;
 
         assertEq(address(p.v3Factory()), Arc.V3_FACTORY, "wrong factory");
         assertEq(address(p.positionManager()), Arc.NPM, "wrong position manager");
@@ -129,7 +129,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
         assertTrue(d.trackerImpl != d.lockerImpl, "tracker and locker impls collide");
 
         assertEq(p.treasury(), c.treasury, "wrong treasury");
-        assertEq(uint256(p.arkFeeBps()), uint256(c.arkFeeBps), "wrong arkFeeBps");
+        assertEq(uint256(p.argusFeeBps()), uint256(c.argusFeeBps), "wrong argusFeeBps");
         assertEq(uint256(p.lockerTreasuryBps()), uint256(c.lockerTreasuryBps), "wrong lockerTreasuryBps");
         assertEq(uint256(p.devBuyMaxBps()), uint256(c.devBuyMaxBps), "wrong devBuyMaxBps");
 
@@ -146,15 +146,15 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
 
     /// @dev The assertion that makes this deploy path the product. Launch through
     ///      the Portal the script built and read the position's owner off the
-    ///      real position manager: it must be an {ArkFeeLocker} clone bound to
+    ///      real position manager: it must be an {ArgusFeeLocker} clone bound to
     ///      that launch, not the creator and not the Portal.
     ///
     ///      `ownerOf` is read from the NPM rather than from the locker's own
     ///      `positionId`, because the locker's storage is only its claim about
     ///      itself. The NPM is the registry that decides.
     function test_deployedPortalMintsIntoALocker() public {
-        DeployArkInfra.Deployed memory d = harness.deploy(_config());
-        ArkPortal p = d.portal;
+        DeployArgusInfra.Deployed memory d = harness.deploy(_config());
+        ArgusPortal p = d.portal;
 
         vm.prank(creatorAddr);
         address token = p.launch(_launchParams(), _meta(), bytes32(0));
@@ -182,8 +182,8 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
 
         // The locker is a clone of the implementation this script deployed, and
         // it is bound to this launch. Codehash alone proves nothing - see the
-        // note on {ArkFeeLocker-initialize} - so the binding is what is checked.
-        ArkFeeLocker l = ArkFeeLocker(payable(locker));
+        // note on {ArgusFeeLocker-initialize} - so the binding is what is checked.
+        ArgusFeeLocker l = ArgusFeeLocker(payable(locker));
         assertEq(l.portal(), address(p), "locker's portal is not the deployed Portal");
         assertEq(l.positionId(), positionId, "locker guards a different position");
         assertEq(l.token(), token, "locker bound to a different token");
@@ -202,7 +202,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      product either. Buy side only: it is the leg that proves the curve
     ///      opened in range and the tax turned on.
     function test_deployedPortalProducesATradeableToken() public {
-        DeployArkInfra.Deployed memory d = harness.deploy(_config());
+        DeployArgusInfra.Deployed memory d = harness.deploy(_config());
 
         vm.prank(creatorAddr);
         address token = d.portal.launch(_launchParams(), _meta(), bytes32(0));
@@ -211,7 +211,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
         fundUsdc6(trader, 50e6);
         uint256 got = buyViaRouter02(token, trader, 50e6, 0);
         assertGt(got, 0, "cannot buy a token this Portal launched");
-        assertGt(ArkTaxToken(payable(token)).accumulatedTax(), 0, "buy tax did not accrue");
+        assertGt(ArgusTaxToken(payable(token)).accumulatedTax(), 0, "buy tax did not accrue");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -229,7 +229,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      concurrently in one process and they share one environment.
     function test_bpsRefusesAValueThatWouldTruncateToZero() public {
         vm.expectRevert(bytes("ARK_PORTAL_LOCKER_TREASURY_BPS is above its maximum of 10000"));
-        harness.checkBps("ARK_PORTAL_LOCKER_TREASURY_BPS", 65_536, ArkConstants.BPS);
+        harness.checkBps("ARK_PORTAL_LOCKER_TREASURY_BPS", 65_536, ArgusConstants.BPS);
     }
 
     /// @dev The ordinary out-of-range case, on the variable with the tighter
@@ -261,7 +261,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      because `vm.setEnv` cannot be undone: whatever this test does to the
     ///      environment, it does once, in an order the compiler fixes.
     function test_readConfigMapsEachVariableToItsOwnField() public {
-        // FINDING 2, AS AN ASSERTION. `DeployArk` reads its config through
+        // FINDING 2, AS AN ASSERTION. `DeployArgus` reads its config through
         // `vm.envOr` with test defaults, so an omitted variable there does not
         // fail, it silently launches a different token. Here a variable the
         // operator did not supply must REFUSE, and must name itself, because the
@@ -294,10 +294,10 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
         vm.setEnv("ARK_PORTAL_LOCKER_TREASURY_BPS", "4200");
         vm.setEnv("ARK_PORTAL_DEV_BUY_MAX_BPS", "311");
 
-        DeployArkInfra.Config memory c = harness.readConfig();
+        DeployArgusInfra.Config memory c = harness.readConfig();
 
         assertEq(c.treasury, address(0xA1), "ARK_PORTAL_TREASURY did not land in treasury");
-        assertEq(uint256(c.arkFeeBps), 137, "ARK_PORTAL_FEE_BPS did not land in arkFeeBps");
+        assertEq(uint256(c.argusFeeBps), 137, "ARK_PORTAL_FEE_BPS did not land in argusFeeBps");
         assertEq(
             uint256(c.lockerTreasuryBps),
             4_200,
@@ -321,7 +321,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      would measure this test contract's balance instead, and a
     ///      `vm.deal(harness, 0)` would then prove nothing: that is exactly how
     ///      the underfunded case first passed for the wrong reason.
-    function _preflightAs(address who, DeployArkInfra.Config memory c) internal {
+    function _preflightAs(address who, DeployArgusInfra.Config memory c) internal {
         vm.prank(who);
         harness.preflight(c);
     }
@@ -333,7 +333,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
 
     function test_preflightRefusesTheWrongChain() public {
         vm.deal(deployerAddr, 10e18);
-        DeployArkInfra.Config memory c = _config();
+        DeployArgusInfra.Config memory c = _config();
         vm.chainId(1);
         vm.expectRevert(bytes("wrong chain: expected Arc 5042"));
         _preflightAs(deployerAddr, c);
@@ -344,7 +344,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      inside the broadcast.
     function test_preflightRefusesAZeroTreasury() public {
         vm.deal(deployerAddr, 10e18);
-        DeployArkInfra.Config memory c = _config();
+        DeployArgusInfra.Config memory c = _config();
         c.treasury = address(0);
         vm.expectRevert(bytes("ARK_PORTAL_TREASURY is the zero address"));
         _preflightAs(deployerAddr, c);
@@ -355,7 +355,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
     ///      10000 is the value that disables the cap.
     function test_preflightRefusesAZeroDevBuyCap() public {
         vm.deal(deployerAddr, 10e18);
-        DeployArkInfra.Config memory c = _config();
+        DeployArgusInfra.Config memory c = _config();
         c.devBuyMaxBps = 0;
         vm.expectRevert(bytes("ARK_PORTAL_DEV_BUY_MAX_BPS is zero: use 10000 to disable the cap"));
         _preflightAs(deployerAddr, c);
@@ -375,7 +375,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
 
     function _launchParams() internal view returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Infra Rehearsal",
+            name: "Argus Infra Rehearsal",
             symbol: "ARKI",
             totalSupply: SUPPLY,
             startFdvUsdc6: START_FDV,
@@ -429,8 +429,8 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
 ///      a passing test there proves nothing about whether the real precompile
 ///      was needed, because the real precompile was not there.
 ///
-///      The question matters because `DeployArk` defaults `ARK_SKIP_LP_MINT` to
-///      true and defers its LP mint to a raw `cast send`. `DeployArkInfra`'s
+///      The question matters because `DeployArgus` defaults `ARK_SKIP_LP_MINT` to
+///      true and defers its LP mint to a raw `cast send`. `DeployArgusInfra`'s
 ///      header claims a Portal launch does not inherit that constraint. This is
 ///      the claim being checked rather than repeated.
 ///
@@ -438,7 +438,7 @@ contract DeployArkInfraScriptTest is ArcPoolFixture {
 ///      succeeds here it could be that nothing in this test ever touches USDC
 ///      for some unrelated reason; the dev-buy case failing on the same fork is
 ///      what shows the probe can detect the precompile at all.
-contract ArkPortalPrecompileProbe is Test {
+contract ArgusPortalPrecompileProbe is Test {
     /// @dev Arc's native USDC operations. On chain its code is the single byte
     ///      `0xef`, which revm cannot execute: any call that reaches it dies
     ///      with `OpcodeNotFound`. `0x3600`'s ERC-20 view delegates its MUTATING
@@ -461,7 +461,7 @@ contract ArkPortalPrecompileProbe is Test {
     }
 
     /// @dev The claim. A launch with no dev buy mints the whole supply
-    ///      single-sided: {ArkPortal-_mintCurve} passes zero as the quote side's
+    ///      single-sided: {ArgusPortal-_mintCurve} passes zero as the quote side's
     ///      `amountDesired` and approves the position manager for the launched
     ///      token only, so there is no USDC for the mint callback to pull. It
     ///      succeeding with the real `0xef` in place is proof that no USDC
@@ -470,9 +470,9 @@ contract ArkPortalPrecompileProbe is Test {
     ///
     ///      Consequence for the operator: `forge script` can simulate and
     ///      broadcast a Portal launch in one go. The deferred-mint dance
-    ///      `DeployArk` needs is not inherited here.
+    ///      `DeployArgus` needs is not inherited here.
     function test_launchWithNoDevBuyNeedsNoPrecompile() public {
-        ArkPortal portal = _portal();
+        ArgusPortal portal = _portal();
         address creator = makeAddr("creator");
 
         // Funded with nothing, so a launch that quietly consumed quote could not
@@ -491,7 +491,7 @@ contract ArkPortalPrecompileProbe is Test {
     }
 
     /// @dev The control, and a real limit worth stating rather than discovering.
-    ///      A dev buy pays the pool through {ArkPortal-uniswapV3SwapCallback},
+    ///      A dev buy pays the pool through {ArgusPortal-uniswapV3SwapCallback},
     ///      which is an ERC-20 transfer on `0x3600` and therefore does reach the
     ///      precompile. So the single-transaction broadcast above holds for a
     ///      launch WITHOUT a dev buy only.
@@ -500,13 +500,13 @@ contract ArkPortalPrecompileProbe is Test {
     ///      revm's `OpcodeNotFound` rather than a revert this repo owns, and
     ///      pinning a foreign failure mode by string would be the weaker test.
     function test_launchWithADevBuyDoesNeedThePrecompile() public {
-        ArkPortal portal = _portal();
+        ArgusPortal portal = _portal();
         address creator = makeAddr("creator");
         vm.deal(creator, 10e18); // $10, native 18dp
 
         vm.prank(creator);
         (bool ok, bytes memory ret) = address(portal).call{value: 10e18}(
-            abi.encodeCall(ArkPortal.launch, (_launchParamsFor(creator), _metaEmpty(), bytes32(0)))
+            abi.encodeCall(ArgusPortal.launch, (_launchParamsFor(creator), _metaEmpty(), bytes32(0)))
         );
         assertFalse(ok, "a dev buy went through without the USDC precompile");
 
@@ -523,14 +523,14 @@ contract ArkPortalPrecompileProbe is Test {
         assertEq(ret.length, 0, "the dev buy failed on a revert, not on the missing precompile");
     }
 
-    function _portal() internal returns (ArkPortal) {
-        return new ArkPortal(
+    function _portal() internal returns (ArgusPortal) {
+        return new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),
             INonfungiblePositionManager(Arc.NPM),
-            address(new ArkTaxToken()),
-            address(new ArkTaxProcessor()),
-            address(new ArkDividendTracker()),
-            address(new ArkFeeLocker()),
+            address(new ArgusTaxToken()),
+            address(new ArgusTaxProcessor()),
+            address(new ArgusDividendTracker()),
+            address(new ArgusFeeLocker()),
             makeAddr("treasury"),
             137,
             4_200,

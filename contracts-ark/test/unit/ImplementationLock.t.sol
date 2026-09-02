@@ -3,19 +3,19 @@ pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
 import {INonfungiblePositionManager} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkErrors, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusErrors, TaxConfig} from "../../src/types/ArgusTypes.sol";
 
 interface IVmDeal {
     function deal(address who, uint256 newBalance) external;
 }
 
-/// @notice Arc's `0x3600` view, modelled the same way {ArkTaxProcessor.t.sol}
+/// @notice Arc's `0x3600` view, modelled the same way {ArgusTaxProcessor.t.sol}
 ///         models it: `balanceOf` is a 6dp view of the native balance and
 ///         `transfer` MOVES that native balance.
 contract MockArcUsdc {
@@ -35,7 +35,7 @@ contract MockArcUsdc {
     }
 }
 
-/// @dev The only thing {ArkTaxProcessor-uniswapV3SwapCallback} asks of `token`.
+/// @dev The only thing {ArgusTaxProcessor-uniswapV3SwapCallback} asks of `token`.
 contract AttackerToken {
     address public mainPool;
 
@@ -47,11 +47,11 @@ contract AttackerToken {
 /// @dev The only thing that callback asks of the pool, plus the ability to BE
 ///      `msg.sender` when it fires.
 contract AttackerPool {
-    address public token0 = ArkUnits.USDC;
+    address public token0 = ArgusUnits.USDC;
     address public token1 = address(0xdead);
 
     function drain(address victim, int256 owedUsdc6, address payable to) external {
-        ArkTaxProcessor(payable(victim)).uniswapV3SwapCallback(owedUsdc6, int256(0), "");
+        ArgusTaxProcessor(payable(victim)).uniswapV3SwapCallback(owedUsdc6, int256(0), "");
         (bool ok,) = to.call{value: address(this).balance}("");
         require(ok, "forward failed");
     }
@@ -62,10 +62,10 @@ contract AttackerPool {
 /// @notice Two of the four clone targets lock their implementation in a
 ///         constructor and two do not.
 ///
-/// @dev {ArkTaxToken-constructor} (`src/ArkTaxToken.sol:157`) and
-///      {ArkFeeLocker-constructor} (`src/ArkFeeLocker.sol:181`) each set
+/// @dev {ArgusTaxToken-constructor} (`src/ArgusTaxToken.sol:157`) and
+///      {ArgusFeeLocker-constructor} (`src/ArgusFeeLocker.sol:181`) each set
 ///      `_initialized = true` and each carry a comment saying why. Neither
-///      {ArkTaxProcessor} nor {ArkDividendTracker} has a constructor at all, so
+///      {ArgusTaxProcessor} nor {ArgusDividendTracker} has a constructor at all, so
 ///      their implementations ship initializable by anyone.
 ///
 ///      Clones never read implementation storage, so a launch is unaffected.
@@ -77,18 +77,18 @@ contract ImplementationLockTest is Test {
     address internal constant TREASURY = address(0x7);
     address internal constant CREATOR = address(0x8);
 
-    ArkTaxToken internal tokenImpl;
-    ArkFeeLocker internal lockerImpl;
-    ArkTaxProcessor internal processorImpl;
-    ArkDividendTracker internal trackerImpl;
+    ArgusTaxToken internal tokenImpl;
+    ArgusFeeLocker internal lockerImpl;
+    ArgusTaxProcessor internal processorImpl;
+    ArgusDividendTracker internal trackerImpl;
 
     function setUp() public {
-        vm.etch(ArkUnits.USDC, address(new MockArcUsdc()).code);
+        vm.etch(ArgusUnits.USDC, address(new MockArcUsdc()).code);
 
-        tokenImpl = new ArkTaxToken();
-        lockerImpl = new ArkFeeLocker();
-        processorImpl = new ArkTaxProcessor();
-        trackerImpl = new ArkDividendTracker();
+        tokenImpl = new ArgusTaxToken();
+        lockerImpl = new ArgusFeeLocker();
+        processorImpl = new ArgusTaxProcessor();
+        trackerImpl = new ArgusDividendTracker();
     }
 
     function _cfg() internal pure returns (TaxConfig memory cfg) {
@@ -123,11 +123,11 @@ contract ImplementationLockTest is Test {
         });
 
         vm.prank(ATTACKER);
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         tokenImpl.initialize(p);
 
         vm.prank(ATTACKER);
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         lockerImpl.initialize(INonfungiblePositionManager(address(0x1234)), TREASURY, CREATOR, 5_000);
     }
 
@@ -145,7 +145,7 @@ contract ImplementationLockTest is Test {
         assertEq(trackerImpl.token(), address(fakeToken), "tracker impl claimed");
 
         // And, being a real `initialize`, it is one-shot: nobody can take it back.
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         processorImpl.initialize(address(fakeToken), address(0xBEEF), TREASURY, 0, _cfg());
     }
 
@@ -155,7 +155,7 @@ contract ImplementationLockTest is Test {
     ///         full by whoever claims it.
     ///
     /// @dev The chain: `uniswapV3SwapCallback` authorises on
-    ///      `IArkTaxToken(token).mainPool()` (`src/ArkTaxProcessor.sol:467`), and
+    ///      `IArgusTaxToken(token).mainPool()` (`src/ArgusTaxProcessor.sol:467`), and
     ///      on an unclaimed implementation `token` is whatever the attacker
     ///      wrote. It then pays `msg.sender` an amount the attacker also chose
     ///      (`:483`), out of a native balance that on Arc IS the USDC balance.

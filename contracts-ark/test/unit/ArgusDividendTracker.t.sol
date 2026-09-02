@@ -4,13 +4,13 @@ pragma solidity 0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {IArkDividendTracker} from "../../src/interfaces/IArkDividendTracker.sol";
-import {ArkConstants, ArkErrors} from "../../src/types/ArkTypes.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {IArgusDividendTracker} from "../../src/interfaces/IArgusDividendTracker.sol";
+import {ArgusConstants, ArgusErrors} from "../../src/types/ArgusTypes.sol";
 
 // ---------------------------------------------------------------- fixtures --
 
-/// @dev Stands in for ArkTaxToken: the only address allowed to move shares, and
+/// @dev Stands in for ArgusTaxToken: the only address allowed to move shares, and
 ///      the source the tracker lazily reads `mainPool()` from.
 contract MockShareCaller {
     address public mainPool;
@@ -33,7 +33,7 @@ contract MockShareCaller {
     }
 
     function pushShare(address tracker, address user, uint256 balance) external {
-        IArkDividendTracker(tracker).setShare(user, balance);
+        IArgusDividendTracker(tracker).setShare(user, balance);
     }
 }
 
@@ -45,7 +45,7 @@ contract MockRevertingPoolCaller {
     }
 
     function pushShare(address tracker, address user, uint256 balance) external {
-        IArkDividendTracker(tracker).setShare(user, balance);
+        IArgusDividendTracker(tracker).setShare(user, balance);
     }
 }
 
@@ -74,11 +74,11 @@ contract GasHungryHolder {
 
 /// @dev Tries to be paid twice out of one settle.
 contract TrackerReenterer {
-    ArkDividendTracker public tracker;
+    ArgusDividendTracker public tracker;
     bool public tried;
     bool public reentrySucceeded;
 
-    function arm(ArkDividendTracker t) external {
+    function arm(ArgusDividendTracker t) external {
         tracker = t;
     }
 
@@ -93,9 +93,9 @@ contract TrackerReenterer {
 
 // ------------------------------------------------------------------- tests --
 
-contract ArkDividendTrackerTest is Test {
-    ArkDividendTracker internal implementation;
-    ArkDividendTracker internal tracker;
+contract ArgusDividendTrackerTest is Test {
+    ArgusDividendTracker internal implementation;
+    ArgusDividendTracker internal tracker;
     MockShareCaller internal token;
 
     address internal processor = address(0xBEEF);
@@ -105,13 +105,13 @@ contract ArkDividendTrackerTest is Test {
     address internal pool = address(0x9001);
 
     function setUp() public {
-        implementation = new ArkDividendTracker();
+        implementation = new ArgusDividendTracker();
         token = new MockShareCaller();
 
         // Deployed as a real EIP-1167 clone, because that is how it ships: an
         // `immutable` or a constructor-set value would pass a direct-deploy test
         // and be silently wrong here.
-        tracker = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        tracker = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
         tracker.initialize(address(token), processor, 0);
     }
 
@@ -135,19 +135,19 @@ contract ArkDividendTrackerTest is Test {
         assertTrue(tracker.isExcluded(address(tracker)));
         assertTrue(tracker.isExcluded(address(token)));
         assertTrue(tracker.isExcluded(processor));
-        assertTrue(tracker.isExcluded(ArkConstants.DEAD));
+        assertTrue(tracker.isExcluded(ArgusConstants.DEAD));
         assertTrue(tracker.isExcluded(address(0)));
         assertFalse(tracker.isExcluded(alice));
     }
 
     function test_Initialize_RevertsOnReuse() public {
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         tracker.initialize(address(token), processor, 0);
     }
 
     function test_Initialize_RevertsOnZeroAddress() public {
-        ArkDividendTracker fresh = ArkDividendTracker(payable(Clones.clone(address(implementation))));
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        ArgusDividendTracker fresh = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         fresh.initialize(address(0), processor, 0);
     }
 
@@ -165,7 +165,7 @@ contract ArkDividendTrackerTest is Test {
     // ---------------------------------------------------------- share hooks --
 
     function test_SetShare_OnlyToken() public {
-        vm.expectRevert(ArkErrors.OnlyToken.selector);
+        vm.expectRevert(ArgusErrors.OnlyToken.selector);
         vm.prank(alice);
         tracker.setShare(alice, 1e18);
     }
@@ -189,7 +189,7 @@ contract ArkDividendTrackerTest is Test {
 
     function test_SetShare_ExcludedAddressesNeverAccrue() public {
         _share(processor, 1_000e18);
-        _share(ArkConstants.DEAD, 1_000e18);
+        _share(ArgusConstants.DEAD, 1_000e18);
         _share(address(token), 1_000e18);
 
         assertEq(tracker.totalShares(), 0);
@@ -198,7 +198,7 @@ contract ArkDividendTrackerTest is Test {
 
     function test_SetShare_SurvivesATokenThatWillNotAnswer() public {
         MockRevertingPoolCaller odd = new MockRevertingPoolCaller();
-        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        ArgusDividendTracker t = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
         t.initialize(address(odd), processor, 0);
 
         // setShare runs inside pool.swap(). If the lazy mainPool() lookup could
@@ -316,7 +316,7 @@ contract ArkDividendTrackerTest is Test {
     }
 
     function test_MinimumShareBalance_FiltersDustHolders() public {
-        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        ArgusDividendTracker t = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
         t.initialize(address(token), processor, 10e18);
 
         token.pushShare(address(t), alice, 9e18); // below the floor
@@ -347,7 +347,7 @@ contract ArkDividendTrackerTest is Test {
     ///         deposit. It looks like a dust setting in the launch config.
     function test_MinimumShareBalance_CannotBeSetToFunnelEveryDeposit() public {
         // 999.9M of a 1B supply: hostile, and indistinguishable from a typo.
-        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        ArgusDividendTracker t = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
         t.initialize(address(token), processor, uint96(999_900_000e18));
 
         token.pushShare(address(t), alice, 1_000_000e18); // 0.1% of supply
@@ -370,7 +370,7 @@ contract ArkDividendTrackerTest is Test {
     function test_MinimumShareBalance_LegitimateDustFilterIsUntouched() public {
         // 1000 tokens on a 1B supply is far under the 0.1% cap, so it applies
         // exactly as configured.
-        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        ArgusDividendTracker t = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
         t.initialize(address(token), processor, uint96(1_000e18));
 
         token.pushShare(address(t), alice, 999e18);
@@ -384,7 +384,7 @@ contract ArkDividendTrackerTest is Test {
     ///      given rather than a hardcoded figure.
     function test_MinimumShareBalance_ClampScalesWithSupply() public {
         token.setTotalSupply(1_000e18); // a tiny-supply launch
-        ArkDividendTracker t = ArkDividendTracker(payable(Clones.clone(address(implementation))));
+        ArgusDividendTracker t = ArgusDividendTracker(payable(Clones.clone(address(implementation))));
         t.initialize(address(token), processor, type(uint96).max);
 
         // Cap is 0.1% of 1000e18 = 1e18, so a 1e18 holder is eligible.
@@ -527,7 +527,7 @@ contract ArkDividendTrackerTest is Test {
         _deposit(100 ether);
 
         vm.expectEmit(true, false, false, true, address(tracker));
-        emit IArkDividendTracker.ClaimFailed(address(blocked), 100 ether);
+        emit IArgusDividendTracker.ClaimFailed(address(blocked), 100 ether);
         uint256 paid = tracker.withdrawDividendsFor(address(blocked));
 
         assertEq(paid, 0);
@@ -591,12 +591,12 @@ contract ArkDividendTrackerTest is Test {
     }
 
     function test_Claim_RevertsWhenNothingIsOwed() public {
-        vm.expectRevert(ArkDividendTracker.NothingToClaim.selector);
+        vm.expectRevert(ArgusDividendTracker.NothingToClaim.selector);
         tracker.claim(alice);
     }
 
     function test_Claim_RevertsOnTheZeroAddress() public {
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         tracker.claim(address(0));
     }
 
@@ -608,7 +608,7 @@ contract ArkDividendTrackerTest is Test {
         _share(address(blocked), 100e18);
         _deposit(100 ether);
 
-        vm.expectRevert(ArkDividendTracker.PayoutFailed.selector);
+        vm.expectRevert(ArgusDividendTracker.PayoutFailed.selector);
         tracker.claim(address(blocked));
 
         assertEq(tracker.withdrawableDividendOf(address(blocked)), 100 ether);
@@ -675,7 +675,7 @@ contract ArkDividendTrackerTest is Test {
 
         // Every existing path fails: capped push parks it, full-gas pull reverts.
         assertEq(tracker.withdrawDividendsFor(address(blocked)), 0);
-        vm.expectRevert(ArkDividendTracker.PayoutFailed.selector);
+        vm.expectRevert(ArgusDividendTracker.PayoutFailed.selector);
         tracker.claim(address(blocked));
 
         // The holder signs for itself and nominates a reachable address.
@@ -719,7 +719,7 @@ contract ArkDividendTrackerTest is Test {
 
     function test_ClaimTo_RevertsWithNothingOwed() public {
         vm.prank(alice);
-        vm.expectRevert(ArkDividendTracker.NothingToClaim.selector);
+        vm.expectRevert(ArgusDividendTracker.NothingToClaim.selector);
         tracker.claimTo(bob);
     }
 
@@ -727,7 +727,7 @@ contract ArkDividendTrackerTest is Test {
         _share(alice, 100e18);
         _deposit(100 ether);
         vm.prank(alice);
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         tracker.claimTo(address(0));
     }
 
@@ -758,7 +758,7 @@ contract ArkDividendTrackerTest is Test {
 
     function test_Distribute_RevertsAboveMaxBatch() public {
         address[] memory batch = new address[](201);
-        vm.expectRevert(ArkDividendTracker.BatchTooLarge.selector);
+        vm.expectRevert(ArgusDividendTracker.BatchTooLarge.selector);
         tracker.distributeDividend(batch);
     }
 

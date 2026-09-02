@@ -5,22 +5,22 @@ import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {console2} from "forge-std/console2.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 import {RawPoolSwapper} from "../utils/Fixtures.sol";
 
-/// @title ArkShadowAcquire
+/// @title ArgusShadowAcquire
 /// @notice A rehearsal of the acquisition the operator is about to pay for:
 ///         launch at a $3,000 FDV on a 1,000,000,000 supply with 1%/1% taxes,
 ///         then have ten separate funded addresses buy 3% of supply each, in
@@ -88,7 +88,7 @@ import {RawPoolSwapper} from "../utils/Fixtures.sol";
 ///          1e-6 in every mode and both orderings.
 ///        - The price ratios (2.0408x, 2.0586x, the 2.0200% ordering spread) come
 ///          from `slot0`.
-///        - The 29.70% and 30.00% landings and the tax pot are {ArkTaxToken}
+///        - The 29.70% and 30.00% landings and the tax pot are {ArgusTaxToken}
 ///          storage.
 ///
 ///      What genuinely rests on the shim is the wallet-balance bookkeeping:
@@ -97,7 +97,7 @@ import {RawPoolSwapper} from "../utils/Fixtures.sol";
 ///
 ///      THE TOOL MOVED UNDER THIS FILE, TWICE, 2026-08-30. `wallets.mjs` was
 ///      patched to snap its constructed pool to a tick (22ea7d4), and then again
-///      to port {ArkPortal-_alignToSpacing} exactly and to price off the COMMON
+///      to port {ArgusPortal-_alignToSpacing} exactly and to price off the COMMON
 ///      leg rather than the lucky one (20437f9). As of 20437f9 the same command
 ///      prints $1,314.475598, not the $1,298.701313 frozen below. The constants
 ///      below are still the ORIGINAL claim, on purpose: they are the figure the
@@ -118,7 +118,7 @@ import {RawPoolSwapper} from "../utils/Fixtures.sol";
 ///      here, agreement to one part in 1e8. This file does not apply that fix -
 ///      `wallets.mjs` is not its to edit - it is the reference showing what
 ///      applying it should produce. {_assertClosedForm} is that reference.
-contract ArkShadowAcquireTest is ArcPoolFixture {
+contract ArgusShadowAcquireTest is ArcPoolFixture {
     /*//////////////////////////////////////////////////////////////
                         THE OPERATOR'S LAUNCH
     //////////////////////////////////////////////////////////////*/
@@ -184,7 +184,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
                                  STATE
     //////////////////////////////////////////////////////////////*/
 
-    ArkPortal internal portal;
+    ArgusPortal internal portal;
 
     address internal tokenImpl;
     address internal processorImpl;
@@ -199,10 +199,10 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         creator = makeAddr("ark shadow creator");
         treasury = makeAddr("ark shadow treasury");
@@ -210,7 +210,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         // The immutables DEPLOYED.md records for the live Portal at
         // 0x31198FF00ADE358Ce533e8eA728e25E4810d5756. Mirrored, not reachable:
         // that Portal is deployed 248,472 blocks after this fork.
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),
             INonfungiblePositionManager(Arc.NPM),
             tokenImpl,
@@ -218,7 +218,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
             trackerImpl,
             lockerImpl,
             treasury,
-            100, // arkFeeBps: 1% of the tax stream
+            100, // argusFeeBps: 1% of the tax stream
             1_000, // lockerTreasuryBps: 10% of LP fees
             10_000 // devBuyMaxBps: no cap
         );
@@ -249,7 +249,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
 
     function _paramsAt(uint256 startFdvUsdc6) internal view returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Shadow",
+            name: "Argus Shadow",
             symbol: "ARKS",
             totalSupply: SUPPLY,
             startFdvUsdc6: startFdvUsdc6,
@@ -263,7 +263,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     }
 
     /// @dev A user salt landing the requested side of `0x3600`. Mirrors
-    ///      {ArkPortalLaunchTest-_saltFor}: `_grindSalt`'s first candidate is the
+    ///      {ArgusPortalLaunchTest-_saltFor}: `_grindSalt`'s first candidate is the
     ///      one it returns on a fresh fork, so this can be computed locally
     ///      instead of paying for a few thousand `getPool` calls over RPC.
     ///
@@ -272,7 +272,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///      below USDC.
     ///
     ///      THE `code.length` CHECK IS LOAD-BEARING and is the one line that
-    ///      differs from {ArkPortalLaunchTest-_saltFor}. Tests here launch TWICE
+    ///      differs from {ArgusPortalLaunchTest-_saltFor}. Tests here launch TWICE
     ///      from the same creator, and without it the second call hands back a
     ///      salt whose address is already occupied by the first token. The
     ///      Portal then grinds past it to `tries == 1`, which lands wherever it
@@ -301,7 +301,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         bytes32 salt = _saltFor(tokenIsToken0);
 
         // THE ORDERING IS KNOWABLE BEFORE COMMITTING, and that is the practical
-        // answer to the 2.02% coin flip measured below: {ArkPortal-predictToken}
+        // answer to the 2.02% coin flip measured below: {ArgusPortal-predictToken}
         // returns the address the grind will hand this salt, and the address IS
         // the leg. An operator can read it, and re-roll the salt, without
         // launching anything.
@@ -331,10 +331,10 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     /// @notice The one parameter the planner's cost model rests on, measured.
     ///
     /// @dev Read this before reading anything else in the file. The planner
-    ///      prices the FDV it was ASKED for. {ArkPortal-_tickForFdv} snaps the
+    ///      prices the FDV it was ASKED for. {ArgusPortal-_tickForFdv} snaps the
     ///      opening tick to the 1% tier's spacing of 200, so the Portal opens at
     ///      a valuation up to ~1% away from the request, and the Portal's own
-    ///      {ArkPortal-launchFdv} says so in its NatSpec. Everything the model
+    ///      {ArgusPortal-launchFdv} says so in its NatSpec. Everything the model
     ///      gets wrong is downstream of this number.
     function test_Landmark_WhereTheLaunchActuallyOpens() public {
         _landmark(true);
@@ -349,7 +349,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
 
         uint256 spotX18 = usdc6PerToken18X18(pool);
         uint256 poolTokens = IERC20(token).balanceOf(pool);
-        uint256 deadTokens = IERC20(token).balanceOf(ArkConstants.DEAD);
+        uint256 deadTokens = IERC20(token).balanceOf(ArgusConstants.DEAD);
 
         console2.log(tokenIsToken0 ? "--- ordering: token is token0" : "--- ordering: token is token1");
         console2.log("  tickStart              ", tickStart);
@@ -373,7 +373,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         // The residue burn is dust, and that matters: the whole cost model
         // treats the pool's virtual token reserve as the supply, and the residue
         // is the difference. Measured rather than assumed, because
-        // {ArkPortal-_mintCurve} would accept up to supply/1000.
+        // {ArgusPortal-_mintCurve} would accept up to supply/1000.
         assertEq(poolTokens + deadTokens, SUPPLY, "supply is unaccounted for after the launch");
         assertLt(deadTokens, SUPPLY / 1e12, "the residue is large enough to move the cost model");
     }
@@ -383,7 +383,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     /// @dev The $3,000 case cannot tell the two apart, and that is exactly why
     ///      this test exists. Its exact tick lands on -403499.x, so
     ///      `getTickAtSqrtRatio` floors it to -403500 and that is EXACTLY the tie
-    ///      point of {ArkPortal-_alignToSpacing} (`r <= -100`), where round-to-
+    ///      point of {ArgusPortal-_alignToSpacing} (`r <= -100`), where round-to-
     ///      nearest-ties-away and round-down give the same answer. A planner that
     ///      modelled the snap as `floor(tick/200)*200` would agree at $3,000 and
     ///      be a full spacing step - 2.02% - wrong at half of all other inputs.
@@ -571,10 +571,10 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         (c.openFdv6,) = portal.launchFdv(c.token);
         c.openSpotX18 = usdc6PerToken18X18(c.pool);
 
-        uint256 wantNet = (SUPPLY * SHARE_BPS) / ArkConstants.BPS;
+        uint256 wantNet = (SUPPLY * SHARE_BPS) / ArgusConstants.BPS;
         uint256 wantGross = grossUpForTax
-            ? ((wantNet * ArkConstants.BPS) + (ArkConstants.BPS - BUY_TAX_BPS) - 1)
-                / (ArkConstants.BPS - BUY_TAX_BPS)
+            ? ((wantNet * ArgusConstants.BPS) + (ArgusConstants.BPS - BUY_TAX_BPS) - 1)
+                / (ArgusConstants.BPS - BUY_TAX_BPS)
             : wantNet;
 
         for (uint256 i; i < WALLETS; ++i) {
@@ -595,7 +595,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
             // checked against the pool's GROSS delta because that is what the
             // router sees; the tax is skimmed after the router has counted.
             r.tokensGross = buyViaRouter02(
-                c.token, r.wallet, amountIn, (wantGross * (ArkConstants.BPS - 500)) / ArkConstants.BPS
+                c.token, r.wallet, amountIn, (wantGross * (ArgusConstants.BPS - 500)) / ArgusConstants.BPS
             );
             r.tokensNet = IERC20(c.token).balanceOf(r.wallet);
             r.spotAfterX18 = usdc6PerToken18X18(c.pool);
@@ -740,7 +740,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         _assertPlannerRows(c);
 
         // token0's exact tick floors onto the tie point of
-        // {ArkPortal-_alignToSpacing} and aligns away from zero, so the pool
+        // {ArgusPortal-_alignToSpacing} and aligns away from zero, so the pool
         // opens HALF a spacing step - 1.0013% measured - cheaper than the
         // request, and the frozen plan OVERSTATES. Its funding column therefore
         // covers every row with change to spare.
@@ -789,7 +789,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///      four different reasons and a caller reading a failure needs to know
     ///      which one broke.
     function _assertPlannerRows(Campaign memory c) internal pure {
-        uint256 wantGross = (SUPPLY * SHARE_BPS) / ArkConstants.BPS;
+        uint256 wantGross = (SUPPLY * SHARE_BPS) / ArgusConstants.BPS;
 
         // CLAIM 1 - the 1% buy tax leaves every wallet short of its row, and the
         // shortfall is not a rounding artefact: it is 1% of every row, held at
@@ -798,17 +798,17 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
             uint256 gross = c.rows[i].tokensGross;
             assertEq(
                 c.rows[i].tokensNet,
-                gross - (gross * BUY_TAX_BPS) / ArkConstants.BPS,
+                gross - (gross * BUY_TAX_BPS) / ArgusConstants.BPS,
                 "a wallet netted something other than its gross less the buy tax"
             );
             assertLt(c.rows[i].tokensNet, wantGross, "a wallet landed its full 3% despite the buy tax");
         }
         assertApproxEqRel(
-            c.totalNet, (SUPPLY * 2_970) / ArkConstants.BPS, 1e12, "the fleet did not land 29.7%"
+            c.totalNet, (SUPPLY * 2_970) / ArgusConstants.BPS, 1e12, "the fleet did not land 29.7%"
         );
         assertEq(c.taxPot, c.totalGross - c.totalNet, "the missing tokens are not in the tax pot");
         assertApproxEqRel(
-            c.taxPot, (SUPPLY * 30) / ArkConstants.BPS, 1e12, "the tax pot is not 0.3% of supply"
+            c.taxPot, (SUPPLY * 30) / ArgusConstants.BPS, 1e12, "the tax pot is not 0.3% of supply"
         );
 
         // CLAIM 2 - the cost model is EXACT except for its one free parameter.
@@ -921,13 +921,13 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///      lines from the disclosure that contradicts it.
     ///
     ///      THE MECHANISM, which is NOT "one snaps and the other does not".
-    ///      {ArkPortal-_tickForFdv} takes `getTickAtSqrtRatio` of the requested
-    ///      price and then {ArkPortal-_alignToSpacing} rounds that to the 1%
+    ///      {ArgusPortal-_tickForFdv} takes `getTickAtSqrtRatio` of the requested
+    ///      price and then {ArgusPortal-_alignToSpacing} rounds that to the 1%
     ///      tier's spacing of 200. The two orderings' EXACT ticks really are
     ///      mirror images, -403499.36 and +403499.36. `getTickAtSqrtRatio`
     ///      FLOORS, and flooring is not symmetric about zero: the first becomes
     ///      -403500 and the second +403499, which are no longer mirrors. -403500
-    ///      has remainder -100, exactly the tie {ArkPortal-_alignToSpacing}
+    ///      has remainder -100, exactly the tie {ArgusPortal-_alignToSpacing}
     ///      rounds AWAY from zero, and lands on -403600. +403499 has remainder
     ///      +99 and rounds toward zero, landing on +403400. Each moved about half
     ///      a step in tick and both moved DOWN, but the token1 pair quotes the
@@ -941,14 +941,14 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///      address space, so roughly FOUR launches in five sort ABOVE USDC -
     ///      that is the token1 ordering, which is the leg measured dearer here.
     ///      One in five sorts BELOW and gets the cheap leg. {_saltFor} states
-    ///      the same fact the right way round, as does {ArkPortal-_tickForFdv}'s
+    ///      the same fact the right way round, as does {ArgusPortal-_tickForFdv}'s
     ///      own NatSpec and `wallets.mjs`, which prices this leg for exactly
     ///      that reason. Getting it backwards frames the expensive outcome as a
     ///      tail when it is the mode, on a decision worth $1,300.
     ///
     ///      IT IS A COIN FLIP BUT NOT A FORCED ONE. Which side a launch lands on
-    ///      is decided by {ArkPortal-_grindSalt}, from a hash of the creator's
-    ///      address and salt, and {ArkPortal-predictToken} is an external view
+    ///      is decided by {ArgusPortal-_grindSalt}, from a hash of the creator's
+    ///      address and salt, and {ArgusPortal-predictToken} is an external view
     ///      that returns that address - and therefore that leg - before anything
     ///      is committed. {_launchAt} asserts precisely this. An operator who
     ///      cares can re-roll the salt off-chain until `predictToken` answers
@@ -1023,14 +1023,14 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         // The grossed-up rows land the target the operator actually asked for.
         assertApproxEqRel(
             asExecuted.totalNet,
-            (SUPPLY * 3_000) / ArkConstants.BPS,
+            (SUPPLY * 3_000) / ArgusConstants.BPS,
             1e12,
             "the grossed-up fleet did not land 30%"
         );
         for (uint256 i; i < WALLETS; ++i) {
             assertGe(
                 asExecuted.rows[i].tokensNet,
-                (SUPPLY * SHARE_BPS) / ArkConstants.BPS,
+                (SUPPLY * SHARE_BPS) / ArgusConstants.BPS,
                 "a grossed-up wallet still landed under its 3% row"
             );
         }
@@ -1062,11 +1062,11 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
     ///         the number to budget against, and it is also the LIKELY one - the
     ///         dear leg is roughly 4 launches in 5, and `supply-buy.mjs` grosses
     ///         up every non-exempt wallet on any token that answers
-    ///         `currentTaxes()`, which an Ark token does.
+    ///         `currentTaxes()`, which an Argus token does.
     ///
     /// @dev "Neither variable is one the operator controls" is what this comment
     ///      used to say, and it is wrong on both counts. Both are knowable BEFORE
-    ///      committing: the leg from {ArkPortal-predictToken} (see {_launchAt}),
+    ///      committing: the leg from {ArgusPortal-predictToken} (see {_launchAt}),
     ///      and the tax by passing `--buy-tax-bps 100` to `wallets.mjs`, which it
     ///      accepts. What the operator does not get is either of them by default
     ///      - `--plan-fdv` alone prices the untaxed rows and says so.
@@ -1084,7 +1084,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
             ((c.totalUsdc6 - PLANNED_TOTAL_TEN_WALLETS_6) * 1e6) / PLANNED_TOTAL_TEN_WALLETS_6
         );
 
-        assertApproxEqRel(c.totalNet, (SUPPLY * 3_000) / ArkConstants.BPS, 1e12, "the fleet did not land 30%");
+        assertApproxEqRel(c.totalNet, (SUPPLY * 3_000) / ArgusConstants.BPS, 1e12, "the fleet did not land 30%");
         _assertClosedForm(c, 10, 23);
         assertGt(c.totalUsdc6, PLANNED_TOTAL_TEN_WALLETS_6, "the worst case came in under the quote");
         // Both effects compound: one spacing step up (~2.02% over the cheap
@@ -1120,7 +1120,7 @@ contract ArkShadowAcquireTest is ArcPoolFixture {
         Campaign memory ten = _runCampaign(true, false);
 
         (address token, address pool) = _launch(true);
-        uint256 wantGross = (SUPPLY * 3_000) / ArkConstants.BPS;
+        uint256 wantGross = (SUPPLY * 3_000) / ArgusConstants.BPS;
         uint256 oneShot = _usdcInFor(pool, token, wantGross);
 
         address whale = makeAddr("shadow whale");

@@ -4,18 +4,18 @@ pragma solidity 0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
-import {ArkPortal, LaunchParams, TokenMeta} from "../../src/ArkPortal.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
+import {ArgusPortal, LaunchParams, TokenMeta} from "../../src/ArgusPortal.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken} from "../../src/ArgusTaxToken.sol";
 import {
     INonfungiblePositionManager,
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 
@@ -23,14 +23,14 @@ import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 ///         {INonfungiblePositionManager} deliberately does not carry.
 ///
 /// @dev Declared HERE rather than added to the src interface, and that is the
-///      point: these are the functions the Ark's own contracts must never call.
+///      point: these are the functions the Argus's own contracts must never call.
 ///      Putting `approve` or `transferFrom` on the interface the Portal and the
 ///      locker compile against would make writing the escape hatch a one-line
 ///      accident. The test needs them to prove they are unreachable, so the
 ///      test is where they live.
 ///
 ///      `permit` comes from Uniswap's `ERC721Permit`, which is why this cannot
-///      be tested anywhere but a fork - see {ArkPortalLifecycleTest-_probeEscape}.
+///      be tested anywhere but a fork - see {ArgusPortalLifecycleTest-_probeEscape}.
 interface INpmErc721 {
     function approve(address to, uint256 tokenId) external;
 
@@ -49,15 +49,15 @@ interface INpmErc721 {
         payable;
 }
 
-/// @notice Milestone 3 end to end: one {ArkPortal} launch carried from the
+/// @notice Milestone 3 end to end: one {ArgusPortal} launch carried from the
 ///         transaction that creates it all the way through trading, taxation,
 ///         distribution, LP-fee harvest and bonding, against the REAL Uniswap v3
 ///         and the REAL Arc USDC.
 ///
 /// @dev WHAT THIS FILE OWNS, AND WHAT IT DELIBERATELY DOES NOT.
 ///
-///      `test/unit/ArkPortal.t.sol` already pins the Portal's arithmetic against
-///      a mock position manager, and `test/fork/ArkPortalLaunch.t.sol` already
+///      `test/unit/ArgusPortal.t.sol` already pins the Portal's arithmetic against
+///      a mock position manager, and `test/fork/ArgusPortalLaunch.t.sol` already
 ///      pins the SHAPE of a launch against the real one: single-sidedness, the
 ///      range bounds, the graduate-at-launch ordering, `quoteIsToken0`, and the
 ///      dev buy, on both orderings. None of that is repeated here beyond the two
@@ -88,7 +88,7 @@ interface INpmErc721 {
 ///      quote asset. Every price, delta and fee leg in this system branches on
 ///      that, and a one-sided bug prices the pool upside down while looking
 ///      perfectly healthy. {_saltFor} grinds the launch onto the side the test
-///      asks for, exactly as `ArkLifecycle.t.sol` grinds its clone.
+///      asks for, exactly as `ArgusLifecycle.t.sol` grinds its clone.
 ///
 ///      THE RANGE CONSTRAINT THIS FILE HAS TO RESPECT. The curve is ONE position
 ///      that starts AT the opening price - `[tickStart, MAX]` when the token is
@@ -106,7 +106,7 @@ interface INpmErc721 {
 ///      every call expected to fail here is refused by an authorisation check or
 ///      a tick comparison BEFORE any USDC is touched, so there is nothing
 ///      un-journaled to roll back and a snapshot would only add noise.
-contract ArkPortalLifecycleTest is ArcPoolFixture {
+contract ArgusPortalLifecycleTest is ArcPoolFixture {
     // ------------------------------------------------------------ the launch --
 
     uint256 internal constant SUPPLY = 1_000_000_000e18;
@@ -115,7 +115,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
     uint16 internal constant ARK_FEE_BPS = 100; // 1% of the tax stream
     /// @dev Deliberately NOT 5,000. An even split makes a treasury/creator swap
-    ///      in {ArkFeeLocker-_splitQuote} invisible; 30/70 makes it fail.
+    ///      in {ArgusFeeLocker-_splitQuote} invisible; 30/70 makes it fail.
     uint16 internal constant LOCKER_TREASURY_BPS = 3_000;
     uint16 internal constant DEV_BUY_MAX_BPS = 200;
 
@@ -130,7 +130,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     ///      assertion is a regression guard - it would catch a launch fee, a
     ///      required seed, or a pull added later - and not a proof of
     ///      single-sidedness. What proves that is the launch returning at all:
-    ///      {ArkPortal-_mintCurve} reverts `NotSingleSided` on any non-zero quote
+    ///      {ArgusPortal-_mintCurve} reverts `NotSingleSided` on any non-zero quote
     ///      the REAL position manager reports having taken. The observable form of
     ///      it is the pool holding zero quote afterwards, asserted below.
     uint256 internal constant CREATOR_FUNDING = 1_000e6;
@@ -146,7 +146,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     ///      already having moved.
     uint256 internal constant BOND_BUY_USDC6 = 20_000e6;
 
-    ArkPortal internal portal;
+    ArgusPortal internal portal;
 
     address internal tokenImpl;
     address internal processorImpl;
@@ -207,10 +207,10 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        tokenImpl = address(new ArkTaxToken());
-        processorImpl = address(new ArkTaxProcessor());
-        trackerImpl = address(new ArkDividendTracker());
-        lockerImpl = address(new ArkFeeLocker());
+        tokenImpl = address(new ArgusTaxToken());
+        processorImpl = address(new ArgusTaxProcessor());
+        trackerImpl = address(new ArgusDividendTracker());
+        lockerImpl = address(new ArgusFeeLocker());
 
         creator = makeAddr("creator");
         creatorWallet = makeAddr("creatorWallet");
@@ -223,7 +223,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         anyone = makeAddr("anyone");
         attacker = makeAddr("attacker");
 
-        portal = new ArkPortal(
+        portal = new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),
             INonfungiblePositionManager(Arc.NPM),
             tokenImpl,
@@ -235,7 +235,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
             LOCKER_TREASURY_BPS,
             DEV_BUY_MAX_BPS
         );
-        vm.label(address(portal), "ArkPortal");
+        vm.label(address(portal), "ArgusPortal");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -295,7 +295,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         vm.prank(creator);
         // `value: 0` - no dev buy. The dev buy is the only path by which a
         // launch may cost the creator anything, and it is covered on both
-        // orderings in ArkPortalLaunch.t.sol.
+        // orderings in ArgusPortalLaunch.t.sol.
         address token = portal.launch{value: 0}(_params(), _meta(), salt);
 
         l = _read(token);
@@ -318,13 +318,13 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         assertEq(IERC20(token).balanceOf(address(portal)), 0, "the Portal kept tokens");
 
         // The two invariants every later step leans on. The full launch shape is
-        // ArkPortalLaunch.t.sol's job, not this file's.
+        // ArgusPortalLaunch.t.sol's job, not this file's.
         assertEq(
             INonfungiblePositionManager(Arc.NPM).ownerOf(l.positionId),
             l.locker,
             "the position is not held by the locker"
         );
-        assertTrue(ArkTaxToken(payable(token)).graduated(), "the token did not graduate during the launch");
+        assertTrue(ArgusTaxToken(payable(token)).graduated(), "the token did not graduate during the launch");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -350,9 +350,9 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         // And the one door on the locker itself that points at a position: it is
         // one-shot, so the position cannot be re-pointed at a pool or a token
         // that would send the fees somewhere else.
-        vm.expectRevert(ArkFeeLocker.PositionAlreadyBound.selector);
+        vm.expectRevert(ArgusFeeLocker.PositionAlreadyBound.selector);
         vm.prank(address(portal));
-        ArkFeeLocker(payable(l.locker)).bindPosition(l.positionId, l.token, l.pool);
+        ArgusFeeLocker(payable(l.locker)).bindPosition(l.positionId, l.token, l.pool);
 
         _assertPositionStillLocked(l, address(portal), "rebind");
     }
@@ -506,7 +506,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     ///      path a real buyer takes, so the token's tax branches run inside a
     ///      genuine `pool.swap`.
     function _tradeBothWaysImmediately(Launched memory l) internal {
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
 
         uint256 priceBefore = usdc6PerToken18X18(l.pool);
 
@@ -528,7 +528,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         // frontend quoting the router's number owes its user this subtraction.
         // Asserting it exactly (not just "less") pins the buy rate end to end
         // through a real router, which is the only place it can be observed.
-        uint256 expectedSkim = (swapped * 500) / ArkConstants.BPS;
+        uint256 expectedSkim = (swapped * 500) / ArgusConstants.BPS;
         assertEq(received, swapped - expectedSkim, "the buy skim is not the configured 5%");
         assertEq(tok.accumulatedTax(), expectedSkim, "the buy tax did not accrue in the token");
 
@@ -546,14 +546,14 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         uint256 usdcOut = sellViaRouter02(l.token, alice, sellTokens, 0);
 
         assertGt(usdcOut, 0, "the sell returned nothing");
-        assertEq(alice.balance, ArkUnits.toNative18(usdcOut), "the seller was not paid in native quote");
+        assertEq(alice.balance, ArgusUnits.toNative18(usdcOut), "the seller was not paid in native quote");
         assertEq(IERC20(Arc.USDC).balanceOf(alice), usdcOut, "the two views onto the seller's quote disagree");
 
         // The sell tax is a SURCHARGE on the seller's remaining balance, never a
         // skim off what the pool receives - v3 re-reads its own balance and
         // reverts a wei short, so skimming the input would make the token a
         // literal honeypot.
-        uint256 expectedSurcharge = (sellTokens * 500) / ArkConstants.BPS;
+        uint256 expectedSurcharge = (sellTokens * 500) / ArgusConstants.BPS;
         assertEq(
             tok.balanceOf(alice),
             received - sellTokens - expectedSurcharge,
@@ -577,7 +577,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
     /// @dev Where every payout in this system ends up. A struct rather than six
     ///      locals because the frame below is stack-too-deep on 0.8.24 without
-    ///      via-IR otherwise - the same wall {ArkPortal-launch} hit.
+    ///      via-IR otherwise - the same wall {ArgusPortal-launch} hit.
     struct Destinations {
         uint256 creatorWallet18;
         uint256 treasury18;
@@ -597,8 +597,8 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     }
 
     function _giveCarolTokensSheNeverTradedFor(Launched memory l) internal returns (uint256 gift) {
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkDividendTracker tracker = ArkDividendTracker(payable(l.tracker));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusDividendTracker tracker = ArgusDividendTracker(payable(l.tracker));
 
         gift = tok.balanceOf(alice) / 2;
         assertGt(gift, 0, "alice has nothing to give");
@@ -622,8 +622,8 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     ///      that is what is measured; the intermediate bucket state is empty or
     ///      not depending on whose turn it was to push.
     function _swapBackAndSplit(Launched memory l) internal {
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkTaxProcessor processor = ArkTaxProcessor(payable(l.processor));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusTaxProcessor processor = ArgusTaxProcessor(payable(l.processor));
 
         // Named up front so a drift in the flow sizes fails HERE, with a message,
         // rather than one line later as an opaque BelowSwapBackThreshold.
@@ -637,7 +637,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
             creatorWallet18: creatorWallet.balance,
             treasury18: treasury.balance,
             tracker18: l.tracker.balance,
-            dead18: tok.balanceOf(ArkConstants.DEAD),
+            dead18: tok.balanceOf(ArgusConstants.DEAD),
             received18: processor.totalReceivedNative18(),
             keeper18: keeper.balance
         });
@@ -647,7 +647,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
         assertGt(proceeds, 0, "swap-back returned nothing");
         assertEq(tok.accumulatedTax(), 0, "the tax accumulator did not drain");
-        assertTrue(ArkUnits.isRepresentable(proceeds), "gross proceeds are not a clean 1e12 multiple");
+        assertTrue(ArgusUnits.isRepresentable(proceeds), "gross proceeds are not a clean 1e12 multiple");
         assertGt(keeper.balance, was.keeper18, "the keeper bounty was not paid");
         assertEq(address(tok).balance, 0, "the token kept quote instead of forwarding it");
         assertEq(
@@ -672,7 +672,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         // dispatch. It must never have been consumed without doing one.
         (, uint256 burnLeft,,) = processor.buckets();
         assertTrue(
-            tok.balanceOf(ArkConstants.DEAD) > was.dead18 || burnLeft > 0,
+            tok.balanceOf(ArgusConstants.DEAD) > was.dead18 || burnLeft > 0,
             "the burn bucket vanished without burning or parking"
         );
 
@@ -690,7 +690,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     /// @dev The whole point of the dividend design, in four lines: someone who
     ///      never touched the pool is paid, and a stranger pays the gas to do it.
     function _payThePassiveHolder(Launched memory l, uint256 gift) internal {
-        ArkDividendTracker tracker = ArkDividendTracker(payable(l.tracker));
+        ArgusDividendTracker tracker = ArgusDividendTracker(payable(l.tracker));
 
         uint256 owed = tracker.withdrawableDividendOf(carol);
         assertGt(owed, 0, "a holder who never traded earned nothing");
@@ -700,10 +700,10 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
         assertEq(carol.balance, owed, "carol was not paid exactly what she was owed");
         assertEq(tracker.withdrawableDividendOf(carol), 0, "carol's entitlement survived being paid");
-        assertEq(ArkTaxToken(payable(l.token)).balanceOf(carol), gift, "being paid cost carol her tokens");
+        assertEq(ArgusTaxToken(payable(l.token)).balanceOf(carol), gift, "being paid cost carol her tokens");
     }
 
-    function _bucketSum(ArkTaxProcessor processor) internal view returns (uint256) {
+    function _bucketSum(ArgusTaxProcessor processor) internal view returns (uint256) {
         (uint256 c, uint256 b, uint256 d, uint256 t) = processor.buckets();
         return c + b + d + t;
     }
@@ -721,15 +721,15 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
     ///      and the creator are paid by other things in this story too - the
     ///      treasury by the tax stream's protocol fee, which ran a step ago.
     function _harvestLockerFees(Launched memory l) internal {
-        ArkTaxToken tok = ArkTaxToken(payable(l.token));
-        ArkFeeLocker locker = ArkFeeLocker(payable(l.locker));
+        ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
+        ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
 
         assertEq(address(locker).balance, 0, "the locker held quote before collecting any");
         assertEq(tok.balanceOf(l.locker), 0, "the locker held tokens before collecting any");
 
         uint256 treasuryBefore = treasury.balance;
         uint256 creatorBefore = creator.balance;
-        uint256 deadBefore = tok.balanceOf(ArkConstants.DEAD);
+        uint256 deadBefore = tok.balanceOf(ArgusConstants.DEAD);
 
         // Permissionless: a stranger cranks it and earns nothing for doing so.
         vm.prank(anyone);
@@ -748,8 +748,8 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
         // The split, recomputed here rather than read off an event.
         uint256 expectedTreasury18 =
-            ArkUnits.toNative18((quoteUsdc6 * LOCKER_TREASURY_BPS) / ArkConstants.BPS);
-        uint256 expectedCreator18 = ArkUnits.toNative18(quoteUsdc6) - expectedTreasury18;
+            ArgusUnits.toNative18((quoteUsdc6 * LOCKER_TREASURY_BPS) / ArgusConstants.BPS);
+        uint256 expectedCreator18 = ArgusUnits.toNative18(quoteUsdc6) - expectedTreasury18;
 
         assertEq(
             treasury.balance - treasuryBefore, expectedTreasury18, "the treasury's LP fee share is wrong"
@@ -757,7 +757,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         assertEq(creator.balance - creatorBefore, expectedCreator18, "the creator's LP fee share is wrong");
         assertEq(
             (treasury.balance - treasuryBefore) + (creator.balance - creatorBefore),
-            ArkUnits.toNative18(quoteUsdc6),
+            ArgusUnits.toNative18(quoteUsdc6),
             "the split lost or invented quote"
         );
         assertEq(address(locker).balance, 0, "the locker kept quote it had already split");
@@ -765,8 +765,8 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         assertEq(locker.claimableNative18(creator), 0, "the creator's push was parked, not paid");
 
         // The token leg is burned rather than paid to anyone: see the note on
-        // {ArkFeeLocker-_burnTokenSide}.
-        assertEq(tok.balanceOf(ArkConstants.DEAD) - deadBefore, tokenFees18, "the token leg was not burned");
+        // {ArgusFeeLocker-_burnTokenSide}.
+        assertEq(tok.balanceOf(ArgusConstants.DEAD) - deadBefore, tokenFees18, "the token leg was not burned");
         assertEq(tok.balanceOf(l.locker), 0, "the locker kept token fees");
 
         // FEES CAME OUT; PRINCIPAL DID NOT.
@@ -795,7 +795,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         assertFalse(portal.bondable(l.token), "a launch below its bond tick reports bondable");
 
         Ledger memory beforeRefusal = _snapshot(l);
-        vm.expectRevert(ArkPortal.NotBonded.selector);
+        vm.expectRevert(ArgusPortal.NotBonded.selector);
         vm.prank(anyone);
         portal.bond(l.token);
         _assertNothingMoved(l, beforeRefusal, "a refused bond");
@@ -817,12 +817,12 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         // `curveProgressBps` returns BPS off the flag without ever reading
         // slot0, so the same assertion afterwards would only be checking the
         // write we just made.
-        assertEq(portal.curveProgressBps(l.token), ArkConstants.BPS, "progress is not full at the bond tick");
+        assertEq(portal.curveProgressBps(l.token), ArgusConstants.BPS, "progress is not full at the bond tick");
 
         Ledger memory beforeBond = _snapshot(l);
 
         vm.expectEmit(true, true, false, true, address(portal));
-        emit ArkPortal.Bonded(l.token, l.pool, l.positionId);
+        emit ArgusPortal.Bonded(l.token, l.pool, l.positionId);
         // Permissionless: a milestone nobody can record is not a milestone.
         vm.prank(anyone);
         portal.bond(l.token);
@@ -833,7 +833,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         assertTrue(bonded, "the bond flag did not latch");
         assertFalse(portal.bondable(l.token), "a bonded launch still reports bondable");
 
-        vm.expectRevert(ArkPortal.AlreadyBonded.selector);
+        vm.expectRevert(ArgusPortal.AlreadyBonded.selector);
         vm.prank(anyone);
         portal.bond(l.token);
 
@@ -858,7 +858,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
         s.creatorNative18 = creator.balance;
         s.treasuryNative18 = treasury.balance;
         s.totalSupply18 = IERC20(l.token).totalSupply();
-        s.accumulatedTax18 = ArkTaxToken(payable(l.token)).accumulatedTax();
+        s.accumulatedTax18 = ArgusTaxToken(payable(l.token)).accumulatedTax();
         s.poolLiquidity = IUniswapV3Pool(l.pool).liquidity();
         s.positionOwner = INonfungiblePositionManager(Arc.NPM).ownerOf(l.positionId);
     }
@@ -897,7 +897,7 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
     function _params() internal view returns (LaunchParams memory) {
         return LaunchParams({
-            name: "Ark Lifecycle",
+            name: "Argus Lifecycle",
             symbol: "ARKL",
             totalSupply: SUPPLY,
             startFdvUsdc6: START_FDV,
@@ -927,17 +927,17 @@ contract ArkPortalLifecycleTest is ArcPoolFixture {
 
         (,,,,,,, l.liquidity,,,,) = INonfungiblePositionManager(Arc.NPM).positions(l.positionId);
 
-        vm.label(l.token, "ArkToken");
-        vm.label(l.pool, "Pool(ArkToken/USDC 1%)");
-        vm.label(l.locker, "ArkFeeLocker");
-        vm.label(l.processor, "ArkTaxProcessor");
-        vm.label(l.tracker, "ArkDividendTracker");
+        vm.label(l.token, "ArgusToken");
+        vm.label(l.pool, "Pool(ArgusToken/USDC 1%)");
+        vm.label(l.locker, "ArgusFeeLocker");
+        vm.label(l.processor, "ArgusTaxProcessor");
+        vm.label(l.tracker, "ArgusDividendTracker");
     }
 
     /// @notice A user salt whose launch lands the requested side of `0x3600`.
     ///
-    /// @dev Mirrors {ArkPortal-_grindSalt} at `tries == 0` rather than calling
-    ///      {ArkPortal-predictToken}, for cost: `predictToken` runs the whole
+    /// @dev Mirrors {ArgusPortal-_grindSalt} at `tries == 0` rather than calling
+    ///      {ArgusPortal-predictToken}, for cost: `predictToken` runs the whole
     ///      grind and every iteration of it is a real `getPool` against Arc's
     ///      factory over RPC. Safe to shortcut because the grind returns its
     ///      first candidate whenever nothing occupies the predicted address,

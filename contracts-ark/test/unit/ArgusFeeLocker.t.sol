@@ -7,10 +7,10 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 
-import {ArkFeeLocker} from "../../src/ArkFeeLocker.sol";
+import {ArgusFeeLocker} from "../../src/ArgusFeeLocker.sol";
 import {INonfungiblePositionManager} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkConstants, ArkErrors} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants, ArgusErrors} from "../../src/types/ArgusTypes.sol";
 
 interface IVmDeal {
     function deal(address who, uint256 newBalance) external;
@@ -54,7 +54,7 @@ contract MockArcUsdc {
 }
 
 /// @notice The launched token. 18dp, and able to refuse the burn on demand.
-/// @dev `burnMode` only affects transfers to {ArkConstants-DEAD}, so the pool's
+/// @dev `burnMode` only affects transfers to {ArgusConstants-DEAD}, so the pool's
 ///      payout into the locker still works while the burn fails - which is the
 ///      only configuration in which the locker's non-reverting burn is
 ///      observable at all.
@@ -63,7 +63,7 @@ contract MockLaunchToken is ERC20 {
 
     error BurnRefused();
 
-    constructor() ERC20("Ark Mock", "AMOCK") {}
+    constructor() ERC20("Argus Mock", "AMOCK") {}
 
     function mint(address to, uint256 amount) external {
         _mint(to, amount);
@@ -74,7 +74,7 @@ contract MockLaunchToken is ERC20 {
     }
 
     function transfer(address to, uint256 value) public override returns (bool) {
-        if (to == ArkConstants.DEAD) {
+        if (to == ArgusConstants.DEAD) {
             if (burnMode == 1) return false;
             if (burnMode == 2) revert BurnRefused();
         }
@@ -82,7 +82,7 @@ contract MockLaunchToken is ERC20 {
     }
 }
 
-/// @notice Enough of a v3 pool for {ArkFeeLocker-bindPosition} to check the
+/// @notice Enough of a v3 pool for {ArgusFeeLocker-bindPosition} to check the
 ///         position against.
 contract MockPool {
     address public token0;
@@ -166,7 +166,7 @@ contract MockNpm {
         if (amount1 != 0) require(IERC20(token1).transfer(p.recipient, amount1), "npm: t1");
     }
 
-    /// @dev Drives {ArkFeeLocker-onERC721Received} with an arbitrary `from`, so
+    /// @dev Drives {ArgusFeeLocker-onERC721Received} with an arbitrary `from`, so
     ///      the "fresh mint" and "somebody transferred one in" cases can be told
     ///      apart. `from == address(0)` is what a `_safeMint` looks like.
     function deliver(address to, address from, uint256 tokenId) external returns (bytes4) {
@@ -211,14 +211,14 @@ contract ConfigurableReceiver {
     }
 
     function claimFrom(address locker) external returns (uint256) {
-        return ArkFeeLocker(payable(locker)).claim();
+        return ArgusFeeLocker(payable(locker)).claim();
     }
 
     receive() external payable {
         if (mode == 1) revert Refused();
         if (mode == 3) {
             reentryAttempted = true;
-            try ArkFeeLocker(payable(reenterTarget)).collect() returns (uint256, uint256) {
+            try ArgusFeeLocker(payable(reenterTarget)).collect() returns (uint256, uint256) {
                 reentrySucceeded = true;
             } catch {}
         }
@@ -248,7 +248,7 @@ contract ConfigurableReceiver {
                                    TESTS
 //////////////////////////////////////////////////////////////////////////*/
 
-contract ArkFeeLockerTest is Test {
+contract ArgusFeeLockerTest is Test {
     /// @dev Both are all-digit hex, so they need no EIP-55 checksum, and they
     ///      straddle `0x3600...0000` on purpose. Roughly one launched token in
     ///      five really does sort below the quote asset on Arc, and a locker
@@ -264,7 +264,7 @@ contract ArkFeeLockerTest is Test {
     ///      pair of arguments from a correct one.
     uint16 internal constant TREASURY_BPS = 3_000;
 
-    ArkFeeLocker internal impl;
+    ArgusFeeLocker internal impl;
     MockNpm internal npm;
     MockPool internal pool;
 
@@ -273,9 +273,9 @@ contract ArkFeeLockerTest is Test {
     address internal cranker = makeAddr("cranker");
 
     function setUp() public {
-        vm.etch(ArkUnits.USDC, address(new MockArcUsdc()).code);
-        vm.allowCheatcodes(ArkUnits.USDC);
-        vm.label(ArkUnits.USDC, "ArcUSDC");
+        vm.etch(ArgusUnits.USDC, address(new MockArcUsdc()).code);
+        vm.allowCheatcodes(ArgusUnits.USDC);
+        vm.label(ArgusUnits.USDC, "ArcUSDC");
 
         bytes memory tokenCode = address(new MockLaunchToken()).code;
         vm.etch(TOKEN_LOW, tokenCode);
@@ -286,28 +286,28 @@ contract ArkFeeLockerTest is Test {
         // The premise of the whole ordering half of this suite. If Arc ever
         // moved the quote asset these would stop straddling it and the "both
         // orderings" tests would quietly become one ordering twice.
-        assertLt(uint160(TOKEN_LOW), uint160(ArkUnits.USDC), "TOKEN_LOW must sort below the quote asset");
-        assertGt(uint160(TOKEN_HIGH), uint160(ArkUnits.USDC), "TOKEN_HIGH must sort above the quote asset");
+        assertLt(uint160(TOKEN_LOW), uint160(ArgusUnits.USDC), "TOKEN_LOW must sort below the quote asset");
+        assertGt(uint160(TOKEN_HIGH), uint160(ArgusUnits.USDC), "TOKEN_HIGH must sort above the quote asset");
 
-        impl = new ArkFeeLocker();
+        impl = new ArgusFeeLocker();
         npm = new MockNpm();
         pool = new MockPool();
     }
 
     // ------------------------------------------------------------ helpers --
 
-    function _newLocker(address treasury_, address creator_, uint16 bps) internal returns (ArkFeeLocker l) {
+    function _newLocker(address treasury_, address creator_, uint16 bps) internal returns (ArgusFeeLocker l) {
         // The test contract is the Portal: it clones and initializes in one go,
-        // exactly as ArkPortal must (see the note on {ArkFeeLocker-initialize}).
-        l = ArkFeeLocker(payable(Clones.clone(address(impl))));
+        // exactly as ArgusPortal must (see the note on {ArgusFeeLocker-initialize}).
+        l = ArgusFeeLocker(payable(Clones.clone(address(impl))));
         l.initialize(INonfungiblePositionManager(address(npm)), treasury_, creator_, bps);
     }
 
     function _sortPair(address launchToken) internal pure returns (address t0, address t1) {
-        return launchToken < ArkUnits.USDC ? (launchToken, ArkUnits.USDC) : (ArkUnits.USDC, launchToken);
+        return launchToken < ArgusUnits.USDC ? (launchToken, ArgusUnits.USDC) : (ArgusUnits.USDC, launchToken);
     }
 
-    function _bind(ArkFeeLocker l, address launchToken) internal {
+    function _bind(ArgusFeeLocker l, address launchToken) internal {
         (address t0, address t1) = _sortPair(launchToken);
         npm.setPair(t0, t1, FEE);
         pool.setPair(t0, t1, FEE);
@@ -315,7 +315,7 @@ contract ArkFeeLockerTest is Test {
         l.bindPosition(TOKEN_ID, launchToken, address(pool));
     }
 
-    function _launch(address launchToken, uint16 bps) internal returns (ArkFeeLocker l) {
+    function _launch(address launchToken, uint16 bps) internal returns (ArgusFeeLocker l) {
         l = _newLocker(treasury, creator, bps);
         _bind(l, launchToken);
     }
@@ -323,10 +323,10 @@ contract ArkFeeLockerTest is Test {
     /// @dev Fund the position manager with the fees it is about to hand over and
     ///      register them as owed, in the pair's own ordering.
     function _accrue(address launchToken, uint256 quoteUsdc6, uint256 tokenAmount18) internal {
-        vm.deal(address(npm), address(npm).balance + ArkUnits.toNative18(quoteUsdc6));
+        vm.deal(address(npm), address(npm).balance + ArgusUnits.toNative18(quoteUsdc6));
         MockLaunchToken(launchToken).mint(address(npm), tokenAmount18);
 
-        bool quoteIsToken0 = ArkUnits.USDC < launchToken;
+        bool quoteIsToken0 = ArgusUnits.USDC < launchToken;
         if (quoteIsToken0) {
             npm.setOwed(uint128(quoteUsdc6), uint128(tokenAmount18));
         } else {
@@ -337,7 +337,7 @@ contract ArkFeeLockerTest is Test {
     // ------------------------------------------------------- initialize --
 
     function test_initialize_setsPortalToTheCaller() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         assertEq(l.portal(), address(this));
         assertEq(l.treasury(), treasury);
         assertEq(l.creator(), creator);
@@ -347,42 +347,42 @@ contract ArkFeeLockerTest is Test {
     }
 
     function test_initialize_isOneShot() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         l.initialize(INonfungiblePositionManager(address(npm)), treasury, creator, TREASURY_BPS);
     }
 
     /// @dev The implementation is locked in its constructor, so nobody can take
     ///      over the address every clone delegates to.
     function test_initialize_implementationIsLocked() public {
-        vm.expectRevert(ArkErrors.AlreadyInitialized.selector);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
         impl.initialize(INonfungiblePositionManager(address(npm)), treasury, creator, TREASURY_BPS);
     }
 
     function test_initialize_rejectsZeroAddresses() public {
-        ArkFeeLocker l = ArkFeeLocker(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        ArgusFeeLocker l = ArgusFeeLocker(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         l.initialize(INonfungiblePositionManager(address(0)), treasury, creator, TREASURY_BPS);
 
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         l.initialize(INonfungiblePositionManager(address(npm)), address(0), creator, TREASURY_BPS);
 
         // A zero creator is rejected even though a `.call{value:}` to it would
         // "succeed": it would succeed by destroying the money.
-        vm.expectRevert(ArkErrors.ZeroAddress.selector);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
         l.initialize(INonfungiblePositionManager(address(npm)), treasury, address(0), TREASURY_BPS);
     }
 
     function test_initialize_rejectsShareOverOneHundredPercent() public {
-        ArkFeeLocker l = ArkFeeLocker(payable(Clones.clone(address(impl))));
-        vm.expectRevert(ArkFeeLocker.InvalidTreasuryShare.selector);
+        ArgusFeeLocker l = ArgusFeeLocker(payable(Clones.clone(address(impl))));
+        vm.expectRevert(ArgusFeeLocker.InvalidTreasuryShare.selector);
         l.initialize(INonfungiblePositionManager(address(npm)), treasury, creator, 10_001);
     }
 
     // ------------------------------------------------------ bindPosition --
 
     function test_bindPosition_recordsOrdering_quoteIsToken0() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         assertTrue(l.quoteIsToken0(), "USDC sorts first against TOKEN_HIGH");
         assertEq(l.positionId(), TOKEN_ID);
         assertEq(l.token(), TOKEN_HIGH);
@@ -390,39 +390,39 @@ contract ArkFeeLockerTest is Test {
     }
 
     function test_bindPosition_recordsOrdering_quoteIsToken1() public {
-        ArkFeeLocker l = _launch(TOKEN_LOW, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_LOW, TREASURY_BPS);
         assertFalse(l.quoteIsToken0(), "TOKEN_LOW sorts first against USDC");
         assertEq(l.positionId(), TOKEN_ID);
         assertEq(l.token(), TOKEN_LOW);
     }
 
     function test_bindPosition_onlyPortal() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         (address t0, address t1) = _sortPair(TOKEN_HIGH);
         npm.setPair(t0, t1, FEE);
         pool.setPair(t0, t1, FEE);
         npm.mintTo(address(l), TOKEN_ID);
 
         vm.prank(cranker);
-        vm.expectRevert(ArkErrors.OnlyPortal.selector);
+        vm.expectRevert(ArgusErrors.OnlyPortal.selector);
         l.bindPosition(TOKEN_ID, TOKEN_HIGH, address(pool));
     }
 
     function test_bindPosition_isOneShot() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         npm.mintTo(address(l), TOKEN_ID + 1);
-        vm.expectRevert(ArkFeeLocker.PositionAlreadyBound.selector);
+        vm.expectRevert(ArgusFeeLocker.PositionAlreadyBound.selector);
         l.bindPosition(TOKEN_ID + 1, TOKEN_HIGH, address(pool));
     }
 
     function test_bindPosition_rejectsPositionTheLockerDoesNotOwn() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         (address t0, address t1) = _sortPair(TOKEN_HIGH);
         npm.setPair(t0, t1, FEE);
         pool.setPair(t0, t1, FEE);
         npm.mintTo(address(0xBEEF), TOKEN_ID);
 
-        vm.expectRevert(ArkFeeLocker.NotPositionOwner.selector);
+        vm.expectRevert(ArgusFeeLocker.NotPositionOwner.selector);
         l.bindPosition(TOKEN_ID, TOKEN_HIGH, address(pool));
     }
 
@@ -432,56 +432,56 @@ contract ArkFeeLockerTest is Test {
     ///      DEAD, launched tokens pushed at the treasury as if they were quote -
     ///      and nothing on chain would look wrong.
     function test_bindPosition_rejectsPoolThatDisagreesWithThePosition() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         (address t0, address t1) = _sortPair(TOKEN_HIGH);
         npm.setPair(t0, t1, FEE);
         npm.mintTo(address(l), TOKEN_ID);
 
         // Same assets, opposite order.
         pool.setPair(t1, t0, FEE);
-        vm.expectRevert(ArkFeeLocker.PairMismatch.selector);
+        vm.expectRevert(ArgusFeeLocker.PairMismatch.selector);
         l.bindPosition(TOKEN_ID, TOKEN_HIGH, address(pool));
 
         // Right order, wrong fee tier - a different pool entirely.
         pool.setPair(t0, t1, 3_000);
-        vm.expectRevert(ArkFeeLocker.PairMismatch.selector);
+        vm.expectRevert(ArgusFeeLocker.PairMismatch.selector);
         l.bindPosition(TOKEN_ID, TOKEN_HIGH, address(pool));
     }
 
     function test_bindPosition_rejectsATokenThatIsNotInThePair() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         (address t0, address t1) = _sortPair(TOKEN_HIGH);
         npm.setPair(t0, t1, FEE);
         pool.setPair(t0, t1, FEE);
         npm.mintTo(address(l), TOKEN_ID);
 
-        vm.expectRevert(ArkFeeLocker.PairMismatch.selector);
+        vm.expectRevert(ArgusFeeLocker.PairMismatch.selector);
         l.bindPosition(TOKEN_ID, TOKEN_LOW, address(pool));
     }
 
     /// @dev A pair with no quote leg would make every 6dp/18dp assumption in
-    ///      {ArkFeeLocker-collect} wrong by a factor of 1e12.
+    ///      {ArgusFeeLocker-collect} wrong by a factor of 1e12.
     function test_bindPosition_rejectsAPairWithoutTheQuoteAsset() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         npm.setPair(TOKEN_LOW, TOKEN_HIGH, FEE);
         pool.setPair(TOKEN_LOW, TOKEN_HIGH, FEE);
         npm.mintTo(address(l), TOKEN_ID);
 
-        vm.expectRevert(ArkFeeLocker.PairMismatch.selector);
+        vm.expectRevert(ArgusFeeLocker.PairMismatch.selector);
         l.bindPosition(TOKEN_ID, TOKEN_HIGH, address(pool));
     }
 
     function test_bindPosition_rejectsIdZero() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
-        vm.expectRevert(ArkFeeLocker.WrongPosition.selector);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        vm.expectRevert(ArgusFeeLocker.WrongPosition.selector);
         l.bindPosition(0, TOKEN_HIGH, address(pool));
     }
 
     // ------------------------------------------------------------ collect --
 
     function test_collect_revertsBeforeBind() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
-        vm.expectRevert(ArkFeeLocker.PositionNotBound.selector);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        vm.expectRevert(ArgusFeeLocker.PositionNotBound.selector);
         l.collect();
     }
 
@@ -496,13 +496,13 @@ contract ArkFeeLockerTest is Test {
     /// @dev Run identically against both orderings. The pool-ordered return
     ///      values differ between the two; every balance that moves must not.
     function _assertCollectSplits(address launchToken) internal {
-        ArkFeeLocker l = _launch(launchToken, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(launchToken, TREASURY_BPS);
 
         uint256 quoteUsdc6 = 1_000_000; // 1 USDC
         uint256 tokenAmount18 = 500e18;
         _accrue(launchToken, quoteUsdc6, tokenAmount18);
 
-        uint256 deadBefore = IERC20(launchToken).balanceOf(ArkConstants.DEAD);
+        uint256 deadBefore = IERC20(launchToken).balanceOf(ArgusConstants.DEAD);
 
         vm.prank(cranker); // permissionless: no privilege, no reward
         (uint256 amount0, uint256 amount1) = l.collect();
@@ -525,7 +525,7 @@ contract ArkFeeLockerTest is Test {
 
         // The token side has no recipient: it is burned in full.
         assertEq(
-            IERC20(launchToken).balanceOf(ArkConstants.DEAD) - deadBefore, tokenAmount18, "token side burned"
+            IERC20(launchToken).balanceOf(ArgusConstants.DEAD) - deadBefore, tokenAmount18, "token side burned"
         );
         assertEq(IERC20(launchToken).balanceOf(address(l)), 0, "no token left in the locker");
         assertEq(cranker.balance, 0, "cranking pays nothing");
@@ -537,7 +537,7 @@ contract ArkFeeLockerTest is Test {
     /// @dev A permissionless crank is called speculatively. "Nothing accrued"
     ///      has to be a no-op, not a failed transaction.
     function test_collect_withNothingAccrued_doesNotRevert() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         vm.prank(cranker);
         (uint256 amount0, uint256 amount1) = l.collect();
         assertEq(amount0, 0);
@@ -547,25 +547,25 @@ contract ArkFeeLockerTest is Test {
     }
 
     function test_collect_quoteOnly_burnsNothing() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         _accrue(TOKEN_HIGH, 2_000_000, 0);
         l.collect();
         assertEq(treasury.balance, 0.6e18);
         assertEq(creator.balance, 1.4e18);
-        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArkConstants.DEAD), 0);
+        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), 0);
     }
 
     function test_collect_tokenOnly_paysNobody() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         _accrue(TOKEN_HIGH, 0, 42e18);
         l.collect();
         assertEq(treasury.balance, 0);
         assertEq(creator.balance, 0);
-        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArkConstants.DEAD), 42e18);
+        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), 42e18);
     }
 
     function test_collect_allToTreasury_andAllToCreator() public {
-        ArkFeeLocker a = _launch(TOKEN_HIGH, 10_000);
+        ArgusFeeLocker a = _launch(TOKEN_HIGH, 10_000);
         _accrue(TOKEN_HIGH, 1_000_000, 0);
         a.collect();
         assertEq(treasury.balance, 1e18);
@@ -573,7 +573,7 @@ contract ArkFeeLockerTest is Test {
 
         // Fresh locker, fresh position id: the two extremes must both be legal
         // settings, and 0 must not be read as "unset".
-        ArkFeeLocker b = _newLocker(treasury, creator, 0);
+        ArgusFeeLocker b = _newLocker(treasury, creator, 0);
         npm.mintTo(address(b), TOKEN_ID);
         b.bindPosition(TOKEN_ID, TOKEN_HIGH, address(pool));
         _accrue(TOKEN_HIGH, 1_000_000, 0);
@@ -592,7 +592,7 @@ contract ArkFeeLockerTest is Test {
         ConfigurableReceiver bad = new ConfigurableReceiver();
         bad.setMode(1); // revert on receive
 
-        ArkFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
         _bind(l, TOKEN_HIGH);
         _accrue(TOKEN_HIGH, 1_000_000, 0);
 
@@ -622,7 +622,7 @@ contract ArkFeeLockerTest is Test {
         greedy.setMode(2);
         greedy.setBurnGas(200_000); // more than the push stipend
 
-        ArkFeeLocker l = _newLocker(address(greedy), creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(address(greedy), creator, TREASURY_BPS);
         _bind(l, TOKEN_HIGH);
         _accrue(TOKEN_HIGH, 1_000_000, 0);
 
@@ -646,7 +646,7 @@ contract ArkFeeLockerTest is Test {
         ConfigurableReceiver bad = new ConfigurableReceiver();
         bad.setMode(1);
 
-        ArkFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
         _bind(l, TOKEN_HIGH);
 
         _accrue(TOKEN_HIGH, 1_000_000, 0);
@@ -668,9 +668,9 @@ contract ArkFeeLockerTest is Test {
     }
 
     function test_claim_revertsWithNothingParked() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         vm.prank(cranker);
-        vm.expectRevert(ArkFeeLocker.NothingToClaim.selector);
+        vm.expectRevert(ArgusFeeLocker.NothingToClaim.selector);
         l.claim();
     }
 
@@ -678,7 +678,7 @@ contract ArkFeeLockerTest is Test {
         ConfigurableReceiver bad = new ConfigurableReceiver();
         bad.setMode(1);
 
-        ArkFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
         _bind(l, TOKEN_HIGH);
         _accrue(TOKEN_HIGH, 1_000_000, 0);
         l.collect();
@@ -686,7 +686,7 @@ contract ArkFeeLockerTest is Test {
         bad.setMode(0);
         bad.claimFrom(address(l));
 
-        vm.expectRevert(ArkFeeLocker.NothingToClaim.selector);
+        vm.expectRevert(ArgusFeeLocker.NothingToClaim.selector);
         bad.claimFrom(address(l));
     }
 
@@ -696,13 +696,13 @@ contract ArkFeeLockerTest is Test {
         ConfigurableReceiver bad = new ConfigurableReceiver();
         bad.setMode(1);
 
-        ArkFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
         _bind(l, TOKEN_HIGH);
         _accrue(TOKEN_HIGH, 1_000_000, 0);
         l.collect();
 
         vm.prank(cranker);
-        vm.expectRevert(ArkFeeLocker.NothingToClaim.selector);
+        vm.expectRevert(ArgusFeeLocker.NothingToClaim.selector);
         l.claim();
         assertEq(l.claimableNative18(address(bad)), 0.7e18, "still parked for its owner");
     }
@@ -716,7 +716,7 @@ contract ArkFeeLockerTest is Test {
         ConfigurableReceiver bad = new ConfigurableReceiver();
         bad.setMode(1);
 
-        ArkFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, address(bad), TREASURY_BPS);
         _bind(l, TOKEN_HIGH);
         _accrue(TOKEN_HIGH, 1_000_000, 0);
         l.collect();
@@ -743,7 +743,7 @@ contract ArkFeeLockerTest is Test {
     // -------------------------------------------------------- burn safety --
 
     function test_collect_survivesABurnThatReturnsFalse() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         MockLaunchToken(TOKEN_HIGH).setBurnMode(1);
         _accrue(TOKEN_HIGH, 1_000_000, 100e18);
 
@@ -751,7 +751,7 @@ contract ArkFeeLockerTest is Test {
 
         assertEq(treasury.balance, 0.3e18, "quote side still distributed");
         assertEq(creator.balance, 0.7e18);
-        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArkConstants.DEAD), 0);
+        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), 0);
         // Stuck in the locker, which - with no withdraw, ever - is a burn by a
         // slower route.
         assertEq(IERC20(TOKEN_HIGH).balanceOf(address(l)), 100e18);
@@ -761,12 +761,12 @@ contract ArkFeeLockerTest is Test {
         MockLaunchToken(TOKEN_HIGH).setBurnMode(0);
         _accrue(TOKEN_HIGH, 0, 5e18);
         l.collect();
-        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArkConstants.DEAD), 105e18, "the stranded burn is retried");
+        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), 105e18, "the stranded burn is retried");
         assertEq(IERC20(TOKEN_HIGH).balanceOf(address(l)), 0);
     }
 
     function test_collect_survivesABurnThatReverts() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
         MockLaunchToken(TOKEN_HIGH).setBurnMode(2);
         _accrue(TOKEN_HIGH, 1_000_000, 100e18);
 
@@ -779,9 +779,9 @@ contract ArkFeeLockerTest is Test {
     // -------------------------------------------------- onERC721Received --
 
     function test_onERC721Received_rejectsAnythingButThePositionManager() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         vm.prank(cranker);
-        vm.expectRevert(ArkFeeLocker.NotPositionManager.selector);
+        vm.expectRevert(ArgusFeeLocker.NotPositionManager.selector);
         l.onERC721Received(address(0), address(0), TOKEN_ID, "");
     }
 
@@ -789,24 +789,24 @@ contract ArkFeeLockerTest is Test {
     ///      until the mint returns. A fresh mint (`from == 0`) is the one case
     ///      that has to be let through.
     function test_onERC721Received_acceptsAFreshMintBeforeBinding() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         bytes4 sel = npm.deliver(address(l), address(0), TOKEN_ID);
         assertEq(sel, IERC721Receiver.onERC721Received.selector);
     }
 
     function test_onERC721Received_rejectsAStrangersPositionBeforeBinding() public {
-        ArkFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
-        vm.expectRevert(ArkFeeLocker.WrongPosition.selector);
+        ArgusFeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
+        vm.expectRevert(ArgusFeeLocker.WrongPosition.selector);
         npm.deliver(address(l), cranker, 99);
     }
 
     function test_onERC721Received_afterBindingAcceptsOnlyTheBoundId() public {
-        ArkFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        ArgusFeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
 
         bytes4 sel = npm.deliver(address(l), cranker, TOKEN_ID);
         assertEq(sel, IERC721Receiver.onERC721Received.selector);
 
-        vm.expectRevert(ArkFeeLocker.WrongPosition.selector);
+        vm.expectRevert(ArgusFeeLocker.WrongPosition.selector);
         npm.deliver(address(l), address(0), TOKEN_ID + 1);
     }
 
@@ -816,22 +816,22 @@ contract ArkFeeLockerTest is Test {
     ///      created, nothing lost to rounding, and both halves representable in
     ///      the 6-decimal view they came from.
     function testFuzz_splitIsExactAndLossless(uint96 rawQuoteUsdc6, uint16 rawBps) public {
-        uint16 bps = uint16(bound(rawBps, 0, ArkConstants.BPS));
+        uint16 bps = uint16(bound(rawBps, 0, ArgusConstants.BPS));
         uint256 quoteUsdc6 = bound(rawQuoteUsdc6, 0, 1e24); // up to 1e18 USDC
 
         address t = makeAddr("fuzzTreasury");
         address c = makeAddr("fuzzCreator");
-        ArkFeeLocker l = _newLocker(t, c, bps);
+        ArgusFeeLocker l = _newLocker(t, c, bps);
         _bind(l, TOKEN_HIGH);
         _accrue(TOKEN_HIGH, quoteUsdc6, 0);
 
         l.collect();
 
-        uint256 total = ArkUnits.toNative18(quoteUsdc6);
+        uint256 total = ArgusUnits.toNative18(quoteUsdc6);
         assertEq(t.balance + c.balance, total, "nothing created, nothing lost");
-        assertEq(t.balance, ArkUnits.toNative18((quoteUsdc6 * bps) / ArkConstants.BPS), "treasury share");
-        assertTrue(ArkUnits.isRepresentable(t.balance), "treasury share is 1e12-clean");
-        assertTrue(ArkUnits.isRepresentable(c.balance), "creator share is 1e12-clean");
+        assertEq(t.balance, ArgusUnits.toNative18((quoteUsdc6 * bps) / ArgusConstants.BPS), "treasury share");
+        assertTrue(ArgusUnits.isRepresentable(t.balance), "treasury share is 1e12-clean");
+        assertTrue(ArgusUnits.isRepresentable(c.balance), "creator share is 1e12-clean");
         assertEq(address(l).balance, 0, "no residue left behind");
     }
 
@@ -839,20 +839,20 @@ contract ArkFeeLockerTest is Test {
     ///      exact failure mode the ordering note warns about, and it would sail
     ///      through the test above.
     function testFuzz_splitIsExactAndLossless_reversedOrdering(uint96 rawQuoteUsdc6, uint16 rawBps) public {
-        uint16 bps = uint16(bound(rawBps, 0, ArkConstants.BPS));
+        uint16 bps = uint16(bound(rawBps, 0, ArgusConstants.BPS));
         uint256 quoteUsdc6 = bound(rawQuoteUsdc6, 0, 1e24);
 
         address t = makeAddr("fuzzTreasury2");
         address c = makeAddr("fuzzCreator2");
-        ArkFeeLocker l = _newLocker(t, c, bps);
+        ArgusFeeLocker l = _newLocker(t, c, bps);
         _bind(l, TOKEN_LOW);
         assertFalse(l.quoteIsToken0());
         _accrue(TOKEN_LOW, quoteUsdc6, 0);
 
         l.collect();
 
-        assertEq(t.balance + c.balance, ArkUnits.toNative18(quoteUsdc6));
-        assertEq(t.balance, ArkUnits.toNative18((quoteUsdc6 * bps) / ArkConstants.BPS));
+        assertEq(t.balance + c.balance, ArgusUnits.toNative18(quoteUsdc6));
+        assertEq(t.balance, ArgusUnits.toNative18((quoteUsdc6 * bps) / ArgusConstants.BPS));
         assertEq(address(l).balance, 0);
     }
 
@@ -865,13 +865,13 @@ contract ArkFeeLockerTest is Test {
 
         It reads the compiled artifact rather than the source, so it sees
         inherited and auto-generated functions too, and it asserts EXACT set
-        equality: adding any external function to ArkFeeLocker - however
+        equality: adding any external function to ArgusFeeLocker - however
         innocuous - turns this red and forces the addition to be argued for
         here rather than waved through in review.
     //////////////////////////////////////////////////////////////////////*/
 
     function test_externalSurfaceIsExactlyAsIntended() public view {
-        string memory json = vm.readFile("out/ArkFeeLocker.sol/ArkFeeLocker.json");
+        string memory json = vm.readFile("out/ArgusFeeLocker.sol/ArgusFeeLocker.json");
         string[] memory actual = vm.parseJsonKeys(json, ".methodIdentifiers");
 
         // The entire intended external surface. Four of these change state
@@ -919,7 +919,7 @@ contract ArkFeeLockerTest is Test {
     ///      failure explains itself instead of just reporting a count mismatch.
     ///      Case-sensitive, hence both spellings of each.
     function test_noEscapeHatchByAnyName() public view {
-        string memory json = vm.readFile("out/ArkFeeLocker.sol/ArkFeeLocker.json");
+        string memory json = vm.readFile("out/ArgusFeeLocker.sol/ArgusFeeLocker.json");
         string[] memory sigs = vm.parseJsonKeys(json, ".methodIdentifiers");
 
         string[17] memory forbidden = [
@@ -965,7 +965,7 @@ contract ArkFeeLockerTest is Test {
     ///      call. So walk the ABI itself and assert the shape: exactly the 15
     ///      functions above, exactly one `receive`, and no `fallback` at all.
     function test_abiHasNoFallbackAndOnlyTheExpectedFunctionCount() public view {
-        string memory json = vm.readFile("out/ArkFeeLocker.sol/ArkFeeLocker.json");
+        string memory json = vm.readFile("out/ArgusFeeLocker.sol/ArgusFeeLocker.json");
 
         uint256 functions;
         uint256 receives;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-import {TaxConfig} from "../types/ArkTypes.sol";
+import {TaxConfig} from "../types/ArgusTypes.sol";
 
-/// @title IArkTaxToken
+/// @title IArgusTaxToken
 /// @notice A launch token whose trades are taxed, on a Uniswap v3 pool.
-interface IArkTaxToken {
+interface IArgusTaxToken {
     event SwappedBack(uint256 soldTokens, uint256 proceedsNative18, address indexed caller, uint256 bounty);
     event TaxesReduced(uint16 buyTaxBps, uint16 sellTaxBps);
     event MainPoolSet(address indexed pool);
@@ -32,7 +32,7 @@ interface IArkTaxToken {
     ///
     /// @dev DERIVED FROM THE POOL PRICE, not stored. The real rule is a quote
     ///      value - swapBack once the pot is worth
-    ///      {ArkConstants-MIN_SWAPBACK_VALUE_USDC6} - and this converts that
+    ///      {ArgusConstants-MIN_SWAPBACK_VALUE_USDC6} - and this converts that
     ///      into tokens at the current price, floored by the token sanity floor.
     ///
     ///      Two consequences for anything reading it:

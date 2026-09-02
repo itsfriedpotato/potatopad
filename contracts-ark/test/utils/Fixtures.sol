@@ -4,8 +4,8 @@ pragma solidity 0.8.24;
 import {Vm} from "forge-std/Vm.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {IArkDividendTracker} from "../../src/interfaces/IArkDividendTracker.sol";
-import {IArkTaxToken} from "../../src/interfaces/IArkTaxToken.sol";
+import {IArgusDividendTracker} from "../../src/interfaces/IArgusDividendTracker.sol";
+import {IArgusTaxToken} from "../../src/interfaces/IArgusTaxToken.sol";
 import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -114,7 +114,7 @@ contract ArcNativeUsdcShim {
 ///           payout.
 ///
 ///      Test a failed native payout with {NativeRejector}, which really does
-///      refuse. The blocklist is the production reason {IArkDividendTracker}
+///      refuse. The blocklist is the production reason {IArgusDividendTracker}
 ///      calls "a failed payout must park, never revert" mandatory rather than
 ///      defensive - it is motivation, not coverage.
 contract ArcBlocklistShim {
@@ -177,7 +177,7 @@ library ArcPrecompiles {
 /// @notice A boring 18-decimal ERC-20 with no tax and no hooks.
 ///
 /// @dev {ArcPool} proves the HARNESS on this, deliberately, so a red test there
-///      can only mean the harness or Arc is broken. Proving it on ArkTaxToken
+///      can only mean the harness or Arc is broken. Proving it on ArgusTaxToken
 ///      would conflate three things under construction at once.
 contract MockToken is ERC20 {
     constructor(string memory name_, string memory symbol_, uint256 supply) ERC20(name_, symbol_) {
@@ -194,7 +194,7 @@ contract MockToken is ERC20 {
 ///         requires.
 ///
 /// @dev Not the odd one out of the three - the one the protocol actually uses.
-///      `ArkTaxToken.swapBack()` and the processor's buyback both call
+///      `ArgusTaxToken.swapBack()` and the processor's buyback both call
 ///      `pool.swap()` directly and settle from their own balance, so this is
 ///      the path under test rather than an extra for completeness. The two
 ///      router helpers cover what USERS do; this covers what WE do.
@@ -250,7 +250,7 @@ contract RawPoolSwapper {
 
 /// @dev Shared no-op body for the tracker doubles below, so each one only has
 ///      to state the single thing it does differently.
-abstract contract InertTracker is IArkDividendTracker {
+abstract contract InertTracker is IArgusDividendTracker {
     function deposit() external payable virtual {}
 
     function withdrawableDividendOf(address) external view virtual returns (uint256) {
@@ -364,7 +364,7 @@ contract NativeRejector {
 ///      nothing; an out-of-gas costs them everything they forwarded. Against an
 ///      uncapped `.call{value:}` inside a loop this drains the batch's gas and
 ///      nobody after this holder gets paid - so the fixture is really a test of
-///      `ArkConstants.PAYOUT_GAS_STIPEND`, not of this contract.
+///      `ArgusConstants.PAYOUT_GAS_STIPEND`, not of this contract.
 ///
 ///      Deliberately unbounded: it burns whatever it is given and then reverts
 ///      out of gas. Call it with a stipend, or it will eat the test's own gas
@@ -443,14 +443,14 @@ contract SwapCallbackReentrant {
 
         reentryAttempted = true;
         if (swallow) {
-            try IArkTaxToken(taxToken).swapBack() returns (uint256) {
+            try IArgusTaxToken(taxToken).swapBack() returns (uint256) {
                 reentryReverted = false;
             } catch (bytes memory err) {
                 reentryReverted = true;
                 reentryError = err;
             }
         } else {
-            IArkTaxToken(taxToken).swapBack();
+            IArgusTaxToken(taxToken).swapBack();
         }
 
         IUniswapV3Pool pool = IUniswapV3Pool(msg.sender);
@@ -468,12 +468,12 @@ contract SwapCallbackReentrant {
 ///      a balance that has already been paid out.
 ///
 ///      Expect this one to fail to re-enter at all, and expect that to be the
-///      finding: at `ArkConstants.PAYOUT_GAS_STIPEND` (30k) there is not enough
+///      finding: at `ArgusConstants.PAYOUT_GAS_STIPEND` (30k) there is not enough
 ///      gas here for an external call, so the stipend is itself the defence and
 ///      the fixture proves it. Set `maxDepth` and drive it through a path that
 ///      forwards more gas to test the ordering directly.
 contract ReentrantClaimer {
-    IArkDividendTracker public tracker;
+    IArgusDividendTracker public tracker;
     uint256 public maxDepth = 1;
     uint256 public depth;
 
@@ -484,7 +484,7 @@ contract ReentrantClaimer {
     uint256 public reentrySucceeded;
 
     function configure(address tracker_, uint256 maxDepth_) external {
-        tracker = IArkDividendTracker(tracker_);
+        tracker = IArgusDividendTracker(tracker_);
         maxDepth = maxDepth_;
     }
 

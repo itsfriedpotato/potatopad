@@ -4,12 +4,12 @@ pragma solidity 0.8.24;
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkTaxProcessor} from "../../src/ArkTaxProcessor.sol";
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusTaxProcessor} from "../../src/ArgusTaxProcessor.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
 import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
-import {ArkConstants, TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 
@@ -31,10 +31,10 @@ import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 ///
 ///      The curve phase (Portal, processBondingCurveTax) is milestone 3 and is
 ///      deliberately absent.
-contract ArkLifecycleTest is ArcPoolFixture {
-    ArkTaxToken internal tokenImpl;
-    ArkTaxProcessor internal processorImpl;
-    ArkDividendTracker internal trackerImpl;
+contract ArgusLifecycleTest is ArcPoolFixture {
+    ArgusTaxToken internal tokenImpl;
+    ArgusTaxProcessor internal processorImpl;
+    ArgusDividendTracker internal trackerImpl;
 
     address internal portal;
     address internal treasury;
@@ -53,17 +53,17 @@ contract ArkLifecycleTest is ArcPoolFixture {
     uint256 internal constant SEED_USDC = 8_000e6;
 
     struct Launch {
-        ArkTaxToken token;
-        ArkTaxProcessor processor;
-        ArkDividendTracker tracker;
+        ArgusTaxToken token;
+        ArgusTaxProcessor processor;
+        ArgusDividendTracker tracker;
         address pool;
     }
 
     function setUp() public {
         setUpArcFork();
-        tokenImpl = new ArkTaxToken();
-        processorImpl = new ArkTaxProcessor();
-        trackerImpl = new ArkDividendTracker();
+        tokenImpl = new ArgusTaxToken();
+        processorImpl = new ArgusTaxProcessor();
+        trackerImpl = new ArgusDividendTracker();
 
         portal = makeAddr("portal");
         treasury = makeAddr("treasury");
@@ -84,9 +84,9 @@ contract ArkLifecycleTest is ArcPoolFixture {
     ///      depends on the salt, and swapBack() reads swap deltas by side, so a
     ///      bug that only bites on one ordering is entirely plausible.
     function _launch(uint16 buyBps, uint16 sellBps, bool wantUsdcToken0) internal returns (Launch memory L) {
-        L.token = ArkTaxToken(payable(_grindClone(address(tokenImpl), wantUsdcToken0)));
-        L.processor = ArkTaxProcessor(payable(Clones.clone(address(processorImpl))));
-        L.tracker = ArkDividendTracker(payable(Clones.clone(address(trackerImpl))));
+        L.token = ArgusTaxToken(payable(_grindClone(address(tokenImpl), wantUsdcToken0)));
+        L.processor = ArgusTaxProcessor(payable(Clones.clone(address(processorImpl))));
+        L.tracker = ArgusDividendTracker(payable(Clones.clone(address(trackerImpl))));
 
         TaxConfig memory cfg = TaxConfig({
             buyTaxBps: buyBps,
@@ -112,7 +112,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
         L.token
             .initialize(
                 InitParams({
-                    name: "Ark Test",
+                    name: "Argus Test",
                     symbol: "ARKT",
                     logoURI: "",
                     totalSupply: SUPPLY,
@@ -187,7 +187,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
         uint256 keeperBefore = keeper.balance;
         uint256 creatorBefore = creator.balance;
         uint256 treasuryBefore = treasury.balance;
-        uint256 deadBefore = L.token.balanceOf(ArkConstants.DEAD);
+        uint256 deadBefore = L.token.balanceOf(ArgusConstants.DEAD);
 
         vm.prank(keeper);
         uint256 proceeds = L.token.swapBack();
@@ -198,14 +198,14 @@ contract ArkLifecycleTest is ArcPoolFixture {
 
         // Gross proceeds came through the 6dp view, so they must be an exact
         // 1e12 multiple.
-        assertTrue(ArkUnits.isRepresentable(proceeds), "gross proceeds are not 1e12-clean");
+        assertTrue(ArgusUnits.isRepresentable(proceeds), "gross proceeds are not 1e12-clean");
 
         // The processor's BALANCE, by contrast, legitimately is not: the 0.5%
         // bounty is a division that leaves a remainder. That is harmless and
         // asserting otherwise would be wrong. Native sends have wei granularity,
         // so every payout path can move it, and the single place value crosses
         // back into an ERC-20 call (the burn bucket's buyback) floors through
-        // ArkUnits.splitDust and carries the remainder forward. The invariant
+        // ArgusUnits.splitDust and carries the remainder forward. The invariant
         // that actually matters is the bucket sum below, not 1e12-cleanliness.
 
         (uint256 c, uint256 b, uint256 d, uint256 t) = L.processor.buckets();
@@ -226,7 +226,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
         // have silently consumed the money without doing one of the two.
         (, uint256 burnLeft,,) = L.processor.buckets();
         assertTrue(
-            L.token.balanceOf(ArkConstants.DEAD) > deadBefore || burnLeft > 0,
+            L.token.balanceOf(ArgusConstants.DEAD) > deadBefore || burnLeft > 0,
             "burn bucket vanished without burning or parking"
         );
 
@@ -345,7 +345,7 @@ contract ArkLifecycleTest is ArcPoolFixture {
     /// @dev Five percent of the pool's in-range virtual reserve of one side,
     ///      derived here INDEPENDENTLY of the contracts under test.
     ///
-    ///      DO NOT "FIX" THIS TO READ ArkConstants. The 500 and 10_000 are
+    ///      DO NOT "FIX" THIS TO READ ArgusConstants. The 500 and 10_000 are
     ///      literals on purpose. Reading the constant would make this test agree
     ///      with whatever value someone puts there, including a wrong one, and
     ///      the whole point is to fail when the shared cap moves and nobody
@@ -355,10 +355,10 @@ contract ArkLifecycleTest is ArcPoolFixture {
     ///      meant.
     ///
     ///      This looks like a duplicate of the cap assertions in
-    ///      ArkTaxProcessor.t.sol and is not. They are complements and BOTH must
+    ///      ArgusTaxProcessor.t.sol and is not. They are complements and BOTH must
     ///      stay:
     ///
-    ///        - those derive from ArkConstants, so they fail when a CALL SITE
+    ///        - those derive from ArgusConstants, so they fail when a CALL SITE
     ///          stops tracking the constant (a local copy creeping back in)
     ///        - this hardcodes the value, so it fails when the CONSTANT ITSELF
     ///          moves and the derivation behind it is not revisited
@@ -371,10 +371,10 @@ contract ArkLifecycleTest is ArcPoolFixture {
         return wantToken0 ? Math.mulDiv(budget, Q96, sqrtP) : Math.mulDiv(budget, sqrtP, Q96);
     }
 
-    /// @dev ArkTaxToken._safeSellCap and ArkTaxProcessor._safeSpendCap are the
+    /// @dev ArgusTaxToken._safeSellCap and ArgusTaxProcessor._safeSpendCap are the
     ///      same function against the same pool, differing only in which side
     ///      they spend. They grew the same deadlock independently and were fixed
-    ///      independently, and the constant was hoisted into ArkConstants so they
+    ///      independently, and the constant was hoisted into ArgusConstants so they
     ///      cannot drift apart. But a shared constant only prevents drift if
     ///      something fails when a local copy comes back, and nothing did.
     ///
@@ -412,21 +412,21 @@ contract ArkLifecycleTest is ArcPoolFixture {
         // Fund the burn bucket far past the cap. Only 19% of gross reaches it
         // (2000bps of the post-fee remainder after the 500bps protocol fee), so
         // clearing a ~380 USDC cap needs roughly 2000 USDC in.
-        uint256 fundNative = 3_000e6 * ArkUnits.SCALE;
+        uint256 fundNative = 3_000e6 * ArgusUnits.SCALE;
         vm.deal(address(this), fundNative);
         L.processor.processTax{value: fundNative}();
         (, uint256 burnBucket,,) = L.processor.buckets();
         assertGt(burnBucket, 0, "burn bucket not primed");
 
         uint256 expectedSpend6 = _fivePercentOfReserve(L.pool, true); // USDC is token0
-        assertLt(ArkUnits.toNative18(expectedSpend6), burnBucket, "cap must bind, not the bucket");
+        assertLt(ArgusUnits.toNative18(expectedSpend6), burnBucket, "cap must bind, not the bucket");
 
         uint256 procBefore = address(L.processor).balance;
         // 0 for the caller's own floor: this test measures what the SHARED cap
         // lets through, so a second, tighter bound would be measuring itself.
         // The processor's spot-derived 85% floor still applies underneath.
         L.processor.burnSlice(type(uint256).max, 0);
-        uint256 spent6 = ArkUnits.toUsdc6(procBefore - address(L.processor).balance);
+        uint256 spent6 = ArgusUnits.toUsdc6(procBefore - address(L.processor).balance);
 
         assertApproxEqRel(spent6, expectedSpend6, 0.001e18, "burn cap is not 5% of the USDC reserve");
     }
