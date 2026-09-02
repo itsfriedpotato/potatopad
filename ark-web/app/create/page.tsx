@@ -18,7 +18,10 @@ import {
 import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
-/// contracts-ark/DEPLOYED.md at block 18,298,472.
+/// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
+/// 18,817,867. The Ark Portal it replaced answered `arkFeeBps()`; this one
+/// answers `argusFeeBps()`, so the read below is not merely renamed - pointed
+/// at the old pad it would revert, and the address guard is what catches that.
 ///
 /// Used ONLY as a fallback when the live read fails, and only when the app is
 /// still pointed at that exact Portal. Both values are immutables with no
@@ -26,7 +29,7 @@ import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
 /// guess: nothing on chain can change them. The address guard is what keeps
 /// that true if the pad is ever redeployed.
 const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
-const RECORDED_TERMS = {arkFeeBps: 100, lockerTreasuryBps: 1000};
+const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
 import {publicClient, walletClient} from "@/lib/swap";
 
 /* ------------------------------------------------------------------ *
@@ -70,7 +73,7 @@ const portalAbi = parseAbi([
   "struct TaxConfig { uint16 buyTaxBps; uint16 sellTaxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; address creatorWallet; uint32 taxDuration; uint96 minimumShareBalance; }",
   "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint256 bondFdvUsdc6; TaxConfig tax; }",
   "function launch(LaunchParams p, TokenMeta meta, bytes32 salt) payable returns (address token)",
-  "function arkFeeBps() view returns (uint16)",
+  "function argusFeeBps() view returns (uint16)",
   "function lockerTreasuryBps() view returns (uint16)",
   "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, address pool, string imageURI, string website, string twitter, string telegram)",
   // ArkPortal
@@ -407,7 +410,7 @@ export default function CreatePage() {
   const [txHash, setTxHash] = useState<Hex | null>(null);
   const [portalState, setPortalState] = useState<PortalState>("checking");
   const [terms, setTerms] = useState<
-    {arkFeeBps: number; lockerTreasuryBps: number; confirmed: boolean} | null
+    {argusFeeBps: number; lockerTreasuryBps: number; confirmed: boolean} | null
   >(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -476,12 +479,12 @@ export default function CreatePage() {
       }
       setPortalState("live");
       try {
-        const [ark, locker] = await Promise.all([
-          pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "arkFeeBps"}),
+        const [argusFee, locker] = await Promise.all([
+          pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
           pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
         ]);
         if (alive) {
-          setTerms({arkFeeBps: Number(ark), lockerTreasuryBps: Number(locker), confirmed: true});
+          setTerms({argusFeeBps: Number(argusFee), lockerTreasuryBps: Number(locker), confirmed: true});
         }
       } catch {
         // The read failed, most often because the RPC is rate limiting. These
@@ -1000,7 +1003,7 @@ export default function CreatePage() {
           <h3 className="mb-2 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Allocation</h3>
           <p className="mb-6 text-[12px] leading-relaxed text-muted">
             {terms
-              ? `A ${terms.arkFeeBps / 100}% protocol fee is taken first. These shares divide what remains.`
+              ? `A ${terms.argusFeeBps / 100}% protocol fee is taken first. These shares divide what remains.`
               : "The protocol fee is taken first. These shares divide what remains."}
           </p>
 
