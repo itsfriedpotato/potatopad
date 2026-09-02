@@ -198,6 +198,7 @@ function usage() {
       "                   deterministic (nothing can move the price mid-transaction), and",
       "                   refunded if the pool cannot take it all. Tokens go to the DEPLOYER.",
       "  --slippage-bps N floor on tokens received, forwarded to supply-buy.mjs's buy",
+      "  --buy-delay N    forwarded: seconds between wallets (supply-buy defaults to 1)",
       "  --best-effort    forwarded: a wallet that cannot afford its row buys what it CAN",
       "                   and the run continues, instead of throwing and stranding the",
       "                   rest of the fleet after earlier wallets have already paid.",
@@ -324,6 +325,7 @@ async function main() {
   // Forwarded to the buy. A launch cannot be undone, so the failure that
   // matters most is a campaign stopping halfway with the token already live.
   const bestEffort = has("--best-effort");
+  const buyDelay = flag("--buy-delay", null);
   const slippageBps = flag("--slippage-bps", null);
   if (slippageBps !== null && !(Number(slippageBps) >= 0 && Number(slippageBps) < 10_000)) {
     throw new Error("--slippage-bps must be between 0 and 9999");
@@ -544,7 +546,8 @@ async function main() {
     ["--token", token, "--target", String(target), "--wallets", spec,
      "--execute", "--max-usdc", String(maxUsdc),
      ...(slippageBps !== null ? ["--slippage-bps", String(slippageBps)] : []),
-     ...(bestEffort ? ["--best-effort"] : [])],
+     ...(bestEffort ? ["--best-effort"] : []),
+     ...(buyDelay !== null ? ["--buy-delay", String(buyDelay)] : [])],
     {env: buyEnv, stdio: ["ignore", "inherit", "inherit"]}
   );
   if (buy.status !== 0) {

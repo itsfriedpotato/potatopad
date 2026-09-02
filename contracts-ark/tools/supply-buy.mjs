@@ -1488,7 +1488,7 @@ function castSend(c, flags, label) {
  * that is the only place it can actually stop anything.
  */
 async function execute(ctx, pre) {
-  const {tok, pool0, targetTokens, buyTax, slippageBps, maxUsdc6, gasBuffer6, bestEffort} = ctx;
+  const {tok, pool0, targetTokens, buyTax, slippageBps, maxUsdc6, gasBuffer6, bestEffort, buyDelayMs} = ctx;
   let spent = 0n;
   let landed = 0n;
   const done = [];
@@ -1497,9 +1497,25 @@ async function execute(ctx, pre) {
   // from a total that looks plausible.
   const short = [];
 
+  let settled = 0;
   for (const r of pre) {
     const flags = walletFlags(r);
     if (!flags.real) throw new Error(`wallet ${r.label}: no key configured`);
+
+    // Pause BETWEEN wallets, never before the first or after the last.
+    //
+    // Not politeness, and not only rate limiting. `castSend` returns on a
+    // receipt, so the previous swap is mined - but the endpoint answering the
+    // next `readPool` is not obliged to have caught up, and Arc produces a
+    // block roughly every half second. Re-quoting against a "latest" that still
+    // predates our own swap sizes this wallet against a pool that has already
+    // moved, and the slippage floor is then set for tokens the pool will not
+    // send. That reverts, which is the failure --best-effort exists to absorb
+    // and this avoids needing to.
+    if (settled > 0 && buyDelayMs > 0) {
+      await sleep(buyDelayMs);
+    }
+    settled++;
 
     const fresh = await readPool(pool0.pool, tok.address);
     const st = {
@@ -1744,6 +1760,9 @@ function usage() {
       "",
       "options:",
       "  --slippage-bps N   floor under each swap, on the pool's gross output (default 500)",
+      "  --buy-delay N      seconds to wait between wallets (default 1, 0 disables).",
+      "                     Lets the endpoint catch up with our own last swap before the",
+      "                     next wallet re-quotes against it.",
       "  --best-effort      a wallet that cannot afford its row buys what it CAN and the",
       "                     run continues, instead of throwing and stranding the rest of",
       "                     the fleet. Every short row is named at the end with the",
@@ -1780,6 +1799,13 @@ async function main() {
     throw new Error(`--target must be a percent of supply above 0 and at most 100 (got ${flag("--target", cfg.targetPct)})`);
   }
   const bestEffort = has("--best-effort") || cfg.bestEffort === true;
+  // Seconds, fractional allowed. 1s by default: cheap against a campaign that
+  // takes minutes anyway, and it buys the node time to agree with the chain.
+  const buyDelaySec = Number(flag("--buy-delay", cfg.buyDelaySec ?? 1));
+  if (!(buyDelaySec >= 0) || !Number.isFinite(buyDelaySec)) {
+    throw new Error("--buy-delay must be a non-negative number of seconds");
+  }
+  const buyDelayMs = Math.round(buyDelaySec * 1000);
   const slippageBps = Number(flag("--slippage-bps", cfg.slippageBps ?? 500));
   if (!(slippageBps >= 0 && slippageBps < 10_000)) throw new Error("--slippage-bps out of range");
 
@@ -1880,7 +1906,7 @@ async function main() {
 
   const ctx = {
     tok, pool0, poolPick, wallets, buyTax, targetPct, targetTokens,
-    slippageBps, gasBuffer6, gasNote, limit, bestEffort,
+    slippageBps, gasBuffer6, gasNote, limit, bestEffort, buyDelayMs,
     limitSqrt: limit.kind === "tick" || limit.kind === "scan-edge" ? limit.sqrt : null,
     maxUsdc6: has("--max-usdc") ? BigInt(Math.round(Number(flag("--max-usdc", "0")) * 1e6)) : cfg.maxUsdc ? BigInt(Math.round(Number(cfg.maxUsdc) * 1e6)) : null,
     configArg: cfgPath ? `--config ${cfgPath}` : `--token ${tok.address} --target ${targetPct} --wallets ${wallets.map((w) => `${w.address}:${(w.bps / 100).toFixed(2)}%`).join(",")}`,
