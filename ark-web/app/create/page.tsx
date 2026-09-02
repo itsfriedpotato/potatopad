@@ -16,6 +16,17 @@ import {
 } from "viem";
 
 import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
+
+/// The deployed Portal, and the fee split recorded from it in
+/// contracts-ark/DEPLOYED.md at block 18,298,472.
+///
+/// Used ONLY as a fallback when the live read fails, and only when the app is
+/// still pointed at that exact Portal. Both values are immutables with no
+/// setter, which is what makes a recorded copy legitimate rather than a stale
+/// guess: nothing on chain can change them. The address guard is what keeps
+/// that true if the pad is ever redeployed.
+const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
+const RECORDED_TERMS = {arkFeeBps: 100, lockerTreasuryBps: 1000};
 import {publicClient, walletClient} from "@/lib/swap";
 
 /* ------------------------------------------------------------------ *
@@ -395,7 +406,9 @@ export default function CreatePage() {
   const [phase, setPhase] = useState<Phase>({kind: "idle"});
   const [txHash, setTxHash] = useState<Hex | null>(null);
   const [portalState, setPortalState] = useState<PortalState>("checking");
-  const [terms, setTerms] = useState<{arkFeeBps: number; lockerTreasuryBps: number} | null>(null);
+  const [terms, setTerms] = useState<
+    {arkFeeBps: number; lockerTreasuryBps: number; confirmed: boolean} | null
+  >(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   /* -- wallet ------------------------------------------------------ */
@@ -467,9 +480,22 @@ export default function CreatePage() {
           pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "arkFeeBps"}),
           pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
         ]);
-        if (alive) setTerms({arkFeeBps: Number(ark), lockerTreasuryBps: Number(locker)});
+        if (alive) {
+          setTerms({arkFeeBps: Number(ark), lockerTreasuryBps: Number(locker), confirmed: true});
+        }
       } catch {
-        /* terms stay unstated rather than guessed */
+        // The read failed, most often because the RPC is rate limiting. These
+        // are Portal IMMUTABLES with no setter, so the answer is not unknown,
+        // it is merely unfetched, and blanking the fee split is the wrong
+        // failure: it is the single most important economic fact on this page,
+        // and someone deciding whether to launch needs to see it more than they
+        // need it to have been read this second. So the recorded values are
+        // shown and LABELLED as unconfirmed, and only for the Portal they were
+        // recorded from. Point the app at a different Portal and this correctly
+        // goes back to saying nothing at all.
+        if (alive && ARK_PORTAL.toLowerCase() === RECORDED_PORTAL) {
+          setTerms({...RECORDED_TERMS, confirmed: false});
+        }
       }
     })();
     return () => {
@@ -732,7 +758,10 @@ export default function CreatePage() {
             <span className="text-muted/40">/</span>
             <span className="text-gold">{(10_000 - terms.lockerTreasuryBps) / 100}%</span> to
             creators
-            <span className="text-[11px] text-muted/60">on locked LP fees, fixed at launch</span>
+            <span className="text-[11px] text-muted/60">
+              on locked LP fees, fixed at launch
+              {terms.confirmed ? "" : " (recorded, not reachable right now)"}
+            </span>
           </p>
         )}
 
@@ -789,7 +818,7 @@ export default function CreatePage() {
                 inputMode="url"
                 value={form.website}
                 onChange={(e) => set("website", e.target.value.trim())}
-                placeholder="arcadia.fun"
+                placeholder="https://arcadia.com"
                 maxLength={100}
                 className={inputClass}
               />
@@ -801,7 +830,7 @@ export default function CreatePage() {
                 // Accepts @handle, a bare handle, or a full URL; normalising is
                 // left to submit so the field never fights the person typing.
                 onChange={(e) => set("x", e.target.value.trim())}
-                placeholder="@arcadia"
+                placeholder="x.com/arcadia"
                 maxLength={100}
                 className={inputClass}
               />
@@ -811,7 +840,7 @@ export default function CreatePage() {
                 type="text"
                 value={form.telegram}
                 onChange={(e) => set("telegram", e.target.value.trim())}
-                placeholder="@arcadia"
+                placeholder="t.me/arcadia"
                 maxLength={100}
                 className={inputClass}
               />
@@ -842,7 +871,11 @@ export default function CreatePage() {
                 <img
                   src={image.url}
                   alt=""
-                  className="h-16 w-16 shrink-0 rounded-[4px] object-cover"
+                  // Bigger than the empty slot on purpose. Before choosing, that
+                  // square is a drop target; after choosing it is the artwork the
+                  // creator is deciding whether to keep, and it goes on chain
+                  // permanently. 64px is too small to judge one at.
+                  className="h-24 w-24 shrink-0 rounded-[6px] border border-line object-cover"
                 />
               ) : (
                 <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[20px] text-gold-lo">
@@ -857,9 +890,18 @@ export default function CreatePage() {
                 <p className="truncate text-[14px] text-bone">
                   {image ? image.name : "Drop an image, or choose a file"}
                 </p>
-                <p className="mt-0.5 text-[12px] text-muted">
-                  Required. PNG, JPG, GIF or WebP, square, at least 400px. Pinned to IPFS on submit
-                  and written into the token, where it can never be changed.
+                {!image && (
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Square, 400px or larger. PNG, JPG, GIF or WebP.
+                  </p>
+                )}
+                {/* Given its own line and its own weight because it is the only
+                    irreversible thing on this screen. At the tail of a three-line
+                    paragraph it read as filler, which is the one way a permanence
+                    warning must not read. */}
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted/60">
+                  Written into the token at launch and{" "}
+                  <span className="text-muted">cannot be changed afterwards.</span>
                 </p>
               </div>
 
@@ -922,7 +964,7 @@ export default function CreatePage() {
         </Section>
 
         {/* 2 ---------------------------------------------------------- */}
-        <Section step="Two" title="Tax">
+        <Section step="Two" title="Tax (Fees)">
           {/* Rates and allocation are one decision, not two: the split is
               meaningless until there is a rate, and a rate with nowhere to go is
               not a configuration. They were two cards and read as two unrelated

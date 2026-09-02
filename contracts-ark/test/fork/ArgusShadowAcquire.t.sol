@@ -208,7 +208,7 @@ contract ArgusShadowAcquireTest is ArcPoolFixture {
         treasury = makeAddr("ark shadow treasury");
 
         // The immutables DEPLOYED.md records for the live Portal at
-        // 0x31198FF00ADE358Ce533e8eA728e25E4810d5756. Mirrored, not reachable:
+        // 0x0F1C7Cb26D6cD36BD4189E41947658b39437587A. Mirrored, not reachable:
         // that Portal is deployed 248,472 blocks after this fork.
         portal = new ArgusPortal(
             IUniswapV3Factory(Arc.V3_FACTORY),

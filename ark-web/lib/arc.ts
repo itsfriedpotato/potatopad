@@ -114,4 +114,4 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
 /// value reads as `undefined` in the browser and every page silently decides the
 /// Portal is unconfigured.
 export const ARK_PORTAL = (process.env.NEXT_PUBLIC_ARK_PORTAL ||
-  "0x31198FF00ADE358Ce533e8eA728e25E4810d5756") as `0x${string}`;
+  "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A") as `0x${string}`;

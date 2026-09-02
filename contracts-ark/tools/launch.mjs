@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Launch day as one command: preflight, launch on the ArkPortal, buy. In that
+ * Launch day as one command: preflight, launch on the ArgusPortal, buy. In that
  * order, each step gated on the last, and a dry run of everything until
  * --execute is given.
  *
  *   node tools/launch.mjs --fdv 3000 --target 40 --wallets 15
  *   node tools/launch.mjs --fdv 3000 --target 40 --wallets 15 --execute --max-usdc 2300
  *
- * THE LAUNCH IS ArkPortal.launch, AND NOTHING ELSE
+ * THE LAUNCH IS ArgusPortal.launch, AND NOTHING ELSE
  *
  * The Portal's own docblock: "Single-sided, no seed. The whole supply is
  * minted as ONE Uniswap v3 position placed entirely above the opening price,
@@ -17,7 +17,7 @@
  *
  * tools/deploy-ark-token.mjs is a DIFFERENT path and is not used here. Its own
  * header says so: on that path the deployer holds the token's portal role
- * forever, there is no ArkFeeLocker, and the launch never appears in the
+ * forever, there is no ArgusFeeLocker, and the launch never appears in the
  * Portal's tokenCount()/allTokens() — which is what the board and the keeper's
  * discovery read. It also charges a seed the Portal does not charge.
  *
@@ -33,7 +33,7 @@
  *      supply-buy.mjs --execute never checks that a key controls the address
  *      the spec names, and a key/env mix-up buys from the wrong wallet while
  *      reading as a successful campaign.
- *   2. ArkPortal.launch(...) via cast — simulated first (eth_call, from the
+ *   2. ArgusPortal.launch(...) via cast — simulated first (eth_call, from the
  *      same sender as the broadcast, because the salt grind keys off
  *      msg.sender), with the returned address cross-checked against
  *      predictToken(). The signature is cast's human-readable form and the
@@ -78,11 +78,11 @@ const SUPPLY_BUY = path.join(HERE, "supply-buy.mjs");
 const DEFAULT_FLEET = path.resolve(ROOT, ".wallet-fleet.json");
 const DOTENV = path.resolve(ROOT, ".env");
 
-// The Ark Portal on Arc mainnet (chain 5042), as recorded in DEPLOYED.md and
+// ArgusPad Portal on Arc mainnet (chain 5042), as recorded in DEPLOYED.md and
 // pinned identically in ark-web/lib/arc.ts.
-const PORTAL = "0x31198FF00ADE358Ce533e8eA728e25E4810d5756";
+const PORTAL = "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A";
 
-// Struct field orders mirror ArkPortal.sol's LaunchParams / TaxConfig /
+// Struct field orders mirror ArgusPortal.sol's LaunchParams / TaxConfig /
 // TokenMeta declarations exactly. See the header: the simulation, not a
 // review of this string, is the check that catches a field swap.
 const LAUNCH_SIG =
@@ -180,7 +180,7 @@ function usage() {
       "",
       "required:",
       "  --fdv N          the opening FDV in dollars, e.g. 3000. This is startFdvUsdc6,",
-      "                   the ArkPortal.launch parameter, given directly. There is no seed.",
+      "                   the ArgusPortal.launch parameter, given directly. There is no seed.",
       "  --target P       percent of supply the fleet buys (its --target from wallets.mjs).",
       "  --wallets N      the fleet size (its --wallets from wallets.mjs).",
       "  --weights W,W,.. per-wallet share ratios instead of --wallets: one entry per",
@@ -205,8 +205,8 @@ function usage() {
       "                   wallet lands the supply it paid for.",
       "  --bond-fdv N     bondFdvUsdc6, dollars (default 69000, the /create default)",
       "  --supply N       total supply, whole tokens (default 1000000000)",
-      "  --name S         token name (default \"The Ark\")",
-      "  --symbol S       token symbol (default \"ARK\")",
+      "  --name S         token name (default \"Argus\")",
+      "  --symbol S       token symbol (default \"ARGUS\")",
       "  --buy-tax-bps N  buy tax in bps (default 100 = 1%). The preflight prices the fleet's plan",
       "                   WITH this tax and refuses when the fleet can't cover the taxed buy.",
       "  --sell-tax-bps N   sell tax in bps (default 100 = 1%)",
@@ -279,8 +279,8 @@ async function main() {
     if (!(Number.isInteger(v) && v >= 0 && v <= 1000)) throw new Error(`${n} must be a whole number 0..1000 (got ${v})`);
   }
 
-  const name = flag("--name", "The Ark");
-  const symbol = flag("--symbol", "ARK");
+  const name = flag("--name", "Argus");
+  const symbol = flag("--symbol", "ARGUS");
   const imageURI = flag("--image-uri", "");
   const website = flag("--website", "");
   const twitter = flag("--twitter", "");
@@ -345,7 +345,7 @@ async function main() {
 
   const L = console.log;
   L("");
-  L(`  LAUNCH PREFLIGHT   ArkPortal ${PORTAL.slice(0, 10)}…   chain ${CHAIN_ID}`);
+  L(`  LAUNCH PREFLIGHT   ArgusPortal ${PORTAL.slice(0, 10)}…   chain ${CHAIN_ID}`);
   L(`  ${name} ($${symbol})   supply ${supplyWhole.toLocaleString("en-US")}`);
   L(
     `  open $${fdv.toLocaleString("en-US")}   bond $${bondFdv.toLocaleString("en-US")}   ` +

@@ -149,7 +149,7 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
 
     /// @dev The Portal on Arc mainnet, and the treasury it pays. Both from
     ///      DEPLOYED.md, both read back in the test named above.
-    address internal constant DEPLOYED_PORTAL = 0x31198FF00ADE358Ce533e8eA728e25E4810d5756;
+    address internal constant DEPLOYED_PORTAL = 0x0F1C7Cb26D6cD36BD4189E41947658b39437587A;
     address internal constant DEPLOYED_TREASURY = 0x934DEA9Ab179De155db10519aA89a8C418C50705;
 
     /// @dev A block after the Portal's deploy at 18,298,472, and settled a few
@@ -159,7 +159,7 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
     ///      That constant is shared by every fork suite in this repo, and moving
     ///      it re-prices every live pool all of them trade against - a change
     ///      with a much wider blast radius than the one fact it would buy here.
-    uint256 internal constant DEPLOYED_PORTAL_BLOCK = 18_300_000;
+    uint256 internal constant DEPLOYED_PORTAL_BLOCK = 18_818_000;
 
     /*//////////////////////////////////////////////////////////////
                             THE LAUNCH ITSELF
