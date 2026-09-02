@@ -543,6 +543,41 @@ function compressTick(tick, spacing) {
 const MAX_SCAN_WORDS = 128;
 
 /**
+ * How many bitmap words to read at once.
+ *
+ * This was `Promise.all` over all 128 at once, and the comment above still says
+ * "128 parallel eth_calls is cheap". That was true while eth_call was answered
+ * by the node directly. It stopped being true on 2026-09-02, when every endpoint
+ * metered eth_call and each of those 128 became a `trace_call` instead: a burst
+ * that size is a rate limit, not a request, and `Promise.all` rejects on the
+ * FIRST of them to fail.
+ *
+ * The cost of that was a whole campaign. The Argus launch stopped after three
+ * wallets with `tick bitmap unreadable mid-run`, thirteen wallets still funded
+ * and the token already live, because one word out of 128 came back throttled.
+ *
+ * 8 is not tuned; it is the same ceiling the rest of this tooling already uses
+ * against Arc endpoints, and it is small enough that `rpc()`'s own retry has
+ * room to work instead of 128 retries stampeding at once.
+ */
+const SCAN_CONCURRENCY = 8;
+
+/** `Promise.all` with a ceiling on how many are in flight. Order is preserved. */
+async function mapCapped(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({length: Math.min(limit, items.length)}, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+/**
  * Where the quote stops being arithmetic.
  *
  * This is NOT a decoration on the output any more: it is the cap that keeps the
@@ -586,7 +621,7 @@ async function findQuoteLimit(pool, spacing, tickCurrent, st) {
 
   let maps;
   try {
-    maps = await Promise.all(words.map((w) => call(pool, SEL.tickBitmap + encInt(w))));
+    maps = await mapCapped(words, SCAN_CONCURRENCY, (w) => call(pool, SEL.tickBitmap + encInt(w)));
   } catch {
     return {kind: "unknown"};
   }
@@ -1479,7 +1514,22 @@ async function execute(ctx, pre) {
     // against a range the pool has already left.
     const limit = await findQuoteLimit(fresh.pool, fresh.tickSpacing, fresh.tick, st);
     if (limit.kind === "unknown") {
-      throw new Error(`wallet ${r.label}: tick bitmap unreadable mid-run, so the quote is unbounded. Stopping.`);
+      if (!bestEffort) {
+        throw new Error(`wallet ${r.label}: tick bitmap unreadable mid-run, so the quote is unbounded. Stopping.`);
+      }
+      // Degrade rather than strand the fleet. Two things still bound the buy
+      // with no tick limit: the pool's own token balance, which sizeBuy applies
+      // anyway, and the wallet's USDC, which it cannot exceed. What is lost is
+      // the guarantee that liquidity is constant across the move, so an
+      // overstated quote sets too high a floor and the swap REVERTS. That fails
+      // closed, costs gas, and leaves the remaining wallets to carry on - which
+      // is strictly better than stopping with the token already live.
+      console.log(
+        `
+  wallet ${r.label}: tick bitmap unreadable, so the quote is unbounded. ` +
+          `Sizing against the pool balance alone (--best-effort).`
+      );
+      short.push({label: r.label, why: "tick bitmap unreadable", missing6: null});
     }
     const poolTokens = uintAt(await call(tok.address, SEL.balanceOf + encAddr(fresh.pool)), 0);
     const wantNet = (targetTokens * BigInt(r.bps)) / 10_000n;
@@ -1487,6 +1537,8 @@ async function execute(ctx, pre) {
     let {solved, capped} = sizeBuy(st, wantNet, {
       taxBps,
       poolLeft: (poolTokens * 98n) / 100n,
+      // "unknown" reaches here only under --best-effort, and lands on null:
+      // no tick bound, pool balance only. See the branch above.
       limitSqrt: limit.kind === "tick" || limit.kind === "scan-edge" ? limit.sqrt : null,
     });
     if (!solved) {
