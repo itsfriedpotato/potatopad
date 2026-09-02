@@ -49,7 +49,11 @@ export function Nav() {
           {/* A positioned box, because the lid is absolutely placed inside it.
               Square and clipped to a circle: the mark IS a sphere, and the lid
               is a rectangle that would otherwise show its corners. */}
-          <span className="relative block h-[38px] w-[38px] shrink-0 overflow-hidden rounded-full sm:h-[46px] sm:w-[46px]">
+          {/* 48 / 60 in a 64 / 72 bar. The mark is a circle with no wordmark
+              beside it, so it carries the brand alone and can afford the room;
+              60 still leaves 6px above and below, which is what stops it reading
+              as jammed against the rule. */}
+          <span className="relative block h-[48px] w-[48px] shrink-0 overflow-hidden rounded-full sm:h-[60px] sm:w-[60px]">
             <Image
               src="/brand/ark-logo.png"
               alt="Argus"
