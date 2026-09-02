@@ -461,7 +461,15 @@ async function main() {
   if (!execute) {
     L(`  DRY RUN COMPLETE. Nothing was broadcast. The two steps, as this script runs them:`);
     L(`    cast send ${PORTAL} "launch(...)" "${params}" "${meta}" <salt> \\`);
-    L(`      --value 0 --private-key "$ARK_DEPLOYER_KEY"   # gas only, no seed`);
+    // The printed value MUST be the one the send uses. A dry run that shows
+    // `--value 0` while --dev-buy is set would be describing a different
+    // transaction from the one it is about to broadcast.
+    L(
+      `      --value ${devBuyWei.toString()} --private-key "$ARK_DEPLOYER_KEY"   # ` +
+        (devBuyWei > 0n
+          ? `${fmtUsd6(devBuy6)} dev buy INSIDE launch(), no seed`
+          : `gas only, no seed`)
+    );
     L(`    node tools/supply-buy.mjs --token ${predicted} --target ${target} --wallets <spec from fleet> \\`);
     L(`      --execute --max-usdc ${maxUsdc > 0 ? maxUsdc : "N"}`);
     L("");
