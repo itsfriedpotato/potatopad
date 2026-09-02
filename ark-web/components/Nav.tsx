@@ -42,14 +42,17 @@ export function Nav() {
       {/* The gutter steps: 40px is right beside a 1180px column and wrong on a
           390px phone, where it spends a fifth of the screen on nothing. */}
       <div className="mx-auto flex h-[64px] max-w-[1180px] items-center gap-5 px-4 sm:h-[72px] sm:gap-10 sm:px-10">
-        <Link href="/" aria-label="The Ark" className="flex shrink-0 items-center">
+        <Link href="/" aria-label="Argus" className="flex shrink-0 items-center">
+          {/* The mark is SQUARE now, so the intrinsic size has to be too: these
+              two numbers are next/image's aspect ratio, not a display size, and
+              the old 132x72 reserves a letterbox a square mark cannot fill. */}
           <Image
             src="/brand/ark-logo.png"
-            alt="The Ark"
-            width={132}
-            height={72}
+            alt="Argus"
+            width={512}
+            height={512}
             priority
-            className="h-[38px] w-auto object-contain sm:h-[46px]"
+            className="argus-mark h-[38px] w-auto object-contain sm:h-[46px]"
           />
         </Link>
 

@@ -9,6 +9,42 @@ body {
   color: #B1B1A9;
 }
 
+/* The nav mark.
+ *
+ * Argus is the hundred-eyed watchman, so the mark breathes rather than spins.
+ * A rotation would be wrong twice over: the sphere is a flat projection, so
+ * turning it reads as a wheel, and a logo that never settles is the kind of
+ * motion people ask you to remove a week after launch.
+ *
+ * 7s and 3% are deliberately near the threshold of noticing. The point is that
+ * it is alive, not that it is animating.
+ */
+@keyframes argus-watch {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.03);
+    filter: brightness(1.12);
+  }
+}
+
+.argus-mark {
+  animation: argus-watch 7s ease-in-out infinite;
+  transform-origin: center;
+  will-change: transform, filter;
+}
+
+/* Not decoration: vestibular disorders make looping motion genuinely unpleasant,
+ * and the OS-level preference is the one place a user has already said so. */
+@media (prefers-reduced-motion: reduce) {
+  .argus-mark {
+    animation: none;
+  }
+}
+
 /*
   The storm. Fixed and full-bleed so the page scrolls over the weather rather
   than dragging it along, which is what makes it read as a backdrop instead of a
