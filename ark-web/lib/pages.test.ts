@@ -111,9 +111,9 @@ const ENTITY: Record<string, string> = {
  * That is not hypothetical. Mutation-tested twice, and it survived both:
  *   - app/not-found.tsx `<h1>You missed the boat.</h1>` changed to "Page not
  *     found." -> the 404 test stayed GREEN, matching metadata.title.
- *   - app/token/[address] `<Shell title="Not an Ark launch">` changed to
+ *   - app/token/[address] `<Shell title="Not an Argus launch">` changed to
  *     "Nothing to see here" -> tokenPageState still answered "not-a-launch",
- *     because it was reading `<title>Not an Ark launch - The Ark</title>`.
+ *     because it was reading `<title>Not an Argus launch - Argus</title>`.
  * The second one matters most: tokenPageState is what the board cross-check
  * classifies with, so the whole page body could have been replaced and this
  * file would have agreed the site was fine.
@@ -254,7 +254,7 @@ type TokenPageState = "ok" | "not-a-launch" | "not-an-address" | "unreadable";
 
 function tokenPageState(html: string): TokenPageState {
   const v = visible(html);
-  if (v.includes("Not an Ark launch")) return "not-a-launch";
+  if (v.includes("Not an Argus launch")) return "not-a-launch";
   if (v.includes("Not an address")) return "not-an-address";
   if (v.includes("Could not read this token")) return "unreadable";
   return "ok";
@@ -500,7 +500,7 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   // that apart from a board that lost its cards. Skipping says so; asserting
   // either way here would be guessing.
   if (launched === null) {
-    return t.skip(`could not read ArkPortal ${ARK_PORTAL}.tokenCount(); no verdict possible`);
+    return t.skip(`could not read ArgusPortal ${ARK_PORTAL}.tokenCount(); no verdict possible`);
   }
 
   // The load-bearing assertion of the empty case, and the one no wording can
@@ -512,8 +512,8 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
     links.length === 0,
     launched === 0,
     launched === 0
-      ? `ArkPortal has launched nothing and the board still shows ${links.length} token cards`
-      : `ArkPortal reports ${launched} launches and the board shows no token cards at all`,
+      ? `ArgusPortal has launched nothing and the board still shows ${links.length} token cards`
+      : `ArgusPortal reports ${launched} launches and the board shows no token cards at all`,
   );
 
   // Zero cards is a PASS, not a failure, and getting that backwards was the
@@ -562,8 +562,8 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   // The cross-check, and the reason this is the strongest assertion in the
   // file: it matches no copy and can be satisfied by no wording. It asks the
   // site whether it agrees with itself. /token/[address] resolves through
-  // ArkPortal.launches(), which is the only authority on what The Ark
-  // launched, so a card whose own link renders "Not an Ark launch" is a card
+  // ArgusPortal.launches(), which is the only authority on what Argus
+  // launched, so a card whose own link renders "Not an Argus launch" is a card
   // for a token that does not exist.
   const states = await Promise.all(
     links.map(async (href) => [href, tokenPageState((await get(href)).html)] as const),
@@ -581,9 +581,9 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
     invented.map(([h]) => h),
     [],
     `${invented.length} of ${links.length} tokens on the board do not exist: ` +
-      `their own /token pages answer "Not an Ark launch". app/page.tsx serves ` +
+      `their own /token pages answer "Not an Argus launch". app/page.tsx serves ` +
       `BOARD_TOKENS, a hardcoded array, which is the same defect /token was ` +
-      `rebuilt to remove. Fix: read the board from ArkPortal.allTokens().`,
+      `rebuilt to remove. Fix: read the board from ArgusPortal.allTokens().`,
   );
 });
 
@@ -631,7 +631,7 @@ test("a market cap that cannot be checked says on the page that it is invented",
       DISCLOSED,
       `${path} prints market caps that lead nowhere real and does not say so. ` +
         `${links.length} token links, ${states.filter((s) => s === "ok").length} of ` +
-        `which resolve to an Ark launch.`,
+        `which resolve to an Argus launch.`,
     );
   }
 
@@ -777,7 +777,7 @@ test("/terms and /privacy are served in full, gate or no gate", async (t: TestCo
   if (SKIP) return t.skip(SKIP);
 
   const terms = visible((await get("/terms")).html);
-  assert.match(terms, /The Ark is software, not a broker, a bank, or an adviser/);
+  assert.match(terms, /Argus is software, not a broker, a bank, or an adviser/);
   assert.match(terms, /We never take custody/);
   assert.match(terms, /Anyone can launch here/);
   assert.ok(terms.length > 2_000, `/terms served only ${terms.length} characters of text`);
@@ -886,7 +886,7 @@ test("/arc-token renders the index's own numbers, not a rescaled copy", async (t
   );
 
   // The page must never imply we vouch for a token we merely scanned.
-  assert.match(v, /The Ark did not launch this token/);
+  assert.match(v, /Argus did not launch this token/);
 });
 
 test("the rendered price sits where a dollar price sits, not 1e12 away", async (t: TestContext) => {
@@ -973,7 +973,7 @@ test("a path that does not exist 404s and says so", async (t: TestContext) => {
 test("a real Ark launch renders its own page end to end", async (t: TestContext) => {
   if (SKIP) return t.skip(SKIP);
 
-  // Read-only. ArkPortal.allTokens is a public array, so index 0 reverts when
+  // Read-only. ArgusPortal.allTokens is a public array, so index 0 reverts when
   // nothing has launched.
   let launched: string | null = null;
   try {
@@ -989,14 +989,14 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
   }
 
   if (!launched) {
-    // Not a failure, and the message is the point: as of writing, ArkPortal at
+    // Not a failure, and the message is the point: as of writing, ArgusPortal at
     // ARK_PORTAL has launched zero tokens, so the `ok` branch of
     // /token/[address] - the one that renders market cap, taxes, dividends and
     // the fee-claim card, the page the operator will look at on launch day -
     // has never been rendered against a real launch by anything, including
     // this file. This test starts running by itself the moment that changes.
     return t.skip(
-      `ArkPortal ${ARK_PORTAL} has no launches yet (or the Arc RPC is ` +
+      `ArgusPortal ${ARK_PORTAL} has no launches yet (or the Arc RPC is ` +
         `unreachable), so the live token page cannot be exercised.`,
     );
   }

@@ -4,8 +4,8 @@ import {ProgressBar} from "@/components/ProgressBar";
 import {formatCompactUsd} from "@/lib/arc";
 
 export const metadata: Metadata = {
-  title: "Launches | The Ark",
-  description: "Every token launched on The Ark, boarding and graduated.",
+  title: "Launches | Argus",
+  description: "Every token launched on Argus, boarding and graduated.",
 };
 
 /// PLACEHOLDER DATA. Nothing here is read from a contract yet.

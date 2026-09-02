@@ -127,7 +127,7 @@ function LockNote() {
   return (
     <p className="mt-5 text-[10px] leading-relaxed text-muted/60">
       The liquidity itself never comes out. It sits in a vault with no withdraw
-      function and no owner, so neither the creator nor The Ark can take it. Only
+      function and no owner, so neither the creator nor Argus can take it. Only
       the swap fees it earns can leave.
     </p>
   );
@@ -391,7 +391,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     return (
       <Shell>
         <p className="mt-4 text-[13px] leading-relaxed text-muted">
-          Fee reads go live with the Ark Portal. Nothing is deployed at its address yet, so there is
+          Fee reads go live with the Argus Portal. Nothing is deployed at its address yet, so there is
           no vault to read and this card shows no figures rather than zeros.
         </p>
         <div className="mt-5 border-t border-line pt-5">
@@ -419,14 +419,14 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   // lock note are all claims about an Ark locker, and this token has none - so
   // rendering them here would tell a visitor, on the same card that just said
   // the Ark did not launch this token, that its liquidity can never be pulled
-  // and that anyone can crank its fees. The Ark does not know either of those
+  // and that anyone can crank its fees. Argus does not know either of those
   // things and neither is likely to be true. Do not re-merge this branch with
   // the one above to save the duplication; the duplication IS the fix.
   if (status.kind === "not-an-ark-launch") {
     return (
       <Shell eyebrow={null}>
         <p className="mt-4 text-[13px] leading-relaxed text-muted">
-          The Ark did not launch this token, so it has no Ark fee vault. Whatever fees its pool earns
+          Argus did not launch this token, so it has no Ark fee vault. Whatever fees its pool earns
           are the business of whoever holds its liquidity, on terms this page cannot see.
         </p>
       </Shell>

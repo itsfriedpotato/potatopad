@@ -64,7 +64,7 @@ function view(over: Partial<LockerView> = {}): LockerView {
 
 /* ------------------------------------------------------------------ split -- */
 
-describe("splitQuote mirrors ArkFeeLocker._splitQuote", () => {
+describe("splitQuote mirrors ArgusFeeLocker._splitQuote", () => {
   it("gives the rounding remainder to the creator, never to the treasury", () => {
     // ONE 6dp unit, which is 1e12 native wei, on a 10% split. The contract
     // computes treasury = 1 * 1000 / 10000 = 0, then creator = 1 - 0 = 1.
@@ -185,19 +185,19 @@ describe("splitQuote is checked against the contract, not against a comment", ()
   // turn a semantic claim into a red test about layout.
   //
   // Collapsing to " " does not achieve that, which was checked rather than
-  // assumed. Wrapping `_push(treasury, ArkUnits.toNative18(treasuryUsdc6));`
+  // assumed. Wrapping `_push(treasury, ArgusUnits.toNative18(treasuryUsdc6));`
   // across lines puts the indentation INSIDE the parentheses, so the collapsed
   // text reads `_push( treasury, ... );` with spaces where the pattern has none
   // and every one of these assertions goes red on a pure reformat. Deleting the
   // whitespace entirely is what actually makes them layout-immune: `forge fmt`
   // moves whitespace and nothing else, so the token sequence is the invariant.
   const sol = readFileSync(
-    new URL("../../contracts-ark/src/ArkFeeLocker.sol", import.meta.url),
+    new URL("../../contracts-ark/src/ArgusFeeLocker.sol", import.meta.url),
     "utf8"
   ).replace(/\s+/g, "");
 
   it("still computes the treasury side as the floored multiplication", () => {
-    assert.match(sol, /uint256treasuryUsdc6=\(quoteUsdc6\*treasuryBps\)\/ArkConstants\.BPS;/);
+    assert.match(sol, /uint256treasuryUsdc6=\(quoteUsdc6\*treasuryBps\)\/ArgusConstants\.BPS;/);
   });
 
   it("still gives the creator the REMAINDER rather than a second product", () => {
@@ -212,8 +212,8 @@ describe("splitQuote is checked against the contract, not against a comment", ()
     //
     // Naming both halves also pins the ORDER: swapping the two legs so the
     // treasury is paid `creatorUsdc6` breaks both of these.
-    assert.match(sol, /_push\(treasury,ArkUnits\.toNative18\(treasuryUsdc6\)\);/);
-    assert.match(sol, /_push\(creator,ArkUnits\.toNative18\(creatorUsdc6\)\);/);
+    assert.match(sol, /_push\(treasury,ArgusUnits\.toNative18\(treasuryUsdc6\)\);/);
+    assert.match(sol, /_push\(creator,ArgusUnits\.toNative18\(creatorUsdc6\)\);/);
   });
 
   it("still parks on a failed push rather than reverting", () => {
@@ -576,7 +576,7 @@ describe("feeButton", () => {
   });
 
   it("does not gate claim() on being the creator", () => {
-    // ArkFeeLocker.claim() reads claimableNative18[msg.sender] and pays
+    // ArgusFeeLocker.claim() reads claimableNative18[msg.sender] and pays
     // msg.sender. A push parks for whoever it failed to reach - the treasury, a
     // Safe, a redirected payout - and that address is entitled to withdraw it.
     // Gating this on `isCreator` strands real money behind a disabled button.

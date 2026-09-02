@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 export const metadata = {
-  title: "You missed the boat | The Ark",
+  title: "You missed the boat | Argus",
 };
 
 /// 404.

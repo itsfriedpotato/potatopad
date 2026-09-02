@@ -5,6 +5,7 @@ import {GraduatedSeal} from "@/components/GraduatedSeal";
 import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
 import {readBoard, type BoardEntry} from "@/lib/board";
 import {ProgressBar} from "@/components/ProgressBar";
+import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
 /// What one row of the board looks like. No contracts are wired yet, so the
@@ -82,7 +83,7 @@ function LeftTheCurveRow() {
 /// from the Portal's latched flag. There is no 24h change, because Arc has no
 /// price history to compute one from.
 function TokenCard({token}: {token: BoardEntry}) {
-  const {address, name, symbol: ticker, graduated} = token;
+  const {address, name, symbol: ticker, graduated, logo} = token;
 
   return (
     // The whole card is one link, per the design system: a board of cards that
@@ -116,17 +117,12 @@ function TokenCard({token}: {token: BoardEntry}) {
         {/* Right padding on a graduated card keeps a long ticker out from under
             the seal; truncate is the backstop for one longer than that. */}
         <div className={`flex items-center gap-3 ${graduated ? "pr-11" : ""}`}>
-          {/* Two letters, not one. The design system's avatar fallback (4.3) is
-              the gold-lo disc carrying the first two letters of the ticker.
-              Two still collide here, RAVEN and RAINCHK both reading RA, but the
-              disc is aria-hidden decoration sitting beside the full $TICKER,
-              so it is a monogram rather than an identifier. */}
-          <span
-            aria-hidden="true"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-gold-lo font-display text-[17px] leading-none text-gold-hi"
-          >
-            {ticker.slice(0, 2)}
-          </span>
+          {/* The token's own art when it has any, and the two-letter monogram
+              disc when it does not. TokenAvatar already owns that fallback,
+              including the case where a URL resolves but the image 404s, so the
+              board no longer hardcodes the monogram and no longer draws one for
+              tokens that DO have a logo. */}
+          <TokenAvatar src={logo} symbol={ticker} size={32} address={address} />
           <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
             <span className="sr-only">{name}, </span>${ticker}
           </h3>
@@ -227,45 +223,51 @@ export default async function BoardPage() {
   // tokens with market caps, 24h changes and GRADUATED seals, and no disclosure
   // anywhere in the SERVED HTML: the "PLACEHOLDER DATA" note was a source
   // comment, which a visitor never sees. Every card linked to a token page that
-  // answered "not an Ark launch", so the site contradicted itself in one click.
+  // answered "not an Argus launch", so the site contradicted itself in one click.
   const board = await readBoard();
   const entries = board ?? [];
   const live = entries.map(toRow);
   const king = pickKing(entries);
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
-      <section className="pt-8">
-        {/* Sized from the artwork rather than picked. hero-ark-full.png is the
-            full 1024x1024 painting, so object-cover scales it to the content
+      <section className="pt-3">
+        {/* Sized from the artwork rather than picked. hero-ark-wide.png is the
+            full painting at 1888x833, so object-cover scales it to the content
             width and the box height decides how much of the canvas is on show.
 
-            It steps 180/215/255 rather than using an aspect ratio, because a
-            square aspect would make the hero as tall as the viewport on desktop
-            and the band is the point: the interesting third of this painting is
-            horizontal. Kept deliberately shallow so the board itself is above
-            the fold; a hero that fills the screen makes a launchpad look like a
-            brochure. */}
-        <div className="relative h-[180px] overflow-hidden rounded-[12px] border border-line sm:h-[215px] lg:h-[255px]">
-          {/* Framed on the subject, not on the frame. The ark sits between
-              roughly 33% and 59% down this canvas, so the window is centred at
-              53%. That deliberately clips the top of the roof: letting the hull
-              run off the top edge makes it read as bigger than the frame, where
-              fitting the whole roofline in shrinks the ark into a distant object
-              with sky above it. The gangplank procession and the crowns of the
-              foreground memes carry the bottom edge.
+            The artwork is now a 2.27:1 banner rather than the 1024 square it
+            was, which means the crop throws away far less: at the lg band this
+            keeps roughly the middle 55% of the height instead of a quarter of a
+            square. The composition already IS the band, so the framing below
+            aims rather than rescues.
 
-              The band above 33% is storm sky and bare branches. It reads as
-              atmosphere at full size and as empty grey in a short banner, which
-              is what the previous framing was spending its height on.
+            It steps 180/215/255 rather than using an aspect ratio, so the board
+            itself stays above the fold. A hero that fills the screen makes a
+            launchpad look like a brochure. */}
+        <div className="relative h-[180px] overflow-hidden rounded-[12px] border border-line sm:h-[215px] lg:h-[255px]">
+          {/* Framed on the subject, not on the frame. In this artwork the ark
+              runs from about 38% to 82% down the canvas and the meme procession
+              from about 70% to 97%, so the window is centred at 74%: low enough
+              to carry the whole gangplank line, high enough to keep the hull and
+              most of the roof.
+
+              It still clips the roof peak deliberately. Letting the hull run off
+              the top edge makes it read as bigger than the frame, where fitting
+              the whole roofline in shrinks the ark into a distant object with
+              sky above it.
+
+              The top third is storm sky and bare branches: atmosphere at full
+              size, empty grey in a short banner, and the first thing the crop
+              should spend.
 
               preload, not priority: priority is deprecated as of Next 16. */}
           <Image
-            src="/brand/hero-ark-full.png"
+            src="/brand/hero-ark-wide.png"
             alt=""
             fill
             preload
             sizes="(max-width: 1180px) 100vw, 1100px"
-            className="object-cover object-[50%_53%]"
+            className="object-cover object-[50%_74%]"
           />
           {/* The scrim runs across at desktop, where there is room to the left
               of the ark, and turns to run up the frame on narrow screens, where

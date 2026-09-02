@@ -174,7 +174,7 @@ export function RiskGate() {
         <div id="risk-body" className="mt-4 space-y-3 text-[15px] leading-[1.65] text-bone">
           <p>
             Transactions are submitted through your wallet and may be irreversible. Tokens can be
-            volatile or lose all value. The Ark does not provide custody, warranties, or financial
+            volatile or lose all value. Argus does not provide custody, warranties, or financial
             advice.
           </p>
           <p className="text-muted">

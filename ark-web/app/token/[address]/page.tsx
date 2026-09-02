@@ -9,7 +9,7 @@ import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
 
 /* ------------------------------------------------------------------------- *
- * A token The Ark launched.
+ * A token Argus launched.
  *
  * WHAT THIS FILE USED TO BE, because the shape of the fix follows from it: a
  * `const TOKEN` block, a `PRICE_SERIES` of 25 invented hourly prices, and a
@@ -225,13 +225,13 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
   const robots = {index: false, follow: false};
   switch (read.kind) {
     case "bad-address":
-      return {title: "Not an address · The Ark", description: "That is not a contract address on Arc.", robots};
+      return {title: "Not an address · Argus", description: "That is not a contract address on Arc.", robots};
     case "unreadable":
-      return {title: "Could not read this token · The Ark", description: "The chain read failed.", robots};
+      return {title: "Could not read this token · Argus", description: "The chain read failed.", robots};
     case "not-a-launch":
       return {
-        title: "Not an Ark launch · The Ark",
-        description: "The Ark Portal has no record of launching this token.",
+        title: "Not an Argus launch · Argus",
+        description: "Argus Portal has no record of launching this token.",
         robots,
       };
     default: {
@@ -240,8 +240,8 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
       return {
         // Plenty of tokens name themselves after their ticker, and
         // "Architects ($Architects)" reads as a bug rather than a title.
-        title: `${name === symbol ? name : `${name} ($${symbol})`} · The Ark`,
-        description: `${name}, launched on The Ark. Price, market cap, liquidity and taxes, read from Arc.`,
+        title: `${name === symbol ? name : `${name} ($${symbol})`} · Argus`,
+        description: `${name}, launched on Argus. Price, market cap, liquidity and taxes, read from Arc.`,
       };
     }
   }
@@ -287,7 +287,7 @@ function Unreadable({address}: {address: string}) {
 }
 
 /// `launches(token).creator == 0`. That mapping is the Portal's own record and
-/// the only authority on what The Ark launched.
+/// the only authority on what Argus launched.
 ///
 /// What is deliberately NOT here: any claim that the token does not exist, and
 /// every word about locked LP, fee vaults or taxes. Those describe contracts we
@@ -296,12 +296,12 @@ function Unreadable({address}: {address: string}) {
 /// unlikely to be true.
 function NotAnArkLaunch({address}: {address: string}) {
   return (
-    <Shell title="Not an Ark launch">
+    <Shell title="Not an Argus launch">
       <div className="mt-4">
         <CopyAddress address={address} />
       </div>
       <p className="mt-5 max-w-[72ch] text-[14px] leading-relaxed text-muted">
-        The Ark Portal has no record of launching this token, so this page has nothing to say about
+        Argus Portal has no record of launching this token, so this page has nothing to say about
         it. That is a fact about our launch records rather than about the address, which may well
         hold a perfectly real token that started somewhere else.
       </p>
@@ -356,7 +356,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       label: "Market cap",
       // Fully diluted, and the note under the row says so. This is the live
       // price against the entire supply, which counts tokens that have never
-      // moved - and an Ark launch mints the whole supply into one position on
+      // moved - and an Argus launch mints the whole supply into one position on
       // day one, so that is most of them.
       value: pool?.marketCapUsdc6 ? formatCompactUsd(BigInt(pool.marketCapUsdc6)) : "Unavailable",
     },
@@ -464,7 +464,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
               <p>
                 Market cap is fully diluted: the live price against the entire supply, including
                 the tokens still sitting in the launch position that have never traded. Liquidity
-                is the USDC currently in the pool, which starts at nothing because an Ark launch
+                is the USDC currently in the pool, which starts at nothing because an Argus launch
                 opens single-sided and fills only as people buy.
               </p>
               {/* The two stats that were fabricated and are not coming back.
@@ -508,7 +508,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 <p className="mt-6 text-[13px] leading-relaxed text-muted">
                   {taxState === "closed"
                     ? "The tax window has closed. This token now trades untaxed, and the rate can never be re-armed."
-                    : "This token charges no tax on trades. An Ark launch's rates can only ever be lowered, so a zero here can never go back up."}
+                    : "This token charges no tax on trades. An Argus launch's rates can only ever be lowered, so a zero here can never go back up."}
                 </p>
               ) : (
                 <p className="mt-6 text-[13px] leading-relaxed text-muted">
@@ -650,7 +650,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
               lock is a fact about a contract we deployed. Everything else about
               the token was chosen by its creator. */}
           <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
-            The Ark launched this token and locked its liquidity. It did not write the name, choose
+            Argus launched this token and locked its liquidity. It did not write the name, choose
             the taxes, or vouch for whoever did.
           </p>
         </aside>

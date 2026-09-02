@@ -335,7 +335,7 @@ export function SwapPanel({
       )}
 
       <p className="mt-3 text-[10px] leading-relaxed text-muted/60">
-        Transactions are submitted through your wallet and may be irreversible. The Ark did not
+        Transactions are submitted through your wallet and may be irreversible. Argus did not
         launch this token and has not reviewed it.
       </p>
     </div>

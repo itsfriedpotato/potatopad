@@ -4,9 +4,11 @@ import {cache} from "react";
 import Link from "next/link";
 import type {Metadata} from "next";
 
+import {AdvancedChart} from "@/components/AdvancedChart";
+import {HolderTable} from "@/components/HolderTable";
+import {TradeFeed} from "@/components/TradeFeed";
 import {IndexAge} from "@/components/IndexAge";
 import {OffChainSeal} from "@/components/OffChainSeal";
-import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice, formatUsd} from "@/lib/arc";
 import {CopyAddress} from "@/app/token/[address]/CopyAddress";
@@ -217,15 +219,18 @@ function Eyebrow({children}: {children: React.ReactNode}) {
   return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
 }
 
-/// min-w-0 and break-words apply to every stat in the row, and are here BECAUSE
-/// of one of them: Supply, the only value carrying a deployer-chosen ticker. The
-/// rest are short formatted numbers, so the classes do nothing to them.
+/// min-w-0 and break-words apply to every stat in the row.
 ///
-/// A grid item defaults to min-width:auto and so refuses to shrink below its
-/// longest unbreakable run. Today's index holds a 20-character symbol ("USDC is
-/// for everyone" happens to have spaces, but nothing stops the next one being 20
-/// solid characters), and without these the stat pushes the card wider than a
-/// phone viewport and the whole page scrolls sideways.
+/// They were added for Supply, which used to carry the token's ticker and so
+/// could hold a 20-character unbreakable run from a deployer-chosen symbol. That
+/// ticker is gone and every value here is now a short formatted number, so these
+/// classes currently do nothing.
+///
+/// They stay anyway, because the failure they prevent is bad and silent: a grid
+/// item defaults to min-width:auto and refuses to shrink below its longest
+/// unbreakable run, so one long value pushes the card past a phone viewport and
+/// the whole page scrolls sideways. The next stat added here gets that for free
+/// rather than rediscovering it on a phone.
 function Stat({label, value}: {label: string; value: string}) {
   return (
     <div className="min-w-0">
@@ -271,12 +276,12 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
     // never asked for.
     return isAddress(address)
       ? {
-          title: "Token not in the index · The Ark",
+          title: "Token not in the index · Argus",
           description: "This address has no entry in the Arc token index.",
           robots,
         }
       : {
-          title: "Not an address · The Ark",
+          title: "Not an address · Argus",
           description: "That is not a contract address on Arc.",
           robots,
         };
@@ -287,10 +292,10 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
   return {
     // Plenty of Arc tokens name themselves after their ticker, and
     // "Architects ($Architects)" reads as a bug rather than a title.
-    title: `${name === symbol ? name : `${name} ($${symbol})`} · Arc token · The Ark`,
+    title: `${name === symbol ? name : `${name} ($${symbol})`} · Arc token · Argus`,
     description:
       cleanText(token.description, 155) ??
-      `${name} on Arc. Price, market cap, liquidity and Uniswap v3 pool, from the Ark token index.`,
+      `${name} on Arc. Price, market cap, liquidity and Uniswap v3 pool, from the Argus token index.`,
   };
 }
 
@@ -404,7 +409,9 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
     {label: "Market cap", value: formatCompactUsd(BigInt(token.marketCapUsdc6))},
     ...(volume24h === null ? [] : [{label: "24h volume", value: formatCompactUsd(volume24h)}]),
     {label: "Liquidity", value: formatCompactUsd(BigInt(token.liquidityUsdc6))},
-    {label: "Supply", value: supply ? `${supply} ${symbol}` : "Unknown"},
+    // The ticker is not repeated here. It is already in the page title, the
+    // header and the trade panel, and "1B" answers the question the label asks.
+    {label: "Supply", value: supply ?? "Unknown"},
     {label: "Fee tier", value: formatFee(token.fee)},
   ];
 
@@ -484,7 +491,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
                 more words than the stamp has room for, because "off-chain"
                 alone can be read as "not on a blockchain", which is false. */}
             <span className="sr-only">
-              Off-chain. The Ark did not launch this token; we indexed it from the chain.
+              Off-chain. Argus did not launch this token; we indexed it from the chain.
             </span>
           </div>
         </div>
@@ -507,8 +514,17 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
                   GMGN is linked rather than embedded: it does index Arc, unlike
                   GeckoTerminal, but sends x-frame-options SAMEORIGIN, so an iframe from
                   here renders nothing. That header is enforced by the visitor's browser,
-                  which is why no amount of server-side work changes it. */}
-              <PriceSeriesChart
+                  which is why no amount of server-side work changes it.
+
+                  AdvancedChart is a strict superset of the PriceSeriesChart that used to
+                  sit here, taking the same props plus the address. It asks /api/candles
+                  first and only mounts the TradingView library when that token actually
+                  has candles; on 404, on an unreadable answer, and on the common case of
+                  a token that has not traded, it renders exactly the component this line
+                  replaced. So the 26MB library is never fetched on a page that would have
+                  nothing to draw with it, and the empty state stays the honest one. */}
+              <AdvancedChart
+                token={token.address}
                 points={token.priceSeries ?? []}
                 symbol={symbol}
                 explorerUrl={`https://gmgn.ai/arc/token/${token.address}`}
@@ -539,7 +555,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
             </p>
           </Card>
 
-          {/* The Ark page's third row: a half-width card, with room beside it.
+          {/* Argus page's third row: a half-width card, with room beside it.
               Here the neighbour appears only when the token brought its own
               copy, and only about a third of the index carries one. So the
               common case is Pool sitting alone at half width, which is where
@@ -615,10 +631,30 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
               where it is spelled out, next to the only control that looks like
               it might act on the reader's money. */}
           <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
-            Indexed from the chain. The Ark did not launch this token, does not hold its keys and
+            Indexed from the chain. Argus did not launch this token, does not hold its keys and
             has not reviewed it.
           </p>
         </aside>
+      </div>
+
+      {/* Full width, BELOW the grid rather than inside the sidebar. Both of
+          these are tables: the feed carries six columns and the holder list
+          three, and neither survives the sidebar's width. They also answer a
+          different question from the panel above, which is "should I trade
+          this" rather than "what is this", so they read better as the thing you
+          scroll to than as something competing with the chart. */}
+      {/* The report card sits ABOVE the feed and the holder list, because it
+          answers "what is this and can it take my money" and those two answer
+          "what is it doing". A reader who is about to buy needs the first
+          question settled first. It is full width rather than in the aside for
+          the same reason the tables are: its rows are sentences, not figures,
+          and they do not survive a 380px column. */}
+      <div className="mt-6">
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_380px]">
+        <TradeFeed token={token.address} symbol={symbol} />
+        <HolderTable token={token.address} symbol={symbol} />
       </div>
     </main>
   );

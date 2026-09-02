@@ -19,7 +19,7 @@ import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
-/// 18,817,867. The Ark Portal it replaced answered `arkFeeBps()`; this one
+/// 18,817,867. Argus Portal it replaced answered `arkFeeBps()`; this one
 /// answers `argusFeeBps()`, so the read below is not merely renamed - pointed
 /// at the old pad it would revert, and the address guard is what catches that.
 ///
@@ -139,7 +139,7 @@ const SUPPLY = 1_000_000_000n * 10n ** 18n; // 1,000,000,000 tokens, 18dp
 const START_FDV_USDC6 = 2_500n * 10n ** 6n; // $2,500
 const BOND_FDV_USDC6 = 69_000n * 10n ** 6n; // $69,000
 
-/// Taxes on The Ark are permanent. There is no expiry, so this is a constant
+/// Taxes on Argus are permanent. There is no expiry, so this is a constant
 /// the write path passes through, never a control on this screen.
 const TAX_DURATION_SECONDS = 0;
 

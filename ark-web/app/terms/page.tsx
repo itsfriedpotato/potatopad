@@ -2,9 +2,9 @@ import type {Metadata} from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Terms | The Ark",
+  title: "Terms | Argus",
   description:
-    "The terms you accept by using The Ark: permissionless software, no vetting, no warranty, and what the numbers on this site actually are.",
+    "The terms you accept by using Argus: permissionless software, no vetting, no warranty, and what the numbers on this site actually are.",
 };
 
 /// Static prose, so this stays a server component and `metadata` above is a
@@ -50,15 +50,15 @@ export default function TermsPage() {
             What you accept by using this
           </h1>
           <p className="mt-4 font-display text-[20px] leading-[1.45] text-muted">
-            The Ark is software, not a broker, a bank, or an adviser. If you do not agree with what
+            Argus is software, not a broker, a bank, or an adviser. If you do not agree with what
             follows, close the tab and nothing has happened.
           </p>
         </header>
 
         <div className="mt-14 pb-4">
-          <Section id="what" kicker="One" title="What The Ark is">
+          <Section id="what" kicker="One" title="What Argus is">
             <p>
-              The Ark is a set of contracts on Arc and a website that talks to them. You launch and
+              Argus is a set of contracts on Arc and a website that talks to them. You launch and
               trade from your own wallet, straight to those contracts. We never take custody of your
               tokens or your USDC, we hold no keys over a token once it is launched, and there is no
               account to open and nothing for us to freeze, reverse, or refund. If a transaction
@@ -74,11 +74,11 @@ export default function TermsPage() {
             <p>
               Tokens on this site are created and promoted by third parties. The name, symbol,
               image, and links attached to a token were typed by whoever deployed it, and none of it
-              is checked by us. Appearing on The Ark means somebody paid gas. It means nothing else.
+              is checked by us. Appearing on Argus means somebody paid gas. It means nothing else.
             </p>
             <p>
               The Arc tokens index goes further still. It is a scan of the chain for tokens with a
-              Uniswap v3 pool, so most of what it lists was neither launched by The Ark nor has any
+              Uniswap v3 pool, so most of what it lists was neither launched by Argus nor has any
               relationship with it. It is a directory of what exists, not a shelf of what we
               recommend. Verify the contract address yourself before you trade, from a source that
               is not this site.
@@ -95,7 +95,7 @@ export default function TermsPage() {
 
           <Section id="warranty" kicker="Four" title="Unaudited, and no warranty">
             <p>
-              The Ark has not had a professional security audit. The contracts and this interface are
+              Argus has not had a professional security audit. The contracts and this interface are
               provided as is, with no warranty of any kind, express or implied. Bugs may exist that
               cause partial or total loss of funds. To the fullest extent the law allows, we are not
               liable for any loss arising from your use of this software.
@@ -115,7 +115,7 @@ export default function TermsPage() {
               principal can never leave it. The swap fees it earns can: collecting them is
               permissionless, and when anyone does, the token side is burned and the USDC side is
               divided between the creator and the protocol treasury in a ratio fixed at deployment
-              and readable on-chain. So The Ark can earn from trading against a launch, including
+              and readable on-chain. So Argus can earn from trading against a launch, including
               while it is still on the curve. Read that ratio rather than assuming which way it
               falls.
             </p>
@@ -124,7 +124,7 @@ export default function TermsPage() {
               a buy tax and a sell tax at launch, 0 to 10 percent each with at least one above zero,
               and fixes how the collected tax is divided between the creator wallet, buybacks, and
               holder dividends. The rates can only ever be lowered afterwards, never raised. The
-              division between the three is fixed outright and cannot be changed at all. The Ark
+              division between the three is fixed outright and cannot be changed at all. Argus
               takes a protocol fee out of the collected tax before that division. All of it is
               visible on-chain.
             </p>
@@ -162,7 +162,7 @@ export default function TermsPage() {
 
           <Section id="besteffort" kicker="Seven" title="Best effort, not an obligation">
             <p>
-              The Ark runs bots that convert collected tax to USDC and push dividends out to holders.
+              Argus runs bots that convert collected tax to USDC and push dividends out to holders.
               They are a convenience and not a commitment. If they stop, nothing is lost: those
               functions are permissionless, balances keep accruing on-chain, and anyone at all can
               call them and pay the gas.
@@ -183,7 +183,7 @@ export default function TermsPage() {
               to trade against.
             </p>
             <p>
-              Do not use The Ark to launch a token that infringes someone else, impersonates a
+              Do not use Argus to launch a token that infringes someone else, impersonates a
               person or a project, or exists to defraud its buyers.
             </p>
           </Section>
@@ -192,7 +192,7 @@ export default function TermsPage() {
             <p>
               Using this site involves software we do not control: your wallet, Arc RPC endpoints,
               the Uniswap v3 contracts trades route through, the block explorer behind our links, and
-              the image hosts token logos come from. Each is independent of The Ark and carries its
+              the image hosts token logos come from. Each is independent of Argus and carries its
               own terms. What each of them can see is set out in the{" "}
               <Link href="/privacy" className={LINK}>
                 privacy notice

@@ -29,7 +29,33 @@ export type BoardEntry = {
   boardingBps: number | null;
   /// The latched bond flag from the Portal, not an inference from the price.
   graduated: boolean;
+  /// A resolved https logo URL, or null. Null is the ordinary case: a creator
+  /// may supply no art, and `logo()` is then the empty string.
+  logo: string | null;
 };
+
+/// `ipfs://CID` -> a gateway that a browser can actually fetch.
+///
+/// The token stores the BARE form on purpose: baking a gateway into a token's
+/// storage would freeze one company into data that outlives every choice we make
+/// today. The cost of that correctness is that something has to resolve it, and
+/// on the board that something is here. Pinata is assumed because it is what we
+/// pin to, so a fresh CID is servable immediately.
+///
+/// Anything already https passes through untouched, and anything else becomes
+/// null rather than a broken <img>: TokenAvatar draws a monogram for null, which
+/// is the honest rendering of "this token has no art we can show".
+const IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
+
+export function resolveLogo(uri: string | null | undefined): string | null {
+  const raw = (uri ?? "").trim();
+  if (!raw) return null;
+  if (raw.startsWith("ipfs://")) {
+    const cid = raw.slice("ipfs://".length).replace(/^ipfs\//, "");
+    return cid ? IPFS_GATEWAY + cid : null;
+  }
+  return raw.startsWith("https://") ? raw : null;
+}
 
 const portalAbi = parseAbi([
   "function tokenCount() view returns (uint256)",
@@ -43,6 +69,12 @@ const erc20Abi = parseAbi([
   "function decimals() view returns (uint8)",
   "function totalSupply() view returns (uint256)",
 ]);
+
+/// Separate from erc20Abi because it is NOT an ERC-20 method. Explorers and our
+/// own indexer discover art by STATICCALLing it, and a token that does not
+/// implement it reverts rather than answering, which is why the read below is
+/// allowed to fail on its own without taking the row with it.
+const logoAbi = parseAbi(["function logo() view returns (string)"]);
 
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -107,12 +139,17 @@ export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
         });
         const [, tickStart, tickBond, tokenIsToken0, bonded, pool] = launch;
 
-        const [name, symbol, decimals, totalSupply, slot0] = await Promise.all([
+        const [name, symbol, decimals, totalSupply, slot0, logoUri] = await Promise.all([
           pc.readContract({address, abi: erc20Abi, functionName: "name"}),
           pc.readContract({address, abi: erc20Abi, functionName: "symbol"}),
           pc.readContract({address, abi: erc20Abi, functionName: "decimals"}),
           pc.readContract({address, abi: erc20Abi, functionName: "totalSupply"}),
           pc.readContract({address: pool, abi: poolAbi, functionName: "slot0"}),
+          // A missing logo is not a broken row. Tokens launched before the
+          // Portal stored art, and any token from another pad, revert here.
+          pc
+            .readContract({address, abi: logoAbi, functionName: "logo"})
+            .catch(() => null),
         ]);
 
         const sqrtP = slot0[0];
@@ -138,6 +175,7 @@ export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
           priceUsdc6X18: priceX18.toString(),
           boardingBps,
           graduated: bonded,
+          logo: resolveLogo(logoUri),
         };
       } catch {
         // One unreadable token must not blank the whole board. It is dropped and

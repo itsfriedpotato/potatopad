@@ -15,6 +15,7 @@ import {
 } from "viem";
 
 import {arc} from "@/lib/arc";
+import {arcTransport} from "@/lib/rpc";
 
 /// USDC's 6dp ERC-20 view. On Arc this is ALSO the gas token: the native 18dp
 /// balance and this one are a single balance exactly 1e12 apart. Spending it as
@@ -43,7 +44,12 @@ export const routerAbi = parseAbi([
 ]);
 
 export function publicClient() {
-  return createPublicClient({chain: arc, transport: http(arc.rpcUrls.default.http[0])});
+  // NOT `http(arc.rpcUrls.default.http[0])`. That URL is public by construction,
+  // so it can only ever be the unkeyed endpoint, and the unkeyed endpoint is the
+  // one refusing eth_call. `arcTransport` sends server reads straight to the
+  // keyed endpoint and browser reads to our own /api/rpc, and falls back to
+  // trace_call when a provider meters eth_call separately. See lib/rpc.ts.
+  return createPublicClient({chain: arc, transport: arcTransport()});
 }
 
 /// Throws when no injected wallet is present, which is a state the UI must

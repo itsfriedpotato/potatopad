@@ -18,7 +18,7 @@ import {
 } from "@/lib/swap";
 
 /* ------------------------------------------------------------------------- *
- * A real swap against an Ark launch's own pool.
+ * A real swap against an Argus launch's own pool.
  *
  * This replaced a panel that multiplied the amount by a hardcoded price and
  * printed the result as "You receive (est.)". Everything below is quoted from
@@ -448,12 +448,12 @@ export function TradePanel({
         </button>
       )}
 
-      {/* NOT the sibling panel's footer. That one ends "The Ark did not launch
+      {/* NOT the sibling panel's footer. That one ends "Argus did not launch
           this token and has not reviewed it", which is false on this page: the
           Portal did launch it. What stays true is that the trade is the
           reader's own and cannot be undone. */}
       <p className="mt-3 text-[10px] leading-relaxed text-muted/60">
-        Transactions are submitted through your wallet and may be irreversible. The Ark launched
+        Transactions are submitted through your wallet and may be irreversible. Argus launched
         this token but does not control it and cannot reverse a trade.
       </p>
     </div>

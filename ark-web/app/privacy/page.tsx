@@ -2,9 +2,9 @@ import type {Metadata} from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Privacy | The Ark",
+  title: "Privacy | Argus",
   description:
-    "What The Ark stores, what it never sees, and which third parties your browser reaches when you use it.",
+    "What Argus stores, what it never sees, and which third parties your browser reaches when you use it.",
 };
 
 /// Static prose, so this stays a server component. Like /terms, this route is
@@ -58,7 +58,7 @@ export default function PrivacyPage() {
         <div className="mt-14 pb-4">
           <Section id="none" kicker="One" title="No account, no profile">
             <p>
-              The Ark has no sign-up, no login, and no password. We do not ask for your name, your
+              Argus has no sign-up, no login, and no password. We do not ask for your name, your
               email address, or your phone number, and there is no user record with your activity
               hanging off it. We set no cookies of our own, run no analytics script, and embed no
               advertising pixel.
