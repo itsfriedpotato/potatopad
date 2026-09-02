@@ -1453,10 +1453,14 @@ function castSend(c, flags, label) {
  * that is the only place it can actually stop anything.
  */
 async function execute(ctx, pre) {
-  const {tok, pool0, targetTokens, buyTax, slippageBps, maxUsdc6, gasBuffer6} = ctx;
+  const {tok, pool0, targetTokens, buyTax, slippageBps, maxUsdc6, gasBuffer6, bestEffort} = ctx;
   let spent = 0n;
   let landed = 0n;
   const done = [];
+  // Every row that bought less than its share, and why. Kept so the run reports
+  // the deficit as a fact at the end rather than leaving the caller to infer it
+  // from a total that looks plausible.
+  const short = [];
 
   for (const r of pre) {
     const flags = walletFlags(r);
@@ -1480,12 +1484,21 @@ async function execute(ctx, pre) {
     const poolTokens = uintAt(await call(tok.address, SEL.balanceOf + encAddr(fresh.pool)), 0);
     const wantNet = (targetTokens * BigInt(r.bps)) / 10_000n;
     const taxBps = r.exempt ? 0 : buyTax.known ? buyTax.buyBps : 0;
-    const {solved, capped} = sizeBuy(st, wantNet, {
+    let {solved, capped} = sizeBuy(st, wantNet, {
       taxBps,
       poolLeft: (poolTokens * 98n) / 100n,
       limitSqrt: limit.kind === "tick" || limit.kind === "scan-edge" ? limit.sqrt : null,
     });
-    if (!solved) throw new Error(`wallet ${r.label}: nothing left to buy against current state`);
+    if (!solved) {
+      if (!bestEffort) throw new Error(`wallet ${r.label}: nothing left to buy against current state`);
+      // Nothing for THIS wallet means nothing for the ones behind it either:
+      // the pool only gets emptier from here. Stop rather than log the same
+      // line once per remaining wallet.
+      console.log(`
+  wallet ${r.label}: nothing left to buy against current state. Stopping.`);
+      short.push({label: r.label, why: "pool exhausted", missing6: null});
+      break;
+    }
     if (capped) {
       // Loud, and it stops the run. A capped wallet means the world moved since
       // the plan, and the rest of the sequence was sized against the old world.
@@ -1495,11 +1508,19 @@ async function execute(ctx, pre) {
       // the plan and this wallet. The wallets BEFORE this one have already
       // bought and cannot be recalled. Stopping here caps the damage at a
       // partial campaign; it does not prevent one.
-      throw new Error(
-        `wallet ${r.label}: the ${capped === "pool" ? "pool balance" : "liquidity range"} now caps this ` +
-          `buy below its share of the target, after ${done.length} wallet(s) already bought. ` +
-          `Those cannot be undone. Re-plan against the pool as it now stands before continuing.`
-      );
+      const why = capped === "pool" ? "pool balance" : "liquidity range";
+      if (!bestEffort) {
+        throw new Error(
+          `wallet ${r.label}: the ${why} now caps this ` +
+            `buy below its share of the target, after ${done.length} wallet(s) already bought. ` +
+            `Those cannot be undone. Re-plan against the pool as it now stands before continuing.`
+        );
+      }
+      // `solved` is already sized to the cap, so buying it is the most this
+      // wallet can take. Continue rather than strand the rest of the fleet.
+      console.log(`
+  wallet ${r.label}: the ${why} caps this buy below its row — taking the cap (--best-effort).`);
+      short.push({label: r.label, why, missing6: null});
     }
 
     if (spent + solved.amountIn > maxUsdc6) {
@@ -1512,10 +1533,34 @@ async function execute(ctx, pre) {
 
     const bal6 = BigInt(await rpc("eth_getBalance", [r.address, "latest"])) / USDC_SCALE;
     if (bal6 < solved.amountIn + gasBuffer6) {
-      throw new Error(
-        `wallet ${r.label}: holds ${fmtUsd6(bal6)}, needs ${fmtUsd6(solved.amountIn + gasBuffer6)} ` +
-          `including the ${fmtUsd6(gasBuffer6)} gas buffer`
+      const missing6 = solved.amountIn + gasBuffer6 - bal6;
+      if (!bestEffort) {
+        throw new Error(
+          `wallet ${r.label}: holds ${fmtUsd6(bal6)}, needs ${fmtUsd6(solved.amountIn + gasBuffer6)} ` +
+            `including the ${fmtUsd6(gasBuffer6)} gas buffer`
+        );
+      }
+      // Spend the balance less the gas buffer, and RE-QUOTE for that smaller
+      // input. Reusing `solved.out` would set a floor for tokens this wallet is
+      // no longer buying, and the swap would revert on every single row.
+      const affordable = bal6 > gasBuffer6 ? bal6 - gasBuffer6 : 0n;
+      const q = affordable > 0n ? quoteBuy(st, affordable) : null;
+      if (!q || q.out <= 0n) {
+        console.log(
+          `
+  wallet ${r.label} SKIPPED: holds ${fmtUsd6(bal6)}, which does not cover the ` +
+            `${fmtUsd6(gasBuffer6)} gas buffer and a buy on top.`
+        );
+        short.push({label: r.label, why: "unfunded", missing6});
+        continue;
+      }
+      console.log(
+        `
+  wallet ${r.label}: holds ${fmtUsd6(bal6)}, its row needs ` +
+          `${fmtUsd6(solved.amountIn + gasBuffer6)} — spending ${fmtUsd6(affordable)} instead (--best-effort).`
       );
+      short.push({label: r.label, why: "short", missing6});
+      solved = {...solved, amountIn: affordable, out: q.out};
     }
 
     const live = {
@@ -1543,8 +1588,21 @@ async function execute(ctx, pre) {
 
   console.log("");
   console.log(`  spent ${fmtUsd6(spent)} across ${done.length} wallet(s)`);
+  if (short.length > 0) {
+    // Named, not summarised. Which wallets fell short is what the caller fixes;
+    // the percentage is what they decide on.
+    console.log("");
+    console.log(`  ${short.length} wallet(s) did NOT buy their full row:`);
+    for (const x of short) {
+      console.log(
+        `    ${String(x.label).padEnd(4)} ${x.why}${x.missing6 !== null ? `, short ${fmtUsd6(x.missing6)}` : ""}`
+      );
+    }
+    const gotPct = targetTokens > 0n ? Number((landed * 10_000n) / targetTokens) / 100 : 0;
+    console.log(`  landed ${gotPct.toFixed(2)}% of the tokens this run set out to buy.`);
+  }
   console.log(`  run --check, then node tools/holders.mjs ${tok.address}`);
-  return {spent, landed, done};
+  return {spent, landed, done, short};
 }
 
 // ------------------------------------------------------------------ check ---
@@ -1634,6 +1692,11 @@ function usage() {
       "",
       "options:",
       "  --slippage-bps N   floor under each swap, on the pool's gross output (default 500)",
+      "  --best-effort      a wallet that cannot afford its row buys what it CAN and the",
+      "                     run continues, instead of throwing and stranding the rest of",
+      "                     the fleet. Every short row is named at the end with the",
+      "                     percentage actually landed. Without it, one underfunded",
+      "                     wallet stops a campaign the earlier wallets already paid for.",
       "  --max-usdc N       cumulative dollar ceiling. Required by --execute.",
       "  --gas-buffer N     dollars left in each wallet for its own gas (default: measured)",
     ].join("\n")
@@ -1664,6 +1727,7 @@ async function main() {
   if (!(targetPct > 0) || targetPct > 100) {
     throw new Error(`--target must be a percent of supply above 0 and at most 100 (got ${flag("--target", cfg.targetPct)})`);
   }
+  const bestEffort = has("--best-effort") || cfg.bestEffort === true;
   const slippageBps = Number(flag("--slippage-bps", cfg.slippageBps ?? 500));
   if (!(slippageBps >= 0 && slippageBps < 10_000)) throw new Error("--slippage-bps out of range");
 
@@ -1764,7 +1828,7 @@ async function main() {
 
   const ctx = {
     tok, pool0, poolPick, wallets, buyTax, targetPct, targetTokens,
-    slippageBps, gasBuffer6, gasNote, limit,
+    slippageBps, gasBuffer6, gasNote, limit, bestEffort,
     limitSqrt: limit.kind === "tick" || limit.kind === "scan-edge" ? limit.sqrt : null,
     maxUsdc6: has("--max-usdc") ? BigInt(Math.round(Number(flag("--max-usdc", "0")) * 1e6)) : cfg.maxUsdc ? BigInt(Math.round(Number(cfg.maxUsdc) * 1e6)) : null,
     configArg: cfgPath ? `--config ${cfgPath}` : `--token ${tok.address} --target ${targetPct} --wallets ${wallets.map((w) => `${w.address}:${(w.bps / 100).toFixed(2)}%`).join(",")}`,
