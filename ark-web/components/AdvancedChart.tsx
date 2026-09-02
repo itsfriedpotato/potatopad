@@ -124,7 +124,10 @@ const NAV = "#11141B";
 const GRID = "#1B1E24";
 const MUTED = "#9A9994";
 const BONE = "#B1B1A9";
-const GOLD = "#C89848";
+/// The accent, hardcoded because TradingView is configured with hex strings
+/// rather than CSS classes and cannot read a Tailwind token. Keep it equal to
+/// `gold.DEFAULT` in tailwind.config.ts, which is violet now.
+const GOLD = "#A78BFA";
 const GAIN = "#7FB069";
 const LOSS = "#E58B72";
 const CARD = "#272A2F";
@@ -151,8 +154,8 @@ const CHART_OVERRIDES: Record<string, unknown> = {
   "mainSeriesProperties.candleStyle.borderDownColor": LOSS,
   "mainSeriesProperties.candleStyle.wickUpColor": GAIN,
   "mainSeriesProperties.candleStyle.wickDownColor": LOSS,
-  "mainSeriesProperties.areaStyle.color1": "rgba(200, 152, 72, 0.22)",
-  "mainSeriesProperties.areaStyle.color2": "rgba(200, 152, 72, 0)",
+  "mainSeriesProperties.areaStyle.color1": "rgba(167, 139, 250, 0.22)",
+  "mainSeriesProperties.areaStyle.color2": "rgba(167, 139, 250, 0)",
   "mainSeriesProperties.areaStyle.linecolor": GOLD,
   // The last-price line and its axis tag, which default to the library's blue.
   "mainSeriesProperties.priceLineColor": GOLD,

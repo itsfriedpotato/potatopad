@@ -100,4 +100,4 @@ body::before {
    used for bonding-curve progress (BOARDING) and reused verbatim for the
    next-liquidation bar on the token page. */
 .ark-bar { height: 3px; background: #1B1E24; border-radius: 2px; overflow: hidden; }
-.ark-bar > i { display: block; height: 100%; background: #C89848; }
+.ark-bar > i { display: block; height: 100%; background: #A78BFA; }

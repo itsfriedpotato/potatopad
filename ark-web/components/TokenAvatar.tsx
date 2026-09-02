@@ -41,24 +41,30 @@ const OPTIMIZED_HOSTS = new Set([
 /// seventeen identical discs in one column read as a rendering bug rather than
 /// as a deliberate blank.
 ///
-/// So: the same disc, rotated through a 30-degree hue band centred on gold-lo
-/// (#7B5A37 is hsl(31, 38%, 35%), which is the h=32 swatch here to within a
-/// rounding step). Lightness is solved per hue rather than held constant,
-/// because at fixed HSL lightness the same band swings contrast from 4.7:1 down
-/// to 3.2:1 as it turns olive. Measured against gold-hi these six run 4.04:1 to
-/// 4.22:1, and the design system's own gold-lo pairing measures 4.04:1, so no
-/// swatch is worse than the one already shipped. Against the page they run
-/// ~2.9:1, enough for the disc to read as a shape on an empty row.
+/// So: the same disc, rotated through a 30-degree hue band centred on gold-lo.
+/// Lightness is solved per hue rather than held constant, because at fixed HSL
+/// lightness a hue band swings contrast by more than a point as it turns.
+///
+/// REBUILT when the palette moved from gold to violet. gold-lo is #7C3AED now,
+/// hsl(262, 83%, 58%), so the band re-centred from hue 32 to hue 262. Leaving
+/// the old olive swatches would have put a warm disc beside a violet ticker on
+/// every logo-less row, which is the exact clash the palette change was for.
+///
+/// The CONSTRAINT was carried over rather than the numbers: each swatch is
+/// solved to sit near 4.1:1 against gold-hi, and these six measure 4.06:1 to
+/// 4.17:1 where the old six ran 4.04:1 to 4.22:1. Against the page they run
+/// 3.22:1 to 3.30:1, up from ~2.9:1, so the disc reads at least as well as it
+/// did on an empty row.
 ///
 /// hsl() rather than hex so the relationship between the swatches is legible in
 /// the source instead of being six unrelated constants.
 const TINTS = [
-  "hsl(14, 38%, 39%)",
-  "hsl(20, 38%, 37%)",
-  "hsl(26, 38%, 36%)",
-  "hsl(32, 38%, 34%)",
-  "hsl(38, 38%, 33%)",
-  "hsl(44, 38%, 31%)",
+  "hsl(247, 55%, 57%)",
+  "hsl(253, 55%, 56%)",
+  "hsl(259, 55%, 55%)",
+  "hsl(265, 55%, 54%)",
+  "hsl(271, 55%, 52%)",
+  "hsl(277, 55%, 51%)",
 ];
 
 /// FNV-1a. Any stable hash does; this one is four lines and has no dependency.

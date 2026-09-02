@@ -393,8 +393,8 @@ const TICK_CSS = `
   to { color: #B1B1A9; background-color: rgba(229, 139, 114, 0); }
 }
 @keyframes ark-tick-flat {
-  from { color: #C89848; background-color: rgba(200, 152, 72, 0.18); }
-  to { color: #B1B1A9; background-color: rgba(200, 152, 72, 0); }
+  from { color: #A78BFA; background-color: rgba(167, 139, 250, 0.18); }
+  to { color: #B1B1A9; background-color: rgba(167, 139, 250, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ark-tick { animation: none; }
