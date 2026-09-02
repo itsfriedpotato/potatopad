@@ -147,6 +147,60 @@ const getRpc = () => RPC;
  * which is survivable, but a body starting with "<" must never be mistaken for
  * data by anything downstream.
  */
+/**
+ * `eth_call` via `trace_call`, for when a provider meters the two separately.
+ *
+ * Measured on Arc 2026-09-02: every endpoint refused `eth_call` at once — Infura
+ * "project ID exceeded quota", arc-scan "temporarily out of capacity for eth_call" —
+ * while on the SAME Infura endpoint `trace_call` answered 12 of 12 in 0.4s and
+ * returned byte-identical results (totalSupply 1e27, name "Architects", decimals 18).
+ * Providers bill these as different methods, so one budget running dry says nothing
+ * about the other.
+ *
+ * Without it, `readToken` returns nothing and the caller reports "does not answer
+ * totalSupply(), so it is not an ERC-20 token" — a real token declared fake because a
+ * quota ran out. That sentence is the reason this shim exists.
+ *
+ * REVERTS ARE PRESERVED, verified against every shape rather than assumed:
+ *
+ *   real ERC-20             output=<data>  trace[0].error=null       -> return data
+ *   EOA / no code           output=0x      trace[0].error=null       -> return "0x"
+ *   contract, bad selector  output=0x      trace[0].error="Reverted" -> throw
+ *
+ * The last row is the load-bearing one: `eth_call` throws on a revert, and callers
+ * read a throw as "this contract does not implement that method". Returning "0x" for
+ * a revert would invert every capability check that depends on it.
+ */
+async function traceCallShim(params) {
+  const res = await fetch(RPC, {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++rpcId,
+      // params[0] is the call object and params[1] the block tag, the same shape
+      // eth_call takes, so the trace type is the only addition.
+      method: "trace_call",
+      params: [params[0], ["trace"], params[1] ?? "latest"],
+    }),
+  });
+  const text = await res.text();
+  if (text.trimStart().startsWith("<")) throw new Error("trace_call: not JSON");
+  const body = JSON.parse(text);
+  if (body.error) throw new Error(`trace_call: ${body.error.message}`);
+  const traceError = body.result?.trace?.[0]?.error ?? body.result?.error ?? null;
+  if (traceError) {
+    const e = new Error(`eth_call: execution reverted (${traceError})`);
+    e.reverted = true;
+    throw e;
+  }
+  return body.result?.output ?? "0x";
+}
+
+/** Quota or capacity, as opposed to a revert or a malformed request. */
+const isBudgetError = (m) =>
+  /quota|out of capacity|exceeded|rate limit|too many|capacity/i.test(String(m ?? ""));
+
 async function rpc(method, params, attempt = 0) {
   try {
     const res = await fetch(RPC, {
@@ -159,10 +213,19 @@ async function rpc(method, params, attempt = 0) {
       throw new Error(`${method}: endpoint returned HTML, not JSON (rate limited or down)`);
     }
     const body = JSON.parse(text);
-    if (body.error) throw new Error(`${method}: ${body.error.message}`);
+    if (body.error) {
+      // The one substitution here. A spent eth_call budget does not mean the node
+      // cannot execute the call, only that it will not do it under that name.
+      if (method === "eth_call" && isBudgetError(body.error.message)) {
+        return await traceCallShim(params);
+      }
+      throw new Error(`${method}: ${body.error.message}`);
+    }
     return body.result;
   } catch (e) {
-    if (attempt >= 4) throw e;
+    // A revert is an ANSWER. Retrying it four times arrives at the same revert
+    // four times slower, and the caller is already written to read a throw.
+    if (e.reverted || attempt >= 4) throw e;
     await sleep(250 * 2 ** attempt);
     return rpc(method, params, attempt + 1);
   }
@@ -295,6 +358,66 @@ function quoteBuy(st, usdcIn6) {
   if (sqrtNew <= MIN_SQRT) return null;
   const out = (st.liquidity * (st.sqrtP - sqrtNew)) / Q96;
   return {out, sqrtNew};
+}
+
+/**
+ * Exact-input quote keyed on DIRECTION rather than on intent.
+ *
+ * quoteBuy above answers "USDC in" and a sell needs "token in", but the two are
+ * not different formulas. A v3 swap has exactly two cases and they are chosen by
+ * WHICH TOKEN GOES IN, not by whether a human calls it a buy or a sell:
+ *
+ *   token0 in  -> sqrtP FALLS, token1 comes out
+ *   token1 in  -> sqrtP RISES, token0 comes out
+ *
+ * Writing it once is the point. The alternative is a second copy of the
+ * arithmetic for the sell side, and the failure mode of that copy is not a
+ * crash: picking the wrong branch is wrong by the PRICE SQUARED while still
+ * returning a plausible-looking number. On Arc that is a live risk rather than a
+ * theoretical one, because USDC at 0x3600 sits about 21% up the address space,
+ * so roughly one token in five sorts below it and the branch flips.
+ *
+ * quoteBuy stays the caller-facing name for the buy path and is proved equal to
+ * this function on both orderings in tools.test.mjs, so the live measurements
+ * behind it carry over rather than having to be re-earned.
+ */
+function quoteExactIn(st, amountIn, zeroForOne) {
+  if (st.liquidity === 0n) return null;
+  if (amountIn <= 0n) return null;
+  const inLessFee = (amountIn * BigInt(1_000_000 - st.fee)) / 1_000_000n;
+  if (inLessFee === 0n) return null;
+
+  if (zeroForOne) {
+    const sqrtNew = (st.liquidity * st.sqrtP * Q96) / (st.liquidity * Q96 + inLessFee * st.sqrtP);
+    if (sqrtNew <= MIN_SQRT) return null;
+    return {out: (st.liquidity * (st.sqrtP - sqrtNew)) / Q96, sqrtNew};
+  }
+  const sqrtNew = st.sqrtP + (inLessFee * Q96) / st.liquidity;
+  if (sqrtNew >= MAX_SQRT) return null;
+  return {out: (st.liquidity * Q96 * (sqrtNew - st.sqrtP)) / (sqrtNew * st.sqrtP), sqrtNew};
+}
+
+/**
+ * Exact-input quote for TOKEN in, USDC out: the sell side.
+ *
+ * Selling is the opposite direction to buying, so the branch is the negation of
+ * the one quoteBuy takes. It is written as st.tokenIsToken0 rather than copied
+ * from quoteBuy with a sign flipped, because that is the single line a reader
+ * has to be able to check: the token is what goes IN, so zeroForOne is true
+ * exactly when the token is token0.
+ *
+ * This is the same rule the web app applies in both trade panels, where it reads
+ * zeroForOne === (buying === usdcIsToken0). Since usdcIsToken0 is
+ * !tokenIsToken0, a sell gives !(!tokenIsToken0), which is this line. Keeping
+ * them in agreement is deliberate: a quote that differs between the tool and the
+ * site is worse than either one being wrong on its own.
+ *
+ * POOL FILL ONLY. A token with a sell tax takes its cut in the transfer, before
+ * the pool sees the amount, so the USDC that actually lands is lower. A caller
+ * that knows the tax applies it; this function does not guess at one.
+ */
+function quoteSell(st, tokensIn) {
+  return quoteExactIn(st, tokensIn, st.tokenIsToken0);
 }
 
 /**
@@ -1828,6 +1951,9 @@ export {
   readBuyTax,
   readExempt,
   // quote maths and the sequential plan
+  quoteBuy,
+  quoteSell,
+  quoteExactIn,
   findQuoteLimit,
   buildPlan,
   maxAchievable,

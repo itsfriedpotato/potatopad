@@ -31,7 +31,9 @@
  * SHOWS. That is the whole product. It is not anonymity: the wallets are funded
  * from one address, in one sequence, in identical amounts, which is about as
  * legible a pattern as on-chain analysis gets. tools/holders.mjs will draw it
- * for you.
+ * for you. --hops inserts single-use wallets and real waiting time between the
+ * funder and each recipient; that changes the shape of the funding graph, not
+ * its root, and this paragraph stays true with it on.
  *
  * WHAT THIS TOOL CANNOT KNOW, and says so in every run rather than here
  *
@@ -393,6 +395,49 @@ function writeFleet(file, fleet) {
     : "mode 0600: owner read/write only.";
 }
 
+// --------------------------------------------------------------- hops file --
+
+/**
+ * Where the single-use intermediate wallets for --hops are recorded.
+ *
+ * A hop wallet is created in memory and funded seconds later. If the process
+ * dies anywhere in that chain — Ctrl+C during a wait, a killed terminal, a
+ * power cut — whatever the hop still holds is stranded unless its key exists
+ * somewhere, and "somewhere" that git can publish is the one place it must not
+ * be. So hop keys go through the exact treatment the fleet file gets: the same
+ * gitignore proof BEFORE the first write, the same 0600, the same warning.
+ *
+ * The file is append-only within a run and is NOT deleted afterwards. Deleting
+ * it would re-create the stranding risk it exists to prevent; the user deletes
+ * it once they have checked the hops are empty.
+ */
+function hopsFileFor(fleetFile) {
+  return fleetFile.replace(/\.json$/i, "") + ".hops.json";
+}
+
+/** Append one chain's hop keys, before the first transfer that needs them. */
+function recordHops(file, entries) {
+  assertGitIgnored(file);
+  let existing = [];
+  if (fs.existsSync(file)) {
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (e) {
+      throw new Error(`${file} exists but is not readable JSON: ${e.message}`);
+    }
+    if (!Array.isArray(raw.hops)) throw new Error(`${file} holds no hops array`);
+    existing = raw.hops;
+  }
+  const body =
+    JSON.stringify(
+      {warning: FLEET_WARNING, updatedAt: new Date().toISOString(), hops: [...existing, ...entries]},
+      null,
+      2
+    ) + "\n";
+  fs.writeFileSync(file, body, {mode: 0o600});
+}
+
 // ------------------------------------------------------------ wallet count --
 
 /**
@@ -534,6 +579,7 @@ function renderPlan(v) {
     fleetFile, fleet, rows, planN, plan1, compare, maxOut,
     gasPrice, gasBuffer6, gasNote, transferGas, transferSource,
     funder, funderBal6, funderGas6, fundTotal6, sendCount, limit, maxRowPct,
+    fundOut6, hops, hopDelays, hopGas6, hopFile, totalHopWait,
   } = v;
   const L = console.log;
 
@@ -702,6 +748,11 @@ function renderPlan(v) {
     `${planN.cumPctSupply.toFixed(2)}%.`);
   L(`  It does NOT buy anonymity. One funder, one sequence, ${count} near-identical amounts is`);
   L(`  a pattern; node tools/holders.mjs ${tok.address} will draw it.`);
+  if (hops > 0) {
+    L(`  --hops puts ${hops} single-use wallet(s) and waiting time between the funder and each`);
+    L(`  recipient. The amounts stop being identical and the timing stops being one burst, but`);
+    L(`  every chain still starts at the same funder address: the graph still has one root.`);
+  }
 
   // ---- 4. funding ---------------------------------------------------------
   L("");
@@ -722,12 +773,12 @@ function renderPlan(v) {
         fmtUsd6(r.usdcIn6).padStart(FW) +
         fmtUsd6(r.need6).padStart(FW) +
         (r.address ? fmtUsd6(r.balance6) : "-").padStart(FW) +
-        (r.send6 === 0n ? "-" : fmtUsd6(r.send6)).padStart(FW) +
+        (r.funderSend6 === 0n ? "-" : fmtUsd6(r.funderSend6)).padStart(FW) +
         (r.unpriced ? "  UNPRICED" : "")
     );
   }
   L("  " + "-".repeat(fhead.length - 2));
-  L("  " + "TOTAL TO SEND".padEnd(16) + "".padStart(FW) + "".padStart(FW) + "".padStart(FW) + fmtUsd6(fundTotal6).padStart(FW));
+  L("  " + "TOTAL TO SEND".padEnd(16) + "".padStart(FW) + "".padStart(FW) + "".padStart(FW) + fmtUsd6(fundOut6).padStart(FW));
   // A row is unpriced exactly when the plan stopped before reaching it, so its
   // buy amount is not small, it is ABSENT. Without this marker such a row shows
   // a SEND of the bare gas buffer and reads like a cheap wallet rather than an
@@ -738,13 +789,29 @@ function renderPlan(v) {
     L(`  quoted, so their SEND is the gas buffer and NOTHING ELSE, and TOTAL TO SEND is not`);
     L(`  the cost of the target. --fund refuses while the plan stops short.`);
   }
+  if (hops > 0) {
+    const hopExtra6 = fundOut6 - fundTotal6;
+    L("");
+    L(`  HOPS. Each SEND goes funder -> ${hops === 1 ? "one single-use wallet" : `${hops} single-use wallets`} -> the`);
+    L(`  recipient, waiting ${hopDelays.map(fmtWait).join(", then ")} before each onward send. SEND is`);
+    L(`  the recipient's top-up plus ${fmtUsd6(hopGas6, 4)} of gas per hop: a hop pays for its own`);
+    L(`  onward send out of what arrives and keeps the safety-multiple change. That change is`);
+    L(`  the ${fmtUsd6(hopExtra6, 4)} between TOTAL TO SEND and what recipients receive, and this tool`);
+    L(`  does not sweep it back.`);
+    L(`  At ${sendCount} chain(s) to fund, about ${fmtWait(totalHopWait)} of waiting is built into the`);
+    L(`  --fund run. Hop keys are appended to ${hopFile}`);
+    L(`  BEFORE a chain's first transfer, so a run interrupted mid-chain is recoverable:`);
+    L(`  re-running --fund tops the recipient up from the funder (it does not resume the`);
+    L(`  chain), and whatever sat in the hop wallets is moved with those keys, by hand.`);
+    L(`  Delete the file once the hops are empty.`);
+  }
   L("");
   L(`  Funder ${funder ? checksum(funder) : "(none given: pass --funder 0x.. to check its balance)"}`);
   if (funder) {
-    const need = fundTotal6 + funderGas6;
+    const need = fundOut6 + funderGas6;
     L(
       `    holds ${fmtUsd6(funderBal6)}   needs ${fmtUsd6(need)} ` +
-        `(${fmtUsd6(fundTotal6)} to send + ${fmtUsd6(funderGas6, 4)} for the ${sendCount} transfer(s) ` +
+        `(${fmtUsd6(fundOut6)} to send${hops > 0 ? ", hop gas included," : ""} + ${fmtUsd6(funderGas6, 4)} for the ${sendCount} transfer(s) ` +
         `it actually sends)`
     );
     if (funderBal6 < need) {
@@ -791,6 +858,10 @@ function renderPlan(v) {
   L(`     each wallet against fresh state. If the price drifts up in between, every wallet`);
   L(`     is underfunded and needs a top-up before it can buy. Fund with headroom, or fund`);
   L(`     and buy close together.`);
+  if (hops > 0) {
+    L(`     --hops stretches that window by design: the last chain finishes about`);
+    L(`     ${fmtWait(totalHopWait)} after the first starts.`);
+  }
   if (!buyTax.known) L(`  5. Whether this token taxes buys, so the fleet may land under target.`);
 
   // ---- 6. next ------------------------------------------------------------
@@ -907,18 +978,18 @@ async function runCheck(file, tokenArg) {
 // ------------------------------------------------------------------- fund ---
 
 /**
- * Send the funding transfers, sequentially, stopping on the first failure.
+ * Send one plain native transfer and wait for its receipt.
  *
- * The key is read from the environment and never printed. It does reach `cast`
- * in argv, which is where it is visible in a process listing; that is the same
- * trade supply-buy.mjs makes, for the same reason, and a foundry keystore
- * avoids it. Everything this function prints goes through `redactKeys`.
+ * The key reaches `cast` in argv, which is where it is visible in a process
+ * listing; that is the same trade supply-buy.mjs makes, for the same reason,
+ * and a foundry keystore avoids it. `keyShown` is what the printed command
+ * shows instead of the key: an env var NAME for the funder, a hops-file label
+ * for an intermediate wallet. Everything this prints goes through `redactKeys`.
  */
-function fundOne(to, amount6, keyEnv, label) {
+function sendNative(to, amount6, key, keyShown, label) {
   const wei = (amount6 * USDC_SCALE).toString();
-  const key = process.env[keyEnv];
   const args = ["send", to, "--value", wei, "--rpc-url", getRpc(), "--private-key", key, "--json"];
-  const shown = ["send", to, "--value", wei, "--rpc-url", getRpc(), "--private-key", `"$${keyEnv}"`];
+  const shown = ["send", to, "--value", wei, "--rpc-url", getRpc(), "--private-key", keyShown];
   console.log(`    cast ${shown.join(" ")}`);
   const res = spawnSync("cast", args, {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]});
   if (res.error) throw new Error(`${label}: could not run cast: ${redactKeys(String(res.error.message))}`);
@@ -938,6 +1009,31 @@ function fundOne(to, amount6, keyEnv, label) {
     throw new Error(`${label}: transfer reverted (${receipt.transactionHash})`);
   }
   return receipt;
+}
+
+// --------------------------------------------------------------- waiting ----
+
+const MIN = 60_000;
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+function fmtWait(minutes) {
+  if (minutes >= 60) {
+    const m = Math.round(minutes);
+    return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+  }
+  return `${minutes}m`;
+}
+
+/**
+ * The wait between a hop being funded and its onward send. Said out loud with
+ * the clock time it ends, because a silent 5-minute process looks exactly like
+ * a hung one.
+ */
+async function pause(minutes, what) {
+  if (!(minutes > 0)) return;
+  const back = new Date(Date.now() + minutes * MIN);
+  console.log(`    waiting ${fmtWait(minutes)} before ${what} (back at ${back.toTimeString().slice(0, 8)})…`);
+  await sleep(minutes * MIN);
 }
 
 // ------------------------------------------------------------------- main ---
@@ -963,11 +1059,20 @@ function usage() {
       "  --fund          send the funding transfers. Requires --max-usdc and",
       `                  ${FUNDER_KEY_ENV} in the environment.`,
       "  --check         report what the fleet holds now. Takes an optional --token.",
+      "  --require-funded  exit 1 if any wallet in the plan still needs funding,",
+      "                  naming which and by how much. A launch preflight; sends",
+      "                  nothing. Exits 0 when every wallet holds its buy plus the gas buffer.",
       "",
       "options:",
       "  --file PATH     fleet file (default ../.wallet-fleet.json beside this tool)",
       "  --max-usdc N    total dollar ceiling on --fund. Required by it.",
       "  --funder 0x..   the funding wallet. Its key is never read except by --fund.",
+      "  --hops N        fund through N single-use intermediate wallets per recipient",
+      "                  instead of directly (default 0). Hop keys are appended to a",
+      "                  *.hops.json file beside the fleet file BEFORE that chain's",
+      "                  first transfer, so an interrupted run is recoverable.",
+      "  --hop-delay M   minutes to wait before each hop's onward send: one value,",
+      '                  or one per hop ("3,5"). Default 3.',
       "  --rpc URL       (default $ARC_RPC_URL)",
       "  --fee N         force a pool fee tier",
       "  --buy-tax-bps N override the on-chain buy tax read",
@@ -1048,6 +1153,41 @@ async function main() {
         `on Arc, so a wallet funded with no buffer cannot pay for its own swap.`
     );
   }
+
+  // The hop chain. --hops 0 (the default) is the direct funder -> recipient
+  // transfer. Each hop is a fresh single-use wallet that pays for its own
+  // onward send out of what arrives, which is why a hopped SEND is larger than
+  // the recipient's top-up by one hop-gas amount per hop. The delays are the
+  // whole point of the feature, so they default to a real wait rather than 0.
+  let hops = 0;
+  if (has("--hops")) {
+    const raw = flag("--hops", "");
+    if (raw === "") throw new Error("--hops needs a value: a whole number from 0 to 8");
+    hops = Number(raw);
+    if (!(Number.isInteger(hops) && hops >= 0 && hops <= 8)) {
+      throw new Error(`--hops must be a whole number from 0 to 8 (got ${raw})`);
+    }
+  }
+  const hopDelayArg = has("--hop-delay") ? flag("--hop-delay", "") : null;
+  if (hopDelayArg !== null && hops === 0) {
+    throw new Error("--hop-delay needs --hops: with no intermediate wallets there is nothing to wait between");
+  }
+  const hopDelays = (() => {
+    if (hops === 0) return [];
+    const rawParts = (hopDelayArg ?? "3").split(",").map((x) => x.trim());
+    if (rawParts.some((x) => x === "")) {
+      throw new Error(`--hop-delay has an empty entry (got ${JSON.stringify(hopDelayArg)})`);
+    }
+    const parts = rawParts.map(Number);
+    if (parts.some((m) => !Number.isFinite(m) || m < 0)) {
+      throw new Error(`--hop-delay entries must be minutes, zero or more (got ${hopDelayArg})`);
+    }
+    if (parts.length === 1) return new Array(hops).fill(parts[0]);
+    if (parts.length !== hops) {
+      throw new Error(`--hop-delay gives ${parts.length} wait(s) but --hops is ${hops}: one value, or one per hop`);
+    }
+    return parts;
+  })();
 
   const chainId = Number(BigInt(await rpc("eth_chainId", [])));
   if (chainId !== CHAIN_ID) {
@@ -1447,6 +1587,20 @@ async function main() {
   const sendCount = rows.filter((r) => r.send6 > 0n).length;
   const funderGas6 = ceilDiv(BigInt(sendCount) * transferGas * gasPrice * GAS_SAFETY_MULT, USDC_SCALE);
 
+  // A hopped transfer pays for its own onward send out of what arrives, so the
+  // funder's SEND carries the recipient's top-up PLUS one hop-gas amount per
+  // intermediate wallet. Hop i then holds exactly enough to send the rest on
+  // and pay its own gas, and keeps the safety-multiplier change, which this
+  // tool does not sweep back. With --hops 0 every funderSend6 equals send6 and
+  // fundOut6 IS fundTotal6, so the direct path is unchanged.
+  const hopGas6 = ceilDiv(transferGas * gasPrice * GAS_SAFETY_MULT, USDC_SCALE);
+  for (const r of rows) {
+    r.funderSend6 = r.send6 > 0n ? r.send6 + BigInt(hops) * hopGas6 : 0n;
+  }
+  const fundOut6 = fundTotal6 + BigInt(sendCount) * BigInt(hops) * hopGas6;
+  const hopFile = hops > 0 ? hopsFileFor(file) : null;
+  const totalHopWait = sendCount * hopDelays.reduce((a, b) => a + b, 0);
+
   let funderBal6 = 0n;
   if (funderArg) funderBal6 = BigInt(await rpc("eth_getBalance", [funderArg, "latest"])) / USDC_SCALE;
 
@@ -1463,10 +1617,31 @@ async function main() {
     fleetFile: file, fleet, rows, planN, plan1, compare, maxOut,
     gasPrice, gasBuffer6, gasNote, transferGas, transferSource,
     funder: funderArg, funderBal6, funderGas6, fundTotal6, sendCount, limit, maxRowPct,
+    fundOut6, hops, hopDelays, hopGas6, hopFile, totalHopWait,
     echoArgs,
   });
 
-  if (!has("--fund")) return;
+  if (!has("--fund")) {
+    // --require-funded turns the plan into a launch preflight with an exit
+    // code: 0 when every wallet in the plan already holds its buy plus the gas
+    // buffer, 1 naming who is short and by how much. Nothing is sent either
+    // way. launch.mjs gates on this before it will deploy.
+    if (has("--require-funded")) {
+      const short = rows.filter((r) => r.send6 > 0n);
+      if (short.length > 0) {
+        console.log(`  NOT FUNDED: ${short.length} wallet(s) still need ${fmtUsd6(short.reduce((s, r) => s + r.send6, 0n))} in total:`);
+        for (const r of short) {
+          console.log(`    ${r.label} ${r.address ?? "(not created)"}  short ${fmtUsd6(r.send6)}`);
+        }
+        // exitCode, not process.exit: a hard exit here, with fetch sockets still draining,
+        // trips a libuv assertion on win32 that reads like a crash mid-preflight.
+        process.exitCode = 1;
+      } else {
+        console.log(`  FUNDED: every wallet in this plan holds its buy plus the gas buffer.`);
+      }
+    }
+    return;
+  }
 
   // ---- fund ---------------------------------------------------------------
   //
@@ -1512,34 +1687,88 @@ async function main() {
         `double-counting its gas and the ceiling. Remove it from the fleet or fund from another wallet.`
     );
   }
-  if (fundTotal6 > maxUsdc6) {
-    throw new Error(`--fund refused: the transfers total ${fmtUsd6(fundTotal6)}, over the ${fmtUsd6(maxUsdc6)} ceiling`);
+  if (fundOut6 > maxUsdc6) {
+    throw new Error(
+      `--fund refused: the transfers total ${fmtUsd6(fundOut6)}${hops > 0 ? " with hop gas included" : ""}, ` +
+        `over the ${fmtUsd6(maxUsdc6)} ceiling`
+    );
   }
-  const funderNeed = fundTotal6 + funderGas6;
+  const funderNeed = fundOut6 + funderGas6;
   const liveFunder6 = BigInt(await rpc("eth_getBalance", [funder, "latest"])) / USDC_SCALE;
   if (liveFunder6 < funderNeed) {
     throw new Error(
       `--fund refused: funder holds ${fmtUsd6(liveFunder6)} and needs ${fmtUsd6(funderNeed)} ` +
-        `(${fmtUsd6(fundTotal6)} to send plus ${fmtUsd6(funderGas6, 4)} for its own transfers)`
+        `(${fmtUsd6(fundOut6)} to send plus ${fmtUsd6(funderGas6, 4)} for its own transfers)`
     );
   }
 
   console.log(
-    `  FUNDING. Ceiling ${fmtUsd6(maxUsdc6)}, sending ${fmtUsd6(fundTotal6)} across ${sendCount} transfer(s).`
+    `  FUNDING. Ceiling ${fmtUsd6(maxUsdc6)}, sending ${fmtUsd6(fundOut6)} across ${sendCount} chain(s)` +
+      (hops > 0
+        ? `, ${hops} hop(s) each, about ${fmtWait(totalHopWait)} of waiting. Keep this process alive.`
+        : ".")
   );
+  const funderKey = process.env[FUNDER_KEY_ENV];
   let sent = 0n;
   for (const r of rows) {
     if (r.send6 === 0n) {
       console.log(`\n  ${r.label} ${checksum(r.address)}: already holds ${fmtUsd6(r.balance6)}, nothing to send.`);
       continue;
     }
-    console.log(`\n  ${r.label} ${checksum(r.address)}  ${fmtUsd6(r.send6)}`);
-    const rc = fundOne(r.address, r.send6, FUNDER_KEY_ENV, `wallet ${r.label}`);
+    if (hops === 0) {
+      console.log(`\n  ${r.label} ${checksum(r.address)}  ${fmtUsd6(r.send6)}`);
+      const rc = sendNative(r.address, r.send6, funderKey, `"$${FUNDER_KEY_ENV}"`, `wallet ${r.label}`);
+      sent += r.send6;
+      console.log(`    done ${rc.transactionHash}`);
+      continue;
+    }
+    // A hopped chain. The keys are on disk BEFORE the first transfer points at
+    // them: after this write there is no window in which a funded hop exists
+    // whose key does not.
+    const chain = [];
+    for (let i = 0; i < hops; i++) chain.push(newWallet(`${r.label}-hop${i + 1}`));
+    recordHops(
+      hopFile,
+      chain.map((w, i) => ({
+        recipient: r.address,
+        hop: i + 1,
+        of: hops,
+        label: w.label,
+        address: w.address,
+        privateKey: w.privateKey,
+        createdAt: new Date().toISOString(),
+      }))
+    );
+    console.log(
+      `\n  ${r.label} ${checksum(r.address)}  ${fmtUsd6(r.send6)} via ` +
+        chain.map((w) => w.address.slice(0, 10) + "…").join(" -> ")
+    );
+    const rc0 = sendNative(
+      chain[0].address, r.funderSend6, funderKey, `"$${FUNDER_KEY_ENV}"`, `wallet ${r.label} (funder -> hop 1)`
+    );
+    console.log(`    done ${rc0.transactionHash}`);
+    for (let i = 0; i < hops; i++) {
+      const last = i === hops - 1;
+      const dest = last ? r.address : chain[i + 1].address;
+      // What this hop sends on: the recipient's top-up plus the gas every
+      // REMAINING hop needs. Its own send is paid out of what it keeps back.
+      const amount6 = r.send6 + BigInt(hops - i - 1) * hopGas6;
+      await pause(hopDelays[i], last ? `hop ${i + 1} -> ${r.label}` : `hop ${i + 1} -> hop ${i + 2}`);
+      const rc = sendNative(
+        dest, amount6, chain[i].privateKey, `<${chain[i].label} key, in ${path.basename(hopFile)}>`,
+        `wallet ${r.label} hop ${i + 1}`
+      );
+      console.log(`    done ${rc.transactionHash}`);
+    }
     sent += r.send6;
-    console.log(`    done ${rc.transactionHash}`);
   }
   console.log("");
   console.log(`  sent ${fmtUsd6(sent)} across ${sendCount} wallet(s)`);
+  if (hops > 0) {
+    console.log(`  hop keys: ${hopFile}`);
+    console.log(`  Check the hops are empty, then delete that file. They keep the gas change;`);
+    console.log(`  this tool does not sweep it.`);
+  }
   console.log(`  node tools/wallets.mjs --check --token ${tok.address} --file ${shPath(file)}`);
   console.log("");
 }
