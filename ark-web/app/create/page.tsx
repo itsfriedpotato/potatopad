@@ -511,8 +511,25 @@ export default function CreatePage() {
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({...f, [key]: value}));
 
+  /// The three shares must sum to EXACTLY 10000bps or `launch` reverts, and the
+  /// old setter let them sum to 300%. That is a validation error the creator can
+  /// only fix by arithmetic, discovered after filling the whole form.
+  ///
+  /// So the slider being moved is capped at whatever is left. It cannot push the
+  /// total over 100, which makes the remaining error one-directional: the only
+  /// way to be wrong is to be UNDER, and "Total allocation must be 100%" then
+  /// names a gap the creator can see rather than an overflow they have to hunt.
+  ///
+  /// The other two are deliberately NOT rebalanced. Silently moving a slider the
+  /// creator did not touch is how a fee split ends up somewhere nobody chose.
   const setAlloc = (key: keyof Alloc, value: number) =>
-    setForm((f) => ({...f, alloc: {...f.alloc, [key]: value}}));
+    setForm((f) => {
+      const others = (Object.keys(f.alloc) as (keyof Alloc)[])
+        .filter((k) => k !== key)
+        .reduce((sum, k) => sum + f.alloc[k], 0);
+      const headroom = Math.max(0, 100 - others);
+      return {...f, alloc: {...f.alloc, [key]: Math.min(value, headroom)}};
+    });
 
   /// Object URLs are revoked here rather than in an effect cleanup: React
   /// StrictMode runs mount cleanups immediately in dev, which would revoke a
@@ -975,14 +992,19 @@ export default function CreatePage() {
               creator actually decides in. */}
           <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Rates</h3>
           <div className="space-y-6">
+            {/* 0.01, not 0.1. The contract stores BASIS POINTS, so 1.25% is
+                125bps and exactly representable; a 0.1 step was the UI inventing
+                a coarser unit than the chain has and silently rounding 1.25 up
+                to 1.3. `decimals` is what actually rounds - see SliderField's
+                commit() - so both have to move together. */}
             <SliderField
               label="Buy tax"
               value={form.buyTax}
               onChange={(v) => set("buyTax", v)}
               min={MIN_TAX}
               max={MAX_TAX}
-              step={0.1}
-              decimals={1}
+              step={0.01}
+              decimals={2}
             />
             <SliderField
               label="Sell tax"
@@ -990,8 +1012,8 @@ export default function CreatePage() {
               onChange={(v) => set("sellTax", v)}
               min={MIN_TAX}
               max={MAX_TAX}
-              step={0.1}
-              decimals={1}
+              step={0.01}
+              decimals={2}
               hint="Best effort. Some routes leave nothing to charge against."
             />
           </div>
