@@ -41,7 +41,12 @@ export function Nav() {
     <header className="bg-nav border-b border-line">
       {/* The gutter steps: 40px is right beside a 1180px column and wrong on a
           390px phone, where it spends a fifth of the screen on nothing. */}
-      <div className="mx-auto flex h-[64px] max-w-[1180px] items-center gap-5 px-4 sm:h-[72px] sm:gap-10 sm:px-10">
+      {/* 76/92, up from 64/72. The mark went to 48/60 and left 6px of clearance
+          in the old bar, which does not read as centred - it reads as clipped,
+          because a circle touching a horizontal rule looks like it is being cut
+          by it even when it is not. Growing the BAR rather than shrinking the
+          mark keeps the logo the size it was asked to be. */}
+      <div className="mx-auto flex h-[76px] max-w-[1180px] items-center gap-5 px-4 sm:h-[92px] sm:gap-10 sm:px-10">
         <Link href="/" aria-label="Argus" className="flex shrink-0 items-center">
           {/* The mark is SQUARE now, so the intrinsic size has to be too: these
               two numbers are next/image's aspect ratio, not a display size, and
