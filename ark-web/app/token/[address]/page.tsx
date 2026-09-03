@@ -419,12 +419,13 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   // bottom of this card rather than replaced.
   const stats = [
     {
-      label: "Market cap",
-      // Fully diluted, and the note under the row says so. This is the live
-      // price against the entire supply, which counts tokens that have never
-      // moved - and an Argus launch mints the whole supply into one position on
-      // day one, so that is most of them.
-      value: pool?.marketCapUsdc6 ? formatCompactUsd(BigInt(pool.marketCapUsdc6)) : "Unavailable",
+      label: "Price",
+      // formatTokenPrice, never a formatter written for an 18dp value. This
+      // scale is USDC-6dp-units per whole token times 1e18, so dollars are 1e24
+      // down. The route's deleted PriceChart shipped a formatPrice that divided
+      // by 1e18, and feeding this value to that one renders a $0.0025 token as
+      // $2,515.01.
+      value: pool?.priceUsdc6X18 ? formatTokenPrice(pool.priceUsdc6X18) : "Unavailable",
     },
     {
       label: "Liquidity",
@@ -500,15 +501,23 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
           </div>
         </div>
 
+        {/* MARKET CAP is the headline, and price moved down into the stats row.
+            They swapped because they answer different questions and only one of
+            them is the question a reader arrives with. "$97.6K" says how big
+            this thing is; "$0.00009761" says almost nothing on its own, because
+            a per-token price is only meaningful against a supply, and supply is
+            a launch parameter a reader has not seen yet at this point on the
+            page. Two tokens at the same price can be a hundred times apart in
+            size.
+
+            Fully diluted, as it was in the row: the live price against the
+            entire supply, counting tokens that have never moved - and an Argus
+            launch mints the whole supply into one position on day one, so that
+            is most of them. */}
         <div className="ml-auto text-right">
-          <Eyebrow>Price</Eyebrow>
-          {/* formatTokenPrice, never a formatter written for an 18dp value.
-              This scale is USDC-6dp-units per whole token times 1e18, so
-              dollars are 1e24 down. The route's deleted PriceChart shipped a
-              formatPrice that divided by 1e18, and feeding this value to that
-              one renders a $0.0025 token as $2,515.01. */}
+          <Eyebrow>Market cap</Eyebrow>
           <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
-            {pool?.priceUsdc6X18 ? formatTokenPrice(pool.priceUsdc6X18) : "Unavailable"}
+            {pool?.marketCapUsdc6 ? formatCompactUsd(BigInt(pool.marketCapUsdc6)) : "Unavailable"}
           </p>
         </div>
       </header>
