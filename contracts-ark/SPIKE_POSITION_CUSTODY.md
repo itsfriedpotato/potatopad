@@ -623,9 +623,81 @@ both collects run through the identical shim on the identical fees, so whatever 
 it distorts equally. The 44,090-vs-55,685 *ordering* is more trustworthy than either absolute
 number.
 
-## 8. Claims in the brief: CONFIRMED and REFUTED
+## 8. Claims in the brief: CONFIRMED, REFUTED, UNTESTED
 
-PENDING
+> **RESTORED 2026-09-03 by the follow-on tax-hook spike.** This section was `PENDING` in the
+> committed file: it was written with a `str.replace` keyed on `"## 8. Claims in the prompt: …"`
+> while the heading read `"## 8. Claims in the brief: …"`, and **`str.replace` with no match
+> returns the string unchanged and raises nothing** — so the write "succeeded" and the section was
+> silently dropped. Every other section in that batch matched, which is why it went unnoticed.
+>
+> The content below is **re-verified against the chain on 2026-09-03**, not transcribed from the
+> commit message. Rows marked *(inherited)* were measured by the original run and not re-run.
+
+### 8.1 CONFIRMED
+
+| Claim | Measurement |
+|---|---|
+| Foundry: solc 0.8.24, optimizer 200, `evm_version` cancun, fuzz 512 | `foundry.toml` |
+| No `paris` pin, no Hardhat in `contracts-ark` | `foundry.toml`; no Hardhat config present |
+| "You will likely need `forge install` first" | there was **no `lib/` at all**; `make setup` installed forge-std + OZ 5.6.1 and nothing else |
+| `rpc.arc-scan.org` serves Arc | `eth_chainId` → **5042** (re-verified) |
+| head ~18,989,000 | 18,991,546 at first read; ~18,998,678 on 2026-09-03 (moves) |
+| archive state at 18,050,000 | `eth_getBalance` served there **and at 18,000,000** (re-verified: returns `2`) |
+| PoolManager `0x8366a3…` = 24,009 bytes | `cast code` @ 18,050,000 (re-verified) |
+| StateView `0xF33341…` = 3,531 bytes | `cast code` @ 18,050,000 (re-verified) |
+| V4Quoter `0x8Dc178…` = 6,118 bytes | `cast code` @ 18,050,000 (re-verified) |
+| Permit2 `0x000000…78BA3` = 9,152 bytes | `cast code` @ 18,050,000 (re-verified) |
+| PositionManager `name()` = "Uniswap v4 Positions NFT" | live call, verbatim (re-verified) |
+| Permit2 "caches its chain id as an immutable" | runtime code contains `PUSH32 0x…13b2` = **5042**, and **zero** occurrences of 4663's `0x1237` *(inherited)* |
+| 4663's addresses read as empty bytecode here | `0xbD216513…` → `0x`, against a nonsense-address control also `0x` (both re-verified) |
+| 11 `Initialize` logs in 171,000 blocks | **exactly 11** *(inherited)* |
+| 16 `ModifyLiquidity` logs | **exactly 16** *(inherited)* |
+| PositionManager accounts for exactly ONE of the 16 | **exactly 1** *(inherited)* |
+| Nine come from `0x44b1091…` | **exactly 9** *(inherited)* |
+| `0x44b1091…` has no `name()` | reverts, with `poolManager()` succeeding in the same run as the positive control *(inherited)* |
+| USDC mutation goes through node precompiles whose code is `0xef` | `0x1800…0000` → `0xef`; and re-etching `0xef` makes a USDC `transfer` fail *(inherited; re-exercised by the tax spike)* |
+| revm cannot execute them | the un-shimmed transfer fails and consumes the gas limit *(inherited; re-exercised)* |
+| `vm.deal` is not journaled; use `callAndRollBack` | followed for all expected-to-fail calls *(inherited)* |
+
+### 8.2 REFUTED
+
+**1. "eth_getLogs is capped at a 10,000-block range and a request for exactly 10,001 blocks is
+REJECTED."** — **Off by one.** Same endpoint, same address, base block 18,800,000:
+
+```
+  9,999  blocks: OK, 13 logs
+  10,000 blocks: OK, 13 logs
+  10,001 blocks: OK, 13 logs        <- the brief says this is rejected. It is not.
+  10,002 blocks: REJECTED -> "eth_getLogs is limited to a 10,000 range"
+```
+
+The node bounds `toBlock - fromBlock <= 10_000`, i.e. **10,001 blocks inclusive**.
+
+**2. "the node precompiles at `0x1800…0000-0005`"** — the `0xef` marker covers **far more than six
+addresses**. Every address probed under the `0x1800…` prefix returns `0xef` (`…0006`, `…0007`,
+`…000a`, `…0010`, `…0020`, `…00ff`), while the discriminating controls fire: `0x1801…0000` → `0x`,
+`0x1700…0000` → `0x`, `0xdead…dead` → `0x`. **Caught because a first negative control failed** —
+`0x1800…0009` was probed expecting `0x` and returned `0xef`. Consequence: **you cannot tell an
+implemented precompile from an unimplemented address by reading code.** This also refines
+`ArcPrecompiles`' own comment in `Fixtures.sol` and its `FIRST_UNMODELLED` constant.
+
+**3. The spike's own first Q1 gas measurement.** The direct model's collect is **44,090**, not the
+63,597 the instrumented build produced: two `int128`s packed into one storage slot cost 22,100 on
+the collect and **inverted the comparison against Q2's 55,685.** The probe was the expensive thing.
+
+### 8.3 UNTESTED — stated as untested rather than assumed
+
+- **"PoolManager, StateView and V4Quoter are BYTE-IDENTICAL to the same-named contracts on
+  Robinhood Chain 4663."** No 4663 endpoint was used. The Arc-side byte counts match the brief
+  exactly, which is consistent with the claim but is not the claim. **Not verified.**
+- **"UniversalRouter is at a different address on the two chains."** Verified for the
+  **PositionManager** address only (`0xbD216513…` → `0x`). One instance is not the pair.
+- **"the v4 import collision that constrains the sibling repo does NOT apply to you."** No v4
+  library was ever imported, so this was not exercised either way. A *different* toolchain
+  constraint was hit and is worth recording: `via_ir` is **not** enabled in this repo's
+  `foundry.toml`, and the Q2 test hit solc "stack too deep" as a single function. It was split
+  across private helpers rather than changing the build config.
 
 ## 9. RECOMMENDATION — my opinion, separated from the measurements above
 
