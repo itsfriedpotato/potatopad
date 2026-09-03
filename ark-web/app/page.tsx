@@ -248,20 +248,23 @@ export default async function BoardPage() {
             itself stays above the fold. A hero that fills the screen makes a
             launchpad look like a brochure. */}
         <div className="relative h-[180px] overflow-hidden rounded-[12px] border border-line sm:h-[215px] lg:h-[255px]">
-          {/* Framed on the subject, not on the frame. In this artwork the ark
-              runs from about 38% to 82% down the canvas and the meme procession
-              from about 70% to 97%, so the window is centred at 74%: low enough
-              to carry the whole gangplank line, high enough to keep the hull and
-              most of the roof.
+          {/* The artwork is a curve, not a painting.
+              
+              This was an oil painting of Noah's ark, inherited from the brand
+              this site used to be, and it was the last warm object left after
+              the palette went violet: the only orange thing on the page, which
+              read as an image someone forgot to swap rather than a choice.
 
-              It still clips the roof peak deliberately. Letting the hull run off
-              the top edge makes it read as bigger than the frame, where fitting
-              the whole roofline in shrinks the ark into a distant object with
-              sky above it.
+              What replaced it is a single hairline violet line that climbs
+              monotonically from the lower left and exits the right edge still
+              rising. It is the bonding curve a token actually travels, drawn as
+              a plotted instrument line, so it means something rather than
+              decorating. It also cannot date the way an illustration does.
 
-              The top third is storm sky and bare branches: atmosphere at full
-              size, empty grey in a short banner, and the first thing the crop
-              should spend.
+              object-CENTER, not the old 50%/74%. That offset existed to frame a
+              subject inside a tall canvas; the file is now pre-cut to this
+              band's own 4.3:1, so there is nothing left for the crop to aim at
+              and centring is the honest instruction. 2994KB -> 557KB with it.
 
               preload, not priority: priority is deprecated as of Next 16. */}
           <Image
@@ -270,11 +273,13 @@ export default async function BoardPage() {
             fill
             preload
             sizes="(max-width: 1180px) 100vw, 1100px"
-            className="object-cover object-[50%_74%]"
+            className="object-cover object-center"
           />
-          {/* The scrim runs across at desktop, where there is room to the left
-              of the ark, and turns to run up the frame on narrow screens, where
-              there is not and the type drops to the bottom instead. */}
+          {/* The scrim is much less load-bearing than it was: the plate is
+              near-black by construction now rather than a lit painting, so this
+              is holding the headline off a faint gradient instead of off a
+              sunlit hull. Kept, because the curve does brighten the lower band
+              and the subline crosses it on narrow screens. */}
           <div className="absolute inset-0 bg-gradient-to-t from-page/95 via-page/70 via-45% to-page/5 sm:bg-gradient-to-r sm:from-page/94 sm:via-page/40 sm:via-48% sm:to-transparent" />
           <div
             aria-hidden="true"
@@ -282,8 +287,10 @@ export default async function BoardPage() {
             style={{backgroundImage: HERO_GRAIN}}
           />
 
-            {/* Over the hull on the right, which is the one large flat passage in
-                the painting with nothing happening in it. Hidden below lg: under
+            {/* Over the right of the frame, where the curve is still low and the
+                plate is flat black. The curve rises INTO this corner and passes
+                behind the card, which is the one place the composition wants
+                something in front of it. Hidden below lg: under
                 about 1024px the headline and the card fight for the same band,
                 and the headline wins. Nothing is lost there, since the same
                 token is the first card on the board immediately below. */}
