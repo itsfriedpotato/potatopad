@@ -313,6 +313,7 @@ const ROUTES: {path: string; status: number; what: string}[] = [
   {path: "/launches", status: 200, what: "the launch manifest"},
   {path: "/create", status: 200, what: "the launch form"},
   {path: "/docs", status: 200, what: "the docs"},
+  {path: "/stats", status: 200, what: "the pad-wide stats"},
   {path: "/terms", status: 200, what: "the terms"},
   {path: "/privacy", status: 200, what: "the privacy notice"},
   {path: `/token/${NOWHERE}`, status: 200, what: "an Ark token page"},

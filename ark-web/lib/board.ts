@@ -29,6 +29,15 @@ export type BoardEntry = {
   boardingBps: number | null;
   /// The latched bond flag from the Portal, not an inference from the price.
   graduated: boolean;
+  /// The token's Uniswap pool, and which side of it the token sorted onto.
+  ///
+  /// Both are already read below to price the row, and both are exposed rather
+  /// than re-derived by whoever needs them next: lib/padStats.ts sums swap
+  /// volume and pool balances across every launch, and inferring the pool from
+  /// the factory or the orientation from an address comparison would be a
+  /// second answer to a question the launch record already answers.
+  pool: Address;
+  tokenIsToken0: boolean;
   /// A resolved https logo URL, or null. Null is the ordinary case: a creator
   /// may supply no art, and `logo()` is then the empty string.
   logo: string | null;
@@ -175,6 +184,8 @@ export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
           priceUsdc6X18: priceX18.toString(),
           boardingBps,
           graduated: bonded,
+          pool,
+          tokenIsToken0,
           logo: resolveLogo(logoUri),
         };
       } catch {
