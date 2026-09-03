@@ -486,11 +486,11 @@ export function AdvancedChart({
   }, [token]);
 
   /* --- 2. Theme -------------------------------------------------------- */
-  // Watch the attribute, not storage. The toggle's third state is "system",
-  // which follows prefers-color-scheme live with nothing written to
-  // localStorage, so a storage listener would sit silent through an OS theme
-  // change while the rest of the page moved. [data-theme] on <html> is the one
-  // place every path ends up, so it is the only thing worth observing.
+  // Watch the attribute, not storage. A storage listener does not fire in the
+  // tab that made the write, so the toggle sitting in this same page would move
+  // every other colour on screen and leave the chart behind. [data-theme] on
+  // <html> is the one place every path ends up, so it is the only thing worth
+  // observing.
   //
   // The first setTheme is not redundant with the initial state: the blocking
   // script in <head> has already stamped the attribute by the time this runs,

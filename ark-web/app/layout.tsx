@@ -20,15 +20,16 @@ export const metadata: Metadata = {
 /// inline script is the only thing that runs early enough.
 ///
 /// It only ever ADDS data-theme="light" or leaves the attribute off, because
-/// dark is the absence of it. The storage key must match KEY in
-/// components/ThemeToggle.tsx, and missing or unrecognised values mean "follow
-/// the OS", which is why the toggle stores "system" by deleting the key.
+/// dark is the absence of it. Dark is also the DEFAULT rather than a fallback:
+/// the OS preference is not consulted at all, so a visitor who has never
+/// touched the toggle gets dark on a light desktop, deliberately. The storage
+/// key must match KEY in components/ThemeToggle.tsx, and every value that is
+/// not exactly "light" — missing, "dark", garbage — means dark.
 ///
-/// The try/catch is around the storage read alone: it throws outright in some
-/// privacy modes, and swallowing that must not also skip the OS query below it.
-const THEME_SCRIPT = `(function(){var p=null;try{p=localStorage.getItem("ark:theme")}catch(e){}` +
-  `if(p==="light"||(p!=="dark"&&window.matchMedia("(prefers-color-scheme: light)").matches))` +
-  `document.documentElement.setAttribute("data-theme","light")})()`;
+/// The whole body is inside the try because the storage read is the only thing
+/// in it that can throw, and there is nothing left to do if it does.
+const THEME_SCRIPT = `(function(){try{if(localStorage.getItem("ark:theme")==="light")` +
+  `document.documentElement.setAttribute("data-theme","light")}catch(e){}})()`;
 
 export default function RootLayout({children}: {children: React.ReactNode}) {
   return (

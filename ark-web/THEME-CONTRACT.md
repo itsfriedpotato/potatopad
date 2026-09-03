@@ -94,8 +94,11 @@ For a partial alpha in hand-written CSS write `rgb(var(--x-rgb) / 0.4)`. Never
    tricks. Each theme states its own values.
 3. **No flash of the wrong theme.** The stored preference must be applied before
    first paint, via a blocking inline script in `<head>`, not in a `useEffect`.
-4. **Respect the OS.** No stored preference means follow `prefers-color-scheme`,
-   and keep following it live until the user makes an explicit choice.
+4. **Dark is the default, not a fallback.** `prefers-color-scheme` is not
+   consulted anywhere, in CSS or in JS. A visitor who has never touched the
+   toggle gets dark on a light desktop, deliberately: dark is the art-directed
+   state and light is something you ask for. There are exactly two stored
+   values, `light` and `dark`, and only `light` does anything.
 5. **Artwork is dark-built.** `hero-argus-wide.png`, `bg-argus.jpg` and the mark
    are made for a dark ground. In light they need reduced opacity or a light
    treatment — never a colour inversion. If a piece cannot be made to work, say
