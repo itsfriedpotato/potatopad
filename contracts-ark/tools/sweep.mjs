@@ -1695,7 +1695,13 @@ function castSend(to, calldata, ctx, label) {
   const flags = walletFlags(ctx);
   if (!flags.real) throw new Error(`${label}: no key source. Pass --account NAME or --key ENVVAR.`);
   const args = ["send", to, calldata, "--rpc-url", RPCS[0], ...flags.real, "--json"];
-  const shown = ["send", to, calldata, "--rpc-url", RPCS[0], ...flags.shown, "--json"];
+  // `"$ARC_RPC_URL"`, not the URL. A keyed endpoint carries its credential in the
+  // path, and this line is printed on every send - so an armed keeper was writing
+  // the RPC key into its own logs beside a private key it had been careful to
+  // redact. Symmetric with flags.shown now: both secrets print as the variable
+  // that holds them, which also keeps the line copy-pasteable for an operator
+  // whose environment has them set.
+  const shown = ["send", to, calldata, "--rpc-url", '"$ARC_RPC_URL"', ...flags.shown, "--json"];
   // stderr under --json. `pass` promises that nothing but JSON reaches stdout in
   // that mode, and this line runs BEFORE the JSON document is written, so a
   // console.log here would put a bare `cast send ...` in front of it and make
