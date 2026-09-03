@@ -286,9 +286,25 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
       <header className="flex flex-wrap items-start gap-x-6 gap-y-8">
-        {/* The address seeds the monogram tint rather than the symbol. Symbols
+        {/* A PLATE, not a bare disc. The avatar used to float against the page
+            with nothing under it, which left the one round object on the page
+            reading as something dropped on top rather than as part of the
+            layout - every other block here is a squared card on the same
+            surface. The box is that surface, at the same radius, border and
+            fill the Price, Taxes and Fees cards use, so the header opens with
+            the same vocabulary the rest of the page continues in.
+
+            Square and fixed at 88, with the 64px disc centred inside it. Fixed
+            rather than padded because `items-start` on the row means a box that
+            sized to its content would shift if the avatar ever rendered at a
+            different size, and `shrink-0` because the row wraps on a phone and
+            a squeezed plate would go oval under a round mask.
+
+            The address seeds the monogram tint rather than the symbol. Symbols
             are not unique and a creator picks their own. */}
-        <TokenAvatar src={read.logo} symbol={symbol} size={64} address={read.address} />
+        <div className="grid h-[88px] w-[88px] shrink-0 place-items-center rounded-card border border-line bg-card">
+          <TokenAvatar src={read.logo} symbol={symbol} size={64} address={read.address} />
+        </div>
 
         <div className="min-w-0">
           {/* break-words: the name is whatever the creator typed, and at 34px it
