@@ -173,15 +173,29 @@ function WalletControl() {
             the row and push the hamburger off a 390px screen. */}
         <span className="sm:hidden">{WALLET_ICON}</span>
 
-        {/* WHERE the money is, not just how much. There is no Arc mark in our
-            public/ - the sibling site has one and we do not - so the chain is
-            named in text instead of drawn. It matters: "$38.63" alone does not
-            say which chain, and a reader holding USDC somewhere else reads a
-            correct "$0.00" as a bug. text-gold rather than gold-lo, which is
-            #7C3AED in both themes and measures 2.53:1 on this card. */}
-        <span aria-hidden className="hidden text-[10px] uppercase tracking-[0.09em] text-gold sm:inline">
-          Arc
-        </span>
+        {/* WHERE the money is, not just how much. "$38.63" alone does not say
+            which chain, and a reader holding USDC somewhere else reads a
+            correct "$0.00" as a bug. This was the word "ARC" until the mark was
+            brought over from the sibling site, and the mark is better: it is
+            Arc's own identity rather than our lettering of it, and it survives
+            being 16px in a way three uppercase letters at 10px do not.
+
+            next/image rather than a bare <img>: the file is 400x400 and renders
+            at 16, so Next serves a resized copy instead of shipping 68KB for a
+            glyph. Decorative, so the alt is empty - the figure beside it
+            carries the meaning, and the menu spells out "on Arc" in words.
+
+            The artwork has its own dark navy ground baked in, so it needs no
+            theme treatment: it reads as a badge on both the near-black and the
+            white chip, the same way a wallet's own icon does. */}
+        <Image
+          src="/arc-mark.png"
+          alt=""
+          width={16}
+          height={16}
+          aria-hidden
+          className="hidden shrink-0 rounded-full sm:inline"
+        />
         <span className="hidden sm:inline">{money}</span>
 
         {/* The address only from md up. At sm the row still has to hold Launch
