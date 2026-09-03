@@ -268,7 +268,7 @@ export default async function BoardPage() {
 
               preload, not priority: priority is deprecated as of Next 16. */}
           <Image
-            src="/brand/hero-ark-wide.png"
+            src="/brand/hero-argus-wide.png"
             alt=""
             fill
             preload
