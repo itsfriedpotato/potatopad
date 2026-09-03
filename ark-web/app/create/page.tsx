@@ -385,7 +385,7 @@ export default function CreatePage() {
   /// read is now the shared one in lib/wallet.tsx: same call, same guarantee
   /// that no prompt opens on load, but the answer is visible to the nav and to
   /// every panel on every other route instead of dying with this component.
-  const {account, connect: connectWallet} = useWallet();
+  const {chosen, account, connect: connectWallet} = useWallet();
 
   const [form, setForm] = useState<FormState>(() => initialState());
   const [image, setImage] = useState<{file: File; name: string; url: string} | null>(null);
@@ -424,7 +424,7 @@ export default function CreatePage() {
     setPhase({kind: "idle"});
     try {
       await connectWallet();
-      await ensureArc(walletClient());
+      await ensureArc(walletClient(chosen?.provider));
     } catch (e) {
       setPhase({kind: "error", message: launchErrorMessage(e)});
     }
@@ -619,7 +619,8 @@ export default function CreatePage() {
 
     try {
       // 1. Wallet and chain, before anything irreversible or billable.
-      const wc = walletClient();
+      // The CHOSEN provider, not window.ethereum. See lib/providers.ts.
+      const wc = walletClient(chosen?.provider);
       const pc = publicClient();
       const [addr] = await wc.requestAddresses();
       await ensureArc(wc);

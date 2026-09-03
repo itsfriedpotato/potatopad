@@ -15,6 +15,7 @@ import {
 } from "viem";
 
 import {arc} from "@/lib/arc";
+import type {Eip1193} from "@/lib/providers";
 import {arcTransport} from "@/lib/rpc";
 
 /// USDC's 6dp ERC-20 view. On Arc this is ALSO the gas token: the native 18dp
@@ -78,12 +79,28 @@ export async function ensureArc(wc: ReturnType<typeof walletClient>) {
   }
 }
 
-/// Throws when no injected wallet is present, which is a state the UI must
-/// render rather than a crash: plenty of visitors have no wallet at all.
-export function walletClient() {
-  const eth = typeof window !== "undefined" ? (window as {ethereum?: unknown}).ethereum : undefined;
+/// The provider the user chose, or `window.ethereum` when nothing has been
+/// chosen.
+///
+/// Reading the global is what breaks with two wallets installed: every
+/// extension writes to that one slot, so the page talks to whichever won the
+/// load race rather than the one the user is clicking in. See lib/providers.ts.
+/// Callers pass the chosen provider; the fallback exists only for a
+/// single-wallet browser, where the distinction is moot, and for the server
+/// render, where there is no provider at all.
+///
+/// Throws when neither is available, which is a state the UI must render rather
+/// than a crash: plenty of visitors have no wallet at all.
+function injected(chosen?: Eip1193 | null): unknown {
+  const eth =
+    chosen ??
+    (typeof window !== "undefined" ? ((window as {ethereum?: unknown}).ethereum ?? null) : null);
   if (!eth) throw new Error("No wallet found. Install a browser wallet to trade.");
-  return createWalletClient({chain: arc, transport: custom(eth as never)});
+  return eth;
+}
+
+export function walletClient(chosen?: Eip1193 | null) {
+  return createWalletClient({chain: arc, transport: custom(injected(chosen) as never)});
 }
 
 /**

@@ -82,7 +82,7 @@ export function TradePanel({
   /// connected instead of being asked a second time for permission the
   /// extension has already granted. The button below still exists and still
   /// prompts; it just writes into state every other panel is reading.
-  const {account, connect: connectWallet} = useWallet();
+  const {chosen, account, connect: connectWallet} = useWallet();
 
   const [side, setSide] = useState<Side>("buy");
   const [amount, setAmount] = useState("");
@@ -227,7 +227,10 @@ export function TradePanel({
     setError(null);
     setTxHash(null);
     try {
-      const wc = walletClient();
+      // The CHOSEN provider, not window.ethereum. With two extensions
+      // installed that global is whichever won the load race, so signing
+      // through it can open a wallet the user never picked. See lib/providers.ts.
+      const wc = walletClient(chosen?.provider);
       // Arc or nothing. Signing this on whatever chain the wallet
       // happens to be on sends it to a different contract at the same
       // address, or to nothing at all.

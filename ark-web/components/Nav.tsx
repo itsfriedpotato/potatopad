@@ -4,8 +4,17 @@ import Image from "next/image";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
 import {ThemeToggle} from "@/components/ThemeToggle";
+import {formatUsd} from "@/lib/arc";
 import {useWallet} from "@/lib/wallet";
-import {useEffect, useId, useState} from "react";
+import {useEffect, useId, useRef, useState} from "react";
+
+/// One row of the wallet menu. Layout and hover only, deliberately NO text
+/// colour: Tailwind emits each utility once and the cascade decides which wins,
+/// so appending `text-loss` to a string that already says `text-bone` is a coin
+/// flip on stylesheet order rather than an override. Each item states its own.
+const MENU_ITEM =
+  "w-full rounded-[6px] px-2 py-2 text-left text-[13px] transition-colors hover:bg-nav " +
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
 
 /// The same slice app/token/[address]/CopyAddress.tsx uses. Deliberately
 /// duplicated rather than imported: that component is a bordered pill sized for
@@ -30,112 +39,255 @@ const WALLET_ICON = (
  * reader who connected in a trade panel should not meet a Connect button on the
  * next route. `useWallet` reads that one shared account.
  *
- * Two states in one box. Disconnected it prompts; connected it copies, because
- * copying the address is the only other thing a header chip is ever wanted for
- * and an injected wallet cannot be disconnected from our side anyway - the
- * permission is the extension's to revoke, not ours.
+ * Disconnected it prompts. Connected it opens a menu, because "I cannot
+ * disconnect or do anything" was the complaint and a chip that only copies is
+ * still a dead end. The menu carries the full address, a copy, the explorer,
+ * change wallet and disconnect.
  *
- * Hydration: `account` and `hasWallet` both start at the server's values, so
- * the first client frame renders the same Connect affordance the server sent
- * and the address arrives afterwards from the effect in lib/wallet.tsx.
+ * Hydration: `account`, `hasWallet` and the balance all start at the server's
+ * values, so the first client frame renders the same Connect affordance the
+ * server sent and everything else arrives afterwards from the effects in
+ * lib/wallet.tsx.
  *
- * Width, which is the mobile constraint: below `sm` this is a 44px square and
- * nothing else, the same trick the Launch button beside it already plays with
- * its label. An address chip at 390px costs about 110px that the logo, the
- * theme toggle, the Launch button and the hamburger have already spent, and
- * the hamburger is what falls off the end.
+ * Width, which is the mobile constraint and the reason for three steps rather
+ * than two. Below `sm` this is a 44px square and nothing else, the same trick
+ * the Launch button beside it plays with its label: the row already spends its
+ * width on the mark, the theme toggle, Launch and the hamburger, and the
+ * hamburger is what falls off the end if anything here grows. At `sm` the
+ * balance appears, which is the number the operator actually asked to see. Only
+ * at `md`, where the row is wide enough to have its links back, does the
+ * address join it.
  */
 function WalletControl() {
-  const {account, hasWallet, onArc, connect} = useWallet();
+  const {chosen, account, hasWallet, onArc, busy, balanceUsdc6, connect, disconnect, changeWallet} =
+    useWallet();
+  // Naming the wallet is what makes "Change wallet" legible: a reader with two
+  // extensions needs to know which one they are currently in.
+  const chosenName = chosen?.name ?? null;
   const [note, setNote] = useState<"copied" | "nowallet" | null>(null);
+  const [menu, setMenu] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
 
-  async function act() {
-    if (!account) {
-      try {
-        await connect();
-      } catch {
-        // No extension, a refused prompt, or the provider not yet mounted.
-        // There is no room on this row for a sentence, so the button says it
-        // briefly and the panels - which have an error line - say it properly.
-        setNote("nowallet");
-        window.setTimeout(() => setNote(null), 2400);
-      }
-      return;
-    }
+  // A menu that only closes by clicking its own button is a menu that gets left
+  // open behind whatever the reader does next. Escape and an outside pointer
+  // are the two exits a disclosure like this is expected to have.
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) setMenu(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, [menu]);
+
+  async function copy() {
+    if (!account) return;
     try {
       await navigator.clipboard.writeText(account);
       setNote("copied");
       window.setTimeout(() => setNote(null), 1600);
     } catch {
-      // Clipboard is permission-gated and blocked outright in some embeds.
-      // The full address is still on the title and in the accessible name.
+      // Clipboard is permission-gated and blocked outright in some embeds. The
+      // full address is on screen in the menu regardless, so there is nothing
+      // to recover and nothing worth an error toast.
     }
   }
 
-  const label = account
-    ? note === "copied"
-      ? "Copied"
-      : short(account)
-    : note === "nowallet"
-      ? "No wallet"
-      : "Connect wallet";
+  async function begin() {
+    try {
+      await connect();
+    } catch {
+      // No extension, or a provider that refused. There is no room on this row
+      // for a sentence, so the button says it briefly and the panels - which
+      // have an error line - say it properly.
+      setNote("nowallet");
+      window.setTimeout(() => setNote(null), 2400);
+    }
+  }
 
-  // The chain is read for one purpose: telling somebody their wallet is
-  // pointed somewhere else. It is not a guard - `ensureArc` in lib/swap.ts is,
-  // and it runs against the wallet at the moment of signing rather than against
-  // this reading, which is stale the instant it is taken.
+  // The chain is read for one purpose: telling somebody their wallet is pointed
+  // somewhere else. It is not a guard - `ensureArc` in lib/swap.ts is, and it
+  // runs against the wallet at the moment of signing rather than against this
+  // reading, which is stale the instant it is taken.
   const wrongChain = account !== null && !onArc;
 
-  const title = account
-    ? wrongChain
-      ? `${account} - wallet is on another network. Argus is on Arc.`
-      : `${account} - click to copy`
-    : hasWallet
-      ? "Connect your wallet"
-      : "No browser wallet detected";
+  // Both "not read yet" and "the read failed" have no number to format, and they
+  // are deliberately not the same glyph: one is a process, the other a failure.
+  const money =
+    balanceUsdc6 === undefined ? "..." : balanceUsdc6 === null ? "--" : formatUsd(balanceUsdc6);
 
-  const name = account
-    ? `Wallet ${account}. Copy address.${wrongChain ? " Wallet is on another network." : ""}`
-    : "Connect wallet";
+  if (!account) {
+    return (
+      <button
+        type="button"
+        onClick={() => void begin()}
+        disabled={busy}
+        title={hasWallet ? "Connect your wallet" : "No browser wallet detected"}
+        aria-label="Connect wallet"
+        // 44px square at every width for the touch target and so the row cannot
+        // reflow, widening only from sm: where the label is shown.
+        className="grid h-11 w-11 shrink-0 place-items-center rounded-[6px] text-[12px] text-muted
+          transition-colors hover:text-bone disabled:opacity-40 sm:w-auto sm:px-3
+          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+      >
+        <span className="sm:hidden">{WALLET_ICON}</span>
+        <span className="hidden sm:inline">
+          {busy ? "Connecting" : note === "nowallet" ? "No wallet" : "Connect wallet"}
+        </span>
+      </button>
+    );
+  }
 
   return (
-    <button
-      type="button"
-      onClick={() => void act()}
-      title={title}
-      aria-label={name}
-      // 44px square at every width for the touch target and so the row cannot
-      // reflow, widening only from sm: where the address is shown. `relative`
-      // is for the status dot below, which is corner-pinned rather than laid
-      // out, so it costs the label no width on the phone.
-      className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-[6px] text-[12px] tabular-nums
-        transition-colors sm:w-auto sm:px-3
-        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
-        ${
-          account
-            ? "border border-line text-muted hover:border-gold-lo hover:text-bone"
-            : "text-muted hover:text-bone"
+    <div ref={box} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setMenu((m) => !m)}
+        aria-expanded={menu}
+        aria-haspopup="menu"
+        title={
+          wrongChain
+            ? `${account} - wallet is on another network. Argus is on Arc.`
+            : `${account} - wallet menu`
+        }
+        aria-label={`Wallet ${account}. Open wallet menu.${
+          wrongChain ? " Wallet is on another network." : ""
         }`}
-    >
-      {/* Below sm the glyph IS the control, so the address never gets a chance
-          to widen the row. From sm up the glyph goes and the text carries it,
-          which is also where the address becomes readable rather than a badge. */}
-      <span className="sm:hidden">{WALLET_ICON}</span>
-      <span className="hidden sm:inline">{label}</span>
-      {/* Connected-state marker, and the only signal that survives to mobile,
-          where the glyph alone would look identical either way: gold for
-          connected on Arc, loss for connected to something else. Absent when
-          disconnected, so the box saying "Connect wallet" is not also carrying
-          a status light. */}
-      {account && (
+        // w-11 below sm, not just the padding: the glyph plus px-2.5 plus the
+        // border comes to 42, which is 2px under the theme toggle beside it and
+        // reads as a slightly-wrong box rather than a deliberate one. Measured,
+        // not guessed. From sm up the content sets the width.
+        className="relative flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-[6px]
+          border border-line text-[12px] tabular-nums text-muted transition-colors
+          hover:border-gold-lo hover:text-bone sm:w-auto sm:justify-start sm:px-2.5
+          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+      >
+        {/* Below sm the glyph IS the control, so nothing gets a chance to widen
+            the row and push the hamburger off a 390px screen. */}
+        <span className="sm:hidden">{WALLET_ICON}</span>
+
+        {/* WHERE the money is, not just how much. There is no Arc mark in our
+            public/ - the sibling site has one and we do not - so the chain is
+            named in text instead of drawn. It matters: "$38.63" alone does not
+            say which chain, and a reader holding USDC somewhere else reads a
+            correct "$0.00" as a bug. text-gold rather than gold-lo, which is
+            #7C3AED in both themes and measures 2.53:1 on this card. */}
+        <span aria-hidden className="hidden text-[10px] uppercase tracking-[0.09em] text-gold sm:inline">
+          Arc
+        </span>
+        <span className="hidden sm:inline">{money}</span>
+
+        {/* The address only from md up. At sm the row still has to hold Launch
+            and the hamburger, and this is the piece that can wait: it is in the
+            menu in full, one tap away. */}
+        <span aria-hidden className="hidden text-line md:inline">|</span>
+        <span className="hidden md:inline">{short(account)}</span>
+
+        <span
+          aria-hidden
+          className={`hidden text-[9px] transition-transform sm:inline ${menu ? "rotate-180" : ""}`}
+        >
+          &#9662;
+        </span>
+
+        {/* The connected marker, and the only signal that survives to mobile
+            where the glyph alone would look identical either way: gold on Arc,
+            loss on another network. */}
         <span
           aria-hidden
           className={`absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full ${
             wrongChain ? "bg-loss" : "bg-gold"
           }`}
         />
+      </button>
+
+      {menu && (
+        // right-0, so it hangs off the RIGHT edge of the control rather than
+        // the left: anchored left it would run past the viewport entirely.
+        //
+        // 220px BELOW sm, and that number is measured rather than chosen. This
+        // control is not at the right end of the row - Launch and the hamburger
+        // sit after it - so on a 390px screen its right edge is at 237, and a
+        // right-anchored 260px panel starts at -23. It hung off the left of the
+        // screen with the address clipped, and nothing caught it: overflowing
+        // LEFT does not widen scrollWidth, so every "does the document overflow"
+        // check stayed green. 220 puts the left edge at 17.
+        <div
+          role="menu"
+          className="absolute right-0 top-[calc(100%+6px)] z-30 w-[220px] rounded-card border border-line bg-card p-2 shadow-lg sm:w-[260px]"
+        >
+          <p className="break-all px-2 pt-1 text-[11px] leading-relaxed tabular-nums text-bone">
+            {account}
+          </p>
+          <p className="px-2 pb-2 pt-1 text-[11px] leading-relaxed text-muted">
+            {balanceUsdc6 === undefined
+              ? "Reading your Arc balance..."
+              : balanceUsdc6 === null
+                ? "We could not read your Arc balance just now."
+                : `${money} USDC on Arc`}
+            {chosenName ? ` - ${chosenName}` : ""}
+          </p>
+          {wrongChain && (
+            <p className="px-2 pb-2 text-[11px] leading-relaxed text-loss">
+              This wallet is on another network. Argus is on Arc, and a trade will ask you to
+              switch.
+            </p>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void copy()}
+            className={`${MENU_ITEM} text-bone`}
+          >
+            {note === "copied" ? "Copied" : "Copy address"}
+          </button>
+          <a
+            role="menuitem"
+            href={`https://arc-scan.org/address/${account}`}
+            target="_blank"
+            rel="noreferrer noopener"
+            onClick={() => setMenu(false)}
+            // /address/, never /token/. A wallet is an account on the explorer;
+            // the token route renders a contract page and says nothing useful
+            // about an EOA.
+            className={`block ${MENU_ITEM} text-bone`}
+          >
+            View on Arcscan
+          </a>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => {
+              setMenu(false);
+              void changeWallet();
+            }}
+            className={`${MENU_ITEM} text-bone disabled:opacity-40`}
+          >
+            Change wallet
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenu(false);
+              void disconnect();
+            }}
+            className={`${MENU_ITEM} text-loss`}
+          >
+            Disconnect
+          </button>
+        </div>
       )}
-    </button>
+    </div>
   );
 }
 

@@ -124,7 +124,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   /// connected in the trade panel one section above was told "Connect to see
   /// whether this vault is holding anything for your wallet" by a card sitting
   /// on the same page as their connected address.
-  const {account, connect: connectWallet} = useWallet();
+  const {chosen, account, connect: connectWallet} = useWallet();
 
   const [status, setStatus] = useState<Status | null>(null);
   /// The connected wallet's OWN parked balance. Read separately from the view
@@ -308,7 +308,8 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     setError(null);
     setTxHash(null);
     try {
-      const wc = walletClient();
+      // The CHOSEN provider, not window.ethereum. See lib/providers.ts.
+      const wc = walletClient(chosen?.provider);
       // Arc or nothing. Signing this on whatever chain the wallet
       // happens to be on sends it to a different contract at the same
       // address, or to nothing at all.

@@ -51,7 +51,7 @@ export function SwapPanel({
   /// Shared with every other panel on the site rather than held here. See the
   /// note in app/token/[address]/TradePanel.tsx: the wallet's approval was
   /// always global, and only this component's knowledge of it was not.
-  const {account, connect: connectWallet} = useWallet();
+  const {chosen, account, connect: connectWallet} = useWallet();
 
   const [side, setSide] = useState<Side>("buy");
   const [amount, setAmount] = useState("");
@@ -153,7 +153,10 @@ export function SwapPanel({
     setError(null);
     setTxHash(null);
     try {
-      const wc = walletClient();
+      // The CHOSEN provider, not window.ethereum. See TradePanel and
+      // lib/providers.ts: one global shared by every extension means signing
+      // through whichever one won the load race.
+      const wc = walletClient(chosen?.provider);
       // Arc or nothing. Signing this on whatever chain the wallet
       // happens to be on sends it to a different contract at the same
       // address, or to nothing at all.
