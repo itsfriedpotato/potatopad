@@ -797,12 +797,12 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
         (m) => [m[1], m[2]]
       )
     );
+    // Two rows, not four. The earned side used to carry "Creator's share" and
+    // "Treasury (10%)" here; both were removed at the operator's word, and the
+    // test below is what keeps them removed. The parked rows stay, and stay
+    // pinned: they are a failure ledger, and showing the creator the treasury's
+    // stranded balance is exactly the swap this assertion exists to catch.
     assert.deepEqual(rows, {
-      // The percentage in the label is read off the same view the figure beside
-      // it is computed from. A literal here - `pct(1000)` - is the disagreement
-      // between label and figure that `pct` exists to prevent.
-      "Creator's share": "earnedCreator",
-      "Treasury (${pct(v.treasuryBps)})": "earnedTreasury",
       Creator: "parkedCreator",
       Treasury: "parkedTreasury",
     });
@@ -812,15 +812,20 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // A field used twice means one of them displaced another: the "Yours"
     // headline rendering `figures.parkedCreator` shows a visitor the CREATOR's
     // balance as their own, and `figures.yours` then appears nowhere.
-    for (const field of [
-      "earnedCreator",
-      "earnedTreasury",
-      "parkedCreator",
-      "parkedTreasury",
-      "yours",
-    ]) {
+    for (const field of ["parkedCreator", "parkedTreasury", "yours"]) {
       const n = src.split(`figures.${field}`).length - 1;
       assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
+    }
+
+    // ZERO, and asserted rather than left unmentioned. feeFigures still computes
+    // the earned split - it is a pure formatter over numbers the headline has
+    // already read, it costs no call, and its own tests above are the record of
+    // what the chain does in that transaction. What changed is that the CARD
+    // does not show it. Pinning the count at zero makes putting either row back
+    // a deliberate edit to this file rather than something that drifts in.
+    for (const field of ["earnedCreator", "earnedTreasury"]) {
+      const n = src.split(`figures.${field}`).length - 1;
+      assert.equal(n, 0, `figures.${field} is rendered ${n} times; the card shows no split`);
     }
   });
 

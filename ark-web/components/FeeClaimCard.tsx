@@ -10,8 +10,8 @@ import {
   feeFigures,
   hasPending,
   isCreator as isCreatorOf,
-  pct,
   pendingNote,
+  usd,
   yoursNote,
   type LockerView,
 } from "@/lib/fees";
@@ -112,24 +112,6 @@ function Shell({eyebrow = "LP locked forever", children}: {eyebrow?: string | nu
       </div>
       {children}
     </section>
-  );
-}
-
-/// The sentence this card exists to make. The locker has no `withdraw`, no
-/// `rescue`, no `sweep` and no owner, and a creator looking for their fees is
-/// exactly the person who wants to be told that here.
-///
-/// It is a claim about an ARK LOCKER, so it only goes out where one is known to
-/// exist or is the thing being described. Never on a token the Ark did not
-/// launch: there it would assert that a stranger's liquidity can never be pulled,
-/// which is not something this app knows or has any business saying.
-function LockNote() {
-  return (
-    <p className="mt-5 text-[10px] leading-relaxed text-muted/60">
-      The liquidity itself never comes out. It sits in a vault with no withdraw
-      function and no owner, so neither the creator nor Argus can take it. Only
-      the swap fees it earns can leave.
-    </p>
   );
 }
 
@@ -383,9 +365,9 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   // NOT folded together with the state below, although both are "no vault to
   // read". Everything else on this card - the "LP locked forever" eyebrow, the
-  // two-step explanation, the lock note - describes an ARK LOCKER, and here one
-  // is simply not deployed yet. Every word of it is still true of the launches
-  // this Portal will make, so it all stays.
+  // two-step explanation - describes an ARK LOCKER, and here one is simply not
+  // deployed yet. Every word of it is still true of the launches this Portal
+  // will make, so it all stays.
   //
   // No figures at all, though, and not zeros: a row of "$0.00" would say this
   // token earns nothing, which is a different and false claim.
@@ -410,20 +392,19 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             </li>
           </ol>
         </div>
-        <LockNote />
       </Shell>
     );
   }
 
   // One sentence, and then the card stops talking.
   //
-  // This is somebody else's token. The eyebrow, the two-step explanation and the
-  // lock note are all claims about an Ark locker, and this token has none - so
-  // rendering them here would tell a visitor, on the same card that just said
-  // the Ark did not launch this token, that its liquidity can never be pulled
-  // and that anyone can crank its fees. Argus does not know either of those
-  // things and neither is likely to be true. Do not re-merge this branch with
-  // the one above to save the duplication; the duplication IS the fix.
+  // This is somebody else's token. The eyebrow and the two-step explanation are
+  // both claims about an Ark locker, and this token has none - so rendering them
+  // here would tell a visitor, on the same card that just said the Ark did not
+  // launch this token, that its liquidity can never be pulled and that anyone
+  // can crank its fees. Argus does not know either of those things and neither
+  // is likely to be true. Do not re-merge this branch with the one above to save
+  // the duplication; the duplication IS the fix.
   if (status.kind === "not-an-ark-launch") {
     return (
       <Shell eyebrow={null}>
@@ -455,11 +436,30 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   const v = status.view;
 
-  // Five separate figures and NO TOTAL. `feeFigures` is the only thing that
-  // converts anything to dollars here, so the 1e12 native/6dp boundary is
-  // crossed in one tested place instead of at four call sites, and the two piles
-  // of money cannot be added together on the way to the screen.
+  // `feeFigures` is still the only thing that converts anything to dollars here,
+  // so the 1e12 native/6dp boundary is crossed in one tested place, and the two
+  // piles of money still cannot be added together on the way to the screen.
   const figures = feeFigures(v, yoursNative18);
+
+  // The headline for the pool pile, and it is the PRE-SPLIT quote leg rather
+  // than the creator and treasury figures added back together.
+  //
+  // `splitQuote` is exhaustive by construction - the treasury side is the
+  // multiplication and the creator side is the remainder - so in 6dp units this
+  // number IS their sum, to the unit.
+  //
+  // In PRINTED cents it would not be, which is why the sum is not the route
+  // even now that the two halves are off the card. The dollar formatter
+  // truncates, so each half drops its sub-cent residue and adding the two
+  // rendered halves lands a cent under the real figure (measured on this token:
+  // $3.22 + $0.35 against $3.58). That cent belongs on the headline, because the
+  // headline is the number somebody reads as their money.
+  //
+  // Summing the two sides is only honest because they are one pile with one
+  // owner-agnostic quantity behind them. Nothing similar is done for the parked
+  // block below: that one is two different addresses' entitlements, and their
+  // sum is a figure no single party can withdraw.
+  const earnedTotal = usd(v.pendingQuoteUsdc6);
   const btn = feeButton({view: v, account, yoursNative18, busy});
 
   return (
@@ -467,24 +467,35 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       <div className="mt-5">
         <Eyebrow>Earned, still in the pool</Eyebrow>
         {v.pendingKnown && (
-          <div className="mt-3 space-y-2">
-            {/* Deliberately NOT summed with anything below. This money has not
-                moved yet and nobody can claim it until someone runs collect. */}
-            <Row label="Creator's share" value={figures.earnedCreator} />
-            <Row label={`Treasury (${pct(v.treasuryBps)})`} value={figures.earnedTreasury} />
-          </div>
+          // ONE figure, deliberately larger than every other number on the card.
+          // Two matched figures read as a pair to be reconciled, and these two
+          // piles are not comparable - see the section below. Still NOT summed
+          // with anything under it: this money has not moved and nobody can
+          // claim it until someone runs collect.
+          <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">{earnedTotal}</p>
         )}
         <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">{pendingNote(v)}</p>
         {v.pendingKnown && v.pendingTokenRaw18 > 0n && (
+          // The token leg, in one line. "Burned" carries what the paragraph here
+          // used to spell out - a burn pays nobody, and the supply it removes is
+          // worth the same to every holder - and "rather than paid out" keeps
+          // the part a reader cannot infer from the verb.
           <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
-            The fees also include{" "}
+            Plus{" "}
             {Number(formatUnits(v.pendingTokenRaw18, 18)).toLocaleString("en-US", {
               maximumFractionDigits: 2,
             })}{" "}
-            {symbol}. Nobody is paid that side. Collect burns it, so it accrues to every holder
-            instead of to two addresses.
+            {symbol}, burned on collect rather than paid out.
           </p>
         )}
+        {/* "Where it goes" stood here, first as two rows and then folded into a
+            disclosure, and it is now gone outright at the operator's word. The
+            split still happens on chain in the same transaction; the card is
+            simply not the place it gets explained. The question this card is
+            asked is "how much is there", and answering "who gets which slice"
+            beside it was answering a question nobody had. The percentages are
+            in the docs and the terms, which is where a reader goes when they do
+            have it. */}
       </div>
 
       {anyParked(v) && (
@@ -502,15 +513,37 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         </div>
       )}
 
+      {/* THE TWO POTS.
+
+          A creator reading a large figure above a "Yours $0.00" concludes their
+          money is missing, and that has now happened to a real one. The two
+          numbers are not the same money at two stages: the pool figure is paid
+          out by collect, straight to the wallets it belongs to, and never passes
+          through here at all. This section is the exception path, and on a
+          healthy launch it reads zero forever.
+
+          Three things say so, and the ordering of them is the fix:
+
+          1. The heading is no longer the word "Yours", which invites exactly the
+             reading "my share of the number above".
+          2. The relationship is stated BEFORE the figure rather than under it,
+             so the reader has the frame at the moment they first see $0.00
+             instead of after they have drawn a conclusion from it.
+          3. The figure is smaller than the headline above. Equal weight would
+             ask to be reconciled with it. */}
       <div className="mt-5 border-t border-line pt-5">
-        <Eyebrow>Yours</Eyebrow>
+        <Eyebrow>Held here for your wallet</Eyebrow>
+        <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
+          A different pot from the fees above, not a share of them. Collect pays those out directly;
+          an amount only lands here when a payment could not reach the wallet it was addressed to.
+        </p>
         {account ? (
           <>
             {/* The connected wallet's own parked balance and NOTHING else. The
                 money above is still in the pool: adding it here would tell a
                 creator they can withdraw what nobody has harvested yet, which is
                 what the sibling HarvestCard does. */}
-            <p className="mt-2 text-[20px] leading-none tabular-nums text-bone">{figures.yours}</p>
+            <p className="mt-3 text-[16px] leading-none tabular-nums text-bone">{figures.yours}</p>
             {/* Four states, not three. `yoursNative18` is null when the balance
                 read has not landed or failed, and the ternary that used to be
                 here fell through in that case to the sentence for an empty
@@ -521,7 +554,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             </p>
           </>
         ) : (
-          <p className="mt-2 text-[12px] leading-relaxed text-muted">
+          <p className="mt-3 text-[12px] leading-relaxed text-muted">
             Connect to see whether this vault is holding anything for your wallet.
           </p>
         )}
@@ -571,8 +604,6 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           Anyone can run this. It pays the creator and the treasury, not you, and you cover the gas.
         </p>
       )}
-
-      <LockNote />
     </Shell>
   );
 }
