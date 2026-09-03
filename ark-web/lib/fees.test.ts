@@ -829,6 +829,29 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     }
   });
 
+  it("takes the headline from the pre-split leg, not from the two halves", () => {
+    // The assertion above says the card prints no split. This one says what it
+    // prints INSTEAD, and it is the half of the pair that guards money.
+    //
+    // With both rows gone, the obvious way to restore the total is to add the
+    // creator and treasury figures back together. That is wrong by a cent and
+    // reliably so: `usd` truncates, each half drops its sub-cent residue, and
+    // the two rendered halves sum BELOW the real figure - $3.22 + $0.35 against
+    // $3.58, measured on the live launch. `pendingQuoteUsdc6` is the quote leg
+    // before `splitQuote` touches it, so it carries the whole amount and loses
+    // nothing.
+    //
+    // Neither the zero-count assertion above nor any pure test in this file
+    // catches that edit: a hand-rolled sum uses no `figures.` field, so the
+    // counts stay at zero, `splitQuote` stays green, and the card quietly
+    // under-reports somebody's fees. Source text is a weak instrument, and
+    // pinning this one expression is what it is good for.
+    assert.ok(
+      src.includes("usd(v.pendingQuoteUsdc6)"),
+      "the fee headline is no longer the pre-split quote leg"
+    );
+  });
+
   it("gates each block on the state that makes it true", () => {
     // Without these gates the card prints "$0.00" rows: under "Parked in the
     // vault" that asserts the vault is empty, and under "Earned" it reports a
