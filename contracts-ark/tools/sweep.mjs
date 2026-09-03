@@ -318,6 +318,13 @@ const SEL_PANIC = sig4("Panic(uint256)");
 
 const TRANSFER_TOPIC = topic0("Transfer(address,address,uint256)");
 const PARTS_DEPLOYED_TOPIC = topic0("PartsDeployed(address,address,address,address)");
+/// Portal views used by discoverViaPortal. sig4 already exists above and is the
+/// one implementation of a selector in this file; do not add a second.
+const SEL_TOKEN_COUNT = sig4("tokenCount()");
+const SEL_ALL_TOKENS = sig4("allTokens(uint256)");
+const SEL_LAUNCHES = sig4("launches(address)");
+const SEL_BOND = sig4("bond(address)");
+const SEL_BONDABLE = sig4("bondable(address)");
 
 // --------------------------------------------------------------------- rpc --
 
@@ -350,6 +357,47 @@ class EvmRevert extends Error {
  * Vietnamese; another returns an HTML page. Neither is parseable and neither
  * should have to be.
  */
+/** Quota or capacity, as opposed to a revert or a malformed request. */
+const isBudgetError = (m) =>
+  /quota|out of capacity|exceeded|rate limit|too many|capacity|not serve/i.test(String(m ?? ""));
+
+/**
+ * `eth_call` re-asked as `trace_call`, for a provider that meters the two apart.
+ *
+ * Measured on Arc 2026-09-02: every endpoint refused `eth_call` at once while
+ * `trace_call` on the same Infura endpoint answered fine. Every read in this
+ * keeper is an `eth_call`, so without this the whole tool reports "RPC FAILURE"
+ * and cranks nothing - which is indistinguishable, from the outside, from a
+ * chain where there is nothing to crank.
+ *
+ * REVERTS ARE PRESERVED as EvmRevert, because a revert is the interesting answer
+ * here: `tryCall` is built around reading it, and `verdictForRevert` decides
+ * whether the protocol is healthy from exactly that.
+ */
+async function traceCallShim(url, params) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++rpcId,
+      method: "trace_call",
+      params: [params[0], ["trace"], params[1] ?? "latest"],
+    }),
+  });
+  const text = await res.text();
+  if (text.trim().startsWith("<")) throw new Error(`${url} returned HTML, not JSON-RPC`);
+  const body = JSON.parse(text);
+  if (body.error) throw new Error(`trace_call: ${body.error.message}`);
+  const r = body.result ?? {};
+  const traceError = r.trace?.[0]?.error ?? r.error ?? null;
+  // trace_call reports the revert but not its return data, and describeRevert
+  // needs that data to name a custom error. Pass what there is: the output is
+  // the revert payload on a reverted call.
+  if (traceError) throw new EvmRevert(r.output ?? "0x", String(traceError));
+  return r.output ?? "0x";
+}
+
 async function rpc(method, params, attempt = 0) {
   const url = RPCS[rpcIdx % RPCS.length];
   try {
@@ -366,6 +414,11 @@ async function rpc(method, params, attempt = 0) {
     const body = JSON.parse(text);
     if (body.error) {
       if (body.error.code === 3) throw new EvmRevert(body.error.data, body.error.message);
+      // A spent eth_call budget does not mean the node cannot execute the call,
+      // only that it will not do it under that name.
+      if (method === "eth_call" && isBudgetError(body.error.message)) {
+        return await traceCallShim(url, params);
+      }
       throw new Error(`${method}: ${body.error.message}`);
     }
     return body.result;
@@ -630,6 +683,60 @@ async function resolveLaunch(entry, ctx, state) {
   out.symbol = sym.ok ? decodeString(sym.ret) : "?";
   out.decimals = dec.ok ? Number(word(dec.ret, 0)) : 18;
   out.totalSupply = sup.ok ? word(sup.ret, 0) : 0n;
+  return out;
+}
+
+/**
+ * EVERY launch the Portal has made, read from its own storage.
+ *
+ * This is the answer to "how does a new launch get into the keeper": it does not,
+ * the keeper asks the Portal. A hand-maintained token list has to be edited at the
+ * exact moment somebody is busy launching, and forgetting is SILENT, because a
+ * launch missing from the list looks identical to one with nothing to crank.
+ *
+ * Storage rather than the PartsDeployed log on purpose. The log search below is
+ * bounded to a 10,000 block window around the launch and fails outside it;
+ * `launches(token)` is authoritative, unbounded, and one call. The log path stays
+ * for tokens whose portal is an EOA, which is every token deployed before this
+ * Portal existed.
+ *
+ * Returns [] rather than throwing when the Portal cannot be read, so one bad RPC
+ * call does not make a keeper drop the tokens it was already watching.
+ */
+async function discoverViaPortal(portal) {
+  const count = await rpc("eth_call", [{to: portal, data: SEL_TOKEN_COUNT}, "latest"]).catch(() => null);
+  if (!count || count === "0x") return [];
+  const n = Number(BigInt(count));
+  if (!Number.isFinite(n) || n <= 0) return [];
+
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const idx = BigInt(i).toString(16).padStart(64, "0");
+    const t = await rpc("eth_call", [{to: portal, data: SEL_ALL_TOKENS + idx}, "latest"]).catch(() => null);
+    if (!t || t.length < 66) continue;
+    const token = "0x" + t.slice(26, 66);
+
+    // creator, tickStart, tickBond, tokenIsToken0, bonded, pool, processor,
+    // tracker, locker, positionId: ten fixed-width words, read by offset.
+    const L = await rpc("eth_call", [
+      {to: portal, data: SEL_LAUNCHES + token.slice(2).padStart(64, "0")},
+      "latest",
+    ]).catch(() => null);
+    if (!L || L.length < 2 + 64 * 10) continue;
+    const addr = (k) => "0x" + L.slice(2 + k * 64, 2 + (k + 1) * 64).slice(24);
+
+    out.push({
+      token,
+      pool: addr(5),
+      processor: addr(6),
+      tracker: addr(7),
+      // Straight from the Portal. This line is what makes "every new launch has
+      // a fee locker" true by construction rather than by remembering a key.
+      locker: addr(8),
+      portal,
+      discovered: true,
+    });
+  }
   return out;
 }
 
@@ -1652,6 +1759,85 @@ function wrap(text, indent) {
 
 // ------------------------------------------------------------------ pass ----
 
+// ------------------------------------------------------------ crank: bond ---
+
+/**
+ * `bond(token)` - latch a launch as graduated once it has crossed its bond tick.
+ *
+ * THIS CRANK WAS MISSING, and its absence is the bug it exists to fix. ARGUS
+ * crossed its bond tick and sat at 98% on the board indefinitely, because
+ * `bond()` is permissionless and NOTHING WAS CALLING IT. `bondable()` returned
+ * true and `launches().bonded` stayed false: the chain was ready and no one
+ * asked.
+ *
+ * It is unlike the other four cranks in a way that changes how it is judged.
+ * swapBack, dispatch, collect and distribute all move money, so each is gated on
+ * a value-to-gas ratio and correctly declines when it would destroy value.
+ * `bond()` moves NOTHING - it sets one bool and emits `Bonded`. The LP position
+ * was minted into the locker at launch, so there is no migration of funds here,
+ * only of status.
+ *
+ * So there is no ratio to clear and no threshold to wait for. Its value is that
+ * every reader of the chain - the board, the indexer, an explorer - stops
+ * describing a graduated token as still boarding. A crank whose only product is
+ * a correct state cannot be justified in dollars, and gating it on dollars is
+ * how it never runs. It is called whenever it is callable, for gas.
+ */
+async function evalBond(ctx, L) {
+  const d = {crank: "bond()", target: L.portal, verdict: "SKIP", why: ""};
+  if (!L.portal) {
+    d.verdict = "UNKNOWN";
+    d.why = "no portal configured for this launch, so graduation cannot be latched";
+    d.note = 'add a "portal" key to the config entry';
+    return d;
+  }
+  const arg = L.token.slice(2).toLowerCase().padStart(64, "0");
+  d.calldata = SEL_BOND + arg;
+
+  const code = await loadCode(L.portal);
+  if (!codeHasSelector(code, SEL_BOND)) {
+    // An EOA portal, or a pre-bond build. Neither is a fault in THIS launch.
+    d.verdict = "ABSENT";
+    d.why = `portal ${L.portal.slice(0, 10)}… has no bond(address) selector`;
+    return d;
+  }
+
+  const able = await tryCall(L.portal, SEL_BONDABLE + arg, ctx.from);
+  if (!able.ok) {
+    d.verdict = "UNKNOWN";
+    d.why = "bondable() reverted, so whether this launch has graduated cannot be read";
+    return d;
+  }
+  if (word(able.ret, 0) !== 1n) {
+    d.why = "has not crossed its bond tick yet";
+    return d;
+  }
+
+  // bondable() true and bond() reverting means ALREADY bonded, which is the
+  // ordinary steady state for a graduated token and not a fault.
+  const sim = await tryCall(L.portal, d.calldata, ctx.from);
+  if (!sim.ok) {
+    const r = describeRevert(sim.data);
+    d.revert = r.label;
+    Object.assign(d, verdictForRevert(r));
+    d.why = `${r.label}${r.say ? ` - ${r.say}` : ""}`;
+    return d;
+  }
+
+  const est = await tryEstimateGas(L.portal, d.calldata, ctx.from);
+  d.gas = est.ok ? est.gas : null;
+  d.cost = est.ok ? est.gas * ctx.gasPrice : null;
+
+  d.verdict = "CALL";
+  d.why =
+    "has crossed its bond tick and is NOT yet latched as graduated" +
+    (d.cost === null ? "; gas could not be estimated" : `, for ${fmtUsd(d.cost)} of gas (${fmtGas(est.gas)} gas)`);
+  d.note =
+    "pays the caller nothing and moves no funds: it sets one bool so every reader stops " +
+    "calling a graduated token still boarding. Deliberately NOT gated on a value ratio.";
+  return d;
+}
+
 async function evaluateLaunch(ctx, entry, state) {
   const L = await resolveLaunch(entry, ctx, state);
 
@@ -1705,6 +1891,7 @@ async function evaluateLaunch(ctx, entry, state) {
     await evalDispatch(ctx, L),
     await evalCollect(ctx, L),
     await evalDistribute(ctx, L, state),
+    await evalBond(ctx, L),
   ];
 
   // Two cheap reads that are not cranks but sharpen the "genuinely broken"
@@ -1884,6 +2071,9 @@ async function main() {
   RPCS = [...new Set([rpcFlag, ...FALLBACK_RPCS].filter(Boolean))];
 
   const cfgPath = flag("--config", "tools/watch.config.json");
+  // --portal wins over the config key, and either is enough alone: a keeper
+  // pointed at a Portal needs no token list at all.
+  let portalToWatch = flag("--portal", process.env.ARK_PORTAL || null);
   let launches = [];
   if (has("--token")) {
     launches = [{token: flag("--token", ""), locker: flag("--locker", null), portal: flag("--portal", null)}];
@@ -1891,8 +2081,29 @@ async function main() {
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     launches = cfg.tokens ?? [];
     if (cfg.rpc && !rpcFlag) RPCS = [...new Set([cfg.rpc, ...RPCS])];
+    portalToWatch = portalToWatch ?? cfg.portal ?? null;
+  }
+
+  // Ask the Portal what it has launched, and MERGE. Discovery adds rather than
+  // replaces, so a config entry for a token the Portal does not know about (an
+  // older deploy, a hand-added token) keeps working, while anything the Portal
+  // reports arrives complete with its locker.
+  if (portalToWatch) {
+    const found = await discoverViaPortal(portalToWatch);
+    const known = new Set(launches.map((l) => String(l.token).toLowerCase()));
+    const added = found.filter((l) => !known.has(l.token.toLowerCase()));
+    launches = [...launches, ...added];
+    console.log(
+      `  portal ${portalToWatch.slice(0, 10)}… reports ${found.length} launch(es), ${added.length} new to this run`
+    );
   }
   if (launches.length === 0) {
+    if (portalToWatch) {
+      // Not an error. A Portal that has launched nothing is the normal state of a
+      // new pad, and a keeper should wait for it rather than exit and crash-loop.
+      console.log(`  portal ${portalToWatch.slice(0, 10)}… has launched nothing yet. Nothing to crank.`);
+      return;
+    }
     console.error(`No launches. Pass --token 0x.., or point --config at a file with a "tokens" array.`);
     console.error(`(${cfgPath} ${fs.existsSync(cfgPath) ? "has none" : "does not exist"})`);
     process.exit(1);
