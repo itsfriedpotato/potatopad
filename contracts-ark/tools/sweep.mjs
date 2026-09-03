@@ -435,6 +435,28 @@ async function rpc(method, params, attempt = 0) {
 
 const hexq = (n) => "0x" + n.toString(16);
 
+/**
+ * An endpoint, safe to print.
+ *
+ * A keyed RPC carries its credential in the PATH - Infura is
+ * `https://host/v3/<key>` - and this banner is the first line of every pass, so
+ * printing the raw URL writes that key into the log of whatever is running the
+ * keeper. On Railway that is a retained, shareable log. The container entrypoint
+ * was already careful to print host-only; this line was not, which is exactly
+ * how a redaction that exists in one place fails.
+ *
+ * Host and scheme only. That is enough to tell endpoints apart, which is the
+ * whole job of the banner.
+ */
+function safeUrl(u) {
+  try {
+    const {protocol, host} = new URL(u);
+    return `${protocol}//${host}`;
+  } catch {
+    return "(unparseable endpoint)";
+  }
+}
+
 /** A read that must succeed. Throws on revert. */
 const call = (to, data, from) => rpc("eth_call", [from ? {to, data, from} : {to, data}, "latest"]);
 
@@ -1925,7 +1947,7 @@ async function pass(ctx, launches, state) {
     console.log("");
     console.log(`  ARK KEEPER   block ${ctx.blockNumber}   gas ${ctx.gasPriceGwei} gwei ` +
       `(${fmtUsd(perMillion, 4)} per 1M gas, and gas is USDC)`);
-    console.log(`  ${RPCS[rpcIdx % RPCS.length]}   ${launches.length} launch(es)   ` +
+    console.log(`  ${safeUrl(RPCS[rpcIdx % RPCS.length])}   ${launches.length} launch(es)   ` +
       (ctx.send ? "SEND ARMED" : "DRY RUN, nothing will be sent"));
     console.log(`  a crank that pays nothing must move at least ${ctx.minRatio}x its own gas cost (--min-ratio)`);
   }
