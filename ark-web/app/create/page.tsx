@@ -30,7 +30,7 @@ import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
 /// that true if the pad is ever redeployed.
 const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
 const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
-import {publicClient, walletClient} from "@/lib/swap";
+import {ensureArc, publicClient, walletClient} from "@/lib/swap";
 
 /* ------------------------------------------------------------------ *
  * The Portal
@@ -347,22 +347,6 @@ async function pinImage(file: File): Promise<{uri: string; cid?: string}> {
 /* ------------------------------------------------------------------ *
  * Wallet
  * ------------------------------------------------------------------ */
-
-/// The launch must land on Arc and nowhere else. `walletClient()` is built with
-/// `chain: arc`, so passing no `chain` override to `writeContract` makes viem
-/// assert the wallet's current chain and throw rather than send. This tries to
-/// fix the mismatch first so that assertion is a backstop rather than the
-/// user's whole experience.
-async function ensureArc(wc: ReturnType<typeof walletClient>) {
-  if ((await wc.getChainId()) === arc.id) return;
-  try {
-    await wc.switchChain({id: arc.id});
-  } catch {
-    // 4902 and friends: the wallet has never heard of Arc. Add, then switch.
-    await wc.addChain({chain: arc});
-    await wc.switchChain({id: arc.id});
-  }
-}
 
 /// The NAME of a custom revert, not the first line of viem's message. The
 /// message for a reverted simulation is a paragraph of ABI detail; the name is

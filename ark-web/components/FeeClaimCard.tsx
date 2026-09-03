@@ -15,7 +15,7 @@ import {
   yoursNote,
   type LockerView,
 } from "@/lib/fees";
-import {publicClient, walletClient} from "@/lib/swap";
+import {ensureArc, publicClient, walletClient} from "@/lib/swap";
 
 // Re-exported so existing importers keep working. The definition moved to
 // lib/arc.ts, beside the other permanent chain addresses, so a redeploy is one
@@ -321,13 +321,16 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     setTxHash(null);
     try {
       const wc = walletClient();
+      // Arc or nothing. Signing this on whatever chain the wallet
+      // happens to be on sends it to a different contract at the same
+      // address, or to nothing at all.
+      await ensureArc(wc);
       const pc = publicClient();
 
       if (pending) {
         setBusy("Collecting");
         const hash = await wc.writeContract({
           account,
-          chain: null,
           address: view.locker,
           abi: lockerAbi,
           functionName: "collect",
@@ -353,7 +356,6 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       setBusy("Claiming");
       const hash = await wc.writeContract({
         account,
-        chain: null,
         address: view.locker,
         abi: lockerAbi,
         functionName: "claim",

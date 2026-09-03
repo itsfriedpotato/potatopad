@@ -3,7 +3,7 @@
 import {useCallback, useEffect, useMemo, useState} from "react";
 import {formatUnits, parseUnits, type Address} from "viem";
 
-import {
+import {ensureArc, 
   encodeExactInputSingle,
   erc20Abi,
   GAS_BUFFER_USDC6,
@@ -217,6 +217,10 @@ export function TradePanel({
     setTxHash(null);
     try {
       const wc = walletClient();
+      // Arc or nothing. Signing this on whatever chain the wallet
+      // happens to be on sends it to a different contract at the same
+      // address, or to nothing at all.
+      await ensureArc(wc);
       const pc = publicClient();
       const tokenIn = buying ? USDC : token;
 
@@ -234,7 +238,6 @@ export function TradePanel({
         // trade needed.
         const approveHash = await wc.writeContract({
           account,
-          chain: null,
           address: tokenIn,
           abi: erc20Abi,
           functionName: "approve",
@@ -246,7 +249,6 @@ export function TradePanel({
       setBusy("Swapping");
       const hash = await wc.sendTransaction({
         account,
-        chain: null,
         to: SWAP_ROUTER,
         data: encodeExactInputSingle({
           tokenIn,

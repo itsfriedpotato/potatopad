@@ -52,6 +52,32 @@ export function publicClient() {
   return createPublicClient({chain: arc, transport: arcTransport()});
 }
 
+/// Put the wallet on Arc, or fail trying.
+///
+/// THIS IS A MONEY-SAFETY GUARD, not a convenience. A wallet sitting on another
+/// chain will happily sign a transaction to the same address there, and that
+/// address is a different contract - or nothing at all. A `collect()` signed on
+/// HyperEVM on 2026-09-03 is what put this here: the hash existed nowhere on
+/// Arc, the UI waited forever for a receipt that was never coming, and the fees
+/// it was trying to harvest kept accruing.
+///
+/// `walletClient()` is built with `chain: arc`, so passing NO `chain` override
+/// to writeContract makes viem assert the wallet's chain and throw rather than
+/// send. That assertion is the backstop. This is the part that tries to fix the
+/// mismatch first, so the backstop is not the user's whole experience.
+///
+/// Passing `chain: null` disables the assertion entirely. Do not.
+export async function ensureArc(wc: ReturnType<typeof walletClient>) {
+  if ((await wc.getChainId()) === arc.id) return;
+  try {
+    await wc.switchChain({id: arc.id});
+  } catch {
+    // 4902 and friends: the wallet has never heard of Arc. Add, then switch.
+    await wc.addChain({chain: arc});
+    await wc.switchChain({id: arc.id});
+  }
+}
+
 /// Throws when no injected wallet is present, which is a state the UI must
 /// render rather than a crash: plenty of visitors have no wallet at all.
 export function walletClient() {
