@@ -1,12 +1,35 @@
 import {formatTokenPrice} from "@/lib/arc";
 
-/// One observation: a price the pool actually printed, and roughly when.
+/// One observation: a price the pool actually printed, and when.
 ///
 /// `p` is USDC-6dp-per-whole-token scaled by 1e18, the same units the index
 /// stores and `formatTokenPrice` reads. It crosses as a string because bigint
 /// cannot cross a server/client boundary and because these numbers run past
-/// 2^53 at ordinary prices.
+/// 2^53 at ordinary prices. Structurally identical to `PricePoint` in
+/// lib/priceSeries.ts, and declared here rather than imported from it because
+/// this component is pulled into the CLIENT bundle by components/AdvancedChart
+/// while that module is a server-side log walker.
 export type PricePoint = {t: number; p: string};
+
+/// WHERE THE POINTS CAME FROM, which decides what the caption may claim.
+///
+/// This component has two callers and they differ in exactly the way that
+/// matters for honesty, so the difference is a prop rather than an assumption:
+///
+/// - "index" is components/AdvancedChart's fallback on /arc-token. Its series
+///   comes from the chain-wide index, which THINS a seven-day series and
+///   derives each point's time from block height at the chain's measured
+///   cadence. The prices are exact; only their spacing is inferred.
+/// - "replay" is app/token, fed by lib/priceSeries.ts, which walks one pool's
+///   own logs over a bounded window and takes every timestamp from that log's
+///   own `blockTimestamp`. Nothing is thinned and nothing is inferred, so the
+///   axis is exact and the caption says so.
+///
+/// The default is "index" deliberately. A caller that forgets gets the caveated
+/// wording, which is wrong only in being more cautious than it needed to be; the
+/// reverse default would let a new caller inherit a claim of exactness it had
+/// not earned.
+export type Provenance = "index" | "replay";
 
 /// A price chart built from Uniswap Swap events, not from an index snapshot.
 ///
@@ -18,22 +41,32 @@ export type PricePoint = {t: number; p: string};
 /// nothing measured.
 ///
 /// The replay was verified exact rather than assumed: on a live pool the last
-/// Swap's sqrtPriceX96 equals that pool's current slot0 to the digit.
+/// Swap's sqrtPriceX96 equals that pool's current slot0 to the digit. That
+/// equality is also the cheapest check that a caller has wired `usdcIsToken0`
+/// the right way round, because the wrong way round draws 1/p without erroring
+/// and roughly one Arc token in five sorts below 0x3600 and flips.
 ///
-/// TWO HONEST LIMITS, both surfaced in the UI rather than left here:
+/// TWO THINGS THE READER IS OWED, both surfaced in the UI rather than left here:
 ///
-/// 1. The X AXIS IS APPROXIMATE. Timestamps are derived from block height at the
-///    window's measured cadence, because fetching a timestamp per point would be
-///    thousands of extra calls. The PRICES are exact; only their spacing is
-///    inferred, and it drifts if block time varies.
-/// 2. The series is THINNED across its range, so this is the shape of the seven
-///    days, not every trade in them. The newest point survives exactly, because
-///    it is the one the headline price is read from and a chart whose last point
-///    disagrees with the number above it reads as broken even when both are right.
+/// 1. THE WINDOW IS BOUNDED AND IS NAMED, in the heading row rather than in a
+///    footnote. Arc mines ~170,000 blocks a day, so no caller can afford an
+///    all-time series, and a bare "Price" over a partial line reads as the
+///    token's whole life.
+/// 2. THE TIME AXIS IS ONLY AS EXACT AS ITS SOURCE. See {Provenance}: the
+///    replay path measures every timestamp and says so, the index path infers
+///    spacing from block height and says that instead. An earlier version of
+///    this comment asserted the second unconditionally, which became a false
+///    caveat the moment the replay path existed, and a false caveat is its own
+///    defect.
 export function PriceSeriesChart({
   points,
   symbol,
   explorerUrl,
+  provenance = "index",
+  windowLabel = provenance === "index" ? "Last 7 days" : "Recent window",
+  breakAfter = [],
+  pagesTotal,
+  pagesFailed,
 }: {
   points: PricePoint[];
   symbol: string;
@@ -41,26 +74,71 @@ export function PriceSeriesChart({
   /// which GeckoTerminal does not, but sends x-frame-options: SAMEORIGIN, so it
   /// can be linked and cannot be embedded.
   explorerUrl?: string;
+  provenance?: Provenance;
+  /// The range walked, e.g. "Last 24 hours". Not the range the DATA spans: a
+  /// quiet pool whose only two trades are an hour apart still had a whole window
+  /// looked at, and labelling that "Last 1 hours" would understate the search.
+  windowLabel?: string;
+  /// Indices in `points` after which the line must break, because a block range
+  /// between that point and the next was never read. See computeBreaks in
+  /// lib/priceSeries.ts for why a hole is located between two points rather than
+  /// on the time axis: unread blocks have no timestamps by definition, so
+  /// placing the hole on the axis would mean inventing them.
+  breakAfter?: number[];
+  /// Coverage of the walk behind a "replay" series. Both are needed to tell "we
+  /// could not read the window" from "this pool did not trade", which is the
+  /// distinction this whole app turns on and the one an empty array cannot draw
+  /// on its own. Absent on the index path, which has no pages.
+  ///
+  /// USED ONLY FOR THAT TEST, never as the number in the caption about holes.
+  /// A refused page that falls OUTSIDE the drawn range - older than the first
+  /// trade or newer than the last - raises `pagesFailed` while producing no
+  /// break and therefore no band, so quoting it beside the hatching would assert
+  /// a refusal the drawing does not show. The caption counts bands.
+  pagesTotal?: number;
+  pagesFailed?: number;
 }) {
+  const replay = provenance === "replay";
+  // Only ever true on the replay path, where a page count exists to compare.
+  const blind =
+    replay && pagesTotal !== undefined && (pagesTotal === 0 || pagesFailed === pagesTotal);
+
   // One point is not a chart. Drawing a flat line through a single observation
   // is exactly the invented-stability claim this component replaced.
   if (points.length < 2) {
     return (
       <Empty
-        symbol={symbol}
         explorerUrl={explorerUrl}
+        heading={
+          blind
+            ? "Could not read the window"
+            : points.length === 1
+              ? "One trade, which is not a line"
+              : "No trades to chart"
+        }
         reason={
-          points.length === 1
-            ? "This token has traded once in the last seven days, which is a point rather than a line."
-            : "This token has not traded in the last seven days, so there is nothing to plot."
+          blind
+            ? `We could not read ${symbol}'s swap logs from Arc just now, so this says nothing about whether it traded. Reloading asks again.`
+            : points.length === 1
+              ? `This token has traded once in ${replay ? "this window" : "the last seven days"}, which is a point rather than a line.`
+              : replay
+                ? `${symbol} did not trade in this window. The pool's own swap logs were walked and held nothing, so this is a reading rather than a gap in coverage.`
+                : "This token has not traded in the last seven days, so there is nothing to plot."
+        }
+        tail={
+          replay
+            ? `The line is replayed from the pool's own Uniswap swap events over the ${windowLabel
+                .replace(/^Last /i, "last ")
+                .toLowerCase()}, so it exists once a trade does.`
+            : `The chart is replayed from Uniswap swap events over the last seven days, so a token only has one once it has traded. ${symbol} keeps its live price above either way.`
         }
       />
     );
   }
 
   const W = 640;
-  const H = 180;
-  const PAD = 4;
+  const H = 190;
+  const PAD = 5;
 
   const vals = points.map((q) => Number(q.p));
   const lo = Math.min(...vals);
@@ -69,13 +147,32 @@ export function PriceSeriesChart({
   // zero range would put every point on NaN. Flat gets a flat line, honestly.
   const span = hi - lo || 1;
   const t0 = points[0].t;
-  const tSpan = points[points.length - 1].t - t0 || 1;
+  const tEnd = points[points.length - 1].t;
+  const tSpan = tEnd - t0 || 1;
 
   const x = (t: number) => PAD + ((t - t0) / tSpan) * (W - PAD * 2);
   const y = (v: number) => H - PAD - ((v - lo) / span) * (H - PAD * 2);
 
-  const line = points.map((q, i) => `${i ? "L" : "M"}${x(q.t).toFixed(1)} ${y(Number(q.p)).toFixed(1)}`).join(" ");
-  const area = `${line} L${x(points[points.length - 1].t).toFixed(1)} ${H} L${x(t0).toFixed(1)} ${H} Z`;
+  // Runs of consecutive points with nothing unread between them.
+  //
+  // Each run gets its OWN closed area as well as its own stroke. Appending two
+  // baseline points and a Z to a multi-subpath string, which is what the single
+  // path version did, closes only the final subpath and does it diagonally back
+  // across the hole, filling a wedge under blocks nobody read. The stroke would
+  // look right and the fill would not, so "a line was drawn" does not catch it.
+  const runs: PricePoint[][] = [];
+  {
+    const cuts = new Set(breakAfter);
+    let run: PricePoint[] = [];
+    points.forEach((q, i) => {
+      run.push(q);
+      if (cuts.has(i)) {
+        runs.push(run);
+        run = [];
+      }
+    });
+    if (run.length) runs.push(run);
+  }
 
   const first = points[0].p;
   const last = points[points.length - 1].p;
@@ -87,16 +184,23 @@ export function PriceSeriesChart({
       ? null
       : Number(((BigInt(last) - BigInt(first)) * 10_000n) / BigInt(first)) / 100;
 
-  const days = Math.max(1, Math.round(tSpan / 86_400));
-  const gridId = `ark-chart-grid-${symbol.replace(/[^a-zA-Z0-9]/g, "") || "x"}`;
+  // Exact, from the strings. `lo` and `hi` above are doubles because the
+  // geometry needs doubles, and a label taken off one would print digits the
+  // pool never quoted.
+  const ordered = points.map((q) => BigInt(q.p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const loLabel = formatTokenPrice(ordered[0].toString());
+  const hiLabel = formatTokenPrice(ordered[ordered.length - 1].toString());
+
+  const id = `ark-series-${symbol.replace(/[^a-zA-Z0-9]/g, "") || "x"}`;
+  const holes = breakAfter
+    .filter((i) => i >= 0 && i < points.length - 1)
+    .map((i) => ({x0: x(points[i].t), x1: x(points[i + 1].t)}));
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex items-baseline gap-3">
-          <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
-            Last {days} day{days === 1 ? "" : "s"}
-          </span>
+          <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{windowLabel}</span>
           {changePct !== null && (
             <span className={`text-[13px] tabular-nums ${up ? "text-gain" : "text-loss"}`}>
               {up ? "+" : ""}
@@ -104,8 +208,12 @@ export function PriceSeriesChart({
             </span>
           )}
         </div>
+        {/* The window's LOW and HIGH, not its first and last. The endpoints are
+            already carried by the line's shape and by the percentage beside it,
+            while the extremes are what the vertical scale is stretched to and
+            are otherwise unlabelled anywhere on the card. */}
         <span className="text-[11px] tabular-nums text-muted">
-          {formatTokenPrice(first)} to {formatTokenPrice(last)}
+          Low {loLabel} &middot; High {hiLabel}
         </span>
       </div>
 
@@ -114,34 +222,110 @@ export function PriceSeriesChart({
       <svg
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
-        className="h-[180px] w-full"
+        className="h-[190px] w-full"
         role="img"
-        aria-label={`${symbol} price over the last ${days} days, ${formatTokenPrice(first)} to ${formatTokenPrice(last)}`}
+        aria-label={`${symbol} price, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
+          holes.length ? `, with ${holes.length} unread period${holes.length === 1 ? "" : "s"}` : ""
+        }`}
       >
         <defs>
-          <linearGradient id={gridId} x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
             <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
+          {/* Diagonal hatch for a range nobody read. Hatching rather than a
+              tint, because a tint reads as another series while hatching reads
+              as absence, and it does so in both themes. `var(--muted)` rather
+              than a literal, per THEME-CONTRACT. */}
+          <pattern
+            id={`${id}-hole`}
+            width="6"
+            height="6"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--muted)" strokeWidth="1" opacity="0.45" />
+          </pattern>
         </defs>
-        <g className={up ? "text-gain" : "text-loss"}>
-          <path d={area} fill={`url(#${gridId})`} />
-          <path
-            d={line}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-            strokeLinejoin="round"
-            strokeLinecap="round"
+
+        {/* Under the line, so a hole never covers the strokes bounding it. */}
+        {holes.map((h, i) => (
+          <rect
+            key={i}
+            x={h.x0.toFixed(1)}
+            y="0"
+            width={Math.max(1, h.x1 - h.x0).toFixed(1)}
+            height={H}
+            fill={`url(#${id}-hole)`}
           />
+        ))}
+
+        <g className={up ? "text-gain" : "text-loss"}>
+          {runs.map((run, i) => {
+            // A run of one is a real observation stranded between two unread
+            // ranges. It gets a dot rather than being dropped: dropping it would
+            // silently shorten the drawn series.
+            if (run.length === 1) {
+              return (
+                <circle
+                  key={i}
+                  cx={x(run[0].t).toFixed(1)}
+                  cy={y(Number(run[0].p)).toFixed(1)}
+                  r="2"
+                  fill="currentColor"
+                />
+              );
+            }
+            const d = run
+              .map((q, j) => `${j ? "L" : "M"}${x(q.t).toFixed(1)} ${y(Number(q.p)).toFixed(1)}`)
+              .join(" ");
+            const area = `${d} L${x(run[run.length - 1].t).toFixed(1)} ${H} L${x(run[0].t).toFixed(
+              1
+            )} ${H} Z`;
+            return (
+              <g key={i}>
+                <path d={area} fill={`url(#${id}-fill)`} />
+                <path
+                  d={d}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              </g>
+            );
+          })}
         </g>
       </svg>
 
       <p className="mt-3 text-[11px] leading-relaxed text-muted/70">
-        Replayed from {points.length} Uniswap swaps. Every price here is one the pool actually
-        printed. The times are derived from block height rather than fetched per trade, so the
-        spacing is approximate while the prices are exact.
+        Replayed from {points.length} Uniswap swap{points.length === 1 ? "" : "s"}
+        {replay ? (
+          <>
+            {" "}
+            between <span className="tabular-nums">{utc(t0)}</span> and{" "}
+            <span className="tabular-nums">{utc(tEnd)}</span> UTC. Every price is one the pool
+            actually printed, and every time is the block timestamp the chain reported for that
+            trade, so both axes are measured rather than inferred.
+          </>
+        ) : (
+          <>
+            . Every price here is one the pool actually printed. The times are derived from block
+            height rather than fetched per trade, so the spacing is approximate while the prices are
+            exact.
+          </>
+        )}
+        {holes.length > 0 ? (
+          <>
+            {" "}
+            The hatched{" "}
+            {holes.length === 1 ? "band covers a block range" : "bands cover block ranges"} the RPC
+            refused. The line is broken there rather than drawn across it, because nobody read those
+            blocks and a straight segment would show that as a steady price.
+          </>
+        ) : null}
         {explorerUrl ? (
           <>
             {" "}
@@ -160,21 +344,37 @@ export function PriceSeriesChart({
   );
 }
 
+/// UTC, stated as UTC.
+///
+/// The replay path renders on the server, so a locale-formatted time would be
+/// the SERVER's zone presented as if it were the reader's: wrong for everyone
+/// not sitting in it and undetectable for everyone who is. Naming the zone costs
+/// three characters and makes the figure checkable against a block explorer.
+function utc(tSec: number): string {
+  const d = new Date(tSec * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][
+    d.getUTCMonth()
+  ];
+  return `${p(d.getUTCDate())} ${month} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
 function Empty({
-  symbol,
+  heading,
   reason,
+  tail,
   explorerUrl,
 }: {
-  symbol: string;
+  heading: string;
   reason: string;
+  tail: string;
   explorerUrl?: string;
 }) {
   return (
     <div className="rounded-[8px] border border-line bg-nav px-5 py-6">
-      <p className="text-[13px] text-bone">No trades to chart</p>
+      <p className="text-[13px] text-bone">{heading}</p>
       <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-muted">
-        {reason} The chart is replayed from Uniswap swap events over the last seven days, so a
-        token only has one once it has traded. {symbol} keeps its live price above either way.
+        {reason} {tail}
         {explorerUrl ? (
           <>
             {" "}

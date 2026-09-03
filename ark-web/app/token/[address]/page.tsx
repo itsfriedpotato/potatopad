@@ -1,9 +1,12 @@
 import Link from "next/link";
 import type {Metadata} from "next";
+import {Suspense} from "react";
 
 import {FeeClaimCard} from "@/components/FeeClaimCard";
+import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {WINDOW_HOURS, buildPriceSeries} from "@/lib/priceSeries";
 import {CopyAddress} from "./CopyAddress";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
@@ -108,6 +111,156 @@ function Stat({label, value}: {label: string; value: string}) {
 
 function Card({className = "", children}: {className?: string; children: React.ReactNode}) {
   return <section className={`rounded-card border border-line bg-card p-6 ${className}`}>{children}</section>;
+}
+
+/* ------------------------------- the price card ---------------------------- *
+ * WHAT USED TO BE HERE, because the shape of the replacement follows from it: a
+ * hardcoded box reading "no price history to chart / nothing indexes Arc, so the
+ * only price we can show is the one in the pool at the moment you loaded this
+ * page", left in place with a comment asking the next reader not to fill it with
+ * fiction. That was true and is now stale. Nothing indexes Arc still, but the
+ * pool indexes itself: every Uniswap v3 Swap log carries the sqrtPriceX96 the
+ * pool held immediately after that trade, so walking the pool's own logs yields
+ * prices that genuinely printed. The empty box and its comment are gone rather
+ * than left sitting under a working chart contradicting it.
+ *
+ * FOUR STATES, not two, and the separations are the point. `unset` means the
+ * token answered mainPool() and the answer was the zero address - we looked, and
+ * there is no pool. `unreadable` means the read itself failed and says nothing
+ * about the pool at all; printing "we did not manage to look" over a real
+ * reading, or the reverse, is the defect ./chain.ts's discriminated union exists
+ * to prevent, and collapsing them one level up would reintroduce it. A token
+ * before graduate() reverts every transfer touching its pool, so no trade can
+ * have happened and the twenty-page walk is skipped rather than run to confirm
+ * an emptiness the contract guarantees. Only the fourth state charts.
+ * -------------------------------------------------------------------------- */
+
+/// Named once. The chart repeats it in its own header row from the same
+/// constant, so the card and the line can never disagree about their range.
+const WINDOW_LABEL = `Last ${WINDOW_HOURS} hours`;
+
+function PriceHead({note}: {note: string}) {
+  return (
+    <div className="mb-5 flex items-baseline justify-between gap-4">
+      <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
+      <Eyebrow>{note}</Eyebrow>
+    </div>
+  );
+}
+
+/// The same box the chart's own empty state uses, so the four states above and
+/// the two the chart owns read as one card rather than as two designs.
+function PriceNote({heading, children}: {heading: string; children: React.ReactNode}) {
+  return (
+    <div className="rounded-[8px] border border-line bg-nav px-5 py-6">
+      <p className="text-[13px] text-bone">{heading}</p>
+      <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-muted">{children}</p>
+    </div>
+  );
+}
+
+/// Twenty eth_getLogs on the render path, so it streams.
+///
+/// A Suspense boundary rather than a fetch-on-mount: the page is already server
+/// rendered and already reads the chain server side, and moving this to the
+/// client would mean shipping the pool address, the decimals and the whole
+/// decode to the browser to obtain a picture the server can draw. What the
+/// boundary buys is that the walk, measured at 411ms cold and 36ms against a
+/// warm page cache, does not sit in front of the header price and the trade
+/// panel. The fallback holds the card's height so nothing below it jumps.
+async function PriceLine(props: {
+  pool: string;
+  tokenIsToken0: boolean;
+  decimals: number;
+  symbol: string;
+  address: string;
+}) {
+  // `usdcIsToken0`, and the negation is the whole reason this argument is named
+  // for USDC rather than for the token. setMainPool has already checked the pool
+  // is this token against native USDC, so the two sides are exhaustive and one
+  // is exactly the other's complement. Passed backwards it would not throw, it
+  // would draw 1/p, which is why the verification is that the chart's last point
+  // equals the slot0 price printed in the header above it. On ARGUS they are the
+  // same integer.
+  const series = await buildPriceSeries({
+    pool: props.pool,
+    usdcIsToken0: !props.tokenIsToken0,
+    decimals: props.decimals,
+  });
+  return (
+    <PriceSeriesChart
+      points={series.points}
+      symbol={props.symbol}
+      windowLabel={WINDOW_LABEL}
+      provenance="replay"
+      breakAfter={series.breakAfter}
+      pagesTotal={series.pagesTotal}
+      pagesFailed={series.pagesFailed}
+      explorerUrl={`https://gmgn.ai/arc/token/${props.address}`}
+    />
+  );
+}
+
+function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
+  const pool = read.poolRead;
+
+  if (pool.kind === "unreadable") {
+    return (
+      <>
+        <PriceHead note="Unavailable" />
+        <PriceNote heading="Could not read the pool">
+          The pool read failed, so there is nothing to replay trades from. This says nothing about
+          whether {read.symbol} has traded - only that we could not look just now.
+        </PriceNote>
+      </>
+    );
+  }
+
+  if (pool.kind === "unset") {
+    return (
+      <>
+        <PriceHead note="No pool" />
+        <PriceNote heading="No pool to chart">
+          {read.symbol} reports no main pool, so there is no market to read swaps from. A price line
+          appears once the token has a pool and something trades in it.
+        </PriceNote>
+      </>
+    );
+  }
+
+  if (!read.graduated) {
+    return (
+      <>
+        <PriceHead note="Not open yet" />
+        <PriceNote heading="Nothing has traded yet">
+          Until the Portal graduates {read.symbol}, every transfer touching its pool reverts, so no
+          swap can have happened and there is nothing to replay. The price above is the pool&apos;s
+          opening price.
+        </PriceNote>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PriceHead note="Replayed from swaps" />
+      <Suspense
+        fallback={
+          <div className="grid min-h-[233px] place-items-center rounded-[8px] border border-line bg-nav px-5 py-6">
+            <p className="text-[13px] text-muted">Reading {read.symbol} trades from Arc&#8230;</p>
+          </div>
+        }
+      >
+        <PriceLine
+          pool={pool.pool}
+          tokenIsToken0={pool.tokenIsToken0}
+          decimals={read.decimals}
+          symbol={read.symbol}
+          address={read.address}
+        />
+      </Suspense>
+    </>
+  );
 }
 
 function OutLink({href, children}: {href: string; children: React.ReactNode}) {
@@ -377,29 +530,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       <div className="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid gap-6">
           <Card>
-            <div className="mb-5 flex items-baseline justify-between gap-4">
-              <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
-              <Eyebrow>One live reading</Eyebrow>
-            </div>
-            {/* THE CHART SLOT, KEPT AND LEFT EMPTY ON PURPOSE.
-                This is where 25 invented hourly prices used to be drawn. There
-                is no price history to replace them with: Arc has no indexer and
-                GeckoTerminal does not cover the chain, so what this page can
-                read is the pool's price right now, once. A line through a single
-                point is not a smaller version of a chart - it asserts a
-                steadiness that was never measured, which is the same lie the
-                fabricated series told. The empty box stays so that the next
-                person to open this file finds the reason rather than a gap. */}
-            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[var(--surface-2)] px-6 py-10 text-center">
-              <div>
-                <p className="text-[15px] text-bone">No price history to chart</p>
-                <p className="mx-auto mt-2.5 max-w-[46ch] text-[13px] leading-relaxed text-muted">
-                  Nothing indexes Arc, so the only price we can show is the one in the pool at the
-                  moment you loaded this page. A chart drawn from one reading would be drawing
-                  prices that never traded.
-                </p>
-              </div>
-            </div>
+            <PriceCard read={read} />
           </Card>
 
           <Card>

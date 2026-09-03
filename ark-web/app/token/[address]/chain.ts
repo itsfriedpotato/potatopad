@@ -122,6 +122,13 @@ export type PoolRead =
   | {
       kind: "ok";
       pool: Address;
+      /// Which side of the pool the token sorts to, READ from token0() rather
+      /// than derived from the address ordering. It is the argument the price
+      /// replay in lib/priceSeries.ts most needs right: the pool quotes token1
+      /// per token0 in raw units, so this decides whether the ratio is inverted,
+      /// and getting it backwards does not throw, it reports 1/p. Roughly one
+      /// Arc token in five sorts below 0x3600 and flips.
+      tokenIsToken0: boolean;
       /// The pool's own fee tier, read rather than assumed. ArkPortal opens every
       /// launch at 10000, but that is the Portal's constant, not this pool's.
       fee: number;
@@ -386,6 +393,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     poolRead: {
       kind: "ok",
       pool: mainPool,
+      tokenIsToken0,
       fee: Number(feeR.result),
       // A pool that was never initialized has sqrtPriceX96 == 0 and therefore no
       // price at all. Zero would render as "$0.00", a price nobody quoted.
