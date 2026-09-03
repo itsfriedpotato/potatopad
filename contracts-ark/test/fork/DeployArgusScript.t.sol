@@ -8,6 +8,9 @@ import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
+import {RawPoolSwapper} from "../utils/Fixtures.sol";
+import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
+import {TickMath} from "../../src/libraries/TickMath.sol";
 
 /// @dev Exposes the script's internals so a test can drive the real launch
 ///      sequence rather than a copy of it.
@@ -18,6 +21,17 @@ contract DeployArgusHarness is DeployArgus {
 
     function preflight(Params memory p) external view {
         _preflight(p);
+    }
+
+    /// @dev The seed mint on its own, so a test can drive it AFTER the window
+    ///      that audit finding H-1 is about. `launch()` does initialize and mint
+    ///      back to back, which is the one arrangement in which the defect
+    ///      cannot show.
+    function mintFullRange(address token, uint256 tokenDesired18, uint256 usdcDesired6, address provider)
+        external
+        returns (uint256, uint128)
+    {
+        return _mintFullRange(token, tokenDesired18, usdcDesired6, provider);
     }
 
     function label(uint256 salt, uint256 len) external view returns (string memory) {
@@ -227,4 +241,62 @@ contract DeployArgusScriptTest is ArcPoolFixture {
         assertEq(p.name, "The Argus");
         assertEq(p.symbol, "ARK");
     }
+
+    /* ------------------------- audit finding H-1 -------------------------- */
+
+    /// @dev The window: `initialize` prices the pool, the mint fills it, and in
+    ///      between the pool is initialized and EMPTY. `SwapMath.computeSwapStep`
+    ///      with `liquidity == 0` returns zero for every amount while still
+    ///      walking `sqrtPriceX96` to the limit, so the input is never consumed
+    ///      and anyone can set the price to any tick for the cost of gas.
+    ///
+    ///      The seed then goes in at THEIR price. Before this guard,
+    ///      `amount0Min`/`amount1Min` were both zero and the mint accepted it
+    ///      silently: an honest $100 / 200,000,000-token seed became $0 and
+    ///      199,999,982 tokens, and the attacker took 99.99% of it for $0.0001.
+    ///
+    ///      This is the test the happy path cannot be: `test_scriptLaunchesA`
+    ///      `WorkingMarket` mints immediately after initializing, which is the
+    ///      one arrangement where the defect never shows. It passed before the
+    ///      fix and passes after it, and so proves nothing about H-1.
+    function test_h1_seedMintAbortsIfTheEmptyPoolWasRepriced() public {
+        DeployArgus.Params memory p = _params();
+        p.skipLpMint = true; // leave the pool initialized and empty, as Arc forces
+        fundUsdc6(address(harness), p.seedUsdc6 + 10e6);
+
+        DeployArgus.Deployed memory d = harness.launch(p);
+        assertEq(IUniswapV3Pool(d.pool).liquidity(), 0, "premise: the pool must be empty here");
+
+        // The attack, and note the swapper is funded with NOTHING. If this call
+        // needed input the finding would not exist.
+        (uint160 beforePrice,,,,,,) = IUniswapV3Pool(d.pool).slot0();
+        RawPoolSwapper attacker = new RawPoolSwapper();
+        bool tokenIsToken0 = IUniswapV3Pool(d.pool).token0() == address(d.token);
+        attacker.swap(
+            d.pool,
+            tokenIsToken0,
+            1,
+            tokenIsToken0 ? TickMath.MIN_SQRT_RATIO + 1 : TickMath.MAX_SQRT_RATIO - 1,
+            address(attacker)
+        );
+        (uint160 afterPrice,,,,,,) = IUniswapV3Pool(d.pool).slot0();
+        assertTrue(afterPrice != beforePrice, "premise: the empty pool did not move, so this proves nothing");
+
+        vm.expectRevert(bytes("H-1: pool price moved between initialize and mint - someone repriced the empty pool; abort and investigate"));
+        harness.mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+    }
+
+    /// @dev The control. Without it, the test above passes for a mint that
+    ///      refuses every price, including the right one.
+    function test_h1_control_seedMintStillWorksOnAnUntouchedPool() public {
+        DeployArgus.Params memory p = _params();
+        p.skipLpMint = true;
+        fundUsdc6(address(harness), p.seedUsdc6 + 10e6);
+
+        DeployArgus.Deployed memory d = harness.launch(p);
+        (, uint128 liquidity) =
+            harness.mintFullRange(address(d.token), p.seedTokens18, p.seedUsdc6, p.deployer);
+        assertGt(liquidity, 0, "the guard rejects an untouched pool");
+    }
+
 }

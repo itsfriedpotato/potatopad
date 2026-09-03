@@ -330,6 +330,12 @@ contract DeployArgus is Script {
         return uint160(sqrtPriceX96);
     }
 
+    /// @dev Slippage floor on the seed, in basis points of each desired amount.
+    ///      At the intended price a full-range mint of both sides takes
+    ///      essentially all of both, so 99% is loose enough for the rounding and
+    ///      tight enough that a moved price cannot pass.
+    uint256 internal constant SEED_MIN_BPS = 9_900;
+
     function _mintFullRange(address token, uint256 tokenDesired18, uint256 usdcDesired6, address provider)
         internal
         returns (uint256 tokenId, uint128 liquidity)
@@ -338,6 +344,36 @@ contract DeployArgus is Script {
         (address token0, address token1) = usdc0 ? (ArgusUnits.USDC, token) : (token, ArgusUnits.USDC);
         (uint256 desired0, uint256 desired1) =
             usdc0 ? (usdcDesired6, tokenDesired18) : (tokenDesired18, usdcDesired6);
+
+        // THE POOL'S PRICE IS RE-READ HERE, IMMEDIATELY BEFORE THE MINT, AND THE
+        // MINT ABORTS IF IT MOVED. Audit finding H-1, 2026-09-03.
+        //
+        // Between `initialize` and this call the pool is initialized and EMPTY,
+        // and an empty v3 pool can be repriced by anyone for the cost of gas:
+        // `SwapMath.computeSwapStep` with `liquidity == 0` returns zero for every
+        // amount while still walking `sqrtPriceX96` to the limit, so the input is
+        // never consumed and the loop runs to whatever tick the caller named.
+        // Proven, not reasoned: one wei of exact input walks a zero-liquidity
+        // pool from tick 0 to tick 886,000 and pays nothing.
+        //
+        // Minting into a pool someone else has repriced deposits the seed at
+        // their price. Measured on this script's own path: an honest seed of
+        // $100 and 200,000,000 tokens became $0 and 199,999,982 tokens after the
+        // price was walked to tick 886,000, and the attacker took 99.99% of the
+        // seed - 20% of total supply - for $0.0001.
+        //
+        // `amount0Min`/`amount1Min` were BOTH ZERO, which is what let that
+        // through silently. They are now real, and the price check above them is
+        // the primary guard: the amounts alone would still admit a small
+        // adverse move, and equality of the sqrt price is exactly checkable
+        // because nothing may legitimately have traded yet.
+        uint160 intended = _sqrtPriceX96For(token, tokenDesired18, usdcDesired6);
+        address pool = IUniswapV3Factory(V3_FACTORY).getPool(token0, token1, FEE_1PCT);
+        (uint160 current,,,,,,) = IUniswapV3Pool(pool).slot0();
+        require(
+            current == intended,
+            "H-1: pool price moved between initialize and mint - someone repriced the empty pool; abort and investigate"
+        );
 
         IERC20(token0).approve(NPM, desired0);
         IERC20(token1).approve(NPM, desired1);
@@ -352,8 +388,8 @@ contract DeployArgus is Script {
                     tickUpper: MAX_FULL_TICK,
                     amount0Desired: desired0,
                     amount1Desired: desired1,
-                    amount0Min: 0,
-                    amount1Min: 0,
+                    amount0Min: (desired0 * SEED_MIN_BPS) / 10_000,
+                    amount1Min: (desired1 * SEED_MIN_BPS) / 10_000,
                     recipient: provider,
                     deadline: block.timestamp + 600
                 })
@@ -387,6 +423,31 @@ contract DeployArgus is Script {
             console2.log("  tickLower      ", int256(MIN_FULL_TICK));
             console2.log("  tickUpper      ", int256(MAX_FULL_TICK));
             console2.log("  recipient      ", p.deployer);
+            // NON-ZERO, and the reason is the whole of audit finding H-1. The
+            // deferred mint is the exposed window: from now until it lands, the
+            // pool is initialized and EMPTY, and an empty v3 pool can be
+            // repriced to any tick by anyone for the cost of gas. Minting into a
+            // repriced pool with amount0Min/amount1Min of zero deposits the seed
+            // at the attacker's price and hands them essentially all of it -
+            // measured at 99.99% of a 200,000,000-token seed for $0.0001.
+            //
+            // The script guards its own mint by re-reading slot0 and aborting.
+            // It cannot guard a `cast send` it does not make, so it prints the
+            // floors instead. Send them.
+            console2.log("  amount0Min     ", ((usdc0 ? p.seedUsdc6 : p.seedTokens18) * SEED_MIN_BPS) / 10_000);
+            console2.log("  amount1Min     ", ((usdc0 ? p.seedTokens18 : p.seedUsdc6) * SEED_MIN_BPS) / 10_000);
+            console2.log("");
+            console2.log("BEFORE SENDING IT, re-read the pool's slot0 and check sqrtPriceX96 is");
+            console2.log("still this. The pool is empty until the mint lands, and an empty v3 pool");
+            console2.log("can be repriced to any tick by anyone for the cost of gas. If it moved,");
+            console2.log("DO NOT MINT: the seed would be deposited at somebody else's price.");
+            console2.log("  pool           ", d.pool);
+            console2.log("  expected sqrtPriceX96");
+            console2.log("                 ", uint256(_sqrtPriceX96For(address(d.token), p.seedTokens18, p.seedUsdc6)));
+            console2.log("");
+            console2.log("This window is why the Portal exists. ArgusPortal.launch() creates,");
+            console2.log("prices, seeds and asserts the pool inside ONE transaction, so there is");
+            console2.log("no gap to reprice. Prefer it.");
         }
         console2.log("");
         console2.log("THE LP POSITION IS HELD BY THE DEPLOYER and is withdrawable at any time.");

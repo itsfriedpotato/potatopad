@@ -503,7 +503,38 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         // a keeper batches 200 holders through, and forwarding all gas would let
         // one hostile `receive()` eat 63/64 of the keeper's transaction. A holder
         // that legitimately needs more gas is paid by {claim} instead.
-        (bool ok,) = user.call{value: amountNative18, gas: ArgusConstants.PAYOUT_GAS_STIPEND}("");
+        // ASSEMBLY, for gas rather than for style, and it closes a griefing
+        // vector rather than shaving a constant.
+        //
+        // The high-level form - `(bool ok,) = user.call{...}("")` - copies the
+        // callee's return data into freshly allocated memory even though the
+        // `bytes` half is discarded, and the free-memory pointer never rewinds
+        // inside a batch loop. The stipend bounds what the CALLEE spends, not
+        // what the CALLER is billed. A recipient that reverts with ~96KB of
+        // return data therefore forces THIS contract to expand its own memory by
+        // ~3,000 words per holder, and memory is priced n^2/512.
+        //
+        // Measured: 20 such holders take a batch from 2.5M to 9.8M gas, and 40
+        // take it to 33.7M - past Arc's 30M block limit. Roughly forty minimal
+        // contracts, well under $0.10 to deploy, each holding just enough to
+        // clear `minimumShareBalance`, make every keeper batch built from the
+        // holder list permanently unmineable. It fails as an out-of-gas, which
+        // looks like a batch that is too big rather than like an attack.
+        // Discarding the return data outright makes the cost strictly linear at
+        // about 120k per holder.
+        //
+        // The argument order is (gas, address, value, inOffset, inSize,
+        // outOffset, outSize). Getting `value` wrong here would send nothing
+        // while still returning ok == true, which marks a holder paid and pays
+        // them nothing - the worst failure this function has - so the tests
+        // assert the RECIPIENT'S BALANCE moved, never merely that the call
+        // succeeded. A constant cannot be read from inline assembly, hence the
+        // local.
+        uint256 stipend = ArgusConstants.PAYOUT_GAS_STIPEND;
+        bool ok;
+        assembly ("memory-safe") {
+            ok := call(stipend, user, amountNative18, 0, 0, 0, 0)
+        }
         if (!ok) {
             // Mandatory on Arc, not defensive. Arc has TWO blocklists and only
             // one governs this line: the CONTRACT-level one that `0x3600` checks
