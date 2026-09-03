@@ -935,12 +935,30 @@ test("/create states the launch terms it commits the operator to", async (t: Tes
   if (SKIP) return t.skip(SKIP);
 
   const v = visible((await get("/create")).html);
-  // These four are what someone reads immediately before paying gas to launch.
-  // A blank or a zero here is a number the operator would discover afterwards.
-  for (const fact of ["1,000,000,000", "$2,500", "$69,000", "Supply", "Opening valuation", "Bond milestone"]) {
+
+  // WHAT THIS USED TO ASSERT, and why the removal is recorded here rather than
+  // deleted quietly. A "Fixed for every launch" card stated the supply
+  // (1,000,000,000), the opening valuation ($2,500), the bond milestone
+  // ($69,000), the permanent tax duration, and that the launch takes no USDC
+  // seed because the whole supply opens as one position above the opening
+  // price. The operator asked for that card removed as noise, which is their
+  // call, and this test moved rather than arguing with it.
+  //
+  // The cost is real and is not hidden by rewriting the assertion: those five
+  // facts are now stated NOWHERE in the app - not here, not in /docs, which
+  // was checked. So a creator pays gas to launch without the page ever naming
+  // the supply they are minting or the valuation they are opening at. If they
+  // are put back, /docs is the place, and this test should grow an assertion
+  // there rather than here.
+  //
+  // What survives is the part /create still commits to and still shows: the
+  // rates and allocation the creator actually sets, and the immutability
+  // notice under them. A blank or a zero in THOSE is a number the operator
+  // would discover afterwards, which is what this test was always about.
+  for (const fact of ["Buy tax", "Sell tax", "Allocation", "Creator Funds Wallet"]) {
     assert.ok(v.includes(fact), `/create does not state "${fact}"`);
   }
-  assert.match(v, /gas is paid in USDC|On Arc, gas is paid in USDC/);
+  assert.match(v, /never changeable|cannot be changed|immutable/i);
 });
 
 /* -------------------------- the docs and the 404 -------------------------- */

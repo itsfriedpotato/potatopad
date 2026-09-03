@@ -15,7 +15,7 @@ import {
   type Hex,
 } from "viem";
 
-import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
+import {ARK_PORTAL, arc} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
@@ -998,7 +998,6 @@ export default function CreatePage() {
               max={MAX_TAX}
               step={0.01}
               decimals={2}
-              hint="Best effort. Some routes leave nothing to charge against."
             />
           </div>
           {taxError && <ErrorLine>Set a buy or sell tax above 0%.</ErrorLine>}
@@ -1006,12 +1005,13 @@ export default function CreatePage() {
 
           <hr className="my-7 border-0 border-t border-gold-lo/20" />
 
-          <h3 className="mb-2 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Allocation</h3>
-          <p className="mb-6 text-[12px] leading-relaxed text-muted">
-            {terms
-              ? `A ${terms.argusFeeBps / 100}% protocol fee is taken first. These shares divide what remains.`
-              : "The protocol fee is taken first. These shares divide what remains."}
-          </p>
+          {/* The heading alone. A sentence about the protocol fee used to sit
+              here, and it was true and in the wrong place: someone moving three
+              sliders that must total 100% does not want a second percentage
+              introduced in the same breath. The fee is still read from the
+              Portal and still shown on the review step, where a number is what
+              the reader is there for. */}
+          <h3 className="mb-6 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Allocation</h3>
 
           <div className="flex flex-col-reverse gap-8 sm:flex-row sm:items-center">
             <div className="flex-1 space-y-6">
@@ -1088,26 +1088,6 @@ export default function CreatePage() {
             Written into the token at launch and never changeable. Check it before you submit.
           </p>
         </Section>
-
-        {/* fixed terms ------------------------------------------------ */}
-        <section className="rounded-card border border-line bg-card px-6 py-6">
-          <div className="mb-4 flex items-baseline gap-3">
-            <h2 className="font-display text-[21px] leading-none text-bone">Fixed for every launch</h2>
-            <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold-lo">
-              Not yours to set
-            </span>
-          </div>
-          <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
-            <Fact term="Supply" value="1,000,000,000" />
-            <Fact term="Opening valuation" value={formatUsd(START_FDV_USDC6, 0)} />
-            <Fact term="Bond milestone" value={formatUsd(BOND_FDV_USDC6, 0)} />
-            <Fact term="Tax duration" value="Permanent" />
-          </dl>
-          <p className="mt-5 text-[12px] leading-relaxed text-muted">
-            The whole supply opens as one Uniswap v3 position above the opening price, so the launch
-            takes no USDC seed from you. It costs gas and nothing else. On Arc, gas is paid in USDC.
-          </p>
-        </section>
 
         {/* advanced --------------------------------------------------- */}
         <section className="rounded-card border border-line bg-card">
@@ -1313,15 +1293,6 @@ function Section({step, title, children}: {step: string; title: string; children
       </div>
       {children}
     </section>
-  );
-}
-
-function Fact({term, value}: {term: string; value: string}) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2">
-      <dt className="text-[12px] text-muted">{term}</dt>
-      <dd className="text-[14px] tabular-nums text-bone">{value}</dd>
-    </div>
   );
 }
 
