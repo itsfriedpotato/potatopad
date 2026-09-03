@@ -31,6 +31,7 @@ import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
 const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
 const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
 import {ensureArc, publicClient, walletClient} from "@/lib/swap";
+import {useWallet} from "@/lib/wallet";
 
 /* ------------------------------------------------------------------ *
  * The Portal
@@ -380,7 +381,12 @@ type Phase =
 type PortalState = "checking" | "live" | "missing" | "unreachable";
 
 export default function CreatePage() {
-  const [account, setAccount] = useState<Address | null>(null);
+  /// This page already did the silent `eth_accounts` read on mount, and that
+  /// read is now the shared one in lib/wallet.tsx: same call, same guarantee
+  /// that no prompt opens on load, but the answer is visible to the nav and to
+  /// every panel on every other route instead of dying with this component.
+  const {account, connect: connectWallet} = useWallet();
+
   const [form, setForm] = useState<FormState>(() => initialState());
   const [image, setImage] = useState<{file: File; name: string; url: string} | null>(null);
   /// The pin is cached against the exact File it came from, so a launch that
@@ -400,24 +406,6 @@ export default function CreatePage() {
 
   /* -- wallet ------------------------------------------------------ */
 
-  /// `getAddresses` is `eth_accounts`: it reports an ALREADY authorised account
-  /// and never opens a wallet prompt, so this is safe to run on mount. A
-  /// visitor with no wallet at all just throws and stays disconnected.
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const [addr] = await walletClient().getAddresses();
-        if (alive && addr) setAccount(addr);
-      } catch {
-        /* no injected wallet */
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   /// Prefill only into an EMPTY field. Overwriting on every account change
   /// would silently undo a creator who deliberately typed a different payout
   /// address and then switched accounts in their wallet.
@@ -426,17 +414,21 @@ export default function CreatePage() {
     setForm((f) => (f.creatorWallet.trim() === "" ? {...f, creatorWallet: account} : f));
   }, [account]);
 
+  /// The `ensureArc` here is kept deliberately and is NOT something the shared
+  /// context does: this screen is about to ask for a launch signature, and
+  /// putting the wallet on Arc at the moment of connecting is kinder than
+  /// letting a creator fill the whole form before finding out. It stays a
+  /// belt-and-braces move either way, since the write path asserts the chain
+  /// again as it signs.
   const connect = useCallback(async () => {
     setPhase({kind: "idle"});
     try {
-      const wc = walletClient();
-      const [addr] = await wc.requestAddresses();
-      await ensureArc(wc);
-      setAccount(addr);
+      await connectWallet();
+      await ensureArc(walletClient());
     } catch (e) {
       setPhase({kind: "error", message: launchErrorMessage(e)});
     }
-  }, []);
+  }, [connectWallet]);
 
   /* -- pad terms, read rather than asserted ------------------------ */
 
@@ -631,7 +623,14 @@ export default function CreatePage() {
       const pc = publicClient();
       const [addr] = await wc.requestAddresses();
       await ensureArc(wc);
-      setAccount(addr);
+      // `addr` is re-read here rather than taken from the shared context on
+      // purpose, and that has not changed: this is the address the launch is
+      // signed with, and it must come from the wallet at the moment of signing.
+      // What went is the `setAccount(addr)` that used to follow, which was this
+      // component pushing the wallet's answer into state it no longer owns. The
+      // context learns an account change from `accountsChanged`, and reaching
+      // this line at all requires the button below to have been enabled, which
+      // requires an account already.
 
       // 2. Art. The launch does NOT proceed if this fails: `imageURI` is fixed
       //    at initialize, so "launch anyway" would mint a permanently art-less

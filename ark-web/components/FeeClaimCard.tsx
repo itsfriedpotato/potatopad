@@ -16,6 +16,7 @@ import {
   type LockerView,
 } from "@/lib/fees";
 import {ensureArc, publicClient, walletClient} from "@/lib/swap";
+import {useWallet} from "@/lib/wallet";
 
 // Re-exported so existing importers keep working. The definition moved to
 // lib/arc.ts, beside the other permanent chain addresses, so a redeploy is one
@@ -118,8 +119,14 @@ function Shell({eyebrow = "LP locked forever", children}: {eyebrow?: string | nu
 /* --------------------------------- card ---------------------------------- */
 
 export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) {
+  /// Read from the shared context in lib/wallet.tsx, not held here. This card
+  /// was the worst case of the old per-panel state: a creator who had just
+  /// connected in the trade panel one section above was told "Connect to see
+  /// whether this vault is holding anything for your wallet" by a card sitting
+  /// on the same page as their connected address.
+  const {account, connect: connectWallet} = useWallet();
+
   const [status, setStatus] = useState<Status | null>(null);
-  const [account, setAccount] = useState<Address | null>(null);
   /// The connected wallet's OWN parked balance. Read separately from the view
   /// because it changes with the account, not with the token. Native 18dp.
   const [yoursNative18, setYoursNative18] = useState<bigint | null>(null);
@@ -282,12 +289,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   const connect = useCallback(async () => {
     setError(null);
     try {
-      const [addr] = await walletClient().requestAddresses();
-      setAccount(addr);
+      await connectWallet();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not connect.");
     }
-  }, []);
+  }, [connectWallet]);
 
   const view = status?.kind === "ready" ? status.view : null;
 

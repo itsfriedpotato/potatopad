@@ -16,6 +16,7 @@ import {ensureArc,
   USDC,
   walletClient,
 } from "@/lib/swap";
+import {useWallet} from "@/lib/wallet";
 
 /* ------------------------------------------------------------------------- *
  * A real swap against an Argus launch's own pool.
@@ -75,9 +76,16 @@ export function TradePanel({
   /// than showing nothing.
   graduated: boolean;
 }) {
+  /// The account is not this panel's to own. It comes from the shared context
+  /// mounted in app/layout.tsx, which asked `eth_accounts` once on load, so a
+  /// visitor who authorised this origin on any other route arrives here already
+  /// connected instead of being asked a second time for permission the
+  /// extension has already granted. The button below still exists and still
+  /// prompts; it just writes into state every other panel is reading.
+  const {account, connect: connectWallet} = useWallet();
+
   const [side, setSide] = useState<Side>("buy");
   const [amount, setAmount] = useState("");
-  const [account, setAccount] = useState<Address | null>(null);
   /// Three states, not two. `undefined` is "not read yet", which is what the
   /// server render and the first client frame are actually in; `null` is "the
   /// read failed". Collapsing them makes the panel announce "could not read the
@@ -201,15 +209,18 @@ export function TradePanel({
     return wanted > remaining ? remaining : wanted;
   }, [buying, amountIn, balance, sellTaxBps]);
 
+  /// A thin wrapper rather than handing `connectWallet` straight to onClick:
+  /// the context throws and owns no message, and this panel's errors belong on
+  /// this panel's error line, which is also where "No wallet found" has to land
+  /// for a visitor with no extension at all.
   const connect = useCallback(async () => {
     setError(null);
     try {
-      const [addr] = await walletClient().requestAddresses();
-      setAccount(addr);
+      await connectWallet();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not connect.");
     }
-  }, []);
+  }, [connectWallet]);
 
   const trade = useCallback(async () => {
     if (!account || !quote || amountIn <= 0n || !graduated) return;

@@ -4,7 +4,140 @@ import Image from "next/image";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
 import {ThemeToggle} from "@/components/ThemeToggle";
+import {useWallet} from "@/lib/wallet";
 import {useEffect, useId, useState} from "react";
+
+/// The same slice app/token/[address]/CopyAddress.tsx uses. Deliberately
+/// duplicated rather than imported: that component is a bordered pill sized for
+/// a page header and dropping it into this row breaks the 44px control box the
+/// theme toggle and the hamburger both hold. What is worth sharing is the
+/// SHAPE of the address, which is four lines, not the styling.
+const short = (a: string) => `${a.slice(0, 6)}...${a.slice(-4)}`;
+
+/// 20x20 in the same viewBox at the same 1.6 stroke as the theme toggle and the
+/// hamburger, so all three are interchangeable inside a fixed 44px box.
+const WALLET_ICON = (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <rect x="2.4" y="4.8" width="15.2" height="11" rx="2.2" stroke="currentColor" strokeWidth="1.6" />
+    <path d="M2.4 8.6h15.2" stroke="currentColor" strokeWidth="1.6" />
+    <circle cx="14" cy="12.2" r="1.15" fill="currentColor" />
+  </svg>
+);
+
+/**
+ * The nav's wallet control, and the reason the operator asked for any of this:
+ * the authorisation lives in the extension and has always been global, so a
+ * reader who connected in a trade panel should not meet a Connect button on the
+ * next route. `useWallet` reads that one shared account.
+ *
+ * Two states in one box. Disconnected it prompts; connected it copies, because
+ * copying the address is the only other thing a header chip is ever wanted for
+ * and an injected wallet cannot be disconnected from our side anyway - the
+ * permission is the extension's to revoke, not ours.
+ *
+ * Hydration: `account` and `hasWallet` both start at the server's values, so
+ * the first client frame renders the same Connect affordance the server sent
+ * and the address arrives afterwards from the effect in lib/wallet.tsx.
+ *
+ * Width, which is the mobile constraint: below `sm` this is a 44px square and
+ * nothing else, the same trick the Launch button beside it already plays with
+ * its label. An address chip at 390px costs about 110px that the logo, the
+ * theme toggle, the Launch button and the hamburger have already spent, and
+ * the hamburger is what falls off the end.
+ */
+function WalletControl() {
+  const {account, hasWallet, onArc, connect} = useWallet();
+  const [note, setNote] = useState<"copied" | "nowallet" | null>(null);
+
+  async function act() {
+    if (!account) {
+      try {
+        await connect();
+      } catch {
+        // No extension, a refused prompt, or the provider not yet mounted.
+        // There is no room on this row for a sentence, so the button says it
+        // briefly and the panels - which have an error line - say it properly.
+        setNote("nowallet");
+        window.setTimeout(() => setNote(null), 2400);
+      }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(account);
+      setNote("copied");
+      window.setTimeout(() => setNote(null), 1600);
+    } catch {
+      // Clipboard is permission-gated and blocked outright in some embeds.
+      // The full address is still on the title and in the accessible name.
+    }
+  }
+
+  const label = account
+    ? note === "copied"
+      ? "Copied"
+      : short(account)
+    : note === "nowallet"
+      ? "No wallet"
+      : "Connect wallet";
+
+  // The chain is read for one purpose: telling somebody their wallet is
+  // pointed somewhere else. It is not a guard - `ensureArc` in lib/swap.ts is,
+  // and it runs against the wallet at the moment of signing rather than against
+  // this reading, which is stale the instant it is taken.
+  const wrongChain = account !== null && !onArc;
+
+  const title = account
+    ? wrongChain
+      ? `${account} - wallet is on another network. Argus is on Arc.`
+      : `${account} - click to copy`
+    : hasWallet
+      ? "Connect your wallet"
+      : "No browser wallet detected";
+
+  const name = account
+    ? `Wallet ${account}. Copy address.${wrongChain ? " Wallet is on another network." : ""}`
+    : "Connect wallet";
+
+  return (
+    <button
+      type="button"
+      onClick={() => void act()}
+      title={title}
+      aria-label={name}
+      // 44px square at every width for the touch target and so the row cannot
+      // reflow, widening only from sm: where the address is shown. `relative`
+      // is for the status dot below, which is corner-pinned rather than laid
+      // out, so it costs the label no width on the phone.
+      className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-[6px] text-[12px] tabular-nums
+        transition-colors sm:w-auto sm:px-3
+        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
+        ${
+          account
+            ? "border border-line text-muted hover:border-gold-lo hover:text-bone"
+            : "text-muted hover:text-bone"
+        }`}
+    >
+      {/* Below sm the glyph IS the control, so the address never gets a chance
+          to widen the row. From sm up the glyph goes and the text carries it,
+          which is also where the address becomes readable rather than a badge. */}
+      <span className="sm:hidden">{WALLET_ICON}</span>
+      <span className="hidden sm:inline">{label}</span>
+      {/* Connected-state marker, and the only signal that survives to mobile,
+          where the glyph alone would look identical either way: gold for
+          connected on Arc, loss for connected to something else. Absent when
+          disconnected, so the box saying "Connect wallet" is not also carrying
+          a status light. */}
+      {account && (
+        <span
+          aria-hidden
+          className={`absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full ${
+            wrongChain ? "bg-loss" : "bg-gold"
+          }`}
+        />
+      )}
+    </button>
+  );
+}
 
 /// Logo only, no wordmark: the mark carries it, as specified.
 /// Launches is deliberately absent. It is a second view of what the Board
@@ -94,6 +227,13 @@ export function Nav() {
               also mean a visitor on a phone has to open a menu to fix a page
               they cannot comfortably read, which is the wrong order. */}
           <ThemeToggle />
+
+          {/* Beside the theme toggle, in the one row that survives the md:
+              breakpoint intact, and for the same reason: a wallet buried in the
+              hamburger is a wallet the reader is asked to connect again on the
+              next card. It sits BEFORE Launch so the primary action keeps the
+              end of the row. */}
+          <WalletControl />
 
           {/* Kept at every width. It is the site's one action, and burying the
               thing the product exists to do inside a hamburger is how a launchpad

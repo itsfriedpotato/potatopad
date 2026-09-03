@@ -16,6 +16,7 @@ import {ensureArc,
   USDC,
   walletClient,
 } from "@/lib/swap";
+import {useWallet} from "@/lib/wallet";
 
 type Side = "buy" | "sell";
 
@@ -47,9 +48,13 @@ export function SwapPanel({
   fee: number;
   decimals: number;
 }) {
+  /// Shared with every other panel on the site rather than held here. See the
+  /// note in app/token/[address]/TradePanel.tsx: the wallet's approval was
+  /// always global, and only this component's knowledge of it was not.
+  const {account, connect: connectWallet} = useWallet();
+
   const [side, setSide] = useState<Side>("buy");
   const [amount, setAmount] = useState("");
-  const [account, setAccount] = useState<Address | null>(null);
   const [state, setState] = useState<PoolState | null>(null);
   const [balance, setBalance] = useState<bigint | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -130,15 +135,18 @@ export function SwapPanel({
     };
   }, [state, amountIn, buying, fee]);
 
+  /// Wrapped so the context's throw becomes this panel's error line. The
+  /// context deliberately carries no copy of its own; "No wallet found. Install
+  /// a browser wallet to trade." comes up from `walletClient()` and is exactly
+  /// the sentence that belongs here.
   const connect = useCallback(async () => {
     setError(null);
     try {
-      const [addr] = await walletClient().requestAddresses();
-      setAccount(addr);
+      await connectWallet();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not connect.");
     }
-  }, []);
+  }, [connectWallet]);
 
   const trade = useCallback(async () => {
     if (!account || !quote || amountIn <= 0n) return;
