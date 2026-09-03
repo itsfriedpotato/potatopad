@@ -1,3 +1,7 @@
+"use client";
+
+import {useMemo, useRef, useState} from "react";
+
 import {formatTokenPrice} from "@/lib/arc";
 
 /// One observation: a price the pool actually printed, and when.
@@ -7,8 +11,7 @@ import {formatTokenPrice} from "@/lib/arc";
 /// cannot cross a server/client boundary and because these numbers run past
 /// 2^53 at ordinary prices. Structurally identical to `PricePoint` in
 /// lib/priceSeries.ts, and declared here rather than imported from it because
-/// this component is pulled into the CLIENT bundle by components/AdvancedChart
-/// while that module is a server-side log walker.
+/// that module is a server-side log walker and this file is a client component.
 export type PricePoint = {t: number; p: string};
 
 /// WHERE THE POINTS CAME FROM, which decides what the caption may claim.
@@ -28,8 +31,13 @@ export type PricePoint = {t: number; p: string};
 /// The default is "index" deliberately. A caller that forgets gets the caveated
 /// wording, which is wrong only in being more cautious than it needed to be; the
 /// reverse default would let a new caller inherit a claim of exactness it had
-/// not earned.
+/// not earned. It also governs the hover readout: the "index" path prints a
+/// point's time as approximate, because for that caller it is.
 export type Provenance = "index" | "replay";
+
+/// What the pointer or the keyboard is currently resting on. `null` is the idle
+/// state, which shows the latest observation rather than collapsing to nothing.
+type Cursor = {kind: "point"; i: number} | {kind: "hole"} | null;
 
 /// A price chart built from Uniswap Swap events, not from an index snapshot.
 ///
@@ -46,7 +54,7 @@ export type Provenance = "index" | "replay";
 /// the right way round, because the wrong way round draws 1/p without erroring
 /// and roughly one Arc token in five sorts below 0x3600 and flips.
 ///
-/// TWO THINGS THE READER IS OWED, both surfaced in the UI rather than left here:
+/// THREE THINGS THE READER IS OWED, all surfaced in the UI rather than left here:
 ///
 /// 1. THE WINDOW IS BOUNDED AND IS NAMED, in the heading row rather than in a
 ///    footnote. Arc mines ~170,000 blocks a day, so no caller can afford an
@@ -58,6 +66,12 @@ export type Provenance = "index" | "replay";
 ///    this comment asserted the second unconditionally, which became a false
 ///    caveat the moment the replay path existed, and a false caveat is its own
 ///    defect.
+/// 3. THE READOUT SNAPS TO AN OBSERVATION, NEVER BETWEEN TWO. The pointer picks
+///    the NEAREST recorded swap and reports that swap's own price and time; it
+///    does not interpolate a value for the pixel under the cursor. Interpolating
+///    would manufacture a price nobody traded at, which is the single thing this
+///    chart exists not to do, and it would do it in the one place a reader is
+///    most likely to copy a number out of.
 export function PriceSeriesChart({
   points,
   symbol,
@@ -98,6 +112,30 @@ export function PriceSeriesChart({
   pagesTotal?: number;
   pagesFailed?: number;
 }) {
+  // EVERY HOOK BEFORE THE EARLY RETURN BELOW. `points.length < 2` renders a
+  // different tree, and a hook declared after that branch would run on some
+  // renders and not others.
+  const [cursor, setCursor] = useState<Cursor>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  // Ascending times and the break set, in the shapes the lookups want, so a
+  // pointer move is a binary search rather than a rebuild.
+  //
+  // KEYED ON CONTENT, NOT ON ARRAY IDENTITY. `breakAfter` defaults to a fresh
+  // `[]` on every render and AdvancedChart's `points` need not be stable
+  // either, so depending on the arrays themselves would rebuild a 500-entry
+  // array and a Set on each of that component's phase changes while reading as
+  // though it memoised. A memo that never hits is worse than no memo, because
+  // the next reader believes it.
+  const breakKey = breakAfter.join(",");
+  const index = useMemo(
+    () => ({times: points.map((q) => q.t), breaks: new Set(breakAfter)}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above: the
+    // string is the content of `breakAfter`, and `points` is replaced wholesale
+    // by its server-side builder rather than mutated in place.
+    [points, breakKey]
+  );
+
   const replay = provenance === "replay";
   // Only ever true on the replay path, where a page count exists to compare.
   const blind =
@@ -162,7 +200,7 @@ export function PriceSeriesChart({
   // look right and the fill would not, so "a line was drawn" does not catch it.
   const runs: PricePoint[][] = [];
   {
-    const cuts = new Set(breakAfter);
+    const cuts = index.breaks;
     let run: PricePoint[] = [];
     points.forEach((q, i) => {
       run.push(q);
@@ -196,9 +234,118 @@ export function PriceSeriesChart({
     .filter((i) => i >= 0 && i < points.length - 1)
     .map((i) => ({x0: x(points[i].t), x1: x(points[i + 1].t)}));
 
+  /* ----------------------------- the readout ----------------------------- */
+
+  /// Locate a pointer at a time on the series axis, then answer with the
+  /// NEAREST recorded swap - or with "hole" when that time falls inside a range
+  /// nobody read.
+  ///
+  /// The hole test comes first and it is the reason this is not a plain nearest
+  /// search. Snapping into a hole would report the swap on whichever edge is
+  /// closer, so a reader scrubbing across a refused range would see a price
+  /// hold steady across it: exactly the "we could not look" drawn as "it did not
+  /// move" that the broken line exists to prevent, reintroduced through the
+  /// readout.
+  function locate(clientX: number): Cursor {
+    const el = svgRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    // A hidden tab, or a frame before layout, reports a zero-width box, and the
+    // fraction below would be Infinity. Refusing to answer is right: there is
+    // nothing on screen to have pointed at.
+    if (r.width <= 0) return null;
+
+    // The viewBox maps linearly onto the box because preserveAspectRatio is
+    // "none", so inverting x() is arithmetic rather than a matrix.
+    const userX = ((clientX - r.left) / r.width) * W;
+    const frac = (userX - PAD) / (W - PAD * 2);
+    const t = t0 + Math.min(1, Math.max(0, frac)) * tSpan;
+
+    const {times, breaks} = index;
+    // Largest index whose time is <= t. Points may share a time exactly, since
+    // several swaps can land in one block, and either of a tied pair is an
+    // equally true answer.
+    let lo2 = 0;
+    let hi2 = times.length - 1;
+    while (hi2 - lo2 > 1) {
+      const mid = (lo2 + hi2) >> 1;
+      if (times[mid] <= t) lo2 = mid;
+      else hi2 = mid;
+    }
+    if (t <= times[0]) return {kind: "point", i: 0};
+    if (t >= times[times.length - 1]) return {kind: "point", i: times.length - 1};
+    if (breaks.has(lo2) && t > times[lo2] && t < times[hi2]) return {kind: "hole"};
+    return {kind: "point", i: t - times[lo2] <= times[hi2] - t ? lo2 : hi2};
+  }
+
+  const onPointer = (e: React.PointerEvent<SVGSVGElement>) => setCursor(locate(e.clientX));
+
+  const step = (delta: number) => {
+    setCursor((cur) => {
+      const from = cur?.kind === "point" ? cur.i : points.length - 1;
+      const next = Math.min(points.length - 1, Math.max(0, from + delta));
+      return {kind: "point", i: next};
+    });
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    // preventDefault on the arrows, because a focused chart that scrolls the
+    // page instead of moving the readout is not keyboard support.
+    switch (e.key) {
+      case "ArrowLeft":
+        e.preventDefault();
+        step(-1);
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        step(1);
+        break;
+      case "Home":
+        e.preventDefault();
+        setCursor({kind: "point", i: 0});
+        break;
+      case "End":
+        e.preventDefault();
+        setCursor({kind: "point", i: points.length - 1});
+        break;
+      case "Escape":
+        setCursor(null);
+        break;
+      default:
+        break;
+    }
+  };
+
+  // The idle readout is the LATEST observation, not nothing. A readout that
+  // empties when the pointer leaves makes the row look broken, and the latest
+  // price is both the obvious default and the number the page header prints, so
+  // idle agrees with the figure above the card instead of contradicting it.
+  const marked = cursor?.kind === "point" ? cursor.i : points.length - 1;
+  const inHole = cursor?.kind === "hole";
+  const markT = points[marked].t;
+  const markP = points[marked].p;
+  // "approx" on the index path, and it is not decoration. That series takes its
+  // times from block height at the chain's cadence, so a readout printing
+  // "03 Sep 05:54 UTC" to the minute would state a precision the caption below
+  // it explicitly disclaims, in the one place a reader is most likely to copy
+  // the figure out of. The replay path measured every timestamp and says so by
+  // saying nothing.
+  const readoutTime = inHole
+    ? "No trade here"
+    : `${utc(markT)} UTC${replay ? "" : " approx"}`;
+  // "No price", not a dash. A dash in the money slot reads as a value that
+  // failed to load; the words say the thing that is actually true, which is that
+  // there is no observation here to have a price.
+  const readoutPrice = inHole ? "No price" : formatTokenPrice(markP);
+  const readoutState = inHole
+    ? "this range was refused, so there is no observation to report"
+    : cursor
+      ? `swap ${marked + 1} of ${points.length}`
+      : "latest";
+
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex items-baseline gap-3">
           <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{windowLabel}</span>
           {changePct !== null && (
@@ -217,16 +364,60 @@ export function PriceSeriesChart({
         </span>
       </div>
 
+      {/* THE READOUT, IN ITS OWN FULL-WIDTH ROW, and both halves of that matter.
+          Its own row means a price that changes width as the pointer moves can
+          shift nothing outside it. justify-between then pins the time to the
+          left edge and the price to the right, so neither can push the other
+          around either: the only thing that moves is the slack between them.
+          `min-h` holds the row's height whatever wraps inside it, and
+          tabular-nums stops the digits themselves from twitching.
+
+          aria-live, because for a keyboard or screen-reader user this row IS
+          the chart. "polite" rather than "assertive": stepping with an arrow key
+          should be announced after whatever is already speaking, not over it. */}
+      <div
+        aria-live="polite"
+        className="mb-2 flex min-h-[18px] items-baseline justify-between gap-3 text-[11px] tabular-nums"
+      >
+        <span className={inHole ? "text-muted" : "text-muted/80"}>
+          {readoutTime}
+          <span className="ml-2 text-muted/60">{readoutState}</span>
+        </span>
+        <span className={`text-[13px] ${inHole ? "text-muted" : "text-bone"}`}>{readoutPrice}</span>
+      </div>
+
       {/* Scales with its container: the viewBox does the work, so the same
-          component is legible in a card and on a phone. */}
+          component is legible in a card and on a phone.
+
+          `touchAction: pan-y` is the one line that makes this usable on a
+          phone. Pointer events alone would let the chart swallow a vertical
+          swipe, so the page would stop scrolling wherever a finger happened to
+          land on the chart. pan-y hands vertical gestures back to the page and
+          keeps horizontal ones, which is exactly the split this wants: drag
+          sideways to scrub, drag up to scroll away.
+
+          tabIndex, because if this readout is the only way to get a number off
+          the chart then it cannot be pointer-only. */}
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
-        className="h-[190px] w-full"
+        className="h-[190px] w-full touch-pan-y focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
         role="img"
+        tabIndex={0}
+        onPointerDown={onPointer}
+        onPointerMove={onPointer}
+        // Only the pointer LEAVING returns the row to idle. A touch that ends is
+        // deliberately not cleared: on a phone the value is read after the
+        // finger lifts, and wiping it on pointerup would make the number
+        // unreadable by the gesture that selected it.
+        onPointerLeave={() => setCursor(null)}
+        onPointerCancel={() => setCursor(null)}
+        onKeyDown={onKeyDown}
+        onBlur={() => setCursor(null)}
         aria-label={`${symbol} price, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
           holes.length ? `, with ${holes.length} unread period${holes.length === 1 ? "" : "s"}` : ""
-        }`}
+        }. Arrow keys step through individual trades.`}
       >
         <defs>
           <linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1">
@@ -297,6 +488,34 @@ export function PriceSeriesChart({
               </g>
             );
           })}
+
+          {/* The marker, drawn only when it marks something. Over a hole there
+              is no observation, so nothing is drawn and the readout says why:
+              a rule standing in an unread range would point at a price that was
+              never recorded. */}
+          {!inHole && (
+            <g>
+              <line
+                x1={x(markT).toFixed(1)}
+                y1="0"
+                x2={x(markT).toFixed(1)}
+                y2={H}
+                stroke="var(--muted)"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+                opacity={cursor ? 0.75 : 0.35}
+              />
+              <circle
+                cx={x(markT).toFixed(1)}
+                cy={y(Number(markP)).toFixed(1)}
+                r="3"
+                fill="currentColor"
+                stroke="var(--card)"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          )}
         </g>
       </svg>
 
@@ -316,7 +535,9 @@ export function PriceSeriesChart({
             height rather than fetched per trade, so the spacing is approximate while the prices are
             exact.
           </>
-        )}
+        )}{" "}
+        Hover, drag or use the arrow keys to read a single trade; the readout snaps to a recorded
+        swap rather than interpolating between two.
         {holes.length > 0 ? (
           <>
             {" "}
@@ -346,10 +567,12 @@ export function PriceSeriesChart({
 
 /// UTC, stated as UTC.
 ///
-/// The replay path renders on the server, so a locale-formatted time would be
-/// the SERVER's zone presented as if it were the reader's: wrong for everyone
-/// not sitting in it and undetectable for everyone who is. Naming the zone costs
-/// three characters and makes the figure checkable against a block explorer.
+/// The replay path renders on the server first, so a locale-formatted time
+/// would be the SERVER's zone presented as if it were the reader's: wrong for
+/// everyone not sitting in it, undetectable for everyone who is, and a
+/// hydration mismatch when the browser then formats the same instant its own
+/// way. Naming the zone costs three characters, is stable across both renders,
+/// and makes the figure checkable against a block explorer.
 function utc(tSec: number): string {
   const d = new Date(tSec * 1000);
   const p = (n: number) => String(n).padStart(2, "0");
