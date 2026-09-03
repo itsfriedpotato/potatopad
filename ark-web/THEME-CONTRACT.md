@@ -62,8 +62,18 @@ So each token has:
 - `--page: rgb(var(--page-rgb))` — the colour form, for hand-written CSS, inline
   styles, SVG fill/stroke and keyframes.
 
-Only the `-rgb` twin is restated in the light block; the wrapper re-resolves
-because substitution happens at computed-value time.
+Only the `-rgb` twin is restated in the light block. That works because both
+declarations sit on `:root`: `--page` is substituted ONCE, there, against
+whichever `--page-rgb` won on that element, and descendants inherit the finished
+colour. It is NOT a live reference, and the earlier wording here saying it
+"re-resolves at computed-value time" was wrong.
+
+The difference only bites if someone scopes a theme to a SUBTREE rather than to
+`<html>`. Verified in Chrome by moving the override to a mid-tree element: that
+element then reports `--gold-rgb: 109 40 217` and `--gold: rgb(167 139 250)`
+simultaneously, and its descendants SPLIT — `var(--gold)` keeps the outer theme
+while every Tailwind class switches. A subtree theme would have to drop the
+`:root` anchor and restate all thirteen wrappers.
 
 For a partial alpha in hand-written CSS write `rgb(var(--x-rgb) / 0.4)`. Never
 `rgba(var(--x), 0.4)` and never a bare `var(--x-rgb)` where a colour is wanted.
