@@ -160,7 +160,7 @@ export default function TokensPage() {
         // Never instruct the reader to run our build step. The index is ours to
         // produce; if it is missing that is our problem, and printing a command
         // line at a visitor is an internal error message wearing a UI.
-        <p className="mt-10 rounded-[8px] border border-line bg-[#1B1E24] px-5 py-4 text-[13px] text-muted">
+        <p className="mt-10 rounded-[8px] border border-line bg-[var(--surface-2)] px-5 py-4 text-[13px] text-muted">
           The index is being rebuilt. Check back shortly.
         </p>
       )}

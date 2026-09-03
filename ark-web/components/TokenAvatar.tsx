@@ -56,15 +56,29 @@ const OPTIMIZED_HOSTS = new Set([
 /// 3.22:1 to 3.30:1, up from ~2.9:1, so the disc reads at least as well as it
 /// did on an empty row.
 ///
-/// hsl() rather than hex so the relationship between the swatches is legible in
-/// the source instead of being six unrelated constants.
+/// The DISCS DO NOT MOVE for the light theme, and that is a measurement rather
+/// than an omission. The band is centred on gold-lo, and gold-lo is the one
+/// palette entry the theme contract holds identical in both themes, so the
+/// centre of the band never moves and neither does the band. What moves is the
+/// INK: gold-hi swings #DDD6FE -> #4C1D95, and dark violet letters on a violet
+/// disc measure 1.92:1, which is the actual defect. So the letters take
+/// `--tint-ink` (gold-hi in dark, gold-on in light) and the same six discs then
+/// measure 5.64:1 to 5.80:1 for the monogram and 5.18:1 to 5.32:1 against the
+/// light page - better on both counts than the dark theme they were solved for,
+/// because white is further from this band than #DDD6FE is.
+///
+/// Held in CSS rather than here so no colour literal is left in a component;
+/// declared on :root only, with no light override, which is the source stating
+/// that the invariance above is deliberate. hsl() rather than hex over there for
+/// the same reason it was hsl() here: the relationship between the six swatches
+/// stays legible instead of becoming six unrelated constants.
 const TINTS = [
-  "hsl(247, 55%, 57%)",
-  "hsl(253, 55%, 56%)",
-  "hsl(259, 55%, 55%)",
-  "hsl(265, 55%, 54%)",
-  "hsl(271, 55%, 52%)",
-  "hsl(277, 55%, 51%)",
+  "var(--tint-1)",
+  "var(--tint-2)",
+  "var(--tint-3)",
+  "var(--tint-4)",
+  "var(--tint-5)",
+  "var(--tint-6)",
 ];
 
 /// FNV-1a. Any stable hash does; this one is four lines and has no dependency.
@@ -216,7 +230,11 @@ export function TokenAvatar({src, symbol, size, address}: TokenAvatarProps) {
           // of the 28px table disc, so the ratio is pulled in rather than the
           // disc pushed out.
           style={{fontSize: Math.round(size * 0.46)}}
-          className="font-display leading-none text-gold-hi"
+          // `--tint-ink`, not text-gold-hi. 4.3 says gold-hi and in dark that is
+          // exactly what this resolves to; light is where the rule as written
+          // breaks, because gold-hi goes dark there while the disc under it does
+          // not. See the TINTS note above for the numbers.
+          className="font-display leading-none text-[var(--tint-ink)]"
         >
           {monogram(symbol)}
         </span>

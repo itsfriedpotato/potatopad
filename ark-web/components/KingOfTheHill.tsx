@@ -168,6 +168,16 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
     // sampled against the actual pixels of the hull it bottomed out at 4.05:1,
     // already under AA, and widening the card puts more of that lit passage
     // behind it.
+    //
+    // The floor survives the light theme because the argument INVERTS with it
+    // and lands in the same place. Dark's worst case is the lightest pixel
+    // behind the card; light's is the darkest, and the plate under this corner
+    // is near-black by construction. Composited over PURE BLACK the light card
+    // ground is rgb(221,221,222), against which muted measures 4.96:1, gold
+    // 5.23:1 and bone 10.37:1 - the same numbers as dark's other extreme, which
+    // is what a token set solved on contrast relationships rather than on
+    // appearance is supposed to do. Nothing here needed a light-specific value;
+    // `page` moving was enough.
     <Link
       href={`/token/${token.address}`}
       aria-label={`King of the hill: ${token.name}, ${spoken} boarded`}
@@ -211,11 +221,17 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
       </div>
 
       {/* The shared .ark-bar, which is what design system 4.5 asks for: literally
-          one component in all three places. Its track is a fixed #1B1E24, where
-          the bespoke bar this replaced tinted the track 25% gold over whatever
-          the card happened to be sitting on, so the fill-against-track ratio
-          slid with the painting: 5.81:1 over flat page, 4.53:1 over the hull's
-          lit passages. Fixed, it is 6.39:1 wherever the card lands.
+          one component in all three places. Its track is opaque, where the
+          bespoke bar this replaced tinted the track 25% gold over whatever the
+          card happened to be sitting on, so the fill-against-track ratio slid
+          with the painting: 5.81:1 over flat page, 4.53:1 over the hull's lit
+          passages. Opaque, it is fixed wherever the card lands - 6.13:1 in
+          dark, and 5.61:1 in light, where the track takes the hairline value
+          and the fill takes the light accent. The dark figure read 6.39:1 here
+          before; both were re-measured for the light theme and the recheck put
+          it at 6.13, so the number moved and the claim did not. The track is
+          `--bar-track` now rather than a literal, which is what makes the second
+          of those two figures exist at all.
 
           Still aria-hidden. It is decoration over a number written beside it,
           inside a link whose own label already carries that number, so it has no

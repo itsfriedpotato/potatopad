@@ -1,0 +1,76 @@
+/* ------------------------------------------------------------------------ *
+ * The two chrome bars TradingView paints around its own plot, themed.
+ *
+ * WHY THIS FILE EXISTS AT ALL. Everything inside the plot is configured in
+ * JavaScript and can be re-coloured live: see chartOverrides() in
+ * components/AdvancedChart.tsx, which is re-applied after every changeTheme().
+ * The chrome around it is CSS inside the library's iframe and is not reachable
+ * that way. The widget's `toolbar_bg` option looks like the answer and is a
+ * trap: the wrapper turns it into a `toolbarbg` URL param and the iframe
+ * answers by appending, ONCE at load,
+ *
+ *     body,.chart-controls-bar,#footer-chart-panel{background-color:#... !important}
+ *
+ * There is no runtime path back to that style. A widget built in dark would
+ * wear dark bars for the rest of its life, and this app's chart is deliberately
+ * never rebuilt on a theme change (a cold remount costs ~17s of serial history
+ * pagination). So toolbar_bg is not set, and this file replaces it.
+ *
+ * WHY IT IS ONE FILE AND NOT TWO. The library maintains `data-theme` on the
+ * iframe's own <html>: it is written into the generated iframe markup at
+ * construction and rewritten by the library's setTheme on every changeTheme()
+ * (`document.documentElement.dataset.theme = name`, alongside a `theme-*`
+ * class). Selectors keyed on it therefore re-evaluate the instant the theme
+ * flips, with no JavaScript and nothing to re-inject. That attribute is the
+ * library's, NOT the one components/ThemeToggle.tsx sets on the outer page —
+ * they happen to share a name and are two different documents. The outer one is
+ * what AdvancedChart observes; this one is what the library keeps in sync.
+ *
+ * Loaded via `custom_css_url`, which appends a <link> to the iframe's body, so
+ * these rules come after the library's stylesheets. `!important` is still
+ * needed: the properties below are set on the same elements by theme rules of
+ * equal specificity, and one of them is what the removed toolbarbg style was
+ * fighting. The path must be ABSOLUTE — the iframe carries
+ * <base href="/charting_library/">, which would otherwise resolve it there,
+ * and this file deliberately lives outside that directory because
+ * public/charting_library/ is gitignored and this is not.
+ *
+ * Values are the THEME-CONTRACT.md tokens, copied not re-picked, and duplicated
+ * from the PALETTES table in AdvancedChart.tsx for the same reason that table
+ * exists: nothing here can read a CSS custom property from the outer page.
+ * ------------------------------------------------------------------------ */
+
+/* Dark restores exactly what toolbar_bg used to paint: `nav`, on both bars,
+ * background only. Chosen over letting the library's own dark chrome show
+ * because that chrome resolves to #2e2e2e on body and #0f0f0f on the controls
+ * bar in this build, and #2e2e2e against a #101318 plot is a visibly lighter
+ * band that nobody designed — it is a default we would merely be exposing.
+ * Dark is meant to look identical to what shipped, and this is what makes that
+ * true rather than nearly true. */
+html[data-theme="dark"] body,
+html[data-theme="dark"] .chart-controls-bar,
+html[data-theme="dark"] #footer-chart-panel {
+  background-color: #11141b !important;
+}
+
+/* Light does NOT use `nav`. `nav` is #FFFFFF in light and so is `card`, which
+ * is precisely the defect this rule was approved to fix: the controls bar came
+ * out #FFFFFF against a #FFFFFF card at 1.00:1 and the chart lost its outer
+ * edge, reading as a hole in the card rather than a panel inside one. `page`
+ * instead, matching paneProperties.background, so the plot and both bars are
+ * one continuous recessed surface sitting 1.09:1 inside the card — the same
+ * page-on-card relationship the rest of the app uses, and the reason the
+ * contract says separation in light comes from `line` rather than luminance.
+ * The card's own border-line does the separating.
+ *
+ * border-color is deliberately left alone in both themes. The controls bar's
+ * top hairline is the library's --color-chart-page-bg, which is #ebebeb in
+ * light: already within a hair of the `line` token #E4E4E9, so overriding it
+ * would add a literal and change nothing. In dark it is #2e2e2e over #11141b,
+ * which is what shipped. Touching it is the one way to make dark stop being
+ * byte-identical for no gain. */
+html[data-theme="light"] body,
+html[data-theme="light"] .chart-controls-bar,
+html[data-theme="light"] #footer-chart-panel {
+  background-color: #f5f5f7 !important;
+}

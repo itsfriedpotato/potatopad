@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
+import {ThemeToggle} from "@/components/ThemeToggle";
 import {useEffect, useId, useState} from "react";
 
 /// Logo only, no wordmark: the mark carries it, as specified.
@@ -85,6 +86,15 @@ export function Nav() {
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
+          {/* Ahead of the button and outside the disclosure on purpose. This row
+              is the only container on the bar that survives the md: breakpoint
+              intact: the links are `hidden md:flex` and the hamburger is
+              `md:hidden`, so anything put in either of those is missing at half
+              the widths. Folding the theme control into the mobile panel would
+              also mean a visitor on a phone has to open a menu to fix a page
+              they cannot comfortably read, which is the wrong order. */}
+          <ThemeToggle />
+
           {/* Kept at every width. It is the site's one action, and burying the
               thing the product exists to do inside a hamburger is how a launchpad
               gets no launches. The label shortens rather than the button going. */}

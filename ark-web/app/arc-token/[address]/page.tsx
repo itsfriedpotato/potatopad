@@ -369,7 +369,7 @@ function Rebuilding() {
       <h1 className="font-display text-[34px] leading-tight text-bone">Arc token</h1>
       {/* Never print our own build step at a visitor. The index is ours to
           produce, and if it is missing that is our problem. */}
-      <p className="mt-6 max-w-[68ch] rounded-[8px] border border-line bg-[#1B1E24] px-5 py-4 text-[13px] text-muted">
+      <p className="mt-6 max-w-[68ch] rounded-[8px] border border-line bg-[var(--surface-2)] px-5 py-4 text-[13px] text-muted">
         The index is being rebuilt. Check back shortly.
       </p>
     </main>

@@ -411,7 +411,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
           transaction, so this banner is not expected to appear - which is
           exactly why it must not be assumed away. */}
       {read.graduated ? null : (
-        <p className="mt-8 rounded-[8px] border border-line bg-[#1B1E24] px-5 py-4 text-[13px] leading-relaxed text-muted">
+        <p className="mt-8 rounded-[8px] border border-line bg-[var(--surface-2)] px-5 py-4 text-[13px] leading-relaxed text-muted">
           Trading is not open yet. Until the Portal graduates this token, every transfer touching
           its pool reverts, so the price beside it is the pool&apos;s opening price and nothing has
           traded at it.
@@ -434,7 +434,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 steadiness that was never measured, which is the same lie the
                 fabricated series told. The empty box stays so that the next
                 person to open this file finds the reason rather than a gap. */}
-            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[#1B1E24] px-6 py-10 text-center">
+            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[var(--surface-2)] px-6 py-10 text-center">
               <div>
                 <p className="text-[15px] text-bone">No price history to chart</p>
                 <p className="mx-auto mt-2.5 max-w-[46ch] text-[13px] leading-relaxed text-muted">

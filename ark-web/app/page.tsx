@@ -1,4 +1,3 @@
-import Image from "next/image";
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {GraduatedSeal} from "@/components/GraduatedSeal";
@@ -283,13 +282,18 @@ export default async function BoardPage() {
               and centring is the honest instruction. 2994KB -> 557KB with it.
 
               preload, not priority: priority is deprecated as of Next 16. */}
-          <Image
-            src="/brand/hero-argus-wide.png"
-            alt=""
-            fill
-            preload
-            sizes="(max-width: 1180px) 100vw, 1100px"
-            className="object-cover object-center"
+          {/* A CSS background, not next/image, and the reason is the second
+              plate. There are now two heroes - one built for a dark ground, one
+              for a light one - and two <Image> tags toggled by CSS would DOWNLOAD
+              BOTH, roughly 900KB to show 400KB of it. A background-image resolves
+              `--hero-art` and fetches only the plate the current theme names.
+
+              The cost is next/image's srcset and format negotiation, which this
+              particular element barely used: it is a fixed decorative banner with
+              `alt=""`, rendered at one size inside a 1180px column. */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-[image:var(--hero-art)] bg-cover bg-center bg-no-repeat"
           />
           {/* The scrim is much less load-bearing than it was: the plate is
               near-black by construction now rather than a lit painting, so this
@@ -324,10 +328,18 @@ export default async function BoardPage() {
           {/* Shadowed rather than scrimmed harder. The type crosses the meme
               procession, which is midtone, so a heavier gradient would be
               needed to carry it and that buys legibility by hiding the picture.
-              A shadow costs the artwork nothing. */}
+              A shadow costs the artwork nothing.
+
+              The halo is `--page`, not a fixed near-black, and that is a
+              behaviour change rather than a rename: in light it stops darkening
+              and starts LIGHTENING, because the type it is carrying flips too
+              (cream is #16161A there). Same trick both ways round - a halo the
+              colour of the ground the text would sit on if the artwork were not
+              in the way - and it now matches the gradient above it, which was
+              already page-coloured and already flips. */}
           <div
             className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0"
-            style={{textShadow: "0 2px 18px rgba(10,12,16,0.95), 0 1px 3px rgba(10,12,16,0.9)"}}
+            style={{textShadow: "0 2px 18px rgb(var(--page-rgb) / 0.95), 0 1px 3px rgb(var(--page-rgb) / 0.9)"}}
           >
             <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[36px] lg:text-[42px]">
               Every idea gets a seat.

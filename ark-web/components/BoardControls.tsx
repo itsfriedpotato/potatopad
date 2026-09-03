@@ -98,7 +98,7 @@ export function BoardControls({
         <div
           role="radiogroup"
           aria-label="Filter by status"
-          className="inline-flex gap-1 rounded-[6px] bg-[#1B1E24] p-1"
+          className="inline-flex gap-1 rounded-[6px] bg-[var(--surface-2)] p-1"
         >
           {FILTERS.map((f) => {
             const on = filter === f.id;
@@ -124,7 +124,7 @@ export function BoardControls({
             id={sortId}
             value={sort}
             onChange={(e) => { setSort(e.target.value as Sort); setPage(1); }}
-            className="rounded-[4px] border border-line bg-[#1B1E24] px-3 py-2 text-[13px] text-bone
+            className="rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           >
             {SORTS.map((o) => (

@@ -12,9 +12,33 @@ export const metadata: Metadata = {
   description: "Every idea gets a seat.",
 };
 
+/// Runs during HTML parsing, before the browser has painted anything and long
+/// before React exists on the page. That timing is the entire point: the server
+/// has no way to know a visitor's stored theme, so its HTML is always the dark
+/// default, and any correction made from a useEffect, or even a useLayoutEffect,
+/// arrives after the wrong colours have already been on screen. A blocking
+/// inline script is the only thing that runs early enough.
+///
+/// It only ever ADDS data-theme="light" or leaves the attribute off, because
+/// dark is the absence of it. The storage key must match KEY in
+/// components/ThemeToggle.tsx, and missing or unrecognised values mean "follow
+/// the OS", which is why the toggle stores "system" by deleting the key.
+///
+/// The try/catch is around the storage read alone: it throws outright in some
+/// privacy modes, and swallowing that must not also skip the OS query below it.
+const THEME_SCRIPT = `(function(){var p=null;try{p=localStorage.getItem("ark:theme")}catch(e){}` +
+  `if(p==="light"||(p!=="dark"&&window.matchMedia("(prefers-color-scheme: light)").matches))` +
+  `document.documentElement.setAttribute("data-theme","light")})()`;
+
 export default function RootLayout({children}: {children: React.ReactNode}) {
   return (
-    <html lang="en" className={`${display.variable} ${sans.variable}`}>
+    // suppressHydrationWarning because the script above mutates this very
+    // element's attributes before React hydrates. It is scoped to <html> itself,
+    // not the tree under it, so a real mismatch anywhere in the page still warns.
+    <html lang="en" className={`${display.variable} ${sans.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{__html: THEME_SCRIPT}} />
+      </head>
       <body className="font-sans bg-page text-bone antialiased">
         <Nav />
         {children}

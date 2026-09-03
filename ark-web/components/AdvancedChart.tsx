@@ -51,6 +51,17 @@ import {
 const LIBRARY_SRC = "/charting_library/charting_library.standalone.js";
 const LIBRARY_PATH = "/charting_library/";
 
+/// The chrome bars around the plot, which are CSS inside the library's iframe
+/// and so are the one part of the chart that neither `overrides` nor the
+/// palettes below can reach. See the file itself for why `toolbar_bg` is not
+/// used instead, and why one static file is enough to cover both themes.
+///
+/// ABSOLUTE on purpose: the iframe carries <base href="/charting_library/">,
+/// which would swallow a relative path. It also lives OUTSIDE that directory on
+/// purpose, because public/charting_library/ is gitignored as vendored build
+/// output and this file has to survive a fresh checkout.
+const CHROME_CSS = "/charting-library-chrome.css";
+
 /// Where the library comes from, printed at the user rather than logged, for
 /// the one case where it is genuinely absent. public/charting_library/ is
 /// gitignored (26MB of vendored third-party build output), so a fresh checkout
@@ -107,6 +118,17 @@ const RENDER_DEADLINE_ESCALATED_MS = 40_000;
 type TvWidget = {
   onChartReady(callback: () => void): void;
   remove(): void;
+  /// Present in the vendored build (CL v31.2.0): charting_library.d.ts:12191
+  /// declares it on IChartingLibraryWidget, the standalone wrapper forwards it
+  /// to the inner window, and the inner bundle resolves the name against its
+  /// standard-theme table. `ThemeName` there is exactly "light" | "dark", which
+  /// is why ChartTheme uses those spellings and not the "Dark" this file used
+  /// to pass at construction.
+  changeTheme(themeName: ChartTheme, options?: {disableUndo: boolean}): Promise<void>;
+  /// d.ts:12061 and 12069. Needed because changeTheme() applies a STANDARD
+  /// theme, which overwrites everything below with the library's own colours.
+  applyOverrides(overrides: Record<string, unknown>): void;
+  applyStudiesOverrides(overrides: Record<string, unknown>): void;
 };
 type TvGlobal = {widget: new (config: Record<string, unknown>) => TvWidget};
 
@@ -115,22 +137,173 @@ function tradingViewGlobal(): TvGlobal | undefined {
   return (window as unknown as {TradingView?: TvGlobal}).TradingView;
 }
 
-/// Palette lifted from tailwind.config.ts rather than re-picked by eye, so the
-/// chart is the same warm dark as the card it sits in. The two accent colours
-/// are the corrected pair (~5.7:1 on the card surface); the mockup's original
-/// green and red measured 3.63:1 and 2.37:1 and are not used anywhere.
-const PAGE = "#101318";
-const NAV = "#11141B";
-const GRID = "#1B1E24";
-const MUTED = "#9A9994";
-const BONE = "#B1B1A9";
-/// The accent, hardcoded because TradingView is configured with hex strings
-/// rather than CSS classes and cannot read a Tailwind token. Keep it equal to
-/// `gold.DEFAULT` in tailwind.config.ts, which is violet now.
-const GOLD = "#A78BFA";
-const GAIN = "#7FB069";
-const LOSS = "#E58B72";
-const CARD = "#272A2F";
+/// THE ONE PLACE IN THIS APP THAT CANNOT READ A TOKEN. Everywhere else a colour
+/// is a Tailwind class resolving to a CSS custom property, so both themes fall
+/// out of `[data-theme="light"]` on <html> for free. TradingView is configured
+/// in JavaScript with hex strings and paints into its own iframe, so it can see
+/// neither our classes nor our variables: the two palettes have to be stated
+/// here, by hand, and kept equal to THEME-CONTRACT.md by eye. Values below are
+/// copied from that table rather than re-picked, so a change there is a change
+/// here and nowhere in between.
+///
+/// `filter: invert()` on the container is the obvious shortcut and is wrong for
+/// a reason worth writing down: it would swap the candle colours too, so green
+/// would mean down. A chart that lies about direction is worse than one that is
+/// the wrong shade of grey.
+type ChartTheme = "dark" | "light";
+
+type ChartPalette = {
+  /// `page`. The plot ground and the price/time scale background, so the chart
+  /// reads as part of the card rather than a window cut into it.
+  page: string;
+  /// Gridlines and scale rules. In light this is the `line` token. In dark it
+  /// deliberately is NOT: `line` is #0B0E13, which is DARKER than dark's page
+  /// #101318, so using it would invert the gridlines' polarity and sink them
+  /// into the background. Dark keeps the lighter-than-page grey it has always
+  /// had. The contract's `line` is a hairline between surfaces; a gridline over
+  /// a plot is a different job and the same value does not do both.
+  grid: string;
+  /// `muted`. Scale labels and the crosshair.
+  muted: string;
+  /// `gold`. The series accent: the area line and the last-price line.
+  gold: string;
+  /// `gold` again, as the rgba pair the area fill gradient needs. TradingView
+  /// takes no opacity property here, so the alpha lives in the colour.
+  goldFillTop: string;
+  goldFillBottom: string;
+  /// `gain` / `loss`. Candles, wicks and the volume histogram. The dark pair is
+  /// the corrected one (~5.7:1 on the card surface); the mockup's original green
+  /// and red measured 3.63:1 and 2.37:1 and are not used anywhere.
+  gain: string;
+  loss: string;
+};
+
+const PALETTES: Record<ChartTheme, ChartPalette> = {
+  dark: {
+    page: "#101318",
+    grid: "#1B1E24",
+    muted: "#9A9994",
+    gold: "#A78BFA",
+    goldFillTop: "rgba(167, 139, 250, 0.22)",
+    goldFillBottom: "rgba(167, 139, 250, 0)",
+    gain: "#7FB069",
+    loss: "#E58B72",
+  },
+  light: {
+    page: "#F5F5F7",
+    grid: "#E4E4E9",
+    muted: "#5B5B63",
+    gold: "#6D28D9",
+    goldFillTop: "rgba(109, 40, 217, 0.22)",
+    goldFillBottom: "rgba(109, 40, 217, 0)",
+    gain: "#2F7D32",
+    loss: "#B3402A",
+  },
+};
+
+/// The theme, read from the DOM rather than from localStorage. The attribute is
+/// the source of truth and the stored preference is not: the toggle has a
+/// "system" setting that follows the OS live, so a page can move between themes
+/// with nothing in storage changing. Anything that is not exactly "light" is
+/// dark, matching the contract's rule that a missing or unknown theme is dark.
+function domTheme(): ChartTheme {
+  if (typeof document === "undefined") return "dark";
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+/// Re-theme a LIVE widget, which is the whole reason this component is a
+/// separate job from the rest of the theme work.
+///
+/// THE CHOICE, because the two candidates are not close. Tearing the widget
+/// down and building a new one would be correct in the sense that every
+/// construction-time option gets re-read, and it is the wrong answer here: the
+/// datafeed comments above measured a cold /api/candles call at 11.3s and a
+/// cold mount at roughly 17 seconds end to end, because TradingView paginates
+/// history backwards one serial request at a time. Flipping a toggle would
+/// replace a chart the visitor is reading with a loading screen for that long.
+/// changeTheme() keeps the loaded history and swaps colours in place.
+///
+/// It exists in THIS build, which is not something to assume: it is absent from
+/// older Charting Library versions and the failure mode is a TypeError, not a
+/// no-op. Checked three ways in public/charting_library/ before being used, the
+/// same habit `inactivity_gaps` earned. d.ts:12191 declares it,
+/// charting_library.standalone.js forwards it to the inner window, and
+/// bundles/library.*.js resolves the name in a themes table.
+///
+/// AND WHY THE OVERRIDES COME BACK AFTERWARDS. changeTheme applies a STANDARD
+/// theme: it lands in loadTheme -> applyTheme -> restoreTheme with the theme's
+/// own chartProperties and mainSourceProperties, which is exactly the set that
+/// chartOverrides() writes. Without the re-apply the chart goes TradingView
+/// grey with TradingView's green and red the moment anyone touches the toggle.
+/// Studies are a second, separate set for the same reason STUDY overrides are
+/// separate at construction: `applyOverrides` does not reach them.
+/// THE ONE PLACE the palette is written onto a live widget, extracted rather
+/// than inlined into the promise chain below for a specific reason: the
+/// ORDERING IT DEPENDS ON HAS NOT BEEN OBSERVED. Everything asserted about
+/// changeTheme here was read out of charting_library.d.ts and the minified
+/// bundle; no rendered chart has been watched changing theme. The risk that
+/// reading cannot rule out is that the promise resolves BEFORE the standard
+/// theme has finished landing, in which case these two calls are written and
+/// then overwritten, and the chart ends up TradingView grey with TradingView's
+/// green and red.
+///
+/// If that turns out to be what happens, the fix is to change WHEN this is
+/// called and nothing else. The cheap belt-and-braces is a second call one
+/// frame later — `requestAnimationFrame(() => applyPalette(widget, theme))`
+/// alongside the existing one — which is idempotent and costs a repaint. That
+/// is deliberately NOT done yet: it would paper over the ordering before anyone
+/// has measured it. A second, rAF-deferred apply IS now in place at the single
+/// call site below; the comment there says why, and says what would remove it.
+function applyPalette(widget: TvWidget, theme: ChartTheme): void {
+  widget.applyOverrides(chartOverrides(PALETTES[theme]));
+  widget.applyStudiesOverrides(studyOverrides(PALETTES[theme]));
+}
+
+function swapChartTheme(
+  widgetRef: {current: TvWidget | null},
+  shownRef: {current: ChartTheme},
+  next: ChartTheme,
+): void {
+  const widget = widgetRef.current;
+  if (widget === null) return;
+  shownRef.current = next;
+  void widget
+    .changeTheme(next)
+    .then(() => {
+      // The widget can be torn down while this promise is in flight, and
+      // applyOverrides on a removed widget throws from inside the library.
+      // widgetRef going null or changing identity is the unmount signal.
+      if (widgetRef.current !== widget) return;
+      applyPalette(widget, next);
+      // Applied twice, one frame apart, and the second one is about what we do
+      // NOT know rather than about the library.
+      //
+      // `changeTheme` routes through restoreTheme(..., applyOverrides:false),
+      // which clobbers exactly the properties applyPalette writes. That much is
+      // read from the bundle. What nobody has observed is the ORDERING: whether
+      // the promise resolves before or after the theme has finished landing. If
+      // it resolves early, the write above is overwritten a moment later and the
+      // chart silently keeps the other theme's colours - a bug that would present
+      // as unreproducible, because it depends on timing nobody controls.
+      //
+      // applyOverrides is a plain property write, so a second call is idempotent
+      // and costs one repaint on an interaction that happens rarely. That is a
+      // cheap hedge against an expensive failure.
+      //
+      // DELETE THIS the moment someone watches a toggle on a foreground tab and
+      // confirms the first apply survives. It is here because the question is
+      // open, not because the library is known to need it.
+      requestAnimationFrame(() => {
+        if (widgetRef.current !== widget) return;
+        applyPalette(widget, next);
+      });
+    })
+    .catch((err: unknown) => {
+      // Not fatal and not worth a fallback: the chart is still drawing real
+      // candles, it is only wearing the other theme's colours.
+      console.warn(`[chart] changeTheme("${next}") failed, colours are stale.`, err);
+    });
+}
 
 /// The body typeface, named the same way the rest of the app gets it. The
 /// library takes a CSS font stack rather than a class, so the Next font
@@ -139,31 +312,33 @@ const CARD = "#272A2F";
 /// and axis labels set in it would read as decoration rather than data.
 const FONT_SANS = "var(--font-sans), system-ui, sans-serif";
 
-const CHART_OVERRIDES: Record<string, unknown> = {
-  "paneProperties.background": PAGE,
-  "paneProperties.backgroundType": "solid",
-  "paneProperties.vertGridProperties.color": GRID,
-  "paneProperties.horzGridProperties.color": GRID,
-  "paneProperties.crossHairProperties.color": MUTED,
-  "scalesProperties.backgroundColor": PAGE,
-  "scalesProperties.textColor": MUTED,
-  "scalesProperties.lineColor": GRID,
-  "mainSeriesProperties.candleStyle.upColor": GAIN,
-  "mainSeriesProperties.candleStyle.downColor": LOSS,
-  "mainSeriesProperties.candleStyle.borderUpColor": GAIN,
-  "mainSeriesProperties.candleStyle.borderDownColor": LOSS,
-  "mainSeriesProperties.candleStyle.wickUpColor": GAIN,
-  "mainSeriesProperties.candleStyle.wickDownColor": LOSS,
-  "mainSeriesProperties.areaStyle.color1": "rgba(167, 139, 250, 0.22)",
-  "mainSeriesProperties.areaStyle.color2": "rgba(167, 139, 250, 0)",
-  "mainSeriesProperties.areaStyle.linecolor": GOLD,
-  // The last-price line and its axis tag, which default to the library's blue.
-  "mainSeriesProperties.priceLineColor": GOLD,
-  // Legend and the library's own watermark, so the text over the plot is the
-  // same bone as the copy around the card rather than TradingView's grey.
-  "paneProperties.legendProperties.showSeriesTitle": true,
-  "scalesProperties.fontSize": 11,
-};
+function chartOverrides(p: ChartPalette): Record<string, unknown> {
+  return {
+    "paneProperties.background": p.page,
+    "paneProperties.backgroundType": "solid",
+    "paneProperties.vertGridProperties.color": p.grid,
+    "paneProperties.horzGridProperties.color": p.grid,
+    "paneProperties.crossHairProperties.color": p.muted,
+    "scalesProperties.backgroundColor": p.page,
+    "scalesProperties.textColor": p.muted,
+    "scalesProperties.lineColor": p.grid,
+    "mainSeriesProperties.candleStyle.upColor": p.gain,
+    "mainSeriesProperties.candleStyle.downColor": p.loss,
+    "mainSeriesProperties.candleStyle.borderUpColor": p.gain,
+    "mainSeriesProperties.candleStyle.borderDownColor": p.loss,
+    "mainSeriesProperties.candleStyle.wickUpColor": p.gain,
+    "mainSeriesProperties.candleStyle.wickDownColor": p.loss,
+    "mainSeriesProperties.areaStyle.color1": p.goldFillTop,
+    "mainSeriesProperties.areaStyle.color2": p.goldFillBottom,
+    "mainSeriesProperties.areaStyle.linecolor": p.gold,
+    // The last-price line and its axis tag, which default to the library's blue.
+    "mainSeriesProperties.priceLineColor": p.gold,
+    // Legend and the library's own watermark, so the text over the plot is the
+    // same bone as the copy around the card rather than TradingView's grey.
+    "paneProperties.legendProperties.showSeriesTitle": true,
+    "scalesProperties.fontSize": 11,
+  };
+}
 
 /// Studies are themed separately from the chart: `overrides` does not reach
 /// them. Without this the volume histogram keeps the library's stock teal and
@@ -178,14 +353,16 @@ const CHART_OVERRIDES: Record<string, unknown> = {
 /// guess at the right spelling for a line that `show ma: false` already hides,
 /// it is gone. Line numbers as of this vendored build: "volume.volume.color.0"
 /// d.ts:4931, "volume.volume.transparency" 25968, "volume.show ma" 26004.
-const STUDY_OVERRIDES: Record<string, unknown> = {
-  "volume.volume.color.0": LOSS,
-  "volume.volume.color.1": GAIN,
-  "volume.volume.transparency": 62,
-  // The moving average over volume is noise on a chain this quiet, and turning
-  // it off is also why no MA colour needs to be named above.
-  "volume.show ma": false,
-};
+function studyOverrides(p: ChartPalette): Record<string, unknown> {
+  return {
+    "volume.volume.color.0": p.loss,
+    "volume.volume.color.1": p.gain,
+    "volume.volume.transparency": 62,
+    // The moving average over volume is noise on a chain this quiet, and turning
+    // it off is also why no MA colour needs to be named above.
+    "volume.show ma": false,
+  };
+}
 
 /// What the probe concluded. Kept as one union rather than a pile of booleans
 /// because the whole point is that these are four different things to say.
@@ -226,6 +403,24 @@ export function AdvancedChart({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<TvWidget | null>(null);
+
+  /// What the DOM says, and what the WIDGET is currently wearing. They are two
+  /// different facts and the gap between them is the whole state machine: the
+  /// widget is built once with whatever the attribute said at construction, and
+  /// only a later divergence is worth a changeTheme call.
+  ///
+  /// `theme` is state and `shownTheme` is a ref ON PURPOSE. Putting the theme
+  /// in the widget effect's dependency array would tear the widget down and
+  /// rebuild it on every toggle, which is the 17-second rebuild this component
+  /// goes out of its way to avoid, and it would look fine on a warm local run.
+  /// The construction path reads domTheme() directly instead, so it needs
+  /// neither the state nor a dependency.
+  const [theme, setTheme] = useState<ChartTheme>("dark");
+  const shownThemeRef = useRef<ChartTheme>("dark");
+  /// changeTheme() reaches through to the inner window, so calling it before
+  /// the frame is up throws. Local `ready` inside the widget effect cannot be
+  /// seen from the theme effect below, hence the ref.
+  const chartReadyRef = useRef(false);
 
   /* --- 1. Probe -------------------------------------------------------- */
   useEffect(() => {
@@ -290,7 +485,36 @@ export function AdvancedChart({
     };
   }, [token]);
 
-  /* --- 2. Script ------------------------------------------------------- */
+  /* --- 2. Theme -------------------------------------------------------- */
+  // Watch the attribute, not storage. The toggle's third state is "system",
+  // which follows prefers-color-scheme live with nothing written to
+  // localStorage, so a storage listener would sit silent through an OS theme
+  // change while the rest of the page moved. [data-theme] on <html> is the one
+  // place every path ends up, so it is the only thing worth observing.
+  //
+  // The first setTheme is not redundant with the initial state: the blocking
+  // script in <head> has already stamped the attribute by the time this runs,
+  // and the "dark" the state was created with is only the SSR-safe default.
+  useEffect(() => {
+    const root = document.documentElement;
+    setTheme(domTheme());
+    const observer = new MutationObserver(() => setTheme(domTheme()));
+    observer.observe(root, {attributes: true, attributeFilter: ["data-theme"]});
+    return () => observer.disconnect();
+  }, []);
+
+  // The only place a live theme swap is issued. It deliberately does nothing
+  // when there is no widget or the frame is not up yet: in the first case the
+  // widget has not been built and will read the attribute itself, and in the
+  // second onChartReady reconciles, which is what covers a toggle during the
+  // tens of seconds a cold mount can spend paginating history.
+  useEffect(() => {
+    if (!chartReadyRef.current) return;
+    if (theme === shownThemeRef.current) return;
+    swapChartTheme(widgetRef, shownThemeRef, theme);
+  }, [theme]);
+
+  /* --- 3. Script ------------------------------------------------------- */
   // Only the candles phase wants the library. Every other phase is either still
   // deciding or already terminal, and arming the deadline below on a terminal
   // phase would let a chart that has already fallen back re-announce itself
@@ -342,7 +566,7 @@ export function AdvancedChart({
     };
   }, [wantsLibrary]);
 
-  /* --- 3. Widget ------------------------------------------------------- */
+  /* --- 4. Widget ------------------------------------------------------- */
   const pricescale = phase.kind === "candles" ? phase.pricescale : 0;
 
   useEffect(() => {
@@ -355,6 +579,16 @@ export function AdvancedChart({
 
     let ready = false;
     let disposed = false;
+
+    // Read STRAIGHT FROM THE DOM rather than from the `theme` state, so this
+    // effect keeps its four real dependencies and does not gain a fifth that
+    // would rebuild the widget on a toggle. It is also the value that is
+    // correct at this instant: the state may still be one render behind the
+    // attribute on the very first mount.
+    const builtTheme = domTheme();
+    const palette = PALETTES[builtTheme];
+    chartReadyRef.current = false;
+    shownThemeRef.current = builtTheme;
 
     // The two halves of the render watchdog. `requested` says the library
     // reached the datafeed at all, which is what separates "fetching, slowly"
@@ -405,11 +639,33 @@ export function AdvancedChart({
       // for, and the <Card> this sits inside sets no height of its own.
       autosize: true,
       fullscreen: false,
-      theme: "Dark",
-      toolbar_bg: NAV,
+      // The library's OWN theme, which is a separate thing from the overrides
+      // below and cannot be skipped: overrides colour the plot, `theme` colours
+      // the chrome the plot sits in — the header, the settings dialogs, the
+      // context menus, the indicator picker. Setting one without the other
+      // leaves half the widget in the wrong mode.
+      //
+      // Lowercase because that is what the library's ThemeName actually is
+      // (d.ts:30248). This passed "Dark" until now and worked only by accident:
+      // the wrapper lowercases the option before building the iframe URL, so
+      // any string that was not "light" landed on dark. That accident does not
+      // extend to changeTheme(), which looks the name up in a table.
+      theme: builtTheme,
+      // toolbar_bg is NOT set, and its absence is deliberate. The wrapper turns
+      // it into a `toolbarbg` URL param, and the iframe answers by appending a
+      // one-shot <style> reading
+      //   body,.chart-controls-bar,#footer-chart-panel{background-color:#... !important}
+      // at load. Baked, !important, and never revisited — there is no runtime
+      // path to it, so a widget built in one theme would keep the other theme's
+      // chrome bars for the rest of its life. CHROME_CSS does that job instead,
+      // keyed on the data-theme the library maintains inside its own iframe, so
+      // it re-evaluates on every changeTheme with nothing to re-inject.
+      custom_css_url: CHROME_CSS,
       locale: "en",
       timezone: "Etc/UTC",
-      loading_screen: {backgroundColor: PAGE, foregroundColor: GOLD},
+      // Construction-only like toolbar_bg, and unlike toolbar_bg that is fine:
+      // the loading screen is gone before anyone can reach the toggle.
+      loading_screen: {backgroundColor: palette.page, foregroundColor: palette.gold},
       disabled_features: [
         // One token per chart, and the datafeed has no symbol universe to
         // search. Leaving the search UI on offers a box that can only fail.
@@ -448,9 +704,9 @@ export function AdvancedChart({
       // copy around it instead of the library's default sans stack.
       custom_font_family: FONT_SANS,
       // Separate from `overrides`, which does not reach studies. See
-      // STUDY_OVERRIDES for what was stock-themed before this existed.
-      studies_overrides: STUDY_OVERRIDES,
-      overrides: CHART_OVERRIDES,
+      // studyOverrides() for what was stock-themed before this existed.
+      studies_overrides: studyOverrides(palette),
+      overrides: chartOverrides(palette),
     });
 
     widgetRef.current = widget;
@@ -460,9 +716,19 @@ export function AdvancedChart({
       if (disposed) return;
       // The library restores its own layout after construction and can shadow
       // init-time overrides in the process, so the reference re-applies them
-      // here. There is no applyOverrides in the minimal surface used above; the
-      // init-time block has held in every render observed here, and this note
-      // is where to start if a pane ever comes back slate grey.
+      // here. The init-time block has held in every render observed here, so
+      // that re-apply is still not done unconditionally; this note is where to
+      // start if a pane ever comes back slate grey. The fix is now one line
+      // rather than a redesign: applyPalette(widget, shownThemeRef.current).
+      chartReadyRef.current = true;
+      // Reconcile. A cold mount can spend tens of seconds inside the datafeed
+      // before this fires, which is more than long enough for someone to hit
+      // the toggle; the theme effect saw chartReadyRef false and correctly did
+      // nothing, so this is where that toggle actually lands.
+      const current = domTheme();
+      if (current !== shownThemeRef.current) {
+        swapChartTheme(widgetRef, shownThemeRef, current);
+      }
     });
 
     let escalated: number | null = null;
@@ -501,19 +767,22 @@ export function AdvancedChart({
       disposed = true;
       window.clearTimeout(watchdog);
       if (escalated !== null) window.clearTimeout(escalated);
+      // Cleared BEFORE remove(), because an in-flight changeTheme promise
+      // checks widgetRef to decide whether it still has a widget to paint.
+      chartReadyRef.current = false;
+      widgetRef.current = null;
       try {
         widget.remove();
       } catch {
         // remove() throws when the inner iframe never came up. Nothing to do
         // about it and nothing to report: we are already unmounting.
       }
-      widgetRef.current = null;
     };
     // `phase.kind` and `pricescale` are the real inputs. Rebuilding the widget
     // on anything else would tear down a working chart.
   }, [phase.kind, pricescale, scriptReady, token, symbol]);
 
-  /* --- 4. Render ------------------------------------------------------- */
+  /* --- 5. Render ------------------------------------------------------- */
 
   // Probing. The fallback chart is shown immediately rather than a spinner,
   // because for most tokens it is also the final answer, and swapping a
