@@ -26,6 +26,12 @@ export type KingToken = {
   marketCapUsdc6: string;
   /// Curve fill, 0 to 10_000.
   boardingBps: number;
+  /// WHY this token holds the crown, which decides what the card claims.
+  /// "climbing" is the ordinary case. "largest" is the fallback for a board
+  /// where nothing is still on the curve, and it exists because the alternative
+  /// was rendering nothing: the slot is a fixed hole in the hero, and an empty
+  /// one reads as broken rather than as "no token qualifies".
+  reason: "climbing" | "largest";
 };
 
 /// The crown, drawn rather than sourced, because it renders at 19x14 and nothing
@@ -221,8 +227,15 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
       {/* The card's claim, stated once. Everything above says which token holds
           the crown and nothing says why it does, and a reader arriving from
           pump.fun will assume the answer is "it is the biggest". The wording is
-          the Board's own sort option, per design system 5.1. */}
-      <p className="mt-2 text-[11px] leading-none text-muted">Closest to graduating</p>
+          the Board's own sort option, per design system 5.1.
+
+          It CHANGES with the reason, because on a board where everything has
+          graduated the crown really is held by the biggest, and saying "closest
+          to graduating" about a token that already has would be a small lie told
+          on the most prominent card on the page. */}
+      <p className="mt-2 text-[11px] leading-none text-muted">
+        {token.reason === "climbing" ? "Closest to graduating" : "Largest on the board"}
+      </p>
     </Link>
   );
 }

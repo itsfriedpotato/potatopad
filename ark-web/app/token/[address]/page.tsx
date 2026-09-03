@@ -401,13 +401,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
           <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
             {pool?.priceUsdc6X18 ? formatTokenPrice(pool.priceUsdc6X18) : "Unavailable"}
           </p>
-          {/* Every figure on this page came out of one block, and the largest of
-              them is right here, so this is where that is said. */}
-          {read.block ? (
-            <p className="mt-2 text-[11px] text-muted/70">
-              block {Number(read.block).toLocaleString("en-US")}
-            </p>
-          ) : null}
         </div>
       </header>
 
@@ -460,22 +453,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
               ))}
             </div>
 
-            <div className="mt-7 space-y-2.5 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
-              <p>
-                Market cap is fully diluted: the live price against the entire supply, including
-                the tokens still sitting in the launch position that have never traded. Liquidity
-                is the USDC currently in the pool, which starts at nothing because an Argus launch
-                opens single-sided and fills only as people buy.
-              </p>
-              {/* The two stats that were fabricated and are not coming back.
-                  Naming them is the point: an unexplained gap is an invitation
-                  to fill it, and both of these were filled once already. */}
-              <p className="text-muted/70">
-                No 24h change and no holder count. The first needs yesterday&apos;s price, which
-                nothing on Arc records. The second means replaying every Transfer this token has
-                ever emitted, which is an offline job and not something to do while a page loads.
-              </p>
-            </div>
           </Card>
 
           <div className="grid gap-6 sm:grid-cols-2">
@@ -645,14 +622,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
               </p>
             </div>
           )}
-          {/* The one claim this page is entitled to make, and its limit. The
-              Portal mints the launch position straight to the locker, so the
-              lock is a fact about a contract we deployed. Everything else about
-              the token was chosen by its creator. */}
-          <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
-            Argus launched this token and locked its liquidity. It did not write the name, choose
-            the taxes, or vouch for whoever did.
-          </p>
         </aside>
       </div>
     </main>

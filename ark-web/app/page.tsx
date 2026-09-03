@@ -194,10 +194,23 @@ const toRow = (t: BoardEntry): BoardRow => ({
 ///
 /// Ties break on market cap and then address, so the crown cannot flicker
 /// between two tokens on the same percent across a re-render.
+/// The crown never goes empty while the board has anything on it.
+///
+/// It used to return null once every token had graduated, which left a fixed
+/// hole in the hero and read as a broken card rather than as an empty category.
+/// A board whose tokens have all made it is a SUCCESS state and should not look
+/// like a failure.
+///
+/// So: still prefer a token on the curve, because "closest to graduating" is the
+/// interesting claim and a race is more interesting than a leaderboard. Fall
+/// back to the largest by market cap only when nothing is climbing, and tell the
+/// card which of the two it is so it can say the true thing.
 function pickKing(entries: BoardEntry[]): KingToken | null {
+  if (entries.length === 0) return null;
   const climbing = entries.filter((t) => !t.graduated && t.boardingBps !== null);
-  if (climbing.length === 0) return null;
-  const best = [...climbing].sort(
+  const reason: "climbing" | "largest" = climbing.length > 0 ? "climbing" : "largest";
+  const pool = climbing.length > 0 ? climbing : entries;
+  const best = [...pool].sort(
     (a, b) =>
       (b.boardingBps ?? 0) - (a.boardingBps ?? 0) ||
       (BigInt(b.marketCapUsdc6) > BigInt(a.marketCapUsdc6)
@@ -216,7 +229,10 @@ function pickKing(entries: BoardEntry[]): KingToken | null {
     // to draw a monogram for a token that has art.
     imageUrl: best.logo,
     marketCapUsdc6: best.marketCapUsdc6,
-    boardingBps: best.boardingBps ?? 0,
+    // A graduated token has finished the curve, so it reads 100 rather than the
+    // 0 that `?? 0` would give it once boardingBps stops being tracked.
+    boardingBps: best.boardingBps ?? (best.graduated ? 10_000 : 0),
+    reason,
   };
 }
 

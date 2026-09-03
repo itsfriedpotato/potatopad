@@ -1,4 +1,5 @@
 import {cache} from "react";
+import {resolveLogo} from "@/lib/board";
 import {parseAbi, type Address} from "viem";
 
 import {ARK_PORTAL} from "@/lib/arc";
@@ -309,7 +310,13 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   // an immutable on the Portal, and the getter was added after that Portal went
   // out. Tokens from the current Portal have no logo() at all, so a revert here
   // is the expected answer rather than a fault.
-  const logo = logoR.status === "success" ? asString(logoR.result) : null;
+  // RESOLVED, not raw. logo() returns the bare `ipfs://CID` the token stores on
+  // purpose - baking a gateway into a token's storage would freeze one company
+  // into data that outlives us - and TokenAvatar is https-only by design, so the
+  // raw form was silently rejected and every Argus token drew a monogram on its
+  // own page. resolveLogo is the same one the board uses, so the two cannot
+  // drift into disagreeing about what a token's art is.
+  const logo = resolveLogo(logoR.status === "success" ? asString(logoR.result) : null);
 
   const base = {
     kind: "ok" as const,
