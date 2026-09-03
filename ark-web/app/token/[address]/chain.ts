@@ -52,7 +52,6 @@ const tokenAbi = parseAbi([
   "function currentTaxes() view returns (uint16 buyTaxBps, uint16 sellTaxBps)",
   "function graduated() view returns (bool)",
   "function mainPool() view returns (address)",
-  "function accumulatedTax() view returns (uint256)",
   "function taxExpiry() view returns (uint256)",
 ]);
 
@@ -183,7 +182,6 @@ export type TokenRead =
       graduated: boolean;
       /// Tax collected and waiting for a swap-back. DENOMINATED IN TOKENS, in
       /// base units - not USDC, and never to be handed to formatUsd.
-      accumulatedTax: string | null;
       /// Unix seconds after which currentTaxes() returns (0, 0). Zero means the
       /// tax is permanent. Null when the read failed, which is NOT the same as
       /// zero: the live tokenImpl is old enough that logo() reverts on it, so a
@@ -265,7 +263,6 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         {...t, functionName: "graduated"},
         {...t, functionName: "mainPool"},
         {...t, functionName: "logo"},
-        {...t, functionName: "accumulatedTax"},
         {...t, functionName: "taxExpiry"},
         {
           address: pc.chain.contracts.multicall3.address,
@@ -278,8 +275,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     return {kind: "unreadable", address};
   }
 
-  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, accruedR, expiryR, nowR] =
-    token;
+  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, expiryR, nowR] = token;
 
   // The required seven. A launch that cannot answer these is not something to
   // render half of: without decimals and supply there is no price and no market
@@ -332,7 +328,6 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     buyTaxBps: Number(buyTaxBps),
     sellTaxBps: Number(sellTaxBps),
     graduated: graduatedR.result,
-    accumulatedTax: accruedR.status === "success" ? accruedR.result.toString() : null,
     taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
     chainTime: nowR.status === "success" ? nowR.result.toString() : null,
   };

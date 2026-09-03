@@ -50,84 +50,6 @@ function formatSupply(totalSupply: string, decimals: number): string | null {
   }
 }
 
-/**
- * A token balance that is not a supply. It may be a handful of base units, and
- * a nonzero balance must never be reported as none.
- *
- * FOUR SIGNIFICANT DIGITS, wherever the first one falls. That is the whole rule,
- * and it is the rule because the alternatives both lie at one end of the range:
- * fixed decimal places print 1,247,000.0000 or 0.0000, and integer division
- * prints 0.
- *
- * formatSupply cannot do this job, at either end. It integer-divides by
- * 10^decimals, so an 18dp balance of 5e17 - half a token, a perfectly ordinary
- * tax accrual - comes back as the string "0", and 1.5 tokens comes back as "1".
- * The sentence built around either then contradicts the chain it claims to come
- * from, which is the defect this whole route was rebuilt to remove, in
- * miniature. Both were caught by rendering rather than by reading: 5e17 printed
- * "0 ALPHA" on the page before this function existed, and 1.5e18 printed "1"
- * on the first version of it.
- *
- * Above a million whole tokens the fraction genuinely is noise beside the
- * integer part, the compact suffix is what a reader wants, and formatSupply
- * already writes it - so that range is handed back to it deliberately, with the
- * truncation understood.
- */
-function formatTokenAmount(base: string, decimals: number): string | null {
-  let v: bigint;
-  try {
-    v = BigInt(base);
-  } catch {
-    return null;
-  }
-  if (v < 0n) return null;
-  // Genuinely nothing. Handled here rather than left to the digit loop below,
-  // which would otherwise walk all the way to `decimals` and write "0.000...0".
-  // Callers that must not print a zero at all check for it themselves.
-  if (v === 0n) return "0";
-
-  const unit = 10n ** BigInt(decimals);
-  const whole = v / unit;
-
-  if (whole >= 1_000_000n) return formatSupply(base, decimals);
-  // A thousand or more whole tokens already carries four digits, and a fraction
-  // beside them is precision the reader has no use for.
-  if (whole >= 1_000n) return whole.toLocaleString("en-US");
-
-  if (whole >= 1n) {
-    // 1 to 999. Spend what the integer part leaves of the four digits on the
-    // fraction: 1.500, 12.34, 123.4.
-    const fracDp = 4 - whole.toString().length;
-    const scaled = (v * 10n ** BigInt(fracDp)) / unit;
-    const s = scaled.toString().padStart(fracDp + 1, "0");
-    // Trailing zeros dropped, so 1.5 does not print as 1.500. A remainder too
-    // small to reach the last of the four digits drops out here, which is what
-    // "four significant digits" means and is not the same as the truncation
-    // above: the magnitude survives.
-    const frac = s.slice(-fracDp).replace(/0+$/, "");
-    const int = BigInt(s.slice(0, -fracDp)).toLocaleString("en-US");
-    return frac ? `${int}.${frac}` : int;
-  }
-
-  // Under one whole token. Four digits from the first non-zero, the way
-  // {formatTokenPrice} handles the same problem.
-  let lead = 0;
-  let rest = v;
-  while (rest * 10n < unit && lead < decimals) {
-    rest *= 10n;
-    lead++;
-  }
-  // `|| "0"` keeps the result from ending in a bare ".": the four digits are
-  // trimmed of trailing zeros, and 1000 trims to "1", but an all-zero run can
-  // only happen for v == 0n, which returned above.
-  const digits = ((rest * 10_000n) / unit)
-    .toString()
-    .padStart(4, "0")
-    .slice(0, 4)
-    .replace(/0+$/, "");
-  return `0.${"0".repeat(lead)}${digits || "0"}`;
-}
-
 /// Written the way components/TokenIndex.tsx writes a fee, so no two pages on
 /// this site can disagree about what a fee tier is called. Checked against
 /// components/TokenIndex.tsx:854, which is the same expression character for
@@ -339,15 +261,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   /// Whether anything is being charged RIGHT NOW, which is what the sentences
   /// about where the tax goes are in the present tense about.
   const taxed = read.buyTaxBps > 0 || read.sellTaxBps > 0;
-  /// Null when the read failed, when the balance is genuinely zero, or when the
-  /// figure will not format. All three drop the line. Zero is in that list on
-  /// purpose: "0 SYMBOL of tax is sitting in the contract, waiting to be
-  /// swapped" describes a pending swap-back that does not exist.
-  const accruedTax =
-    read.accumulatedTax === null || read.accumulatedTax === "0"
-      ? null
-      : formatTokenAmount(read.accumulatedTax, read.decimals);
-
   // The stats row the old page filled with market cap, 24h change, liquidity
   // and holders. Two of those four are gone for good and are documented at the
   // bottom of this card rather than replaced.
@@ -388,6 +301,28 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <CopyAddress address={read.address} />
             <OutLink href={`${EXPLORER}/token/${read.address}`}>Arcscan</OutLink>
+          </div>
+          {/* The wallet that called launch(), read from the Portal's own
+              launches() mapping rather than from anything the token says about
+              itself - a token cannot lie about its creator here because it is
+              not the one being asked.
+
+              Under the contract address on purpose. It is the second thing a
+              reader wants once they have the first: the same wallet's other
+              launches are one click away on the explorer, and that is the
+              cheapest due diligence this page can point at. Set in smaller,
+              quieter type than the CA because it is context, not identity.
+
+              No zero-address branch. A launch whose creator is zero is not a
+              launch at all, and this route returns "not-a-launch" long before
+              reaching here, so a guard would be dead code pretending to be
+              caution. */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="text-[10px] uppercase tracking-[0.09em] text-muted/70">Creator</span>
+            <CopyAddress address={read.creator} label="creator wallet" />
+            {/* /address/, not /token/: this is a wallet, and the explorer's
+                token view of an EOA is an empty page. */}
+            <OutLink href={`${EXPLORER}/address/${read.creator}`}>Arcscan</OutLink>
           </div>
         </div>
 
@@ -488,11 +423,12 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                     : "This token charges no tax on trades. An Argus launch's rates can only ever be lowered, so a zero here can never go back up."}
                 </p>
               ) : (
-                <p className="mt-6 text-[13px] leading-relaxed text-muted">
-                  {taxState === "open"
-                    ? "Read live from the token. The creator may lower these and may never raise them, and they stop for good when the tax window closes."
-                    : "Read live from the token. The creator may lower these and may never raise them."}
-                </p>
+                // Nothing. The two numbers above are the answer, and the
+                // sentence that used to sit here explained the ratchet a second
+                // time to a reader who has already met it on the board and in
+                // the docs. The zero case below still speaks, because there a
+                // pair of zeros genuinely is ambiguous.
+                null
               )}
 
               {hasDividends ? (
@@ -528,15 +464,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 </p>
               )}
 
-              {/* Denominated in TOKENS. It is the balance the token holds of
-                  itself, waiting for a swap-back, and formatting it as dollars
-                  would be wrong by the whole price. */}
-              {accruedTax !== null ? (
-                <p className="mt-3 text-[12px] leading-relaxed text-muted/70">
-                  {accruedTax} {symbol} of tax is sitting in the contract, waiting to be swapped.
-                  That is a token balance, not a dollar figure.
-                </p>
-              ) : null}
             </Card>
 
             {/* Resolves its own locker through the Portal and renders its own
@@ -544,41 +471,23 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
             <FeeClaimCard token={read.address} symbol={symbol} />
           </div>
 
-          <div className="grid gap-6 sm:grid-cols-2">
+          {/* The Pool card used to live here and showed, for every token, the
+              pool address and fee tier under a sentence explaining that prices
+              come from a Uniswap v3 pool. That is plumbing: true, and not what
+              anyone opened the page to find out. The address is still one click
+              away on the explorer.
+
+              What survives is only the part that is load-bearing, and only when
+              it applies. With no readable pool there is no price, no market cap
+              and no liquidity anywhere above, and the reader is owed the reason
+              - "the token reports no pool" and "we could not look" are
+              different findings and the page knows which one it made. Removing
+              this with the rest would leave three blank figures and no account
+              of them. */}
+          {pool ? null : (
             <Card>
-              <h2 className="font-display text-[19px] leading-none text-bone">Pool</h2>
-              {pool ? (
-                <>
-                  <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                    Every price on this page comes from this Uniswap v3 pool, quoted against USDC,
-                    which is also the token Arc charges gas in.
-                  </p>
-                  <dl className="mt-6 grid gap-y-5">
-                    <div className="min-w-0">
-                      <dt>
-                        <Eyebrow>Pool address</Eyebrow>
-                      </dt>
-                      <dd className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <CopyAddress address={pool.pool} />
-                        {/* /address/, not /token/: a pool is a contract, and the
-                            explorer's token view would show an empty page. */}
-                        <OutLink href={`${EXPLORER}/address/${pool.pool}`}>Arcscan</OutLink>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        <Eyebrow>Fee tier</Eyebrow>
-                      </dt>
-                      {/* Read from the pool's own fee(), not taken from the
-                          Portal's POOL_FEE constant. The constant describes what
-                          the Portal opens; this describes what is there. */}
-                      <dd className="mt-1.5 text-[19px] tabular-nums text-bone">
-                        {formatFee(pool.fee)}
-                      </dd>
-                    </div>
-                  </dl>
-                </>
-              ) : read.poolRead.kind === "unset" ? (
+              <h2 className="font-display text-[19px] leading-none text-bone">No pool</h2>
+              {read.poolRead.kind === "unset" ? (
                 // mainPool() ANSWERED, and its answer was the zero address. The
                 // "we did not manage to look" line below is false about this
                 // case: we looked, and the token told us there is no pool.
@@ -599,7 +508,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 </p>
               )}
             </Card>
-          </div>
+          )}
         </div>
 
         <aside className="lg:sticky lg:top-8">
