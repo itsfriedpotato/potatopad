@@ -30,7 +30,7 @@ import {ARK_PORTAL, arc} from "@/lib/arc";
 /// that true if the pad is ever redeployed.
 const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
 const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
-import {ensureArc, publicClient, walletClient} from "@/lib/swap";
+import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 
 /* ------------------------------------------------------------------ *
@@ -710,7 +710,33 @@ export default function CreatePage() {
       setTxHash(hash);
 
       setPhase({kind: "busy", step: "Launching", note: "Waiting for the transaction to be mined."});
-      const receipt = await pc.waitForTransactionReceipt({hash});
+      /*
+       * The WALLET is asked about the wallet's own transaction, and the wait is
+       * TIMED. Nothing else in this handler changes.
+       *
+       * This was `pc.waitForTransactionReceipt({hash})` with no timeout: our
+       * proxy is one upstream behind /api/rpc, and a single `null` for a receipt
+       * that exists leaves the wait polling forever with nothing to stop it. The
+       * screen then sits on "Launching" while the wallet has long since shown
+       * the transaction mined. The wallet broadcast it, so it is the one witness
+       * guaranteed to have it; the proxy stays as the fallback rather than the
+       * only asker.
+       *
+       * 120s rather than the swap paths' 90s. A launch deploys the parts, opens
+       * the pool and mints the position - the heaviest transaction this pad
+       * sends - and the cost of giving up early is worse here than on a swap,
+       * because the reader's next instinct is to press launch again and that
+       * would create a second token.
+       */
+      const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
+      const receipt = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 120_000})
+        .catch(() => null);
+      if (!receipt) {
+        throw new Error(
+          "The launch was sent but we could not confirm it from here. Open the transaction to see whether it landed before launching again - sending it twice would create two tokens."
+        );
+      }
       if (receipt.status !== "success") {
         throw new Error("The launch transaction reverted on chain. No token was created.");
       }
@@ -1050,6 +1076,65 @@ export default function CreatePage() {
           </div>
 
           {allocError && <ErrorLine>Total allocation must be 100%</ErrorLine>}
+
+          {/* ADVANCED, inside this card rather than beside it. It was its own
+              top-level section, which put the dust filter as far from the
+              allocation sliders as the form allows - and the only thing it
+              holds is `minimumShareBalance`, a field of the same TaxConfig
+              struct those sliders fill, which decides who is small enough to
+              skip when the dividend those sliders sized is paid out. It was
+              never a separate subject; it was the same subject, filed
+              elsewhere.
+
+              Still collapsed by default, because the default is right for
+              almost everyone and an open numeric field invites a number that
+              did not need choosing. A rule and a smaller heading rather than a
+              second bordered card: nested cards read as a different kind of
+              thing, and this is the same thing, further in. */}
+          <div className="mt-7 border-t border-line pt-5">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              className={`flex w-full items-center gap-3 text-left ${FOCUS}`}
+            >
+              <span className="text-[11px] uppercase tracking-[0.09em] text-gold">Advanced</span>
+              <span className="ml-auto text-[12px] text-muted">
+                {showAdvanced ? "Hide" : "Show"}
+              </span>
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-5">
+                <Field label="Minimum share balance">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={form.minShareBalance}
+                    onChange={(e) => set("minShareBalance", e.target.value.replace(/[^\d]/g, ""))}
+                    className={`${inputClass} sm:max-w-[220px]`}
+                  />
+                </Field>
+                <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                  Wallets holding less than this are skipped when dividends are paid. A dust
+                  filter: without one, distribution gas is spent on balances too small to pay out.
+                </p>
+                {minShareTooLarge && (
+                  <ErrorLine>
+                    Too large to encode. The dust filter is a uint96, so it cannot exceed about
+                    79,228,162,514 tokens.
+                  </ErrorLine>
+                )}
+                {!minShareTooLarge && minShareClamped && (
+                  <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                    Above {MIN_SHARE_EFFECTIVE_CAP.toLocaleString("en-US")} tokens this has no
+                    further effect: the tracker clamps the filter at 0.1% of supply so it can never
+                    be used to funnel dividends to one holder.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </Section>
 
         {/* 3 ---------------------------------------------------------- */}
@@ -1088,50 +1173,6 @@ export default function CreatePage() {
             Written into the token at launch and never changeable. Check it before you submit.
           </p>
         </Section>
-
-        {/* advanced --------------------------------------------------- */}
-        <section className="rounded-card border border-line bg-card">
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((v) => !v)}
-            aria-expanded={showAdvanced}
-            className="flex w-full items-center gap-3 px-6 py-4 text-left"
-          >
-            <span className="font-display text-[17px] text-bone">Advanced</span>
-            <span className="ml-auto text-[12px] text-muted">{showAdvanced ? "Hide" : "Show"}</span>
-          </button>
-
-          {showAdvanced && (
-            <div className="border-t border-line px-6 py-6">
-              <Field label="Minimum share balance">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={form.minShareBalance}
-                  onChange={(e) => set("minShareBalance", e.target.value.replace(/[^\d]/g, ""))}
-                  className={`${inputClass} sm:max-w-[220px]`}
-                />
-              </Field>
-              <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                Wallets holding less than this are skipped when dividends are paid. A dust filter:
-                without one, distribution gas is spent on balances too small to pay out.
-              </p>
-              {minShareTooLarge && (
-                <ErrorLine>
-                  Too large to encode. The dust filter is a uint96, so it cannot exceed about
-                  79,228,162,514 tokens.
-                </ErrorLine>
-              )}
-              {!minShareTooLarge && minShareClamped && (
-                <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                  Above {MIN_SHARE_EFFECTIVE_CAP.toLocaleString("en-US")} tokens this has no further
-                  effect: the tracker clamps the filter at 0.1% of supply so it can never be used to
-                  funnel dividends to one holder.
-                </p>
-              )}
-            </div>
-          )}
-        </section>
 
         {/* submit ----------------------------------------------------- */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2">
