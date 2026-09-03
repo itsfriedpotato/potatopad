@@ -15,7 +15,7 @@ import {
   yoursNote,
   type LockerView,
 } from "@/lib/fees";
-import {ensureArc, publicClient, walletClient} from "@/lib/swap";
+import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 
 // Re-exported so existing importers keep working. The definition moved to
@@ -271,8 +271,13 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         setYoursNative18(v);
         return v;
       } catch {
+        // NULL, not 0n. The state already made this distinction - `null` is
+        // "the read failed" and the card withholds the figure rather than
+        // printing $0.00 - and the RETURN threw it away, handing 0n to the one
+        // caller that decides whether to claim from it. A failed read is not a
+        // statement that nothing is parked.
         setYoursNative18(null);
-        return 0n;
+        return null;
       }
     },
     []
@@ -315,6 +320,30 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       // address, or to nothing at all.
       await ensureArc(wc);
       const pc = publicClient();
+      /*
+       * WHO WE ASK ABOUT THE USER'S OWN TRANSACTION.
+       *
+       * Not `pc`, and not without a timeout, which is what this card did. Our
+       * proxy is one upstream behind /api/rpc; a single `null` for a receipt
+       * that exists - from a lagging or rate-limited node - left the wait
+       * polling forever, because nothing ever told it to stop.
+       *
+       * That is worse here than it was in the trade panels. There a hang only
+       * stalled the UI. Here the claim DECISION is made from a read taken after
+       * this wait, so a hang does not stall the flow, it skips the decision
+       * entirely and the creator's money stays parked with no sign of why.
+       *
+       * NO POLLABLE CONDITION, and it is worth saying why rather than leaving
+       * the asymmetry with the swap panels unexplained. There `waitForAllowance`
+       * works because the allowance IS the thing the next step needs. Nothing
+       * equivalent exists for `collect()`: on the normal path it PUSHES, so
+       * `claimableNative18` is unchanged at zero afterwards and a landed collect
+       * is indistinguishable from one that never arrived. So a timed receipt
+       * wait is the honest instrument, asked of the wallet, which broadcast the
+       * transaction and is therefore the one witness guaranteed to have it, with
+       * the proxy as the fallback rather than the only asker.
+       */
+      const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
 
       if (pending) {
         setBusy("Collecting");
@@ -325,7 +354,25 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           functionName: "collect",
         });
         setTxHash(hash);
-        await pc.waitForTransactionReceipt({hash});
+        const collected = await receiptOn
+          .waitForTransactionReceipt({hash, timeout: 90_000})
+          .catch(() => null);
+
+        // An UNCONFIRMED collect stops the flow, unlike an unconfirmed claim
+        // below. Everything after this reads the chain and decides from what it
+        // finds, and a read that may predate the collect is not evidence about
+        // it. Refusing to continue is the only honest move; the transaction link
+        // is already on screen.
+        if (!collected) {
+          setError(
+            "The collect was sent but we could not confirm it from here, so nothing else was done. Check the transaction below, then reload this page."
+          );
+          return;
+        }
+        if (collected.status === "reverted") {
+          setError("The collect reverted on chain and nothing moved.");
+          return;
+        }
 
         // Re-read BEFORE deciding to claim, and gate on the fresh number.
         //
@@ -336,6 +383,16 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         // anyway would revert with NothingToClaim and cost them a failed
         // transaction to learn it.
         const refreshedNative18 = await loadYours(account, view.locker);
+        // NULL IS NOT ZERO, and conflating them was the second half of the same
+        // defect: `loadYours` used to answer a FAILED READ with 0n, which this
+        // line then read as "nothing is parked, we are done" and returned on. A
+        // creator whose push had failed would have been told nothing at all.
+        if (refreshedNative18 === null) {
+          setError(
+            "The collect landed, but your parked balance could not be read afterwards, so nothing was claimed. Reload this page and claim if a balance is showing."
+          );
+          return;
+        }
         if (refreshedNative18 === 0n) {
           await load();
           return;
@@ -350,7 +407,17 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         functionName: "claim",
       });
       setTxHash(hash);
-      await pc.waitForTransactionReceipt({hash});
+      const claimed = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 90_000})
+        .catch(() => null);
+      if (claimed && claimed.status === "reverted") {
+        setError("The claim reverted on chain and nothing moved.");
+        return;
+      }
+      // An unconfirmed claim needs no message, and that is not an oversight: the
+      // refresh below IS the answer either way. If it landed the parked figure
+      // reads zero, and if it did not the balance is still sitting there. A red
+      // sentence would only add doubt to a card that is about to state the fact.
       await Promise.all([load(), loadYours(account, view.locker)]);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Transaction failed.";
@@ -358,7 +425,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     } finally {
       setBusy(null);
     }
-  }, [account, view, pending, load, loadYours]);
+    // `chosen` was missing, which is a stale closure over the WALLET: change
+    // wallet after this callback is created and it would keep signing through
+    // the old provider. Cheap to fix while the witness is being changed here
+    // anyway, and the same list is what picks the receipt client now.
+  }, [account, chosen, view, pending, load, loadYours]);
 
   /* ------------------------------- states ------------------------------- */
 
