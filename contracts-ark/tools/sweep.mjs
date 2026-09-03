@@ -1958,6 +1958,17 @@ async function pass(ctx, launches, state) {
     for (const {L, decisions} of results) {
       for (const d of decisions) {
         if (d.verdict !== "CALL" && d.verdict !== "CALL-SIZED") continue;
+        // --only narrows what an ARMED keeper may send. Arming is all-or-nothing
+        // otherwise, and the four cranks are not equally consequential: bond()
+        // sets a bool for $0.0009, while swapBack() sells the tax accumulator
+        // and collect() harvests the position. Someone who wants graduation
+        // latched automatically should not have to also hand a bot standing
+        // permission to sell. The dry-run report is unaffected: everything is
+        // still evaluated and printed, and a skipped crank says why.
+        if (ctx.only && !ctx.only.has(d.crank.replace(/\(.*/, ""))) {
+          console.log(`  skipping ${d.crank} for ${L.token}: not in --only`);
+          continue;
+        }
         if (!d.target) continue;
         if (d.batches) {
           for (const b of d.batches) castSend(d.target, b.calldata, ctx, `${L.token} ${d.crank}`);
@@ -2029,6 +2040,10 @@ The Ark keeper. Decides which permissionless cranks are worth calling, and why.
   --max-holders N   cap on the dividend candidate set (default 500)
   --no-holders      skip the dividend holder scan entirely
   --state PATH      cursor/cache file (default .sweep-state.json)
+  --only a,b        when ARMED, send only these cranks. Names are the bare
+                    function: swapBack, dispatch, collect, distributeDividend,
+                    bond. Everything is still evaluated and reported; this only
+                    narrows what may be BROADCAST. No effect on a dry run.
   --loop            keep passing (default: one pass, then exit)
   --interval SEC    seconds between passes with --loop (default 300)
   --json            machine-readable
@@ -2116,6 +2131,21 @@ async function main() {
     noHolders: has("--no-holders"),
     json: has("--json"),
     send: has("--send"),
+    // A Set of bare crank names, or null for "all of them". Parsed here rather
+    // than in the loop so a typo is caught once, at startup, instead of silently
+    // matching nothing and sending nothing for a week.
+    only: (() => {
+      const raw = flag("--only", null);
+      if (raw === null) return null;
+      const known = new Set(["swapBack", "dispatch", "collect", "distributeDividend", "bond"]);
+      const want = raw.split(",").map((x) => x.trim()).filter(Boolean);
+      const bad = want.filter((x) => !known.has(x));
+      if (bad.length) {
+        console.error(`--only: unknown crank(s) ${bad.join(", ")}. Known: ${[...known].join(", ")}`);
+        process.exit(1);
+      }
+      return new Set(want);
+    })(),
     account: flag("--account", null),
     keyEnv: flag("--key", null),
     // stderr, so a warning never lands inside --json output.

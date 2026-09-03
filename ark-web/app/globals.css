@@ -66,18 +66,22 @@ body {
 }
 
 /*
-  The storm. Fixed and full-bleed so the page scrolls over the weather rather
-  than dragging it along, which is what makes it read as a backdrop instead of a
-  very tall banner.
+  The ground.
 
-  Two layers on purpose. The image carries the cloud and the lightning; the
-  gradient over it is a scrim that pins the top back so the navbar keeps its
-  contrast and fades the whole thing into flat page colour by the time the
-  content starts. Baking that darkening into the JPEG instead would mean
-  regenerating the asset every time the balance needs a nudge.
+  This was a full-bleed storm photograph - cloud and grey lightning down both
+  margins, fixed so the page scrolled over the weather. It was the last of the
+  flood: the ark went from the hero, the palette went violet, and a grey
+  lightning bolt stayed behind in the margin of both, off-palette and telling
+  the wrong story.
 
-  z-index -1 and pointer-events none: it must never sit above content and must
-  never eat a click.
+  It also competed for the one thing the page can only do once. The hero is now
+  the single source of light in the composition, and a lit backdrop behind it
+  means neither reads as lit.
+
+  What is left is a barely-perceptible violet wash rising from the bottom, so
+  the ground is not dead flat and picks up the hero rather than arguing with it.
+  Fixed and pointer-events none for the same reasons as before: it must never
+  sit above content and must never eat a click.
 */
 body::before {
   content: "";
@@ -86,14 +90,13 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    linear-gradient(
-      to bottom,
-      rgba(16, 19, 24, 0.82) 0%,
-      rgba(16, 19, 24, 0.62) 22%,
-      rgba(16, 19, 24, 0.88) 58%,
-      #101318 88%
+    radial-gradient(
+      120% 60% at 50% 108%,
+      rgba(104, 1, 250, 0.10) 0%,
+      rgba(104, 1, 250, 0.04) 45%,
+      rgba(16, 19, 24, 0) 72%
     ),
-    url("/brand/ark-storm.jpg") center top / cover no-repeat;
+    #101318;
 }
 
 /* The one component the brand actually hangs on. Gold fill on a dark track,
