@@ -318,7 +318,12 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
               reaching here, so a guard would be dead code pretending to be
               caution. */}
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="text-[10px] uppercase tracking-[0.09em] text-muted/70">Creator</span>
+            {/* Plain `text-muted`, not `text-muted/70`. At 70% over the page ground
+                this composites to about (113,113,111) and measures 3.79:1, under
+                the 4.5:1 floor for 10px text; the full token is 6.52:1. The
+                dimmer value was chosen to sit this line below the CA and it does
+                that on weight and size alone. */}
+            <span className="text-[10px] uppercase tracking-[0.09em] text-muted">Creator</span>
             <CopyAddress address={read.creator} label="creator wallet" />
             {/* /address/, not /token/: this is a wallet, and the explorer's
                 token view of an EOA is an empty page. */}

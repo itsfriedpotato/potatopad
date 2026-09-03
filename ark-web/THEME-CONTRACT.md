@@ -108,5 +108,7 @@ For a partial alpha in hand-written CSS write `rgb(var(--x-rgb) / 0.4)`. Never
 
 ## Verification
 
-`npx tsc --noEmit` clean, `npm test` at 368 passing, and every route 200 in BOTH
-themes. Contrast claims must be measured, not asserted.
+`npx tsc --noEmit` clean, `npm test` green, and every route 200 in BOTH themes.
+The suite count is deliberately NOT written here: it moves every time anyone adds
+a test, and a stale number in the file every agent reads first is worse than no
+number. Run it and match what is on the branch. Contrast claims must be measured, not asserted.
