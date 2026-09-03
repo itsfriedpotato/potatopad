@@ -3,6 +3,26 @@
 @tailwind utilities;
 
 /*
+  Tailwind's preflight sets every element's border-color to #e5e7eb, a light
+  grey, and that default only shows where a border WIDTH is set without a
+  border-colour class. There is one such place today, the /create dropzone's
+  `border border-dashed`, and on the dark theme it renders as a bright grey box
+  nobody chose.
+
+  Repointing the default at `line` rather than fixing that one call site,
+  because the failure is silent and the next person to write `border` without a
+  colour will not know they had to. This makes the token the default and the
+  literal impossible.
+*/
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
+}
+
+/*
   The palette, and the only place either theme's values are written down.
 
   Two properties per token, which looks redundant and is not. Tailwind v3 builds
