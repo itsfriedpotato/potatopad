@@ -1,7 +1,4 @@
-"use client";
-
-import {useMemo, useRef, useState} from "react";
-
+import {ChartCursor, type Mark} from "@/components/ChartCursor";
 import {formatTokenPrice} from "@/lib/arc";
 
 /// One observation: a price the pool actually printed, and when.
@@ -11,7 +8,8 @@ import {formatTokenPrice} from "@/lib/arc";
 /// cannot cross a server/client boundary and because these numbers run past
 /// 2^53 at ordinary prices. Structurally identical to `PricePoint` in
 /// lib/priceSeries.ts, and declared here rather than imported from it because
-/// that module is a server-side log walker and this file is a client component.
+/// that module is a server-side log walker while this component is also pulled
+/// into the CLIENT bundle by components/AdvancedChart.
 export type PricePoint = {t: number; p: string};
 
 /// WHERE THE POINTS CAME FROM, which decides what the caption may claim.
@@ -34,10 +32,6 @@ export type PricePoint = {t: number; p: string};
 /// not earned. It also governs the hover readout: the "index" path prints a
 /// point's time as approximate, because for that caller it is.
 export type Provenance = "index" | "replay";
-
-/// What the pointer or the keyboard is currently resting on. `null` is the idle
-/// state, which shows the latest observation rather than collapsing to nothing.
-type Cursor = {kind: "point"; i: number} | {kind: "hole"} | null;
 
 /// A price chart built from Uniswap Swap events, not from an index snapshot.
 ///
@@ -112,30 +106,12 @@ export function PriceSeriesChart({
   pagesTotal?: number;
   pagesFailed?: number;
 }) {
-  // EVERY HOOK BEFORE THE EARLY RETURN BELOW. `points.length < 2` renders a
-  // different tree, and a hook declared after that branch would run on some
-  // renders and not others.
-  const [cursor, setCursor] = useState<Cursor>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
-
-  // Ascending times and the break set, in the shapes the lookups want, so a
-  // pointer move is a binary search rather than a rebuild.
-  //
-  // KEYED ON CONTENT, NOT ON ARRAY IDENTITY. `breakAfter` defaults to a fresh
-  // `[]` on every render and AdvancedChart's `points` need not be stable
-  // either, so depending on the arrays themselves would rebuild a 500-entry
-  // array and a Set on each of that component's phase changes while reading as
-  // though it memoised. A memo that never hits is worse than no memo, because
-  // the next reader believes it.
-  const breakKey = breakAfter.join(",");
-  const index = useMemo(
-    () => ({times: points.map((q) => q.t), breaks: new Set(breakAfter)}),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above: the
-    // string is the content of `breakAfter`, and `points` is replaced wholesale
-    // by its server-side builder rather than mutated in place.
-    [points, breakKey]
-  );
-
+  // NO STATE AND NO HOOKS HERE. The line is a static picture of a finished walk,
+  // so it renders on the server and ships no JavaScript; components/ChartCursor
+  // owns the two things that move, which are the marker and the readout. Holding
+  // the hover state here instead would re-run everything below - the runs, two
+  // 6KB path strings, a sort over every point - to move a one-pixel rule, and
+  // would ship the code to do it to every visitor.
   const replay = provenance === "replay";
   // Only ever true on the replay path, where a page count exists to compare.
   const blind =
@@ -200,7 +176,7 @@ export function PriceSeriesChart({
   // look right and the fill would not, so "a line was drawn" does not catch it.
   const runs: PricePoint[][] = [];
   {
-    const cuts = index.breaks;
+    const cuts = new Set(breakAfter);
     let run: PricePoint[] = [];
     points.forEach((q, i) => {
       run.push(q);
@@ -234,114 +210,36 @@ export function PriceSeriesChart({
     .filter((i) => i >= 0 && i < points.length - 1)
     .map((i) => ({x0: x(points[i].t), x1: x(points[i + 1].t)}));
 
-  /* ----------------------------- the readout ----------------------------- */
+  /* --------------------- what the cursor layer is given -------------------- */
 
-  /// Locate a pointer at a time on the series axis, then answer with the
-  /// NEAREST recorded swap - or with "hole" when that time falls inside a range
-  /// nobody read.
+  /// One entry per drawn point, with the projection ALREADY APPLIED and both
+  /// labels ALREADY FORMATTED.
   ///
-  /// The hole test comes first and it is the reason this is not a plain nearest
-  /// search. Snapping into a hole would report the swap on whichever edge is
-  /// closer, so a reader scrubbing across a refused range would see a price
-  /// hold steady across it: exactly the "we could not look" drawn as "it did not
-  /// move" that the broken line exists to prevent, reintroduced through the
-  /// readout.
-  function locate(clientX: number): Cursor {
-    const el = svgRef.current;
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    // A hidden tab, or a frame before layout, reports a zero-width box, and the
-    // fraction below would be Infinity. Refusing to answer is right: there is
-    // nothing on screen to have pointed at.
-    if (r.width <= 0) return null;
-
-    // The viewBox maps linearly onto the box because preserveAspectRatio is
-    // "none", so inverting x() is arithmetic rather than a matrix.
-    const userX = ((clientX - r.left) / r.width) * W;
-    const frac = (userX - PAD) / (W - PAD * 2);
-    const t = t0 + Math.min(1, Math.max(0, frac)) * tSpan;
-
-    const {times, breaks} = index;
-    // Largest index whose time is <= t. Points may share a time exactly, since
-    // several swaps can land in one block, and either of a tied pair is an
-    // equally true answer.
-    let lo2 = 0;
-    let hi2 = times.length - 1;
-    while (hi2 - lo2 > 1) {
-      const mid = (lo2 + hi2) >> 1;
-      if (times[mid] <= t) lo2 = mid;
-      else hi2 = mid;
-    }
-    if (t <= times[0]) return {kind: "point", i: 0};
-    if (t >= times[times.length - 1]) return {kind: "point", i: times.length - 1};
-    if (breaks.has(lo2) && t > times[lo2] && t < times[hi2]) return {kind: "hole"};
-    return {kind: "point", i: t - times[lo2] <= times[hi2] - t ? lo2 : hi2};
-  }
-
-  const onPointer = (e: React.PointerEvent<SVGSVGElement>) => setCursor(locate(e.clientX));
-
-  const step = (delta: number) => {
-    setCursor((cur) => {
-      const from = cur?.kind === "point" ? cur.i : points.length - 1;
-      const next = Math.min(points.length - 1, Math.max(0, from + delta));
-      return {kind: "point", i: next};
-    });
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
-    // preventDefault on the arrows, because a focused chart that scrolls the
-    // page instead of moving the readout is not keyboard support.
-    switch (e.key) {
-      case "ArrowLeft":
-        e.preventDefault();
-        step(-1);
-        break;
-      case "ArrowRight":
-        e.preventDefault();
-        step(1);
-        break;
-      case "Home":
-        e.preventDefault();
-        setCursor({kind: "point", i: 0});
-        break;
-      case "End":
-        e.preventDefault();
-        setCursor({kind: "point", i: points.length - 1});
-        break;
-      case "Escape":
-        setCursor(null);
-        break;
-      default:
-        break;
-    }
-  };
-
-  // The idle readout is the LATEST observation, not nothing. A readout that
-  // empties when the pointer leaves makes the row look broken, and the latest
-  // price is both the obvious default and the number the page header prints, so
-  // idle agrees with the figure above the card instead of contradicting it.
-  const marked = cursor?.kind === "point" ? cursor.i : points.length - 1;
-  const inHole = cursor?.kind === "hole";
-  const markT = points[marked].t;
-  const markP = points[marked].p;
-  // "approx" on the index path, and it is not decoration. That series takes its
-  // times from block height at the chain's cadence, so a readout printing
-  // "03 Sep 05:54 UTC" to the minute would state a precision the caption below
-  // it explicitly disclaims, in the one place a reader is most likely to copy
-  // the figure out of. The replay path measured every timestamp and says so by
-  // saying nothing.
-  const readoutTime = inHole
-    ? "No trade here"
-    : `${utc(markT)} UTC${replay ? "" : " approx"}`;
-  // "No price", not a dash. A dash in the money slot reads as a value that
-  // failed to load; the words say the thing that is actually true, which is that
-  // there is no observation here to have a price.
-  const readoutPrice = inHole ? "No price" : formatTokenPrice(markP);
-  const readoutState = inHole
-    ? "this range was refused, so there is no observation to report"
-    : cursor
-      ? `swap ${marked + 1} of ${points.length}`
-      : "latest";
+  /// This is the seam between the server-rendered line and the client-rendered
+  /// readout, and it is shaped this way so that exactly one file knows how a
+  /// price becomes a coordinate. The alternative was to hand the raw points plus
+  /// t0, tSpan, lo, span, W, H and PAD across the boundary and reproject them in
+  /// the browser: a second copy of a formula that agrees with this one until
+  /// somebody edits one of them, failing by drawing the marker a few pixels off
+  /// the line it marks, which reads as a rendering quirk rather than as a bug.
+  ///
+  /// It also means components/ChartCursor imports no price formatter, holds no
+  /// bigint and has no notion of a price scale, so the `usdcIsToken0` inversion
+  /// and the 1e24 scale stay in one place.
+  ///
+  /// "approx" on the index path is not decoration. That series takes its times
+  /// from block height at the chain's cadence, so a readout printing
+  /// "03 Sep 05:54 UTC" to the minute would state a precision the caption below
+  /// it explicitly disclaims, in the one place a reader is most likely to copy
+  /// the figure out of. The replay path measured every timestamp and says so by
+  /// saying nothing.
+  const marks: Mark[] = points.map((q) => ({
+    x: Number(x(q.t).toFixed(1)),
+    y: Number(y(Number(q.p)).toFixed(1)),
+    at: `${utc(q.t)} UTC${replay ? "" : " approx"}`,
+    price: formatTokenPrice(q.p),
+  }));
+  const cursorBreaks = breakAfter.filter((i) => i >= 0 && i < points.length - 1);
 
   return (
     <div>
@@ -364,160 +262,117 @@ export function PriceSeriesChart({
         </span>
       </div>
 
-      {/* THE READOUT, IN ITS OWN FULL-WIDTH ROW, and both halves of that matter.
-          Its own row means a price that changes width as the pointer moves can
-          shift nothing outside it. justify-between then pins the time to the
-          left edge and the price to the right, so neither can push the other
-          around either: the only thing that moves is the slack between them.
-          `min-h` holds the row's height whatever wraps inside it, and
-          tabular-nums stops the digits themselves from twitching.
-
-          aria-live, because for a keyboard or screen-reader user this row IS
-          the chart. "polite" rather than "assertive": stepping with an arrow key
-          should be announced after whatever is already speaking, not over it. */}
-      <div
-        aria-live="polite"
-        className="mb-2 flex min-h-[18px] items-baseline justify-between gap-3 text-[11px] tabular-nums"
+      {/* The line below is SERVER-RENDERED and ships no JavaScript. ChartCursor
+          wraps it to own the two things that move - the readout row above the
+          plot and the marker rule on it - and takes the line untouched as
+          children. So a visitor with JS disabled, or on the frame before it
+          loads, still gets the whole chart and a correct idle readout; what they
+          lack is only the ability to move the cursor. */}
+      <ChartCursor
+        marks={marks}
+        breaks={cursorBreaks}
+        W={W}
+        H={H}
+        accent={up ? "text-gain" : "text-loss"}
       >
-        <span className={inHole ? "text-muted" : "text-muted/80"}>
-          {readoutTime}
-          <span className="ml-2 text-muted/60">{readoutState}</span>
-        </span>
-        <span className={`text-[13px] ${inHole ? "text-muted" : "text-bone"}`}>{readoutPrice}</span>
-      </div>
+        {/* Scales with its container: the viewBox does the work, so the same
+            component is legible in a card and on a phone.
 
-      {/* Scales with its container: the viewBox does the work, so the same
-          component is legible in a card and on a phone.
+            `touch-action: pan-y` stays HERE as well as on ChartCursor's wrapper,
+            because touch-action applies per element that the finger actually
+            lands on, and the finger lands on this one. It hands vertical gestures
+            back to the page and keeps horizontal ones: drag sideways to scrub,
+            drag up to scroll away, rather than a chart that traps the scroll.
 
-          `touchAction: pan-y` is the one line that makes this usable on a
-          phone. Pointer events alone would let the chart swallow a vertical
-          swipe, so the page would stop scrolling wherever a finger happened to
-          land on the chart. pan-y hands vertical gestures back to the page and
-          keeps horizontal ones, which is exactly the split this wants: drag
-          sideways to scrub, drag up to scroll away.
+            tabIndex, role and the accessible name are STATIC attributes on this
+            server-rendered element, so the focus target and the label are in the
+            HTML before any script runs. ChartCursor listens for the key events
+            that bubble up from here rather than binding them here, which is what
+            lets this element stay a server component with no JavaScript of its
+            own. */}
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          className="h-[190px] w-full touch-pan-y focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+          role="img"
+          tabIndex={0}
+          aria-label={`${symbol} price, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
+            holes.length ? `, with ${holes.length} unread period${holes.length === 1 ? "" : "s"}` : ""
+          }. Arrow keys step through individual trades.`}
+        >
+          <defs>
+            <linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+            </linearGradient>
+            {/* Diagonal hatch for a range nobody read. Hatching rather than a
+                tint, because a tint reads as another series while hatching reads
+                as absence, and it does so in both themes. `var(--muted)` rather
+                than a literal, per THEME-CONTRACT. */}
+            <pattern
+              id={`${id}-hole`}
+              width="6"
+              height="6"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <line x1="0" y1="0" x2="0" y2="6" stroke="var(--muted)" strokeWidth="1" opacity="0.45" />
+            </pattern>
+          </defs>
 
-          tabIndex, because if this readout is the only way to get a number off
-          the chart then it cannot be pointer-only. */}
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
-        className="h-[190px] w-full touch-pan-y focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
-        role="img"
-        tabIndex={0}
-        onPointerDown={onPointer}
-        onPointerMove={onPointer}
-        // Only the pointer LEAVING returns the row to idle. A touch that ends is
-        // deliberately not cleared: on a phone the value is read after the
-        // finger lifts, and wiping it on pointerup would make the number
-        // unreadable by the gesture that selected it.
-        onPointerLeave={() => setCursor(null)}
-        onPointerCancel={() => setCursor(null)}
-        onKeyDown={onKeyDown}
-        onBlur={() => setCursor(null)}
-        aria-label={`${symbol} price, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
-          holes.length ? `, with ${holes.length} unread period${holes.length === 1 ? "" : "s"}` : ""
-        }. Arrow keys step through individual trades.`}
-      >
-        <defs>
-          <linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </linearGradient>
-          {/* Diagonal hatch for a range nobody read. Hatching rather than a
-              tint, because a tint reads as another series while hatching reads
-              as absence, and it does so in both themes. `var(--muted)` rather
-              than a literal, per THEME-CONTRACT. */}
-          <pattern
-            id={`${id}-hole`}
-            width="6"
-            height="6"
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(45)"
-          >
-            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--muted)" strokeWidth="1" opacity="0.45" />
-          </pattern>
-        </defs>
+          {/* Under the line, so a hole never covers the strokes bounding it. */}
+          {holes.map((h, i) => (
+            <rect
+              key={i}
+              x={h.x0.toFixed(1)}
+              y="0"
+              width={Math.max(1, h.x1 - h.x0).toFixed(1)}
+              height={H}
+              fill={`url(#${id}-hole)`}
+            />
+          ))}
 
-        {/* Under the line, so a hole never covers the strokes bounding it. */}
-        {holes.map((h, i) => (
-          <rect
-            key={i}
-            x={h.x0.toFixed(1)}
-            y="0"
-            width={Math.max(1, h.x1 - h.x0).toFixed(1)}
-            height={H}
-            fill={`url(#${id}-hole)`}
-          />
-        ))}
-
-        <g className={up ? "text-gain" : "text-loss"}>
-          {runs.map((run, i) => {
-            // A run of one is a real observation stranded between two unread
-            // ranges. It gets a dot rather than being dropped: dropping it would
-            // silently shorten the drawn series.
-            if (run.length === 1) {
+          <g className={up ? "text-gain" : "text-loss"}>
+            {runs.map((run, i) => {
+              // A run of one is a real observation stranded between two unread
+              // ranges. It gets a dot rather than being dropped: dropping it would
+              // silently shorten the drawn series.
+              if (run.length === 1) {
+                return (
+                  <circle
+                    key={i}
+                    cx={x(run[0].t).toFixed(1)}
+                    cy={y(Number(run[0].p)).toFixed(1)}
+                    r="2"
+                    fill="currentColor"
+                  />
+                );
+              }
+              const d = run
+                .map((q, j) => `${j ? "L" : "M"}${x(q.t).toFixed(1)} ${y(Number(q.p)).toFixed(1)}`)
+                .join(" ");
+              const area = `${d} L${x(run[run.length - 1].t).toFixed(1)} ${H} L${x(run[0].t).toFixed(
+                1
+              )} ${H} Z`;
               return (
-                <circle
-                  key={i}
-                  cx={x(run[0].t).toFixed(1)}
-                  cy={y(Number(run[0].p)).toFixed(1)}
-                  r="2"
-                  fill="currentColor"
-                />
+                <g key={i}>
+                  <path d={area} fill={`url(#${id}-fill)`} />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                </g>
               );
-            }
-            const d = run
-              .map((q, j) => `${j ? "L" : "M"}${x(q.t).toFixed(1)} ${y(Number(q.p)).toFixed(1)}`)
-              .join(" ");
-            const area = `${d} L${x(run[run.length - 1].t).toFixed(1)} ${H} L${x(run[0].t).toFixed(
-              1
-            )} ${H} Z`;
-            return (
-              <g key={i}>
-                <path d={area} fill={`url(#${id}-fill)`} />
-                <path
-                  d={d}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  vectorEffect="non-scaling-stroke"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              </g>
-            );
-          })}
+            })}
 
-          {/* The marker, drawn only when it marks something. Over a hole there
-              is no observation, so nothing is drawn and the readout says why:
-              a rule standing in an unread range would point at a price that was
-              never recorded. */}
-          {!inHole && (
-            <g>
-              <line
-                x1={x(markT).toFixed(1)}
-                y1="0"
-                x2={x(markT).toFixed(1)}
-                y2={H}
-                stroke="var(--muted)"
-                strokeWidth="1"
-                vectorEffect="non-scaling-stroke"
-                opacity={cursor ? 0.75 : 0.35}
-              />
-              <circle
-                cx={x(markT).toFixed(1)}
-                cy={y(Number(markP)).toFixed(1)}
-                r="3"
-                fill="currentColor"
-                stroke="var(--card)"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          )}
-        </g>
-      </svg>
+          </g>
+          </svg>
+      </ChartCursor>
 
       <p className="mt-3 text-[11px] leading-relaxed text-muted/70">
         Replayed from {points.length} Uniswap swap{points.length === 1 ? "" : "s"}

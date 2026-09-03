@@ -1,0 +1,271 @@
+"use client";
+
+import {useMemo, useRef, useState} from "react";
+
+/// One point of the drawn line, reduced to what a readout needs.
+///
+/// GEOMETRY AND FORMATTING ARE BOTH ALREADY DONE. `x` and `y` are viewBox units
+/// computed by the server component that drew the line, and `at` and `price` are
+/// finished display strings. That is the whole design of this file: it holds no
+/// copy of the x()/y() projection, no `formatTokenPrice`, no bigint and no
+/// notion of what a price scale is.
+///
+/// The alternative was to pass the raw points and the six constants the
+/// projection needs, and re-derive x and y here. That is a second
+/// implementation of a formula, in a second file, that agrees with the first
+/// until someone edits one of them - and it would fail by drawing the marker a
+/// few pixels off the line it is supposed to be marking, which reads as a
+/// rendering quirk rather than as a bug. Precomputing costs a slightly larger
+/// serialised payload and removes the entire class.
+export type Mark = {
+  /// viewBox units, ascending. Several swaps can share a block and therefore a
+  /// timestamp, so equal values are expected and either of a tied pair is an
+  /// equally true answer.
+  x: number;
+  y: number;
+  /// Already formatted, already carrying its zone, and already carrying the
+  /// "approx" qualifier when the caller's timestamps are inferred rather than
+  /// measured.
+  at: string;
+  price: string;
+};
+
+/// What the pointer or the keyboard is resting on. `null` is idle.
+type Cursor = {kind: "point"; i: number} | {kind: "hole"} | null;
+
+/// The interactive layer over a server-rendered price line.
+///
+/// WHY THIS IS A SEPARATE FILE AT ALL, since a `useState` in the chart itself
+/// would have been fewer lines: the chart draws two 6KB path strings, builds its
+/// runs, and sorts 513 bigints to label its extremes. Putting the hover state in
+/// that component means React re-runs all of it to move a one-pixel rule, and
+/// ships the code to do it to every visitor. The line is a static picture of a
+/// finished walk; only the marker and the readout change. So the line stays a
+/// server component with no JavaScript behind it, arrives as `children`, and
+/// this file owns the two things that actually move.
+///
+/// The marker overlay is a second SVG on the SAME viewBox as the first,
+/// absolutely positioned over it. Alignment is therefore exact by construction
+/// rather than by two files agreeing about padding.
+export function ChartCursor({
+  marks,
+  breaks,
+  W,
+  H,
+  accent,
+  children,
+}: {
+  marks: Mark[];
+  /// Indices AFTER which an unread block range sits. The readout must refuse to
+  /// answer inside one: see the hole test in `locate`.
+  breaks: number[];
+  W: number;
+  H: number;
+  /// The line's colour class, so the marker dot matches the series it marks.
+  accent: string;
+  /// The server-rendered `<svg>` holding the line. Passed through untouched.
+  children: React.ReactNode;
+}) {
+  const [cursor, setCursor] = useState<Cursor>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  // Keyed on CONTENT, not on array identity. `breaks` is a fresh array on every
+  // render of the parent, so depending on the array itself would rebuild this
+  // each time while reading as though it memoised, and a memo that never hits is
+  // worse than no memo because the next reader believes it.
+  const breakKey = breaks.join(",");
+  const holes = useMemo(
+    () => new Set(breaks),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- breakKey is the content of breaks
+    [breakKey]
+  );
+
+  if (marks.length < 2) return <>{children}</>;
+
+  /// Locate a pointer at an x on the line, then answer with the NEAREST recorded
+  /// swap - or with "hole" when that x falls inside a range nobody read.
+  ///
+  /// The hole test comes first, and it is the reason this is not a plain nearest
+  /// search. Snapping into a hole would report the swap on whichever edge is
+  /// closer, so a reader scrubbing across a refused range would watch a price
+  /// hold steady across it: exactly the "we could not look" drawn as "it did not
+  /// move" that the broken line exists to prevent, reintroduced through the
+  /// readout.
+  ///
+  /// It also never interpolates. The value under the cursor is always some
+  /// swap's own recorded price, never a blend of the two either side, because
+  /// every point on this line is a price that genuinely printed and a blended
+  /// one is a price nobody paid.
+  function locate(clientX: number): Cursor {
+    const el = boxRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    // A hidden tab, or a frame before layout, reports a zero-width box and the
+    // ratio below would be Infinity. Refusing to answer is right: there is
+    // nothing on screen to have pointed at.
+    if (r.width <= 0) return null;
+
+    // The line's viewBox maps linearly onto the box because its
+    // preserveAspectRatio is "none", so this is arithmetic rather than a matrix.
+    const px = ((clientX - r.left) / r.width) * W;
+
+    if (px <= marks[0].x) return {kind: "point", i: 0};
+    if (px >= marks[marks.length - 1].x) return {kind: "point", i: marks.length - 1};
+
+    let lo = 0;
+    let hi = marks.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (marks[mid].x <= px) lo = mid;
+      else hi = mid;
+    }
+    if (holes.has(lo) && px > marks[lo].x && px < marks[hi].x) return {kind: "hole"};
+    return {kind: "point", i: px - marks[lo].x <= marks[hi].x - px ? lo : hi};
+  }
+
+  const onPointer = (e: React.PointerEvent<HTMLDivElement>) => setCursor(locate(e.clientX));
+
+  const step = (delta: number) =>
+    setCursor((cur) => {
+      const from = cur?.kind === "point" ? cur.i : marks.length - 1;
+      return {kind: "point", i: Math.min(marks.length - 1, Math.max(0, from + delta))};
+    });
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // preventDefault on the arrows, because a focused chart that scrolls the
+    // page instead of moving the readout is not keyboard support.
+    switch (e.key) {
+      case "ArrowLeft":
+        e.preventDefault();
+        step(-1);
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        step(1);
+        break;
+      case "Home":
+        e.preventDefault();
+        setCursor({kind: "point", i: 0});
+        break;
+      case "End":
+        e.preventDefault();
+        setCursor({kind: "point", i: marks.length - 1});
+        break;
+      case "Escape":
+        setCursor(null);
+        break;
+      default:
+        break;
+    }
+  };
+
+  // The idle readout is the LATEST observation, not nothing. A readout that
+  // empties when the pointer leaves makes the row look broken, and the latest
+  // price is both the obvious default and the number the page header prints, so
+  // idle agrees with the figure above the card instead of contradicting it. It
+  // also means the row is correct in the server HTML, before any of this file
+  // has loaded.
+  const inHole = cursor?.kind === "hole";
+  const mark = marks[cursor?.kind === "point" ? cursor.i : marks.length - 1];
+  const state = inHole
+    ? "this range was refused, so there is no observation to report"
+    : cursor
+      ? `swap ${(cursor as {i: number}).i + 1} of ${marks.length}`
+      : "latest";
+
+  return (
+    <>
+      {/* THE READOUT, IN ITS OWN FULL-WIDTH ROW, and both halves of that matter.
+          Its own row means a price that changes width as the pointer moves can
+          shift nothing outside it. justify-between then pins the time left and
+          the price right, so neither can push the other around either: the only
+          thing that moves is the slack between them. `min-h` holds the row's
+          height whatever wraps inside it, and tabular-nums stops the digits
+          themselves twitching.
+
+          aria-live, because for a keyboard or screen-reader user this row IS the
+          chart. "polite" rather than "assertive": stepping with an arrow key
+          should be announced after whatever is already speaking, not over it. */}
+      <div
+        aria-live="polite"
+        className="mb-2 flex min-h-[18px] items-baseline justify-between gap-3 text-[11px] tabular-nums"
+      >
+        <span className={inHole ? "text-muted" : "text-muted/80"}>
+          {inHole ? "No trade here" : mark.at}
+          <span className="ml-2 text-muted/60">{state}</span>
+        </span>
+        {/* "No price", not a dash. A dash in the money slot reads as a value
+            that failed to load; the words say the thing that is true, which is
+            that there is no observation here to have a price. */}
+        <span className={`text-[13px] ${inHole ? "text-muted" : "text-bone"}`}>
+          {inHole ? "No price" : mark.price}
+        </span>
+      </div>
+
+      {/* `touch-action: pan-y` is the one declaration that makes this usable on
+          a phone. Pointer events alone would let the chart swallow a vertical
+          swipe, so the page would stop scrolling wherever a finger landed on it.
+          pan-y hands vertical gestures back to the page and keeps horizontal
+          ones, which is exactly the split this wants: drag sideways to scrub,
+          drag up to scroll away.
+
+          The handlers sit on this wrapper rather than on the line's own svg
+          because that svg is server-rendered and arrives as children. Key events
+          bubble here from it, and it carries the tabIndex, so the focus target
+          and the accessible name are both in the no-JS HTML. */}
+      <div
+        ref={boxRef}
+        className="relative touch-pan-y"
+        onPointerDown={onPointer}
+        onPointerMove={onPointer}
+        // Only the pointer LEAVING returns the row to idle. A touch that ends is
+        // deliberately not cleared: on a phone the value is read after the
+        // finger lifts, and wiping it on pointerup would make the number
+        // unreadable by the gesture that selected it.
+        onPointerLeave={() => setCursor(null)}
+        onPointerCancel={() => setCursor(null)}
+        onKeyDown={onKeyDown}
+        onBlur={() => setCursor(null)}
+      >
+        {children}
+        {/* The marker, drawn only when it marks something. Over a hole there is
+            no observation, so nothing is drawn and the readout says why: a rule
+            standing in an unread range would point at a price never recorded.
+
+            Same viewBox and same preserveAspectRatio as the line beneath, so the
+            two are registered by construction. pointer-events-none so it cannot
+            intercept the gesture that positions it. */}
+        {!inHole && (
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            <g className={accent}>
+              <line
+                x1={mark.x}
+                y1="0"
+                x2={mark.x}
+                y2={H}
+                stroke="var(--muted)"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+                opacity={cursor ? 0.75 : 0.35}
+              />
+              <circle
+                cx={mark.x}
+                cy={mark.y}
+                r="3"
+                fill="currentColor"
+                stroke="var(--card)"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          </svg>
+        )}
+      </div>
+    </>
+  );
+}
