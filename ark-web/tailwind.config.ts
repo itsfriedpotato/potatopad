@@ -15,7 +15,15 @@ import type {Config} from "tailwindcss";
 // classes just stop existing. Hence the split in globals.css: `--muted-rgb`
 // holds bare channels for Tailwind, `--muted` wraps them for hand-written CSS.
 export default {
-  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}"],
+// `lib` IS SCANNED, and leaving it out was a silent bug rather than a tidy
+// omission. lib/wallet.tsx is the first file outside these two directories to
+// render JSX, and every class in it that no other file happened to also use was
+// never emitted - Tailwind does not warn, it just does not generate them. What
+// that looked like: the wallet picker's `max-w-[320px]` did not exist, so
+// `w-full` inside a centred grid stretched the dialog edge to edge across a
+// 2528px screen. Any future component here fails the same way, so the glob is
+// the fix rather than moving the one file.
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
