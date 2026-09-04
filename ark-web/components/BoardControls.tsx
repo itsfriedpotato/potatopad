@@ -1,6 +1,8 @@
 "use client";
 
-import {useId, useMemo, useState} from "react";
+import {useId, useLayoutEffect, useMemo, useState} from "react";
+
+import {byLastBuy} from "@/lib/lastTrade";
 
 /// The board's filter and sort row.
 ///
@@ -15,10 +17,32 @@ export type BoardRow = {
   marketCapUsdc6: string;
   boardingBps: number;
   graduated: boolean;
+  /// Launch order, 0 for the newest, as `lib/board.ts` handed the rows over.
+  ///
+  /// THIS COSTS NO CHAIN READ, which is the reason "New" could be added and
+  /// "24h change" still cannot. `ArgusPortal.allTokens` is an `address[]` that
+  /// is only ever appended to - `allTokens.push(b.token)` at line 441 of
+  /// ArgusPortal.sol is its single write, with no `pop` and no assignment
+  /// anywhere - so the index IS the launch sequence, permanently, and the board
+  /// already walks it downwards. No timestamp is fetched and none is needed.
+  ///
+  /// WHAT IT IS NOT: a global chronology across Portals. `lib/board.ts` takes
+  /// the Portals newest-first and each Portal's launches newest-first inside
+  /// that, but an older Portal keeps running after a newer one ships and can
+  /// launch a token later than one already on the new Portal. Exactly one Portal
+  /// has ever been deployed, so today this ordering and real chronology are the
+  /// same list; the day a second Portal launches anything, they stop being, and
+  /// nothing short of a per-token block lookup could reconcile them.
+  order: number;
+  /// Block of the newest BUY inside the walk's lookback, or null for a token
+  /// with none. Null is NOT "never traded" - see `lib/lastTrade.ts`, which only
+  /// looks back a couple of hours - and the sort treats it as an unknown that
+  /// belongs at the end rather than as a zero.
+  lastBuyBlock: number | null;
 };
 
 type Filter = "all" | "boarding" | "graduated";
-type Sort = "marketCap" | "boarding";
+type Sort = "lastBuy" | "marketCap" | "boarding" | "new";
 
 const FILTERS: {id: Filter; label: string}[] = [
   {id: "all", label: "All"},
@@ -28,20 +52,83 @@ const FILTERS: {id: Filter; label: string}[] = [
 
 /// Only what can actually be read.
 ///
-/// "24h volume", "24h change" and "Newest" were here and are gone. Arc has no
-/// price history: no indexer, and GeckoTerminal does not cover the chain. They
-/// worked only because the board was a hardcoded array that carried invented
-/// values for all three. A sort control is a promise that the column means
+/// "24h volume" and "24h change" were here and are gone, and they stay gone.
+/// Arc has no price history: no indexer, and GeckoTerminal does not cover the
+/// chain. They worked only because the board was a hardcoded array carrying
+/// invented values for both. A sort control is a promise that the column means
 /// something, and offering one over data nobody has is a quieter lie than
 /// printing the number.
+///
+/// "New" and "Last buy" join them because both ARE readable, by two completely
+/// different routes and at two completely different costs. "New" is free: the
+/// Portal's launch array is append-only, so its index is launch order and the
+/// board has already walked it. "Last buy" is the only figure on this page that
+/// costs a round trip nothing else was going to make - one `eth_getLogs` in the
+/// ordinary case, three at worst - and `lib/lastTrade.ts` is shaped entirely
+/// around keeping it that cheap.
 const SORTS: {id: Sort; label: string}[] = [
+  {id: "lastBuy", label: "Last buy"},
   {id: "marketCap", label: "Market cap"},
   {id: "boarding", label: "Closest to graduating"},
+  {id: "new", label: "New"},
 ];
+
+/// Card grid or one row per token. Stored per visitor - see `readView`.
+type View = "cards" | "list";
+
+/// Must match the attribute the two rules in app/page.tsx's <style> key on, and
+/// the key its inline script reads. They are deliberately not shared through a
+/// module: that script is a string that has to run during HTML parsing, before
+/// any bundle exists, so importing a constant into it would only move the
+/// duplication somewhere less visible. The same argument, and the same shape,
+/// as `KEY` in components/ThemeToggle.tsx.
+const VIEW_KEY = "ark:board-view";
+const VIEW_ATTR = "data-board-view";
+
+/// Every read is wrapped, and the wrap covers the property access rather than
+/// only the call: Safari in private mode can throw on touching
+/// window.localStorage at all. An unreadable store reads as "cards", which is
+/// what a first-time visitor gets, so a locked-down browser loses the memory of
+/// the choice and nothing else.
+function readView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+function writeView(v: View) {
+  try {
+    window.localStorage.setItem(VIEW_KEY, v);
+  } catch {
+    // Storage refused. The view still changes for this session and just will not
+    // survive a reload. A layout preference is never worth taking the page down
+    // for.
+  }
+}
+
+/// Writes the attribute both CSS rules hang off. Only ever ADDS
+/// data-board-view="list" or REMOVES the attribute, because cards are the
+/// absence of it: stamping data-board-view="cards" would quietly make "an
+/// unknown or missing value is cards" a statement about a value that now exists.
+///
+/// It writes to <html> rather than to anything React renders, and that is the
+/// whole trick. The two views are BOTH in the server's HTML and CSS hides one,
+/// so React state never decides which is on screen - which means the inline
+/// script can set this during parsing, before the first paint, with no attribute
+/// for hydration to disagree about. The same mechanism as the theme, for the
+/// same reason.
+function paintView(v: View) {
+  if (v === "list") document.documentElement.setAttribute(VIEW_ATTR, "list");
+  else document.documentElement.removeAttribute(VIEW_ATTR);
+}
 
 export function BoardControls({
   rows,
   cards,
+  listRows,
+  lastBuyKnown,
 }: {
   rows: BoardRow[];
   /// Cards ALREADY RENDERED on the server, keyed by address.
@@ -53,9 +140,36 @@ export function BoardControls({
   /// show. The card markup therefore stays server-rendered; only the filtering
   /// is client-side.
   cards: Record<string, React.ReactNode>;
+  /// The same tokens as `<tr>` elements, on the same terms and for the same
+  /// reason. Both renderings are always in the DOM and CSS hides one - see
+  /// `paintView` - so this is not a second copy of a choice, it is the other
+  /// half of one board.
+  listRows: Record<string, React.ReactNode>;
+  /// Whether the last-buy walk succeeded. FALSE IS NOT "nothing has been
+  /// bought": it is that we could not read the pools' logs at all, which is a
+  /// different fact and must not silently reorder the board into something else
+  /// under a control still reading "Last buy".
+  lastBuyKnown: boolean;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
-  const [sort, setSort] = useState<Sort>("marketCap");
+  // The default the operator asked for, WITH the one honest exception. Recency
+  // is the interesting order on a launchpad - the featured strip above is
+  // already the "what is big" answer - but a default the data cannot support is
+  // a control that lies about what it is doing, so a failed walk falls back to
+  // market cap and the notice below says so in the page rather than in a log.
+  const [sort, setSort] = useState<Sort>(lastBuyKnown ? "lastBuy" : "marketCap");
+
+  // CLAMPED ON READ, NEVER WRITTEN BACK, which is the same shape - and the same
+  // reason - as `current` below. The initialiser above runs once, so a re-render
+  // that flips `lastBuyKnown` true to false without unmounting, which a
+  // router.refresh or a revalidation on this route can do, would leave `sort`
+  // holding "lastBuy" after the option offering it has been withdrawn. Three
+  // surfaces would then disagree at once: a controlled <select> with no matching
+  // option shows its first entry, the board sorts on blocks that are now all
+  // null, and the notice says it fell back to market cap. Correcting it from a
+  // useEffect instead would do it one paint too late, after a frame of the wrong
+  // order.
+  const effectiveSort: Sort = !lastBuyKnown && sort === "lastBuy" ? "marketCap" : sort;
   const [page, setPage] = useState(1);
   const sortId = useId();
 
@@ -67,13 +181,26 @@ export function BoardControls({
     // units passes 2^53 at about $9bn, so Number would start losing precision
     // on exactly the tokens where the ordering matters most.
     const by: Record<Sort, (a: BoardRow, b: BoardRow) => number> = {
+      // MARKET CAP SETTLES THE TAIL, and on a quiet pad the tail is most of the
+      // board: every token with no buy inside the lookback ties with every
+      // other, and `byLastBuy` deliberately returns 0 for that pair rather than
+      // ordering them on the one field it has, which is a hex address and reads
+      // as random. So the rows people are trading come first in the order they
+      // were traded, and everything under them is a leaderboard rather than a
+      // shuffle. The address fallback below is then only for two launches that
+      // are equal on both, which keeps a re-render from reshuffling them.
+      lastBuy: (a, b) => byLastBuy(a, b) || cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       marketCap: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       boarding: (a, b) => b.boardingBps - a.boardingBps,
+      // Ascending, because `order` is 0 for the newest launch. It is a total
+      // order with no ties in it - two rows cannot share an index - so the
+      // fallback never fires here either.
+      new: (a, b) => a.order - b.order,
     };
     // Tie-break on address so the order is stable and a re-render cannot
     // reshuffle equal rows.
-    return [...kept].sort((a, b) => by[sort](a, b) || a.address.localeCompare(b.address));
-  }, [rows, filter, sort]);
+    return [...kept].sort((a, b) => by[effectiveSort](a, b) || a.address.localeCompare(b.address));
+  }, [rows, filter, effectiveSort]);
 
   // 20 is four rows of the five-across desktop grid, and ten rows of the
   // two-across phone grid. Sized to the grid rather than picked, so a page is a
@@ -89,6 +216,31 @@ export function BoardControls({
   const current = Math.min(page, pageCount);
   const start = (current - 1) * PAGE_SIZE;
   const pageRows = visible.slice(start, start + PAGE_SIZE);
+
+  // The BUTTON'S own indication, and nothing else. What is on screen is decided
+  // entirely by <html data-board-view> and the two rules in app/page.tsx, which
+  // the inline script there has already settled during HTML parsing - so this
+  // state cannot cause a flash and cannot desync the layout, because no layout
+  // reads it. It settles in a layout effect for exactly the reason
+  // components/ThemeToggle.tsx's glyph does: the server cannot know the stored
+  // preference, so its markup is always the default and the control corrects
+  // itself before the first paint after hydration.
+  const [view, setView] = useState<View>("cards");
+  useLayoutEffect(() => {
+    const stored = readView();
+    setView(stored);
+    // Re-applied rather than merely read. React's Strict Mode remount in
+    // development resets <html> to the attributes it manages from JSX and drops
+    // this one, leaving the card grid on screen with "list" in storage. In
+    // production this writes what is already there.
+    paintView(stored);
+  }, []);
+
+  function chooseView(v: View) {
+    setView(v);
+    writeView(v);
+    paintView(v);
+  }
 
   return (
     <>
@@ -118,23 +270,85 @@ export function BoardControls({
           })}
         </div>
 
-        <label className="ml-auto flex items-center gap-2 text-[12px] text-muted" htmlFor={sortId}>
+        {/* THE TWO PRESENTATION CONTROLS TRAVEL TOGETHER, which is why they are
+            wrapped rather than each carrying its own `ml-auto`. Measured: with
+            the toggle pushed right on its own, a 640px viewport put the filter
+            left and the toggle right on the first line and then dropped the sort
+            to the far LEFT of the second, so two controls that do the same kind
+            of job - deciding how the same tokens are drawn - sat at opposite
+            ends of the row with the filter between them. Wrapped, they break as
+            a unit and stay right-aligned to each other at every width: one line
+            at 1280, the pair under a full-width filter at 640, and stacked but
+            still right-aligned at 320. */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-4">
+        {/* A pair of toggle buttons rather than a radiogroup, unlike the filter
+            beside it, and the difference is what each control does. The filter
+            changes WHICH tokens are on the board, which is a choice among
+            mutually exclusive answers and is what a radio group announces. This
+            changes how the same tokens are drawn, which is a pressed state.
+            aria-pressed says exactly that and needs no group semantics. */}
+        <div className="flex gap-1 rounded-[6px] bg-[var(--surface-2)] p-1">
+          {(
+            [
+              {id: "cards", label: "Cards"},
+              {id: "list", label: "List"},
+            ] as const
+          ).map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              aria-pressed={view === v.id}
+              onClick={() => chooseView(v.id)}
+              className={`h-9 rounded-[4px] px-3 text-[12px] uppercase tracking-[0.08em] transition-colors duration-150
+                focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
+                ${view === v.id ? "bg-gold text-gold-on" : "text-muted hover:text-bone"}`}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-2 text-[12px] text-muted" htmlFor={sortId}>
           Sort
           <select
             id={sortId}
-            value={sort}
+            value={effectiveSort}
             onChange={(e) => { setSort(e.target.value as Sort); setPage(1); }}
             className="rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           >
-            {SORTS.map((o) => (
+            {/* "Last buy" is not offered when the walk failed. Left in, it
+                would be an option that silently degrades to alphabetical order
+                by address, because every row's block would be null - a control
+                that appears to work and does not, which is worse than one that
+                is absent. The notice above is where that absence is explained. */}
+            {SORTS.filter((o) => o.id !== "lastBuy" || lastBuyKnown).map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
               </option>
             ))}
           </select>
         </label>
+        </div>
       </div>
+
+      {/* The one thing a control cannot say for itself. The board is meant to
+          open on recency; when the pools' logs could not be read it opens on
+          market cap instead, and the select above then reads "Market cap"
+          truthfully - which is precisely why nothing on screen would otherwise
+          reveal that a different order was intended and is missing. Stated in
+          the page, not in a log, and stated as a failed READ rather than as a
+          quiet pad: an unreachable endpoint is not evidence that nobody is
+          buying. */}
+      {!lastBuyKnown && (
+        <p
+          role="status"
+          className="mt-4 rounded-[8px] border border-line bg-nav px-4 py-3 text-[12px] leading-relaxed text-muted"
+        >
+          Recent trades could not be read just now, so the board is ordered by market cap instead of
+          by last buy. This is a failed read, not a quiet pad.
+        </p>
+      )}
 
       {/* Announced politely so a filter change is spoken without stealing focus. */}
       <p aria-live="polite" className="sr-only">
@@ -228,11 +442,71 @@ export function BoardControls({
                 deliberately no 2xl - app/globals.css says the first one added
                 silently breaks the 1600 zoom step - and the zoom ladder above
                 that magnifies this layout rather than reflowing it. */}
-            <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+            <ul className="ark-board-cards mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
               {pageRows.map((row) => (
                 <li key={row.address}>{cards[row.address]}</li>
               ))}
             </ul>
+
+            {/* THE SAME TOKENS, THE SAME PAGE, THE SAME SORT, drawn as rows.
+                Both renderings are in the served HTML and one of them is
+                display:none, which is what lets the stored preference be
+                applied by a script during parsing instead of by React after
+                hydration - the difference between no flash and a visible one.
+                display:none also takes the hidden half out of the accessibility
+                tree, so a screen reader meets one board rather than two.
+
+                It costs the twenty rows of a page rendered twice. That is the
+                price of the toggle having no wrong first frame, and at a page
+                size of twenty it is a few kilobytes of markup.
+
+                `relative` is preventative, and the failure it forecloses is
+                silent: an absolutely positioned box is clipped by an ancestor
+                scroller only when that scroller is its containing block, so
+                anything absolute added to a right-hand column of a STATIC
+                scroller resolves against the initial containing block instead
+                and pushes the document sideways. The identical pattern on
+                /launches gave that page 201px of overflow at a 320px viewport.
+                components/TokenIndex.tsx carries the same word for the same
+                reason. */}
+            <div className="ark-board-list relative mt-6 overflow-x-auto rounded-[8px] border border-line">
+              {/* 700, which is the sum of what the columns actually need rather
+                  than a round number: the token cell's own min-w-[240px] plus
+                  four numeric columns at roughly 100px and the px-4 either side
+                  of each. Below it the container scrolls, which is what keeps a
+                  five-column table off the page's own horizontal scrollbar at
+                  320. */}
+              <table className="w-full min-w-[700px] border-collapse text-[13px]">
+                <caption className="sr-only">
+                  {/* The label rather than the id, which would read out as
+                      "sorted by lastBuy". */}
+                  Tokens launched through the Portal, sorted by{" "}
+                  {(SORTS.find((s) => s.id === effectiveSort)?.label ?? effectiveSort).toLowerCase()}, page {current}{" "}
+                  of {pageCount}
+                </caption>
+                <thead>
+                  <tr className="border-b border-line bg-[var(--surface-2)] text-[11px] uppercase tracking-[0.08em] text-muted">
+                    <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
+                    <th scope="col" className="px-4 py-3 text-right font-medium">Market cap</th>
+                    <th scope="col" className="px-4 py-3 text-right font-medium">Price</th>
+                    {/* "Curve", not "Boarding". The column holds a percentage
+                        for a token still travelling and a STATE for one that is
+                        not - "Ready to bond", "Left the curve" - and a header
+                        naming only the first would relabel the other two as
+                        boarding, which is the exact error the card carried. */}
+                    <th scope="col" className="px-4 py-3 text-right font-medium">Curve</th>
+                    {/* Last, and only when it can be read. A column of dashes
+                        would be indistinguishable from a pad nobody is trading,
+                        which is the one reading this whole feature exists to
+                        avoid. */}
+                    {lastBuyKnown && (
+                      <th scope="col" className="px-4 py-3 text-right font-medium">Last buy</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>{pageRows.map((row) => listRows[row.address])}</tbody>
+              </table>
+            </div>
 
             {pageCount > 1 && (
               <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">

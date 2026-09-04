@@ -241,11 +241,26 @@ async function readBoardWith(
         // Curve progress. The token travels from tickStart to tickBond, and
         // which direction that is depends on the ordering, so the span is taken
         // as an absolute distance rather than assuming a sign.
+        // SIGNED, and dividing one signed span by the other is what makes it
+        // right for both orderings without needing to know which this is.
+        //
+        // It was an absolute distance, and that is wrong in a way that only
+        // shows at the edges: |tickNow - tickStart| grows whichever direction
+        // the price moves, so a token that fell BELOW its opening price would
+        // climb back toward 100% as it fell further. The pad's own liquidity
+        // starts at the opening tick, which makes that look unreachable - until
+        // you remember third parties can mint below it and on this chain
+        // demonstrably do: ARGUS's pool took three mints and a burn from
+        // ordinary EOAs in its first 33 hours.
+        //
+        // Clamped at both ends. 10000 therefore means genuinely at or past the
+        // bond tick, which is what lets a caller tell "ready" from "nearly".
         let boardingBps: number | null = null;
         if (tickBond !== tickStart) {
-          const span = Math.abs(tickBond - tickStart);
-          const moved = Math.abs(tickNow - tickStart);
-          boardingBps = Math.max(0, Math.min(10_000, Math.round((moved / span) * 10_000)));
+          boardingBps = Math.max(
+            0,
+            Math.min(10_000, Math.round(((tickNow - tickStart) / (tickBond - tickStart)) * 10_000))
+          );
         }
 
         return {
@@ -281,6 +296,48 @@ async function readBoardWith(
 export const readBoard = cache(async (): Promise<Board | null> => readBoardWith(publicClient()));
 
 export {readBoardWith};
+
+/// Where a launch actually stands on its curve. FOUR STATES, and the third one
+/// is why this function exists.
+///
+/// The board used to have two, and it was wrong. `boardingBps` CLAMPS at 10,000,
+/// so a token whose price has crossed the bond tick reads exactly 100 - and the
+/// card printed "BOARDING 100%" for it, which describes a token that has
+/// finished the curve as still travelling it. Observed on ARCASH: current
+/// Portal, tickStart -403,600, tickBond -372,200, price already past the bond
+/// tick, and `launches(token).bonded` still false.
+///
+/// THAT MIDDLE STATE IS NOT A RACE THAT RESOLVES ITSELF. `bond()` is
+/// permissionless and only latches a flag; it moves no funds, and nothing calls
+/// it automatically unless a keeper happens to be running and scoped to include
+/// the token. ARGUS sat there for a while for exactly that reason. So it can
+/// last hours, and "100%" reads as "nearly there" when the truth is "done,
+/// waiting for anyone at all to press the button".
+///
+/// `graduated` HERE IS THE PORTAL'S `bonded` FLAG, not the token's own
+/// `graduated()` getter - see the field on BoardEntry, which `readBoardWith`
+/// fills from the launch record. Two different things wear that name in this
+/// codebase and only one of them is on this type.
+export type LaunchStage =
+  /// Still travelling the curve. `boardingBps` is a real percentage.
+  | "boarding"
+  /// Price past the bond tick, flag not yet latched. Anyone may call `bond()`.
+  | "bondable"
+  /// The Portal's bond flag is set. The token trades on Uniswap now.
+  | "bonded"
+  /// The launch recorded no bond tick, so there is nothing to measure against
+  /// and no honest percentage to print. Distinct from 0%.
+  | "unknown";
+
+/// Derived in ONE place so the card, the list row, the featured strip and the
+/// hero's crown cannot end up disagreeing about which of the four a token is in.
+/// Every one of those surfaces printed its own ternary over the same two fields
+/// before this existed, which is how the same bug came to be in four places.
+export function launchStage(e: {boardingBps: number | null; graduated: boolean}): LaunchStage {
+  if (e.graduated) return "bonded";
+  if (e.boardingBps === null) return "unknown";
+  return e.boardingBps >= 10_000 ? "bondable" : "boarding";
+}
 
 /// The board's headline figure, kept here so the page and the card cannot
 /// disagree about what a market cap means: price times FULL supply, including

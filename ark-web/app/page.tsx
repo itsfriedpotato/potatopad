@@ -1,11 +1,53 @@
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
+import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
 import {GraduatedSeal} from "@/components/GraduatedSeal";
 import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
-import {readBoard, type BoardEntry} from "@/lib/board";
-import {ProgressBar} from "@/components/ProgressBar";
+import {launchStage, readBoard, type BoardEntry} from "@/lib/board";
+import {lastBuyLabel, readLastBuys, type LastBuys} from "@/lib/lastTrade";
+import {ProgressBar, boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+
+/// The two rules the card/list switch hangs off, and the script that applies the
+/// stored choice before anything paints.
+///
+/// WHY THIS IS CSS AND NOT REACT STATE. Both renderings of the board are in the
+/// served HTML, and which one is visible is decided by an attribute on <html>
+/// that a blocking inline script sets during parsing - the same mechanism, and
+/// the same timing argument, as the theme in app/layout.tsx. A useEffect, or
+/// even a useLayoutEffect, runs after the server's HTML has already been
+/// painted, so a visitor who chose the list would watch the card grid appear and
+/// then be replaced. There is no correct React-state answer to that; the fix has
+/// to run earlier than React exists.
+///
+/// WHY HAND-WRITTEN RULES AND NOT A TAILWIND ARBITRARY VARIANT. Tailwind v3
+/// builds these by PARSING the string in the class, and THEME-CONTRACT.md
+/// records what that does when it meets something it cannot parse: it emits
+/// nothing at all, with no warning. A nested-bracket descendant variant like
+/// `[[data-board-view=list]_&]:hidden` is the fragile end of that parser, and
+/// the failure would be an invisible list view rather than an error. Two
+/// selectors written out are two selectors that can be read. There are no
+/// colours in them, so nothing here crosses the theme contract, and this cannot
+/// live in app/globals.css because that file is not ours to edit.
+///
+/// Cards are the ABSENCE of the attribute, so the default needs no rule of its
+/// own and the server's HTML is already correct for a first-time visitor. The
+/// specificity works out at (0,2,1) against Tailwind's (0,1,0), so the grid
+/// display the utility sets is overridden rather than fighting it.
+const VIEW_STYLE = `html[data-board-view="list"] .ark-board-cards{display:none}` +
+  `.ark-board-list{display:none}` +
+  `html[data-board-view="list"] .ark-board-list{display:block}`;
+
+/// Runs during HTML parsing, before the board below it is parsed and long before
+/// React exists on the page. It only ever ADDS the attribute, because cards are
+/// its absence, and every value that is not exactly "list" - missing, "cards",
+/// garbage - means cards. The key must match VIEW_KEY in
+/// components/BoardControls.tsx. The whole body is inside the try because the
+/// storage read is the only thing in it that can throw, and there is nothing
+/// left to do if it does.
+const VIEW_SCRIPT = `(function(){try{if(localStorage.getItem("ark:board-view")==="list")` +
+  `document.documentElement.setAttribute("data-board-view","list")}catch(e){}})()`;
 
 /// What one row of the board looks like. No contracts are wired yet, so the
 /// list below is invented, but the shape is what a real read hands back:
@@ -68,11 +110,49 @@ function ChangeValue({bps}: {bps: number}) {
 function LeftTheCurveRow() {
   return (
     <div>
+      {/* text-gold, not text-gold-lo. gold-lo is #7C3AED in BOTH themes by
+          design, and on the dark card ground it measures 2.53:1, which fails AA
+          outright at 10px. This label sits in the same slot as ProgressBar's,
+          which was corrected at the same time, so the two card states cannot end
+          up wearing different label colours in the same row of the grid. */}
       <div className="mb-1.5 flex items-baseline justify-between">
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">Left the curve</span>
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">Left the curve</span>
         <span className="text-[11px] text-muted">Uniswap v3</span>
       </div>
       <div className="h-[3px] rounded-[2px] bg-gold-lo/40" />
+    </div>
+  );
+}
+
+/// THE STATE THE BOARD DID NOT HAVE. The price has crossed the bond tick and the
+/// Portal's flag has not been latched, so the curve is finished and the token
+/// has not left it.
+///
+/// It replaces a bar rather than filling one. A full ProgressBar under the word
+/// BOARDING says "nearly there" about a token that is already done, which is the
+/// bug this exists to fix; a solid rule says the travelling is over, and it
+/// borrows LeftTheCurveRow's metrics to the pixel - same two text sizes, same
+/// mb-1.5, same 3px rule - because a card in this state sits in the same grid row
+/// as boarding and graduated ones and its content has to end level with theirs.
+///
+/// The rule is SOLID where LeftTheCurveRow's is /40, which is the one deliberate
+/// difference. A graduated token's curve is history and its rule is a spent
+/// marker; this one is a live threshold that has just been reached, and the
+/// solid fill is the same weight ProgressBar's own fill would have had at 100%.
+///
+/// The right-hand note says anyone can do it because anyone can: `bond()` on the
+/// Portal is permissionless and latches a flag without moving funds. It is
+/// phrased as a fact about the token rather than as an instruction, because most
+/// readers cannot help and a call to action they cannot answer is worse than
+/// silence.
+function ReadyToBondRow() {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-baseline justify-between">
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">Ready to bond</span>
+        <span className="text-[11px] text-muted">Anyone can trigger it</span>
+      </div>
+      <div className="h-[3px] rounded-[2px] bg-gold" />
     </div>
   );
 }
@@ -81,8 +161,9 @@ function LeftTheCurveRow() {
 /// pool, boarding from where the tick sits between launch and bond, graduated
 /// from the Portal's latched flag. There is no 24h change, because Arc has no
 /// price history to compute one from.
-function TokenCard({token}: {token: BoardEntry}) {
+function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}) {
   const {address, name, symbol: ticker, graduated, logo} = token;
+  const stage = launchStage(token);
 
   return (
     // The whole card is one link, per the design system: a board of cards that
@@ -187,25 +268,156 @@ function TokenCard({token}: {token: BoardEntry}) {
         </div>
 
         <div className="mt-4">
-          {graduated ? (
+          {/* FOUR STATES, NOT TWO. This was `graduated ? left : bar`, and the
+              missing branch is the bug: `boardingBps` clamps at 10,000, so a
+              token whose price has crossed the bond tick but whose flag is not
+              yet latched fell into the ELSE and rendered "BOARDING 100%" - a
+              token that has finished the curve, described as still on it. The
+              distinction is `lib/board.ts`'s `launchStage`, derived there so
+              this card, the row, the strip and the crown cannot answer it
+              differently. "unknown" keeps the bar, because a launch with no bond
+              tick has a real position on nothing and 0% is the honest reading of
+              a percentage that cannot be computed. */}
+          {stage === "bonded" ? (
             <LeftTheCurveRow />
+          ) : stage === "bondable" ? (
+            <ReadyToBondRow />
           ) : (
-            <ProgressBar label="Boarding" pct={(token.boardingBps ?? 0) / 100} />
+            // The FIGURE comes from boardingLabel, not from rounding the
+            // percentage. 99.6 rounds to 100 and then reads as done on a token
+            // whose flag is still false - which is the state $ARCASH was in
+            // while the Portal's own bondable() said no. `stage` already routes
+            // a genuinely-crossed token to ReadyToBondRow above, so anything
+            // reaching here is short of the tick and must not print 100%.
+            <ProgressBar
+              label="Boarding"
+              pct={(token.boardingBps ?? 0) / 100}
+              text={boardingLabel(token.boardingBps ?? 0).text}
+              describe={`Boarding, ${boardingLabel(token.boardingBps ?? 0).spoken}`}
+            />
           )}
         </div>
+
+        {/* WHY THIS IS ON THE CARD AT ALL. The board can now be ordered by last
+            buy, and it opens that way; a sort whose value appears nowhere is a
+            claim the reader cannot check, which is the objection this file
+            already records against the sorts that were deleted. So the figure
+            the order is made of is printed on the thing being ordered.
+
+            BELOW the boarding row and never inside the money row above, which is
+            measured and stays measured: this adds a LINE, not a column, so it
+            costs vertical space at every width and cannot narrow the track the
+            price needs. Every card gets it or none does - the string is null for
+            all of them when the walk failed - so a graduated card and a boarding
+            one still end level, which is the invariant LeftTheCurveRow exists to
+            hold.
+
+            The age is measured against the head block's own timestamp at render
+            and does not tick; the page is a snapshot and this is that snapshot's
+            reading. Nothing here is finer than a minute, so it does not pretend
+            otherwise. */}
+        {lastBuy && (
+          <p className="mt-3 text-[11px] leading-none text-muted">{lastBuy}</p>
+        )}
       </article>
     </Link>
+  );
+}
+
+/// The same token as one row, for the list view.
+///
+/// SERVER-RENDERED AND PASSED ACROSS, exactly like the card above and for the
+/// same two reasons: a render prop cannot cross into a client component, and a
+/// rendered element can. It also keeps both drawings of a token reading the same
+/// `BoardEntry` through the same formatters, so the card and the row cannot
+/// end up disagreeing about what a market cap or a price is.
+///
+/// The WHOLE ROW is not a link. A <tr> is not a valid link target and wrapping
+/// one in an <a> is invalid markup that browsers repair unpredictably, so the
+/// anchor sits in the token cell where the name is, which is where a reader aims
+/// anyway. That is also what components/TokenIndex.tsx does.
+function TokenListRow({
+  token,
+  lastBuy,
+}: {
+  token: BoardEntry;
+  /// Null when the walk failed, in which case the header omits the column too
+  /// and the row must omit the cell to match - a <td> with no <th> over it puts
+  /// every later cell under the wrong heading for a screen reader.
+  lastBuy: string | null;
+}) {
+  const stage = launchStage(token);
+  return (
+    <tr className="border-b border-line/60 last:border-0 hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)]">
+      <td className="px-4 py-3">
+        <Link
+          href={`/token/${token.address}`}
+          className="group flex min-w-[240px] items-center gap-3 hover:text-gold-hi
+            focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+        >
+          <TokenAvatar src={token.logo} symbol={token.symbol} size={28} address={token.address} />
+          <span className="min-w-0">
+            <span className="block truncate font-display text-[15px] leading-none text-bone group-hover:text-gold-hi">
+              ${token.symbol}
+            </span>
+            <span className="mt-1 block truncate text-[12px] leading-none text-muted">
+              {token.name}
+            </span>
+          </span>
+          {token.graduated && (
+            // The seal overhangs a corner and needs clearance no table cell has;
+            // in a row the same fact is a word, and a word is what the card's
+            // own sr-only text was saying underneath the seal anyway.
+            <span className="shrink-0 rounded-[4px] border border-gold px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-gold">
+              Graduated
+            </span>
+          )}
+        </Link>
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-bone">
+        {formatCompactUsd(BigInt(token.marketCapUsdc6))}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-bone">
+        {formatTokenPrice(token.priceUsdc6X18)}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
+        {/* The column holds three kinds of value, which is why its header says
+            "Curve" rather than "Boarding": a percentage while the token is
+            travelling, and a state once it is not. A token past the bond tick
+            with the flag unlatched used to print "100%" here, the same lie the
+            card was telling. A launch that recorded no bond tick gets a dash,
+            which is this table's mark for "not readable" and never for zero. */}
+        {stage === "bonded"
+          ? "Left the curve"
+          : stage === "bondable"
+            ? "Ready to bond"
+            : stage === "unknown"
+              ? "-"
+              : `${Math.min(100, Math.round((token.boardingBps ?? 0) / 100))}%`}
+      </td>
+      {lastBuy !== null && (
+        <td className="whitespace-nowrap px-4 py-3 text-right text-muted">{lastBuy}</td>
+      )}
+    </tr>
   );
 }
 
 /// Every field here is read from chain. There is deliberately no 24h change,
 /// no 24h volume and no launch time: none of the three is available on Arc, and
 /// carrying them was only possible while the board was invented.
-const toRow = (t: BoardEntry): BoardRow => ({
+/// `order` is the row's position in the board's own newest-first walk of the
+/// Portal's append-only launch array, so it is launch order and it costs
+/// nothing. `lastBuyBlock` is the one field here that cost a round trip; it is
+/// null both when the token had no buy in the lookback and when the walk failed,
+/// and the two are told apart by `lastBuyKnown` on the component rather than by
+/// this value, because a per-row null cannot carry that distinction.
+const toRow = (t: BoardEntry, i: number, buys: LastBuys | null): BoardRow => ({
   address: t.address,
   marketCapUsdc6: t.marketCapUsdc6,
   boardingBps: t.boardingBps ?? 0,
   graduated: t.graduated,
+  order: i,
+  lastBuyBlock: buys?.byPool.get(t.pool.toLowerCase())?.block ?? null,
 });
 
 /// Furthest along the curve, graduated tokens excluded.
@@ -246,7 +458,6 @@ const toRow = (t: BoardEntry): BoardRow => ({
 function pickKing(entries: BoardEntry[]): KingToken | null {
   if (entries.length === 0) return null;
   const climbing = entries.filter((t) => !t.graduated && t.boardingBps !== null);
-  const reason: "climbing" | "largest" = climbing.length > 0 ? "climbing" : "largest";
   const pool = climbing.length > 0 ? climbing : entries;
   const best = [...pool].sort(
     (a, b) =>
@@ -258,6 +469,17 @@ function pickKing(entries: BoardEntry[]): KingToken | null {
           : 0) ||
       a.address.localeCompare(b.address)
   )[0];
+  // DECIDED FROM THE WINNER, not from the pool, and that ordering matters. A
+  // token past its bond tick with the flag unlatched clamps to 10,000 bps, so it
+  // sorts to the top of `climbing` and takes the crown - and calling that
+  // "climbing" is how the hero came to describe a finished curve as still
+  // travelling. `launchStage` is the same derivation the card and the row use.
+  const reason: KingToken["reason"] =
+    climbing.length === 0
+      ? "largest"
+      : launchStage(best) === "bondable"
+        ? "bondable"
+        : "climbing";
   return {
     address: best.address,
     name: best.name,
@@ -288,8 +510,21 @@ export default async function BoardPage() {
   // board silently missing a Portal's launches is the exact shape of the keeper
   // that pointed at a retired pad and did nothing without erroring.
   const unreadable = board?.unreadable ?? [];
-  const live = entries.map(toRow);
+
+  // AFTER the board, not beside it, because it needs the board's pools to ask
+  // about. It is the only read on this page that is not a contract call: one
+  // `eth_getBlockByNumber` for head plus one `eth_getLogs` in the ordinary case,
+  // three at the very worst, whatever the launch count - see lib/lastTrade.ts
+  // for why that ceiling is where it is. Null means the walk failed, which is a
+  // different fact from "nothing has been bought" and is carried as such all the
+  // way to the control that would otherwise silently reorder.
+  const buys = entries.length > 0 ? await readLastBuys(entries) : null;
+  const buyText = (t: BoardEntry): string | null =>
+    buys === null ? null : lastBuyLabel(buys.byPool.get(t.pool.toLowerCase()), buys);
+
+  const live = entries.map((t, i) => toRow(t, i, buys));
   const king = pickKing(entries);
+  const featured = pickFeatured(entries);
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
       <section className="pt-3">
@@ -356,8 +591,18 @@ export default async function BoardPage() {
                 behind the card, which is the one place the composition wants
                 something in front of it. Hidden below lg: under
                 about 1024px the headline and the card fight for the same band,
-                and the headline wins. Nothing is lost there, since the same
-                token is the first card on the board immediately below. */}
+                and the headline wins.
+
+                THE OLD JUSTIFICATION FOR HIDING IT IS NO LONGER TRUE and is
+                worth correcting rather than deleting. It read "nothing is lost
+                there, since the same token is the first card on the board
+                immediately below", which held while the board opened sorted by
+                market cap. It opens sorted by LAST BUY now, so the crowned token
+                is wherever its most recent trade puts it and is not reliably
+                first, or even on the first page. What survives is the weaker
+                claim that it is on the board at all: the crown is drawn from the
+                same rows and never from anywhere else, so a phone reader meets
+                the token without the crown rather than not at all. */}
             {/* z-10 is load-bearing, not decoration. The headline overlay below is
                 absolute inset-0, so it covers the WHOLE hero including this corner, and it
                 comes later in the DOM. Without a stacking order it paints on top and eats
@@ -448,12 +693,34 @@ export default async function BoardPage() {
           </Link>
         </div>
       ) : (
-        <BoardControls
-          rows={live}
-          cards={Object.fromEntries(
-            entries.map((t) => [t.address, <TokenCard key={t.address} token={t} />])
-          )}
-        />
+        <>
+          {/* Above the tabs and OUTSIDE BoardControls, deliberately. It is not
+              filtered: switching the board to "Boarding" is a question about the
+              list, and a featured row that emptied itself because the biggest
+              launches have graduated would be answering a question nobody
+              asked. */}
+          <FeaturedStrip tokens={featured} />
+          {/* Both before the board's markup, so the attribute is set and the
+              rules are in force before the browser has anything to paint. */}
+          <style dangerouslySetInnerHTML={{__html: VIEW_STYLE}} />
+          <script dangerouslySetInnerHTML={{__html: VIEW_SCRIPT}} />
+          <BoardControls
+            rows={live}
+            lastBuyKnown={buys !== null}
+            cards={Object.fromEntries(
+              entries.map((t) => [
+                t.address,
+                <TokenCard key={t.address} token={t} lastBuy={buyText(t)} />,
+              ])
+            )}
+            listRows={Object.fromEntries(
+              entries.map((t) => [
+                t.address,
+                <TokenListRow key={t.address} token={t} lastBuy={buyText(t)} />,
+              ])
+            )}
+          />
+        </>
       )}
     </main>
   );
