@@ -170,8 +170,36 @@ export function BoardControls({
                 across gives the card the room its own contents were designed
                 for. The nowrap on the values is deliberately LEFT ALONE - see
                 the note there - and was re-measured at this tier rather than
-                assumed. */}
-            <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
+                assumed.
+
+                THE WHOLE LADDER FOLLOWS FROM ONE CONSTRAINT, which is that the
+                money row must hold a price without it spilling. The track is
+                about (column - 53) / 2 once the border, the p-4 and the gap-x-3
+                are taken out, and the widest realistic price - a sub-cent token
+                at "$0.000012345" - needs 103.5px at 14px and 96.1 at the 13px
+                the xl step drops to. So a column has to reach roughly 260.
+
+                FIVE ACROSS CAN NEVER REACH IT. The container caps at
+                max-w-[1180px], so lg:grid-cols-5 gives a 207px column and a 77px
+                track on a 1024px laptop and on a 4K monitor alike - it does not
+                grow. That tier was spilling in production: 24px at 1024, where
+                the price also escaped the card's right edge and the ticker was
+                cut, and still 2px at 1280 and above, small enough to pass for
+                kerning. The xl:text-[13px] on the value was sized for "about
+                78px" and was right; the value needs 79.3. A one-token board hid
+                all of it, because one card in a five-column grid still only
+                gets one column.
+
+                Measured margins, track minus need, at each tier's boundaries:
+                2-up +9.5 at 640 and +41.5 at 768; 3-up +21.5 at 1024 and +47.5
+                at 1180; 4-up +8.9 at 1280 and at 1920. Four is the widest that
+                ever clears, and it only clears because the container caps at
+                1180 before the font drops at 1280, so it never holds a 14px
+                value. Nothing here fires above 1536: the last step is xl, there
+                is deliberately no 2xl - app/globals.css says the first one added
+                silently breaks the 1600 zoom step - and the zoom ladder above
+                that magnifies this layout rather than reflowing it. */}
+            <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
               {pageRows.map((row) => (
                 <li key={row.address}>{cards[row.address]}</li>
               ))}
