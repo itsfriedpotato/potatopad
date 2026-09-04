@@ -48,6 +48,7 @@ const tokenAbi = parseAbi([
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
   "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
   "function logo() view returns (string)",
   "function currentTaxes() view returns (uint16 buyTaxBps, uint16 sellTaxBps)",
   "function graduated() view returns (bool)",
@@ -77,6 +78,12 @@ const multicall3Abi = parseAbi([
 ]);
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
+
+/// ArgusConstants.DEAD, and the reason it is a balance rather than a supply
+/// reduction: the processor sends the burn leg here instead of calling burn(),
+/// so totalSupply never moves. Anything this page says about "burned" is a
+/// statement about where tokens sit, not about how many exist.
+const DEAD: Address = "0x000000000000000000000000000000000000dEaD";
 const Q192 = 1n << 192n;
 
 /* ------------------------------- price math ------------------------------- */
@@ -195,6 +202,10 @@ export type TokenRead =
       /// getter answering nothing is a live possibility rather than a defensive
       /// one, and "no tax window" is a claim that needs a reading behind it.
       taxExpiry: string | null;
+      /// Raw base units held at DEAD. Null when the read FAILED, never zero:
+      /// "nothing has been burned" and "we could not look" are different answers
+      /// and only one of them is a claim about the token.
+      burnedRaw: string | null;
       /// The chain's own clock, from the SAME eth_call as currentTaxes(). It
       /// exists for exactly one comparison - has taxExpiry passed - and that
       /// comparison is only sound against the clock the token answered under.
@@ -271,6 +282,11 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         {...t, functionName: "mainPool"},
         {...t, functionName: "logo"},
         {...t, functionName: "taxExpiry"},
+        // Tokens sitting at the burn address. The processor's dispatch() sends
+        // the burn leg to DEAD rather than calling burn(), so these are out of
+        // circulation but still inside totalSupply - which is why the market cap
+        // above still counts every one of them.
+        {...t, functionName: "balanceOf", args: [DEAD]},
         {
           address: pc.chain.contracts.multicall3.address,
           abi: multicall3Abi,
@@ -282,7 +298,8 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     return {kind: "unreadable", address};
   }
 
-  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, expiryR, nowR] = token;
+  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, expiryR, burnedR, nowR] =
+    token;
 
   // The required seven. A launch that cannot answer these is not something to
   // render half of: without decimals and supply there is no price and no market
@@ -336,6 +353,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     sellTaxBps: Number(sellTaxBps),
     graduated: graduatedR.result,
     taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
+    burnedRaw: burnedR.status === "success" ? burnedR.result.toString() : null,
     chainTime: nowR.status === "success" ? nowR.result.toString() : null,
   };
 

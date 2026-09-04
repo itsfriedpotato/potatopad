@@ -409,6 +409,13 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   const name = read.name || symbol;
   const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
   const supply = formatSupply(read.totalSupply, read.decimals);
+  /// Null when the read failed OR when nothing has been burned; the two are
+  /// told apart at the render site, which is the only place that difference
+  /// can be shown honestly.
+  const burned =
+    read.burnedRaw === null || read.burnedRaw === "0"
+      ? null
+      : formatSupply(read.burnedRaw, read.decimals);
   const hasDividends = read.tracker !== "0x0000000000000000000000000000000000000000";
   const taxState = taxWindow(read.taxExpiry, read.chainTime);
   /// Whether anything is being charged RIGHT NOW, which is what the sentences
@@ -432,6 +439,22 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       value: pool ? formatCompactUsd(BigInt(pool.liquidityUsdc6)) : "Unavailable",
     },
     {label: "Supply", value: supply ? `${supply} ${symbol}` : "Unavailable"},
+    {
+      label: "Burned",
+      // BESIDE SUPPLY, because that is the number it qualifies and a reader
+      // comparing the two is doing the right arithmetic.
+      //
+      // It is a BALANCE, not a supply reduction. The processor's dispatch()
+      // sends the burn leg to 0x…dEaD rather than calling burn(), so these
+      // tokens are out of circulation and still inside totalSupply - which
+      // means the market cap in the header counts every one of them. Saying
+      // "burned" without saying that would let a reader subtract it twice.
+      //
+      // Null renders "Unavailable" rather than 0. A failed read and an
+      // unburned token are different findings and only one of them is a
+      // statement about this token.
+      value: burned ? `${burned} ${symbol}` : read.burnedRaw === null ? "Unavailable" : `0 ${symbol}`,
+    },
     // The bond milestone is a latched flag on the launch, not a percentage, and
     // it is rendered as the two words it actually is.
     {label: "Bond milestone", value: read.bonded ? "Reached" : "Not yet reached"},
@@ -468,37 +491,41 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
             {name}
             {name === symbol ? null : <span className="ml-3 text-muted">${symbol}</span>}
           </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <CopyAddress address={read.address} />
-            <OutLink href={`${EXPLORER}/token/${read.address}`}>Arcscan</OutLink>
-          </div>
-          {/* The wallet that called launch(), read from the Portal's own
-              launches() mapping rather than from anything the token says about
-              itself - a token cannot lie about its creator here because it is
-              not the one being asked.
+          {/* BOTH ADDRESSES AS ONE LABELLED PAIR. They were two rows built
+              differently - the contract bare, the creator behind an inline
+              label - so the two pills started at different x and the block read
+              as one address plus an afterthought. They are the same kind of
+              fact and they line up now.
 
-              Under the contract address on purpose. It is the second thing a
-              reader wants once they have the first: the same wallet's other
-              launches are one click away on the explorer, and that is the
-              cheapest due diligence this page can point at. Set in smaller,
-              quieter type than the CA because it is context, not identity.
+              The label column is `auto` and the row grid only from sm up: at
+              phone width a label beside a pill costs the pill the space its
+              own text needs, so below sm the labels stack above their rows.
 
-              No zero-address branch. A launch whose creator is zero is not a
-              launch at all, and this route returns "not-a-launch" long before
-              reaching here, so a guard would be dead code pretending to be
+              The creator comes from the Portal's launches() mapping rather than
+              from anything the token says about itself, which matters because a
+              token cannot lie about its creator when it is not the one being
+              asked. It is the second thing a reader wants after the contract:
+              the same wallet's other launches are one explorer click away, and
+              that is the cheapest due diligence this page can point at.
+
+              No zero-address branch on the creator. A launch whose creator is
+              zero is not a launch, and this route returns "not-a-launch" long
+              before here, so a guard would be dead code wearing the costume of
               caution. */}
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            {/* Plain `text-muted`, not `text-muted/70`. At 70% over the page ground
-                this composites to about (113,113,111) and measures 3.79:1, under
-                the 4.5:1 floor for 10px text; the full token is 6.52:1. The
-                dimmer value was chosen to sit this line below the CA and it does
-                that on weight and size alone. */}
-            <span className="text-[10px] uppercase tracking-[0.09em] text-muted">Creator</span>
-            <CopyAddress address={read.creator} label="creator wallet" />
-            {/* /address/, not /token/: this is a wallet, and the explorer's
-                token view of an EOA is an empty page. */}
-            <OutLink href={`${EXPLORER}/address/${read.creator}`}>Arcscan</OutLink>
-          </div>
+          <dl className="mt-3 grid gap-x-4 gap-y-2 sm:inline-grid sm:grid-cols-[auto_1fr] sm:items-center">
+            <dt className="text-[10px] uppercase tracking-[0.09em] text-muted">Contract</dt>
+            <dd className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <CopyAddress address={read.address} />
+              <OutLink href={`${EXPLORER}/token/${read.address}`}>Arcscan</OutLink>
+            </dd>
+            <dt className="mt-1 text-[10px] uppercase tracking-[0.09em] text-muted sm:mt-0">Creator</dt>
+            <dd className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <CopyAddress address={read.creator} label="creator wallet" />
+              {/* /address/, not /token/: this is a wallet, and the explorer's
+                  token view of an EOA is an empty page. */}
+              <OutLink href={`${EXPLORER}/address/${read.creator}`}>Arcscan</OutLink>
+            </dd>
+          </dl>
         </div>
 
         {/* MARKET CAP is the headline, and price moved down into the stats row.

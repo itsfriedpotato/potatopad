@@ -173,6 +173,20 @@ function WalletControl() {
             the row and push the hamburger off a 390px screen. */}
         <span className="sm:hidden">{WALLET_ICON}</span>
 
+        {/* The only marker left, and it appears ONLY when something is wrong.
+            The old one was always on - gold when fine, red when not - which
+            made it decoration that a reader learns to stop seeing, exactly
+            before the moment it needed to be seen. Below sm the glyph is the
+            whole control and "Wrong network" has nowhere to print, so this is
+            what carries that state there. Above sm the words do it and this
+            hides, rather than saying it twice. */}
+        {wrongChain && (
+          <span
+            aria-hidden
+            className="absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full bg-loss sm:hidden"
+          />
+        )}
+
         {/* WHERE the money is, not just how much. "$38.63" alone does not say
             which chain, and a reader holding USDC somewhere else reads a
             correct "$0.00" as a bug. This was the word "ARC" until the mark was
@@ -196,7 +210,19 @@ function WalletControl() {
           aria-hidden
           className="hidden shrink-0 rounded-full sm:inline"
         />
-        <span className="hidden sm:inline">{money}</span>
+        {/* THE WRONG-NETWORK STATE TAKES THE MONEY'S PLACE, in words.
+            It used to be a 6px dot in the corner that turned from gold to red,
+            which is a colour change of a mark most readers had not noticed was
+            there - and on the one state where the chip has something urgent to
+            say. A balance is also the wrong thing to print then: the figure is
+            an Arc balance and the wallet is not on Arc, so it is answering a
+            question nobody asked.
+
+            `text-loss` rather than the muted default, because this is the only
+            thing on the bar that is a problem rather than a fact. */}
+        <span className={`hidden sm:inline ${wrongChain ? "text-loss" : ""}`}>
+          {wrongChain ? "Wrong network" : money}
+        </span>
 
         {/* The address only from md up. At sm the row still has to hold Launch
             and the hamburger, and this is the piece that can wait: it is in the
@@ -204,22 +230,18 @@ function WalletControl() {
         <span aria-hidden className="hidden text-line md:inline">|</span>
         <span className="hidden md:inline">{short(account)}</span>
 
-        <span
-          aria-hidden
-          className={`hidden text-[9px] transition-transform sm:inline ${menu ? "rotate-180" : ""}`}
-        >
-          &#9662;
-        </span>
+        {/* A WALLET GLYPH, where a 9px caret and a 6px corner dot used to be.
+            Neither said what it was: the caret was too small to read as "this
+            opens", and the dot was a coloured speck whose meaning - connected,
+            and on the right chain - was already carried by the Arc mark and the
+            balance sitting next to it. Two marks nobody could decode, spending
+            the only space at that end of the chip.
 
-        {/* The connected marker, and the only signal that survives to mobile
-            where the glyph alone would look identical either way: gold on Arc,
-            loss on another network. */}
-        <span
-          aria-hidden
-          className={`absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full ${
-            wrongChain ? "bg-loss" : "bg-gold"
-          }`}
-        />
+            The same glyph the control collapses to below sm, so the mobile and
+            desktop forms are one object at two sizes rather than two designs. */}
+        <span aria-hidden className="hidden shrink-0 sm:inline">
+          {WALLET_ICON}
+        </span>
       </button>
 
       {menu && (
