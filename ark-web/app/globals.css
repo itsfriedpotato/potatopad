@@ -196,6 +196,110 @@ body {
   color: var(--bone);
 }
 
+/*
+  The whole composition grows on large screens.
+
+  The complaint this answers is that on a 2560-wide monitor everything reads
+  small until the visitor reaches for the browser's own zoom, and that is not an
+  illusion. The shell is capped at 1180px, so measured on the board it fills
+  92.2% of the width at 1280, 76.8% at 1536, 61.5% at 1920 and 46.1% at 2560 -
+  and a 13px label is exactly 69.29 x 19.5 device pixels at every one of those,
+  so it gets physically SMALLER as the panel gets finer pitched. Widening the
+  shell answers the first half of that and not the second: a label is still 13px
+  however much room its column has. It also works against the other half of the
+  complaint, which was vertical dead space below the footer, because a wider
+  board reflows into fewer rows and makes the page shorter.
+
+  So everything scales instead, from one `zoom` on the wrapper around the body's
+  contents. Type, spacing, hairlines, radii and the 1180px cap move together in
+  the proportions somebody already chose, and no proportion can drift, because
+  none of the ~335 hardcoded px sizes across the app is touched. Converting all
+  of those to a rem scale is the textbook answer, and it reaches the same
+  rendered result through a diff across every file in the project with a chance
+  to fat-finger a size in each one.
+
+  Three properties of `zoom` decided the numbers.
+
+  MEDIA QUERIES DO NOT SEE IT. They evaluate against the real viewport, so at
+  2560 with zoom 1.3 the layout has 1969 CSS px of room while Tailwind still
+  believes it has 2560 and emits the classes for 2560. That is safe only while
+  every step still leaves more room than the largest breakpoint the app actually
+  uses, which is `xl` at 1280 - there are two `xl:` call sites and no `2xl:`
+  anywhere. The invariant for anyone retuning these: stepStart / zoom must stay
+  above the largest breakpoint in use. Today 1600/1.1 = 1454, 1900/1.2 = 1583
+  and 2400/1.3 = 1846, all clear of 1280. Introducing a single `2xl:` class
+  somewhere in the app raises that floor to 1536 and the first step stops
+  clearing it, so that class and these factors are coupled even though nothing
+  links them in the source.
+
+  IT COMPOUNDS. zoom multiplies down the tree, so a second declaration anywhere
+  inside this wrapper would silently multiply this one rather than override it.
+  There is none in the app today and there must not be one.
+
+  It DOES cross into a nested frame, which is the one thing here that had to be
+  measured rather than reasoned about, because a stylesheet normally cannot
+  reach inside an iframe at all and the TradingView chart renders into one.
+  Measured in Chrome with a probe frame inside this wrapper at zoom 1.3: the
+  frame ELEMENT's box grows to 1.3x, the child document still lays out at its
+  own unscaled CSS width, and the child's `devicePixelRatio` comes back at
+  exactly 1.3x the parent's. That last number is the one that matters, because a
+  canvas widget sizes its backing store from clientWidth x devicePixelRatio, so
+  the chart rasterises at the higher density and stays crisp instead of being a
+  bitmap stretched by a third. Nothing here has to be done for it; it is written
+  down so the next person does not go looking for the seam.
+
+  IT IS ON A WRAPPER INSIDE <body> RATHER THAN ON <html> OR <body>. On <html> it
+  compounds with the browser's own zoom control, and on <body> it would take
+  `body::before` with it - that is the backdrop artwork, a fixed full-viewport
+  layer that has to stay measured against the real viewport or its scrim stops
+  lining up with the screen. The wrapper is a plain server-rendered element that
+  React never reconciles against a client-computed value, so it cannot produce a
+  hydration mismatch the way an attribute set from a script could. The wrapper
+  also does NOT become a containing block for the fixed descendants inside it,
+  which a `transform` would have, and that is measured rather than assumed: at a
+  2560 viewport 900 tall the wrapper's own box is 1034 tall, and RiskGate's
+  `fixed inset-0` overlay comes back 900, so it resolved against the viewport
+  and not against the wrapper. Its `backdrop-blur-sm` survives the same trip.
+
+  The ladder starts at 1600 rather than at Tailwind's own 1536 deliberately. The
+  design was tuned by eye at 1200-1550 and nothing in that band may move; a 1536
+  step would have fired at the top of it.
+
+  The middle step is 1900 rather than 1920 so that a maximised window on a 1920
+  monitor lands inside it with room to spare rather than exactly on its edge.
+  Measured in Chrome, a `min-width` query is answered with `window.innerWidth`,
+  which INCLUDES the classic scrollbar: a top-level document reporting
+  innerWidth 1536 and clientWidth 1524 with a scrollbar on screen still matched
+  `(min-width: 1536px)`, and a frame behaved identically. So the scrollbar does
+  not cost a step here. 1900 is nonetheless the safer number, because that is a
+  Chrome behaviour rather than a guarantee, and because window chrome, a docked
+  inspector or an OS scaling remainder can each take a handful of pixels off a
+  nominal 1920. The first step is NOT given the same margin: 1580 would sit
+  thirty pixels off the band that must not move, which is too close to be worth
+  catching the rarer 1600-wide monitor.
+*/
+.app-scale {
+  zoom: 1;
+}
+
+@media (min-width: 1600px) {
+  .app-scale {
+    zoom: 1.1;
+  }
+}
+
+@media (min-width: 1900px) {
+  .app-scale {
+    zoom: 1.2;
+  }
+}
+
+@media (min-width: 2400px) {
+  .app-scale {
+    zoom: 1.3;
+  }
+}
+
 /* The mark blinks.
 
    Argus Panoptes never closed every eye at once - that is the entire reason he
