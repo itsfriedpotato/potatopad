@@ -7,10 +7,10 @@ import type {Metadata} from "next";
 import {AdvancedChart} from "@/components/AdvancedChart";
 import {HolderTable} from "@/components/HolderTable";
 import {TradeFeed} from "@/components/TradeFeed";
-import {IndexAge} from "@/components/IndexAge";
+import {LiveMarketCap, LiveTokenPrice} from "@/components/ArcTokenLive";
 import {OffChainSeal} from "@/components/OffChainSeal";
 import {TokenAvatar} from "@/components/TokenAvatar";
-import {formatCompactUsd, formatTokenPrice, formatUsd} from "@/lib/arc";
+import {formatCompactUsd, formatUsd} from "@/lib/arc";
 import {CopyAddress} from "@/app/token/[address]/CopyAddress";
 import {SwapPanel} from "./SwapPanel";
 
@@ -32,8 +32,16 @@ import {SwapPanel} from "./SwapPanel";
  * actually stand behind. Every departure below says which slot it is standing
  * in and why the original could not be copied.
  *
- * Everything here comes from public/arc-tokens.json, the periodic chain scan.
- * No chain reads happen at request time.
+ * THE RENDER comes entirely from public/arc-tokens.json, the periodic chain
+ * scan, and makes no chain read of its own. That scan is manual and slow, so
+ * this page was routinely serving figures four days old under a red "stale"
+ * flag, which was honest and not much use. Price and market cap are now
+ * corrected in the browser from /api/live-prices - the same shared cursor
+ * /tokens already polls, so the correction costs the chain nothing this site was
+ * not already spending. Liquidity, 24h volume and the whole token LIST still
+ * come from the snapshot and still go stale with it; see components/ArcTokenLive
+ * for why those three could not travel with the other two, and the note under
+ * the stats grid for where a reader is told.
  * ------------------------------------------------------------------------- */
 
 /// No generateStaticParams on purpose. Baking a page per indexed token, 544 of
@@ -231,7 +239,7 @@ function Eyebrow({children}: {children: React.ReactNode}) {
 /// unbreakable run, so one long value pushes the card past a phone viewport and
 /// the whole page scrolls sideways. The next stat added here gets that for free
 /// rather than rediscovering it on a phone.
-function Stat({label, value}: {label: string; value: string}) {
+function Stat({label, value}: {label: string; value: React.ReactNode}) {
   return (
     <div className="min-w-0">
       <Eyebrow>{label}</Eyebrow>
@@ -406,7 +414,15 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
   // and volume slots in as a fifth the day the indexer emits it.
   const volume24h = optionalUsdc6(token.volume24hUsdc6);
   const stats = [
-    {label: "Market cap", value: formatCompactUsd(BigInt(token.marketCapUsdc6))},
+    // The one figure in this row that moves with the price above, and it has to:
+    // a cap is that price against the supply two stats along, so a reader can
+    // multiply, and a live price beside a snapshot cap would not survive the
+    // check. The other three genuinely are as of the index pass and the note
+    // under the grid says so.
+    {
+      label: "Market cap",
+      value: <LiveMarketCap token={token.address} indexCapUsdc6={token.marketCapUsdc6} />,
+    },
     ...(volume24h === null ? [] : [{label: "24h volume", value: formatCompactUsd(volume24h)}]),
     {label: "Liquidity", value: formatCompactUsd(BigInt(token.liquidityUsdc6))},
     // The ticker is not repeated here. It is already in the page title, the
@@ -451,23 +467,19 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
         <div className="ml-auto flex items-center gap-8">
           <div className="text-right">
             <Eyebrow>Price</Eyebrow>
-            {/* formatTokenPrice, never PriceChart's formatPrice. They take
-                different scales - 1e24 here, 1e18 there - and feeding this
-                value to that one renders a $0.002 token as $2,026.61. */}
-            <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
-              {formatTokenPrice(token.priceUsdc6X18)}
-            </p>
-            {/* Every number on this page is as of one block. Saying so next to
-                the largest of them keeps the whole page honest at a glance. */}
-            <p className="mt-2 text-[11px] text-muted/70">
-              block {Number(index.generatedAtBlock).toLocaleString("en-US")}
-              {index.generatedAt ? (
-                <>
-                  {" · "}
-                  <IndexAge iso={index.generatedAt} />
-                </>
-              ) : null}
-            </p>
+            {/* The figure and the line under it are ONE component rather than
+                two, because they are one claim. The price can come from the
+                snapshot or from a replayed swap, and a qualifier rendered
+                somewhere else is exactly how the wrong one of those ends up
+                wearing the other's label. The snapshot's own block and age are
+                passed in as the fallback the component reaches for when the live
+                layer has nothing to say about this pool. */}
+            <LiveTokenPrice
+              token={token.address}
+              indexPriceX18={token.priceUsdc6X18}
+              indexBlock={Number(index.generatedAtBlock)}
+              generatedAt={index.generatedAt}
+            />
           </div>
 
           {/* The slot the Ark token page fills with GRADUATED. Leaving it empty
@@ -548,10 +560,23 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
             {/* Attached to the stats, not to the chart slot it used to share,
                 because what it qualifies is the largest number in this row: a
                 cap taken against the whole supply rather than against anything
-                that has traded. */}
+                that has traded.
+
+                The second sentence is the one that has to keep being said now
+                that the price and the cap follow swaps. Making those two live
+                and saying nothing about the rest would be a net LOSS of honesty:
+                the header's red "stale" flag used to cover the whole page, and
+                the moment it stops appearing, liquidity and volume are the
+                figures still sitting on a four-day-old snapshot with nothing on
+                screen admitting it. Neither can travel with the price - see
+                components/ArcTokenLive - so they are named instead. */}
             <p className="mt-7 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
               Market cap is that one price against the full supply, which counts tokens that may
-              never have moved. Liquidity is the USDC sitting in the pool below.
+              never have moved. Liquidity is the USDC sitting in the pool below. Price and market
+              cap follow swaps as they land, but {volume24h === null ? "liquidity is" : "liquidity and volume are"} read
+              only by the index pass, so {volume24h === null ? "it is" : "they are"} as of block{" "}
+              {Number(index.generatedAtBlock).toLocaleString("en-US")} and do not move until it runs
+              again.
             </p>
           </Card>
 

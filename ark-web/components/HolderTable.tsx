@@ -126,8 +126,32 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
 
       {state.kind === "ok" && state.holders.length > 0 && (
         <>
+          {/* 240, and it was 380, which is the width of the COLUMN this card
+              sits in on the token page - `lg:grid-cols-[1fr_380px]`. The floor
+              was set to the column and the card's own `p-6` was never subtracted
+              from it, so the table was 34px wider than the box holding it and
+              the Share column was permanently scrolled off the right edge:
+              measured at a 1440px viewport, card 380 (2px of border, 48 of
+              padding), scroller 346, table 380. The reader saw values reading
+              "7." and a header reading "SH", on a card with visible empty space,
+              which is why it read as a rendering fault rather than as something
+              to scroll.
+
+              The new figure is the narrowest the three columns fit on ONE line
+              rather than a rounder number: measured by squeezing the scroller,
+              the row wraps at 230px and stops wrapping at 232, with the Pool
+              badge present on the widest row. Every cell here is fixed-length by
+              construction - `short()` gives eleven characters whatever the
+              address, a share cannot pass "100.00%" and the rank cannot pass 25
+              - so that boundary does not move with the data. 240 keeps eight
+              pixels of slack for a font that falls back, fits 346 with room to
+              spare, and at a 320px viewport, where the grid has collapsed and
+              the scroller is 239, it overflows by a single pixel and the
+              scroller absorbs it. The min-width is not removable: below 232 the
+              address wraps under its own badge, and scrolling a table is better
+              than folding one. */}
           <div className="mt-5 -mx-2 overflow-x-auto">
-            <table className="w-full min-w-[380px] border-collapse text-[12px]">
+            <table className="w-full min-w-[240px] border-collapse text-[12px]">
               <thead>
                 <tr className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
                   <th className="px-2 pb-2 text-left font-normal">#</th>
