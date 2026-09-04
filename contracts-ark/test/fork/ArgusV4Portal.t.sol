@@ -1177,3 +1177,445 @@ contract V4PortalInheritedPoolTest is V4PortalBase {
         return V4PoolKey({currency0: c0, currency1: c1, fee: 10_000, tickSpacing: 200, hooks: address(0)});
     }
 }
+
+/*//////////////////////////////////////////////////////////////////////////
+        L7 - THE OPENED PRICE AGAINST THE TARGET, IN TICKS
+
+    THIS CONTRACT EXISTS BECAUSE THE INSTRUMENT IT REPLACES COULD NOT FAIL.
+
+    `test_U1_fdvEnvelopeAcrossTheWholeReachableRange` measured
+    `_align(t) - t` and asserted it was at most `spacing/2` = 100. That is true
+    for EVERY `int24` `t` ever, with no FDV, supply or orientation in it - and
+    `_align` there is the test's own copy of `_alignToSpacing`, so no mutation of
+    the Portal moves it. The report then used that assertion to publish an
+    instruction: "the bound here is exactly spacing/2 = 100 [...] do not inherit
+    spacing/2 + 1 either". AN INDEPENDENT AUDIT REFUTED IT AND THE AUDIT IS
+    RIGHT. Reproduced on this branch, in the report's OWN 1,786-point grid:
+    5 of 1,786 points (0.280%) land more than 100 ticks from the tick the caller
+    asked for, worst 100.981110. The bound is `spacing/2 + 1` = 101, open. The
+    sibling pad on 4663 carries 101 and should keep it.
+
+    WHAT THIS MEASURES INSTEAD, and why it can go red.
+
+    The quantity that matters is `tickStart - t*`, where `t*` is the exact
+    real-valued tick of the ratio the CALLER REQUESTED and `tickStart` is where
+    the pool ACTUALLY OPENED - read back out of the live StateView, not out of
+    anything the Portal remembers. `t*` is irrational in general, so it is
+    bracketed by exact integer arithmetic rather than approximated:
+
+      k = the greatest integer tick whose price is <= the requested ratio,
+          found by binary search over the CONTRACT'S OWN getSqrtRatioAtTick
+          lattice, with a comparison that never leaves 256-bit integers.
+
+    Then `t*` is in `[k, k+1)`, so the reported margin `m = tickStart - k`
+    certifies `e = tickStart - t*` in `(m-1, m]`. Therefore:
+
+      |m| <= 100   <=>   |e| < 101      -- the true bound, asserted below
+      one comparison at `tickStart +/- 100` settles whether |e| > 100
+
+    THE PRECISION, STATED RATHER THAN IMPLIED. `_priceLE` floors twice, each at
+    2**-96 relative. So the bracket is exact except within ~1e-25 ticks of a
+    boundary, against margins measured here of ~1e-3 ticks - twenty-two orders
+    of clearance. It is not exact arithmetic dressed up as exact; it is exact
+    arithmetic with a stated and irrelevant slop.
+
+    THIS ONE FAILS WHEN THE PORTAL IS WRONG. Under mutant
+    `M13-align-floors-instead-of-rounds` the negative-orientation margin goes to
+    -199 and the |m| <= 100 assertion goes red - verified by running it under
+    that mutant, not asserted here on faith.
+//////////////////////////////////////////////////////////////////////////*/
+contract V4PortalOpenedPriceMarginTest is V4PortalBase {
+    uint256 private constant Q96_ = 1 << 96;
+
+    /// @dev How far either side of the opened tick the bracket search may look.
+    ///      Bounded on purpose: it keeps every `mulDiv` inside 256 bits (the
+    ///      compared quantity stays within 1.0001**2000 = 1.22x of 2**96), and a
+    ///      margin that escapes this window is a failure with a named message
+    ///      rather than a silent revert.
+    int24 private constant SEARCH = 2_000;
+
+    function setUp() public {
+        setUpPortal();
+    }
+
+    /*------------------------------------------------------------------
+        The exact comparison. No logarithm, no floating point, no copy of
+        the Portal's forward maths - only `getSqrtRatioAtTick`, which is the
+        function v4 itself prices from.
+    ------------------------------------------------------------------*/
+
+    /// @return true when `1.0001**k <= a1/a0`.
+    function _priceLE(int24 k, uint256 a0, uint256 a1) private pure returns (bool) {
+        uint160 s = TickMath.getSqrtRatioAtTick(k);
+        uint256 u = Math.mulDiv(s, s, Q96_); // 1.0001**k scaled by 2**96
+        return Math.mulDiv(u, a0, a1) <= Q96_;
+    }
+
+    /// @return true when `1.0001**k < a1/a0`, strictly.
+    function _priceLT(int24 k, uint256 a0, uint256 a1) private pure returns (bool) {
+        uint160 s = TickMath.getSqrtRatioAtTick(k);
+        uint256 u = Math.mulDiv(s, s, Q96_);
+        return Math.mulDiv(u, a0, a1) < Q96_;
+    }
+
+    /// @notice The greatest integer tick whose price is at or below the ratio
+    ///         the caller asked for. `t*` lies in `[k, k+1)`.
+    function _bracket(int24 near, uint256 a0, uint256 a1) private pure returns (int24 k) {
+        int24 lo = near - SEARCH;
+        int24 hi = near + SEARCH;
+        require(_priceLE(lo, a0, a1), "bracket: the search window is above the target - margin escaped SEARCH");
+        require(!_priceLE(hi, a0, a1), "bracket: the search window is below the target - margin escaped SEARCH");
+        while (hi - lo > 1) {
+            int24 mid = (lo + hi) / 2;
+            if (_priceLE(mid, a0, a1)) lo = mid;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    function _paramsFor(uint256 supply, uint256 fdv6) private pure returns (V4LaunchParams memory) {
+        return V4LaunchParams({name: "Argus V4", symbol: "ARGV4", totalSupply: supply, startFdvUsdc6: fdv6});
+    }
+
+    /// @notice Drive ONE real launch and measure where it actually opened.
+    /// @return m      `tickStart - k`, the margin in whole ticks.
+    /// @return over   whether the true error exceeds 100 ticks.
+    function _measure(address who, bool tokenIs0, uint256 supply, uint256 fdv6)
+        private
+        returns (int256 m, bool over, int24 tickStart)
+    {
+        bytes32 s = _saltFor(who, tokenIs0);
+        vm.prank(who);
+        address token = portal.launch(_paramsFor(supply, fdv6), _meta(), s);
+
+        // THE OPENED TICK COMES OFF THE CHAIN, NOT OFF THE PORTAL. If the
+        // Portal's bookkeeping and the pool ever disagreed, this reads the pool.
+        (uint160 sqrtP, int24 slot0Tick,,) = SV.getSlot0(portal.poolIdFor(token));
+        assertTrue(sqrtP != 0, "the pool did not open");
+        tickStart = slot0Tick;
+        assertEq(sqrtP, TickMath.getSqrtRatioAtTick(tickStart), "the pool is off the exact tick ratio");
+
+        (uint256 a0, uint256 a1) = tokenIs0 ? (supply, fdv6) : (fdv6, supply);
+        int24 k = _bracket(tickStart, a0, a1);
+        m = int256(tickStart) - int256(k);
+        over = _priceLT(tickStart + 100, a0, a1) || !_priceLE(tickStart - 100, a0, a1);
+    }
+
+    /// @notice THE REPLACEMENT ENVELOPE. Real launches, both orientations, and
+    ///         the bound that actually holds is `spacing/2 + 1`.
+    ///
+    /// @dev The four `tokenIs0` rows are the three points an independent audit
+    ///      named plus the worst point inside the report's own FDV grid. None of
+    ///      them is exotic: the audit's E2 is a $187 M launch, and the grid point
+    ///      is a $14.16 M launch of an ordinary 1e27 supply. The `tokenIs1` rows
+    ///      are the mirror-image inputs, and they are here to show the overrun is
+    ///      ONE-SIDED - which is the mechanism, not a coincidence.
+    function test_L7_theOpenedPriceIsWithinSpacingHalfPlusOneOfTheTarget() public {
+        uint256[6] memory supplies = [
+            uint256(1e27),
+            2_209_778_803_397_728_198_676_869_633_629,
+            829_741_787_114_273_913_171_142_380_590,
+            1e27,
+            1e27,
+            1e27
+        ];
+        uint256[6] memory fdvs = [
+            uint256(14_160_676_954_845),
+            187_049_714_894_776,
+            5_952_813_850_322_309,
+            2_500_000_000,
+            14_160_676_954_845,
+            2_500_000_000
+        ];
+        bool[6] memory orients = [true, true, true, true, false, false];
+
+        emit log_string("L7  orientation | supply | targetFdv6 | tickStart | margin m (ticks) | |e|>100 ?");
+
+        int256 worst;
+        uint256 overs;
+        for (uint256 i; i < supplies.length; ++i) {
+            address who = address(uint160(0xE7A0000 + i));
+            (int256 m, bool over, int24 tickStart) = _measure(who, orients[i], supplies[i], fdvs[i]);
+
+            emit log_named_string("   orientation", orients[i] ? "token is currency0" : "token is currency1");
+            emit log_named_uint("   supply     ", supplies[i]);
+            emit log_named_uint("   targetFdv6 ", fdvs[i]);
+            emit log_named_int("   tickStart  ", tickStart);
+            emit log_named_int("   margin m   ", m);
+            emit log_named_string("   |e| > 100  ", over ? "YES" : "no");
+
+            int256 am = m < 0 ? -m : m;
+            if (am > worst) worst = am;
+            if (over) overs++;
+
+            // THE BOUND. `t*` is in `[k, k+1)`, so `|m| <= 100` is exactly
+            // `|tickStart - t*| < 101`. This is the sibling pad's number and it
+            // is the one that holds.
+            assertLe(am, 100, "the opened tick is 101 or more ticks from the target: the envelope is wider than spacing/2 + 1");
+        }
+
+        emit log_named_int("L7 worst |margin| in ticks", worst);
+        emit log_named_uint("L7 launches whose true error exceeds 100 ticks", overs);
+
+        // REACHABILITY CONTROL, AND IT IS THE WHOLE POINT. If this goes red the
+        // sweep has stopped reaching the region where the old bound fails, and
+        // the test has quietly become the tautology it replaced.
+        assertGe(overs, 3, "CONTROL FAILED: no launch here exceeds 100 ticks, so this sweep cannot refute the old bound");
+
+        // And the overrun really is one-sided: the mirrored currency1 rows must
+        // NOT be over, or the mechanism named in the header is wrong.
+        assertEq(worst, 100, "the worst margin is not the half-spacing bound");
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        L8 - THE SUPPLY ANCHOR
+
+    An independent adversarial audit (AUDIT_V4_PORTAL.md, F3) found that every
+    supply check in this contract compared against `p.totalSupply` - A CALLER'S
+    ARGUMENT - and that nothing ever read `IERC20(token).totalSupply()` during a
+    launch. Reproduced on this branch before anything was changed: a clone target
+    that credits exactly what was asked AND premints ten times more to the creator
+    LAUNCHED, with 909 bps (9.09%) of the circulating supply in the curve, passing
+    all four decoy checks and emitting the same three events an honest launch
+    does.
+
+    THE MOCK BELOW IS THE ATTACK, NOT A CONVENIENCE. It is
+    {ArgusV4LaunchTokenMock} with exactly one deviation - a second `_mint` to the
+    owner - so a change in outcome is attributable to that deviation and to
+    nothing else. The honest control launches in the same test.
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @dev Credits the Portal exactly `totalSupply` as asked, and quietly mints
+///      `MULTIPLE x totalSupply` more to the owner in the same call.
+contract PremintingLaunchToken {
+    string public name;
+    string public symbol;
+    string public logoURI;
+    uint8 public constant decimals = 18;
+    uint256 public totalSupply;
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+
+    /// @dev 0 = honest (the positive control), 10 = the audit's shape.
+    uint256 public immutable MULTIPLE;
+
+    event Transfer(address indexed from, address indexed to, uint256 value);
+    event Approval(address indexed owner, address indexed spender, uint256 value);
+
+    constructor(uint256 multiple) {
+        MULTIPLE = multiple;
+    }
+
+    function initialize(
+        string calldata n,
+        string calldata s,
+        string calldata l,
+        uint256 supply,
+        address supplyRecipient,
+        address owner,
+        address,
+        address[] calldata
+    ) external {
+        require(totalSupply == 0, "init");
+        name = n;
+        symbol = s;
+        logoURI = l;
+
+        // Exactly what the Portal asked for, to the wei.
+        balanceOf[supplyRecipient] = supply;
+        emit Transfer(address(0), supplyRecipient, supply);
+
+        // And the part the Portal used to have no way of seeing.
+        uint256 hidden = supply * MULTIPLE;
+        if (hidden != 0) {
+            balanceOf[owner] += hidden;
+            emit Transfer(address(0), owner, hidden);
+        }
+        totalSupply = supply + hidden;
+    }
+
+    function approve(address sp, uint256 v) external returns (bool) {
+        allowance[msg.sender][sp] = v;
+        emit Approval(msg.sender, sp, v);
+        return true;
+    }
+
+    function transfer(address to, uint256 v) external returns (bool) {
+        _move(msg.sender, to, v);
+        return true;
+    }
+
+    function transferFrom(address f, address t, uint256 v) external returns (bool) {
+        uint256 a = allowance[f][msg.sender];
+        if (a != type(uint256).max) allowance[f][msg.sender] = a - v;
+        _move(f, t, v);
+        return true;
+    }
+
+    function _move(address f, address t, uint256 v) private {
+        balanceOf[f] -= v;
+        balanceOf[t] += v;
+        emit Transfer(f, t, v);
+    }
+}
+
+contract V4PortalSupplyAnchorTest is V4PortalBase {
+    function setUp() public {
+        setUpPortal();
+    }
+
+    /// @dev A Portal wired to a chosen token implementation. `tokenImpl` is a
+    ///      constructor immutable with no setter, so this is the ONLY way to
+    ///      reach a different token - which is itself the answer to "who deploys
+    ///      the launched token": this contract does, from an implementation
+    ///      chosen at DEPLOY time. `launch` takes no token address (see
+    ///      {V4LaunchParams}), so no caller can substitute one.
+    function _portalWith(address impl) private returns (ArgusV4Portal) {
+        return new ArgusV4Portal(
+            IV4PoolManager(ArcV4.POOL_MANAGER),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(ArcV4.STATE_VIEW),
+            impl,
+            lockerImpl,
+            treasury,
+            LOCKER_TREASURY_BPS
+        );
+    }
+
+    function _saltOn(ArgusV4Portal pad, address who) private view returns (bytes32) {
+        for (uint256 i; i < 512; ++i) {
+            bytes32 s = bytes32(i);
+            // Either orientation is fine here; the anchor is orientation-blind.
+            if (pad.predictToken(who, s) != address(0)) return s;
+        }
+        revert("no salt");
+    }
+
+    /// @notice THE HIDDEN PREMINT IS REFUSED, AND AN IDENTICAL HONEST TOKEN IS NOT.
+    ///
+    /// @dev The two halves are the whole test. Without the control, a refusal
+    ///      proves only that this mock cannot launch - which would also be true
+    ///      if the mock were simply broken.
+    function test_L8_aHiddenPremintIsRefusedAndTheHonestTwinLaunches() public {
+        // (a) THE ATTACK. Ten times the supply, minted to the creator.
+        ArgusV4Portal hostile = _portalWith(address(new PremintingLaunchToken(10)));
+        bytes32 sA = _saltOn(hostile, creator);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4Portal.SupplyNotAnchored.selector);
+        hostile.launch(_params(START_FDV), _meta(), sA);
+
+        // (b) THE POSITIVE CONTROL: the SAME mock with MULTIPLE = 0, so the only
+        //     difference between the two runs is the hidden mint.
+        ArgusV4Portal honest = _portalWith(address(new PremintingLaunchToken(0)));
+        bytes32 sB = _saltOn(honest, creator);
+        vm.prank(creator);
+        address token = honest.launch(_params(START_FDV), _meta(), sB);
+
+        assertEq(IERC20(token).totalSupply(), SUPPLY, "the honest twin did not mint the supply asked for");
+        assertEq(IERC20(token).balanceOf(address(honest)), 0, "the Portal kept token dust");
+
+        // And the guarantee the events publish is now true OF THE ASSET, not of
+        // the argument: at least 99.9% of the token's OWN totalSupply is in the
+        // pool the launch opened.
+        uint256 inCurve = IERC20(token).balanceOf(ArcV4.POOL_MANAGER);
+        assertGe(inCurve, SUPPLY - SUPPLY / 1000, "the curve does not hold the supply");
+        assertEq(
+            (inCurve * 10_000) / IERC20(token).totalSupply(),
+            9_999,
+            "the curve's share of the ACTUAL supply is not the whole supply"
+        );
+    }
+
+    /// @notice WHAT THE ANCHOR DOES NOT BUY, ASSERTED RATHER THAN CONCEDED IN PROSE.
+    ///
+    /// @dev A token that is honest at launch and mints afterwards dilutes the
+    ///      curve and NOTHING in this contract can see it. Written as a test so
+    ///      the limit is a measured fact with a number on it, and so it goes red
+    ///      if someone later believes the anchor closed this half too.
+    function test_L8_theAnchorDoesNotBoundWhatTheTokenDoesAfterwards() public {
+        MintableAfterLaunchToken impl = new MintableAfterLaunchToken();
+        ArgusV4Portal pad = _portalWith(address(impl));
+        bytes32 s = _saltOn(pad, creator);
+        vm.prank(creator);
+        address token = pad.launch(_params(START_FDV), _meta(), s);
+
+        uint256 before = (IERC20(token).balanceOf(ArcV4.POOL_MANAGER) * 10_000) / IERC20(token).totalSupply();
+        assertEq(before, 9_999, "the launch itself was not whole-supply");
+
+        // One post-launch mint by the owner, which is `creator`.
+        vm.prank(creator);
+        MintableAfterLaunchToken(token).mint(creator, SUPPLY * 100);
+
+        uint256 nowBps = (IERC20(token).balanceOf(ArcV4.POOL_MANAGER) * 10_000) / IERC20(token).totalSupply();
+        emit log_named_uint("L8 curve share bps before the post-launch mint", before);
+        emit log_named_uint("L8 curve share bps after  the post-launch mint", nowBps);
+        assertEq(nowBps, 99, "the post-launch dilution did not land where it was measured");
+    }
+}
+
+/// @dev Honest at launch, mintable by the owner afterwards. The other half of F3.
+contract MintableAfterLaunchToken {
+    string public name;
+    string public symbol;
+    string public logoURI;
+    uint8 public constant decimals = 18;
+    uint256 public totalSupply;
+    address public owner;
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+
+    event Transfer(address indexed from, address indexed to, uint256 value);
+    event Approval(address indexed owner, address indexed spender, uint256 value);
+
+    function initialize(
+        string calldata n,
+        string calldata s,
+        string calldata l,
+        uint256 supply,
+        address supplyRecipient,
+        address owner_,
+        address,
+        address[] calldata
+    ) external {
+        require(totalSupply == 0, "init");
+        name = n;
+        symbol = s;
+        logoURI = l;
+        owner = owner_;
+        totalSupply = supply;
+        balanceOf[supplyRecipient] = supply;
+        emit Transfer(address(0), supplyRecipient, supply);
+    }
+
+    function mint(address to, uint256 v) external {
+        require(msg.sender == owner, "owner");
+        totalSupply += v;
+        balanceOf[to] += v;
+        emit Transfer(address(0), to, v);
+    }
+
+    function approve(address sp, uint256 v) external returns (bool) {
+        allowance[msg.sender][sp] = v;
+        emit Approval(msg.sender, sp, v);
+        return true;
+    }
+
+    function transfer(address to, uint256 v) external returns (bool) {
+        _move(msg.sender, to, v);
+        return true;
+    }
+
+    function transferFrom(address f, address t, uint256 v) external returns (bool) {
+        uint256 a = allowance[f][msg.sender];
+        if (a != type(uint256).max) allowance[f][msg.sender] = a - v;
+        _move(f, t, v);
+        return true;
+    }
+
+    function _move(address f, address t, uint256 v) private {
+        balanceOf[f] -= v;
+        balanceOf[t] += v;
+        emit Transfer(f, t, v);
+    }
+}

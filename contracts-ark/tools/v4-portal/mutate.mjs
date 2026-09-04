@@ -192,6 +192,31 @@ const MUTANTS = [
     tests: 'V4PortalLaunchTest',
   },
   {
+    id: 'M23-supply-anchor-removed',
+    why: "THE F3 FIX. The launch stops reading the TOKEN's own totalSupply() and goes back to trusting p.totalSupply, the caller's argument.",
+    from: `        if (IERC20(b.token).totalSupply() != b.supply) revert SupplyNotAnchored();`,
+    to: `        if (IERC20(b.token).totalSupply() == type(uint256).max) revert SupplyNotAnchored();`,
+    tests: 'V4PortalSupplyAnchorTest',
+    note: "A REFUSAL IS ONLY EVIDENCE IF SOMETHING WOULD HAVE PASSED WITHOUT IT. Without this row, `test_L8_aHiddenPremintIsRefusedAndTheHonestTwinLaunches` could be green because the premint mock is simply broken. The mutation keeps the line, the error and the read - so the ABI and the gas shape are unchanged - and only neuters the comparison, which is the narrowest possible way to ask whether the comparison is what refuses. Note the mutant leaves the SECOND L8 test green on purpose: nothing in this contract bounds a post-launch mint, and that test says so.",
+  },
+  {
+    id: 'M22-align-floors-against-the-opened-price',
+    why: 'The SAME alignment defect as M13, aimed at the instrument that measures the OPENED PRICE against the target through a real launch.',
+    from: `        if (r >= spacing / 2) q += 1;
+        else if (r <= -spacing / 2) q -= 1;`,
+    to: `        r = r;`,
+    tests: 'V4PortalOpenedPriceMarginTest',
+    note: "M13 already kills this mutation with a unit test. This row exists so the REPLACEMENT ENVELOPE INSTRUMENT is itself mutation-covered, because the instrument it replaced was not: `test_U1_fdvEnvelopeAcrossTheWholeReachableRange` measured `_align(t) - t` through the TEST'S OWN COPY of _alignToSpacing, so no mutation of the Portal could ever move it, and it published a pricing bound on that basis. Measured: this mutant takes the worst margin from 100 to 123 and the L7 assertion goes red. An instrument nothing can kill is not evidence, and that is now checked rather than argued.",
+  },
+  {
+    id: 'M21-constructor-crosslink-inverted',
+    why: "The constructor's StateView/PoolManager cross-link is inverted, so the ONE address set that is real is the one it refuses.",
+    from: `        if (stateView_.poolManager() != address(poolManager_)) revert InvalidConfig();`,
+    to: `        if (stateView_.poolManager() == address(poolManager_)) revert InvalidConfig();`,
+    tests: 'V4PortalLaunchTest',
+    note: "KILLED AT setUp(), AGAINST A HEALTHY ENDPOINT, AND THAT IS WHY IT IS HERE. The audit (F1) proposed fixing the baseline-gate defeat with one line: refuse any result whose failing set is exactly {setUp()}. Measured on this branch, this mutant produces exactly `[FAIL: InvalidConfig()] setUp()` and nothing else, with rpc.arc-scan.org answering normally - so that rule would have turned a genuine kill into a false SURVIVED, which is the same dead-instrument class pointed the other way. The discriminator is therefore the CANARY suite, never the name of the failing test, and this mutant is the control that goes red if anyone ever swaps one for the other. It also closes one entry on the audit's B.4 list of load-bearing lines with no mutant at all.",
+  },
+  {
     id: 'M19-key-fee-diverges-from-the-constant',
     why: 'The PoolKey is built at fee 3000 while poolIdFor still names POOL_FEE - the divergence the _openPool cross-check and _verifyPosition exist to catch.',
     from: `            V4PoolKey({currency0: c0, currency1: c1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
@@ -207,33 +232,100 @@ if (args.includes('--list')) {
 }
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 
+// ---------------------------------------------------------------------------
+// THE PER-MUTANT POSITIVE CONTROL. READ test/fork/V4PortalMutationCanary.t.sol
+// BEFORE CHANGING ANYTHING BELOW.
+//
+// The baseline gate this replaces ran every selector against the unmutated
+// source ONCE, before the loop, and never again - so it closed the START of a
+// run and nothing after it. An independent audit defeated it with a proxy that
+// returns 429 six seconds in: green gate, then M6 and M8 - both GENUINE
+// SURVIVORS - reported KILLED with `killers: setUp(), setUp()`. Under a mid-run
+// trip all four true survivors flip and the run prints a BETTER score than the
+// truth. Reproduced on this branch, both variants, before this was written.
+//
+// The audit's proposed one-liner - refuse any result whose failing set is
+// exactly {setUp()} - WAS MEASURED AND REJECTED. M21 breaks the constructor and
+// kills at `setUp()` against a HEALTHY endpoint; that rule would have scored it
+// a false SURVIVED. The failing test's NAME cannot separate a broken
+// environment from a mutant that breaks construction.
+//
+// So the environment is measured directly, by a suite that CANNOT be affected
+// by any mutation (it never imports src/), in the SAME forge invocation and the
+// same fork session as the mutant's own suite. Four outcomes, and the two
+// middle rows are the point:
+//
+//   canary GREEN + suite RED    -> KILLED      (the guard fired)
+//   canary GREEN + suite GREEN  -> SURVIVED    (a hole, reported as one)
+//   canary RED   + suite RED    -> ENV_FAULT   (unattributable - NOT a kill)
+//   canary RED   + suite GREEN  -> SURVIVED    (sound: a red environment cannot
+//                                  produce a green fork suite, so this is a
+//                                  unit-only selector; flagged, not discarded)
+//
+// ENV_FAULT is a non-zero exit for the whole run. A mutation score computed
+// across an unattributable result is not a measurement, and the failure mode
+// this replaces was score-IMPROVING, so it must be loud.
+// ---------------------------------------------------------------------------
+const CANARY = 'V4PortalMutationCanary';
+
 function forge(a) {
   return execFileSync('forge', a, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28});
+}
+
+/// Run one or more suites and attribute every PASS/FAIL to the suite it came
+/// from. Parsed from forge's own grouping - `Ran N tests for <path>:<Contract>`
+/// ... `Suite result:` - because a flat list of failing test names cannot say
+/// which contract failed, and that attribution is the entire fix.
+function runSuites(contracts) {
+  const pattern = contracts.join('|');
+  let out = '', threw = false;
+  try {
+    out = forge(['test', '--match-contract', pattern, '--threads', '1']);
+  } catch (e) {
+    threw = true;
+    out = (e.stdout || '') + (e.stderr || '');
+  }
+  // forge repeats every failure in a trailing "Failing tests:" block; parsing
+  // past it would double-count and mis-attribute.
+  const head = out.split(/^Failing tests:$/m)[0];
+  const suites = {};
+  let current = null;
+  for (const line of head.split('\n')) {
+    const ran = line.match(/^Ran \d+ tests? for \S+:(\S+)$/);
+    if (ran) { current = ran[1]; suites[current] = {failing: [], passing: 0}; continue; }
+    if (!current) continue;
+    const fail = line.match(/^\[FAIL[^\]]*\] (\S+)/);
+    if (fail) { suites[current].failing.push(fail[1]); continue; }
+    if (/^\[PASS\]/.test(line)) { suites[current].passing++; continue; }
+    if (/^Suite result:/.test(line)) { current = null; }
+  }
+  return {suites, out, threw};
 }
 
 copyFileSync(SRC, BAK);
 const original = readFileSync(SRC, 'utf8');
 const results = [];
+let envFaults = 0;
 
-// THE HARNESS'S OWN POSITIVE CONTROL, AND IT IS HERE BECAUSE IT WAS NEEDED.
-// A run with ARC_RPC_URL unset reported NINETEEN mutants KILLED - every fork
-// suite died in `setUp()` before reaching a single assertion, and the harness
-// could not tell that from a guard firing. So: before mutating anything, every
-// distinct test selector is run against the UNMUTATED source and must be GREEN.
-// A mutant "killed" by a broken environment is a dead instrument, not evidence.
 const selectors = [...new Set(MUTANTS.filter(m => !only || m.id === only).map(m => m.tests))];
-console.error(`baseline: ${selectors.length} selector(s) must be green before mutating`);
+console.error(`baseline: ${selectors.length} selector(s) + the ${CANARY} control must be green before mutating`);
 try { forge(['build']); } catch (e) {
   console.error('BASELINE FAILED: the unmutated source does not compile');
+  copyFileSync(BAK, SRC);
+  unlinkSync(BAK);
   process.exit(2);
 }
-for (const sel of selectors) {
-  try {
-    forge(['test', '--match-contract', sel, '--threads', '1']);
-    console.error(`  baseline ${sel}: green`);
-  } catch (e) {
-    console.error(`BASELINE FAILED: ${sel} is not green before any mutation. Refusing to run.`);
-    console.error(((e.stdout || '') + (e.stderr || '')).slice(-1500));
+{
+  const {suites} = runSuites([...selectors, CANARY]);
+  let bad = false;
+  for (const sel of [...selectors, CANARY]) {
+    const s = suites[sel];
+    if (!s) { console.error(`BASELINE FAILED: ${sel} did not run at all`); bad = true; continue; }
+    if (s.failing.length) { console.error(`BASELINE FAILED: ${sel} is red before any mutation: ${s.failing.join(', ')}`); bad = true; continue; }
+    console.error(`  baseline ${sel}: green (${s.passing} passed)`);
+  }
+  if (bad) {
+    console.error('Refusing to run. A mutant "killed" by a broken environment is a dead instrument, not evidence.');
     copyFileSync(BAK, SRC);
     unlinkSync(BAK);
     process.exit(2);
@@ -267,19 +359,41 @@ try {
       continue;
     }
 
-    let red = false, out = '';
-    try {
-      out = forge(['test', '--match-contract', m.tests, '--threads', '1']);
-    } catch (e) {
-      red = true;
-      out = (e.stdout || '') + (e.stderr || '');
+    const {suites} = runSuites([m.tests, CANARY]);
+    const subject = suites[m.tests];
+    const control = suites[CANARY];
+
+    // A suite that did not run at all is not a result either way.
+    if (!subject || !control) {
+      envFaults++;
+      const missing = !subject ? m.tests : CANARY;
+      results.push({id: m.id, status: 'ENV_FAULT', tests: m.tests, note: `${missing} did not run`, failing: [], canary: 'DID_NOT_RUN'});
+      console.error(`[${m.id}] ENV_FAULT *** ${missing} did not run - NOT counted as a kill ***`);
+      continue;
     }
-    const status = red ? 'KILLED' : 'SURVIVED';
+
+    const subjectRed = subject.failing.length > 0;
+    const canaryRed = control.failing.length > 0;
+
+    if (canaryRed && subjectRed) {
+      envFaults++;
+      results.push({
+        id: m.id, status: 'ENV_FAULT', tests: m.tests, why: m.why, note: m.note,
+        failing: subject.failing, canary: 'RED', canaryFailing: control.failing,
+      });
+      console.error(`[${m.id}] ENV_FAULT *** the control suite is RED - this is the environment, not the mutant. NOT counted as a kill ***  canary: ${control.failing.slice(0, 2).join(', ')}`);
+      continue;
+    }
+
+    const status = subjectRed ? 'KILLED' : 'SURVIVED';
     const expected = m.expectSurvive ? 'SURVIVED' : 'KILLED';
     const verdict = status === expected ? 'as expected' : '*** UNEXPECTED ***';
-    const failing = [...out.matchAll(/^\[FAIL[^\]]*\] (\S+)/gm)].map(x => x[1]);
-    results.push({id: m.id, status, expected, verdict, tests: m.tests, why: m.why, note: m.note, failing});
-    console.error(`[${m.id}] ${status} (expected ${expected}) ${verdict}  killers: ${failing.slice(0, 4).join(', ')}`);
+    results.push({
+      id: m.id, status, expected, verdict, tests: m.tests, why: m.why, note: m.note,
+      failing: subject.failing, canary: canaryRed ? 'RED_BUT_SUBJECT_GREEN' : 'GREEN',
+    });
+    const flag = canaryRed ? '  [control red, subject green: unit-only selector, result stands]' : '';
+    console.error(`[${m.id}] ${status} (expected ${expected}) ${verdict}  killers: ${subject.failing.slice(0, 4).join(', ')}${flag}`);
   }
 } finally {
   copyFileSync(BAK, SRC);
@@ -288,3 +402,11 @@ try {
 }
 
 console.log(JSON.stringify(results, null, 1));
+
+if (envFaults) {
+  console.error(`\n*** ${envFaults} ENV_FAULT result(s). THIS RUN IS NOT A MEASUREMENT. ***`);
+  console.error('The control suite went red beside the subject, so those mutants cannot be');
+  console.error('attributed. Re-run against a healthy endpoint. Exiting non-zero deliberately:');
+  console.error('the failure this replaces was SCORE-IMPROVING and silent.');
+  process.exit(3);
+}

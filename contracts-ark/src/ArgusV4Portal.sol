@@ -66,13 +66,44 @@ interface IV4StateView {
 /// @notice THE TOKEN SEAM. The launch core deploys and initializes a token; it
 ///         does not care what kind of token it is.
 ///
-/// @dev This Portal launches whatever `tokenImpl` is, through this interface and
-///      no other call. `ArgusTaxToken` does NOT satisfy it today and that is a
-///      finding rather than an omission: its `setMainPool(address)` takes a v3
-///      POOL ADDRESS, and under v4 every pool lives inside one singleton and has
-///      no address to pass (C-11). Wiring the tax line onto v4 therefore needs a
-///      decision about what `mainPool` becomes - a `PoolId`, a hook, or nothing -
-///      which is a product question and is out of this contract's scope.
+/// @dev This Portal launches whatever `tokenImpl` is, through this interface plus
+///      the ERC-20 reads named below. `ArgusTaxToken` does NOT satisfy it today
+///      and that is a finding rather than an omission. TWO REASONS, AND THE
+///      FIRST-ORDER ONE WAS MISSING FROM THIS PARAGRAPH UNTIL AN INDEPENDENT
+///      AUDIT NAMED IT:
+///        (1) THE INITIALIZERS ARE UNRELATED. This seam is
+///            `initialize(string,string,string,uint256,address,address,address,address[])`
+///            = `0xc4ee371e`; `ArgusTaxToken.initialize` takes a single
+///            `InitParams` struct (src/ArgusTaxToken.sol:174). Different arity,
+///            different types, different selector - so it could never be
+///            `tokenImpl` whatever `setMainPool` did.
+///        (2) `setMainPool(address)` takes a v3 POOL ADDRESS, and under v4 every
+///            pool lives inside one singleton and has no address to pass (C-11).
+///      Wiring the tax line onto v4 therefore needs BOTH an interface change on a
+///      live, deployed token line AND a decision about what `mainPool` becomes -
+///      a `PoolId`, a hook, or nothing. Both are product questions and are out of
+///      this contract's scope.
+///
+///      THE SUPPLY DEPENDENCY, DECLARED. The Portal reads
+///      `IERC20(token).totalSupply()` once, at the end of {_mintCurve}, and
+///      refuses `SupplyNotAnchored` unless it equals the number the curve was
+///      priced against. Any `tokenImpl` must therefore mint EXACTLY
+///      `totalSupply` and no more, in `initialize`, and must not inflate during
+///      the mint. NOTHING HERE BOUNDS WHAT IT DOES AFTERWARDS: an implementation
+///      with a mint entry point can dilute a launched curve to any share it
+///      likes, and no line in this contract can see that. That is a property of
+///      `tokenImpl` and therefore a DEPLOYER'S choice, and it is written down
+///      here rather than assumed because this seam is explicitly swappable.
+///
+///      COUNT THE INSTANCES, MEASURED 2026-09-04: the number of contracts under
+///      `src/` implementing `0xc4ee371e` is ZERO. The only implementation in the
+///      repository is `test/utils/ArgusV4LaunchTokenMock.sol`, which is a test
+///      double. So the production `tokenImpl` this Portal would be deployed with
+///      DOES NOT EXIST YET, and the mitigation an audit reached for - "the
+///      intended implementation is fixed-supply, because `ArgusTaxToken` mints
+///      once" - is not available, because `ArgusTaxToken` cannot be the
+///      implementation (reason 1 above). That is why the anchor is a line of code
+///      here rather than a note about the token.
 ///
 ///      `extraExempt` is carried even though the launch core has no taxes,
 ///      because the ONE address a v4 launch must exempt is knowable here and
@@ -423,6 +454,10 @@ contract ArgusV4Portal is ReentrancyGuard {
     error LiquidityOverflow();
     error SupplyTooLarge();
 
+    /// @dev The launched token's own `totalSupply()` is not the number the curve
+    ///      was priced against. See {_mintCurve}'s closing check.
+    error SupplyNotAnchored();
+
     /// @dev The pool did not open at the tick we priced it at. Under D-3 this is
     ///      not reachable from a pre-existing pool - that reverts earlier, inside
     ///      the PoolManager - so it fires only if the tick maths and the
@@ -720,6 +755,36 @@ contract ArgusV4Portal is ReentrancyGuard {
         // it cannot sell.
         uint256 residue = b.supply - b.tokenUsed;
         if (residue != 0) IERC20(b.token).safeTransfer(ArgusConstants.DEAD, residue);
+
+        // THE ANCHOR. Read LAST, from the token, because every other supply
+        // check in this contract compares against `p.totalSupply` - A CALLER'S
+        // ARGUMENT - and the guarantee this launch publishes is about the ASSET.
+        //
+        // Found by an independent adversarial audit (AUDIT_V4_PORTAL.md, F3) and
+        // reproduced here before it was closed: a clone target that credits
+        // exactly `p.totalSupply` to the Portal as asked AND premints ten times
+        // more to the creator passed every check in this contract, opened a curve
+        // holding 909 bps - 9.09% - of the circulating supply, and emitted the
+        // same {TokenCreated}, {CurveOpened} and {ArgusV4FeeLocker-PositionBound}
+        // an honest launch does. Indistinguishable on chain from a full lock.
+        //
+        // WHY HERE AND NOT AT `_deployParts`. This is the last instruction in the
+        // transaction that can move the supply, so reading it here also refuses a
+        // token that inflates DURING the mint - inside its own `transferFrom`, for
+        // instance - which a read taken right after `initialize` would not see.
+        // The residue burn is a transfer to `0x...dEaD` and does not reduce
+        // `totalSupply()`, so it does not disturb the equality.
+        //
+        // WHAT IT DOES NOT BUY, STATED SO IT IS NOT OVERSOLD. Nothing the Portal
+        // can check inside one transaction bounds what a token does AFTERWARDS.
+        // An owner-mintable implementation launched honestly and minted once
+        // later takes the curve's share to 99 bps, and this line cannot see it
+        // (measured, same audit, `test_S9`). That half is a property of
+        // `tokenImpl`, which is a constructor immutable and therefore a
+        // DEPLOYER'S choice - see the SEAMS note on {IArgusV4LaunchToken}. What
+        // this closes is the launch-time claim, which is the one the three events
+        // publish.
+        if (IERC20(b.token).totalSupply() != b.supply) revert SupplyNotAnchored();
     }
 
     /// @notice THE CHECK THE LOCKER CANNOT MAKE. See D-8.

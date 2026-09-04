@@ -19,12 +19,16 @@ mutation harness.
  test/unit/ArgusV4Portal.t.sol            U1-U4, 14 tests
  test/utils/ArgusV4LaunchTokenMock.sol    the token SEAM's stand-in
  test/utils/ArgusV4PortalHarness.sol      exposes three internals to tests
- tools/v4-portal/mutate.mjs               21 mutants
+ tools/v4-portal/mutate.mjs               24 mutants (was 21; see the R2 correction)
 ```
 
 Gate at the time of writing: **366 unit tests in the repo (14 of them new), 40 new fork tests, and
-the 25 pre-existing v4-locker fork tests — all green, nothing skipped.** Mutation: **21 mutants, 16 KILLED, 4 SURVIVED (all four explained and
-expected), 1 NOT_APPLIED (uncompilable), 0 unexpected.**
+the 25 pre-existing v4-locker fork tests — all green, nothing skipped.** Mutation: ~~**21 mutants, 16 KILLED, 4 SURVIVED (all four explained and
+expected), 1 NOT_APPLIED (uncompilable), 0 unexpected.**~~ 🔴 **CORRECTED 2026-09-04 — see the R2
+correction in §5. The gate those numbers stood behind was defeated twice by an independent audit and
+has been replaced by a per-mutant control. Honest re-run: 24 mutants, 19 KILLED, 4 SURVIVED, 1
+NOT_APPLIED, 0 unexpected, 0 ENV_FAULT. The survivor SET is unchanged (M6, M7, M8, M10); the count
+moved only because M21, M22 and M23 were added.**
 
 ---
 
@@ -426,7 +430,7 @@ Each divergence below carries a natspec sentence in the contract naming the mech
 | **D-4** | The mint names LIQUIDITY, not amounts | `MINT_POSITION` takes liquidity and derives the amounts, so the curve math moved from Uniswap's side of the call to ours — `_liquidityForWholeSupply`. The payload is an opaque `bytes` action string, so the encoding cannot be typechecked and is verified only by execution. |
 | **D-5** | Single-sidedness is enforced **four deep**, and the first draft of the note named the wrong layer as "the teeth" | `modifyLiquidities` returns void, so `ArgusPortal`'s `quoteUsed != 0` on reported amounts has no counterpart. See §5 — the mutation run corrected this claim. |
 | **D-6** | Payment goes through Permit2 | The PositionManager settles a debt owed by a caller other than itself with `permit2.transferFrom`, so a contract mint needs an allowance on the token **and** inside Permit2. Both are armed for exactly the supply and disarmed **by amount** in the same transaction (A4). |
-| **D-7** | The anti-grief loop is weaker and the numbers say so | Pool creation went from a 4.65M-gas contract deployment to a 32.4k-gas storage write: **143× cheaper to squat**. The loop is kept; its claim is downgraded to what it can support. |
+| **D-7** | The anti-grief loop is weaker and the numbers say so | Pool creation went from a 4.65M-gas contract deployment to a 32.4k-gas storage write: **143× cheaper to squat** (🔴 **CORRECTION 2026-09-04:** 140× when re-measured at a different fork pin — 33,168 vs 4,649,840 gas — with the v3 side agreeing to 0.02%. The v4 squat is pin-dependent by a couple of percent, so the honest statement is **two orders of magnitude**, not a three-digit ratio). The loop is kept; its claim is downgraded to what it can support. |
 | **D-8** | The Portal enforces what the immutable locker cannot | `V4_FEE_LOCKER_REMEDIATION.md` Task 4 reproduced four positions the locker admits and publishes `PositionBound` for. The locker is not being changed; the Portal is the only caller and the reversible place. `_verifyPosition`. |
 | **D-9** | `Launch` has no `pool` field; `TokenCreated` carries a `poolId` | There is no pool address. Storing the PoolManager would decode cleanly and mean nothing (C-11). The `PoolId` is a pure function of the token plus four constants, so it is recomputed by `poolIdFor` rather than stored — one fewer SSTORE per launch. **An indexer built for the v3 line has to be taught this.** |
 | **D-10** | `launch` is **not payable** and there is no swap callback | Dev buy is out of scope, and v4 swaps go through `PoolManager.unlock` rather than a per-pool callback, so `uniswapV3SwapCallback` has no counterpart at all. A payable entry point with nothing to spend the value on would be a balance this contract cannot move. |
@@ -485,10 +489,72 @@ worst |tick error| vs the unsnapped tick, 1,786 points   100     (bound: spacing
 worst |tick error| across a 728-point supply sweep        98
 ```
 
-**Do not inherit the sibling's "±1%", and do not inherit "spacing/2 + 1" either.** The bound here is
-**exactly `spacing/2` = 100 ticks = `1.0001^100 − 1` = 100.50 bps of price**, not `spacing/2 + 1`.
-`getTickAtSqrtRatio` does floor, but a floor of at most one tick can only move the *input to the
-snap* by one, and rounding to nearest absorbs it. The sweep reaches 100 and never exceeds it.
+> ### 🔴 CORRECTION 2026-09-04 — R1. THE PARAGRAPH BELOW WAS WRONG, AND SO WAS THE INSTRUMENT BEHIND IT
+>
+> **What this report published, struck:**
+>
+> > ~~**Do not inherit the sibling's "±1%", and do not inherit "spacing/2 + 1" either.** The bound
+> > here is **exactly `spacing/2` = 100 ticks = `1.0001^100 − 1` = 100.50 bps of price**, not
+> > `spacing/2 + 1`. `getTickAtSqrtRatio` does floor, but a floor of at most one tick can only move
+> > the *input to the snap* by one, and rounding to nearest absorbs it. The sweep reaches 100 and
+> > never exceeds it.~~
+>
+> **THE BOUND IS `spacing/2 + 1` = 101 TICKS, OPEN. THE SIBLING PAD ON 4663 IS RIGHT. CARRY ITS
+> NUMBER BACK UNCHANGED.** Found by an independent adversarial audit
+> (`AUDIT_V4_PORTAL.md`, F2) and reproduced here before being accepted.
+>
+> **Why the number above could never have been anything else.** The instrument was
+> `tickErr = _align(unsnapped) − unsnapped`, and `|align(t) − t| <= spacing/2` holds for **every
+> `int24` `t` ever** — there is no FDV, no supply and no orientation in it. Worse, `_align` in that
+> test is the test's own **copy** of `_alignToSpacing`, so no mutation of the Portal can move it
+> either. Measured, not argued: of the 14 unit tests, mutating `_alignToSpacing` to truncate
+> (`M13`) turns exactly **one** red — `test_U2b_thePortalsOwnAlignmentRoundsToNearest` — while both
+> `test_U1_*` envelope tests, `test_U2_alignmentIsExactAndNeverNegates` and
+> `test_U2_theTwoOrientationsAreMirrorImages` all stay green. The table above reports a property of
+> the assertion, not of the Portal. This is the "assertion of 0 == 0" this report warns about in §5,
+> in a different costume.
+>
+> **The quantity that matters, and the overrun is inside this report's own grid.** Measured against
+> `t*`, the exact real-valued tick of the ratio the caller requested
+> (`ln(a1/a0) / ln(1.0001)`, 80 significant digits), over the **same 1,786 points**:
+>
+> ```
+> worst |tickStart − t*|                          100.981110
+> points exceeding 100 ticks                       5 of 1,786   (0.280%)
+> worst point   supply 1e27, fdv6 14,160,676,954,845, token is currency0
+>               tickStart −319000   unsnapped −318900   t* −318899.018890
+> ```
+>
+> All five are the `token is currency0` orientation — **60% of launches by this report's own
+> census.** The mechanism: `getTickAtSqrtRatio` floors, and `_alignToSpacing` breaks ties **away
+> from zero** (`r <= -spacing/2` ⇒ round down). On the positive side the rounding boundary is at an
+> integer remainder, so `t*` and `floor(t*)` always fall the same side of it and the floor is
+> absorbed — the struck paragraph's argument is correct **there and only there**. On the negative
+> side, when `k ≡ −100 (mod 200)` and `t* = k + f` with `f ∈ (0,1)`, the code rounds down while the
+> nearest multiple is up, and the error is `100 + f → 101`.
+>
+> **Confirmed through real launches on the live Arc PoolManager**, not only in a model —
+> `test_L7_theOpenedPriceIsWithinSpacingHalfPlusOneOfTheTarget`, which reads the opened tick out of
+> the live StateView and brackets `t*` with exact integer arithmetic:
+>
+> | supply | target FDV | orientation | tickStart | margin (ticks) | \|e\| > 100 |
+> |---|---|---|---|---|---|
+> | 1e27 | $14,160,676.95 | currency0 | −319000 | −100 | **YES** |
+> | 2.2098e30 | $187,049,714.89 | currency0 | −370200 | −100 | **YES** |
+> | 8.2974e29 | $5,952,813,850.32 | currency0 | −325800 | −100 | **YES** |
+> | 1e27 | $2,500.00 | currency0 | −405400 | −77 | no |
+> | 1e27 | $14,160,676.95 | currency1 | 318800 | −99 | no |
+> | 1e27 | $2,500.00 | currency1 | 405400 | 78 | no |
+>
+> **Practical cost: one extra tick ≈ one basis point of opening price. Negligible.** The cost is to
+> the record — this report told other work to discard the correct number on the strength of an
+> assertion that could not go red.
+>
+> **What was done about it.** `test_U1_*` keeps the snap bound and now says plainly that is all it
+> bounds. The envelope claim moved to `test_L7_*` (`test/fork/ArgusV4Portal.t.sol`), which drives
+> real launches, measures the **opened price against the target**, and is itself covered by mutant
+> `M22-align-floors-against-the-opened-price` — verified red under it, because an instrument nothing
+> can kill is not evidence. Full write-up: `V4_PORTAL_REMEDIATION.md`.
 
 Worst |margin| in bps of FDV, by decade of the 6-decimal target:
 
@@ -540,8 +606,63 @@ venue check it is.
 **There is no minimum-liquidity CONSTANT anywhere.** The remediation report argues at length that a
 hardcoded floor is a guess that will be wrong for some future launch and cannot be amended. The guard
 that actually closes a dust lock is `tokenUsed >= supply - supply/1000` in `_mintCurve`, which has no
-judgement in it — it compares the mint against the launch's own supply. Its headroom is measured in
-§5.
+judgement in it — it compares the mint against ~~the launch's own supply~~ **`p.totalSupply`, which
+is a CALLER'S ARGUMENT.** Its headroom is measured in §5.
+
+> ### 🔴 CORRECTION 2026-09-04 — R6. THERE IS A FIFTH HOLLOW SHAPE, AND IT IS ON THE TOKEN, NOT IN THE POSITION
+>
+> This section argues at length that every anchor in `_verifyPosition` is a fact the transaction
+> established rather than a mint parameter. **The supply was the exception and this paragraph named
+> it as though it were not.** Until 2026-09-04 the Portal never read
+> `IERC20(token).totalSupply()` during a launch — every supply check compared against
+> `p.totalSupply`, the caller's argument. Found by an independent adversarial audit
+> (`AUDIT_V4_PORTAL.md`, F3) and reproduced here before being accepted:
+>
+> ```
+> a clone target that credits exactly p.totalSupply to the Portal as asked,
+> and also mints 10 x p.totalSupply to the creator:
+>
+>   LAUNCHED
+>   totalSupply        11,000,000,000,000,000,000,000,000,000
+>   in the v4 curve         999,999,999,999,999,999,745,830,432
+>   held by creator      10,000,000,000,000,000,000,000,000,000
+>   curve share                 909 bps  (9.09%)
+>   launchFdv reports    27,288,184,643   vs the 2,500,000,000 requested
+> ```
+>
+> Every check in `_verifyPosition` passed. `TokenCreated`, `CurveOpened` and `PositionBound` were all
+> emitted. **On chain it is indistinguishable from a full-supply lock** — which is the one thing
+> those three events are read as meaning.
+>
+> **CLOSED.** `_mintCurve` now ends with
+> `if (IERC20(b.token).totalSupply() != b.supply) revert SupplyNotAnchored();`. It is read **last**,
+> so it also refuses a token that inflates *during* the mint. Covered by
+> `M23-supply-anchor-removed`, verified KILLED. Positive control in the same test: the identical mock
+> with the hidden mint set to zero launches normally.
+>
+> **WHAT IT DOES NOT BUY, so it is not oversold.** Nothing inside one transaction bounds what a
+> token does afterwards. An owner-mintable implementation, launched honestly and minted once later,
+> takes the curve's share to **99 bps** — measured, and asserted as a limit in
+> `test_L8_theAnchorDoesNotBoundWhatTheTokenDoesAfterwards`. That half is a property of `tokenImpl`,
+> which is a constructor immutable and therefore a **deployer's** choice, not a caller's.
+>
+> **WHO DEPLOYS THE LAUNCHED TOKEN — the question this turns on, answered from the code.** The
+> **Portal** does: `_deployParts` calls `Clones.cloneDeterministic(tokenImpl, tokenSalt)`, and
+> `V4LaunchParams` carries **no token address at all**, so a caller cannot substitute one. What
+> enforces it: `tokenImpl` is `public immutable`, assigned once in the constructor with no setter
+> anywhere in the file; the clone is CREATE2 from `address(this)` with initcode fixed by `tokenImpl`;
+> and `assert(b.token == predicted)` re-checks the address the salt loop vetted. A hostile token is
+> therefore a **deploy-time** choice, which is why F3 is Medium and not High.
+>
+> 🔴 **AND ONE MITIGATION THE AUDIT REACHED FOR IS NOT AVAILABLE.** It argued severity down partly
+> on "the intended implementation is not one that premints: `ArgusTaxToken` mints exactly once" —
+> while establishing elsewhere in the same document that `ArgusTaxToken` **cannot be `tokenImpl`**
+> (different `initialize` selector; see R5 above). Both cannot be true. Measured here:
+> **the number of contracts under `src/` implementing `0xc4ee371e` is ZERO.** The only implementation
+> in the repository is `test/utils/ArgusV4LaunchTokenMock.sol`, a test double. **The production
+> `tokenImpl` this Portal would be deployed with does not exist yet**, so the guarantee could not
+> have rested on its properties — which is exactly why the anchor is a line of code rather than a
+> note about the token.
 
 **And the residual, said out loud rather than engineered around.** The Portal mints the position
 itself, so **no argument to `launch` can produce a decoy** — only a change to the Portal's own code
@@ -554,7 +675,10 @@ about a position, not about a launch.
 # 5. Mutation results, including what stayed green
 
 `node tools/v4-portal/mutate.mjs`. Each mutant breaks exactly one guard (three are compounds) and
-names the test that must go red. **21 mutants: 16 KILLED, 4 SURVIVED, 1 NOT_APPLIED, 0 unexpected.**
+names the test that must go red. ~~**21 mutants: 16 KILLED, 4 SURVIVED, 1 NOT_APPLIED, 0 unexpected.**~~
+**24 mutants: 19 KILLED, 4 SURVIVED, 1 NOT_APPLIED, 0 unexpected, 0 ENV_FAULT** (2026-09-04, behind
+the per-mutant control described in the R2 correction below). M21, M22 and M23 are new; the four
+survivors are the same four.
 
 ### The harness was itself a dead instrument first, and it is now gated
 
@@ -563,10 +687,54 @@ died in `setUp()` before reaching a single assertion, and the harness could not 
 guard firing — a "kill" is just a non-zero exit code. **A mutation score computed that way is
 vacuous, and it would have looked like the strongest result in this report.**
 
-`mutate.mjs` now runs every distinct test selector against the **unmutated** source first and refuses
-to proceed unless all are green. Verified by its negative control: with `ARC_RPC_URL` unset it exits
-**2**, prints `BASELINE FAILED: V4PortalLaunchTest is not green before any mutation. Refusing to
-run.`, and emits **no results at all**. A second, quieter failure was fixed in the same pass —
+~~`mutate.mjs` now runs every distinct test selector against the **unmutated** source first and refuses
+to proceed unless all are green.~~ Verified by its negative control: with `ARC_RPC_URL` unset it exits
+**2**, prints `BASELINE FAILED: ... Refusing to run.`, and emits **no results at all**.
+
+> ### 🔴 CORRECTION 2026-09-04 — R2. THAT GATE CLOSED ONE INSTANT, NOT THE CLASS, AND IT WAS DEFEATED TWICE
+>
+> The baseline ran each selector **once, before the mutation loop, and never again**. An
+> independent adversarial audit (`AUDIT_V4_PORTAL.md`, F1) defeated it with a proxy that forwards to
+> `rpc.arc-scan.org` for six seconds and then returns 429. **Both variants reproduced on
+> `remediate/v4-portal` before anything was changed:**
+>
+> ```
+> $ ARC_RPC_URL=http://127.0.0.1:8599 node tools/v4-portal/mutate.mjs --only M6-quote-ceiling-removed
+>   baseline V4PortalLaunchTest: green
+> [M6-quote-ceiling-removed] KILLED (expected SURVIVED) *** UNEXPECTED ***  killers: setUp(), setUp()
+>
+> $ ... --only M8-supply-floor-removed
+>   baseline V4PortalLaunchTest: green
+> [M8-supply-floor-removed] KILLED (expected SURVIVED) *** UNEXPECTED ***  killers: setUp(), setUp()
+> ```
+>
+> M6 and M8 both genuinely SURVIVE. Under a mid-run trip all four true survivors flip and the run
+> prints a **better** score than the truth — the same shape as the nineteen false kills this section
+> describes, one layer along.
+>
+> **The audit's proposed one-line fix was measured and REJECTED.** It suggested refusing any result
+> whose failing set is exactly `{setUp()}`. But `setUp()` constructs the Portal, so a mutant that
+> breaks the **constructor** kills there too, against a perfectly healthy endpoint: inverting the
+> `stateView_.poolManager()` cross-link gives `[FAIL: InvalidConfig()] setUp()` and nothing else.
+> That rule would have turned a genuine kill into a false SURVIVED — the same dead-instrument class
+> pointed the other way. **The name of the failing test cannot separate a broken environment from a
+> mutant that breaks construction.**
+>
+> **What replaced it.** A per-mutant **positive control**: `V4PortalMutationCanary`
+> (`test/fork/V4PortalMutationCanary.t.sol`) forks Arc at the same pin, asserts live-chain facts, and
+> imports nothing from `src/`, so no mutation can move it. It runs in the **same forge invocation**
+> as each mutant's own suite, and results are attributed per suite. Canary red beside a red subject
+> is `ENV_FAULT`, never a kill, and the run exits **3**. Verified in all four quadrants: the audit's
+> exact defeat now goes red for both M6 and M8, and
+> `M21-constructor-crosslink-inverted` is still correctly scored KILLED with `killers: setUp()`.
+> `M21` is kept permanently as the control that fails if anyone ever swaps the canary for a name
+> check — and it also closes one entry on the audit's list of load-bearing lines with no mutant.
+>
+> **The honest re-run, and the number went UP for a boring reason.** 24 mutants, **19 KILLED, 4
+> SURVIVED, 1 NOT_APPLIED, 0 unexpected, 0 ENV_FAULT**, canary green on all 23 evaluated. The
+> survivor **set is unchanged** — M6, M7, M8, M10, exactly as published. So F1 was a *latent*
+> defect: the instrument could lie, and did when tripped, but had not in fact corrupted the numbers
+> in this table. Said plainly because the opposite would have been the more interesting result. A second, quieter failure was fixed in the same pass —
 `forge fmt` had reflowed two of the anchor strings, so M1 and M19 silently reported
 `PATCH_DID_NOT_MATCH`; the harness distinguishes that from `NOT_APPLIED` and from a kill, which is
 why it was visible.
@@ -622,7 +790,27 @@ with the range already on the wrong side:
 | wrong side, ceiling **intact** | `0x31e30ad0` `MaximumAmountExceeded` |
 | wrong side, ceiling **removed** | `0xd81b2f2e` `AllowanceExpired` — **Permit2** |
 
-So single-sidedness is enforced **four deep**: (1) the zero ceiling; (2) **the Portal arms a Permit2
+> ### 🔴 CORRECTION 2026-09-04 — R4. "FOUR DEEP" IS ONE DEEP
+>
+> The independent audit measured the layers one at a time (`AUDIT_V4_PORTAL.md`, C.3/F5) and the
+> characterisation below does not survive it. **Layer 2 is the only one that refuses anything.**
+> Layer 1 survives its own mutant (M6, above) and is a better error message. Layer 3 — "it is not
+> payable, so no launch puts quote in it" — is **permissionlessly falsifiable**: on Arc the quote
+> asset *is* the native balance, so a stranger can credit the Portal 5,000 USDC with no code running
+> on the recipient, and the absent `receive()` does not stop it. It is also unreachable behind layer
+> 2. Layer 4 survives its own mutant (M7) and can only produce false negatives.
+>
+> **The OUTCOME is unchanged and the good half of D-5 is confirmed in the same measurement:** the
+> donation does not break the launch, because the check is a **delta**. The sibling pad's
+> absolute-balance assertion would have been bricked permanently by that one transfer. What is wrong
+> is the depth claim, not the design. The donation is stranded forever (no owner, no withdrawal) —
+> harmless here, and the same class as the locker's stranded-donation finding at `e791ebc`.
+>
+> Read the sentence below as: **enforced one deep, with a better error message in front of it, a
+> receipt behind it, and a third item that is a description of the Portal's balance rather than a
+> control.**
+
+So single-sidedness is ~~enforced **four deep**~~ **described four deep and enforced one deep**: (1) the zero ceiling; (2) **the Portal arms a Permit2
 allowance on the launched token and never on the quote asset**, so it cannot pay a quote leg even if
 asked; (3) it is not payable, so no launch puts quote in it — though on Arc a stray `0x3600`
 transfer credits a native balance with no code invoked, which is exactly why **nothing in this
@@ -655,7 +843,7 @@ killed by that cross-check.** Both checks are one `keccak256` each; neither is b
 | Seam | Where it is, and what it costs to close |
 |---|---|
 | **Dev buy** | `launch` is **not payable** and there is no callback. Closing it needs an `unlockCallback` on this contract (v4 swaps go through `PoolManager.unlock`, not a per-pool callback, so `uniswapV3SwapCallback` does not port at all), a `devBuyMaxBps` immutable, and a bond-tick price limit. **`devBuyMaxBps` is deliberately absent rather than present and unused.** `unlockCallback` is on the forbidden-name list in `test_U3_noEscapeHatchByAnyName` precisely so that adding it is a decision rather than a diff. |
-| **The tax token** | `IArgusV4LaunchToken` is the whole surface — one `initialize`, eight arguments. **`ArgusTaxToken` does not satisfy it today, and that is a finding rather than an omission:** its `setMainPool(address)` wants a v3 pool ADDRESS and v4 has no pool contract to name. Wiring the tax line onto v4 needs a decision about what `mainPool` becomes — a `PoolId`, a hook, or nothing — which is a product question. `extraExempt` is already carried and already contains the one address a v4 launch must exempt: the locker, which receives the token side of LP fees straight out of the PoolManager. |
+| **The tax token** | `IArgusV4LaunchToken` is the whole surface — one `initialize`, eight arguments. **`ArgusTaxToken` does not satisfy it today, and that is a finding rather than an omission.** 🔴 **CORRECTION 2026-09-04 — R5: the reason given here is second-order, and the first-order one was missing.** The v4 seam is `initialize(string,string,string,uint256,address,address,address,address[])` = `0xc4ee371e`; `ArgusTaxToken.initialize` takes a single `InitParams` struct (`src/ArgusTaxToken.sol:174`). **Different arity, different types, different selector — so it could never be `tokenImpl` whatever `setMainPool` did.** That changes the size of the work: "decide what `mainPool` becomes" is a product question, "the two initializers are unrelated" is also an interface change on a **live, deployed** token line — and `DEPLOYED.md` now records that line as one real, already-graduated `ArgusTaxToken` (`0xeCe5cA8b…`) whose `mainPool` is a v3 pool address. The original reason still holds beside it: its `setMainPool(address)` wants a v3 pool ADDRESS and v4 has no pool contract to name. Wiring the tax line onto v4 needs a decision about what `mainPool` becomes — a `PoolId`, a hook, or nothing — which is a product question. `extraExempt` is already carried and already contains the one address a v4 launch must exempt: the locker, which receives the token side of LP fees straight out of the PoolManager. |
 | **Graduation / bonding** | No `tickBond`, no `bonded`, no `bond()`. Closing it is: a `bondFdvUsdc6` in `V4LaunchParams`, a second `int24` in `Launch` (there is room in the packed slot — `creator` + `tickStart` + `bool` is 24 of 32 bytes), the ordering assertion `ArgusPortal._openPool` already carries (`tickBond > tickStart` when the token is `currency0`, **below** when it is `currency1`), and a `slot0` read — which on v4 is `stateView.getSlot0(poolIdFor(token))`, not a pool `slot0()`. |
 | **Creator fee routing** | **Already whole, and already elsewhere.** `ArgusV4FeeLocker` splits the quote side between `treasury` and `creator` at `lockerTreasuryBps`; this Portal only chooses the two addresses and passes the split through. `test_L1_theCurveIsTradeableAndTheLockerCollects` drives it end to end: a 20 USDC buy pays 199,999 units of fee, split 59,999 / 140,000 native-18 at 3,000 bps. |
 | **Front end** | Two reads, both already public: `predictToken(creator, salt)` runs the same grind as the launch, and `poolIdFor(token)` answers for a token that has not launched yet. `launchFdv(token)` is the post-launch read. **A UI must be told about D-9** — `TokenCreated` carries a `poolId`, not a pool address, and a v3-era indexer will not decode it. |
@@ -666,12 +854,25 @@ killed by that cross-check.** Both checks are one `keccak256` each; neither is b
 # 7. What could not be measured, named as unmeasured
 
 1. **The launched ERC-20 is a test double.** `ArgusV4LaunchTokenMock` is a plain, honest,
-   fixed-supply clone target. Every other actor in every test is live Arc mainnet state. **A token
+   fixed-supply clone target. ~~Every other actor in every test is live Arc mainnet state.~~ 🔴 **CORRECTION 2026-09-04 — R3: not true of the QUOTE ASSET.** `ArcPrecompiles.install()` etches shims over Arc's native-balance precompile at `0x1800…0000` and its blocklist at `0x1800…0001`, and **every quote-asset movement in every fork test in this branch goes through the shim**, not through Arc. `test/utils/Fixtures.sol` documents this and names its one known infidelity (`vm.deal` is not journalled, so shimmed moves survive a reverting frame). This is the section whose job is to name exactly that kind of gap, and it named the token double and not the quote asset. Everything else in the struck sentence — PoolManager, PositionManager, StateView, Permit2, the pools, the positions — was independently verified live and does hold. **A token
    that returns `false` from `transfer`, takes a fee on transfer, reverts in `balanceOf`, or
    re-enters is NOT covered by anything here.** The Portal uses `SafeERC20.forceApprove` and
    `safeTransfer` and takes balance deltas rather than trusting return values, but that is a design
    choice, not a measurement. This is the largest gap in the report and it is a direct consequence
    of the tax token being out of scope.
+
+1b. 🔴 **ADDED 2026-09-04 — THE TOKEN SEAM IS TRUSTED FOR THE CONTRACT'S CENTRAL ECONOMIC CLAIM, AND
+   THE IMPLEMENTATION THAT WOULD HAVE TO EARN THAT TRUST DOES NOT EXIST.** Item 1 names the token
+   double as the largest gap and then discusses only its *transfer* semantics. The bigger half is its
+   **supply**. As of this correction the Portal reads `IERC20(token).totalSupply()` once and refuses
+   `SupplyNotAnchored` unless it matches (R6) — but **nothing inside one transaction bounds what a
+   token does afterwards**, so "the whole supply is permanently locked in an LP", which is what
+   `TokenCreated`, `CurveOpened` and `PositionBound` are read as meaning, remains conditional on
+   `tokenImpl` having no mint entry point. Measured 2026-09-04: **the number of contracts under
+   `src/` implementing the seam selector `0xc4ee371e` is ZERO**; the only implementation in the
+   repository is `test/utils/ArgusV4LaunchTokenMock.sol`. So the production `tokenImpl` is unwritten,
+   and this dependency has to be discharged when it is written, not assumed away by pointing at
+   `ArgusTaxToken` — which cannot be `tokenImpl` at all (R5).
 
 2. **The Portal has never been deployed.** No mainnet address, no testnet address, no CREATE2
    deployment. Every result is from a fork.
@@ -712,6 +913,40 @@ killed by that cross-check.** Both checks are one `keccak256` each; neither is b
 
 ---
 
+## A finding that was WITHDRAWN, recorded so nobody re-derives it
+
+> **"The `_deployParts` exemption list is a defect" — RAISED AND WITHDRAWN by the independent audit
+> (`AUDIT_V4_PORTAL.md`, A.4), and it stays withdrawn. Re-verified from source here rather than
+> taken on trust, because a withdrawn finding with no reason attached gets re-found.**
+>
+> The shape of the worry: a faithfully tax-shaped token has a pre-graduation venue block, so surely
+> the mint that seeds the curve would hit it and the launch would die. **It does not, and the reason
+> is in the token, not in the Portal.** Read at `src/ArgusTaxToken.sol`:
+>
+> ```
+> :215   isExempt[p.portal] = true;                    <- the token SELF-EXEMPTS the Portal
+> :329   if (isExempt[from] || isExempt[to]) {         <- checked FIRST
+> :338       ... revert PreGraduationPoolTransfer();   <- the venue rule, BEHIND the short-circuit
+> ```
+>
+> The Portal is the `from` of the settle transfer, so the short-circuit fires and the venue rule is
+> never reached. A faithfully tax-shaped token **launches**. The audit's own hostile mocks
+> (`PreGraduationBlockToken`, `MaxWalletToken`) fail only because they omit that self-exemption —
+> i.e. they are wrong about the product — so their refusals are token-CLASS results and are **not**
+> evidence about `ArgusTaxToken`.
+>
+> **What survives is a note, not a finding.** `_deployParts`' comment enumerates "the PositionManager
+> and Permit2 are only ever the SPENDER of a `transferFrom`, never the `from` or the `to`" and omits
+> the **PoolManager**, which in the traced mint is a `to` and is the `from` of every later fee
+> payout. The enumeration is incomplete; the conclusion — exempt only the locker — is right.
+>
+> Also re-verified here, because F4's severity rests on it: `ArgusTaxToken` is **fixed-supply**.
+> `_mint` appears exactly once in the file (`:224`, inside `initialize`), `_burn` appears **zero**
+> times, and the `burnBps` leg buys tokens and sends them to `0x…dEaD` rather than reducing
+> `totalSupply()`. So the `launchFdv` panic and the supply-drift read cannot be reached by that token
+> line. **This does not rescue the guarantee, because `ArgusTaxToken` cannot be `tokenImpl` at all —
+> see R5 and R6.**
+
 ## Correction log
 
 Four claims in this work were wrong before they were right, and each was caught by a control rather
@@ -727,4 +962,27 @@ than by review:
 
 A fifth was an instrument, not the contract: `test_U2_liquidityOverflowBoundaryIsMappedNotAssumed`
 first reported the checked cast unreachable because its sweep stopped four orders of magnitude short.
+
+### Round two — 2026-09-04, and this time the controls were somebody else's
+
+Every row below came from an **independent adversarial audit** (`AUDIT_V4_PORTAL.md`), not from a
+control in this work, and every one was reproduced on `remediate/v4-portal` before it was accepted.
+**That is the uncomfortable part and it is the point of writing it down: the four rows above were
+caught by this work's own instruments; these five were not, because the instruments that would have
+caught them were the two that could not fail.**
+
+| Claim | How it failed | Outcome |
+|---|---|---|
+| "the bound is exactly `spacing/2` = 100 ticks; do not inherit `spacing/2 + 1`" | the instrument measured `align(t) − t`, true for every `int24`; **5 of this report's own 1,786 grid points exceed 100**, worst 100.981110 | **R1. Bound is `spacing/2 + 1`; the sibling pad was right. New instrument `test_L7_*` measures the opened price against the target through real launches, and is itself killed by `M22`** |
+| "the baseline gate closes the dead-instrument class" | defeated twice by a proxy tripping six seconds after the gate; M6 and M8, both true survivors, scored KILLED with `killers: setUp(), setUp()` | **R2. Per-mutant positive control (`V4PortalMutationCanary`), per-suite attribution, `ENV_FAULT` exits 3. The audit's own proposed one-liner was measured and rejected — `M21` proves why** |
+| "single-sidedness is enforced four deep" | layers 1 and 4 survive their own mutants; layer 3 is permissionlessly falsifiable on Arc | **R4. One deep. The delta-not-absolute-balance design is confirmed in the same measurement** |
+| "every other actor in every test is live Arc mainnet state" | the quote asset's precompile at `0x1800…0000` is an etched shim in every fork test here | **R3. Named in §7, where it should have been** |
+| "the whole supply is in the curve" | anchored on `p.totalSupply`, a caller argument; a hidden 10× premint launched with **909 bps** in the curve and emitted the same three events | **R6. `SupplyNotAnchored` added to `_mintCurve`, read last; `M23` proves it fires** |
+
+**And one correction that runs the other way, against the audit rather than for it.** Its proposed
+fix for the mutation harness — refuse any result whose failing set is exactly `{setUp()}` — was
+measured and **rejected**: `setUp()` constructs the Portal, so a constructor-breaking mutant kills
+there too against a healthy endpoint, and that rule would have manufactured a false SURVIVED. A
+finding can be right and its remedy wrong, and taking the remedy on trust would have closed one dead
+instrument by opening another.
 

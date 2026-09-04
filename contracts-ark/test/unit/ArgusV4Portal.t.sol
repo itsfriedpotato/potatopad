@@ -36,21 +36,43 @@ contract ArgusV4PortalUnitTest is Test {
                     U1 - THE FDV ENVELOPE, SWEPT WIDE
     ------------------------------------------------------------------*/
 
-    /// @notice THE REAL ENVELOPE, AND THE FIRST DRAFT OF THIS TEST WAS THE
-    ///         WRONG INSTRUMENT.
+    /// @notice THE SNAP, NOT THE ENVELOPE - AND THIS TEST'S SECOND DRAFT WAS
+    ///         ALSO THE WRONG INSTRUMENT.
     ///
-    /// @dev It asserted a flat "+/-101 bps of FDV" across the whole reachable
-    ///      range and went RED at 10,000 bps. The cause was not a pricing error:
-    ///      at an FDV of ONE 6-decimal unit, a 1% price step is one hundredth of
-    ///      a unit, so the realised FDV rounds to 0 or to 1 and the ratio is
-    ///      100%. THE QUANTISATION IS IN THE TARGET, NOT IN THE PRICE.
+    /// @dev CORRECTED 2026-09-04, after an independent adversarial audit
+    ///      (AUDIT_V4_PORTAL.md, F2) and reproduction on this branch.
     ///
-    ///      So the primary instrument is the margin in TICKS, which has no
-    ///      quantisation in it and is exactly the quantity `_alignToSpacing`
-    ///      bounds: the snap moves the tick by at most `spacing/2 = 100`, which
-    ///      is `1.0001**100 - 1` = 100.50 bps of PRICE. The bps-of-FDV table is
-    ///      reported per decade beside it, so the reader can see where the two
-    ///      agree and where the quote asset's own 6-decimal grid takes over.
+    ///      THE FIRST DRAFT asserted a flat "+/-101 bps of FDV" across the whole
+    ///      reachable range and went RED at 10,000 bps. That cause was correctly
+    ///      diagnosed: at an FDV of ONE 6-decimal unit a 1% price step is one
+    ///      hundredth of a unit, so the realised FDV rounds to 0 or 1 and the
+    ///      ratio is 100%. The quantisation is in the target, not in the price.
+    ///
+    ///      THE SECOND DRAFT - the one that shipped - moved the primary
+    ///      instrument to `tickErr = _align(unsnapped) - unsnapped` with a bound
+    ///      of 100, and the report published from it: "the bound here is exactly
+    ///      spacing/2 = 100 ticks [...] do not inherit spacing/2 + 1 either".
+    ///      THAT WAS WRONG, AND THIS INSTRUMENT COULD NOT HAVE TOLD ANYONE.
+    ///      `|align(t) - t| <= spacing/2` holds for EVERY `int24` `t` ever -
+    ///      there is no FDV, no supply and no orientation in it - and `_align`
+    ///      here is the test's own COPY of `_alignToSpacing`, so no mutation of
+    ///      the Portal can move it either. It is an assertion whose bound is a
+    ///      property of the assertion.
+    ///
+    ///      MEASURED, in the report's OWN 1,786-point grid: 5 points (0.280%)
+    ///      open more than 100 ticks from the tick the caller asked for, worst
+    ///      100.981110. THE TRUE BOUND IS `spacing/2 + 1` = 101, open - which is
+    ///      what the sibling pad on 4663 carries, and the report's instruction to
+    ///      discard it was drawn from the tautology above.
+    ///
+    ///      WHAT THIS TEST IS NOW. It bounds THE SNAP and says so: how far
+    ///      `_align` moves a tick, plus the per-decade bps table, which is
+    ///      genuinely useful and genuinely reported. It is NOT the pricing
+    ///      envelope and no longer claims to be. The envelope is measured
+    ///      against the target through real launches in
+    ///      {V4PortalOpenedPriceMarginTest} (`test_L7_*`, test/fork), which
+    ///      brackets the exact target tick with integer arithmetic and goes RED
+    ///      under `M22-align-floors-against-the-opened-price`.
     ///
     ///      Both orientations are swept because they are different arithmetic -
     ///      the ratio is inverted - not the same code twice.
@@ -86,8 +108,10 @@ contract ArgusV4PortalUnitTest is Test {
             );
         }
 
-        // THE INVARIANT, and it is exact. Anything above 100 means
-        // `_alignToSpacing` is not rounding to nearest.
+        // THE INVARIANT THIS ACTUALLY HAS. Anything above 100 means the test's
+        // own `_align` is not rounding to nearest - which is worth knowing and
+        // is ALL it is worth. It is not a statement about the Portal's pricing
+        // envelope; see the natspec and `test_L7_*`.
         assertLe(worstTicks, 100, "the snap moved a tick by more than half a spacing");
         // And it must actually REACH the bound somewhere, or the sweep is too
         // coarse to be evidence of anything.
@@ -107,7 +131,13 @@ contract ArgusV4PortalUnitTest is Test {
         }
     }
 
-    /// @notice THE SAME INVARIANT OVER SUPPLY, which is the other free dimension.
+    /// @notice THE SAME SNAP BOUND OVER SUPPLY, which is the other free
+    ///         dimension - AND IT INHERITS THE SAME LIMITATION. `_errors`
+    ///         measures `_align(t) - t`, so the tick half of this test cannot
+    ///         report anything but <= 100 whatever the supply is. The bps half
+    ///         is a real measurement. See the correction on
+    ///         `test_U1_fdvEnvelopeAcrossTheWholeReachableRange` and the real
+    ///         envelope in {V4PortalOpenedPriceMarginTest}.
     function test_U1_fdvEnvelopeAcrossSupply() public {
         int256 worstTicks;
         int256 worstBps;
