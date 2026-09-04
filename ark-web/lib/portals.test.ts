@@ -1,0 +1,301 @@
+/// Tests for the three ways a multi-Portal read goes silently wrong.
+///
+/// WHY THIS FILE EXISTS. A Portal has no owner and no upgrade path, so a fix
+/// ships as a SECOND Portal deployed beside the first, and the first keeps
+/// running with its launches still trading. Every consumer here used to read one
+/// address. Repointed at the new Portal, ARGUS would have dropped off the board,
+/// off /stats, and its own page would have started answering "not an Argus
+/// launch" - with no error anywhere, because each of those is a SUCCESSFUL read
+/// of a Portal that has genuinely never heard of it. That is the same shape as
+/// the failure this pad has already had in production, where the Railway keeper
+/// pointed at the retired pad and silently did nothing.
+///
+/// NOTHING HERE OPENS A SOCKET, and the fakes are not a convenience. Only one
+/// Portal has ever been deployed, so the interesting half of this code - a token
+/// on a Portal that is not the newest, and a Portal that will not answer - is
+/// unreachable from a live read until the day it ships, which is the day it has
+/// to already work. `resolveLaunch` and `readBoardWith` both take the client and
+/// the Portal list as arguments for exactly that reason.
+///
+/// The fakes reproduce the shapes viem's `multicall({allowFailure: true})`
+/// actually returns, MEASURED against Arc on 2026-09-03 rather than assumed,
+/// because the whole design rests on the two being separable: a Portal that has
+/// never seen a token answers `success` carrying a zero creator, while an
+/// address holding no code answers `failure`, as does a contract that is not a
+/// Portal. Were a codeless address to answer success-with-zero instead, a
+/// mistyped Portal would read as a Portal that has simply launched nothing, and
+/// the silent failure would be right back.
+import assert from "node:assert/strict";
+import {describe, it} from "node:test";
+import type {Address} from "viem";
+
+import {ARK_PORTALS} from "./arc.js";
+import {readBoardWith, type BoardReader} from "./board.js";
+import {resolveLaunch, type LaunchRecord, type LaunchReader} from "./portals.js";
+
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+const TOKEN = "0xece5ca8bf9220718e5727754026757512212cb3c" as Address;
+const POOL = "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02" as Address;
+const CREATOR = "0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4" as Address;
+const LOCKER = "0x10c4e510c4e510c4e510c4e510c4e510c4e510c4" as Address;
+
+/// The two Portals every case below is expressed against: NEWEST is the audited
+/// redeploy, OLDEST is the one live today that launched ARGUS.
+const NEWEST = "0x2222222222222222222222222222222222222222" as Address;
+const OLDEST = "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A" as Address;
+const BOTH: readonly Address[] = [NEWEST, OLDEST];
+
+/// A launch record as the Portal returns it: ten words, positional. creator 0,
+/// bonded 4, pool 5, tracker 7, locker 8.
+const record = (creator: Address): LaunchRecord => [creator, -100, 100, false, false, POOL, ZERO, ZERO, LOCKER, 1n];
+
+/// An all-zero struct, which is what a Portal returns for a token it never
+/// launched. It is a SUCCESSFUL read, and confusing it with a failure - in
+/// either direction - is the entire subject of this file.
+const UNKNOWN = record(ZERO);
+
+type Answer = {status: "success"; result: LaunchRecord} | {status: "failure"; error: unknown};
+
+const claims = (creator: Address): Answer => ({status: "success", result: record(creator)});
+const doesNotKnow: Answer = {status: "success", result: UNKNOWN};
+const failed: Answer = {status: "failure", error: new Error("no code at address")};
+
+/// One answer per Portal, in list order, so a case reads as "the newest says X
+/// and the older one says Y".
+///
+/// How many Portals were asked is RECORDED and checked by the caller afterwards
+/// rather than asserted in here. `resolveLaunch` catches everything the client
+/// throws - it has to, since a failed read is one of its answers - so an
+/// assertion raised inside this fake would be swallowed and reported as a clean
+/// `unreadable`, turning the check into decoration.
+function launchReader(answers: Answer[]): LaunchReader & {asked: () => number} {
+  let asked = -1;
+  return {
+    asked: () => asked,
+    async multicall({contracts}) {
+      asked = contracts.length;
+      return answers.slice(0, contracts.length);
+    },
+  };
+}
+
+/// Every Portal must be asked, in the ONE multicall. A loop that stops at the
+/// first claim can never see a Portal that failed, and costs an eth_call per
+/// Portal on the miss - which is every address a stranger types into the URL.
+function askedAll(reader: {asked: () => number}, portals: readonly Address[]) {
+  assert.equal(reader.asked(), portals.length, "every Portal must be asked, in one multicall");
+}
+
+describe("resolveLaunch", () => {
+  it("finds a token on a Portal that is NOT the newest", async () => {
+    // The case the whole change exists for. ARGUS lives on the first Portal,
+    // which stops being the newest the moment the audited one is deployed.
+    // Single-Portal code answers "none" here, and the token page then tells the
+    // holders of a live, trading coin that it was never launched.
+    const reader = launchReader([doesNotKnow, claims(CREATOR)]);
+    const found = await resolveLaunch(reader, TOKEN, BOTH);
+    askedAll(reader, BOTH);
+    assert.equal(found.kind, "found");
+    assert.equal(found.kind === "found" && found.portal, OLDEST);
+    assert.equal(
+      found.kind === "found" && found.launch[8],
+      LOCKER,
+      "the locker must come from the Portal that actually launched the token, or the " +
+        "fee card resolves a creator's money through the wrong vault",
+    );
+  });
+
+  it("finds a token on the newest Portal too", async () => {
+    const found = await resolveLaunch(launchReader([claims(CREATOR), doesNotKnow]), TOKEN, BOTH);
+    assert.equal(found.kind === "found" && found.portal, NEWEST);
+  });
+
+  it("says not-a-launch ONLY when every Portal answered and none claimed it", async () => {
+    const reader = launchReader([doesNotKnow, doesNotKnow]);
+    const found = await resolveLaunch(reader, TOKEN, BOTH);
+    askedAll(reader, BOTH);
+    assert.equal(found.kind, "none");
+  });
+
+  it("says unreadable, NOT not-a-launch, when a Portal could not be asked", async () => {
+    // The single most likely bug in this change. `not-a-launch` has to mean "no
+    // Portal knows it", never "the ones that answered did not". If this returns
+    // `none`, one RPC hiccup is enough to tell a creator their coin does not
+    // exist - and the page will say it with complete confidence.
+    for (const answers of [
+      [failed, doesNotKnow],
+      [doesNotKnow, failed],
+      [failed, failed],
+    ]) {
+      const reader = launchReader(answers);
+      const found = await resolveLaunch(reader, TOKEN, BOTH);
+      askedAll(reader, BOTH);
+      assert.equal(
+        found.kind,
+        "unreadable",
+        "a Portal that did not answer must never be reported as a Portal that said no",
+      );
+    }
+  });
+
+  it("prefers a claim over a failure, because one Portal owns the token outright", async () => {
+    // A token belongs to exactly one Portal, so its owner's answer is complete
+    // whatever any other Portal did. Degrading to `unreadable` here would blank
+    // a page that can be rendered correctly.
+    const found = await resolveLaunch(launchReader([failed, claims(CREATOR)]), TOKEN, BOTH);
+    assert.equal(found.kind, "found");
+    assert.equal(found.kind === "found" && found.portal, OLDEST);
+  });
+
+  it("takes the NEWEST claimant when two Portals claim one token", async () => {
+    // Impossible on chain - each Portal mints through its own factory - so this
+    // is only reachable when a listed address is not the contract we think it
+    // is. It is not averaged and not silently preferred; resolveLaunch logs the
+    // contradiction and renders rather than blanking a live page.
+    const found = await resolveLaunch(launchReader([claims(CREATOR), claims(TOKEN)]), TOKEN, BOTH);
+    assert.equal(found.kind === "found" && found.portal, NEWEST);
+  });
+
+  it("says unreadable when the multicall itself throws", async () => {
+    const found = await resolveLaunch(
+      {
+        async multicall() {
+          throw new Error("rpc: endpoint returned HTML, not JSON (rate limited or down)");
+        },
+      },
+      TOKEN,
+      BOTH,
+    );
+    assert.equal(found.kind, "unreadable");
+  });
+
+  it("says unreadable rather than not-a-launch when no Portal is configured", async () => {
+    const found = await resolveLaunch(launchReader([]), TOKEN, []);
+    assert.equal(found.kind, "unreadable");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+
+const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
+const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
+
+/// The board's reader. `tokenCount` arrives as ONE multicall carrying an entry
+/// per Portal; everything after it is a per-token `readContract`.
+/// It answers only for the Portals it was ASKED about - `counts.slice(0,
+/// contracts.length)` - which is what a real multicall does and what makes a
+/// narrowed fan-out visible here. Returning every count regardless would let a
+/// board that consults one Portal and ignores the rest pass every case below.
+function boardReader(
+  counts: (bigint | "fail")[],
+  tokens: Record<string, Address[]>,
+  onMulticall?: () => void,
+): BoardReader {
+  const impl = {
+    async multicall({contracts}: {contracts: readonly unknown[]}) {
+      onMulticall?.();
+      return counts
+        .slice(0, contracts.length)
+        .map((c) =>
+          c === "fail" ? {status: "failure", error: new Error("no code at address")} : {status: "success", result: c},
+        );
+    },
+    async readContract(args: {address: Address; functionName: string; args?: readonly unknown[]}) {
+      if (args.functionName === "allTokens") {
+        return (tokens[args.address.toLowerCase()] ?? [])[Number(args.args?.[0] as bigint)];
+      }
+      if (args.functionName === "launches") return record(CREATOR);
+      // The per-token fan-out. The board drops any row it cannot complete, so
+      // these have to succeed or the assertions below would pass for the wrong
+      // reason - a missing row rather than a missing Portal.
+      if (args.functionName === "name") return "Argus";
+      if (args.functionName === "symbol") return "ARGUS";
+      if (args.functionName === "decimals") return 18;
+      if (args.functionName === "totalSupply") return 1_000_000_000n * 10n ** 18n;
+      if (args.functionName === "slot0") return [79228162514264337593543950336n, 0, 0, 0, 0, 0, true];
+      if (args.functionName === "logo") return "";
+      throw new Error(`unexpected read: ${args.functionName}`);
+    },
+  };
+  // viem's client types are generic over the ABI at every call site, which a
+  // hand-written fake cannot satisfy without re-deriving them. The shape is
+  // asserted by the tests themselves.
+  return impl as unknown as BoardReader;
+}
+
+describe("readBoardWith", () => {
+  it("keeps a readable Portal's tokens and NAMES the Portal it could not read", async () => {
+    // A board that drops a Portal's launches and says nothing is
+    // indistinguishable from a pad where those launches never existed. A list
+    // may be short; it may not be short and silent.
+    const board = await readBoardWith(boardReader([1n, "fail"], {[NEWEST.toLowerCase()]: [A]}), BOTH);
+    assert.notEqual(board, null, "one readable Portal is not a dead chain");
+    assert.equal(board?.entries.length, 1);
+    assert.deepEqual(
+      board?.unreadable,
+      [OLDEST],
+      "the Portal that failed must reach the caller, or the page cannot disclose the gap",
+    );
+  });
+
+  it("does not drop the OLDER Portal's tokens when the newest is the one that fails", async () => {
+    const board = await readBoardWith(boardReader(["fail", 1n], {[OLDEST.toLowerCase()]: [A]}), BOTH);
+    assert.equal(board?.entries.length, 1);
+    assert.deepEqual(board?.unreadable, [NEWEST]);
+  });
+
+  it("lists every Portal's tokens, newest Portal first", async () => {
+    const board = await readBoardWith(
+      boardReader([1n, 1n], {[NEWEST.toLowerCase()]: [A], [OLDEST.toLowerCase()]: [B]}),
+      BOTH,
+    );
+    assert.deepEqual(
+      board?.entries.map((e) => e.address),
+      [A, B],
+    );
+    assert.deepEqual(board?.unreadable, []);
+  });
+
+  it("returns null - not an empty board - when NO Portal could be read", async () => {
+    const board = await readBoardWith(boardReader(["fail", "fail"], {}), BOTH);
+    assert.equal(
+      board,
+      null,
+      "an empty array is the claim 'nothing has launched', and a failed read is not evidence for it",
+    );
+  });
+
+  it("reports an empty board with nothing unreadable when nothing has launched", async () => {
+    const board = await readBoardWith(boardReader([0n, 0n], {}), BOTH);
+    assert.deepEqual(board, {entries: [], unreadable: []});
+  });
+
+  it("asks every Portal's tokenCount in ONE multicall, so Portals cost no extra reads", async () => {
+    // The cost claim the design rests on: adding a Portal must not add an
+    // eth_call per page load. A loop of readContract calls would satisfy every
+    // other test in this file.
+    let calls = 0;
+    await readBoardWith(boardReader([0n, 0n], {}, () => calls++), BOTH);
+    assert.equal(calls, 1);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+
+describe("the Portal list itself", () => {
+  it("still contains the Portal that launched ARGUS", async () => {
+    // The regression the rest of this file is machinery for. ARGUS is live and
+    // trading on this address; the day it leaves this list its page starts
+    // answering "not an Argus launch" and its creator's fee locker becomes
+    // unreachable from the site. A new Portal is PREPENDED, never substituted.
+    assert.ok(
+      ARK_PORTALS.some((p) => p.toLowerCase() === OLDEST.toLowerCase()),
+      `${OLDEST} launched ARGUS and must stay readable forever`,
+    );
+  });
+
+  it("holds no duplicates, since one Portal listed twice is every read twice", async () => {
+    const lower = ARK_PORTALS.map((p) => p.toLowerCase());
+    assert.equal(new Set(lower).size, lower.length);
+  });
+});
