@@ -6,8 +6,10 @@ everything until `--execute` is given.
 
 **Where it runs:** Arc mainnet (chain id **5042**). USDC is the gas token on
 Arc, so one balance pays for gas *and* buys. The launchpad contract is
-`ArgusPortal` (`0x0F1C7Cb26D6cD36BD4189E41947658b39437587A`, recorded in
-`DEPLOYED.md`). The tool refuses to run against any other chain.
+`ArgusPortal` — currently `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C`, and
+`ARK_PORTAL` in `.env` is the source of truth (redeployments get new
+addresses; older Portals stay live, and every token keeps pointing at the
+Portal that launched it). The tool refuses to run against any other chain.
 
 ---
 
@@ -18,7 +20,7 @@ Arc, so one balance pays for gas *and* buys. The launchpad contract is
 - **`.env`** in `contracts-ark/` with:
   ```
   ARC_RPC_URL=https://…              # a reliable Arc endpoint; the trace_call shim needs Infura
-  ARK_PORTAL=0x0F1C7Cb26D6cD36BD4189E41947658b39437587A
+  ARK_PORTAL=0xBed9880A0ba12722ba4b8791c0B6F8c74338246C
   ARK_DEPLOYER_ADDRESS=0x…           # the wallet that launches (public)
   ARK_DEPLOYER_KEY=0x…               # its key. Signs locally; never printed
   ```
