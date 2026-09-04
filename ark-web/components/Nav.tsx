@@ -430,16 +430,22 @@ export function Nav() {
               the far edge, where a control nobody touches twice belongs.
 
               Kept at every width, because burying the thing the product exists
-              to do inside a hamburger is how a launchpad gets no launches. The
-              label shortens rather than the button going. */}
+              to do inside a hamburger is how a launchpad gets no launches. It
+              used to shorten to "Launch" below sm and no longer needs to: one
+              word fits every width. */}
           <Link
             href="/create"
             className="inline-block rounded-[6px] bg-gold px-4 py-2.5 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
               sm:px-[22px] sm:py-[11px] sm:text-[14px]"
           >
-            <span className="sm:hidden">Launch</span>
-            <span className="hidden sm:inline">Launch a token</span>
+            {/* "Create", not "Launch a token". The page it opens is a form you
+                fill in and can leave; launching is the last thing it does, after
+                a review step, and naming the button after the irreversible end
+                of the flow made the first click feel heavier than it is. The
+                destination is unchanged - /create, which is also what the route
+                has always been called. */}
+            Create
           </Link>
 
           {/* Outside the disclosure, in the one row that survives the md:
