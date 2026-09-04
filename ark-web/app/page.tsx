@@ -202,7 +202,7 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
               including the case where a URL resolves but the image 404s, so the
               board no longer hardcodes the monogram and no longer draws one for
               tokens that DO have a logo. */}
-          <TokenAvatar src={logo} symbol={ticker} size={32} address={address} />
+          <TokenAvatar src={logo} symbol={ticker} size={40} address={address} />
           <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
             <span className="sr-only">{name}, </span>${ticker}
           </h3>

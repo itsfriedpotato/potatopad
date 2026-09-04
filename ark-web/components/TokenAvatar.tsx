@@ -137,6 +137,22 @@ function usableSrc(src: string | null | undefined): {href: string; host: string}
   return {href: url.href, host};
 }
 
+/// Whether this component would draw an IMAGE for `src`, as opposed to the
+/// monogram disc.
+///
+/// Exported so a caller that offers to do something with the logo - enlarge it,
+/// link to it - can ask the renderer instead of guessing. The guess people
+/// reach for is `src != null`, and it is wrong on every value `usableSrc`
+/// rejects: http, data:, blob:, bare IPs, dotless hosts, and the index entry
+/// whose logo() returns "0.0.0.0:8080", which does not parse as a URL at all.
+///
+/// It answers about the URL, NOT about the image: a perfectly formed https URL
+/// pointing at a host that stopped serving still returns true here and still
+/// paints a monogram. Deciding otherwise would mean fetching it.
+export function hasRenderableLogo(src: string | null | undefined): boolean {
+  return usableSrc(src) !== null;
+}
+
 type TokenAvatarProps = {
   /// A resolved, directly renderable https URL, or null. Null is the normal
   /// case for about a third of Arc tokens, which expose neither logo() nor
