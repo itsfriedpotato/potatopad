@@ -5,6 +5,7 @@ import Link from "next/link";
 import {usePathname} from "next/navigation";
 import {ThemeToggle} from "@/components/ThemeToggle";
 import {formatUsd} from "@/lib/arc";
+import {ensureArc, walletClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 import {useEffect, useId, useRef, useState} from "react";
 
@@ -114,9 +115,39 @@ function WalletControl() {
     }
   }
 
+  /// Put the wallet on Arc, prompting to ADD the chain if it has never heard of
+  /// it. `ensureArc` does the whole dance - switch, and on 4902 add with the
+  /// RPC, the native currency and the explorer from lib/arc.ts, then switch -
+  /// so this is only the button that reaches it.
+  ///
+  /// Nothing here is a guard and it must not be mistaken for one. The chain is
+  /// re-asserted by `ensureArc` at the moment of signing on every write path,
+  /// against the wallet rather than against a reading taken earlier, because
+  /// this one is stale the instant it is taken. A collect() signed on HyperEVM
+  /// is why that rule exists.
+  async function toArc() {
+    setSwitching(true);
+    try {
+      await ensureArc(walletClient(chosen?.provider));
+    } catch {
+      // Declining a wallet prompt is a decision, not an error, and refusing to
+      // add a chain is the commonest thing to decline. The chip still says the
+      // wallet is on another network, which is the whole of what there is to
+      // report.
+    } finally {
+      setSwitching(false);
+    }
+  }
+
   async function begin() {
     try {
       await connect();
+      // ON CONNECT, not only from the menu. Somebody connecting a wallet to a
+      // launchpad intends to trade on it, and finding out two clicks later that
+      // they are on the wrong chain is the worse order to learn it in. It
+      // prompts rather than switching silently: a wallet cannot change network
+      // without the owner agreeing, and this only asks.
+      await ensureArc(walletClient(chosen?.provider));
     } catch {
       // No extension, or a provider that refused. There is no room on this row
       // for a sentence, so the button says it briefly and the panels - which
@@ -131,6 +162,7 @@ function WalletControl() {
   // runs against the wallet at the moment of signing rather than against this
   // reading, which is stale the instant it is taken.
   const wrongChain = account !== null && !onArc;
+  const [switching, setSwitching] = useState(false);
 
   // Both "not read yet" and "the read failed" have no number to format, and they
   // are deliberately not the same glyph: one is a process, the other a failure.
@@ -302,6 +334,28 @@ function WalletControl() {
               This wallet is on another network. Argus is on Arc, and a trade will ask you to
               switch.
             </p>
+          )}
+
+          {/* FIRST in the menu, and only when it applies. On the wrong
+              network every other item here is beside the point: copying an
+              address, opening an explorer or changing wallet all still work and
+              none of them let the reader trade. `ensureArc` switches, and adds
+              the chain with its RPC if the wallet has never seen Arc.
+
+              It says "Add" as well as "Switch" because for most readers it will
+              be an add: Arc is not a chain a wallet ships with, so the prompt
+              they actually see asks permission to add a network, and a button
+              promising only a switch would misdescribe it. */}
+          {wrongChain && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void toArc()}
+              disabled={switching}
+              className={`${MENU_ITEM} text-gold disabled:opacity-40`}
+            >
+              {switching ? "Check your wallet..." : "Switch to Arc, or add it"}
+            </button>
           )}
 
           <button
