@@ -413,15 +413,27 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   const tickStart = launch[1];
   const tickBond = launch[2];
   const tickNow = slot0R.result[1];
+  // SIGNED, and dividing one signed span by the other is what makes it correct
+  // for both orderings without needing to know which one this is. Roughly one
+  // launch in five sorts below USDC and its curve runs the other way; the sign
+  // of `tickBond - tickStart` already encodes that, so the ratio comes out
+  // positive when the price is travelling TOWARD the milestone either way.
+  //
+  // This replaced an absolute distance, taken from lib/board.ts, which is wrong
+  // in a way that only shows at the edges: |tickNow - tickStart| grows whichever
+  // direction the price moves, so a token that fell BELOW its opening price
+  // would climb back toward 100% as it fell further. The pad's own liquidity
+  // starts at the opening tick, but third parties can and do mint below it, so
+  // that is reachable rather than theoretical.
+  //
+  // The clamp still matters at the top: a price past the bond tick reads 10000
+  // and stays there.
   const boardingBps =
     tickBond === tickStart
       ? null
       : Math.max(
           0,
-          Math.min(
-            10_000,
-            Math.round((Math.abs(tickNow - tickStart) / Math.abs(tickBond - tickStart)) * 10_000)
-          )
+          Math.min(10_000, Math.round(((tickNow - tickStart) / (tickBond - tickStart)) * 10_000))
         );
 
   const sqrtPriceX96 = slot0R.result[0];
