@@ -93,7 +93,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-display text-[19px] leading-none text-bone">Holders</h2>
         {state.kind === "ok" && (
-          <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
+          <span className="text-[10px] uppercase tracking-[0.09em] text-gold">
             {state.walkComplete ? `${state.holderCount} holders` : `${state.holderCount}+ found`}
           </span>
         )}
@@ -153,7 +153,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
           <div className="mt-5 -mx-2 overflow-x-auto">
             <table className="w-full min-w-[240px] border-collapse text-[12px]">
               <thead>
-                <tr className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
+                <tr className="text-[10px] uppercase tracking-[0.09em] text-gold">
                   <th className="px-2 pb-2 text-left font-normal">#</th>
                   <th className="px-2 pb-2 text-left font-normal">Address</th>
                   <th className="px-2 pb-2 text-right font-normal">Share</th>
@@ -168,7 +168,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
                         href={`https://arc-scan.org/address/${h.address}`}
                         target="_blank"
                         rel="noreferrer noopener"
-                        className={`text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+                        className={`text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
                       >
                         {short(h.address)}
                       </a>

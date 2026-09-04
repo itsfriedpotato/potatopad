@@ -489,7 +489,7 @@ export function TradePanel({
     <div className="overflow-hidden rounded-card border border-line bg-card">
       <div className="flex items-baseline justify-between gap-3 px-6 pt-6">
         <h2 className="font-display text-[19px] leading-none text-bone">Trade</h2>
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">
           {(fee / 10_000).toFixed(2)}% pool fee
         </span>
       </div>
@@ -588,7 +588,7 @@ export function TradePanel({
             <button
               type="button"
               onClick={() => void changeWallet()}
-              className={`text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+              className={`text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
             >
               Change
             </button>
@@ -702,7 +702,7 @@ export function TradePanel({
             href={`https://arc-scan.org/tx/${txHash}`}
             target="_blank"
             rel="noreferrer noopener"
-            className={`mt-3 block text-center text-[12px] text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+            className={`mt-3 block text-center text-[12px] text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
           >
             View transaction
           </a>
@@ -737,7 +737,7 @@ export function TradePanel({
 
       <details className="group border-t border-line px-6 py-3">
         <summary
-          className={`cursor-pointer list-none text-[11px] uppercase tracking-[0.09em] text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+          className={`cursor-pointer list-none text-[11px] uppercase tracking-[0.09em] text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
         >
           How this trade is priced
           <span aria-hidden className="ml-1 inline-block group-open:hidden">

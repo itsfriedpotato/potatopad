@@ -224,7 +224,7 @@ const LINK_FIELDS = [
 /* --------------------------------- pieces --------------------------------- */
 
 function Eyebrow({children}: {children: React.ReactNode}) {
-  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
+  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{children}</span>;
 }
 
 /// min-w-0 and break-words apply to every stat in the row.

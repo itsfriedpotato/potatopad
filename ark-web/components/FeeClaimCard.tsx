@@ -89,7 +89,7 @@ function short(a: Address) {
 /* --------------------------------- pieces --------------------------------- */
 
 function Eyebrow({children}: {children: React.ReactNode}) {
-  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
+  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{children}</span>;
 }
 
 function Row({label, value}: {label: string; value: string}) {
@@ -648,7 +648,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           href={`https://arc-scan.org/tx/${txHash}`}
           target="_blank"
           rel="noreferrer noopener"
-          className={`mt-4 block text-[12px] text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+          className={`mt-4 block text-[12px] text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
         >
           View transaction
         </a>

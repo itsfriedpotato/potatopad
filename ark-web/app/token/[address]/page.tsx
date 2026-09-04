@@ -95,7 +95,7 @@ function taxWindow(
 /* --------------------------------- pieces --------------------------------- */
 
 function Eyebrow({children}: {children: React.ReactNode}) {
-  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
+  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{children}</span>;
 }
 
 /// min-w-0 and break-words on every stat, because of one of them: Supply

@@ -33,7 +33,7 @@ export function CopyAddress({address, label = "contract address"}: {address: str
                        px-2.5 py-1.5 text-[12px] tabular-nums text-muted transition-colors
                        hover:border-gold-lo hover:text-bone">
       <span>{short(address)}</span>
-      <span aria-hidden className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
+      <span aria-hidden className="text-[10px] uppercase tracking-[0.09em] text-gold">
         {copied ? "Copied" : "Copy"}
       </span>
     </button>

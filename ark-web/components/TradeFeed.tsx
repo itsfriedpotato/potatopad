@@ -98,7 +98,7 @@ export function TradeFeed({token, symbol}: {token: string; symbol: string}) {
     <section className="rounded-card border border-line bg-card p-6">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-display text-[19px] leading-none text-bone">Trades</h2>
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">Live from chain</span>
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">Live from chain</span>
       </div>
 
       {state.kind === "loading" && (
@@ -122,7 +122,7 @@ export function TradeFeed({token, symbol}: {token: string; symbol: string}) {
         <div className="mt-5 -mx-2 overflow-x-auto">
           <table className="w-full min-w-[520px] border-collapse text-[12px]">
             <thead>
-              <tr className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">
+              <tr className="text-[10px] uppercase tracking-[0.09em] text-gold">
                 <th className="px-2 pb-2 text-left font-normal">Side</th>
                 <th className="px-2 pb-2 text-right font-normal">USD</th>
                 <th className="px-2 pb-2 text-right font-normal">{symbol}</th>
@@ -147,7 +147,7 @@ export function TradeFeed({token, symbol}: {token: string; symbol: string}) {
                       href={`https://arc-scan.org/address/${t.trader}`}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className={`text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+                      className={`text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
                     >
                       {short(t.trader)}
                     </a>

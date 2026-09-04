@@ -80,7 +80,7 @@ function StatsBody({figures}: {figures: Figure[]}) {
       <dl className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {figures.map((f) => (
           <div key={f.label} className="rounded-card border border-line bg-card p-4">
-            {/* text-gold, NOT text-gold-lo. gold-lo is #7C3AED in both themes by
+            {/* text-gold, never gold-lo as ink. gold-lo is #7C3AED in both themes by
                 contract and measures 2.53:1 on the card ground, which fails AA
                 badly at this size; gold is 5.29:1 on card. */}
             <dt className="text-[10px] uppercase tracking-[0.09em] text-gold">{f.label}</dt>

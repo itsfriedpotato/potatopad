@@ -806,7 +806,7 @@ export default function CreatePage() {
   return (
     <main className="mx-auto max-w-[720px] px-4 sm:px-10 pb-24 pt-14">
       <header className="mb-10">
-        <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Board the ark</p>
+        <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold">Board the ark</p>
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>
         <p className="mt-3 text-[15px] text-muted">Every idea gets a seat.</p>
 
@@ -940,7 +940,7 @@ export default function CreatePage() {
                   className="h-24 w-24 shrink-0 rounded-[6px] border border-line object-cover"
                 />
               ) : (
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[20px] text-gold-lo">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[20px] text-gold">
                   &#9633;
                 </div>
               )}
@@ -1023,7 +1023,7 @@ export default function CreatePage() {
                   href={`https://ipfs.io/ipfs/${pinned.cid}`}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className={`text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+                  className={`text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
                 >
                   {pinned.cid}
                 </a>
@@ -1041,7 +1041,7 @@ export default function CreatePage() {
               not a configuration. They were two cards and read as two unrelated
               steps. Order is rates then allocation, which is the order the
               creator actually decides in. */}
-          <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Rates</h3>
+          <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold">Rates</h3>
           <div className="space-y-6">
             {/* 0.01, not 0.1. The contract stores BASIS POINTS, so 1.25% is
                 125bps and exactly representable; a 0.1 step was the UI inventing
@@ -1078,7 +1078,7 @@ export default function CreatePage() {
               introduced in the same breath. The fee is still read from the
               Portal and still shown on the review step, where a number is what
               the reader is there for. */}
-          <h3 className="mb-6 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Allocation</h3>
+          <h3 className="mb-6 text-[11px] uppercase tracking-[0.09em] text-gold">Allocation</h3>
 
           <div className="flex flex-col-reverse gap-8 sm:flex-row sm:items-center">
             <div className="flex-1 space-y-6">
@@ -1299,7 +1299,7 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
               href={explorer}
               target="_blank"
               rel="noreferrer noopener"
-              className={`text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+              className={`text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
             >
               View the transaction
             </a>
@@ -1321,7 +1321,7 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
             href={explorer}
             target="_blank"
             rel="noreferrer noopener"
-            className={`mt-3 block text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+            className={`mt-3 block text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
           >
             View the transaction
           </a>
@@ -1342,7 +1342,7 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
           href={explorer}
           target="_blank"
           rel="noreferrer noopener"
-          className={`mt-3 block text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+          className={`mt-3 block text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
         >
           View the transaction
         </a>
@@ -1371,7 +1371,7 @@ function Section({step, title, children}: {step: string; title: string; children
     <section className="rounded-card border border-line bg-card px-6 py-6">
       <div className="mb-5 flex items-baseline gap-3">
         <h2 className="font-display text-[21px] leading-none text-bone">{title}</h2>
-        <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold-lo">{step}</span>
+        <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold">{step}</span>
       </div>
       {children}
     </section>
@@ -1573,7 +1573,7 @@ function AllocationDonut({alloc, total}: {alloc: Alloc; total: number}) {
         >
           {total}%
         </div>
-        <div className="mt-1.5 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Allocated</div>
+        <div className="mt-1.5 text-[10px] uppercase tracking-[0.09em] text-gold">Allocated</div>
       </div>
     </div>
   );

@@ -110,7 +110,7 @@ function ChangeValue({bps}: {bps: number}) {
 function LeftTheCurveRow() {
   return (
     <div>
-      {/* text-gold, not text-gold-lo. gold-lo is #7C3AED in BOTH themes by
+      {/* text-gold, never gold-lo as ink. gold-lo is #7C3AED in BOTH themes by
           design, and on the dark card ground it measures 2.53:1, which fails AA
           outright at 10px. This label sits in the same slot as ProgressBar's,
           which was corrected at the same time, so the two card states cannot end

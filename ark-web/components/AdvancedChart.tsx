@@ -860,7 +860,7 @@ export function AdvancedChart({
               href={explorerUrl}
               target="_blank"
               rel="noreferrer noopener"
-              className="text-gold-lo transition-colors hover:text-gold-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+              className="text-gold transition-colors hover:text-gold-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
             >
               Full chart on GMGN
             </a>

@@ -41,7 +41,7 @@ export function ProgressBar({
   return (
     <div>
       <div className="flex items-baseline justify-between mb-1.5">
-        {/* text-gold, not text-gold-lo. gold.lo is #7C3AED in BOTH themes by
+        {/* text-gold, never gold-lo as ink. gold.lo is #7C3AED in BOTH themes by
             design, and against the dark card this label sits on it measures
             2.53:1 - a fail at any size, and this is 10px. gold is the drop-in at
             5.29:1 dark and 7.10:1 light. The fill below is unchanged: it is a
