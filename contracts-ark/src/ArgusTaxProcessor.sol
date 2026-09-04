@@ -90,6 +90,28 @@ contract ArgusTaxProcessor is IArgusTaxProcessor, ReentrancyGuard {
 
     // ------------------------------------------------------------- lifecycle --
 
+    /// @dev Locks the implementation, the same way {ArgusTaxToken} and
+    ///      {ArgusFeeLocker} lock theirs. A clone gets fresh storage and
+    ///      initializes normally; the implementation itself can never be
+    ///      initialized, so nobody can claim the address every clone points at.
+    ///
+    ///      This one is not merely tidiness, and the difference is worth naming
+    ///      because the argument for leaving it out was that a clone never reads
+    ///      the implementation's storage - which is true, and is not the whole
+    ///      story. {initialize} writes `token`, and {uniswapV3SwapCallback}
+    ///      authorises its caller by asking `token` for its `mainPool`. A
+    ///      stranger who initialized the implementation would therefore own that
+    ///      pointer, name their own contract as the pool, and be paid an amount
+    ///      they also chose out of the implementation's native balance - which on
+    ///      Arc IS its USDC balance. Nothing routes money to an implementation
+    ///      address on purpose, but a mistyped `cast send` or a swept dust
+    ///      transfer is enough, and until this constructor existed that money was
+    ///      takeable in full by whoever claimed the address first. Proven both
+    ///      ways in `test/unit/ImplementationLock.t.sol`.
+    constructor() {
+        _initialized = true;
+    }
+
     /// @param token_ the ArgusTaxToken clone this processor serves
     /// @param dividendTracker_ the ArgusDividendTracker clone
     /// @param treasury_ the Argus treasury, which receives the protocol fee

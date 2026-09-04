@@ -152,18 +152,49 @@ contract ArgusPortalLaunchTest is ArcPoolFixture {
     ///      has never existed. So this mirrors `_grindSalt` at `tries == 0` and
     ///      the assertion in {_launch} pins that they agreed.
     function _saltFor(bool wantTokenIsToken0) internal view returns (bytes32) {
+        return _nthSaltFor(wantTokenIsToken0, 0);
+    }
+
+    /// @dev The `skip`-th such salt, for a test that launches more than once.
+    ///      Re-using one salt does not collide loudly: the Portal's grind walks
+    ///      past the occupied address to the next candidate, and that one lands
+    ///      on whichever side of `0x3600` it happens to fall - so a second launch
+    ///      from the same salt would fail the ordering assertion below at random
+    ///      rather than deterministically.
+    function _nthSaltFor(bool wantTokenIsToken0, uint256 skip) internal view returns (bytes32) {
+        uint256 found;
         for (uint256 i; i < 4_000; ++i) {
             bytes32 userSalt = bytes32(i);
             bytes32 tokenSalt = bytes32(uint256(keccak256(abi.encode(creator, userSalt))));
             address predicted = Clones.predictDeterministicAddress(tokenImpl, tokenSalt, address(portal));
-            if ((uint160(predicted) < uint160(Arc.USDC)) == wantTokenIsToken0) return userSalt;
+            if ((uint160(predicted) < uint160(Arc.USDC)) == wantTokenIsToken0) {
+                if (found == skip) return userSalt;
+                ++found;
+            }
         }
         revert("no salt lands that ordering");
     }
 
     function _launch(bool tokenIsToken0, uint256 devBuyNative18) internal returns (address token) {
-        bytes32 salt = _saltFor(tokenIsToken0);
-        if (devBuyNative18 != 0) fundNative18(creator, devBuyNative18);
+        return _launchNth(tokenIsToken0, devBuyNative18, 0);
+    }
+
+    function _launchNth(bool tokenIsToken0, uint256 devBuyNative18, uint256 skip)
+        internal
+        returns (address token)
+    {
+        bytes32 salt = _nthSaltFor(tokenIsToken0, skip);
+        if (devBuyNative18 != 0) {
+            // {ArcPoolFixture-fundNative18} refuses an amount that is not a 1e12
+            // multiple, on the ground that an actor holding an unrepresentable
+            // balance breaks `balance == balanceOf * 1e12` for that actor. True,
+            // and the sub-unit dev buy in {_assertDevBuyBottomEdge} is precisely
+            // the case under test - so it is dealt raw, and only there. It never
+            // crosses the ERC-20 view: an amount that small is refunded natively
+            // without a swap being attempted at all.
+            if (ArgusUnits.isRepresentable(devBuyNative18)) fundNative18(creator, devBuyNative18);
+            else vm.deal(creator, devBuyNative18);
+        }
         vm.prank(creator);
         token = portal.launch{value: devBuyNative18}(_params(), _meta(), salt);
         assertEq(uint160(token) < uint160(Arc.USDC), tokenIsToken0, "launch landed the wrong side of USDC");
@@ -383,5 +414,117 @@ contract ArgusPortalLaunchTest is ArcPoolFixture {
 
         // A dev buy may never carry a launch past its own bond milestone.
         assertFalse(portal.bondable(token), "the dev buy bonded the launch in its own transaction");
+    }
+
+    /// @notice Stray quote sitting on the Portal is stuck there, and a launch
+    ///         running around it neither spends it nor hands it to anyone.
+    ///
+    /// @dev NO CODE CHANGE BEHIND THIS ONE. Audit finding L-6 was that the
+    ///      closing comment in `ArgusPortal.sol` claimed there was "never a
+    ///      balance to sweep" and then described, one sentence later, how one
+    ///      arrives: on Arc an ERC-20 `transfer` on `0x3600` credits the native
+    ///      balance without invoking any code, so no `receive()` is needed and
+    ///      none would have helped. The comment is now honest about it, and this
+    ///      test is what stops the honest version from drifting back.
+    ///
+    ///      Two claims, and they are separate. STUCK: nothing sweeps, so the
+    ///      balance is exactly what it was afterwards. NOT STEALABLE: the dev buy
+    ///      refunds `msg.value` minus what the pool took, sized from the caller's
+    ///      own send rather than from `address(this).balance`, so a creator who
+    ///      sends $20 gets their own change and not a cent of the stray - and the
+    ///      swap callback, the only other path that pays out, is shut whenever a
+    ///      launch is not on the stack.
+    function test_StrayNativeOnThePortalIsStuckButNotStealable() public {
+        uint256 stray = 5_000e18; // $5,000 that nothing here put there
+        vm.deal(address(portal), stray);
+
+        uint256 sent = 20e18;
+        address token = _launch(true, sent);
+        (,,, address pool,,) = _launchOf(token);
+
+        uint256 spent = sent - creator.balance;
+        assertGt(spent, 0, "the dev buy did not happen, so this proves nothing");
+        assertEq(pool.balance, spent, "the pool received something other than the creator's spend");
+        assertLe(creator.balance, sent, "the creator was refunded more than they sent");
+        assertEq(address(portal).balance, stray, "the launch moved the stray balance");
+
+        // The other payout path, with no launch on the stack.
+        vm.prank(creator);
+        vm.expectRevert(ArgusPortal.UnexpectedCallback.selector);
+        portal.uniswapV3SwapCallback(int256(1), int256(0), "");
+        assertEq(address(portal).balance, stray, "the callback moved the stray balance");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                    THE DEV BUY'S BOTTOM EDGE (AUDIT L-5)
+    //////////////////////////////////////////////////////////////*/
+
+    function test_DevBuy_TinyAmountsNeverRevertTheLaunch_TokenIsToken0() public {
+        _assertDevBuyBottomEdge(true);
+    }
+
+    function test_DevBuy_TinyAmountsNeverRevertTheLaunch_TokenIsToken1() public {
+        _assertDevBuyBottomEdge(false);
+    }
+
+    /// @dev A SWEEP RATHER THAN A POINT, and the reason is that the defect was
+    ///      one unit wide. Audit finding L-5: a dev buy of exactly 1e12 wei - one
+    ///      unit of the 6dp view - reverted the ENTIRE launch, while 1e11 was
+    ///      refunded cleanly, because Uniswap takes its fee off the input before
+    ///      swapping and on the 1% tier that leaves a single unit with nothing to
+    ///      trade. The pool returned no token, the Portal read a zero token delta
+    ///      as a mispriced pool, and a creator who typed one too few zeroes lost
+    ///      the launch after paying the gas for the clones, the pool and the mint.
+    ///
+    ///      Testing 1e12 alone would pass on a fix that stopped one unit short of
+    ///      the real boundary, so the top half of the sweep is the discriminating
+    ///      part: 2e12 is the smallest input the pool can actually fill, and it
+    ///      must BUY rather than be refunded. If a future change widens the dust
+    ///      window past what the fee arithmetic justifies, those two go red while
+    ///      the bottom two stay green.
+    ///
+    ///      1e11 is the control on the other side. It was refunded before the fix
+    ///      and after it, so a sweep in which everything merely "does not revert"
+    ///      is not evidence of anything - which is why each case asserts where
+    ///      the money went rather than that the call returned.
+    function _assertDevBuyBottomEdge(bool tokenIsToken0) internal {
+        _assertDevBuyRefundedWhole(tokenIsToken0, 0, 1e11);
+        _assertDevBuyRefundedWhole(tokenIsToken0, 1, 1e12);
+        _assertDevBuyFilled(tokenIsToken0, 2, 2e12);
+        _assertDevBuyFilled(tokenIsToken0, 3, 3e12);
+    }
+
+    /// @dev Too small to buy anything, so it must come back whole and the launch
+    ///      must otherwise be an ordinary launch.
+    function _assertDevBuyRefundedWhole(bool tokenIsToken0, uint256 skip, uint256 sent) internal {
+        // The funding helper SETS the creator's balance to `sent`, so what they
+        // hold afterwards is the refund and nothing else.
+        address token = _launchNth(tokenIsToken0, sent, skip);
+        (,,, address pool,,) = _launchOf(token);
+
+        assertEq(creator.balance, sent, "a dev buy too small to fill was not refunded whole");
+        assertEq(IERC20(token).balanceOf(creator), 0, "an unfillable dev buy delivered tokens");
+        assertEq(pool.balance, 0, "the pool took quote for a dev buy it could not fill");
+        assertEq(address(portal).balance, 0, "the Portal kept the refund");
+
+        // The launch itself is intact: the point of the fix is that the creator
+        // still gets a token, not merely that the call returned.
+        assertTrue(ArgusTaxToken(payable(token)).graduated(), "the launch did not complete");
+        assertApproxEqRel(IERC20(token).balanceOf(pool), SUPPLY, 1e15, "the curve was not seeded");
+    }
+
+    /// @dev The smallest inputs that DO fill. These are what stops the dust
+    ///      window from being widened into a free "your dev buy silently did
+    ///      nothing".
+    function _assertDevBuyFilled(bool tokenIsToken0, uint256 skip, uint256 sent) internal {
+        address token = _launchNth(tokenIsToken0, sent, skip);
+        (,,, address pool,,) = _launchOf(token);
+
+        uint256 spent = sent - creator.balance;
+        assertGt(spent, 0, "the smallest fillable dev buy spent nothing");
+        assertGt(IERC20(token).balanceOf(creator), 0, "the smallest fillable dev buy delivered nothing");
+        assertEq(pool.balance, spent, "the pool did not receive what the creator spent");
+        assertEq(address(portal).balance, 0, "the Portal kept quote");
+        assertDecimalViewsAgree(pool);
     }
 }

@@ -280,6 +280,22 @@ abstract contract InertTracker is IArgusDividendTracker {
     function isExcluded(address) external view virtual returns (bool) {
         return false;
     }
+
+    function claim(address) external virtual returns (uint256) {
+        return 0;
+    }
+
+    function claimTo(address) external virtual returns (uint256) {
+        return 0;
+    }
+
+    function flushBank() external virtual returns (uint256) {
+        return 0;
+    }
+
+    function reclaimStranded(address) external virtual returns (uint256, uint256) {
+        return (0, 0);
+    }
 }
 
 /// @notice A tracker whose `setShare` always reverts.

@@ -140,6 +140,12 @@ contract ArgusPortal is ReentrancyGuard {
     uint24 public constant POOL_FEE = 10_000;
     int24 public constant TICK_SPACING = 200;
 
+    /// @dev Uniswap's fee denominator: a tier is parts per million, so
+    ///      {POOL_FEE} of 10000 is 1%. Named here because {_devBuy} has to
+    ///      reproduce the pool's own "take the fee off the input first" step to
+    ///      know whether a buy can buy anything at all.
+    uint256 private constant FEE_DENOM = 1e6;
+
     /// @dev The widest ticks that are multiples of {TICK_SPACING}. The raw
     ///      +/-887272 bounds are NOT multiples of 200 and the position manager
     ///      rejects them outright.
@@ -668,6 +674,26 @@ contract ArgusPortal is ReentrancyGuard {
         (uint256 spendableNative18,) = ArgusUnits.splitDust(sentNative18);
         uint256 amountUsdc6 = ArgusUnits.toUsdc6(spendableNative18);
 
+        // A DEV BUY THIS SMALL IS DUST, NOT A BUY, AND IT USED TO REVERT THE
+        // WHOLE LAUNCH. Uniswap takes its fee off the input BEFORE swapping -
+        // `amountRemainingLessFee = mulDiv(amountIn, 1e6 - fee, 1e6)` in
+        // `SwapMath.computeSwapStep` - so on the 1% tier an input of exactly one
+        // 6dp unit floors to zero there: the pool moves no price, returns no
+        // token, and keeps the unit as fee. `tokenDelta` then comes back zero,
+        // the sanity check below reads that as "this is not the pool we think it
+        // is" and reverts, and the creator loses a launch they have already paid
+        // the gas to reach - at a rounding boundary exactly one unit wide, since
+        // 1e11 wei was already refunded cleanly and 1e12 was not. Audit finding
+        // L-5, 2026-09-03.
+        //
+        // Folded into the dust path rather than rejected with an error of its
+        // own, because it IS the dust path: the sub-1e12 remainder and this are
+        // both amounts that cannot buy anything, and both are now refunded whole
+        // below. The condition is the pool's own arithmetic rather than a chosen
+        // minimum, so it stays exact if the tier ever changes rather than
+        // becoming a stale magic number.
+        if (Math.mulDiv(amountUsdc6, FEE_DENOM - POOL_FEE, FEE_DENOM) == 0) amountUsdc6 = 0;
+
         if (amountUsdc6 != 0) {
             // Bounded by the bond tick, so a dev buy can never carry a launch
             // past its own milestone in the transaction that created it.
@@ -725,9 +751,11 @@ contract ArgusPortal is ReentrancyGuard {
             sentNative18 -= ArgusUnits.toNative18(spentUsdc6);
         }
 
-        // Whatever the pool did not take, including the sub-1e12 remainder that
-        // could never have been spent. A creator who cannot receive their own
-        // refund gets a reverted launch rather than a silent donation.
+        // Whatever the pool did not take, including everything that could never
+        // have been spent: the sub-1e12 remainder, and an amount the fee alone
+        // would have consumed. Both leave `sentNative18` at the full `msg.value`
+        // and come back whole. A creator who cannot receive their own refund
+        // gets a reverted launch rather than a silent donation.
         if (sentNative18 != 0) {
             (bool ok,) = msg.sender.call{value: sentNative18}("");
             if (!ok) revert RefundFailed();
@@ -974,11 +1002,34 @@ contract ArgusPortal is ReentrancyGuard {
         return q * spacing;
     }
 
-    // NO `receive()`, deliberately. Quote reaches this contract exactly one way -
-    // as `msg.value` on {launch} - and leaves again in the same transaction as
-    // either a dev buy or a refund. Nothing else here is payable, so there is
-    // never a balance to sweep and therefore never a sweep function to argue
-    // about. On Arc a stray ERC-20 USDC `transfer` in would credit the native
-    // balance without invoking any code, so a `receive()` would not have caught
-    // that case anyway.
+    // NO `receive()`, deliberately, and NO SWEEP - which means stray quote that
+    // reaches this contract is stuck here forever. Said plainly because the
+    // version of this note that stood until audit finding L-6 claimed there was
+    // "never a balance to sweep" and then, one sentence later, described exactly
+    // how one arrives.
+    //
+    // Through CODE the quote path is closed: it enters as `msg.value` on
+    // {launch} and leaves in the same transaction as either a dev buy or a
+    // refund, and nothing else here is payable, so a `receive()` would add a
+    // door rather than close one. What that does not cover is balance arriving
+    // without any code running - an ERC-20 `transfer` on `0x3600`, which on Arc
+    // credits the native balance directly, plus the usual `selfdestruct` and
+    // block-reward routes. A `receive()` would not have seen any of those
+    // either; the difference is only that they are now admitted.
+    //
+    // Stuck, not stealable, and the two were checked separately.
+    // `_expectedPoolCallback` is non-zero only around the one swap on the pool
+    // this contract created in the same call, `owed` on an exact-input swap is
+    // bounded by the amount the caller themselves sent, and the refund pays
+    // `sentNative18`, which is `msg.value` minus what the pool took. No path
+    // sizes a payment off `address(this).balance`.
+    //
+    // A permissionless sweep to the treasury was considered and declined. It
+    // would be reachable by reentering from inside the refund's
+    // `msg.sender.call` in {_devBuy}, where the balance still holds the caller's
+    // own pending refund, so it would need the reentrancy guard merely to be
+    // safe - a new function, a new failure mode, and a standing argument about
+    // who may call it, to recover an amount that only appears by mistake. The
+    // absence of privileged functions is this contract's whole security
+    // argument, and it is worth more than the dust.
 }

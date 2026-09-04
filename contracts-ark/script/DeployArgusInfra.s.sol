@@ -237,11 +237,27 @@ contract DeployArgusInfra is Script {
     ///      deploy one" env surface is a straightforward way to wire a Portal to
     ///      an implementation nobody looked at.
     ///
-    ///      The implementations themselves are never initialized. An
-    ///      implementation sitting uninitialized is harmless in a way a CLONE is
-    ///      not: the Portal only ever `delegatecall`s into it, so its own storage
-    ///      is never read by anything. A stranger may initialize these and it
-    ///      changes nothing about any launch.
+    ///      The implementations themselves are never initialized, and the claim
+    ///      that used to stand here - that a stranger may initialize them and it
+    ///      "changes nothing" - was too wide. Audit finding L-4, 2026-09-03.
+    ///
+    ///      What is true unconditionally is the LAUNCH half: a clone gets its own
+    ///      storage and the Portal only ever `delegatecall`s the implementation,
+    ///      so no launch reads implementation storage and no launch is affected
+    ///      by who owns it. What is not true is that the implementation address
+    ///      itself is inert. {ArgusTaxToken}, {ArgusFeeLocker} and, since L-4,
+    ///      {ArgusTaxProcessor} each lock theirs in a constructor, and the
+    ///      processor is why: its `initialize` writes the `token` pointer that
+    ///      `uniswapV3SwapCallback` authorises callers against, so a stranger who
+    ///      claimed it could name their own contract the pool and take any native
+    ///      that had landed on the implementation. It is locked now.
+    ///      {ArgusDividendTracker} is still unlocked, and is claimable by anyone
+    ///      the moment this script returns - harmless as far as anyone has shown,
+    ///      because a claimed tracker's payouts are bounded by the deposits the
+    ///      claimer themselves made and cannot reach a stray balance
+    ///      (`test_unlockedTrackerImplementationCannotReachStrayNative`), but
+    ///      that is a narrower statement than "changes nothing" and it is the
+    ///      only one this comment should be making.
     function _deploy(Config memory c) internal returns (Deployed memory d) {
         d.tokenImpl = address(new ArgusTaxToken());
         d.processorImpl = address(new ArgusTaxProcessor());

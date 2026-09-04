@@ -52,6 +52,50 @@ interface IArgusDividendTracker {
         external
         returns (uint256 paidNative18, uint256 skipped);
 
+    /// @notice Full-gas pull for one holder. Permissionless: the caller pays the
+    ///         gas, `user` receives the dividends.
+    /// @dev Listed here because the four functions above are ALL stipend-capped,
+    ///      and an integrator reading only those concludes that a contract holder
+    ///      whose `receive()` costs more than 30k can never be paid. It can: this
+    ///      is the path that pays it, and it is the reason the cap on the others
+    ///      is safe to keep. Reverts rather than parking, so a caller who asked
+    ///      for one payout is told when it failed.
+    function claim(address user) external returns (uint256 amountNative18);
+
+    /// @notice Send YOUR OWN settled dividends to an address you nominate.
+    /// @dev Callable only by the holder the dividends belong to, and it moves
+    ///      only value already settled to that holder - it cannot redirect anyone
+    ///      else's, and it cannot change where future dividends accrue. The exit
+    ///      for a holder that can SIGN but cannot RECEIVE, which on Arc means one
+    ///      caught by the node-level blocklist on native transfers. Repeatable,
+    ///      not a one-time reassignment.
+    function claimTo(address destination) external returns (uint256 amountNative18);
+
+    /// @notice Release a banked deposit to the current shareholders without
+    ///         waiting for another deposit to arrive.
+    /// @dev A deposit that lands with nobody eligible is BANKED, and the bank is
+    ///      released only once enough of the supply is in eligible hands or the
+    ///      hold window has lapsed. Both of those used to be evaluated solely on
+    ///      the arrival of a further deposit, which made the bank conditionally
+    ///      unreachable. Permissionless, pays the caller nothing beyond its own
+    ///      pro-rata share, and reverts when there is nothing banked, nobody
+    ///      eligible, or the release conditions are not yet met.
+    function flushBank() external returns (uint256 releasedNative18);
+
+    /// @notice Recover dividends owed to a CONTRACT that can neither receive
+    ///         native nor call anything - a secondary pool, an escrow, a
+    ///         receiverless vault.
+    /// @dev Two-phase and permissionless. Each call attempts a full-gas payout to
+    ///      `user`: if that succeeds the holder is simply paid and nothing is
+    ///      reclaimed. Only a holder that fails that attempt TWICE, a grace window
+    ///      apart, has its settled dividends folded back into the accumulator for
+    ///      the remaining shareholders and is removed from the denominator so it
+    ///      cannot strand more. Never callable against an EOA - an EOA can sign
+    ///      {claimTo} - and it moves nothing to the caller.
+    function reclaimStranded(address user)
+        external
+        returns (uint256 paidNative18, uint256 redistributedNative18);
+
     function totalShares() external view returns (uint256);
 
     function shareOf(address user) external view returns (uint256);

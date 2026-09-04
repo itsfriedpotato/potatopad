@@ -67,6 +67,15 @@ contract DeployArgus is Script {
     address internal constant NPM = 0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377;
     uint24 internal constant FEE_1PCT = 10_000;
 
+    /// @dev A HAND COPY of `ArgusTaxProcessor.MAX_ARK_FEE_BPS`, which is
+    ///      `internal` and so cannot be read from here - the same arrangement,
+    ///      and the same warning, as `DeployArgusInfra.MAX_ARK_FEE_BPS`. The
+    ///      processor checks its own copy in `initialize`, so drift costs a
+    ///      revert halfway through a broadcast rather than a clone above the
+    ///      ceiling. If you change it there, change it here; the compiler will
+    ///      not tell you.
+    uint256 internal constant MAX_ARK_FEE_BPS = 1_000;
+
     /// @dev Full range, snapped to the 1% tier's spacing of 200. The raw
     ///      +/-887272 bounds are not multiples of 200 and the NPM rejects them.
     int24 internal constant MIN_FULL_TICK = -887_200;
@@ -97,7 +106,7 @@ contract DeployArgus is Script {
         p.name = vm.envOr("ARK_TOKEN_NAME", _randomLabel(1, 8));
         p.symbol = vm.envOr("ARK_TOKEN_SYMBOL", _randomLabel(2, 5));
         p.supply = vm.envOr("ARK_TOTAL_SUPPLY", uint256(1_000_000_000e18));
-        p.argusFeeBps = uint16(vm.envOr("ARK_FEE_BPS", uint256(100))); // 1%
+        p.argusFeeBps = _envU16("ARK_FEE_BPS", 100, MAX_ARK_FEE_BPS); // 1%
         p.treasury = vm.envOr("ARK_TREASURY", p.deployer);
 
         // Seeding. Tokens are 18dp; USDC is the 6dp view. Getting these two
@@ -111,15 +120,73 @@ contract DeployArgus is Script {
         p.skipLpMint = vm.envOr("ARK_SKIP_LP_MINT", true);
 
         p.cfg = TaxConfig({
-            buyTaxBps: uint16(vm.envOr("ARK_BUY_TAX_BPS", uint256(500))),
-            sellTaxBps: uint16(vm.envOr("ARK_SELL_TAX_BPS", uint256(500))),
-            creatorBps: uint16(vm.envOr("ARK_CREATOR_BPS", uint256(3_000))),
-            burnBps: uint16(vm.envOr("ARK_BURN_BPS", uint256(2_000))),
-            dividendBps: uint16(vm.envOr("ARK_DIVIDEND_BPS", uint256(5_000))),
+            buyTaxBps: _envU16("ARK_BUY_TAX_BPS", 500, ArgusConstants.MAX_TAX_BPS),
+            sellTaxBps: _envU16("ARK_SELL_TAX_BPS", 500, ArgusConstants.MAX_TAX_BPS),
+            creatorBps: _envU16("ARK_CREATOR_BPS", 3_000, ArgusConstants.BPS),
+            burnBps: _envU16("ARK_BURN_BPS", 2_000, ArgusConstants.BPS),
+            dividendBps: _envU16("ARK_DIVIDEND_BPS", 5_000, ArgusConstants.BPS),
             creatorWallet: vm.envOr("ARK_CREATOR_WALLET", p.deployer),
-            taxDuration: uint32(vm.envOr("ARK_TAX_DURATION", uint256(0))),
-            minimumShareBalance: uint96(vm.envOr("ARK_MIN_SHARE", uint256(0)))
+            taxDuration: _envU32("ARK_TAX_DURATION", 0),
+            minimumShareBalance: _envU96("ARK_MIN_SHARE", 0)
         });
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                            ENV, NARROWED SAFELY
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev Every numeric above arrives from `vm.envOr` as a uint256 and is
+    ///      stored somewhere narrower, and an unchecked cast truncates modulo the
+    ///      destination width IN SILENCE. Audit finding L-9, 2026-09-03, and none
+    ///      of it is theoretical: `ARK_BUY_TAX_BPS=66036` used to cast to 500 and
+    ///      launch a 5% tax nobody asked for, `ARK_TAX_DURATION=4294967296` cast
+    ///      to 0, which is the encoding for "this tax is PERMANENT", and
+    ///      `ARK_MIN_SHARE` truncated at 96 bits with nothing downstream to
+    ///      notice. Every one of those becomes an immutable on-chain parameter of
+    ///      a real token, with no setter and no owner to correct it.
+    ///
+    ///      This is the same hazard `DeployArgusInfra._checkBps` exists for, and
+    ///      the shape is copied from it rather than reinvented: bound the value,
+    ///      THEN narrow it. Since every `max` reaching {_checkBound} is at most
+    ///      the destination type's own maximum, the require IS the truncation
+    ///      guard, and deleting it makes all three casts below unsound.
+    ///
+    ///      Split from the readers so a test can reach it WITHOUT `vm.setEnv`,
+    ///      for the reason recorded at `DeployArgusInfra._checkBps`: forge runs
+    ///      suites concurrently in one process and they share one environment, so
+    ///      an env-driven test of this rule passes alone and fails at random in
+    ///      the full run.
+    function _checkBound(string memory key, uint256 raw, uint256 max) internal pure returns (uint256) {
+        require(raw <= max, string.concat(key, " is above its maximum of ", vm.toString(max)));
+        return raw;
+    }
+
+    /// @dev `max` is the SEMANTIC ceiling, which for all five of these is well
+    ///      inside uint16: the two tax rates cannot exceed
+    ///      {ArgusConstants-MAX_TAX_BPS}, the three allocation shares cannot
+    ///      exceed {ArgusConstants-BPS}, and the protocol fee cannot exceed
+    ///      {MAX_ARK_FEE_BPS}. Checking the semantic bound before the cast is
+    ///      therefore also the truncation guard.
+    function _envU16(string memory key, uint256 def, uint256 max) internal view returns (uint16) {
+        // casting to 'uint16' is safe because `raw <= max` was just checked and
+        // every `max` this is called with is at most 10000.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint16(_checkBound(key, vm.envOr(key, def), max));
+    }
+
+    /// @dev No semantic ceiling on either of the two below, deliberately. A tax
+    ///      duration of 136 years and a dust filter of 7.9e28 tokens are both
+    ///      legal, if strange, and inventing a limit here would be policy this
+    ///      script has no standing to set. The bound is the destination type and
+    ///      nothing more, so what these catch is exactly the silent wrap.
+    function _envU32(string memory key, uint256 def) internal view returns (uint32) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint32(_checkBound(key, vm.envOr(key, def), type(uint32).max));
+    }
+
+    function _envU96(string memory key, uint256 def) internal view returns (uint96) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint96(_checkBound(key, vm.envOr(key, def), type(uint96).max));
     }
 
     /// @dev Results live in a memory struct for the same reason the inputs do:

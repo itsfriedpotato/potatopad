@@ -5,7 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {DeployArgus} from "../../script/DeployArgus.s.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
-import {TaxConfig} from "../../src/types/ArgusTypes.sol";
+import {ArgusConstants, TaxConfig} from "../../src/types/ArgusTypes.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 import {RawPoolSwapper} from "../utils/Fixtures.sol";
@@ -40,6 +40,15 @@ contract DeployArgusHarness is DeployArgus {
 
     function readParams() external view returns (Params memory) {
         return _readParams();
+    }
+
+    /// @dev The env truncation guard, reachable WITHOUT `vm.setEnv`. Same
+    ///      arrangement, for the same reason, as
+    ///      {DeployArgusInfraHarness-checkBps}: forge shares one process
+    ///      environment across concurrently running suites, so an env-driven test
+    ///      of this rule passes alone and fails at random in the full run.
+    function checkBound(string memory key, uint256 raw, uint256 max) external pure returns (uint256) {
+        return _checkBound(key, raw, max);
     }
 
     function priceFor(address token, uint256 tokenAmount18, uint256 usdcAmount6)
@@ -234,13 +243,100 @@ contract DeployArgusScriptTest is ArcPoolFixture {
 
     /// @dev Random is the DEFAULT, not the only option: a real launch still needs
     ///      to name itself.
+    /// @dev THE ONLY TEST IN THIS FILE THAT TOUCHES THE ENVIRONMENT, and since
+    ///      audit finding L-9 it carries two claims rather than one. They share a
+    ///      function because `vm.setEnv` cannot be scoped or undone: a second
+    ///      env-driven test setting `ARK_TAX_DURATION` out of range left THIS one
+    ///      reading the out-of-range value and going red, which is the concrete
+    ///      form of the hazard `DeployArgusInfra._checkBps` records. One
+    ///      function, one order, fixed by the compiler.
+    ///
+    ///      The second claim is that `_readParams` is actually WIRED to
+    ///      {DeployArgus-_checkBound}. The refusal tests below reach that guard
+    ///      directly and would all still pass if every call to it were deleted
+    ///      from `_readParams`; this is the one that would not.
     function test_envStillOverridesTheRandomLabels() public {
         vm.setEnv("ARK_TOKEN_NAME", "The Argus");
         vm.setEnv("ARK_TOKEN_SYMBOL", "ARK");
         DeployArgus.Params memory p = harness.readParams();
         assertEq(p.name, "The Argus");
         assertEq(p.symbol, "ARK");
+
+        // 2**32, which is 0 in uint32 - and 0 is not "no duration", it is the
+        // encoding for a tax that runs FOREVER. The truncation inverted the
+        // operator's intent rather than approximating it, nothing downstream
+        // checked the value, and there is no owner who could correct it after
+        // the launch.
+        vm.setEnv("ARK_TAX_DURATION", "4294967296");
+        (bool ok, bytes memory ret) = address(harness).call(abi.encodeWithSignature("readParams()"));
+        assertFalse(ok, "readParams truncated a duration into 'permanent' without complaint");
+        assertTrue(_mentions(ret, "ARK_TAX_DURATION"), "the refusal did not name the variable");
+
+        // Restored to a legal value that is neither the default nor plausible by
+        // accident, so reading it back is evidence the variable was consulted
+        // rather than that the field happened to be zero.
+        vm.setEnv("ARK_TAX_DURATION", "4294967295");
+        p = harness.readParams();
+        assertEq(uint256(p.cfg.taxDuration), 4_294_967_295, "ARK_TAX_DURATION did not land in taxDuration");
+
+        vm.setEnv("ARK_TAX_DURATION", "0");
     }
+
+    /// @dev Substring search over the revert data, so the assertion is on the
+    ///      message the operator will read rather than on a selector. Copied from
+    ///      `DeployArgusInfraScript.t.sol`, which needs the same thing.
+    function _mentions(bytes memory haystack, string memory needle) internal pure returns (bool) {
+        bytes memory n = bytes(needle);
+        if (n.length == 0 || haystack.length < n.length) return false;
+
+        for (uint256 i = 0; i + n.length <= haystack.length; i++) {
+            bool hit = true;
+            for (uint256 j = 0; j < n.length; j++) {
+                if (haystack[i + j] != n[j]) {
+                    hit = false;
+                    break;
+                }
+            }
+            if (hit) return true;
+        }
+        return false;
+    }
+
+    /* ------------------------- audit finding L-9 -------------------------- */
+
+    /// @dev THE CASE THAT MOTIVATES THE GUARD, and it is nastier than an
+    ///      out-of-range value because the result is PLAUSIBLE. 66036 is 500 in
+    ///      uint16, so an operator who typed an extra digit used to get a token
+    ///      launched at a 5% buy tax, permanently, with nothing anywhere
+    ///      reporting that the value it used was not the value they gave. The
+    ///      token's own ceiling never fires: 500 is a legal rate.
+    function test_envBoundRefusesATaxRateThatWouldTruncateToAPlausibleOne() public {
+        vm.expectRevert(bytes("ARK_BUY_TAX_BPS is above its maximum of 1000"));
+        harness.checkBound("ARK_BUY_TAX_BPS", 66_036, ArgusConstants.MAX_TAX_BPS);
+    }
+
+    /// @dev The one with no downstream check at all. 2**32 is 0 in uint32, and 0
+    ///      is not "no duration", it is the encoding for a tax that runs FOREVER
+    ///      - so the truncation inverts the operator's intent rather than
+    ///      approximating it, and there is no owner who could correct it
+    ///      afterwards.
+    function test_envBoundRefusesADurationThatWouldWrapToPermanent() public {
+        vm.expectRevert(bytes("ARK_TAX_DURATION is above its maximum of 4294967295"));
+        harness.checkBound("ARK_TAX_DURATION", 4_294_967_296, type(uint32).max);
+    }
+
+    /// @dev In range, and narrowed without loss, on each of the three widths the
+    ///      script uses. The refusals above pass trivially if the guard refuses
+    ///      everything.
+    function test_envBoundAcceptsValuesInRange() public view {
+        assertEq(harness.checkBound("ARK_BUY_TAX_BPS", 500, ArgusConstants.MAX_TAX_BPS), 500);
+        assertEq(harness.checkBound("ARK_CREATOR_BPS", 10_000, ArgusConstants.BPS), 10_000);
+        assertEq(harness.checkBound("ARK_TAX_DURATION", 4_294_967_295, type(uint32).max), 4_294_967_295);
+        assertEq(
+            harness.checkBound("ARK_MIN_SHARE", type(uint96).max, type(uint96).max), uint256(type(uint96).max)
+        );
+    }
+
 
     /* ------------------------- audit finding H-1 -------------------------- */
 

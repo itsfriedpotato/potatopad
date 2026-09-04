@@ -78,15 +78,60 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///      every 0.506s, so any block count carried over from another chain
     ///      means something very different here.
     ///
-    ///      Residual, stated rather than hidden: once the window lapses a small
-    ///      holder can still take the bank. That is the price of guaranteeing the
-    ///      value is never locked, and it only applies to a token that failed to
-    ///      distribute 0.1% of supply in a week.
+    ///      This comment used to claim the expiry guarantees "the value is never
+    ///      locked", and the 2026-09-03 audit was right that it did not.
+    ///      {_deposit} returns on its `supply == 0` branch BEFORE reaching
+    ///      {_bankReleasable}, so while nobody clears the dust filter the clock
+    ///      cannot even be read; and once somebody does clear it, the release
+    ///      still waits on a FURTHER deposit arriving, which on a token whose tax
+    ///      has stopped flowing may never happen. {flushBank} is what closes
+    ///      both halves: it evaluates this same rule on demand, so the exit no
+    ///      longer depends on a depositor showing up.
+    ///
+    ///      What the expiry costs, stated precisely rather than softened, because
+    ///      the softened version is what made the old comment wrong. The 0.1%
+    ///      floor is not a fairness guarantee, it is a PRICE, and it is measured
+    ///      on the AGGREGATE eligible share: the first address to hold 0.1% of
+    ///      supply while nobody else is eligible already takes the entire bank
+    ///      through the floor branch, with no waiting at all. The expiry does not
+    ///      create that capture. It lowers the price of it - after a week a
+    ///      one-wei share takes the same bank for nothing, and {flushBank} now
+    ///      lets that address trigger the release itself instead of waiting for a
+    ///      depositor, so the fix for the lock is also a discount on the capture.
+    ///      That trade is taken deliberately: the bank is value NOBODY holds a
+    ///      claim on, since every wei of it accrued while no address was eligible
+    ///      to earn. A lock destroys it outright; a cheap release hands it to an
+    ///      arbitrary real holder. Destruction is the worse of the two.
+    ///
+    ///      Capping the expiry release in proportion to the eligible share - pay
+    ///      out `bank * currentShares / floor` and re-bank the rest - was
+    ///      designed and rejected. It truncates to zero in exactly the degenerate
+    ///      case the expiry exists to serve (one wei of share against a floor of
+    ///      1e24 wei), which is the permanent lock again wearing a fix's clothes,
+    ///      and it leaves the floor-branch capture above completely untouched.
+    ///      The capture that the audit actually demonstrated goes through the
+    ///      floor, not through the expiry.
     uint256 public constant HELD_FLUSH_MAX_WAIT = 7 days;
+
+    /// @notice How long a holder must have been demonstrably unpayable before
+    ///         {reclaimStranded} may fold its dividends back to everyone else.
+    /// @dev Long on purpose. The window is not a formality between two probes:
+    ///      it is the whole defence for a contract that is TEMPORARILY unable to
+    ///      receive - a vault mid-migration, an escrow paused by its own
+    ///      guardian - against having a month's dividends taken while it is down.
+    ///      A month is far longer than any such outage that gets fixed, and far
+    ///      shorter than "forever", which is what the alternative was.
+    uint256 public constant STRANDED_GRACE = 30 days;
 
     error BatchTooLarge();
     error NothingToClaim();
     error PayoutFailed();
+    /// @dev {flushBank} found nothing banked, nobody eligible to receive it, or a
+    ///      bank that has not yet earned its release under {_bankReleasable}.
+    error BankNotReleasable();
+    /// @dev {reclaimStranded} was aimed at an address with no code. An EOA is
+    ///      never eligible: it can always sign, so {claimTo} is its exit.
+    error NotAContract();
 
     /// @notice Emitted when a deposit lands with nobody eligible to receive it.
     ///         The value is banked, not burnt: the next deposit distributes both.
@@ -102,6 +147,16 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
 
     /// @notice A holder rescued its own dividends to a different address.
     event ClaimedTo(address indexed user, address indexed destination, uint256 amountNative18);
+
+    /// @notice {reclaimStranded} tried to pay `user` at full gas and could not.
+    ///         `redistributableAt` is when a second failure would fold the value
+    ///         back to the other holders.
+    event StrandedProbed(address indexed user, uint256 amountNative18, uint256 redistributableAt);
+
+    /// @notice A holder that failed two full-gas payouts a grace window apart had
+    ///         its settled dividends folded back to the remaining shareholders,
+    ///         and was removed from the denominator so it cannot strand more.
+    event StrandedRedistributed(address indexed user, uint256 amountNative18, uint256 totalShares);
 
     /// @dev Slot 0: 20 + 12 bytes.
     address public token;
@@ -143,11 +198,51 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     /// @notice Settled-but-unpaid dividends. Also where a failed payout lands.
     mapping(address => uint256) public pending;
 
+    /// @notice When {reclaimStranded} first proved `user` could not be paid even
+    ///         at full gas. Zero until that happens, and cleared the moment a
+    ///         later full-gas attempt succeeds.
+    /// @dev Written ONLY by {reclaimStranded}, never by {_withdrawFor}. Keeping
+    ///      it off the batch path is not a micro-optimisation: {_withdrawFor}'s
+    ///      failure branch runs for every stipend-capped payout to any contract
+    ///      with a non-trivial `receive()`, which is a routine event and not
+    ///      evidence of anything, and adding a warm SLOAD plus a conditional
+    ///      SSTORE there would put a constant on the one loop whose gas ceiling
+    ///      is a live constraint (see {_withdrawFor} and the H-2 regression
+    ///      tests). The marker means what {reclaimStranded} needs it to mean and
+    ///      nothing else: one full-gas failure, at this timestamp.
+    mapping(address => uint64) public strandedSince;
+
     mapping(address => uint256) private _share;
     mapping(address => uint256) private _debtX128;
     mapping(address => bool) private _excluded;
 
     // ------------------------------------------------------------- lifecycle --
+
+    /// @dev Locks the implementation. A clone gets fresh storage and initializes
+    ///      normally; the implementation itself can never be initialized, so
+    ///      nobody can claim the address every clone points at.
+    ///
+    ///      Audit finding L-4, 2026-09-03: this was the last of the four clone
+    ///      targets shipping without it, and the reason it was last is that
+    ///      nobody could show a fund path off a claimed tracker - a claimed
+    ///      implementation lets a stranger mint shares and deposit, but
+    ///      {_deposit} only ever advances the accumulator by value the caller
+    ///      actually sent, so every payout is bounded by that caller's own
+    ///      deposit and a stray balance survives it. "No demonstrated path" is a
+    ///      weaker thing to rest on than a locked constructor, and it was resting
+    ///      on the current shape of {_deposit} rather than on anything
+    ///      structural. It also left an address that answers `token()`, `owner`-
+    ///      free but attacker-configured, sitting next to three locked siblings
+    ///      for anyone reading the deployment to misread.
+    ///
+    ///      Note what this does NOT change: the ReentrancyGuard. Its slot is now
+    ///      NOT_ENTERED on the implementation and still a raw zero on every
+    ///      clone, which is safe for the reason given at the top of this file -
+    ///      OZ checks `== ENTERED` - and is pinned by
+    ///      `test_Clone_ReentrancyGuardIsNotStuck` rather than left to luck.
+    constructor() {
+        _initialized = true;
+    }
 
     /// @param token_ the ArgusTaxToken clone; the only address allowed to move shares
     /// @param taxProcessor_ the ArgusTaxProcessor clone; the only expected depositor
@@ -313,6 +408,12 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///      An unreadable supply releases rather than holds - stranding the value
     ///      is the worse failure, and the condition is unreachable anyway since a
     ///      non-zero share means the token has minted.
+    ///
+    ///      Two callers, deliberately identical rule: {_deposit}, which asks the
+    ///      question whenever new value arrives, and {flushBank}, which asks it
+    ///      on demand so that no further deposit is needed. Anything that
+    ///      qualified a bank for release under one must qualify it under the
+    ///      other, or the on-demand exit would be a second, weaker rule.
     function _bankReleasable(uint256 currentShares) internal returns (bool) {
         uint64 since = heldSince;
         if (since != 0 && block.timestamp >= uint256(since) + HELD_FLUSH_MAX_WAIT) return true;
@@ -368,6 +469,70 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         accPerShareX128 += (amount << 128) / supply;
 
         emit Deposited(amountNative18, accPerShareX128);
+    }
+
+    /// @inheritdoc IArgusDividendTracker
+    /// @dev Audit finding M-3. The bank had exactly one exit - the NEXT deposit -
+    ///      and two ways for that exit to never open. While `totalShares` is zero
+    ///      {_deposit} banks and returns before {_bankReleasable} is ever
+    ///      consulted, so the 7-day clock cannot be read no matter how long it
+    ///      has run; and once shares do exist, the release still waits on a
+    ///      further deposit, which a token whose tax flow has stopped will not
+    ///      produce. The audit called that "no exit" and its own test showed one -
+    ///      the first address to clear the floor takes the bank - so the accurate
+    ///      statement is that the bank is CONDITIONALLY stuck: stuck exactly when
+    ///      nothing further is deposited, and released in one lump to whoever
+    ///      happens to hold when it is. This function removes the condition. It
+    ///      does not, and should not, remove the lump - see {HELD_FLUSH_MAX_WAIT}
+    ///      for why the windfall is the accepted half of the trade and why
+    ///      rationing it was designed and rejected.
+    ///
+    ///      Permissionless, like every other crank here, and it pays the caller
+    ///      nothing: the released bank goes into the accumulator for the current
+    ///      shareholders, exactly as {_deposit} would have credited it. A caller
+    ///      who is also a shareholder is paid as a shareholder and not a wei more.
+    ///
+    ///      `nonReentrant` even though nothing here sends value, because it does
+    ///      make an external call - {_supply}'s `staticcall` into the token, on a
+    ///      function that then writes `accPerShareX128`. A staticcall cannot
+    ///      re-enter and write, so the guard is not load-bearing today; it is here
+    ///      so that the invariant "every external entrypoint on this contract is
+    ///      guarded" needs no exceptions to state.
+    function flushBank() external nonReentrant returns (uint256 releasedNative18) {
+        uint256 bank = heldNative18;
+        if (bank == 0) revert BankNotReleasable();
+
+        // The denominator, and the reason this cannot simply mirror {_deposit}'s
+        // `supply == 0` branch: with nobody eligible there is no one to divide
+        // the bank among, and advancing the accumulator against a zero supply
+        // would divide by zero. Nothing is lost by refusing - the bank keeps
+        // waiting, and the clock keeps running while it waits, so the first
+        // eligible holder to appear can flush it immediately.
+        uint256 supply = totalShares;
+        if (supply == 0) revert BankNotReleasable();
+
+        if (!_bankReleasable(supply)) revert BankNotReleasable();
+
+        heldNative18 = 0;
+        heldSince = 0;
+
+        // One division here against {_deposit}'s single division over
+        // `deposit + bank`. The two differ by at most a wei of truncation, and
+        // that wei is stranded in the contract rather than over-promised, which
+        // is the same direction {_deposit} documents at length.
+        accPerShareX128 += (bank << 128) / supply;
+
+        emit DepositHeldReleased(bank, supply);
+        // {Deposited}'s second field is the accumulator, and {_deposit} emits it
+        // on EVERY branch - including the one where the accumulator does not
+        // move - so an indexer reconstructing entitlements from events treats
+        // that event as the accumulator's only publisher. This path advances the
+        // accumulator, so it has to publish too or the indexer silently
+        // under-reports every holder from here on. The amount is zero because it
+        // is zero: no new value arrived, and `totalDepositedNative18` does not
+        // move either.
+        emit Deposited(0, accPerShareX128);
+        return bank;
     }
 
     // --------------------------------------------------------------- claiming --
@@ -456,6 +621,164 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         if (!ok) revert PayoutFailed();
 
         emit ClaimedTo(msg.sender, destination, amountNative18);
+    }
+
+    /// @inheritdoc IArgusDividendTracker
+    /// @dev Audit finding M-2, and the last hole in the four exits above. The
+    ///      docstring on {claimTo} justifies itself on "a blocklisted address can
+    ///      still SIGN". That is true of an EOA and false of a contract, and the
+    ///      class it is false for is not exotic: a SECONDARY Uniswap v3 pool at a
+    ///      non-canonical fee tier is the obvious one, since only `mainPool` is
+    ///      excluded from shares. Such a pool holds the token, earns dividends,
+    ///      has no `receive()`, and cannot be made to call anything - so
+    ///      {withdrawDividendsFor} parks, {distributeDividend} skips, {claim}
+    ///      reverts and {claimTo} is unreachable. With no owner and no sweep the
+    ///      value is gone, and the compounding half is worse than the principal:
+    ///      the address stays in the denominator forever and diverts a fixed
+    ///      fraction of every future deposit into the same hole.
+    ///
+    ///      Note the class this deliberately does NOT serve. A contract that can
+    ///      make arbitrary calls - a vault, a bridge, a 4337 account - is not
+    ///      stuck at all: it can call {claimTo} itself and name a payable
+    ///      address. Only a contract that cannot call and cannot receive is
+    ///      stranded, and that is what the code check and the two live probes
+    ///      below are shaped to identify.
+    ///
+    ///      WHY TWO PROBES A MONTH APART, rather than the audit's "after K failed
+    ///      attempts". A failure counter is the wrong instrument, and cheaply so:
+    ///      every automated path here forwards only PAYOUT_GAS_STIPEND, so ANY
+    ///      contract with a non-trivial `receive()` - a perfectly payable one -
+    ///      fails it, and an attacker could run such a counter to K inside a
+    ///      single transaction against a holder that {claim} would pay without
+    ///      complaint. So the gate is not a count of anything. It is a live
+    ///      full-gas payout attempt, made here, right now: if the holder CAN be
+    ///      paid it simply is paid, and there is nothing left to reclaim. Only a
+    ///      holder that fails that attempt twice, a whole {STRANDED_GRACE} apart,
+    ///      is treated as stranded - which additionally protects a contract that
+    ///      is merely down for a while, and lets a recovery inside the window
+    ///      clear the marker rather than punish it.
+    ///
+    ///      WHAT IT CANNOT DO, which is the property to check this against: it
+    ///      cannot move value to the caller. The reclaimed amount goes into
+    ///      `accPerShareX128` for the REMAINING shareholders, so a caller holding
+    ///      no share receives nothing at all and a caller holding a share
+    ///      receives its pro-rata slice and no more - the identical treatment it
+    ///      would get from an ordinary deposit. It cannot be aimed at an EOA. It
+    ///      cannot be aimed at a contract that is payable. It cannot be aimed at
+    ///      a holder whose settled balance is zero. The residual, stated rather
+    ///      than hidden: a shareholder holding most of the supply does capture
+    ///      most of a genuinely stranded holder's dividends, because pro-rata is
+    ///      what pro-rata means. The alternative was leaving the value where
+    ///      nobody at all can reach it.
+    ///
+    ///      The exclusion is the other half of the fix and it is PERMANENT, with
+    ///      no owner to undo it. That is the price of closing the compounding
+    ///      half: an address that has twice proven it cannot be paid would
+    ///      otherwise re-strand a share of every deposit that follows, and each
+    ///      round would need its own month. A contract that later becomes payable
+    ///      keeps every wei it had already earned - {_exclude} settles before it
+    ///      zeroes - and stops earning from that point.
+    function reclaimStranded(address user)
+        external
+        nonReentrant
+        returns (uint256 paidNative18, uint256 redistributedNative18)
+    {
+        if (user == address(0)) revert ArgusErrors.ZeroAddress();
+        // An EOA always has an exit: it can sign {claimTo} even when Arc's
+        // node-level blocklist stops it receiving. Refusing them here is what
+        // keeps this function away from ordinary holders entirely.
+        if (user.code.length == 0) revert NotAContract();
+
+        _settle(user);
+
+        uint256 amountNative18 = pending[user];
+        if (amountNative18 == 0) revert NothingToClaim();
+
+        // Effects before the call, undone on the branch that keeps the money
+        // owed, exactly as {_withdrawFor} does it.
+        pending[user] = 0;
+
+        // FULL gas: the whole point is to find out whether this holder can be
+        // paid at all, and the stipend answers a different question. Return data
+        // is discarded in assembly for the H-2 reason documented in
+        // {_withdrawFor} - here it also stops a ~96KB revert payload from
+        // out-of-gassing the probe and making an unpayable holder look payable
+        // in the one direction that would matter.
+        //
+        // `gas()` means the CALLER picks the budget, so the obvious question is
+        // whether a caller can starve a payable holder into a false failure and
+        // reclaim from it. The arithmetic says no by a wide margin: EIP-150
+        // leaves the callee 63/64 of what remains, and the redistribute tail
+        // below costs roughly 55-60k, so manufacturing a failure needs a victim
+        // whose `receive()` costs more than about 3.8M gas AND a caller willing
+        // to supply exactly that much and no more - twice, a month apart. A
+        // `receive()` that expensive cannot be paid by anyone, by any route,
+        // which is the definition of the class this function serves.
+        bool ok;
+        assembly ("memory-safe") {
+            ok := call(gas(), user, amountNative18, 0, 0, 0, 0)
+        }
+
+        if (ok) {
+            totalPaidNative18 += amountNative18;
+            if (strandedSince[user] != 0) strandedSince[user] = 0;
+            emit Claimed(user, msg.sender, amountNative18);
+            return (amountNative18, 0);
+        }
+
+        // `+=` rather than `=`: the failed call reverted its own state changes,
+        // so nothing can have been credited in between today - but assignment
+        // would silently clobber such a credit if a future path ever allowed
+        // one, and this is the branch where being wrong loses a holder's money.
+        pending[user] += amountNative18;
+
+        uint64 since = strandedSince[user];
+        if (since == 0) {
+            strandedSince[user] = uint64(block.timestamp);
+            emit StrandedProbed(user, amountNative18, block.timestamp + STRANDED_GRACE);
+            return (0, 0);
+        }
+
+        uint256 readyAt = uint256(since) + STRANDED_GRACE;
+        if (block.timestamp < readyAt) {
+            emit StrandedProbed(user, amountNative18, readyAt);
+            return (0, 0);
+        }
+
+        // Twice unpayable at full gas, a grace window apart. Fold it back.
+        // `-=` for the mirror image of the reason above: it removes exactly what
+        // was restored and nothing else, where `= 0` would swallow any balance
+        // that had arrived by another route.
+        pending[user] -= amountNative18;
+
+        // BEFORE the fold, not after: a holder that still counted in the
+        // denominator would earn back a slice of its own reclaimed dividends and
+        // strand that slice too.
+        _exclude(user);
+
+        uint256 remaining = totalShares;
+        if (remaining == 0) {
+            // Nobody left to divide it among. Bank it under the ordinary rules
+            // rather than inventing a second holding place, so it leaves by
+            // {_deposit} or {flushBank} like any other banked value.
+            if (heldNative18 == 0) heldSince = uint64(block.timestamp);
+            heldNative18 += amountNative18;
+            emit DepositHeld(amountNative18, heldNative18);
+        } else {
+            // Never `totalDepositedNative18`: this value was counted as deposited
+            // when it arrived, and counting it twice would make
+            // {unfundedNative18} report a shortfall that does not exist.
+            // `totalPaidNative18` stays put for the same reason - nothing left
+            // the contract.
+            accPerShareX128 += (amountNative18 << 128) / remaining;
+            // Publishes the accumulator for the same reason {flushBank} does:
+            // {Deposited} is what an indexer reads it from, and an advance it
+            // never sees is an entitlement it never credits.
+            emit Deposited(0, accPerShareX128);
+        }
+
+        emit StrandedRedistributed(user, amountNative18, remaining);
+        return (0, amountNative18);
     }
 
     /// @inheritdoc IArgusDividendTracker
