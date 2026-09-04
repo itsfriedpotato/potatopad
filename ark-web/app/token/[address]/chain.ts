@@ -2,7 +2,7 @@ import {cache} from "react";
 import {resolveLogo} from "@/lib/board";
 import {parseAbi, type Address} from "viem";
 
-import {ARK_PORTAL} from "@/lib/arc";
+import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
 
 /* ------------------------------------------------------------------------- *
@@ -26,17 +26,13 @@ import {publicClient, USDC} from "@/lib/swap";
 /// otherwise be reported as "not an address". Same fix as the arc-token route.
 const ADDRESS_RE = /^0[xX][0-9a-fA-F]{40}$/;
 
-/// The Portal's `launches` mapping getter. Signature copied verbatim from
-/// components/FeeClaimCard.tsx rather than retyped: the first five fields pack
-/// into one slot, and a reordering here would silently hand back `processor`
-/// where `locker` belongs.
-///
-/// viem decodes a multi-output function POSITIONALLY whether or not the outputs
-/// are named, so these are indices, not keys. creator is 0, bonded is 4,
-/// pool is 5, tracker is 7.
-const portalAbi = parseAbi([
-  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
-]);
+/// The Portal's `launches` getter no longer lives here. It is one signature in
+/// lib/portals.ts, shared with the fee-claim card, because the first five fields
+/// pack into one slot and a reordering in one transcription and not the other
+/// would silently hand back `processor` where `locker` belongs - in one file
+/// only, which is the version of that bug nobody finds. Positional decoding
+/// still applies to the record this module reads out of it: creator is 0, bonded
+/// is 4, pool is 5, tracker is 7.
 
 /// ArkTaxToken's read surface. GENERATED, not transcribed: every entry below was
 /// taken from `forge inspect ArkTaxToken abi` and its selector checked against
@@ -166,9 +162,13 @@ export type TokenRead =
   /// folded into `not-a-launch`: that branch asserts the Portal has no record of
   /// this token, and an RPC timeout is not evidence of that.
   | {kind: "unreadable"; address: string}
-  /// `launches(token).creator == 0`. The Portal's mapping is the authority, and
-  /// a zero creator is its way of saying it never launched this address. Says
-  /// nothing about whether the address holds a token.
+  /// NO PORTAL knows this token: every one of them answered, and every one
+  /// returned a zero creator. The plural is the whole meaning of this branch.
+  /// While there was a single Portal it could be read as "the Portal has no
+  /// record of this", and the day a second Portal is deployed that reading turns
+  /// every earlier launch into a page saying it was never a launch - which is
+  /// the failure this whole change exists to prevent. One Portal declining to
+  /// answer is `unreadable`, never this.
   | {kind: "not-a-launch"; address: string}
   | {
       kind: "ok";
@@ -246,22 +246,16 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
 
   const pc = publicClient();
 
-  // Round 1. The Portal's mapping is the gate: everything after it is only
-  // meaningful for a token the Portal actually launched.
-  let launch: readonly [Address, number, number, boolean, boolean, Address, Address, Address, Address, bigint];
-  try {
-    launch = await pc.readContract({
-      address: ARK_PORTAL,
-      abi: portalAbi,
-      functionName: "launches",
-      args: [address],
-    });
-  } catch {
-    return {kind: "unreadable", address};
-  }
-
+  // Round 1. The Portals' mappings are the gate: everything after it is only
+  // meaningful for a token one of them actually launched. `resolveLaunch` asks
+  // all of them in ONE multicall, so this costs the same single `eth_call` it
+  // cost when there was one Portal to ask, and it comes back already separating
+  // "nobody launched this" from "somebody could not be asked".
+  const found = await resolveLaunch(pc, address);
+  if (found.kind === "unreadable") return {kind: "unreadable", address};
+  if (found.kind === "none") return {kind: "not-a-launch", address};
+  const launch = found.launch;
   const creator = launch[0];
-  if (creator === ZERO) return {kind: "not-a-launch", address};
 
   // Round 2. One eth_call through Multicall3, so the eleven answers describe one
   // block rather than eleven moments. The clock is APPENDED rather than slotted

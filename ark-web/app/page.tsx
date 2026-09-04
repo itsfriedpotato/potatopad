@@ -243,7 +243,12 @@ export default async function BoardPage() {
   // comment, which a visitor never sees. Every card linked to a token page that
   // answered "not an Argus launch", so the site contradicted itself in one click.
   const board = await readBoard();
-  const entries = board ?? [];
+  const entries = board?.entries ?? [];
+  // Portals that could not be asked. A short board is honest only while it says
+  // it is short, so this crosses into the render rather than being logged: a
+  // board silently missing a Portal's launches is the exact shape of the keeper
+  // that pointed at a retired pad and did nothing without erroring.
+  const unreadable = board?.unreadable ?? [];
   const live = entries.map(toRow);
   const king = pickKing(entries);
   return (
@@ -357,19 +362,43 @@ export default async function BoardPage() {
           render prop cannot be passed either, and rendered elements can, which
           keeps the card markup server-side and puts only the filtering on the
           client. */}
+      {unreadable.length > 0 && (
+        // A PARTIAL board, named as partial. The cards below are real; what is
+        // missing is every launch made through the Portals that did not answer,
+        // and there is no way from here to know how many that is - which is
+        // exactly why the sentence does not guess at a number.
+        <p
+          role="status"
+          className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] leading-relaxed text-muted"
+        >
+          {unreadable.length === 1
+            ? "One Portal could not be read just now"
+            : `${unreadable.length} Portals could not be read just now`}
+          , so any coin launched through {unreadable.length === 1 ? "it" : "them"} is missing from
+          the board below. This is a failed read, not an empty pad.
+        </p>
+      )}
       {board === null ? (
-        // Unreadable is NOT empty. "No launches yet" is a claim about the Portal, and
-        // an RPC failure is not evidence for it.
+        // Unreadable is NOT empty. "No launches yet" is a claim about the Portals,
+        // and an RPC failure is not evidence for it.
         <p className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] text-muted">
           Could not reach the chain to read the board. This says nothing about how many tokens have
           launched.
         </p>
+      ) : entries.length === 0 && unreadable.length > 0 ? (
+        // Nothing readable came back AND a Portal is missing. The notice above
+        // has already said so, and "No launches yet" below it would be the
+        // contradiction this page was rebuilt to stop making: it is a claim
+        // about the pad, and a Portal that would not answer is not evidence for
+        // it.
+        null
       ) : entries.length === 0 ? (
         <div className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-6">
           <p className="font-display text-[19px] text-bone">No launches yet</p>
           <p className="mt-2 max-w-[62ch] text-[13px] leading-relaxed text-muted">
-            The Portal is live and has launched nothing so far. When it does, every token appears here,
-            read from the chain rather than from a list. Until then this board is empty on purpose: an
+            Every Portal answered and none of them has launched anything so far. When that changes,
+            every token appears here, read from the chain rather than from a list. Until then this
+            board is empty on purpose: an
             example token with an invented market cap is the one thing a launchpad board must never show.
           </p>
           <Link

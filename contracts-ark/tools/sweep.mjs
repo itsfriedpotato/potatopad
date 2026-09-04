@@ -2061,7 +2061,12 @@ The Ark keeper. Decides which permissionless cranks are worth calling, and why.
   --config PATH     launch list (default tools/watch.config.json)
   --token 0x..      evaluate one token instead; the parts are read off it
   --locker 0x..     fee locker for --token (nothing on chain points at it)
-  --portal 0x..     Portal for --token, to read the locker off PartsDeployed
+  --portals 0x..,0x..  every Portal to crank, newest first. Default $ARK_PORTALS.
+                    A Portal cannot be replaced, so a second one runs beside the
+                    first and BOTH need cranking; naming only one leaves the
+                    other's tokens uncranked without erroring.
+  --portal 0x..     one Portal. Also the Portal for --token, to read the locker
+                    off PartsDeployed. Default $ARK_PORTAL.
   --rpc URL         endpoint. Default $ARC_RPC_URL, then the public fallbacks.
   --from 0x..       address the simulation runs as (default a neutral EOA)
   --min-ratio N     an unpaid crank must move N x its gas cost (default 10)
@@ -2114,9 +2119,32 @@ async function main() {
   RPCS = [...new Set([rpcFlag, ...FALLBACK_RPCS].filter(Boolean))];
 
   const cfgPath = flag("--config", "tools/watch.config.json");
-  // --portal wins over the config key, and either is enough alone: a keeper
-  // pointed at a Portal needs no token list at all.
-  let portalToWatch = flag("--portal", process.env.ARK_PORTAL || null);
+  // A LIST OF PORTALS, not one, and this is the line that has already cost this
+  // pad an outage. A Portal has no owner and no upgrade path, so shipping a fix
+  // means deploying a second one beside the first while the first keeps holding
+  // its launches' lockers and its tokens keep trading. Pointed at one Portal, a
+  // keeper stops cranking every token on the other, and it does so SILENTLY - no
+  // error, no empty result, just a keeper doing nothing. That exact failure
+  // happened here: when ARGUS would not bond, one of the causes was the Railway
+  // keeper aimed at the retired pad.
+  //
+  // --portals wins over $ARK_PORTALS wins over the singular forms wins over the
+  // config key, and any one of them is enough alone: a keeper pointed at Portals
+  // needs no token list at all.
+  const list = (v) =>
+    String(v ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => /^0x[0-9a-fA-F]{40}$/.test(s));
+  // `||` rather than `??`, so an env var set to the empty string falls through
+  // to the next source instead of being taken as an answer of "no Portals".
+  let portalsToWatch = list(
+    flag("--portals", null) ||
+      process.env.ARK_PORTALS ||
+      flag("--portal", null) ||
+      process.env.ARK_PORTAL ||
+      ""
+  );
   let launches = [];
   if (has("--token")) {
     launches = [{token: flag("--token", ""), locker: flag("--locker", null), portal: flag("--portal", null)}];
@@ -2124,27 +2152,42 @@ async function main() {
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     launches = cfg.tokens ?? [];
     if (cfg.rpc && !rpcFlag) RPCS = [...new Set([cfg.rpc, ...RPCS])];
-    portalToWatch = portalToWatch ?? cfg.portal ?? null;
+    // `portals` is the plural config key; `portal` stays readable so an existing
+    // watch.config.json keeps working unchanged.
+    if (portalsToWatch.length === 0) {
+      portalsToWatch = list((cfg.portals ?? []).join(",") || cfg.portal);
+    }
   }
+  // Deduped case-insensitively: the same Portal twice is the same launches
+  // twice, which would double every crank this run evaluates.
+  portalsToWatch = portalsToWatch.filter(
+    (p, i, a) => a.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === i
+  );
 
-  // Ask the Portal what it has launched, and MERGE. Discovery adds rather than
-  // replaces, so a config entry for a token the Portal does not know about (an
-  // older deploy, a hand-added token) keeps working, while anything the Portal
-  // reports arrives complete with its locker.
-  if (portalToWatch) {
-    const found = await discoverViaPortal(portalToWatch);
+  // Ask EVERY Portal what it has launched, and MERGE. Discovery adds rather than
+  // replaces, so a config entry for a token no Portal knows about (an older
+  // deploy, a hand-added token) keeps working, while anything a Portal reports
+  // arrives complete with its locker. `discoverViaPortal` stamps its own address
+  // onto each entry it returns, so a token found on the older Portal keeps
+  // cranking against the older Portal - which is what makes this correct rather
+  // than merely non-crashing, since `bond()` is called ON the Portal that
+  // launched the token.
+  for (const portal of portalsToWatch) {
+    const found = await discoverViaPortal(portal);
     const known = new Set(launches.map((l) => String(l.token).toLowerCase()));
     const added = found.filter((l) => !known.has(l.token.toLowerCase()));
     launches = [...launches, ...added];
     console.log(
-      `  portal ${portalToWatch.slice(0, 10)}… reports ${found.length} launch(es), ${added.length} new to this run`
+      `  portal ${portal.slice(0, 10)}… reports ${found.length} launch(es), ${added.length} new to this run`
     );
   }
   if (launches.length === 0) {
-    if (portalToWatch) {
-      // Not an error. A Portal that has launched nothing is the normal state of a
-      // new pad, and a keeper should wait for it rather than exit and crash-loop.
-      console.log(`  portal ${portalToWatch.slice(0, 10)}… has launched nothing yet. Nothing to crank.`);
+    if (portalsToWatch.length > 0) {
+      // Not an error. Portals that have launched nothing are the normal state of
+      // a new pad, and a keeper should wait rather than exit and crash-loop.
+      console.log(
+        `  ${portalsToWatch.length} portal(s) have launched nothing yet. Nothing to crank.`
+      );
       return;
     }
     console.error(`No launches. Pass --token 0x.., or point --config at a file with a "tokens" array.`);

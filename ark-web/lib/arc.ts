@@ -96,22 +96,91 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
   return `$0.${"0".repeat(lead)}${digits}`;
 }
 
-/// ArkPortal, live on Arc mainnet.
+/// Every ArkPortal ever deployed to Arc mainnet, NEWEST FIRST.
 ///
-/// Hardcoded here beside the Uniswap addresses because it is the same kind of
-/// fact: the Portal has no owner, no upgrade path and ten immutables with no
-/// setters, so there is never a second one to point at without a deliberate
-/// migration. The env var still overrides, which is what keeps a fork or a
-/// testnet build possible.
+/// A LIST, and the reason is that a Portal cannot be replaced. It has no owner,
+/// no upgrade path and ten immutables with no setters, so shipping a fix means
+/// deploying a second Portal beside the first - and the first keeps running,
+/// keeps holding its launches' fee lockers, and its tokens keep trading. A
+/// single address was therefore never "the Portal"; it was only ever the newest
+/// one, and every consumer that read it as the former would drop every earlier
+/// launch off the board, off /stats and off its own token page the moment a
+/// second Portal went out. Nothing would error. The tokens would just stop
+/// existing, which is the failure this file exists to make impossible.
+///
+/// HARDCODED, not configured, and that is a deliberate reversal of the usual
+/// instinct. These addresses are permanent facts about what has been deployed,
+/// not deployment settings: a Portal that launched a token is part of this pad's
+/// history forever, whatever any environment says. Putting the history in code
+/// means an operator cannot drop it by forgetting an env var, and the deploy
+/// step for a new Portal is a PREPEND to this array - an edit that adds to the
+/// list and cannot silently shorten it.
 ///
 /// It lives in this file rather than in a component for two reasons. Importing
 /// it from components/FeeClaimCard.tsx pulled a 28KB "use client" module into
-/// the graph of every page that needed only the address. And when the Portal is
-/// redeployed, the edit should be one line in a constants file rather than a
-/// hunt through a fee-claim card.
+/// the graph of every page that needed only the address. And when a Portal is
+/// deployed, the edit should be one line in a constants file rather than a hunt
+/// through a fee-claim card.
+const DEPLOYED_PORTALS = [
+  /// The first, launched ARGUS at 0xeCe5cA8bf9220718E5727754026757512212cb3c.
+  "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A",
+] as const;
+
+/// The env override REPLACES the list rather than adding to it, and exists for
+/// forks and testnets where none of the addresses above are deployed. Replace
+/// rather than union so that the value of the variable is the whole answer: a
+/// union would quietly promote whatever an environment happened to hold into the
+/// set of Portals the site trusts, and nobody reading the deploy line could
+/// predict the result. `NEXT_PUBLIC_ARK_PORTAL`, singular, is the older spelling
+/// of the same thing and still means exactly what it used to - one Portal, and
+/// only that one.
 ///
 /// NEXT_PUBLIC_ is required: Next inlines only those, and without the prefix the
 /// value reads as `undefined` in the browser and every page silently decides the
 /// Portal is unconfigured.
-export const ARK_PORTAL = (process.env.NEXT_PUBLIC_ARK_PORTAL ||
-  "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A") as `0x${string}`;
+const configured = (process.env.NEXT_PUBLIC_ARK_PORTALS || process.env.NEXT_PUBLIC_ARK_PORTAL || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => /^0x[0-9a-fA-F]{40}$/.test(s));
+
+/// Deduped case-insensitively, because an address is the same address in any
+/// case and asking one Portal twice would double every read it costs.
+export const ARK_PORTALS: readonly `0x${string}`[] = (() => {
+  const source = configured.length > 0 ? configured : [...DEPLOYED_PORTALS];
+  const seen = new Set<string>();
+  return source.filter((a) => {
+    const k = a.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }) as `0x${string}`[];
+})();
+
+/// An empty list is a CONFIGURATION ERROR, and it fails here, at module load,
+/// rather than downstream. `ARK_LAUNCH_PORTAL` below is typed as an address and
+/// `tsconfig` does not run with `noUncheckedIndexedAccess`, so an empty array
+/// would hand every consumer a confidently-typed `undefined`: the launch screen
+/// would call `getCode({address: undefined})`, land in its own catch, and tell
+/// the operator the RPC is unreachable while the real fault is that there is no
+/// Portal at all - and the launch button one screen down would build a
+/// transaction to nowhere. The slip that produces this is a specific and likely
+/// one: prepending a new Portal by REPLACING the array's contents rather than
+/// adding to them. Throwing turns that into a build that does not start, which
+/// is the cheapest moment for it to be found.
+if (ARK_PORTALS.length === 0) {
+  throw new Error(
+    "ARK_PORTALS is empty: there is no Portal to read from or launch through. " +
+      "Check DEPLOYED_PORTALS in lib/arc.ts and NEXT_PUBLIC_ARK_PORTALS."
+  );
+}
+
+/// The one Portal a NEW launch goes through.
+///
+/// A SEPARATE EXPORT rather than `ARK_PORTALS[0]` at each call site, and the
+/// separation is the whole point. Launching must target exactly one Portal and
+/// must never iterate; reading must iterate and must never pick one. Written as
+/// an index into a shared list, a caller that reordered or filtered that list
+/// for its own reasons would move where real money is sent, and the transaction
+/// would still build and still succeed - into the wrong pad. Named once here,
+/// the two questions cannot be confused for each other.
+export const ARK_LAUNCH_PORTAL: `0x${string}` = ARK_PORTALS[0];

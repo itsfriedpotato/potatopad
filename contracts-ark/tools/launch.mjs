@@ -78,8 +78,18 @@ const SUPPLY_BUY = path.join(HERE, "supply-buy.mjs");
 const DEFAULT_FLEET = path.resolve(ROOT, ".wallet-fleet.json");
 const DOTENV = path.resolve(ROOT, ".env");
 
-// ArgusPad Portal on Arc mainnet (chain 5042), as recorded in DEPLOYED.md and
-// pinned identically in ark-web/lib/arc.ts.
+// The Portal a NEW launch goes through, on Arc mainnet (chain 5042), as recorded
+// in DEPLOYED.md.
+//
+// SINGULAR ON PURPOSE, and it is the counterpart to the LIST that ark-web reads
+// from. A Portal cannot be replaced, so the site has to read every Portal ever
+// deployed or earlier launches fall off the board; a launch, by contrast, goes
+// to exactly one address and must never iterate. This is that one address, and
+// it must stay equal to `ARK_LAUNCH_PORTAL` in ark-web/lib/arc.ts - the first
+// entry of ARK_PORTALS there. Deploying a new Portal is therefore two edits made
+// together: prepend it to that array, and replace the line below. Doing only the
+// first launches through the old pad; doing only the second launches into a
+// Portal the site does not read, and the token appears nowhere.
 const PORTAL = "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A";
 
 // Struct field orders mirror ArgusPortal.sol's LaunchParams / TaxConfig /

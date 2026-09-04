@@ -433,10 +433,22 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   const board = await readBoard();
   if (board === null) return null;
 
+  // A PARTIAL BOARD IS NOT A PARTIAL STATISTIC. The board may render a short
+  // list because a list can say it is short; every figure on this page is a
+  // TOTAL, and a total that quietly omits one Portal is a smaller number wearing
+  // the confidence of a correct one - the single thing this file refuses
+  // everywhere else. It is not enough to null the three figures folded from the
+  // launch rows either: liquidity is summed over the pools that came back, and
+  // the whole log walk is addressed to those same pools, so a missing Portal
+  // shortens all seven. So the page declines as a whole, and it says which of
+  // the two failures it was.
+  if (board.unreadable.length > 0) return null;
+  const rows = board.entries;
+
   // A launch whose pool came back as the zero address is not a pool, and asking
   // an endpoint for logs at 0x0 gets the whole page refused rather than an empty
   // answer, which would take every window figure down with it.
-  const live = board.filter((e) => !/^0x0{40}$/i.test(e.pool));
+  const live = rows.filter((e) => !/^0x0{40}$/i.test(e.pool));
 
   const [liquidityUsdc6, window] = await Promise.all([
     readLiquidity(live.map((e) => e.pool)),
@@ -444,9 +456,9 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   ]);
 
   return {
-    tokensLaunched: board.length,
-    graduated: board.filter((e) => e.graduated).length,
-    marketCapUsdc6: board.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
+    tokensLaunched: rows.length,
+    graduated: rows.filter((e) => e.graduated).length,
+    marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
     liquidityUsdc6,
     window,
     windowHours: WINDOW_HOURS,

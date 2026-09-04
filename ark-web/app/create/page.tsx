@@ -15,7 +15,7 @@ import {
   type Hex,
 } from "viem";
 
-import {ARK_PORTAL, arc} from "@/lib/arc";
+import {ARK_LAUNCH_PORTAL, arc} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
@@ -28,6 +28,15 @@ import {ARK_PORTAL, arc} from "@/lib/arc";
 /// setter, which is what makes a recorded copy legitimate rather than a stale
 /// guess: nothing on chain can change them. The address guard is what keeps
 /// that true if the pad is ever redeployed.
+///
+/// It is compared against ARK_LAUNCH_PORTAL, not against the Portal list, and
+/// that is the correct comparison of the two: this is a fallback for the terms
+/// THIS SCREEN is about to launch under. So the day a second Portal is prepended
+/// to the list, the guard goes false on its own and the screen goes back to
+/// saying nothing about the fee split until it has read the new Portal - which
+/// is right, because these figures were recorded from the old one and no reading
+/// of the new one has happened yet. Recording the new Portal's terms here is a
+/// deliberate edit made against its deployment, never a copy of these.
 const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
 const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
@@ -37,10 +46,13 @@ import {useWallet} from "@/lib/wallet";
  * The Portal
  * ------------------------------------------------------------------ */
 
-/// `ARK_PORTAL` comes from `lib/arc.ts`, which is the ONE place it is defined
-/// and the one line a redeploy edits. `components/FeeClaimCard.tsx` re-exports
-/// it for older callers, and importing it from there instead pulls a 28KB
-/// "use client" module into this page's graph for the sake of one address.
+/// `ARK_LAUNCH_PORTAL` comes from `lib/arc.ts`, and it is deliberately NOT the
+/// list of Portals the rest of the site reads. This screen sends a transaction,
+/// and a transaction goes to exactly one address: launching must never iterate,
+/// and it must never be the first element of a list that some other caller could
+/// reorder or filter for its own reasons - the transaction would still build,
+/// still succeed, and land in the wrong pad. Reading iterates; launching does
+/// not; the two are separate exports so they cannot be confused here.
 
 /// The launch surface, plus the two immutables this screen quotes to the
 /// creator, plus every custom error a launch can revert with.
@@ -463,7 +475,7 @@ export default function CreatePage() {
       const pc = publicClient();
       let code: string | undefined;
       try {
-        code = await pc.getCode({address: ARK_PORTAL});
+        code = await pc.getCode({address: ARK_LAUNCH_PORTAL});
       } catch {
         if (alive) setPortalState("unreachable");
         return;
@@ -476,8 +488,8 @@ export default function CreatePage() {
       setPortalState("live");
       try {
         const [argusFee, locker] = await Promise.all([
-          pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
-          pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
+          pc.readContract({address: ARK_LAUNCH_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
+          pc.readContract({address: ARK_LAUNCH_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
         ]);
         if (alive) {
           setTerms({argusFeeBps: Number(argusFee), lockerTreasuryBps: Number(locker), confirmed: true});
@@ -492,7 +504,7 @@ export default function CreatePage() {
         // shown and LABELLED as unconfirmed, and only for the Portal they were
         // recorded from. Point the app at a different Portal and this correctly
         // goes back to saying nothing at all.
-        if (alive && ARK_PORTAL.toLowerCase() === RECORDED_PORTAL) {
+        if (alive && ARK_LAUNCH_PORTAL.toLowerCase() === RECORDED_PORTAL) {
           setTerms({...RECORDED_TERMS, confirmed: false});
         }
       }
@@ -714,7 +726,7 @@ export default function CreatePage() {
       //    anonymously would predict a different token address.
       setPhase({kind: "busy", step: "Checking the launch"});
       const sim = await pc.simulateContract({
-        address: ARK_PORTAL,
+        address: ARK_LAUNCH_PORTAL,
         abi: portalAbi,
         functionName: "launch",
         args: [params, meta, salt],
@@ -768,7 +780,7 @@ export default function CreatePage() {
       //    it deserves.
       let token: Address | null = null;
       for (const log of receipt.logs) {
-        if (log.address.toLowerCase() !== ARK_PORTAL.toLowerCase()) continue;
+        if (log.address.toLowerCase() !== ARK_LAUNCH_PORTAL.toLowerCase()) continue;
         try {
           const ev = decodeEventLog({
             abi: portalAbi,
@@ -820,7 +832,7 @@ export default function CreatePage() {
             role="alert"
             className="mt-4 rounded-[6px] border border-loss/40 bg-nav px-3 py-2 text-[13px] leading-relaxed text-loss"
           >
-            No contract at {short(ARK_PORTAL)} on Arc. Launching is disabled until the Portal
+            No contract at {short(ARK_LAUNCH_PORTAL)} on Arc. Launching is disabled until the Portal
             address is updated.
           </p>
         )}

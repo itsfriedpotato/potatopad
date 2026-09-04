@@ -18,34 +18,28 @@ import {
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 
-// Re-exported so existing importers keep working. The definition moved to
-// lib/arc.ts, beside the other permanent chain addresses, so a redeploy is one
-// line in a constants file rather than an edit to a client component that half
-// the app then has to pull in.
-// Imported for local use AND re-exported for existing importers. A bare
-// `export ... from` re-exports without binding the name in this module, which
-// compiles as a module graph and then fails on every local reference.
-import {ARK_PORTAL} from "@/lib/arc";
-export {ARK_PORTAL};
+// The Portal list lives in lib/arc.ts beside the other permanent chain
+// addresses, and the question this card actually asks - WHICH Portal launched
+// this token - lives in lib/portals.ts, shared with the token page's own read so
+// the two cannot disagree about which fee locker holds a creator's money. The
+// old single-address re-export from this file is gone rather than aliased: a
+// caller that imported it would silently get single-Portal semantics back, which
+// on this card means telling the creator of an earlier launch that their fees do
+// not exist.
+import {ARK_PORTALS} from "@/lib/arc";
+import {resolveLaunch} from "@/lib/portals";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
 
-/// The Portal's `launches` mapping getter. Ten fields, in the struct's declared
-/// order, and the order is read off `ArkPortal.sol` rather than guessed: the
-/// first five are packed into one slot and a reordering here would silently hand
-/// back `processor` where `locker` belongs. `locker` is index 8.
-///
-/// The names are documentation only. viem decodes a multi-output function to a
-/// POSITIONAL array whether or not the outputs are named - verified, because if
-/// it returned an object instead then `launch[0]` would be `undefined`, the
-/// zero-creator test would pass, and an undefined locker address would be fed
-/// into the next read.
-const portalAbi = parseAbi([
-  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
-]);
+/// The Portal's `launches` getter is defined once in lib/portals.ts. What still
+/// matters here is how its answer is read: viem decodes a multi-output function
+/// to a POSITIONAL array whether or not the outputs are named - verified,
+/// because if it returned an object instead then `launch[0]` would be
+/// `undefined`, the zero-creator test would pass, and an undefined locker
+/// address would be fed into the next read. `locker` is index 8.
 
 /// ArkFeeLocker's whole read surface plus its two writes. The contract's own
 /// comment is worth repeating here: its codehash is NOT proof that a launch's LP
@@ -72,9 +66,16 @@ const lockerAbi = parseAbi([
 /// checkable by connecting a wallet and looking. This component reads the chain
 /// and renders; it does not decide.
 type Status =
-  /// The address is unset or nothing is deployed at it. Today's state.
+  /// No Portal is configured at all. lib/arc.ts now refuses to load with an
+  /// empty list, so this is a belt-and-braces guard rather than a state the app
+  /// can reach; it is kept because the alternative to a guard here is a card
+  /// that reads a creator's fees off `undefined`. An address that HOLDS NO CODE
+  /// does not land here: through the multicall a codeless address is
+  /// indistinguishable from a Portal that refused to answer, and of the two
+  /// mistakes, telling a creator their fees do not exist is the one this card
+  /// must never make. So a Portal that is not deployed reads as `unreadable`.
   | {kind: "unconfigured"}
-  /// A Portal exists but has never launched this token.
+  /// Every Portal answered and none of them launched this token.
   | {kind: "not-an-ark-launch"}
   /// The RPC failed. Deliberately NOT folded into "unconfigured": a network
   /// blip must not tell a creator their fees do not exist.
@@ -137,34 +138,32 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   /* ------------------------------- reads -------------------------------- */
 
   const load = useCallback(async () => {
-    if (ARK_PORTAL === ZERO) {
+    if (ARK_PORTALS.length === 0) {
       setStatus({kind: "unconfigured"});
       return;
     }
     try {
       const pc = publicClient();
 
-      // An address with no code answers every `view` call with empty data, which
-      // viem surfaces as a decode error rather than a zero. Check for the code
-      // first so a missing deployment lands in the deliberate empty state
-      // instead of the error state.
-      const code = await pc.getCode({address: ARK_PORTAL});
-      if (!code || code === "0x") {
-        setStatus({kind: "unconfigured"});
+      // Which Portal launched this token, asked of all of them at once. The
+      // getCode probe this replaced was a second `eth_call` that only ever
+      // guarded ONE address, and it does not generalise: with a list, "nothing
+      // deployed there" would cost a call per Portal to establish and would
+      // still be the wrong verdict to render, because the honest reading of a
+      // Portal that will not answer is that we could not look.
+      const found = await resolveLaunch(pc, token);
+      if (found.kind === "unreadable") {
+        setStatus({kind: "unreadable"});
         return;
       }
-
-      const launch = await pc.readContract({
-        address: ARK_PORTAL,
-        abi: portalAbi,
-        functionName: "launches",
-        args: [token],
-      });
-      // creator is the struct's existence flag: an unlaunched token reads back
-      // as an all-zero struct, and the Portal's own views use the same test.
-      const launchCreator = launch[0];
-      const locker = launch[8];
-      if (launchCreator === ZERO || locker === ZERO) {
+      if (found.kind === "none") {
+        setStatus({kind: "not-an-ark-launch"});
+        return;
+      }
+      // A launch with no locker is a launch this card has nothing to say about,
+      // which is the same empty state as a token no Portal launched.
+      const locker = found.launch[8];
+      if (locker === ZERO) {
         setStatus({kind: "not-an-ark-launch"});
         return;
       }

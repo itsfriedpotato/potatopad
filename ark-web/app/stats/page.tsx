@@ -41,9 +41,10 @@ export default async function StatsPage() {
         // Unreadable is NOT empty, and this is the same distinction app/page.tsx
         // draws for the board. An RPC timeout is not evidence about the pad.
         <p className="mt-8 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] leading-relaxed text-muted">
-          Could not reach the chain to read the pad. This says nothing about how many tokens have
-          launched, how much has traded, or what is in the pools - only that the numbers could not be
-          fetched just now.
+          Could not read every Portal, so there are no pad-wide figures to show. Every number on this
+          page is a total, and a total that quietly leaves one Portal out is a smaller number printed
+          with the confidence of a correct one - so the page declines instead. This says nothing about
+          how many tokens have launched, how much has traded, or what is in the pools.
         </p>
       ) : (
         <StatsBody figures={padFigures(stats)} windowHours={stats.windowHours} />
@@ -61,8 +62,8 @@ function StatsBody({figures, windowHours}: {figures: Figure[]; windowHours: numb
     // read as a broken page; one sentence reads as a young one.
     return (
       <p className="mt-8 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] leading-relaxed text-muted">
-        The Portal is live and nothing has happened on it yet: no launches, nothing in the pools and
-        nothing traded. When that changes these figures fill in on their own, read from the chain.
+        Every Portal is readable and nothing has happened on any of them yet: no launches, nothing in
+        the pools and nothing traded. When that changes these figures fill in on their own, read from the chain.
       </p>
     );
   }

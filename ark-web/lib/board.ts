@@ -1,7 +1,8 @@
 import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
-import {ARK_PORTAL, USDC_SCALE} from "@/lib/arc";
+import {ARK_PORTALS, USDC_SCALE} from "@/lib/arc";
+import {portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 
 /// One card on the board, built ENTIRELY from chain reads.
@@ -66,12 +67,6 @@ export function resolveLogo(uri: string | null | undefined): string | null {
   return raw.startsWith("https://") ? raw : null;
 }
 
-const portalAbi = parseAbi([
-  "function tokenCount() view returns (uint256)",
-  "function allTokens(uint256) view returns (address)",
-  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
-]);
-
 const erc20Abi = parseAbi([
   "function name() view returns (string)",
   "function symbol() view returns (string)",
@@ -106,43 +101,112 @@ function usdcPerTokenX18(sqrtP: bigint, tokenIsToken0: boolean, decimals: number
     : (unit * 10n ** 18n * Q96 * Q96) / (sqrtP * sqrtP);
 }
 
-/// Every token the Portal has launched, newest first.
+/// The board, plus the Portals it could not ask.
 ///
-/// Returns null when the chain could not be read, which is DIFFERENT from an
-/// empty array. Empty means the Portal has launched nothing, which is true
-/// today and is a fact worth stating. Null means we do not know, and the two
-/// must not render the same way: "no launches yet" is a claim, and an RPC
-/// timeout is not evidence for it.
-export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
-  const pc = publicClient();
+/// `unreadable` is not diagnostics. A board is a LIST, and a short list is
+/// honest only while it says it is short - which is the exact shape of a failure
+/// this pad has already had in production, where the keeper pointed at a retired
+/// pad and silently did nothing rather than erroring. So the count of Portals
+/// that could not be read leaves this module with the rows, and the page states
+/// it. A total cannot do the same thing, which is why lib/padStats.ts refuses a
+/// partial board outright instead.
+export type Board = {
+  entries: BoardEntry[];
+  /// Portals whose `tokenCount` could not be read. Their launches are missing
+  /// from `entries` and there is no way to know how many that is.
+  unreadable: readonly Address[];
+};
 
-  let count: bigint;
+/// The slice of a viem public client the board needs. Narrow on purpose: it is
+/// what lets a test hand this function a Portal that fails without a chain, and
+/// the failure path is the half of this module that a live read cannot exercise
+/// while only one Portal has ever been deployed.
+export type BoardReader = Pick<ReturnType<typeof publicClient>, "multicall" | "readContract">;
+
+/// The cap, across every Portal rather than per Portal. It is a real limit on a
+/// real page, so it is applied where the rows are chosen and the caller states
+/// it.
+const MAX_ROWS = 60;
+
+/// Every token any Portal has launched.
+///
+/// Returns null only when NO Portal could be read, which is DIFFERENT from an
+/// empty board. Empty means the Portals have launched nothing between them,
+/// which is a fact worth stating. Null means we do not know, and the two must
+/// not render the same way: "no launches yet" is a claim, and an RPC timeout is
+/// not evidence for it. Between those sits the partial board, where some Portals
+/// answered and some did not - see `Board.unreadable`.
+///
+/// ORDER. Portals newest-first, and within each Portal newest-first by launch
+/// index. That is launch order inside a Portal and it is NOT a global
+/// chronology: the older Portal keeps running after a newer one is deployed, so
+/// it can launch a token later than one already on the new Portal, and nothing
+/// short of a per-token block lookup could order the two. Stating the rule is
+/// cheaper and more honest than a sort that looks chronological and is not.
+///
+/// COST. One multicall for every Portal's `tokenCount` - a single `eth_call`
+/// whatever the Portal count, replacing the single `readContract` it used to be
+/// - and then the same eight reads per TOKEN as before. Adding a Portal
+/// therefore adds no reads at all until it launches something. `allowFailure` on
+/// that one call is also what isolates a broken Portal from a working one.
+/// `portals` is a TEST SEAM with a default, not a knob: the app always omits it.
+/// Only one Portal has ever been deployed, so a Portal that fails while another
+/// answers - the case this function is being reshaped for - cannot be produced
+/// from the real list.
+async function readBoardWith(
+  pc: BoardReader,
+  portals: readonly Address[] = ARK_PORTALS
+): Promise<Board | null> {
+  if (portals.length === 0) return null;
+
+  let counts;
   try {
-    count = await pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "tokenCount"});
+    counts = await pc.multicall({
+      allowFailure: true,
+      contracts: portals.map((address) => ({
+        address,
+        abi: portalsAbi,
+        functionName: "tokenCount" as const,
+      })),
+    });
   } catch {
+    // Nothing was asked, so nothing is known about any Portal.
     return null;
   }
-  if (count === 0n) return [];
 
-  // Newest first, and capped. The cap is a real limit on a real page, so it is
-  // returned rather than hidden: the caller states it.
-  const MAX = 60n;
-  const take = count > MAX ? MAX : count;
-  const indices: bigint[] = [];
-  for (let i = 0n; i < take; i++) indices.push(count - 1n - i);
+  const unreadable: Address[] = [];
+  /// One row of work: which Portal to ask, and which of its indices.
+  const wanted: {portal: Address; index: bigint}[] = [];
+  counts.forEach((r, i) => {
+    const portal = portals[i];
+    if (r.status !== "success") {
+      unreadable.push(portal);
+      return;
+    }
+    const count = r.result;
+    for (let k = 0n; k < count; k++) wanted.push({portal, index: count - 1n - k});
+  });
+
+  // Every Portal refused. That is the same "we could not reach the chain" the
+  // single-Portal version reported, and it must not degrade into an empty board.
+  if (unreadable.length === portals.length) return null;
+
+  // Trimmed AFTER the Portals are interleaved in order, so the cap takes the
+  // newest Portal's launches first rather than truncating a Portal at a time.
+  const take = wanted.slice(0, MAX_ROWS);
 
   const entries = await Promise.all(
-    indices.map(async (i): Promise<BoardEntry | null> => {
+    take.map(async ({portal, index}): Promise<BoardEntry | null> => {
       try {
         const address = await pc.readContract({
-          address: ARK_PORTAL,
-          abi: portalAbi,
+          address: portal,
+          abi: portalsAbi,
           functionName: "allTokens",
-          args: [i],
+          args: [index],
         });
         const launch = await pc.readContract({
-          address: ARK_PORTAL,
-          abi: portalAbi,
+          address: portal,
+          abi: portalsAbi,
           functionName: "launches",
           args: [address],
         });
@@ -197,8 +261,17 @@ export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
     })
   );
 
-  return entries.filter((e): e is BoardEntry => e !== null);
-});
+  return {entries: entries.filter((e): e is BoardEntry => e !== null), unreadable};
+}
+
+/// React-cached, so a request that renders the board and folds it into /stats
+/// pays for the Portals once. Split from `readBoardWith` only so that a test can
+/// supply its own reader: `cache()` and `publicClient()` are both baked in here,
+/// and the multi-Portal failure paths are unreachable from a live read while
+/// exactly one Portal has ever been deployed.
+export const readBoard = cache(async (): Promise<Board | null> => readBoardWith(publicClient()));
+
+export {readBoardWith};
 
 /// The board's headline figure, kept here so the page and the card cannot
 /// disagree about what a market cap means: price times FULL supply, including
