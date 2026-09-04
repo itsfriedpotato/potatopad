@@ -69,6 +69,27 @@ struct InitParams {
 ///      clone would silently read the implementation's value - the same tax
 ///      rate, the same creator wallet, on every launch. All config lives in
 ///      storage, written once by {initialize}.
+///
+///      ONE KNOWN AND DELIBERATE DEPARTURE FROM ERC-20, stated here because an
+///      integrator reads the contract header and not the middle of `_update`.
+///      A sell debits the seller MORE than the amount passed to
+///      `transferFrom`:
+///
+///          transferFrom(from, pool, value)  moves  value * (1 + sellTaxBps/1e4)
+///          out of `from`, while spending allowance for `value` only.
+///
+///      The direction is the surprising part. An ordinary fee-on-transfer token
+///      debits `value` and delivers less; this one delivers exactly `value`,
+///      because a v3 pool re-reads its own balance and reverts if short by a
+///      wei, and takes the tax as a surcharge from what the seller has left.
+///      Approve `value * (1 + sellTaxBps/1e4)`, and do not infer the transferred
+///      amount from a balance delta.
+///
+///      Charging the allowance for the surcharge would close the gap and would
+///      make an exact-allowance sell revert, which is the honeypot signature the
+///      surcharge exists to avoid. The gap is documented rather than moved. See
+///      the note at the sell branch in {_update} for the full argument, and
+///      audit finding M-1, 2026-09-03.
 contract ArgusTaxToken is ERC20, ReentrancyGuard, IArgusTaxToken {
     using ArgusUnits for uint256;
 
@@ -374,6 +395,38 @@ contract ArgusTaxToken is ERC20, ReentrancyGuard, IArgusTaxToken {
                 // The same clamp fires for ANY payer whose balance equals the
                 // amount being sold - notably a router that takes custody of the
                 // input before paying the pool. See the report notes.
+                // THE SURCHARGE IS NOT CHARGED AGAINST THE ALLOWANCE, AND ANY
+                // INTEGRATOR HAS TO KNOW THAT. Audit finding M-1, 2026-09-03.
+                //
+                // The second `_update` below moves tokens out of `from` without
+                // passing through `_spendAllowance`, which OZ's `transferFrom`
+                // ran once, for `value`, before ever reaching this function. So:
+                //
+                //     transferFrom(from, to, value) debits `from` by value·(1+t)
+                //
+                // The unusual half is the DIRECTION. An ordinary fee-on-transfer
+                // token debits exactly `value` and DELIVERS LESS than `value`.
+                // This one delivers exactly `value` - it has to, the pool counts
+                // it - and debits MORE. Anybody who reasons "fee-on-transfer, so
+                // the recipient gets less" has it backwards here, and anybody who
+                // computes `balanceBefore - balanceAfter` and expects `value`
+                // gets a number larger than the one they approved.
+                //
+                // Two concrete breakages, both real rather than theoretical:
+                // a contract that approves exactly `value` and then asserts its
+                // own post-balance, and an aggregator that sizes an approval to
+                // the trade. Approve `value * (1 + sellTaxBps/10000)`, or approve
+                // more.
+                //
+                // FIXING IT IN THE OBVIOUS WAY WAS CONSIDERED AND REJECTED.
+                // Spending the allowance for the surcharge as well would make the
+                // token conformant and would make an exact-allowance sell REVERT,
+                // which is the same honeypot signature the surcharge design
+                // exists to avoid - traded from one place to another, not
+                // removed. A token that reverts a normal-approval sell is
+                // unsellable in the eyes of every scanner and terminal, whatever
+                // the spec says about it. So the conformance gap is documented
+                // rather than closed, and this comment is that documentation.
                 super._update(from, to, value);
 
                 uint256 surchargeTokens = (value * sellTaxBps) / ArgusConstants.BPS;

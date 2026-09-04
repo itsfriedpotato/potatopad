@@ -689,6 +689,51 @@ contract ArgusTaxTokenTest is Test {
         assertEq(token.accumulatedTax(), (amount * 1_000) / 10_000, "full surcharge expected");
     }
 
+    /// AUDIT FINDING M-1, PINNED AS BEHAVIOUR RATHER THAN FIXED.
+    ///
+    /// A sell debits the seller MORE than the amount `transferFrom` was given,
+    /// while spending allowance for that amount only. The surcharge is a second
+    /// `_update` that OZ's `_spendAllowance` has already run past.
+    ///
+    /// This is a real ERC-20 conformance gap and it is deliberate. Charging the
+    /// allowance for the surcharge as well would make an exact-allowance sell
+    /// REVERT, which is the honeypot signature the surcharge design exists to
+    /// avoid - the gap would move rather than close, and a token that reverts a
+    /// normal-approval sell is unsellable in the eyes of every scanner whatever
+    /// the spec says. So it is documented, in the contract header and at the
+    /// call site, and this test is the third copy of that documentation: the
+    /// one that goes red if the behaviour ever changes by accident.
+    ///
+    /// THE DIRECTION IS THE PART INTEGRATORS GET WRONG. An ordinary
+    /// fee-on-transfer token debits `value` and delivers LESS. This one delivers
+    /// exactly `value` - the pool re-reads its balance and reverts if short by a
+    /// wei - and debits MORE. Both halves are asserted below, because asserting
+    /// only the debit would pass for a token that also short-changed the pool.
+    function test_m1_sellDebitsMoreThanTheApprovedAmount() public {
+        _launch(0, 500, 0); // 5% sell tax
+        MockSwapRouter router = new MockSwapRouter();
+
+        uint256 before = token.balanceOf(ALICE);
+        uint256 amount = 1_000_000e18;
+        uint256 poolBefore = token.balanceOf(address(pool));
+
+        // Approved for EXACTLY the amount, which is what every router does.
+        vm.prank(ALICE);
+        token.approve(address(router), amount);
+        vm.prank(ALICE);
+        router.sell(address(pool), address(token), amount, _sellDirection());
+
+        uint256 debited = before - token.balanceOf(ALICE);
+        uint256 surcharge = (amount * 500) / 10_000;
+
+        assertEq(debited, amount + surcharge, "the seller was not debited value*(1+t)");
+        assertGt(debited, amount, "M-1 is gone: the debit no longer exceeds the approval");
+        // The other half. A token that skimmed the pool's leg instead would
+        // satisfy the assertion above and be a honeypot.
+        assertEq(token.balanceOf(address(pool)) - poolBefore, amount, "the pool was short-changed");
+        assertEq(token.allowance(ALICE, address(router)), 0, "allowance spent for value only");
+    }
+
     // -----------------------------------------------------------------------
     // initialize / config validation
     // -----------------------------------------------------------------------
