@@ -1233,6 +1233,49 @@ contract ArgusPortalTest is Test {
         portal.launch(p, _meta(), bytes32(0));
     }
 
+    /// @dev AUDIT FINDING L-7, THE INPUT HALF. A zero `creatorWallet` used to be
+    ///      a legal launch whenever `creatorBps == 0`, because the only guard on
+    ///      it lived in the token and the token only cares about the TAX stream.
+    ///      The locker cares too, and it always has: it pays the creator ~90% of
+    ///      the quote side of every LP fee collection whatever the tax allocation
+    ///      says, so "no creator wallet" never meant "no creator payee". It meant
+    ///      the payee silently became the Portal's `msg.sender`, permanently and
+    ///      with no setter anywhere to correct it.
+    ///
+    ///      Rejected outright rather than defaulted, because a fallback to
+    ///      `msg.sender` fires exactly when somebody left the field blank, which
+    ///      is exactly when nobody checked it.
+    ///
+    ///      ASSERTED AT BOTH ALLOCATIONS, and the second is the one that used to
+    ///      pass. At `creatorBps > 0` the token would have rejected this launch
+    ///      anyway, a few calls later and with the same error; at `creatorBps ==
+    ///      0` nothing anywhere objected. A regression that moved this check back
+    ///      inside the `creatorBps > 0` branch would still satisfy the first case.
+    ///
+    ///      This is a UNIT test rather than a fork one on purpose: the check
+    ///      fires before `_deployClones`, so there is no pool, no salt grind and
+    ///      no RPC in it. What it does NOT establish is where a valid wallet ends
+    ///      up - that is a balance question and it is answered in
+    ///      `test/fork/ArgusHelperLaunch.t.sol`.
+    function test_Launch_RevertsOnAZeroCreatorWallet() public {
+        LaunchParams memory p = _params(5_000);
+        p.tax.creatorWallet = address(0);
+        vm.prank(CREATOR);
+        vm.expectRevert(ArgusErrors.CreatorWalletRequired.selector);
+        portal.launch(p, _meta(), bytes32(0));
+
+        // The allocation that made this reachable: the creator takes none of the
+        // tax, so the token's own guard never fires, and before L-7 the launch
+        // succeeded with the locker pointed at whoever sent the transaction.
+        p = _params(0);
+        p.tax.creatorBps = 0;
+        p.tax.burnBps = 10_000;
+        p.tax.creatorWallet = address(0);
+        vm.prank(CREATOR);
+        vm.expectRevert(ArgusErrors.CreatorWalletRequired.selector);
+        portal.launch(p, _meta(), bytes32(0));
+    }
+
     /// @dev The safety net, not the liveness measure. If the pool comes out
     ///      priced anywhere other than exactly where we priced it, the launch
     ///      dies here rather than several calls later at `NotSingleSided` with

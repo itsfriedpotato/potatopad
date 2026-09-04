@@ -299,13 +299,18 @@ contract ArgusShadowLaunchTest is ArcPoolFixture {
     DeployArgusInfra.Deployed internal infra;
     ArgusPortal internal portal;
 
-    /// @dev Launches the token and, as {ArgusFeeLocker-creator}, is paid the
-    ///      creator share of the LP fees.
+    /// @dev SIGNS the launch, and nothing else. It owns the token's two owner
+    ///      functions and it is what {ArgusPortal-launches} records as `creator`,
+    ///      but it is not paid by either revenue stream. Audit finding L-7 moved
+    ///      the locker's payee off `msg.sender`; see {creatorWallet}.
     address internal creator;
-    /// @dev Paid the creator share of the TAX stream. A different address from
-    ///      {creator} on purpose - the Portal treats "who launched it" and "who
-    ///      is paid by it" as two roles, and collapsing them here would let a
-    ///      payout landing on the wrong one pass unnoticed.
+    /// @dev Paid the creator share of BOTH streams: the tax stream, which it
+    ///      always was, and - since L-7 - the quote side of every LP fee
+    ///      collection, which used to go to whoever signed the launch. A
+    ///      different address from {creator} on purpose, because that is the
+    ///      only arrangement in which a payout landing on the signer instead of
+    ///      the payee is visible at all: collapse the two and the bug L-7 fixed
+    ///      passes every assertion in this file.
     address internal creatorWallet;
     address internal deployer;
 
@@ -611,8 +616,19 @@ contract ArgusShadowLaunchTest is ArcPoolFixture {
 
         // The two fee destinations and the split between them, frozen at
         // `initialize` with no setter on either side.
+        //
+        // THE CREATOR IS THE CONFIGURED WALLET, NOT THE SIGNER. This asserted
+        // `creator` - the address that sent the launch - until audit finding
+        // L-7, and it passed, because the Portal really did hand the locker its
+        // own `msg.sender`. That is wrong for exactly the reason the "no setter"
+        // sentence above makes serious: whatever address lands here is the
+        // permanent recipient of ~90% of the LP fee stream, so a launch routed
+        // through a batcher or a multisig module paid the ROUTER forever while
+        // the token page named the creator's wallet. `creatorWallet` is the one
+        // the operator typed in; `creator` is only who signed the transaction.
         assertEq(locker.treasury(), TREASURY, "the locker pays a different treasury");
-        assertEq(locker.creator(), creator, "the locker pays a different creator");
+        assertEq(locker.creator(), creatorWallet, "the locker pays a different creator");
+        assertTrue(locker.creator() != creator, "the locker took its creator from msg.sender");
         assertEq(uint256(locker.treasuryBps()), uint256(LOCKER_TREASURY_BPS), "wrong locker split");
 
         // Read from the POSITION at bind time, not from the pool argument, and

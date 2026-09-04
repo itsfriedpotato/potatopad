@@ -199,11 +199,23 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
     address internal trackerImpl;
     address internal lockerImpl;
 
-    /// @dev The launcher. Receives the LOCKER's 90% of LP fees.
+    /// @dev The launcher, and only that. It signs, it owns the token's owner
+    ///      functions, and no stream pays it. It used to receive the LOCKER's 90%
+    ///      of LP fees, because the Portal handed the locker its own
+    ///      `msg.sender`; audit finding L-7 moved that to {creatorWallet}.
     address internal creator;
-    /// @dev Receives the TAX stream's creator share. Deliberately a different
-    ///      address: the Portal treats "who launched it" and "who is paid by the
-    ///      tax" as two roles, and collapsing them would hide a leg swap.
+    /// @dev Receives the creator's share of BOTH streams: the tax stream, and
+    ///      since L-7 the locker's 90% of the LP fee quote leg. Deliberately a
+    ///      different address from {creator}: the Portal treats "who signed it"
+    ///      and "who is paid by it" as two roles, and collapsing them would hide
+    ///      both a leg swap and L-7 itself.
+    ///
+    ///      ONE ADDRESS, TWO STREAMS, so every assertion on its balance below is
+    ///      a delta bracketed around a single call and never an absolute. The
+    ///      LP-fee tests are safe from the tax stream anyway - {ArgusTaxToken-_update}
+    ///      has no auto-swap-back trigger, so nothing pays this wallet unless a
+    ///      test calls `swapBack()` itself - but the bracket is what makes that
+    ///      independence a property of the test rather than of the token.
     address internal creatorWallet;
     /// @dev Receives the 1% protocol fee AND the locker's 10%. Two streams, one
     ///      address, so every assertion on it is a tight delta around one call.
@@ -790,7 +802,14 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
     ///      {ArgusPortal-launch} and {ArgusPortalLifecycleTest} both hit.
     struct Harvest {
         uint256 treasuryBefore;
-        uint256 creatorBefore;
+        /// @dev The PAYEE's balance, which is `p.tax.creatorWallet` since audit
+        ///      finding L-7 and was the launcher's before it.
+        uint256 creatorWalletBefore;
+        /// @dev The LAUNCHER's, carried only so the split can assert it did not
+        ///      move. A getter check on `locker.creator()` would still pass if
+        ///      somebody reintroduced the old behaviour spelled `tx.origin`;
+        ///      this is where the money actually has to not be.
+        uint256 launcherBefore;
         uint256 deadBefore;
         uint256 quoteUsdc6;
         uint256 tokenFees18;
@@ -814,7 +833,8 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
 
         Harvest memory h;
         h.treasuryBefore = treasury.balance;
-        h.creatorBefore = creator.balance;
+        h.creatorWalletBefore = creatorWallet.balance;
+        h.launcherBefore = creator.balance;
         h.deadBefore = IERC20(l.token).balanceOf(ArgusConstants.DEAD);
 
         {
@@ -835,16 +855,27 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         h.expectedTreasury = ArgusUnits.toNative18((h.quoteUsdc6 * LOCKER_TREASURY_BPS) / ArgusConstants.BPS);
         h.expectedCreator = ArgusUnits.toNative18(h.quoteUsdc6) - h.expectedTreasury;
 
+        // THE 90% IS THE CONFIGURED WALLET'S, NOT THE SIGNER'S - audit finding
+        // L-7. `locker.creator` comes from `p.tax.creatorWallet` and no longer
+        // from the Portal's `msg.sender`, so a launch sent by a batcher pays the
+        // creator rather than the batcher. The launcher's balance is asserted
+        // unchanged alongside it: with the two addresses distinct, "who got the
+        // money" and "who did not" are two separate facts and this file exists
+        // to keep them separate.
         assertEq(treasury.balance - h.treasuryBefore, h.expectedTreasury, "the treasury's 10% is wrong");
-        assertEq(creator.balance - h.creatorBefore, h.expectedCreator, "the creator's 90% is wrong");
         assertEq(
-            (treasury.balance - h.treasuryBefore) + (creator.balance - h.creatorBefore),
+            creatorWallet.balance - h.creatorWalletBefore, h.expectedCreator, "the creator's 90% is wrong"
+        );
+        assertEq(creator.balance, h.launcherBefore, "the 90% went to the launcher instead of the wallet");
+        assertEq(
+            (treasury.balance - h.treasuryBefore) + (creatorWallet.balance - h.creatorWalletBefore),
             ArgusUnits.toNative18(h.quoteUsdc6),
             "the split lost or invented quote"
         );
         assertEq(address(locker).balance, 0, "the locker kept quote it had already split");
         assertEq(locker.claimableNative18(treasury), 0, "the treasury's push parked instead of paying");
-        assertEq(locker.claimableNative18(creator), 0, "the creator's push parked instead of paying");
+        assertEq(locker.claimableNative18(creatorWallet), 0, "the creator's push parked instead of paying");
+        assertEq(locker.claimableNative18(creator), 0, "the locker parked anything at all for the launcher");
 
         // The token leg is burned, not paid. Nobody has an honest claim on it.
         assertEq(
@@ -976,10 +1007,20 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         _buy(l, alice, OPENING_BUY_USDC6);
         _sellFraction(l, alice, 3);
 
-        // The LAUNCHER, which is the locker's `creator` - not `creatorWallet`,
-        // which is the tax stream's. Getting these two the wrong way round is
-        // the mistake this file's role separation exists to catch.
-        vm.etch(creator, address(new NativeRejector()).code);
+        // `creatorWallet`, BECAUSE THAT IS WHO THE LOCKER PAYS. This etched the
+        // LAUNCHER until audit finding L-7, on the reasoning that the locker's
+        // `creator` was the Portal's `msg.sender` and `creatorWallet` was the
+        // tax stream's alone. That reasoning was the bug: the Portal now passes
+        // `p.tax.creatorWallet` to `initialize`, so the launcher has no role in
+        // this stream at all and etching it would make the collect succeed
+        // cleanly, park nothing, and leave every assertion below testing an
+        // empty mapping. The rejector has to sit on the payee or the test is
+        // vacuous.
+        //
+        // Safe for the tax stream too, which shares this address: nothing here
+        // calls `swapBack()`, and {ArgusTaxToken-_update} never triggers one on
+        // its own, so the only push aimed at this wallet is the locker's.
+        vm.etch(creatorWallet, address(new NativeRejector()).code);
 
         uint256 treasuryBefore = treasury.balance;
 
@@ -993,23 +1034,38 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         assertEq(
             treasury.balance - treasuryBefore, expectedTreasury, "a failing creator push blocked the treasury"
         );
-        assertEq(locker.claimableNative18(creator), expectedCreator, "the failed push did not park");
+        assertEq(locker.claimableNative18(creatorWallet), expectedCreator, "the failed push did not park");
+        assertEq(
+            locker.claimableNative18(creator), 0, "the locker parked the launcher's share, not the payee's"
+        );
         assertEq(address(locker).balance, expectedCreator, "the locker is not holding the parked amount");
 
-        vm.etch(creator, "");
+        vm.etch(creatorWallet, "");
 
-        uint256 creatorBefore = creator.balance;
-        vm.prank(creator);
+        // Self-service, so the claim is pranked as the PAYEE. Pranking the
+        // launcher here would revert `NothingToClaim` - which is itself the
+        // shape of the finding, and is asserted as such at the end.
+        uint256 creatorWalletBefore = creatorWallet.balance;
+        vm.prank(creatorWallet);
         uint256 claimed = locker.claim();
 
         assertEq(claimed, expectedCreator, "claim returned the wrong amount");
-        assertEq(creator.balance - creatorBefore, expectedCreator, "the creator was not made whole");
-        assertEq(locker.claimableNative18(creator), 0, "the entitlement survived being paid");
+        assertEq(
+            creatorWallet.balance - creatorWalletBefore, expectedCreator, "the creator was not made whole"
+        );
+        assertEq(locker.claimableNative18(creatorWallet), 0, "the entitlement survived being paid");
         assertEq(address(locker).balance, 0, "the locker kept quote after everything was claimed");
 
-        // Self-service means exactly that: a stranger cannot pull it.
+        // Self-service means exactly that: a stranger cannot pull it. THE
+        // LAUNCHER IS ONE OF THE STRANGERS, and that is the discriminating
+        // assertion here rather than a flourish - before L-7 the launcher was
+        // the locker's `creator` and this exact call would have paid it.
         vm.expectRevert(ArgusFeeLocker.NothingToClaim.selector);
         vm.prank(anyone);
+        locker.claim();
+
+        vm.expectRevert(ArgusFeeLocker.NothingToClaim.selector);
+        vm.prank(creator);
         locker.claim();
     }
 
@@ -1160,17 +1216,26 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         // in one call, and the split is the same 10/90 it would have been on day
         // one. Fees do not expire in a v3 position; waiting costs time, nothing
         // else.
+        // DELTAS, AND THEY HAVE TO BE. `creatorWallet` is already holding the
+        // month's TAX revenue by this point - it was paid by the swapBack loop
+        // twenty lines up - and since audit finding L-7 it is the locker's payee
+        // as well. Bracketing tightly around this one `collect()` is what keeps
+        // the two streams apart; the absolute conservation check above, which
+        // sums this wallet with the treasury and the keeper, is deliberately
+        // taken BEFORE the collect for the same reason and must stay there.
         uint256 treasuryBefore = treasury.balance;
-        uint256 creatorBefore = creator.balance;
+        uint256 creatorWalletBefore = creatorWallet.balance;
+        uint256 launcherBefore = creator.balance;
         vm.prank(anyone);
         (uint256 c0, uint256 c1) = locker.collect();
         uint256 quoteUsdc6 = locker.quoteIsToken0() ? c0 : c1;
         assertGe(quoteUsdc6, m.pendingQuoteUsdc6, "the pending fees shrank while nobody collected");
         assertEq(
-            (treasury.balance - treasuryBefore) + (creator.balance - creatorBefore),
+            (treasury.balance - treasuryBefore) + (creatorWallet.balance - creatorWalletBefore),
             ArgusUnits.toNative18(quoteUsdc6),
             "a month of pending fees did not split cleanly"
         );
+        assertEq(creator.balance, launcherBefore, "a month of LP fees paid the launcher");
     }
 
     /*//////////////////////////////////////////////////////////////

@@ -153,13 +153,19 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
     address internal trackerImpl;
     address internal lockerImpl;
 
-    /// @dev The launcher. Owns the token's two owner functions and receives the
-    ///      LOCKER's share of the LP fees.
+    /// @dev The launcher. Owns the token's two owner functions, and that is the
+    ///      whole of what it gets: it is paid by neither revenue stream. It used
+    ///      to receive the LOCKER's share of the LP fees, because the Portal
+    ///      handed the locker its own `msg.sender`, and audit finding L-7 moved
+    ///      that to the configured wallet below.
     address internal creator;
-    /// @dev Receives the TAX stream's creator share. A different address on
-    ///      purpose: the Portal treats "who launched it" and "who is paid by it"
-    ///      as two roles, and collapsing them here would let a payout landing on
-    ///      the wrong one pass unnoticed.
+    /// @dev Receives the creator's share of BOTH streams - the tax stream, and
+    ///      since L-7 the quote side of every LP fee collection. A different
+    ///      address from {creator} on purpose: the Portal treats "who signed it"
+    ///      and "who is paid by it" as two roles, and collapsing them here would
+    ///      let a payout landing on the wrong one pass unnoticed. That is not a
+    ///      hypothetical tidiness argument - it is precisely the arrangement in
+    ///      which L-7 was invisible.
     address internal creatorWallet;
     address internal treasury;
 
@@ -196,7 +202,15 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
         uint256 lockerNative18;
         uint256 lockerTokens18;
         uint256 portalNative18;
+        /// @dev The LAUNCHER. Kept even though nothing pays it any more, because
+        ///      "a bond does not pay the launcher" is still a claim worth making.
         uint256 creatorNative18;
+        /// @dev The PAYEE, and the one that would actually move if a bond ever
+        ///      grew a payout. Added with audit finding L-7: before it, the
+        ///      launcher WAS the LP fee recipient, so `creatorNative18` alone
+        ///      covered the stream. It no longer does, and a ledger that calls
+        ///      itself exhaustive has to follow the money rather than the name.
+        uint256 creatorWalletNative18;
         uint256 treasuryNative18;
         uint256 totalSupply18;
         uint256 accumulatedTax18;
@@ -718,8 +732,13 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
     ///      testing half of itself.
     ///
     ///      Deltas are bracketed tightly around `collect()` because the treasury
-    ///      and the creator are paid by other things in this story too - the
-    ///      treasury by the tax stream's protocol fee, which ran a step ago.
+    ///      and the creator wallet are paid by other things in this story too -
+    ///      the treasury by the tax stream's protocol fee and the creator wallet
+    ///      by the tax stream's creator share, both of which ran a step ago.
+    ///      Since audit finding L-7 the LP fees land on the same `creatorWallet`
+    ///      the tax stream pays, so the tight bracket is now load-bearing rather
+    ///      than merely careful: an absolute balance here would be reading the
+    ///      two streams added together.
     function _harvestLockerFees(Launched memory l) internal {
         ArgusTaxToken tok = ArgusTaxToken(payable(l.token));
         ArgusFeeLocker locker = ArgusFeeLocker(payable(l.locker));
@@ -728,21 +747,31 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
         assertEq(tok.balanceOf(l.locker), 0, "the locker held tokens before collecting any");
 
         uint256 treasuryBefore = treasury.balance;
-        uint256 creatorBefore = creator.balance;
+        uint256 creatorWalletBefore = creatorWallet.balance;
+        uint256 launcherBefore = creator.balance;
         uint256 deadBefore = tok.balanceOf(ArgusConstants.DEAD);
-
-        // Permissionless: a stranger cranks it and earns nothing for doing so.
-        vm.prank(anyone);
-        (uint256 amount0, uint256 amount1) = locker.collect();
 
         // Pool-ordered, so which leg is which is read from the locker rather
         // than assumed. The two legs carry different SCALES - 6dp on the quote,
         // 18dp on the token - so getting this backwards is a factor of 1e12.
-        bool quoteIs0 = locker.quoteIsToken0();
-        uint256 quoteUsdc6 = quoteIs0 ? amount0 : amount1;
-        uint256 tokenFees18 = quoteIs0 ? amount1 : amount0;
+        //
+        // Scoped, because the three locals it takes to sort the legs out are
+        // exactly what tips this frame over into stack-too-deep on 0.8.24 once
+        // the launcher's balance is tracked alongside the payee's - the same
+        // wall {ArgusPortal-launch} hits, and the same fix.
+        uint256 quoteUsdc6;
+        uint256 tokenFees18;
+        {
+            // Permissionless: a stranger cranks it and earns nothing for doing so.
+            vm.prank(anyone);
+            (uint256 amount0, uint256 amount1) = locker.collect();
 
-        assertEq(quoteIs0, !l.tokenIsToken0, "the locker has the fee legs the wrong way round");
+            bool quoteIs0 = locker.quoteIsToken0();
+            assertEq(quoteIs0, !l.tokenIsToken0, "the locker has the fee legs the wrong way round");
+            quoteUsdc6 = quoteIs0 ? amount0 : amount1;
+            tokenFees18 = quoteIs0 ? amount1 : amount0;
+        }
+
         assertGt(quoteUsdc6, 0, "the position earned no quote-side fees from the buys");
         assertGt(tokenFees18, 0, "the position earned no token-side fees from the sells");
 
@@ -751,18 +780,30 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
             ArgusUnits.toNative18((quoteUsdc6 * LOCKER_TREASURY_BPS) / ArgusConstants.BPS);
         uint256 expectedCreator18 = ArgusUnits.toNative18(quoteUsdc6) - expectedTreasury18;
 
+        // THE CREATOR'S 90% GOES TO THE CONFIGURED WALLET, NOT TO THE LAUNCHER,
+        // and that is audit finding L-7. The locker's `creator` is
+        // `p.tax.creatorWallet`; `msg.sender` is only who signed. The launcher's
+        // balance is asserted UNCHANGED in the same breath, because the getter
+        // alone would still pass if a future edit spelled the old behaviour
+        // `tx.origin` - here the money has to be somewhere, and this says where.
         assertEq(
             treasury.balance - treasuryBefore, expectedTreasury18, "the treasury's LP fee share is wrong"
         );
-        assertEq(creator.balance - creatorBefore, expectedCreator18, "the creator's LP fee share is wrong");
         assertEq(
-            (treasury.balance - treasuryBefore) + (creator.balance - creatorBefore),
+            creatorWallet.balance - creatorWalletBefore,
+            expectedCreator18,
+            "the creator's LP fee share is wrong"
+        );
+        assertEq(creator.balance, launcherBefore, "the LP fees paid the launcher instead of the wallet");
+        assertEq(
+            (treasury.balance - treasuryBefore) + (creatorWallet.balance - creatorWalletBefore),
             ArgusUnits.toNative18(quoteUsdc6),
             "the split lost or invented quote"
         );
         assertEq(address(locker).balance, 0, "the locker kept quote it had already split");
         assertEq(locker.claimableNative18(treasury), 0, "the treasury's push was parked, not paid");
-        assertEq(locker.claimableNative18(creator), 0, "the creator's push was parked, not paid");
+        assertEq(locker.claimableNative18(creatorWallet), 0, "the creator's push was parked, not paid");
+        assertEq(locker.claimableNative18(creator), 0, "the locker parked anything at all for the launcher");
 
         // The token leg is burned rather than paid to anyone: see the note on
         // {ArgusFeeLocker-_burnTokenSide}.
@@ -856,6 +897,7 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
         s.lockerTokens18 = IERC20(l.token).balanceOf(l.locker);
         s.portalNative18 = address(portal).balance;
         s.creatorNative18 = creator.balance;
+        s.creatorWalletNative18 = creatorWallet.balance;
         s.treasuryNative18 = treasury.balance;
         s.totalSupply18 = IERC20(l.token).totalSupply();
         s.accumulatedTax18 = ArgusTaxToken(payable(l.token)).accumulatedTax();
@@ -870,7 +912,10 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
         assertEq(now_.lockerNative18, s.lockerNative18, string.concat(what, " moved the locker's quote"));
         assertEq(now_.lockerTokens18, s.lockerTokens18, string.concat(what, " moved the locker's tokens"));
         assertEq(now_.portalNative18, s.portalNative18, string.concat(what, " moved the Portal's quote"));
-        assertEq(now_.creatorNative18, s.creatorNative18, string.concat(what, " paid the creator"));
+        assertEq(now_.creatorNative18, s.creatorNative18, string.concat(what, " paid the launcher"));
+        assertEq(
+            now_.creatorWalletNative18, s.creatorWalletNative18, string.concat(what, " paid the creator")
+        );
         assertEq(now_.treasuryNative18, s.treasuryNative18, string.concat(what, " paid the treasury"));
         assertEq(now_.totalSupply18, s.totalSupply18, string.concat(what, " changed the supply"));
         assertEq(now_.accumulatedTax18, s.accumulatedTax18, string.concat(what, " touched the tax pot"));

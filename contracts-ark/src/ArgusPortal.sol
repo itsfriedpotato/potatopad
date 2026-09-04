@@ -387,6 +387,27 @@ contract ArgusPortal is ReentrancyGuard {
             revert InvalidConfig();
         }
 
+        // REQUIRED ON EVERY LAUNCH, not only when the creator takes a tax share.
+        // Audit finding L-7, 2026-09-03.
+        //
+        // The token already rejects a zero wallet when `creatorBps > 0`, which
+        // covers the TAX stream. It does not cover the other one: the locker
+        // pays the creator the quote side of every LP fee collection whatever
+        // the tax allocation says, so a launch with no creator wallet still has
+        // a payee - and until this check that payee was `msg.sender`, silently.
+        //
+        // The hazard is not hypothetical, it is just invisible from an EOA. A
+        // launch routed through ANY helper contract - a batcher, a factory, a
+        // multisig module - made that contract the permanent recipient of the
+        // whole LP fee stream, with no setter anywhere to correct it. The
+        // creator would see their own wallet named on the token page and be
+        // wrong about where their money goes.
+        //
+        // Required rather than defaulted, because a fallback to `msg.sender` is
+        // the same trap with an extra branch: it fires exactly when somebody
+        // left the field blank, which is exactly when nobody checked.
+        if (p.tax.creatorWallet == address(0)) revert ArgusErrors.CreatorWalletRequired();
+
         Built memory b;
         b.supply = p.totalSupply;
         b.logoURI = meta.imageURI;
@@ -487,8 +508,13 @@ contract ArgusPortal is ReentrancyGuard {
             );
 
         // The locker takes its Portal from `msg.sender`, so this call must be
-        // ours and must be in this transaction.
-        ArgusFeeLocker(payable(b.locker)).initialize(positionManager, treasury, msg.sender, lockerTreasuryBps);
+        // ours and must be in this transaction. The CREATOR, though, comes from
+        // the config and not from `msg.sender` - see the note in {launch}. The
+        // wallet that signs a launch and the wallet that should be paid for it
+        // are the same address only by convention, and the locker has no setter
+        // to correct a launch that assumed they were.
+        ArgusFeeLocker(payable(b.locker))
+            .initialize(positionManager, treasury, p.tax.creatorWallet, lockerTreasuryBps);
 
         _initToken(b, p);
 
