@@ -653,8 +653,18 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       )}
 
       <div className="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="grid gap-6">
-          <Card>
+        {/* `min-w-0` HERE AND ON THE CARD BELOW, and neither is decoration. A
+            grid item's automatic minimum size is min-width:auto, so an item
+            refuses to shrink below the min-content width of what is inside it
+            and overflows its track instead. The chart's readout row holds its
+            time and its price on one line (see components/ChartCursor.tsx),
+            which makes that min-content the sum of both, and without these two
+            the column stretched to 337px inside a 288px track and pushed the
+            document to 353 at a 320px viewport - a horizontal scrollbar on the
+            token page. The truncate in ChartCursor does not prevent that on its
+            own; these do. Delete either and it returns. */}
+        <div className="grid min-w-0 gap-6">
+          <Card className="min-w-0">
             <PriceCard read={read} />
           </Card>
 

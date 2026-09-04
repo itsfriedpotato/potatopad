@@ -262,18 +262,29 @@ function WalletControl() {
         // right-0, so it hangs off the RIGHT edge of the control rather than
         // the left: anchored left it would run past the viewport entirely.
         //
-        // 220px BELOW sm, and that number is measured rather than chosen. This
-        // control is not at the right end of the row - the theme toggle and the
-        // hamburger sit after it - so on a 390px screen a right-anchored 260px
-        // panel started at -23. It hung off the LEFT of the screen with the
-        // address clipped, and nothing caught it: overflowing left does not
-        // widen scrollWidth, so every "does the document overflow" check stayed
-        // green. 220 fixed it, and it is kept at 220 rather than re-measured
-        // after Launch moved ahead of this control: that reorder pushes this
-        // control RIGHT, which only ever gives the panel more room, never less.
+        // The width below sm is FLUID rather than a number, and the history is
+        // the argument for that. This control is not at the right end of the row
+        // - the theme toggle and the hamburger sit after it - so a right-anchored
+        // panel starts at (this control's right edge) minus its own width, and
+        // on a 390px screen a 260px panel started at -23. It hung off the LEFT
+        // with the address clipped, and nothing caught it: overflowing left does
+        // not widen scrollWidth, so every "does the document overflow" check
+        // stayed green. That was fixed by measuring 390 and writing 220. Then
+        // 320 was measured, the control's right edge there is 209, and 220 put
+        // the panel back at -11. A width measured at one viewport is a fix that
+        // holds at that viewport, which is how the same defect arrived twice.
+        //
+        // min() ties it to the viewport instead. 132 is the room this control
+        // must leave to its right - the toggle and the hamburger at 44 each plus
+        // their 8px gaps - plus a 12px gutter, so below 344px wide the panel
+        // gives back exactly what the viewport lacks. 220 still wins from 344
+        // up, which is every phone the 390 measurement was about. At 320 the
+        // panel is 188 and starts at 21; at 360 and 390 it is 220 and starts at
+        // 20 and 50. The address inside is `break-all`, so a narrower panel
+        // costs it a line rather than legibility.
         <div
           role="menu"
-          className="absolute right-0 top-[calc(100%+6px)] z-30 w-[220px] rounded-card border border-line bg-card p-2 shadow-lg sm:w-[260px]"
+          className="absolute right-0 top-[calc(100%+6px)] z-30 w-[min(220px,calc(100vw-132px))] rounded-card border border-line bg-card p-2 shadow-lg sm:w-[260px]"
         >
           <p className="break-all px-2 pt-1 text-[11px] leading-relaxed tabular-nums text-bone">
             {account}

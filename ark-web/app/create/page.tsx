@@ -949,7 +949,16 @@ export default function CreatePage() {
                   row stay on one line and truncate the filename to a few pixels
                   instead of wrapping the buttons underneath it. */}
               <div className="min-w-[150px] flex-1">
-                <p className="truncate text-[14px] text-bone">
+                {/* `truncate` ONLY on the filename, which is the case it was
+                    written for: a name of arbitrary length has to end somewhere
+                    and an ellipsis is the honest way to end it. Applied to the
+                    prompt as well it clipped a fixed string that is only just
+                    too long - 206px of text in 205px at a 320px viewport - so
+                    the phone that most needs the instruction read "Drop an
+                    image, or choose a f...". The prompt now wraps instead, which
+                    costs a line on the narrowest screens and nothing anywhere
+                    else. */}
+                <p className={`text-[14px] text-bone ${image ? "truncate" : ""}`}>
                   {image ? image.name : "Drop an image, or choose a file"}
                 </p>
                 {!image && (

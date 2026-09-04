@@ -191,9 +191,34 @@ export function ChartCursor({
           Its own row means a price that changes width as the pointer moves can
           shift nothing outside it. justify-between then pins the time left and
           the price right, so neither can push the other around either: the only
-          thing that moves is the slack between them. `min-h` holds the row's
-          height whatever wraps inside it, and tabular-nums stops the digits
-          themselves twitching.
+          thing that moves is the slack between them, and tabular-nums stops the
+          digits themselves twitching.
+
+          THE ROW IS HELD TO ONE LINE, which `min-h` alone never did. This
+          comment used to claim that it "holds the row's height whatever wraps
+          inside it"; min-height sets a floor, not a ceiling, so a card narrow
+          enough to wrap either half grew instead. Measured at a 320px viewport,
+          where the card leaves this row 238px: the idle "04 Sep 05:24 UTC
+          latest / $131.3K" is 19.5px tall, but a mark carrying " approx" is
+          35.4 and the "No market cap" state is 39. That difference lands under
+          a finger that is dragging along the plot, so the chart and everything
+          below it jumped 16 to 20px as the reader scrubbed - the one thing this
+          row exists to prevent.
+
+          So the time TRUNCATES and the money never does. The money is the
+          answer to the question the scrub is asking and it is the shorter of
+          the two, so it takes `shrink-0` and the time gives way with an
+          ellipsis. At 320 that costs the tail of the timestamp only on the
+          widest marks; at 360 and up nothing truncates at all.
+
+          One trap, and it is why `min-w-0` appears twice more up the tree in
+          app/token/[address]/page.tsx. Making these two spans nowrap raises the
+          row's min-content width to the sum of both, and a grid item defaults to
+          min-width:auto, so the chart card refused to shrink below it and pushed
+          the DOCUMENT to 346px inside a 320px viewport - trading a vertical jump
+          for a horizontal scrollbar. `truncate` on this span does not undo that
+          on its own; the `min-w-0` on the column and on the Card is what lets
+          the track win. Remove either and the blowout comes back.
 
           aria-live, because for a keyboard or screen-reader user this row IS the
           chart. "polite" rather than "assertive": stepping with an arrow key
@@ -202,14 +227,16 @@ export function ChartCursor({
         aria-live="polite"
         className="mb-2 flex min-h-[18px] items-baseline justify-between gap-3 text-[11px] tabular-nums"
       >
-        <span className={inHole ? "text-muted" : "text-muted/80"}>
+        <span className={`min-w-0 flex-1 truncate ${inHole ? "text-muted" : "text-muted/80"}`}>
           {inHole ? "No trade here" : mark.at}
           <span className="ml-2 text-muted/60">{state}</span>
         </span>
         {/* Words, not a dash. A dash in the money slot reads as a value that
             failed to load; the words say the thing that is true, which is that
             there is no observation here to have a figure at all. */}
-        <span className={`text-[13px] ${inHole ? "text-muted" : "text-bone"}`}>
+        <span
+          className={`shrink-0 whitespace-nowrap text-[13px] ${inHole ? "text-muted" : "text-bone"}`}
+        >
           {inHole ? absentLabel : mark.money}
         </span>
       </div>
