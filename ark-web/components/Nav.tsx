@@ -227,12 +227,14 @@ function WalletControl() {
         // the left: anchored left it would run past the viewport entirely.
         //
         // 220px BELOW sm, and that number is measured rather than chosen. This
-        // control is not at the right end of the row - Launch and the hamburger
-        // sit after it - so on a 390px screen its right edge is at 237, and a
-        // right-anchored 260px panel starts at -23. It hung off the left of the
-        // screen with the address clipped, and nothing caught it: overflowing
-        // LEFT does not widen scrollWidth, so every "does the document overflow"
-        // check stayed green. 220 puts the left edge at 17.
+        // control is not at the right end of the row - the theme toggle and the
+        // hamburger sit after it - so on a 390px screen a right-anchored 260px
+        // panel started at -23. It hung off the LEFT of the screen with the
+        // address clipped, and nothing caught it: overflowing left does not
+        // widen scrollWidth, so every "does the document overflow" check stayed
+        // green. 220 fixed it, and it is kept at 220 rather than re-measured
+        // after Launch moved ahead of this control: that reorder pushes this
+        // control RIGHT, which only ever gives the panel more room, never less.
         <div
           role="menu"
           className="absolute right-0 top-[calc(100%+6px)] z-30 w-[220px] rounded-card border border-line bg-card p-2 shadow-lg sm:w-[260px]"
@@ -385,25 +387,15 @@ export function Nav() {
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          {/* Ahead of the button and outside the disclosure on purpose. This row
-              is the only container on the bar that survives the md: breakpoint
-              intact: the links are `hidden md:flex` and the hamburger is
-              `md:hidden`, so anything put in either of those is missing at half
-              the widths. Folding the theme control into the mobile panel would
-              also mean a visitor on a phone has to open a menu to fix a page
-              they cannot comfortably read, which is the wrong order. */}
-          <ThemeToggle />
+          {/* FIRST of the three, which is a reversal: the row used to read
+              toggle, wallet, Launch. Ordered by how much any of them matters to
+              a visitor. Launch is the site's one action and now leads the
+              cluster; the theme is a set-once preference and has been pushed to
+              the far edge, where a control nobody touches twice belongs.
 
-          {/* Beside the theme toggle, in the one row that survives the md:
-              breakpoint intact, and for the same reason: a wallet buried in the
-              hamburger is a wallet the reader is asked to connect again on the
-              next card. It sits BEFORE Launch so the primary action keeps the
-              end of the row. */}
-          <WalletControl />
-
-          {/* Kept at every width. It is the site's one action, and burying the
-              thing the product exists to do inside a hamburger is how a launchpad
-              gets no launches. The label shortens rather than the button going. */}
+              Kept at every width, because burying the thing the product exists
+              to do inside a hamburger is how a launchpad gets no launches. The
+              label shortens rather than the button going. */}
           <Link
             href="/create"
             className="inline-block rounded-[6px] bg-gold px-4 py-2.5 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
@@ -413,6 +405,18 @@ export function Nav() {
             <span className="sm:hidden">Launch</span>
             <span className="hidden sm:inline">Launch a token</span>
           </Link>
+
+          {/* Outside the disclosure, in the one row that survives the md:
+              breakpoint intact - the links are `hidden md:flex` and the
+              hamburger is `md:hidden`, so anything folded into either is
+              missing at half the widths. A wallet buried in the hamburger is a
+              wallet the reader is asked to connect again on the next card. */}
+          <WalletControl />
+
+          {/* Last of the three, and outside the disclosure for the same reason
+              as the wallet: a visitor on a phone should not have to open a menu
+              to fix a page they cannot comfortably read. */}
+          <ThemeToggle />
 
           <button
             type="button"
