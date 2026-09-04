@@ -475,11 +475,18 @@ function pickKing(entries: BoardEntry[]): KingToken | null {
   // "climbing" is how the hero came to describe a finished curve as still
   // travelling. `launchStage` is the same derivation the card and the row use.
   const reason: KingToken["reason"] =
-    climbing.length === 0
-      ? "largest"
-      : launchStage(best) === "bondable"
+    climbing.length > 0
+      ? launchStage(best) === "bondable"
         ? "bondable"
-        : "climbing";
+        : "climbing"
+      : // The fallback splits, because it was catching two different boards. A
+        // board where everything has GRADUATED is the ordinary case and the one
+        // the pad is in today; a board where nothing recorded a bond tick also
+        // lands here, and those launches have not graduated at all. Only the
+        // first may be told it left the curve.
+        best.graduated
+        ? "bonded"
+        : "largest";
   return {
     address: best.address,
     name: best.name,
