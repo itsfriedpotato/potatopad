@@ -127,24 +127,63 @@ function TokenCard({token}: {token: BoardEntry}) {
           </h3>
         </div>
 
-        {/* Label row and value row as one two-column grid, so the two columns
-            stay locked to each other however wide the card gets. */}
-        <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-1">
+        {/* TWO LABEL-AND-VALUE PAIRS THAT WRAP AS UNITS, which is the whole
+            point and the reason this is no longer one 2x2 grid.
+
+            It was a grid-cols-2 holding four cells - both labels, then both
+            values - so the two columns stayed locked to each other. What that
+            could not do is give a value more room than half the card: the tracks
+            are minmax(0,1fr), so a price wider than its half did not widen the
+            track, it OVERFLOWED it. At a 320px viewport that put "$0.0001303"
+            39px outside the card and ran the market cap 13px into the price
+            column, and the two figures painted as the single string
+            "$130.4K$0.0001303". Columns on the board could not fix it either:
+            the price only ever gets half a card however many cards are in a row,
+            so the narrow tiers floored the whole ladder at 13 characters.
+
+            Now each pair is one flex item, so the ROW breaks between them and
+            never inside either. On one line the two items grow into the slack
+            and land exactly where the grid put them - label and value left at
+            the left edge, label and value right at the right - so nothing moves
+            at any width where it already fit. When the pair widths plus the gap
+            exceed the card, the second pair wraps to its own line and takes the
+            full width instead of half.
+
+            CONTENT-DRIVEN, WITH NO BREAKPOINT AND NO MEASURED WIDTH, and that is
+            deliberate after two fixes on this page were numbers measured at one
+            viewport and broken at another. A flex item does not shrink below its
+            own min-content, and `whitespace-nowrap` below makes each value's
+            min-content its full width - so the row wraps exactly when the
+            content stops fitting, whatever the card is doing and whatever the
+            price turns out to be. Nothing here is keyed on a viewport, so
+            nothing changes above 1536 and there is no 2xl.
+
+            The nowrap on the values is what makes wrapping SAFE rather than
+            dangerous and it stays: it is why the break lands between the two
+            facts instead of inside a number. A price split across a line is
+            silently misread; a price on its own line is just a price. */}
+        <div className="mt-5 flex flex-wrap gap-x-3 gap-y-2">
           {/* Market cap and PRICE. The second column was "24h Change" and is
               gone: Arc has no price history, so the old value came from the
               hardcoded array and nothing else could have produced it. Price is
               a live read, so it can stand where an invented delta stood. */}
-          <span className="text-[10px] text-muted">Market Cap</span>
-          <span className="text-right text-[10px] text-muted">Price</span>
-          {/* 13px at xl, where five columns leave each value about 78px to live
-              in and a caret plus "+124.8%" wraps to two lines at 14px, which
-              pushes that one card taller than the rest of its row. */}
-          <span className="whitespace-nowrap text-[14px] font-medium tabular-nums text-bone xl:text-[13px]">
-            {formatCompactUsd(BigInt(token.marketCapUsdc6))}
-          </span>
-          <span className="whitespace-nowrap text-right text-[14px] font-medium tabular-nums xl:text-[13px]">
-            {formatTokenPrice(token.priceUsdc6X18)}
-          </span>
+          <div className="grow">
+            <div className="text-[10px] text-muted">Market Cap</div>
+            <div className="mt-1 whitespace-nowrap text-[14px] font-medium tabular-nums text-bone xl:text-[13px]">
+              {formatCompactUsd(BigInt(token.marketCapUsdc6))}
+            </div>
+          </div>
+          {/* 13px at xl. It was sized for a five-across tier that no longer
+              exists - see the ladder note in components/BoardControls.tsx - so
+              it is no longer load-bearing, and it is kept because a slightly
+              smaller figure on a wide card is free headroom against a long
+              price rather than a compromise. */}
+          <div className="grow text-right">
+            <div className="text-[10px] text-muted">Price</div>
+            <div className="mt-1 whitespace-nowrap text-[14px] font-medium tabular-nums xl:text-[13px]">
+              {formatTokenPrice(token.priceUsdc6X18)}
+            </div>
+          </div>
         </div>
 
         <div className="mt-4">
