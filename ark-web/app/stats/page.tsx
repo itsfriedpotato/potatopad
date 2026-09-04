@@ -16,12 +16,19 @@ export const metadata: Metadata = {
 ///
 /// A PAGE INVITES MORE TRUST THAN A ROW DID, which is the whole reason this file
 /// is shaped the way it is. Four numbers under a board are read as a summary;
-/// eight numbers under a heading are read as a report, and a report is expected
-/// to be complete. So two things are load-bearing here and neither is decorative:
-/// every figure carries a line saying what it actually counted, and the page ends
-/// by naming what it cannot count. This site shipped a fabricated 24h change and
-/// holder count once. The gap note below exists so the next person does not fill
-/// this one the same way.
+/// seven numbers under a heading are read as a report, and a report is expected
+/// to be complete. So one thing here is load-bearing and it is not decorative:
+/// EVERY FIGURE CARRIES A LINE SAYING WHAT IT ACTUALLY COUNTED. This site
+/// shipped a fabricated 24h change and holder count once, and those hints are
+/// what stands between this page and doing it again.
+///
+/// The page used to end with a "What is not here, and why" section - two
+/// paragraphs, one on why nothing counts traders and one on why volume is a
+/// window rather than a lifetime. It was removed on request on 2026-09-04. Both
+/// facts still hold and both now live on the figures themselves, in `padFigures`
+/// and at length in the header of lib/padStats.ts. If a figure ever needs a
+/// caveat longer than its hint, the honest move is to bring that section back,
+/// not to ship the figure without the caveat.
 export default async function StatsPage() {
   const stats = await readPadStats();
 
@@ -47,13 +54,13 @@ export default async function StatsPage() {
           how many tokens have launched, how much has traded, or what is in the pools.
         </p>
       ) : (
-        <StatsBody figures={padFigures(stats)} windowHours={stats.windowHours} />
+        <StatsBody figures={padFigures(stats)} />
       )}
     </main>
   );
 }
 
-function StatsBody({figures, windowHours}: {figures: Figure[]; windowHours: number}) {
+function StatsBody({figures}: {figures: Figure[]}) {
   if (nothingToReport(figures)) {
     // The strip this page grew out of returned null here, because a band that
     // spends a strip of the page announcing an absence is worse than no band. A
@@ -88,50 +95,6 @@ function StatsBody({figures, windowHours}: {figures: Figure[]; windowHours: numb
           </div>
         ))}
       </dl>
-
-      <section className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-5">
-        <h2 className="font-display text-[17px] text-bone">What is not here, and why</h2>
-        <p className="mt-3 max-w-[76ch] text-[13px] leading-relaxed text-muted">
-          <span className="text-bone">There is no trader count.</span> A Uniswap swap names the
-          address that called the pool, and on Arc that address is usually a router rather than a
-          person. Sampled on one pad pool on 3 September 2026, a day of 436 swaps carried four
-          distinct callers, and three of the four were the Portal and the two Uniswap routers.
-          Counting those would report a handful of contracts as the pad{"'"}s audience. The real
-          payer is the transaction sender, which is one extra chain read per swap and cannot be
-          batched on the endpoint this site uses, so it is an offline job rather than something a
-          page can do while you wait. Until it exists,{" "}
-          <span className="text-bone">Swaps</span> above counts events, which is exactly what it
-          says and nothing more.
-        </p>
-        <p className="mt-3 max-w-[76ch] text-[13px] leading-relaxed text-muted">
-          <span className="text-bone">Volume is {windowHours} hours, not all time.</span> Arc caps a
-          log query at 10,000 blocks and mines about 170,000 blocks a day, so a lifetime total costs
-          a request for every 9,000 blocks the pad has existed and grows every day. A rolling window
-          costs the same twenty requests forever, so it is the figure that stays true. It is labelled
-          on the number itself rather than down here, because a footnote is not where a reader looks
-          before believing a total.
-        </p>
-        {/* THE BURN CAVEAT GOES HERE, IN THE READER'S WORDS. The figure's own
-            hint carries the short form - these tokens still count in the market
-            cap - because that is the sentence someone needs before they do the
-            subtraction. This is the long form: why "burned" is a place rather
-            than an event on this pad, and why the figure is a dollar total and
-            its percentage a share of the cap. A comment in the source would
-            protect the next agent and nobody reading the page. */}
-        <p className="mt-3 max-w-[76ch] text-[13px] leading-relaxed text-muted">
-          <span className="text-bone">Burned tokens have not left the supply.</span> A launch{"'"}s
-          tax is burned by sending it to 0x
-          {"\u2026"}dEaD, an address nobody holds the keys to, rather than by destroying it - so the
-          tokens are out of circulation but{" "}
-          <span className="text-bone">still inside the total supply</span>, and the market cap above
-          still prices every one of them. Do not subtract one figure from the other. The total is in
-          dollars because this page covers every launch at once and token counts from different
-          launches are different units: adding one coin{"'"}s millions to another{"'"}s would produce
-          a number that looks reasonable and means nothing. For the same reason the percentage is a
-          share of the market cap above, not of any one coin{"'"}s supply. Each coin{"'"}s own burn,
-          in its own tokens and against its own supply, is on its token page.
-        </p>
-      </section>
 
       <p className="mt-6 text-[12px] text-muted">
         Per-token figures, including each pool{"'"}s own price and curve progress, are on{" "}

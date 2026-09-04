@@ -148,11 +148,7 @@ describe("folding a window", () => {
   });
 
   it("is zero, not an error, for an empty window", () => {
-    assert.deepEqual(foldWindow([], cutoff, floor), {
-      volumeUsdc6: 0n,
-      swapCount: 0,
-      tokensTraded: 0,
-    });
+    assert.deepEqual(foldWindow([], cutoff, floor), {volumeUsdc6: 0n, swapCount: 0});
   });
 });
 
@@ -163,7 +159,7 @@ describe("what the page is willing to say", () => {
     marketCapUsdc6: 0n,
     liquidityUsdc6: 0n,
     burnedValueUsdc6: 0n,
-    window: {volumeUsdc6: 0n, swapCount: 0, tokensTraded: 0},
+    window: {volumeUsdc6: 0n, swapCount: 0},
     windowHours: 24,
     ...over,
   });
@@ -177,6 +173,10 @@ describe("what the page is willing to say", () => {
 
   it("appears as soon as ONE figure has something in it", () => {
     assert.equal(nothingToReport(padFigures(stats({tokensLaunched: 1}))), false);
+    // Including the newest figure on its own. `nothingToReport` is an AND over
+    // every figure, so each one added has to be able to carry the page alone or
+    // it is invisible on a pad where it is the only thing that happened.
+    assert.equal(nothingToReport(padFigures(stats({burnedValueUsdc6: 5n}))), false);
   });
 
   it("treats an unreadable figure as nothing to report, not as a zero", () => {
@@ -199,14 +199,14 @@ describe("what the page is willing to say", () => {
     assert.equal(find(s, "Coins launched")?.known, "1");
   });
 
-  it("takes all three window figures down together, never one at a time", () => {
+  it("takes both window figures down together, never one at a time", () => {
     // They come from one walk over one set of swaps, so a page failure costs
-    // all three. A swap count that survived a failed volume would be a total
-    // short by up to a page, rendered with the confidence of a correct one.
+    // both. A swap count that survived a failed volume would be a total short
+    // by up to a page, rendered with the confidence of a correct one.
     const f = padFigures(stats({tokensLaunched: 1, window: null}));
     const windowed = f.filter((x) => x.label.endsWith("24h"));
-    assert.equal(windowed.length, 3);
-    assert.deepEqual(windowed.map((x) => x.known), [null, null, null]);
+    assert.equal(windowed.length, 2);
+    assert.deepEqual(windowed.map((x) => x.known), [null, null]);
   });
 
   it("prints $0 for a liquidity that really IS zero", () => {
@@ -219,7 +219,6 @@ describe("what the page is willing to say", () => {
     const labels = padFigures(stats()).map((f) => f.label);
     assert.ok(labels.includes("Volume, 24h"));
     assert.ok(labels.includes("Swaps, 24h"));
-    assert.ok(labels.includes("Coins traded, 24h"));
     assert.ok(padFigures(stats({windowHours: 6})).map((f) => f.label).includes("Volume, 6h"));
   });
 
@@ -305,7 +304,16 @@ describe("what the page is willing to say", () => {
     // down with them, nor survive when they do.
     const f = padFigures(stats({tokensLaunched: 1, burnedValueUsdc6: 7n, window: null}));
     assert.equal(f.find((x) => x.label === "Burned")?.known, "<$1");
-    assert.equal(f.filter((x) => x.label.endsWith("24h")).length, 3);
+    assert.equal(f.filter((x) => x.label.endsWith("24h")).length, 2);
+  });
+
+  it("points at nothing that is not on the page", () => {
+    // The page's "What is not here, and why" section was deleted, and the Swaps
+    // hint used to end in "See below". A hint that refers a reader somewhere
+    // that does not exist is worse than a hint that says less.
+    for (const f of padFigures(stats({tokensLaunched: 1, marketCapUsdc6: 5n, burnedValueUsdc6: 1n}))) {
+      assert.ok(!/\bsee (below|above the|the section)\b/i.test(f.hint), `hint: ${f.hint}`);
+    }
   });
 
   it("gives every figure a hint, because a page of bare numbers reads as a report", () => {

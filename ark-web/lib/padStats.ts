@@ -6,9 +6,9 @@
 /// the liquidity and the burned total - are a `balanceOf` each, per pool and
 /// per token, but they travel together through Multicall3 as ONE `eth_call`,
 /// which is why adding the burn figure cost this page no round trip at all. The
-/// other three - volume, swaps and how many tokens traded - all come out of ONE
-/// walk of the pools' Swap logs, and that walk is the only thing here with a
-/// real cost. It is what this file is shaped around.
+/// other two - volume and swaps - both come out of ONE walk of the pools' Swap
+/// logs, and that walk is the only thing here with a real cost. It is what this
+/// file is shaped around.
 ///
 /// WHY THE WALK IS A 24-HOUR WINDOW AND NOT ALL TIME. Arc has no indexer, so
 /// the only source for what has traded is the pools' own Swap logs, and
@@ -27,9 +27,42 @@
 /// A 24-hour window costs a FIXED twenty pages however old the pad gets, so it
 /// is the window that can still be defended in a year. It is labelled for
 /// exactly what it is: it is NOT quietly presented as a lifetime figure, and
-/// when the walk fails the three figures it feeds go null TOGETHER rather than
-/// to zero, because "we could not read it" and "nothing traded" are different
+/// when the walk fails the two figures it feeds go null TOGETHER rather than to
+/// zero, because "we could not read it" and "nothing traded" are different
 /// claims and must not render the same.
+///
+/// A LIFETIME FIGURE WAS TRIED AND REJECTED, on 2026-09-04, and the finding is
+/// worth more than the attempt. A Uniswap v3 pool already accumulates lifetime
+/// fees in `feeGrowthGlobal0X128`, fees are a fixed 1% of volume here, and
+/// `feeGrowthGlobal * liquidity / 2^128 / 0.01` is therefore an all-time volume
+/// in two eth_calls that never grows with the pad's age. Measured against the
+/// log walk over the same 24 hours it agreed to eight significant figures:
+/// $16,103.0818 from the accumulator, $16,103.0805 from the logs. It is exact,
+/// and it is still unusable here, for two independent reasons.
+///
+/// One: it can only ever see the BUY leg. A v3 pool takes its fee from the
+/// INPUT token, so `feeGrowthGlobal0` accrues only on swaps paying USDC in.
+/// Over that same window the pool saw $16,103 bought and $14,059 sold, and the
+/// $30,162 below is both. The accumulator cannot price the sell leg in dollars
+/// at all: those fees arrive in the token, at prices that have since moved.
+///
+/// Two, and fatally: the formula divides by a liquidity that must have been
+/// CONSTANT for the whole life of the pool, and it is not. The Portal's own
+/// position is locked and immutable, but ANYONE may mint into a public Uniswap
+/// pool, and two wallets that are not the Portal already have - measured on the
+/// ARGUS pool at 33 hours old, which had seen three mints and one real burn,
+/// with a second position opened and closed entirely within 849 blocks. Reading today's `liquidity()` against the locked
+/// position's would have caught the position that is still open, and would have
+/// passed cleanly at any block after the other one closed, while the
+/// accumulator stayed permanently contaminated by it. Current state cannot see
+/// a position that has been and gone. `liquidity()` is also only the IN-RANGE
+/// liquidity, so it moves when a swap crosses a tick with no event at all.
+/// Applied naively today the method overstates the buy leg by 2.15%, and
+/// nothing about that error is bounded.
+///
+/// `slot0().feeProtocol` was checked and is 0, so protocol fees are not the
+/// blocker; they would only add a third reason. All-time stays off this page
+/// until something on-chain accumulates volume itself.
 ///
 /// The cost does not grow with the number of TOKENS either. A page is fetched
 /// with `address: [every pool that missed the cache]` and bucketed by
@@ -37,7 +70,9 @@
 /// requests as one.
 ///
 /// WHAT IS DELIBERATELY ABSENT: A TRADER COUNT. Nothing here counts people, and
-/// the page says so in its own words. A Uniswap Swap log names `sender` and
+/// the Swaps hint says so on the figure itself - the page used to carry this
+/// paragraph in prose underneath and no longer does, so the hint is the only
+/// place a reader meets it. A Uniswap Swap log names `sender` and
 /// `recipient`, and on Arc neither is a person: measured over this window on
 /// 2026-09-03, 436 swaps carried exactly FOUR distinct senders, and three of
 /// them were the Portal, SwapRouter02 and the UniversalRouter. Routers sit
@@ -59,11 +94,12 @@ import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
 
-/// The three figures the log walk produces, together or not at all.
+/// The two figures the log walk produces, together or not at all.
 ///
-/// ONE OBJECT RATHER THAN THREE FIELDS, and that is the point of the type. They
-/// come from a single pass over the same swaps, so a page failure costs all
-/// three equally: a swap count short by one page of twenty is the same
+/// ONE OBJECT RATHER THAN TWO SEPARATE RETURNS, which is the point of the type
+/// and survived this type losing a third field. They
+/// come from a single pass over the same swaps, so a page failure costs both
+/// equally: a swap count short by one page of twenty is the same
 /// wrong-but-plausible number this file already refuses for volume, and holding
 /// them separately is how one of them would end up surviving alone.
 export type WindowTotals = {
@@ -71,8 +107,6 @@ export type WindowTotals = {
   volumeUsdc6: bigint;
   /// Swap EVENTS. Not traders, not transactions, not people. See the header.
   swapCount: number;
-  /// Launches with at least one swap in the window.
-  tokensTraded: number;
 };
 
 export type PadStats = {
@@ -277,7 +311,7 @@ export function decodePage(
   return out;
 }
 
-/// The three window figures, from ONE pass over the swaps.
+/// The two window figures, from ONE pass over the swaps.
 ///
 /// Also pure, also so it can be asserted without a network. Volume counts both
 /// sides of the book and each swap once, which is what every venue means by the
@@ -297,15 +331,13 @@ export function foldWindow(
 ): WindowTotals {
   let volumeUsdc6 = 0n;
   let swapCount = 0;
-  const pools = new Set<string>();
   for (const s of swaps) {
     const inWindow = s.tsSec !== null ? s.tsSec >= cutoffSec : BigInt(s.block) >= floorBlock;
     if (!inWindow) continue;
     volumeUsdc6 += s.usdc6 < 0n ? -s.usdc6 : s.usdc6;
     swapCount++;
-    pools.add(s.pool);
   }
-  return {volumeUsdc6, swapCount, tokensTraded: pools.size};
+  return {volumeUsdc6, swapCount};
 }
 
 /// USDC held by the launch pools, and what sits at the burn address, out of ONE
@@ -427,7 +459,7 @@ async function readWindow(entries: BoardEntry[]): Promise<WindowTotals | null> {
     address.set(pool, e.pool);
   }
   const wanted = [...orientation.keys()];
-  if (wanted.length === 0) return {volumeUsdc6: 0n, swapCount: 0, tokensTraded: 0};
+  if (wanted.length === 0) return {volumeUsdc6: 0n, swapCount: 0};
 
   let head: {block: bigint; tsSec: number};
   try {
@@ -534,7 +566,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // everywhere else. It is not enough to null the three figures folded from the
   // launch rows either: liquidity is summed over the pools that came back, and
   // the whole log walk is addressed to those same pools, so a missing Portal
-  // shortens all eight. So the page declines as a whole, and it says which of
+  // shortens all seven. So the page declines as a whole, and it says which of
   // the two failures it was.
   if (board.unreadable.length > 0) return null;
   const rows = board.entries;
@@ -685,14 +717,12 @@ export function padFigures(stats: PadStats): Figure[] {
       // two are not the same thing on this chain.
       label: `Swaps, ${stats.windowHours}h`,
       known: count(w ? w.swapCount : null),
-      hint: "Swap events, not people. See below.",
+      // NOT "see below": the paragraph that used to explain this was deleted
+      // from the page, so the reason has to fit on the figure. On Arc the
+      // address a pool sees is nearly always a router rather than a person,
+      // which is why counting them would be counting contracts.
+      hint: "Swap events, not people. On Arc the caller is usually a router.",
       empty: !w?.swapCount,
-    },
-    {
-      label: `Coins traded, ${stats.windowHours}h`,
-      known: count(w ? w.tokensTraded : null),
-      hint: "Launches with at least one swap.",
-      empty: !w?.tokensTraded,
     },
   ];
 }
