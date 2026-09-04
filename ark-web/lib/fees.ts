@@ -61,6 +61,26 @@ export type LockerView = {
   /// Parked in the locker because a direct payment failed. Native 18dp.
   parkedCreatorNative18: bigint;
   parkedTreasuryNative18: bigint;
+
+  /// The launch's tax processor, or null when the Portal reports none.
+  ///
+  /// A SECOND, UNRELATED POT. The locker fields above are Uniswap LP fees; this
+  /// is the buy/sell TAX, and on this pad the tax is the larger stream by two
+  /// orders of magnitude. The card read only the locker until now, which meant a
+  /// creator could be looking at $23 of LP fees while $3,780 of tax sat
+  /// somewhere the site never mentioned.
+  processor: Address | null;
+
+  /// The creator's tax, swept to USDC and waiting for them to claim it.
+  ///
+  /// NULL IS A REAL STATE and must not render as zero. Two different things
+  /// produce a null here and neither means "you have earned nothing": a read
+  /// that failed, and a launch old enough that its processor pushes the
+  /// creator's tax straight to their wallet instead of parking it. Both
+  /// behaviours exist on chain permanently - processors are immutable clones -
+  /// so the card has to be able to say "there is nothing to claim here" without
+  /// implying "you were not paid".
+  parkedTaxCreatorNative18: bigint | null;
 };
 
 /* ---------------------------------- split --------------------------------- */

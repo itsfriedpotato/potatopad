@@ -154,9 +154,10 @@ export default function DocsPage() {
                   The captain’s share
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
-                  USDC paid to a creator funds wallet named at launch. Art, hosting, marketing,
+                  USDC, held for a creator funds wallet named at launch and collected from the
+                  token&rsquo;s page whenever the creator wants it. Art, hosting, marketing,
                   whatever the creator said it was for. The wallet address is set once and cannot
-                  be changed afterwards.
+                  be changed afterwards, so the money can only ever go there.
                 </dd>
               </div>
               <div>

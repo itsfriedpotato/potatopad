@@ -21,12 +21,20 @@ tools/watch.config.json
 # PRIVATE KEYS, written by tools/wallets.mjs. Losing one of these files loses
 # every dollar in the wallets it describes; committing one hands them away.
 # wallets.mjs asks `git check-ignore` before it writes and refuses if the answer
-# is no, so these two patterns are load-bearing, not decorative.
+# is no, so these patterns are load-bearing, not decorative. The *.hops.json
+# files hold the single-use intermediate wallets --hops funds through.
 .wallet-fleet.json
 *.fleet.json
+.wallet-hops.json
+*.hops.json
+.lp-wallet.json
 
 # Keeper runtime state: block cursors and the per-token holder candidate set.
 # Regenerated on demand; large, and specific to one operator's launches.
 .sweep-state.json
 tools/.sweep-state.json
 arc-tokens.cursor.json
+
+# cluster.mjs scan cache: replayed Transfer logs and resolved first-funders.
+# Public chain data, regenerated on demand, megabytes per token.
+tools/.cache/

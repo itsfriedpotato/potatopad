@@ -1,0 +1,25 @@
+# PRIVATE KEYS. Named explicitly rather than caught by a pattern, because a
+# pattern is something a future edit can widen out from under you and this file
+# is the last thing standing between real keys and a container image.
+.wallet-fleet.json
+*.fleet.json
+.env
+.env.*
+
+# The funder cache and any local scan state. Not secret, but stale state baked
+# into an image is worse than none: the keeper would start believing it already
+# knows things about a chain that has moved on.
+tools/.cache/
+.watch-state.json
+*.cursor.json
+
+# Everything the keeper does not run.
+src/
+test/
+script/
+lib/
+out/
+cache/
+broadcast/
+*.md
+foundry.toml

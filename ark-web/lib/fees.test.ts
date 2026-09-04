@@ -53,6 +53,11 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // Today's `lockerTreasuryBps`. 10 to the treasury, 90 to the creator.
     treasuryBps: 1000,
     positionBound: true,
+    // A claim-based launch with nothing swept yet. Tests about the tax pot set
+    // this explicitly; every other test is unaffected by it, which is the point
+    // of the default.
+    processor: null,
+    parkedTaxCreatorNative18: null,
     pendingKnown: true,
     pendingQuoteUsdc6: 0n,
     pendingTokenRaw18: 0n,

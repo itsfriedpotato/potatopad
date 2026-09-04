@@ -12,6 +12,7 @@ import {
   isCreator as isCreatorOf,
   pendingNote,
   usd,
+  usdFromNative18,
   yoursNote,
   type LockerView,
 } from "@/lib/fees";
@@ -26,7 +27,7 @@ import {useWallet} from "@/lib/wallet";
 // caller that imported it would silently get single-Portal semantics back, which
 // on this card means telling the creator of an earlier launch that their fees do
 // not exist.
-import {ARK_PORTALS} from "@/lib/arc";
+import {ARK_PORTALS, arc} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
@@ -40,6 +41,17 @@ const FOCUS =
 /// because if it returned an object instead then `launch[0]` would be
 /// `undefined`, the zero-creator test would pass, and an undefined locker
 /// address would be fed into the next read. `locker` is index 8.
+
+/// The tax processor's two claim-side entry points.
+///
+/// `claim` takes the ACCOUNT as an argument and is permissionless: the money
+/// goes to `account` whoever calls it. That is why this card can offer the
+/// button to anybody looking at the page - a visitor pressing it does the
+/// creator a favour and cannot redirect a wei of it.
+const processorAbi = parseAbi([
+  "function claimable(address) view returns (uint256)",
+  "function claim(address) returns (uint256)",
+]);
 
 /// ArkFeeLocker's whole read surface plus its two writes. The contract's own
 /// comment is worth repeating here: its codehash is NOT proof that a launch's LP
@@ -97,6 +109,68 @@ function Row({label, value}: {label: string; value: string}) {
     <div className="flex items-baseline justify-between gap-3">
       <span className="text-[12px] text-muted">{label}</span>
       <span className="shrink-0 text-[14px] tabular-nums text-bone">{value}</span>
+    </div>
+  );
+}
+
+/// The creator's swept tax, and the button that moves it.
+///
+/// THREE STATES, and the difference between two of them is the whole reason
+/// this is a component rather than a Row.
+///
+///  - a figure, with a claim button. Money is waiting.
+///  - "nothing waiting right now". The processor answered zero.
+///  - NOTHING AT ALL. `parkedTaxCreatorNative18` is null, which means either the
+///    read failed or this launch predates claim-based payouts and pushes the tax
+///    straight to the creator's wallet. Both behaviours exist on chain forever
+///    because processors are immutable clones, and neither one means the creator
+///    earned nothing - so the card says nothing rather than printing a zero that
+///    would read as "you have no tax income".
+///
+/// The button is offered to any connected wallet, not just the creator's.
+/// `claim(account)` names its beneficiary in the argument and is permissionless,
+/// so a stranger pressing it pays the creator and can take nothing.
+function TaxClaim({
+  view,
+  account,
+  busy,
+  onClaim,
+}: {
+  view: LockerView;
+  account: Address | null;
+  busy: string | null;
+  onClaim: () => void;
+}) {
+  const parked = view.parkedTaxCreatorNative18;
+  if (parked === null) return null;
+
+  return (
+    <div className="mt-5 border-b border-line pb-5">
+      <Eyebrow>Tax earned, ready to claim</Eyebrow>
+      <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">
+        {usdFromNative18(parked)}
+      </p>
+      {parked > 0n ? (
+        <>
+          <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
+            Swept from buy and sell tax and already converted to USDC. It is held for the
+            creator&apos;s wallet and moves only there.
+          </p>
+          <button
+            type="button"
+            onClick={onClaim}
+            disabled={!account || busy !== null}
+            className={`mt-4 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold transition-colors hover:border-gold hover:text-gold-hi disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
+          >
+            {busy === "Claiming" ? "Claiming..." : account ? "Claim tax" : "Connect wallet to claim"}
+          </button>
+        </>
+      ) : (
+        <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
+          Nothing waiting right now. Tax is swept and converted automatically; whatever it
+          collects appears here to claim.
+        </p>
+      )}
     </div>
   );
 }
@@ -175,6 +249,12 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         pc.readContract({address: locker, abi: lockerAbi, functionName: "positionId"}),
       ]);
 
+      // Index 6 is the processor; 8 is the locker. Read from the same launch
+      // tuple the locker came from, so the two pots on this card can never be
+      // resolved from different sources and disagree about which launch they
+      // belong to.
+      const processor = found.launch[6] === ZERO ? null : found.launch[6];
+
       const [parkedCreatorNative18, parkedTreasuryNative18] = await Promise.all([
         pc.readContract({
           address: locker,
@@ -189,6 +269,25 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           args: [treasury],
         }),
       ]);
+
+      // The creator's swept tax, waiting to be claimed.
+      //
+      // CAUGHT, NOT THROWN, and it resolves to null rather than 0n. Two
+      // different situations land here and neither means "you earned nothing":
+      // an older launch whose processor pushes the tax straight to the creator's
+      // wallet and has no `claimable` to read, and a read that simply failed.
+      // Rendering either as "$0.00 to claim" would tell a creator they have no
+      // tax income when they may have been paid every cent of it already.
+      const parkedTaxCreatorNative18: bigint | null = processor
+        ? await pc
+            .readContract({
+              address: processor,
+              abi: processorAbi,
+              functionName: "claimable",
+              args: [creator],
+            })
+            .catch(() => null)
+        : null;
 
       // What the position has accrued and not yet paid out.
       //
@@ -247,6 +346,8 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           pendingTokenRaw18,
           parkedCreatorNative18,
           parkedTreasuryNative18,
+          processor,
+          parkedTaxCreatorNative18,
         },
       });
     } catch {
@@ -430,6 +531,70 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     // anyway, and the same list is what picks the receipt client now.
   }, [account, chosen, view, pending, load, loadYours]);
 
+  /// Withdraw the creator's swept TAX from the processor.
+  ///
+  /// A separate handler from `run` rather than another branch inside it, because
+  /// it is a different contract, a different pot, and a different failure story.
+  /// Folding it in would mean one button whose meaning depends on which pile
+  /// happens to be non-empty, and this card's whole job is keeping those two
+  /// piles apart in a reader's head.
+  ///
+  /// `claim(creator)` takes the account as an argument and is permissionless, so
+  /// this works for ANY connected wallet - a visitor pressing it delivers the
+  /// creator's money to the creator and cannot take a wei of it. That is why
+  /// there is no isCreator gate here, unlike the locker's claim.
+  const claimTax = useCallback(async () => {
+    if (!account || !view) return;
+    // Captured into locals BEFORE the first await. `view` is state, so narrowing
+    // it does not survive the awaits below - and the wrong half of that is not
+    // the type error, it is that a re-render between the ensureArc prompt and
+    // the signature could otherwise send this claim at a DIFFERENT launch's
+    // processor than the one the reader was looking at.
+    const processor = view.processor;
+    const creator = view.creator;
+    if (!processor) return;
+
+    setError(null);
+    setTxHash(null);
+    try {
+      await ensureArc(walletClient(chosen?.provider));
+      const wc = walletClient(chosen?.provider);
+      setBusy("Claiming");
+      const hash = await wc.writeContract({
+        account,
+        address: processor,
+        abi: processorAbi,
+        functionName: "claim",
+        args: [creator],
+        chain: arc,
+      });
+      setTxHash(hash);
+      // The WALLET is asked for the receipt, falling back to our own node - the
+      // same witness order `run` uses, and for the same reason: the wallet
+      // broadcast this transaction, so it is the one party guaranteed to have
+      // heard of it. A timeout rather than an open-ended wait, because a hang
+      // here would leave the creator's money claimed on chain with the card
+      // still saying it is waiting.
+      const receiptOn = walletPublicClient(chosen?.provider) ?? publicClient();
+      const receipt = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 90_000})
+        .catch(() => null);
+      if (receipt && receipt.status === "reverted") {
+        setError("The claim reverted on chain and nothing moved.");
+        return;
+      }
+      await load();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Transaction failed.";
+      // A regex rather than a string literal, so the first line survives a
+      // wallet that reports CRLF and there is no escaped newline in the source
+      // for a codemod to break in half.
+      setError(msg.split(/\r?\n/)[0].slice(0, 160));
+    } finally {
+      setBusy(null);
+    }
+  }, [account, chosen, view, load]);
+
   /* ------------------------------- states ------------------------------- */
 
   if (status === null) {
@@ -541,6 +706,14 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   return (
     <Shell>
+      {/* THE TAX, FIRST, because on this pad it is the bigger stream by two
+          orders of magnitude - measured on a live launch, ~$3,780 of tax against
+          ~$32 of pool fees. The card showed only the pool fees until now, so a
+          creator could sit on this page looking at $23 while thousands of
+          dollars of their own money went unmentioned. That is the confusion this
+          section exists to end. */}
+      <TaxClaim view={v} account={account} busy={busy} onClaim={claimTax} />
+
       <div className="mt-5">
         <Eyebrow>Earned, still in the pool</Eyebrow>
         {v.pendingKnown && (

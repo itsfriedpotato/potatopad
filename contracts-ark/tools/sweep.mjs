@@ -661,6 +661,25 @@ function codeHasSelector(code, selector) {
   return false;
 }
 
+/**
+ * Whether the runtime code carries a 32-byte EVENT TOPIC as a PUSH32 immediate.
+ *
+ * The sibling of {codeHasSelector}, and needed for the same reason: telling two
+ * immutable builds apart from outside. A selector rides in PUSH4 (0x63) because
+ * the dispatcher compares against it; a topic is EMITTED, so it rides in PUSH32
+ * (0x7f). Scanning for the wrong opcode finds nothing and reads as "this build
+ * does not do that", which is the quiet wrong answer rather than a loud one.
+ */
+function codeHasTopic(code, topic) {
+  if (!code || code.bytes === 0) return false;
+  const needle = topic.slice(2);
+  const hexBody = code.body;
+  for (let i = 0; i + 66 <= hexBody.length; i += 2) {
+    if (hexBody.slice(i, i + 2) === "7f" && hexBody.slice(i + 2, i + 66) === needle) return true;
+  }
+  return false;
+}
+
 // -------------------------------------------------------------- discovery ---
 
 /**
@@ -1157,7 +1176,24 @@ async function evalDispatch(ctx, L) {
     d.burnLeg = {ok: null, label: "not separately simulatable on this build"};
   }
 
-  const movable = burnLeg && burnLeg.ok === false ? total - burn : total;
+  // The creator's slice is subtracted on a CLAIM-BASED launch, because there it
+  // does not move: `dispatch()` credits `claimable[creatorWallet]` and the money
+  // stays in the processor until the creator withdraws it. Counting it as moved
+  // would overstate every pass summary by the largest single bucket, and this
+  // figure is what the "worth calling" line is read against.
+  //
+  // Detected by asking, not assumed: `claimable(creatorWallet)` is non-zero only
+  // on a processor that parks. Older launches push and are unaffected - both
+  // behaviours exist on chain permanently because processors are immutable
+  // clones, so the keeper has to handle each rather than pick one.
+  //
+  // Dispatch is still WORTH CALLING on a claim-based launch: crediting the
+  // creator is the payout, it just lands in a mapping instead of a wallet. Only
+  // the reported figure changes, and only so the summary stops claiming money
+  // left the contract when it did not.
+  const parksCreator = L.parksCreatorSlice === true;
+  const notMoved = (burnLeg && burnLeg.ok === false ? burn : 0n) + (parksCreator ? creator : 0n);
+  const movable = total - notMoved;
   d.movable = movable;
   // What the call would ACTUALLY move, which is what the pass summary adds up.
   // Leaving `value` at the bucket total would credit this call with a burn
@@ -1902,6 +1938,22 @@ async function evaluateLaunch(ctx, entry, state) {
     // current source returns quietly. Carrying that selector is the tell.
     revertsOnEmptyDispatch: codeHasSelector(procCode, sig4("NothingToDispatch()")),
   };
+  // Does this build PARK the creator's slice instead of pushing it?
+  //
+  // Read off the CODE rather than probed with a call, because the obvious probe
+  // is wrong: `claimable(creatorWallet)` reads zero on a claim-based launch that
+  // has not dispatched yet, and zero is what a push-based launch reports
+  // forever. The two are indistinguishable by state at the moment it matters
+  // most - a launch that has just opened.
+  //
+  // `CreatorFeeAccrued` exists only on the parking build and is emitted on every
+  // dispatch there, so its topic is a positive tell that does not wait on any
+  // money having moved. PUSH32, not PUSH4: a topic is emitted rather than
+  // dispatched on, so codeHasSelector would find nothing and read as "no".
+  L.parksCreatorSlice = codeHasTopic(
+    procCode,
+    topic0("CreatorFeeAccrued(address,uint256,uint256)")
+  );
   L.trackerCode = {
     ...(trackerCode ?? {bytes: 0}),
     hasDistribute: codeHasSelector(trackerCode, SEL.distributeDividend),

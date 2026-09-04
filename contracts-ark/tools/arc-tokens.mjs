@@ -56,7 +56,28 @@ const POOL_CREATED = "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b
 const MAX_SPAN = 10_000n;
 const Q96 = 1n << 96n;
 
-let RPC = process.env.ARC_RPC_URL || "https://rpc.arc-scan.org";
+let RPC = process.env.ARC_RPC_URL || "https://arc-mainnet-rpc.baracat.meme";
+
+/// Endpoints tried in order, rotating on each retry.
+///
+/// Measured on this chain: with NO per-request timeout the p50 is 78-88ms and
+/// the p95 is about 10 SECONDS, because the failure mode is a STALL rather than
+/// an error. A retry-on-error loop never fires against a stall, since the
+/// request does eventually succeed, so the run just crawls. Aborting at 2s and
+/// retrying on the OTHER endpoint took a measured 6.6 pages/s to 36-56 pages/s.
+///
+/// Order matters. rpc.arc-scan.org returned 35 of 48 requests bad at concurrency
+/// 8 and 39 of 48 at concurrency 16: it cannot take parallel fan-out and is last
+/// on purpose. An Infura key in ARC_RPC_URL goes first when present, and its
+/// quota exhausting is exactly why the other two must still be here.
+let RPC_POOL = [
+  process.env.ARC_RPC_URL,
+  "https://arc-mainnet-rpc.baracat.meme",
+  "https://rpc.arc-scan.org",
+].filter(Boolean);
+
+/// Hard deadline per REQUEST, not per run. See RPC_POOL: this is the whole fix.
+const REQUEST_TIMEOUT_MS = 2000;
 let rpcId = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,10 +94,15 @@ export const rpcStats = {calls: 0, retries: 0, rateLimited: 0};
 async function rpc(method, params, attempt = 0) {
   if (attempt === 0) rpcStats.calls++;
   try {
-    const res = await fetch(RPC, {
+    // Rotate on every attempt so a stalled or quota-exhausted endpoint is
+    // stepped over rather than retried into.
+    const url = RPC_POOL[(rpcId + attempt) % RPC_POOL.length];
+    const res = await fetch(url, {
       method: "POST",
       headers: {"content-type": "application/json"},
       body: JSON.stringify({jsonrpc: "2.0", id: ++rpcId, method, params}),
+      // An abort is retryable and MUST NOT be mistaken for an answer.
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const body = await res.json();
     if (body.error) {
@@ -94,6 +120,16 @@ async function rpc(method, params, attempt = 0) {
         err.retryAfterMs = (body.error.data?.retry_after_seconds ?? 1) * 1000;
       }
       throw err;
+    }
+    // A response carrying NEITHER result NOR error is not an answer, and it is
+    // not a permanent failure either. Arc endpoints return this shape under
+    // load. Returning undefined pushes it into the caller, where the per-token
+    // try/catch turns a transient blip into a token dropped for the whole run:
+    // that is the silent-degradation path that once published 82 tokens over
+    // 545. Throwing puts it back on the retry-and-failover path, which is what
+    // it actually is.
+    if (body.result === undefined) {
+      throw new Error(`${method}: response carried neither result nor error`);
     }
     return body.result;
   } catch (e) {
@@ -942,6 +978,40 @@ const MAX_SERIES_POINTS = 60;
  * read from, and a chart whose last point disagrees with the number printed
  * above it reads as broken even when both are right.
  */
+/**
+ * Collapse a block-ordered point list to ONE POINT PER BLOCK, keeping the last.
+ *
+ * Timestamps in a shipped series are DERIVED from block height, so two swaps in
+ * the same block get the same t to the digit. Any chart needs a strictly
+ * increasing x axis, so a duplicate reads as the series going backwards. Up to
+ * three swaps share a block on Arc and busy tokens hit it constantly: this is
+ * what made NIPS ship a chart that "goes backwards", and 102 of 276 shipped
+ * series had it.
+ *
+ * The LAST point in a block is the right one to keep. A Swap event carries the
+ * pool price AFTER the trade, so the last swap in a block is that block's
+ * closing price. Keeping the first would publish a price that was superseded
+ * inside the same block; averaging would publish a price the pool never printed.
+ *
+ * Exported, and pure, because it is the whole fix. Testing it through the
+ * indexer means testing it through 5,756 tokens and three rate-limited RPCs,
+ * which is how a bug like this survives in the first place.
+ *
+ * `points` must already be ordered by block, and within a block by the order the
+ * logs arrived, which is the order the chain executed them.
+ */
+export function collapseToBlocks(points) {
+  const out = [];
+  for (const pt of points) {
+    if (out.length > 0 && out[out.length - 1].block === pt.block) {
+      out[out.length - 1] = pt;
+    } else {
+      out.push(pt);
+    }
+  }
+  return out;
+}
+
 export function thinSeries(points, max = MAX_SERIES_POINTS) {
   if (points.length <= max) return points;
   const out = [];
@@ -1149,6 +1219,8 @@ export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
 
   let traded = 0;
   let charted = 0;
+  // Tokens whose price line was stitched from more than one pool. See below.
+  let multiPoolSeries = 0;
   // One clock reading for the whole pass, so every series on this run shares
   // an anchor and two tokens cannot disagree about when 'now' was.
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1161,9 +1233,11 @@ export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
     // block. Three swaps can share a block, so log arrival order breaks the
     // tie: it is the order the chain actually executed them in.
     const raw = [];
+    let contributingPools = 0;
     for (const [pool, pts] of pointsByPool) {
       if (poolToken.get(pool) !== r.address) continue;
       const side = usdcIsToken0.get(pool);
+      contributingPools++;
       for (const pt of pts) {
         raw.push({
           block: pt.block,
@@ -1171,7 +1245,26 @@ export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
         });
       }
     }
+    // Counted, not assumed. The series merges every pool the token trades in,
+    // so for a token with two live pools at different prices the line is two
+    // markets interleaved by block, and the headline adopted below could come
+    // from the shallower one while `pool` and `liquidityUsdc6` describe the
+    // deeper. Restricting the series to the priced pool is the obvious guard
+    // and is worse: it deletes the chart of any token whose deepest pool is
+    // quiet while a smaller one trades.
+    //
+    // On Arc today this is theoretical - 5,749 pools across 5,691 priced
+    // tokens, and of the 26 rows this fix moved, 25 had exactly one live USDC
+    // pool and the 26th held $0 in two of its three. So it is measured each
+    // run instead of guarded against: if the number below stops being ~0, the
+    // merge has become a real distortion and this decision needs revisiting.
+    if (contributingPools > 1) multiPoolSeries++;
     raw.sort((x, y) => (x.block < y.block ? -1 : x.block > y.block ? 1 : 0));
+
+    // ONE POINT PER BLOCK. See collapseToBlocks.
+    const collapsed = collapseToBlocks(raw);
+    raw.length = 0;
+    raw.push(...collapsed);
 
     // A single point is not a chart, and shipping one invites a consumer to
     // draw a flat line that asserts a stability nothing measured. Two is the
@@ -1186,6 +1279,41 @@ export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
         p: pt.price.toString(),
       }));
       charted++;
+
+      // ADOPT THE LAST POINT AS THE HEADLINE PRICE.
+      //
+      // Both numbers describe the same pool, but they are read at different
+      // moments: priceUsdc6X18 came from a slot0() call in the pricing pass,
+      // which finishes BEFORE this one starts, while the last point is the
+      // last swap at or before `latest`. A pool price moves only on swaps, so
+      // the last swap in the window is always at least as fresh as that
+      // earlier read, and strictly fresher whenever the token traded between.
+      //
+      // Left alone the two disagree, and visibly: on the 18,317,752 index, 26
+      // of 276 charted rows ended somewhere other than their own headline,
+      // the worst by 23.5% (SLJ, whose slot0 was read before a swap at block
+      // 18,313,995 took it from 148.22 to 113.39). A chart ending 23% away
+      // from the number printed above it reads as broken even though, at the
+      // moment each was taken, both were right.
+      //
+      // Checked before writing this rather than assumed: 25 of those 26 have
+      // exactly one live USDC pool, and the 26th holds $0 in two of its three.
+      // So the skew is entirely timing. Restricting the series to the priced
+      // pool was the other candidate fix and was dropped: it buys nothing here
+      // (this assignment is what makes the two agree) and it would DELETE the
+      // chart of any token whose deepest pool is quiet while a smaller one
+      // trades, which is a worse answer than a coarse line.
+      //
+      // Assigning rather than re-reading is deliberate. It costs no RPC call,
+      // and it makes the agreement structural: there is one price now, not two
+      // that have to be kept in step.
+      r.priceUsdc6X18 = raw[raw.length - 1].price.toString();
+      // The cap is priced off that same number or it contradicts it in turn.
+      r.marketCapUsdc6 = (
+        (BigInt(r.totalSupply) * raw[raw.length - 1].price) /
+        10n ** BigInt(r.decimals) /
+        10n ** 18n
+      ).toString();
     }
     if (v > 0n) traded++;
   }
@@ -1210,6 +1338,7 @@ export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
   return {
     traded,
     charted,
+    multiPoolSeries,
     total: rows.length,
     fromBlock: from,
     blocks: latest - from + 1n,
@@ -1227,7 +1356,13 @@ export async function resolveVolume24h(pools, rows, latest, log = () => {}) {
 async function main() {
   const args = process.argv.slice(2);
   const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
-  RPC = flag("--rpc", RPC);
+  if (args.includes("--rpc")) {
+    // An explicit --rpc means "use exactly this one", so it replaces the pool
+    // rather than joining it. Silently failing over to a public endpoint after
+    // the operator named one is how a run gets throttled without anyone knowing.
+    RPC = flag("--rpc", RPC);
+    RPC_POOL = [RPC];
+  }
   const outPath = flag("--out", "arc-tokens.json");
   const statePath = outPath.replace(/\.json$/, "") + ".cursor.json";
   const topN = Number(flag("--top", "0"));
@@ -1412,10 +1547,13 @@ async function main() {
     `  ${rows.length} of ${totalPriced} clear the $${minLiquidityUsdc6 / 1_000_000n} liquidity floor\n`
   );
 
-  rows.sort((a, b) => {
+  // Named because it runs TWICE: here, so --top N takes the largest rows, and
+  // again after the volume pass, which rewrites the field this orders by.
+  const byMarketCap = (a, b) => {
     const d = BigInt(b.marketCapUsdc6) - BigInt(a.marketCapUsdc6);
     return d > 0n ? 1 : d < 0n ? -1 : 0;
-  });
+  };
+  rows.sort(byMarketCap);
 
   // `--top N` is applied HERE rather than at write time, so the metadata pass
   // below only resolves rows that actually ship. It also makes `--top 5` a cheap
@@ -1431,11 +1569,26 @@ async function main() {
     process.stderr.write("  volume: skipped (--skip-volume)\n");
   } else {
     volume = await resolveVolume24h(quoted, shipped, latest, (s) => process.stderr.write(s));
+    // RE-SORT. resolveVolume24h adopts each token’s newest traded price as its
+    // headline and reprices marketCapUsdc6 from it, so the ordering computed above
+    // is stale for every token that traded during the pass. Ten rows shipped out
+    // of order before this line existed, and the only thing that caught it was an
+    // assertion on the committed file: nothing in the run itself noticed, because
+    // every individual figure was correct and only their ORDER was wrong.
+    shipped.sort(byMarketCap);
     const span = volume.hours === null ? `${volume.blocks} blocks` : `${volume.blocks} blocks (${volume.hours.toFixed(1)}h)`;
     process.stderr.write(`  volume: ${volume.traded} of ${volume.total} tokens traded in the last ${span}\n`);
     process.stderr.write(
       `  charted: ${volume.charted} of ${volume.total} tokens have 2+ price points over ` +
         `${SERIES_DAYS} days
+`
+    );
+    // Printed every run, including when it is zero, because that is the point:
+    // it is the standing check that a price line describes ONE market. A run
+    // where this climbs is a run where the headline price and the chart may be
+    // quoting different pools.
+    process.stderr.write(
+      `  stitched: ${volume.multiPoolSeries} of ${volume.charted} price lines came from more than one pool
 `
     );
     // The second line is the check on the first. A matching bug - a case
@@ -1501,6 +1654,56 @@ async function main() {
       : {}),
     tokens: shipped,
   };
+  // DO NOT OVERWRITE A GOOD INDEX WITH A DEGRADED ONE.
+  //
+  // This is not hypothetical. A run on 2026-08-30 priced all 5,710 tokens and
+  // published 82, because the RPC was being rate limited by another job and
+  // most pool reads failed. Every individual failure was caught and skipped
+  // exactly as designed, and the aggregate was a catastrophe: an index missing
+  // 85% of its tokens, written straight over a good one, reported as success.
+  //
+  // The per-token try/catch is right and stays. What was missing is anyone
+  // asking whether the TOTAL still made sense. A run that lists far fewer
+  // tokens than the file it is about to replace has almost certainly degraded
+  // rather than discovered that the chain shrank, so it refuses and says so.
+  // --force is the escape hatch for the day a chain really does lose tokens.
+  if (fs.existsSync(outPath) && !args.includes("--force")) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(outPath, "utf8"));
+      const had = Array.isArray(prev.tokens) ? prev.tokens.length : 0;
+      if (had > 20 && rows.length < had * 0.6) {
+        process.stderr.write(
+          `
+  REFUSING TO WRITE. This run lists ${rows.length} tokens; ${outPath} already holds ${had}.
+` +
+            `  Losing ${Math.round((1 - rows.length / had) * 100)}% of the index in one run means the reads failed,
+` +
+            `  not that the chain changed. The existing file is untouched.
+` +
+            `  Most likely cause: rate limiting. Set ARC_RPC_URL to a private endpoint and re-run.
+` +
+            `  If the drop is real, re-run with --force.
+
+`
+        );
+        process.exitCode = 1;
+        return;
+      }
+    } catch {
+      // An unreadable previous file is not a reason to block a good run.
+    }
+  }
+  if (volume && volume.blocksMissed > 0n) {
+    // Volume and the price series are built from those blocks, so a gap here
+    // means both are floors rather than measurements. Already warned about
+    // above; repeated at the write because that is where it gets published.
+    process.stderr.write(
+      `  NOTE: writing anyway, but ${volume.blocksMissed} blocks went unread, so volume24h
+` +
+        `  and priceSeries are incomplete for this run.
+`
+    );
+  }
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
   // The count of what was WRITTEN. This used to print `rows.length`, which under
   // `--top 5` claimed 543 tokens for a file holding five.

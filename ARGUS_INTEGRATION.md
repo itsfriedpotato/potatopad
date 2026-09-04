@@ -226,6 +226,38 @@ someone calls `swapBack()`. It is then split by the creator's chosen allocation 
 creator funds / buyback-and-burn / holder dividends, with a **1% protocol fee taken off
 the top first**.
 
+`swapBack()` is permissionless and pays its caller a 0.5% bounty. It calls `dispatch()`
+at the end of itself, so the sale, the split and the payouts are one transaction.
+
+#### The creator's share: two behaviours, both permanent
+
+**Do not infer a creator's earnings from their wallet balance.** Launches differ, and
+processors are immutable clones so neither behaviour will ever change:
+
+| launch | creator's slice | how to read it |
+|---|---|---|
+| **claim-based** (newer) | credited to `claimable(creatorWallet)` on the processor, withdrawn by `claim(address)` | read `claimable(creatorWallet)` |
+| **push-based** (older) | sent straight to the wallet during `dispatch()` | watch `PayoutSent` |
+
+Tell them apart by reading `claimable(creatorWallet)`, or by whether the processor's code
+emits `CreatorFeeAccrued` — a claim-based launch accrues there, a push-based one never
+does. An integrator watching a wallet after a dispatch on a claim-based launch will see
+nothing move and must not report that as a failed payout.
+
+`claim(address account)` is **permissionless and pays only `account`**, so anyone may
+deliver a creator's fees to the creator; nobody can redirect them. `claimTo(destination)`
+is caller-only and rejects the processor's own address.
+
+Processor events worth indexing:
+
+| event | meaning |
+|---|---|
+| `CreatorFeeAccrued(address,uint256,uint256)` | the creator's slice was credited — the normal outcome |
+| `PayoutSent(address,uint256)` | a push succeeded |
+| `PayoutParked(address,uint256)` | a push **failed** and parked; a real fault |
+| `ParkedClaimed(address,uint256)` | someone withdrew a parked balance |
+| `Dispatched(uint256,uint256,uint256,uint256)` | one split, all four legs |
+
 "Burn" means **sent to `0x000000000000000000000000000000000000dEaD`**. It does **not**
 call `burn()` and `totalSupply` does not change. Those tokens are out of circulation and
 still inside the supply, so a fully-diluted market cap still prices every one of them. Do

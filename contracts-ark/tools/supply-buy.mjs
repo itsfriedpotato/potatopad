@@ -1644,8 +1644,36 @@ async function execute(ctx, pre) {
 
     const [approve, swap] = buildCalls(live, tok, fresh);
     const allow = uintAt(await call(USDC, SEL.allowance + encAddr(r.address) + encAddr(SWAP_ROUTER_02)), 0);
-    if (allow < solved.amountIn) castSend(approve, flags, `wallet ${r.label} approve`);
-    const rc = castSend(swap, flags, `wallet ${r.label} swap`);
+    // A revert here is the one failure --best-effort had not covered: one stale
+    // quote would stop the campaign with the token live and the wallets behind
+    // it still holding their money. Caught, the wallet is named and skipped and
+    // the run goes on; a failed send moves no funds, and the closing --check
+    // reconciles. Without --best-effort a revert stays fatal, exactly as before.
+    if (allow < solved.amountIn) {
+      try {
+        castSend(approve, flags, `wallet ${r.label} approve`);
+      } catch (e) {
+        if (!bestEffort) throw e;
+        console.log(
+          `\n  wallet ${r.label} approve REVERTED: ${redactKeys(String(e.message ?? e)).slice(0, 200)} — ` +
+            `skipping it (--best-effort).`
+        );
+        short.push({label: r.label, why: "approve reverted", missing6: solved.amountIn});
+        continue;
+      }
+    }
+    let rc;
+    try {
+      rc = castSend(swap, flags, `wallet ${r.label} swap`);
+    } catch (e) {
+      if (!bestEffort) throw e;
+      console.log(
+        `\n  wallet ${r.label} swap REVERTED: ${redactKeys(String(e.message ?? e)).slice(0, 200)} — ` +
+          `continuing (--best-effort).`
+      );
+      short.push({label: r.label, why: "swap reverted", missing6: solved.amountIn});
+      continue;
+    }
 
     spent += solved.amountIn;
     const net = taxBps > 0 ? solved.out - (solved.out * BigInt(taxBps)) / 10_000n : solved.out;
