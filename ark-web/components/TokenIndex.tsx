@@ -689,7 +689,20 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
       ) : (
         // Wide content scrolls inside its own container rather than making the
         // page scroll sideways on a phone.
-        <div className="mt-6 overflow-x-auto rounded-[8px] border border-line">
+        //
+        // `relative` is preventative rather than a fix for anything visible
+        // here, and it is worth the word because the failure it forecloses is
+        // silent. An absolutely positioned box is clipped by an ancestor
+        // scroller only when that scroller is its containing block, and a
+        // static one is not - so the `sr-only` caption below resolves against
+        // the initial containing block and is not held inside this element at
+        // all. It happens to sit at the table's left edge, so today it lands at
+        // x=40 and costs nothing. The identical pattern on /launches, where the
+        // sr-only spans sat in the LAST column, put them at x=520 and gave that
+        // page 201px of document overflow at a 320px viewport. Anything
+        // absolutely positioned that is added to a right-hand column of this
+        // table would do the same. Measured on both pages.
+        <div className="relative mt-6 overflow-x-auto rounded-[8px] border border-line">
           {/* 800: the long-standing 720 floor plus an allowance for the seventh
               column, 24h volume, at roughly the width of the numeric columns
               beside it. An allowance, not a measurement.

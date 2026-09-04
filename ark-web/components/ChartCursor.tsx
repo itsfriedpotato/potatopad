@@ -194,11 +194,15 @@ export function ChartCursor({
           thing that moves is the slack between them, and tabular-nums stops the
           digits themselves twitching.
 
-          THE ROW IS HELD TO ONE LINE, which `min-h` alone never did. This
-          comment used to claim that it "holds the row's height whatever wraps
-          inside it"; min-height sets a floor, not a ceiling, so a card narrow
-          enough to wrap either half grew instead. Measured at a 320px viewport,
-          where the card leaves this row 238px: the idle "04 Sep 05:24 UTC
+          THE ROW IS HELD TO ONE LINE, which `min-h` alone never did. The stated
+          goal - no layout shift while reading, reserve the space, tabular-nums,
+          keep an idle state - was right, and the row met it at the width it was
+          measured at. That measurement was DESKTOP ONLY: this row is 686px wide
+          at a 1280px viewport, where both halves have slack and nothing can
+          wrap, so `min-h` was never actually the thing holding the height and
+          the gap did not show. min-height sets a floor, not a ceiling, so a card
+          narrow enough to wrap either half grew instead. Measured at a 320px
+          viewport, where the card leaves this row 238px: the idle "04 Sep 05:24 UTC
           latest / $131.3K" is 19.5px tall, but a mark carrying " approx" is
           35.4 and the "No market cap" state is 39. That difference lands under
           a finger that is dragging along the plot, so the chart and everything

@@ -147,10 +147,31 @@ export function BoardControls({
         </p>
       ) : (
           <>
-            {/* Matches the density of the other board in this monorepo: two
-                across on a phone rather than one, so a thumb-scroll covers twice
-                the field. */}
-            <ul className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
+            {/* ONE ACROSS ON A PHONE, and this reverses a deliberate choice, so
+                the reason has to be stronger than taste. It was two across to
+                match the density of the other board in this monorepo, on the
+                argument that a thumb-scroll then covers twice the field. That
+                holds only if a card at half-width can still print what it is
+                for, and measured, it cannot.
+
+                Two across put the card at 138px at a 320px viewport, and 158,
+                173 and 185 at 360, 390 and 414. Inside that, on a GRADUATED
+                card, the ticker row's pr-11 spends 44 of the 104px of content
+                on clearance for the seal, the avatar takes 32 and the gap 12 -
+                leaving the h3 a clientWidth of 16.4px for a word that needs 74.
+                "$ARGUS" rendered as "$" and an ellipsis, and it was still cut at
+                390 and 414. The money row is a grid-cols-2 of minmax(0,1fr)
+                tracks holding whitespace-nowrap values, so the price needed 85px
+                in a 46px track and hung 39px past the card's right edge while
+                the market cap ran 13px into the price column: the two figures
+                painted as the single string "$130.4K$0.0001303".
+
+                No class fixes that, because the width is what is wrong. One
+                across gives the card the room its own contents were designed
+                for. The nowrap on the values is deliberately LEFT ALONE - see
+                the note there - and was re-measured at this tier rather than
+                assumed. */}
+            <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
               {pageRows.map((row) => (
                 <li key={row.address}>{cards[row.address]}</li>
               ))}
