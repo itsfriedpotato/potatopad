@@ -14,6 +14,13 @@ import {RANGES, type RangeKey} from "@/lib/priceSeries";
 /// `scroll={false}` because the picker sits mid-page. Next scrolls to the top on
 /// navigation by default, so without it choosing "7d" would answer by throwing
 /// the reader back to the header they had scrolled past.
+///
+/// NO `replace`, decided rather than defaulted. Replacing keeps the history
+/// tidy under repeated toggling, at the price of making Back mean "leave the
+/// token page" for anyone who changed the range even once. Pushing costs a few
+/// history entries nobody sees and makes Back mean "the range I was just
+/// looking at", which is what a reader who waited through a 7d walk and wants
+/// their 1d line again will press.
 export function ChartRange({current}: {current: RangeKey}) {
   return (
     // A radiogroup rather than a nav: these are one setting with three values,
@@ -27,7 +34,6 @@ export function ChartRange({current}: {current: RangeKey}) {
             key={r.key}
             href={`?range=${r.key}`}
             scroll={false}
-            replace
             role="radio"
             aria-checked={on}
             className={`rounded-[4px] px-2.5 py-1 text-[11px] uppercase tracking-[0.08em] transition-colors duration-150 ${
