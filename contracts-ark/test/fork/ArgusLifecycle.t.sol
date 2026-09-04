@@ -208,8 +208,19 @@ contract ArgusLifecycleTest is ArcPoolFixture {
         // ArgusUnits.splitDust and carries the remainder forward. The invariant
         // that actually matters is the bucket sum below, not 1e12-cleanliness.
 
+        // Buckets PLUS parked payouts. The creator's slice leaves its bucket at
+        // dispatch and lands in `claimable`, where it is still the processor's
+        // balance and still fully accounted for - just under a different name.
+        // Omitting the parked term does not weaken this invariant, it breaks it:
+        // the sum would understate the balance by exactly what the creator has
+        // not yet claimed, which is precisely the money this check exists to
+        // keep track of.
         (uint256 c, uint256 b, uint256 d, uint256 t) = L.processor.buckets();
-        assertEq(c + b + d + t, address(L.processor).balance, "buckets do not sum to balance");
+        assertEq(
+            c + b + d + t + L.processor.totalClaimable(),
+            address(L.processor).balance,
+            "buckets plus parked payouts do not sum to balance"
+        );
 
         // Called again on purpose. It is a no-op when swapBack's internal
         // dispatch already cleared the buckets, and it must stay safe to call
@@ -219,6 +230,11 @@ contract ArgusLifecycleTest is ArcPoolFixture {
         // which of the two calls delivered them.
         L.processor.dispatch();
 
+        // Parked, then claimed. The full-cycle test asserts the money reaches a
+        // wallet rather than stopping at `claimable`, because "no value is
+        // created or destroyed" is only interesting if the value is reachable.
+        assertGt(L.processor.claimable(creator), 0, "creator's slice never parked");
+        L.processor.claim(creator);
         assertGt(creator.balance, creatorBefore, "creator unpaid");
         assertGt(treasury.balance, treasuryBefore, "treasury unpaid");
 
@@ -295,7 +311,11 @@ contract ArgusLifecycleTest is ArcPoolFixture {
         assertLe(paidOut + stillHeld, intake, "processor paid out more than it took in");
 
         (uint256 c, uint256 b, uint256 d, uint256 t) = L.processor.buckets();
-        assertEq(c + b + d + t, stillHeld, "bucket accounting drifted from real balance");
+        assertEq(
+            c + b + d + t + L.processor.totalClaimable(),
+            stillHeld,
+            "bucket accounting plus parked payouts drifted from real balance"
+        );
     }
 
     /// @dev The tracker must never promise more than it holds. If rounding ever

@@ -678,7 +678,13 @@ contract ArgusPortalLifecycleTest is ArcPoolFixture {
         // of the two calls did the paying.
         if (_bucketSum(processor) != 0) processor.dispatch();
 
-        assertGt(creatorWallet.balance, was.creatorWallet18, "the creator's tax share was not paid");
+        // The creator's share PARKS; every other destination is still pushed.
+        // Claimed here rather than asserted on `claimable` alone, so the
+        // end-to-end lifecycle still proves the money reaches a wallet - which is
+        // what this test is for.
+        assertGt(processor.claimable(creatorWallet), 0, "the creator's tax share was not parked");
+        processor.claim(creatorWallet);
+        assertGt(creatorWallet.balance, was.creatorWallet18, "the creator's claim did not reach the wallet");
         assertGt(treasury.balance, was.treasury18, "the protocol fee was not paid");
         assertGt(l.tracker.balance, was.tracker18, "the dividend tracker was not funded");
 

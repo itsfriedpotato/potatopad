@@ -394,6 +394,38 @@ contract ArgusTaxProcessorTest is Test {
         return (reserve6 * ArgusConstants.MAX_PRICE_IMPACT_BPS) / ArgusConstants.BPS;
     }
 
+    /// Money that has REACHED the creator, whether or not they have claimed it.
+    ///
+    /// `dispatch()` parks the creator's slice in `claimable` instead of pushing
+    /// it, so `creator.balance` alone no longer answers "was the creator paid".
+    /// Split arithmetic is what most of these tests are actually asserting, and
+    /// that arithmetic is identical either way - so those assertions read this
+    /// and stay honest about the amount without caring which side of the claim
+    /// it sits on. Tests that are specifically about the PARKING or the CLAIM
+    /// assert on `claimable` and `balance` separately, on purpose.
+    function _creatorHolding() internal view returns (uint256) {
+        return creator.balance + processor.claimable(creator);
+    }
+
+    /// The four buckets ONLY, with parked money excluded.
+    ///
+    /// `_tracked()` counts `totalClaimable` too, which is what makes it the
+    /// right measure of "the processor owes nothing". It is the WRONG measure of
+    /// "dispatch did its work", now that a successful dispatch deliberately
+    /// leaves the creator's slice parked. Tests asserting the second thing use
+    /// this.
+    function _bucketsSum() internal view returns (uint256) {
+        (uint256 c, uint256 b, uint256 d, uint256 t) = processor.buckets();
+        return c + b + d + t;
+    }
+
+    /// {_creatorHolding} against a processor other than the shared `processor`.
+    /// Several tests deploy their own; reading the shared one there reports zero
+    /// forever and passes an assertion that proves nothing.
+    function _creatorHoldingOf(ArgusTaxProcessor p) internal view returns (uint256) {
+        return creator.balance + p.claimable(creator);
+    }
+
     function _tracked() internal view returns (uint256) {
         return _trackedOf(processor);
     }
@@ -560,14 +592,14 @@ contract ArgusTaxProcessorTest is Test {
         _pay(1_000 ether);
 
         processor.dispatch(); // drains everything
-        assertEq(_tracked(), 0, "premise: first dispatch drained the buckets");
+        assertEq(_bucketsSum(), 0, "premise: first dispatch drained the buckets");
 
         // The keeper's next poll. Used to revert; must not.
         processor.dispatch();
         vm.prank(address(0xDEADBEEF));
         processor.dispatch();
 
-        assertEq(creator.balance, 475 ether, "a no-op must not pay twice");
+        assertEq(_creatorHolding(), 475 ether, "a no-op must not pay twice");
         assertEq(treasury.balance, 50 ether);
     }
 
@@ -589,7 +621,7 @@ contract ArgusTaxProcessorTest is Test {
         vm.recordLogs();
         processor.dispatch();
         assertGt(vm.getRecordedLogs().length, 0, "recorder is blind; the null reading below is vacuous");
-        assertEq(_tracked(), 0, "control must leave the buckets empty");
+        assertEq(_bucketsSum(), 0, "control must leave the buckets empty");
 
         // The real assertion, now that the instrument is known to work.
         vm.recordLogs();
@@ -603,11 +635,25 @@ contract ArgusTaxProcessorTest is Test {
 
         processor.dispatch();
 
-        assertEq(creator.balance, 475 ether);
+        // Parked, not pushed - that IS the creator payout now, and the test says
+        // so explicitly rather than hiding it behind the holding helper. Every
+        // other destination is still paid by a push in this same call.
+        assertEq(processor.claimable(creator), 475 ether, "the creator's slice parks");
+        assertEq(creator.balance, 0, "and is deliberately NOT pushed");
         assertEq(treasury.balance, 50 ether);
         assertEq(tracker.totalDeposited(), 190 ether);
         assertEq(token.balanceOf(ArgusConstants.DEAD), 285 ether * TOKENS_PER_USDC6 / 1e12);
 
+        // The processor still holds exactly the parked amount and not a wei
+        // more: `_tracked()` counts `totalClaimable`, so the contract's balance
+        // and its accounting agree while the creator has not claimed yet.
+        assertEq(_tracked(), 475 ether);
+        assertEq(address(processor).balance, 475 ether);
+
+        // And claiming empties it, which is the other half of the invariant the
+        // old `assertEq(_tracked(), 0)` was protecting.
+        assertEq(processor.claim(creator), 475 ether);
+        assertEq(creator.balance, 475 ether);
         assertEq(_tracked(), 0);
         assertEq(address(processor).balance, 0);
     }
@@ -616,7 +662,7 @@ contract ArgusTaxProcessorTest is Test {
         _pay(1_000 ether);
         vm.prank(address(0xDEADBEEF));
         processor.dispatch();
-        assertEq(creator.balance, 475 ether);
+        assertEq(_creatorHolding(), 475 ether);
     }
 
     function test_Dispatch_CreatorFailureParksAndTheRestStillGoOut() public {
@@ -695,11 +741,17 @@ contract ArgusTaxProcessorTest is Test {
 
         assertTrue(hostile.tried(), "the reentrant dispatch was never attempted");
         assertFalse(hostile.reentrySucceeded());
-        // The nested dispatch never ran, so nothing was paid twice.
-        assertEq(creator.balance, 475 ether);
+        // The nested dispatch never ran, so nothing was paid twice. Read off `p`,
+        // not the shared `processor`: this test deploys its own, and the shared
+        // one would report zero here whether the guard held or not.
+        assertEq(_creatorHoldingOf(p), 475 ether);
         assertEq(treasury.balance, 50 ether);
         assertEq(address(hostile).balance, 190 ether);
-        assertEq(address(p).balance, 285 ether); // burn only, pre-graduation
+        // Burn (285, retained because the pool has not graduated) PLUS the
+        // creator's parked 475. Both are money the processor is holding rather
+        // than money it failed to move: the burn is waiting on graduation, the
+        // creator's slice is waiting on them.
+        assertEq(address(p).balance, 285 ether + 475 ether);
     }
 
     /// @notice A credit that lands mid-dispatch must be DEFERRED to the next
@@ -752,6 +804,102 @@ contract ArgusTaxProcessorTest is Test {
         assertEq(address(wallet).balance, 475 ether);
         assertEq(p.claimable(address(wallet)), 0);
         assertEq(p.totalClaimable(), 0);
+    }
+
+    // ------------------------------------------------- claim-based creator --
+    //
+    // The creator's slice parks instead of pushing. These cover what that
+    // change introduces and nothing else already asserts: that waiting is free,
+    // that waiting cannot hurt anybody else, and that the wait ends correctly.
+
+    /// @notice A creator who never claims must not stall a single other payout.
+    ///
+    /// @dev The failure this rules out is the one that would matter in
+    ///      production: parked money is money the contract still holds, so if
+    ///      holding it interfered with the buckets, one absent creator would
+    ///      stop the treasury, the dividends and the burn for everybody. It does
+    ///      not, and this is the proof rather than the claim.
+    function test_ParkedCreator_DoesNotStallAnyOtherDestination() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+        processor.dispatch();
+
+        assertEq(processor.claimable(creator), 475 ether, "premise: the creator's slice is parked");
+        assertEq(creator.balance, 0, "premise: and unclaimed");
+
+        // Everything else went out in that same dispatch, with the creator's
+        // money still sitting in the contract.
+        assertEq(treasury.balance, 50 ether);
+        assertEq(tracker.totalDeposited(), 190 ether);
+
+        // And a second cycle behaves identically - the parked balance is not a
+        // blockage that builds up.
+        _pay(1_000 ether);
+        processor.dispatch();
+        assertEq(treasury.balance, 100 ether, "the treasury stalled behind an unclaimed creator");
+        assertEq(tracker.totalDeposited(), 380 ether, "dividends stalled behind an unclaimed creator");
+    }
+
+    /// @notice A month of sweeps accrues into ONE claimable balance.
+    ///
+    /// @dev This is the behaviour the claim card is sold on - "you have $X
+    ///      waiting" across however many sweeps happened while nobody was
+    ///      looking. If each dispatch overwrote rather than added, a creator
+    ///      would silently receive only the last sweep and the rest would be
+    ///      unreachable. `+=` is easy to write as `=` and the difference is
+    ///      invisible until somebody is owed a month.
+    function test_ParkedCreator_AccruesAcrossManyDispatches() public {
+        _graduate(true, 1, 1);
+        for (uint256 i; i < 5; ++i) {
+            _pay(1_000 ether);
+            processor.dispatch();
+        }
+
+        assertEq(processor.claimable(creator), 5 * 475 ether, "sweeps did not accumulate");
+        assertEq(processor.totalClaimable(), 5 * 475 ether);
+
+        // One transaction collects the lot.
+        assertEq(processor.claim(creator), 5 * 475 ether);
+        assertEq(creator.balance, 5 * 475 ether);
+        assertEq(processor.claimable(creator), 0);
+        assertEq(_tracked(), 0, "the processor still owes something after a full claim");
+    }
+
+    /// @notice Claiming twice takes the money once.
+    function test_ParkedCreator_CannotClaimTheSameBalanceTwice() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+        processor.dispatch();
+
+        processor.claim(creator);
+        assertEq(creator.balance, 475 ether);
+
+        vm.expectRevert(ArgusTaxProcessor.NothingToClaim.selector);
+        processor.claim(creator);
+        assertEq(creator.balance, 475 ether, "a second claim moved money");
+    }
+
+    /// @notice Anyone may push the creator's claim through, and it can only ever
+    ///         land on the creator.
+    ///
+    /// @dev Permissionless matters here: it lets the site, a keeper, or a
+    ///      friendly bot deliver a creator's fees without holding their key, and
+    ///      the destination is the mapping key rather than the caller, so a
+    ///      stranger calling it is doing the creator a favour and cannot do
+    ///      anything else.
+    function test_ParkedCreator_ClaimIsPermissionlessButPaysOnlyTheOwner() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+        processor.dispatch();
+
+        address stranger = address(0xBEEF01);
+        uint256 strangerBefore = stranger.balance;
+
+        vm.prank(stranger);
+        processor.claim(creator);
+
+        assertEq(creator.balance, 475 ether, "the creator was not paid");
+        assertEq(stranger.balance, strangerBefore, "the caller took the money");
     }
 
     function test_Claim_RevertsWhenNothingIsParked() public {
@@ -822,7 +970,7 @@ contract ArgusTaxProcessorTest is Test {
         vm.prank(address(blocked));
         assertEq(p.claimTo(creator), 475 ether);
 
-        assertEq(creator.balance, 475 ether);
+        assertEq(_creatorHolding(), 475 ether);
         assertEq(p.claimable(address(blocked)), 0);
         assertEq(p.totalClaimable(), 0);
     }
@@ -845,7 +993,7 @@ contract ArgusTaxProcessorTest is Test {
 
         assertEq(p.creatorWallet(), address(blocked), "the wallet moved");
         assertEq(p.claimable(address(blocked)), 475 ether, "future tax was redirected");
-        assertEq(creator.balance, 475 ether, "nominee received future tax");
+        assertEq(_creatorHolding(), 475 ether, "nominee received future tax");
     }
 
     function test_ClaimTo_CannotTouchAnotherAccountsParkedFunds() public {
@@ -864,7 +1012,7 @@ contract ArgusTaxProcessorTest is Test {
 
         // The treasury's parked cut is untouched.
         assertEq(p.claimable(address(blockedTreasury)), 50 ether);
-        assertEq(creator.balance, 475 ether);
+        assertEq(_creatorHolding(), 475 ether);
     }
 
     function test_ClaimTo_RevertsWithNothingParked() public {
@@ -916,7 +1064,7 @@ contract ArgusTaxProcessorTest is Test {
         processor.dispatch(); // no pool yet
 
         assertEq(processor.burnBucket(), 285 ether);
-        assertEq(creator.balance, 475 ether, "the other buckets still went out");
+        assertEq(_creatorHolding(), 475 ether, "the other buckets still went out");
 
         // And it is spent by the first dispatch after graduation.
         _graduate(true, 1, 1);
@@ -946,7 +1094,7 @@ contract ArgusTaxProcessorTest is Test {
 
         assertEq(token.balanceOf(ArgusConstants.DEAD), 0);
         assertEq(processor.burnBucket(), 285 ether, "burn pot retained for a retry");
-        assertEq(creator.balance, 475 ether, "and the rest still dispatched");
+        assertEq(_creatorHolding(), 475 ether, "and the rest still dispatched");
     }
 
     function test_Burn_AcceptsAFillJustInsideTheFloor() public {
@@ -995,7 +1143,7 @@ contract ArgusTaxProcessorTest is Test {
         processor.dispatch();
 
         assertEq(processor.burnBucket(), 285 ether);
-        assertEq(creator.balance, 475 ether);
+        assertEq(_creatorHolding(), 475 ether);
         assertEq(treasury.balance, 50 ether);
     }
 
@@ -1101,7 +1249,7 @@ contract ArgusTaxProcessorTest is Test {
 
         processor.dispatch(); // must not revert
         assertEq(processor.burnBucket(), 285 ether, "retained for a retry");
-        assertEq(creator.balance, 475 ether, "and the rest still dispatched");
+        assertEq(_creatorHolding(), 475 ether, "and the rest still dispatched");
 
         vm.expectRevert(ArgusTaxProcessor.PoolTooThinToBurn.selector);
         processor.burnSlice(1 ether, 0);

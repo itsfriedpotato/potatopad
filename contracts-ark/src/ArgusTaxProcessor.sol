@@ -210,9 +210,13 @@ contract ArgusTaxProcessor is IArgusTaxProcessor, ReentrancyGuard {
     /// @inheritdoc IArgusTaxProcessor
     /// @dev Order is section 7's: creator, dividends, burn, treasury.
     ///
-    ///      Every bucket is debited by its SNAPSHOT (`-=`, never `= 0`) before
-    ///      its push, and restored with `+=` if that push fails. Both halves
-    ///      matter for the same reason: {processTax} is deliberately not
+    ///      The creator's slice PARKS into {claimable} rather than pushing; see
+    ///      the note on step 1. It cannot fail, so it has no restore - which is
+    ///      the one place this function's shape differs from the rule below.
+    ///
+    ///      Every OTHER bucket is debited by its SNAPSHOT (`-=`, never `= 0`)
+    ///      before its push, and restored with `+=` if that push fails. Both
+    ///      halves matter for the same reason: {processTax} is deliberately not
     ///      `nonReentrant`, so a credit can land in the middle of this function -
     ///      a contract creatorWallet whose `receive()` calls `processTax` fits
     ///      inside the 30k stipend, because by then all four slots are warm.
@@ -245,10 +249,38 @@ contract ArgusTaxProcessor is IArgusTaxProcessor, ReentrancyGuard {
         // reads as a processor fault when nothing at all is wrong.
         if (creatorAmt == 0 && dividendAmt == 0 && burnAmt == 0 && treasuryAmt == 0) return;
 
-        // 1. creator
+        // 1. creator - PARKED, NOT PUSHED, and this is the one deliberate
+        //    asymmetry in this function. Every other destination here is paid by
+        //    a push; the creator's slice is credited to {claimable} and waits for
+        //    them to call {claim}.
+        //
+        //    Not a safety measure - the push worked. It is a product decision
+        //    about where a creator learns what they earned. A silent native
+        //    transfer arriving from a contract address tells them a number and
+        //    nothing else: not which token it came from, not that it was tax
+        //    rather than liquidity fees, not how much is still coming. Creators
+        //    on the previous behaviour genuinely could not tell the two income
+        //    streams apart, and asked. A balance they claim is a balance the site
+        //    can put a sentence next to.
+        //
+        //    THE SWEEP IS UNCHANGED, which is what makes this safe. `swapBack()`
+        //    still sells on its own schedule and still lands the proceeds here;
+        //    only the last hop waits. A creator who never claims cannot stall the
+        //    keeper, the buckets, or anybody else's payout.
+        //
+        //    The cost, stated plainly because it is permanent: parked money sits
+        //    in this contract until claimed, and there is no owner function that
+        //    can recover it. A creator who loses their key leaves their fees here
+        //    forever. That is the same immutability promise that forbids a
+        //    `setCreatorWallet`, and it is not worth breaking for this.
+        //
+        //    `claim` needs nothing added: it is already permissionless, forwards
+        //    all gas, and can only ever pay `account` itself.
         if (creatorAmt != 0) {
             creatorBucket -= creatorAmt;
-            _push(creatorWallet, creatorAmt);
+            claimable[creatorWallet] += creatorAmt;
+            totalClaimable += creatorAmt;
+            emit PayoutParked(creatorWallet, creatorAmt);
         }
 
         // 2. dividends

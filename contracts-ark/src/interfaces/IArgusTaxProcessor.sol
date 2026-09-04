@@ -40,6 +40,17 @@ interface IArgusTaxProcessor {
     ///      Two guarantees, both load-bearing for an integrator: a failing
     ///      destination parks and the others still get paid, and an empty call
     ///      is a silent no-op rather than a failed transaction in your history.
+    ///
+    ///      THE CREATOR IS NOT PAID BY THIS CALL. Their slice is credited to
+    ///      `claimable[creatorWallet]` and stays there until somebody calls
+    ///      {claim}; every other destination is still pushed. An integrator
+    ///      reading a creator's balance after a dispatch and finding it unchanged
+    ///      is looking in the wrong place - read `claimable(creatorWallet)`.
+    ///
+    ///      Older launches PUSH instead, and their processors are immutable, so
+    ///      both behaviours exist on chain permanently. Tell them apart by
+    ///      reading `claimable(creatorWallet)`: a claim-based launch accrues
+    ///      there, a push-based one never does.
     function dispatch() external;
 
     function buckets()

@@ -540,14 +540,23 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
 
         // A FLOOR TAKEN FROM THE EVM, not a tolerance tuned until it passed. A
         // value-bearing CALL to an account that does not exist carries a fixed
-        // 25,000 surcharge, and a launch's first swap-back makes exactly three
-        // of them. Pre-creating those accounts must therefore save at least
-        // 75,000. The measured saving is 80,010; the extra ~5,000 is not
-        // accounted for here and is not claimed to be.
+        // 25,000 surcharge.
+        //
+        // TWO of them, not three, since the creator's slice started parking.
+        // Parking is a storage write to `claimable`, not a call, so the creator's
+        // wallet is never touched during a swap-back and never pays the
+        // new-account surcharge - it pays it later, on their own claim, out of
+        // their own gas. The saving fell from ~80,010 to the ~52,510 measured
+        // here, and that drop IS the third surcharge no longer being paid by the
+        // keeper.
+        //
+        // Worth stating because it cuts the other way from how parking usually
+        // reads: it makes the crank cheaper for whoever funds it, on every single
+        // sweep, for the life of the token.
         assertGe(
             first.gasUsed - warmAccountsGas,
-            3 * 25_000,
-            "pre-creating the three payout accounts did not save the EVM's own new-account surcharge"
+            2 * 25_000,
+            "pre-creating the two pushed payout accounts did not save the EVM's own new-account surcharge"
         );
 
         // Both must clear their own gas, or a quiet token has no keeper of any
@@ -601,6 +610,7 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         _buy(l, alice, OPENING_BUY_USDC6);
 
         uint256 creatorWalletBefore = creatorWallet.balance;
+        uint256 creatorClaimableBefore = processor.claimable(creatorWallet);
         uint256 treasuryBefore = treasury.balance;
         uint256 keeperBefore = keeper.balance;
         uint256 receivedBefore = processor.totalReceivedNative18();
@@ -627,16 +637,30 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         assertEq(
             treasury.balance - treasuryBefore, expectedFee, "the 1% protocol fee did not land at the treasury"
         );
+        // The creator's leg PARKS rather than pushing, so the delta to measure is
+        // on `claimable`, not on the wallet. The arithmetic being tested here -
+        // that the split loses and invents nothing - is identical either way.
         assertEq(
-            creatorWallet.balance - creatorWalletBefore,
+            processor.claimable(creatorWallet) - creatorClaimableBefore,
             expectedCreator,
-            "the creator wallet did not receive every wei after the protocol fee"
+            "the creator's parked balance did not receive every wei after the protocol fee"
         );
         assertEq(
-            (treasury.balance - treasuryBefore) + (creatorWallet.balance - creatorWalletBefore),
+            creatorWallet.balance,
+            creatorWalletBefore,
+            "the creator's slice was pushed when it should have parked"
+        );
+        assertEq(
+            (treasury.balance - treasuryBefore)
+                + (processor.claimable(creatorWallet) - creatorClaimableBefore),
             intake,
             "the split lost or invented quote"
         );
+        // Claim before summing. The conservation law being checked is over
+        // DESTINATIONS, and the creator's destination is now their claim rather
+        // than a push - so the sum is only meaningful once the parked slice has
+        // been withdrawn. It doubles as proof the parked amount is reachable.
+        processor.claim(creatorWallet);
         assertEq(
             (keeper.balance - keeperBefore) + (treasury.balance - treasuryBefore)
                 + (creatorWallet.balance - creatorWalletBefore),
@@ -709,7 +733,12 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         vm.prank(anyone);
         processor.dispatch();
 
-        assertEq(creatorWallet.balance - creatorBefore, c, "the creator bucket did not reach the wallet");
+        // Parked, then claimed - both halves, because the bucket reaching
+        // `claimable` and the creator being able to get it out are two different
+        // claims and this test is the one place that proves the pair.
+        assertEq(processor.claimable(creatorWallet), c, "the creator bucket did not reach `claimable`");
+        processor.claim(creatorWallet);
+        assertEq(creatorWallet.balance - creatorBefore, c, "the claim did not reach the wallet");
         assertEq(treasury.balance - treasuryBefore, t, "the treasury bucket did not reach the treasury");
         _assertProcessorFullyDrained(processor);
 
@@ -1196,7 +1225,12 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         assertLt(m.calls, 20, "a month of accrual could not be drained in 20 calls");
         assertLt(tok.accumulatedTax(), tok.swapBackThreshold(), "the pot is still above the trigger");
 
-        // The whole month's revenue reached its destinations, in one pass.
+        // The whole month's revenue reached its destinations, in one pass. The
+        // creator's share parked across every sweep in the month; one claim
+        // collects the lot, which is exactly the behaviour the claim card is
+        // built on - a month of accrual, withdrawn in a single transaction.
+        assertGt(processor.claimable(creatorWallet), 0, "the creator's month never parked");
+        processor.claim(creatorWallet);
         assertGt(creatorWallet.balance, 0, "the creator was never paid");
         assertGt(treasury.balance, 0, "the treasury was never paid");
         assertEq(
@@ -1538,7 +1572,15 @@ contract ArgusShadowCrankTest is ArcPoolFixture {
         sellViaRouter02(l.token, who, IERC20(l.token).balanceOf(who), 0);
     }
 
-    function _assertProcessorFullyDrained(ArgusTaxProcessor processor) internal view {
+    /// @dev NOT `view` any more, and the reason is the point of the helper. The
+    ///      creator's slice parks instead of pushing, so a healthy processor is
+    ///      NOT empty after a dispatch - it holds exactly what the creator has
+    ///      not claimed yet. Claiming here before asserting is what turns "the
+    ///      money is parked" into "the money is parked AND reachable", which is
+    ///      the only new risk parking introduces. A parked balance nobody can
+    ///      withdraw would otherwise pass every other assertion in this file.
+    function _assertProcessorFullyDrained(ArgusTaxProcessor processor) internal {
+        if (processor.claimable(creatorWallet) != 0) processor.claim(creatorWallet);
         (uint256 c, uint256 b, uint256 d, uint256 t) = processor.buckets();
         assertEq(c + b + d + t, 0, "a bucket still holds quote");
         assertEq(processor.totalClaimable(), 0, "a payout is still parked");
