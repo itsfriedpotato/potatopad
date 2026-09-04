@@ -14,7 +14,9 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
+import {fullyDilutedUsdc6, pricedUsdc6, type BoardEntry} from "./board";
 import {
+  burnedSharePct,
   decodePage,
   foldWindow,
   nothingToReport,
@@ -160,6 +162,7 @@ describe("what the page is willing to say", () => {
     graduated: 0,
     marketCapUsdc6: 0n,
     liquidityUsdc6: 0n,
+    burnedValueUsdc6: 0n,
     window: {volumeUsdc6: 0n, swapCount: 0, tokensTraded: 0},
     windowHours: 24,
     ...over,
@@ -224,7 +227,15 @@ describe("what the page is willing to say", () => {
     // The measured trap: over this window the pools saw hundreds of swaps
     // carrying four distinct callers, three of them routers. Any figure here
     // labelled or hinted as traders would be reporting contracts as people.
-    for (const f of padFigures(stats({tokensLaunched: 1}))) {
+    // BOTH hint variants, because the figures have more than one. The Burned
+    // hint says something different once there is a share to state, and the
+    // wording a reader actually sees is the one worth guarding.
+    for (const f of [
+      ...padFigures(stats({tokensLaunched: 1})),
+      ...padFigures(
+        stats({tokensLaunched: 1, marketCapUsdc6: 127_150_458_594n, burnedValueUsdc6: 792_689_328n})
+      ),
+    ]) {
       assert.ok(!/trader|holder|wallet|user/i.test(f.label), `label: ${f.label}`);
       assert.ok(!/traders?/i.test(f.hint), `hint: ${f.hint}`);
     }
@@ -239,9 +250,118 @@ describe("what the page is willing to say", () => {
     assert.ok(!/%/.test(g?.hint ?? ""));
   });
 
+  it("prints a DASH for a burn total that could not be read, never $0", () => {
+    // Same rule as liquidity and volume, and the same reason: a failed
+    // balanceOf is not evidence that nothing has been burned.
+    const s = stats({tokensLaunched: 1, burnedValueUsdc6: null});
+    assert.equal(find(s, "Burned")?.known, null);
+    assert.equal(burnedSharePct(s), null);
+  });
+
+  it("prints $0 for a pad that really has burned nothing", () => {
+    assert.equal(find(stats({tokensLaunched: 1}), "Burned")?.known, "$0");
+  });
+
+  it("states the burn share against the MARKET CAP and never against a supply", () => {
+    // The trap this figure exists inside. At one launch the value share and the
+    // supply share are the same number, so a label saying "of supply" would
+    // look right today and be a different claim entirely at two launches. The
+    // denominator is named on the page.
+    const s = stats({tokensLaunched: 1, marketCapUsdc6: 127_150_458_594n, burnedValueUsdc6: 792_689_328n});
+    assert.equal(burnedSharePct(s), "0.62");
+    const hint = find(s, "Burned")?.hint ?? "";
+    assert.match(hint, /0\.62% of the market cap above/);
+    assert.ok(!/of supply/i.test(hint), hint);
+  });
+
+  it("says the market cap still counts these tokens, burn or no burn", () => {
+    // The sentence a reader needs before they subtract one figure from the
+    // other. It has to survive the empty pad, where it is the only thing the
+    // hint has left to say.
+    assert.match(find(stats({tokensLaunched: 1}), "Burned")?.hint ?? "", /still count in the market cap/);
+    const burning = stats({tokensLaunched: 1, marketCapUsdc6: 1_000_000n, burnedValueUsdc6: 250_000n});
+    assert.match(find(burning, "Burned")?.hint ?? "", /which still counts them/);
+  });
+
+  it("does not divide by a zero market cap, which in bigint throws", () => {
+    // A burn total with no cap to measure it against is not 100% and not 0%.
+    // It is a figure with no denominator, and the hint drops the share.
+    const s = stats({tokensLaunched: 1, marketCapUsdc6: 0n, burnedValueUsdc6: 5n});
+    assert.equal(burnedSharePct(s), null);
+    assert.ok(!/%/.test(find(s, "Burned")?.hint ?? ""));
+  });
+
+  it("cannot report a share above 100%", () => {
+    // The property that keeps this figure from contradicting the one above it:
+    // both sides are priced by `pricedUsdc6`, so the burned value is a floor of
+    // a subset of the same product and can at most equal the whole.
+    const all = stats({tokensLaunched: 1, marketCapUsdc6: 5_000_000n, burnedValueUsdc6: 5_000_000n});
+    assert.equal(burnedSharePct(all), "100.00");
+  });
+
+  it("keeps the burn figure out of the window group, which fails as a unit", () => {
+    // The three windowed figures go down together because they come from one
+    // walk. The burn total comes from a different read and must not be dragged
+    // down with them, nor survive when they do.
+    const f = padFigures(stats({tokensLaunched: 1, burnedValueUsdc6: 7n, window: null}));
+    assert.equal(f.find((x) => x.label === "Burned")?.known, "<$1");
+    assert.equal(f.filter((x) => x.label.endsWith("24h")).length, 3);
+  });
+
   it("gives every figure a hint, because a page of bare numbers reads as a report", () => {
     for (const f of padFigures(stats({tokensLaunched: 1}))) {
       assert.ok(f.hint.trim().length > 0, `no hint on ${f.label}`);
     }
+  });
+});
+
+describe("pricing a burn against the market cap it sits inside", () => {
+  /// ARGUS as it stood on 4 September 2026: 1,000,000,000 supply at 18dp, of
+  /// which 6,234,262.44 sit at 0x…dEaD, priced off its own pool. The figures
+  /// below are the ones the page renders, so a change in the arithmetic shows
+  /// up here as a changed dollar amount rather than as a passing test.
+  const ARGUS: BoardEntry = {
+    address: "0xece5ca8bf9220718e5727754026757512212cb3c",
+    name: "Argus",
+    symbol: "ARGUS",
+    decimals: 18,
+    marketCapUsdc6: "127150458594",
+    priceUsdc6X18: "127150458594292331289",
+    boardingBps: null,
+    graduated: false,
+    pool: "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02",
+    tokenIsToken0: false,
+    logo: null,
+  };
+  const SUPPLY = 1_000_000_000n * 10n ** 18n;
+  const BURNED = 6_234_262_444_247_798_064_110_556n;
+
+  it("prices the whole supply to exactly the market cap the board already carries", () => {
+    // The reason `pricedUsdc6` exists rather than the conversion being written
+    // out at the call site: a burn priced under a different convention from the
+    // cap it is stated against could exceed it, and both numbers would still
+    // look reasonable.
+    assert.equal(pricedUsdc6(ARGUS, SUPPLY), fullyDilutedUsdc6(ARGUS));
+  });
+
+  it("prices a burn in the same 6dp dollars, which is the only unit that adds up", () => {
+    // 6.23M ARGUS is $792.69. A second launch's burn is a different unit of
+    // token and the same unit of dollar, and only the second can be summed.
+    assert.equal(pricedUsdc6(ARGUS, BURNED), 792_689_328n);
+  });
+
+  it("keeps a burn below the cap it is a share of, at any size", () => {
+    assert.ok(pricedUsdc6(ARGUS, BURNED) < fullyDilutedUsdc6(ARGUS));
+    assert.equal(pricedUsdc6(ARGUS, 0n), 0n);
+  });
+
+  it("is the token's own supply share only because there is ONE token here", () => {
+    // 0.6234% of supply and 0.62% of the pad's market cap are the same ratio
+    // today with the price cancelled out. At two launches they are not, which
+    // is why the page names the market cap as its denominator.
+    const supplyShare = Number((BURNED * 1_000_000n) / SUPPLY) / 10_000;
+    const valueShare =
+      Number((pricedUsdc6(ARGUS, BURNED) * 1_000_000n) / fullyDilutedUsdc6(ARGUS)) / 10_000;
+    assert.ok(Math.abs(supplyShare - valueShare) < 0.0001, `${supplyShare} vs ${valueShare}`);
   });
 });

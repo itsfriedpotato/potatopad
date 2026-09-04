@@ -1,12 +1,14 @@
 /// The pad-wide figures behind /stats, and the honest limits on each.
 ///
-/// Four of them cost nothing worth naming: the Portal already hands
+/// Three of them cost nothing worth naming: the Portal already hands
 /// `lib/board.ts` every launch, so the launch count, the graduation count and
-/// the market cap are a fold over rows the page has already awaited, and the
-/// liquidity is one `balanceOf` per pool. The other three - volume, swaps and
-/// how many tokens traded - all come out of ONE walk of the pools' Swap logs,
-/// and that walk is the only thing here with a real cost. It is what this file
-/// is shaped around.
+/// the market cap are a fold over rows the page has already awaited. Two more -
+/// the liquidity and the burned total - are a `balanceOf` each, per pool and
+/// per token, but they travel together through Multicall3 as ONE `eth_call`,
+/// which is why adding the burn figure cost this page no round trip at all. The
+/// other three - volume, swaps and how many tokens traded - all come out of ONE
+/// walk of the pools' Swap logs, and that walk is the only thing here with a
+/// real cost. It is what this file is shaped around.
 ///
 /// WHY THE WALK IS A 24-HOUR WINDOW AND NOT ALL TIME. Arc has no indexer, so
 /// the only source for what has traded is the pools' own Swap logs, and
@@ -52,8 +54,8 @@ import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
-import {formatCompactUsd} from "@/lib/arc";
-import {fullyDilutedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
+import {DEAD, formatCompactUsd} from "@/lib/arc";
+import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
 
@@ -86,8 +88,30 @@ export type PadStats = {
   /// one launch, and worth knowing before there are sixty.
   marketCapUsdc6: bigint;
   /// USDC sitting in the launch pools, or null when the read failed. See
-  /// `readLiquidity` for what this does and does not claim.
+  /// `readBalances` for what this does and does not claim.
   liquidityUsdc6: bigint | null;
+  /// What the tokens at the burn address are worth, summed across launches at
+  /// each launch's own pool price, or null when the read failed.
+  ///
+  /// A DOLLAR TOTAL BECAUSE TOKEN COUNTS DO NOT ADD UP. Every figure on this
+  /// page is a total across launches, and "6.2M ARGUS plus 3M of something
+  /// else" is not 9.2M of anything - it is two units added together, which
+  /// would look entirely reasonable sitting in a grid of numbers and would mean
+  /// nothing at all. Dollars are the one unit the launches share, and this is
+  /// the same unit, and the same pricing convention through `pricedUsdc6`, that
+  /// the market cap above is already summed in.
+  ///
+  /// It inherits the market cap's own weakness, noted above: `readBoard` does
+  /// not gate on pool depth, so one launch priced off a dust pool would
+  /// dominate this sum as well. The percentage is largely immune, because that
+  /// same price stands on both sides of the division and cancels.
+  ///
+  /// STILL INSIDE THE MARKET CAP. These tokens were sent to an address, not
+  /// destroyed - see `DEAD` - so `totalSupply` never moved and the market cap
+  /// beside this figure counts every one of them. It is not subtractable from
+  /// it, and the page has to say so somewhere a reader will actually look
+  /// rather than only here.
+  burnedValueUsdc6: bigint | null;
   /// Null when the walk could not be completed. Never a partial.
   window: WindowTotals | null;
   /// Hours the window covers, so a label states the window rather than
@@ -284,33 +308,103 @@ export function foldWindow(
   return {volumeUsdc6, swapCount, tokensTraded: pools.size};
 }
 
-/// USDC held by the launch pools.
+/// USDC held by the launch pools, and what sits at the burn address, out of ONE
+/// request.
 ///
-/// This is "liquidity" in the only sense readable without an indexer: dollars a
-/// seller could actually be paid out of. It is NOT "liquidity locked". A pool's
-/// balance is every position in it, including any a third party added and any
-/// fees not yet collected, while the Portal's locker holds only the launch
-/// position - so calling the balance locked would claim something about money
-/// that is free to leave.
+/// TWO FIGURES IN ONE CALL, which is why the burn figure is not a new cost.
+/// Both are `balanceOf`: liquidity asks USDC for each pool's balance, the burn
+/// asks each token for `DEAD`'s. Sent as separate `readContract`s - which is
+/// what liquidity used to be - that is one `eth_call` per pool plus one per
+/// token. Through Multicall3 it is one `eth_call` carrying all of them, so at
+/// today's single launch this page makes exactly as many reads as it did before
+/// the burn figure existed, and at sixty launches it makes far fewer. viem
+/// starts a new batch past 1,024 bytes of calldata, about 28 of these, so the
+/// request count grows once per 28 balances rather than once per balance.
 ///
-/// A ZERO HERE IS A REAL ANSWER. An Argus launch opens its position single-sided:
-/// the pool starts holding the whole token supply and no dollars at all, and
-/// fills with USDC only as people buy. A brand new pad reading $0 is the truth
-/// about it rather than a failed read, which is why this returns null only when
-/// the read itself failed.
-async function readLiquidity(pools: Address[]): Promise<bigint | null> {
-  if (pools.length === 0) return 0n;
-  const pc = publicClient();
-  try {
-    const balances = await Promise.all(
-      pools.map((pool) =>
-        pc.readContract({address: USDC, abi: erc20Abi, functionName: "balanceOf", args: [pool]})
-      )
-    );
-    return balances.reduce((a, b) => a + b, 0n);
-  } catch {
-    return null;
+/// THE TWO ANSWERS FAIL SEPARATELY, which is what `allowFailure` is for here.
+/// They share a request, not a claim: a token that will not answer `balanceOf`
+/// says nothing about what its pool holds, and nulling a figure this read did
+/// not touch would be inventing a failure. What they do share is the rule that
+/// EITHER is null if ANY of its own entries failed - a sum quietly missing one
+/// launch is the smaller-number-wearing-the-confidence-of-a-complete-one that
+/// this whole file refuses.
+///
+/// "Liquidity" is meant in the only sense readable without an indexer: dollars
+/// a seller could actually be paid out of. It is NOT "liquidity locked". A
+/// pool's balance is every position in it, including any a third party added
+/// and any fees not yet collected, while the Portal's locker holds only the
+/// launch position - so calling the balance locked would claim something about
+/// money that is free to leave.
+///
+/// A ZERO IS A REAL ANSWER on both sides. An Argus launch opens its position
+/// single-sided: the pool starts holding the whole token supply and no dollars
+/// at all, and fills with USDC only as people buy, while a token nobody has
+/// traded has had no tax to burn. A brand new pad reading $0 twice is the truth
+/// about it rather than a failed read, which is why each side goes null only
+/// when the read itself failed.
+///
+/// `pools` and `tokens` ARE DIFFERENT LISTS, deliberately. Liquidity is summed
+/// over the launches that have a pool to hold anything; the burn total is
+/// summed over every row, because it is stated against the market cap and the
+/// market cap is summed over every row too. A ratio whose halves came from two
+/// different sets of launches would be a mixed claim that no label could state
+/// honestly.
+async function readBalances(
+  pools: Address[],
+  tokens: BoardEntry[]
+): Promise<{liquidityUsdc6: bigint | null; burnedValueUsdc6: bigint | null}> {
+  if (pools.length === 0 && tokens.length === 0) {
+    return {liquidityUsdc6: 0n, burnedValueUsdc6: 0n};
   }
+  const pc = publicClient();
+  let results;
+  try {
+    results = await pc.multicall({
+      allowFailure: true,
+      contracts: [
+        ...pools.map((pool) => ({
+          address: USDC,
+          abi: erc20Abi,
+          functionName: "balanceOf" as const,
+          args: [pool] as const,
+        })),
+        ...tokens.map((e) => ({
+          address: e.address,
+          abi: erc20Abi,
+          functionName: "balanceOf" as const,
+          args: [DEAD] as const,
+        })),
+      ],
+    });
+  } catch {
+    return {liquidityUsdc6: null, burnedValueUsdc6: null};
+  }
+
+  let liquidityUsdc6: bigint | null = 0n;
+  for (let i = 0; i < pools.length; i++) {
+    const r = results[i];
+    if (r.status !== "success") {
+      liquidityUsdc6 = null;
+      break;
+    }
+    liquidityUsdc6 += r.result;
+  }
+
+  let burnedValueUsdc6: bigint | null = 0n;
+  for (let i = 0; i < tokens.length; i++) {
+    const r = results[pools.length + i];
+    if (r.status !== "success") {
+      burnedValueUsdc6 = null;
+      break;
+    }
+    // Raw base units in, 6dp USDC out, through the same conversion the row's
+    // own market cap came out of. Priced per launch and summed afterwards,
+    // never the other way round: the token counts are in different units and
+    // only the dollars they price to can be added.
+    burnedValueUsdc6 += pricedUsdc6(tokens[i], r.result);
+  }
+
+  return {liquidityUsdc6, burnedValueUsdc6};
 }
 
 /// Walk every launch pool's Swap logs over the last WINDOW_HOURS.
@@ -440,7 +534,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // everywhere else. It is not enough to null the three figures folded from the
   // launch rows either: liquidity is summed over the pools that came back, and
   // the whole log walk is addressed to those same pools, so a missing Portal
-  // shortens all seven. So the page declines as a whole, and it says which of
+  // shortens all eight. So the page declines as a whole, and it says which of
   // the two failures it was.
   if (board.unreadable.length > 0) return null;
   const rows = board.entries;
@@ -450,8 +544,13 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // answer, which would take every window figure down with it.
   const live = rows.filter((e) => !/^0x0{40}$/i.test(e.pool));
 
-  const [liquidityUsdc6, window] = await Promise.all([
-    readLiquidity(live.map((e) => e.pool)),
+  const [balances, window] = await Promise.all([
+    // Pools for the liquidity, every ROW for the burn, and the second of those
+    // is the market cap's own list. See `readBalances`.
+    readBalances(
+      live.map((e) => e.pool),
+      rows
+    ),
     readWindow(live),
   ]);
 
@@ -459,7 +558,8 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     tokensLaunched: rows.length,
     graduated: rows.filter((e) => e.graduated).length,
     marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
-    liquidityUsdc6,
+    liquidityUsdc6: balances.liquidityUsdc6,
+    burnedValueUsdc6: balances.burnedValueUsdc6,
     window,
     windowHours: WINDOW_HOURS,
   };
@@ -479,6 +579,36 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
 /// four numbers in a row, and a page cannot, so each figure states what it
 /// actually counted.
 export type Figure = {label: string; known: string | null; hint: string; empty: boolean};
+
+/// The burned total as a share of the market cap, to two places, or null.
+///
+/// THIS IS NOT A SHARE OF ANY TOKEN'S SUPPLY, and the difference is the whole
+/// reason this is a separate function with a comment on it. A token page can
+/// say "0.62% of supply" because it has one supply to divide by. This page has
+/// as many supplies as there are launches, in as many units, and they do not
+/// add up - so the only denominator available pad-wide is the one the numerator
+/// is already denominated in, which is dollars. Burned VALUE over market cap.
+///
+/// At one launch the two happen to be the same number, because a single token's
+/// value share and its supply share are the same ratio with the price cancelled
+/// out. That coincidence ends at the second launch, when this becomes a
+/// market-cap-weighted blend that is not any one token's burn percentage. The
+/// label says "of the market cap above" for exactly that reason: it names the
+/// denominator on the page rather than leaving a reader to assume the one they
+/// are used to.
+///
+/// Null rather than 0.00 when there is nothing to divide - a zero market cap
+/// would be a division by zero in bigint, which throws - and null when nothing
+/// has been burned, because "0.00% of the market cap" is a sentence that
+/// reports an absence as a measurement.
+///
+/// Scaled by 10,000 rather than 100 so the two places survive the division
+/// before it leaves bigint, the same way the token page's own burn share does.
+export function burnedSharePct(stats: PadStats): string | null {
+  const burned = stats.burnedValueUsdc6;
+  if (burned === null || burned === 0n || stats.marketCapUsdc6 === 0n) return null;
+  return (Number((burned * 10_000n) / stats.marketCapUsdc6) / 100).toFixed(2);
+}
 
 /// Lives here rather than in the page for the same reason `decodePage` does: the
 /// two rules that matter - a dash for unknown, and nothing rather than a grid of
@@ -520,6 +650,27 @@ export function padFigures(stats: PadStats): Figure[] {
       empty: !stats.marketCapUsdc6,
     },
     {
+      // DIRECTLY UNDER THE MARKET CAP, because that is the figure it has to be
+      // read against and the one a reader must not subtract it from. The tax
+      // processor's burn leg goes to an address rather than through burn(), so
+      // every token counted here is still inside totalSupply and still inside
+      // the cap above.
+      //
+      // A DOLLAR TOTAL, not a token count. This is a pad-wide page: adding one
+      // launch's tokens to another's is adding two units, and the result would
+      // sit in this grid looking exactly as reasonable as the figures beside
+      // it. Dollars are what the launches have in common, priced the same way
+      // the cap above is priced.
+      label: "Burned",
+      known: usd(stats.burnedValueUsdc6),
+      // Tokens first, dollars second, deliberately: "Burned $3.7K" alone reads
+      // as value destroyed, and nothing was destroyed. The share names its own
+      // denominator - see `burnedSharePct` for why it cannot be a share of
+      // supply - and says in the same breath that the cap still counts these.
+      hint: burnedHint(stats),
+      empty: !stats.burnedValueUsdc6,
+    },
+    {
       // The window is in the LABEL rather than in a footnote, because a bare
       // "Volume" beside four current figures reads as all-time. It cannot be
       // all-time: that sum costs one request per 9,000 blocks of pad history and
@@ -544,6 +695,22 @@ export function padFigures(stats: PadStats): Figure[] {
       empty: !w?.tokensTraded,
     },
   ];
+}
+
+/// The Burned hint, in two forms.
+///
+/// With a share it states the denominator; without one - nothing burned yet, an
+/// unreadable burn total, or no market cap to divide by - it still has to carry
+/// the part that is not optional, which is that these tokens are counted in the
+/// figure above rather than removed from it. A hint that dropped that sentence
+/// on the empty pad would be teaching the wrong reading to the first person who
+/// sees a number appear.
+function burnedHint(stats: PadStats): string {
+  const pct = burnedSharePct(stats);
+  const where = "Tokens sitting at the burn address, priced by pool.";
+  return pct === null
+    ? `${where} They still count in the market cap above.`
+    : `${where} ${pct}% of the market cap above, which still counts them.`;
 }
 
 /// Every figure zero or unknown means the pad is warm but has nothing in it yet,

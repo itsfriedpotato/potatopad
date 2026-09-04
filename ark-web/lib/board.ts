@@ -24,6 +24,14 @@ export type BoardEntry = {
   /// ordering precision on exactly the rows that sort to the top.
   marketCapUsdc6: string;
   priceUsdc6X18: string;
+  /// The token's own decimals, carried rather than assumed.
+  ///
+  /// It is already read to price the row and used to be thrown away. Anything
+  /// converting a RAW base-unit amount of this token into dollars needs it -
+  /// `pricedUsdc6` below is that conversion - and every alternative is worse:
+  /// hardcoding 18 is a guess about a token we did not write, and re-reading it
+  /// is an eth_call to re-learn something this function already knew.
+  decimals: number;
   /// Curve progress in basis points, 0 to 10000, derived from where the pool's
   /// tick sits between the launch tick and the bond tick. Null when the launch
   /// recorded no bond tick to measure against.
@@ -244,6 +252,7 @@ async function readBoardWith(
           address,
           name,
           symbol,
+          decimals: Number(decimals),
           marketCapUsdc6: capUsdc6.toString(),
           priceUsdc6X18: priceX18.toString(),
           boardingBps,
@@ -277,5 +286,18 @@ export {readBoardWith};
 /// disagree about what a market cap means: price times FULL supply, including
 /// tokens still sitting in the curve position that have never been bought.
 export const fullyDilutedUsdc6 = (e: BoardEntry) => BigInt(e.marketCapUsdc6);
+
+/// Any RAW base-unit amount of a launch's token, in the same 6dp USDC units the
+/// market cap is in.
+///
+/// Deliberately the same arithmetic as `capUsdc6` above, in the same order, and
+/// that is the point of it existing rather than being written out at the call
+/// site: `pricedUsdc6(e, totalSupply)` IS the market cap. A second amount of the
+/// same token - the balance sitting at the burn address, say - therefore cannot
+/// come out priced under a different convention from the cap it is compared to,
+/// and floor division at each step means a share of the supply can never price
+/// above the whole of it.
+export const pricedUsdc6 = (e: BoardEntry, raw: bigint) =>
+  (raw * BigInt(e.priceUsdc6X18)) / 10n ** BigInt(e.decimals) / 10n ** 18n;
 
 export {USDC_SCALE};

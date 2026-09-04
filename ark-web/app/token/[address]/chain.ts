@@ -2,6 +2,7 @@ import {cache} from "react";
 import {resolveLogo} from "@/lib/board";
 import {parseAbi, type Address} from "viem";
 
+import {DEAD} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
 
@@ -75,11 +76,6 @@ const multicall3Abi = parseAbi([
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
-/// ArgusConstants.DEAD, and the reason it is a balance rather than a supply
-/// reduction: the processor sends the burn leg here instead of calling burn(),
-/// so totalSupply never moves. Anything this page says about "burned" is a
-/// statement about where tokens sit, not about how many exist.
-const DEAD: Address = "0x000000000000000000000000000000000000dEaD";
 const Q192 = 1n << 192n;
 
 /* ------------------------------- price math ------------------------------- */

@@ -1,4 +1,4 @@
-import {defineChain} from "viem";
+import {defineChain, type Address} from "viem";
 
 /// Arc mainnet. Verified on-chain 2026-08-29, and several of these contradict
 /// what the older potato.fm config assumes, so do not "correct" them from there.
@@ -25,6 +25,18 @@ export const ARC = {
   USDC: "0x3600000000000000000000000000000000000000",
   FEE_TIER: 10_000,
 } as const;
+
+/// Where a burn goes on this pad, and the reason it is a BALANCE rather than a
+/// supply reduction: ArgusConstants.DEAD is an address, the processor's
+/// dispatch() sends the burn leg to it instead of calling burn(), and
+/// totalSupply therefore never moves. Anything anywhere in this app that says
+/// "burned" is a statement about where tokens sit, not about how many exist.
+///
+/// Lives here rather than in either of its two readers - the token page's
+/// chain.ts and lib/padStats.ts - because two copies of an address is two
+/// answers to one question, and the one that drifted would still read a
+/// balance, just somebody else's.
+export const DEAD: Address = "0x000000000000000000000000000000000000dEaD";
 
 /// Native (18dp) <-> the 6dp ERC-20 view. One balance, two scales.
 export const USDC_SCALE = 1_000_000_000_000n; // 1e12

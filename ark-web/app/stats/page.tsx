@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 ///
 /// A PAGE INVITES MORE TRUST THAN A ROW DID, which is the whole reason this file
 /// is shaped the way it is. Four numbers under a board are read as a summary;
-/// seven numbers under a heading are read as a report, and a report is expected
+/// eight numbers under a heading are read as a report, and a report is expected
 /// to be complete. So two things are load-bearing here and neither is decorative:
 /// every figure carries a line saying what it actually counted, and the page ends
 /// by naming what it cannot count. This site shipped a fabricated 24h change and
@@ -110,6 +110,26 @@ function StatsBody({figures, windowHours}: {figures: Figure[]; windowHours: numb
           costs the same twenty requests forever, so it is the figure that stays true. It is labelled
           on the number itself rather than down here, because a footnote is not where a reader looks
           before believing a total.
+        </p>
+        {/* THE BURN CAVEAT GOES HERE, IN THE READER'S WORDS. The figure's own
+            hint carries the short form - these tokens still count in the market
+            cap - because that is the sentence someone needs before they do the
+            subtraction. This is the long form: why "burned" is a place rather
+            than an event on this pad, and why the figure is a dollar total and
+            its percentage a share of the cap. A comment in the source would
+            protect the next agent and nobody reading the page. */}
+        <p className="mt-3 max-w-[76ch] text-[13px] leading-relaxed text-muted">
+          <span className="text-bone">Burned tokens have not left the supply.</span> A launch{"'"}s
+          tax is burned by sending it to 0x
+          {"\u2026"}dEaD, an address nobody holds the keys to, rather than by destroying it - so the
+          tokens are out of circulation but{" "}
+          <span className="text-bone">still inside the total supply</span>, and the market cap above
+          still prices every one of them. Do not subtract one figure from the other. The total is in
+          dollars because this page covers every launch at once and token counts from different
+          launches are different units: adding one coin{"'"}s millions to another{"'"}s would produce
+          a number that looks reasonable and means nothing. For the same reason the percentage is a
+          share of the market cap above, not of any one coin{"'"}s supply. Each coin{"'"}s own burn,
+          in its own tokens and against its own supply, is on its token page.
         </p>
       </section>
 
