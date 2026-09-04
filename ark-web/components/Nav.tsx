@@ -500,7 +500,19 @@ export function Nav() {
               word fits every width. */}
           <Link
             href="/create"
-            className="inline-block rounded-[6px] bg-gold px-4 py-2.5 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
+            // px-3 below sm, MEASURED rather than tightened by feel. The
+            // right-hand row is 229px and cannot shrink - "Create" plus three
+            // 44px controls plus three 8px gaps - and at a 320px viewport its
+            // right edge lands at 313, which is inside the window but 9px INTO
+            // the 16px page padding. The row starts overflowing the viewport
+            // outright below 314px.
+            //
+            // Real phones do not break today: their scrollbars are overlays, so
+            // a 320pt device reports a 320px client width and the row clears it
+            // by 7px. What is 7px from breaking is not fixed, though, and this
+            // buys 8 of them back, which is enough to put the padding back at
+            // 320 instead of eating into it.
+            className="inline-block rounded-[6px] bg-gold px-3 py-2.5 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
               sm:px-[22px] sm:py-[11px] sm:text-[14px]"
           >
