@@ -274,7 +274,19 @@ where one bad destination would otherwise freeze the other party's fees forever 
 no admin. `claim()` is pull-only, pays `msg.sender` and nobody else, zeroes before sending, and
 shares its `nonReentrant` guard with `collect()`.
 
-All four properties have RED runs: U7 (park), U8 (stipend), U9 (reentrancy), U14 (the split).
+~~All four properties have RED runs: U7 (park), U8 (stipend), U9 (reentrancy), U14 (the split).~~
+
+**CORRECTED 2026-09-04 (independent audit F-1, reproduced on `remediate/v4-fee-locker-evidence`).**
+**U9 is `collect()`'s guard, not `claim()`'s.** Nothing in the shipped suite drove a hostile receiver
+through `claim()` at all, so the sentence above cited a RED run for a property it does not cover.
+Measured: `claim()`'s `nonReentrant` could be removed (M9), its zero-before-send could be moved after
+the send (M8), or **both** (M10), and all fifty shipped tests stayed green in every case. M10 is a
+theft — a hostile treasury drew 600,000 units against a 300,000 park, out of the creator's parked
+money.
+
+The honest version: **U7 (park), U8 (stipend), U14 (the split) have RED runs. `claim()`'s two
+defences did not, and now do** — `test_aReentrantClaimantDrawsItsParkAndNoMore` goes RED under M8,
+under M9, and under M10, individually. See `V4_FEE_LOCKER_REMEDIATION.md` Task 2.
 
 ### 2.6 `_burnTokenSide` — unchanged, including the parts that look like paranoia
 
@@ -284,6 +296,20 @@ and a `false` return as failure, and emits rather than reverting either way. A t
 can fail must not be able to brick the only path the quote fees have out. U11 and U12 are the two
 RED runs, and they are different defects: U11 makes a reverting burn brick the payout, U12 makes a
 `false` return read as a successful burn.
+
+**ADDED 2026-09-04 — THE DEFENCE IS FOR `transfer` ONLY, AND `balanceOf` IS NOT COVERED**
+(independent audit F-7, reproduced here). `collect()` calls `IERC20(token_).balanceOf(address(this))`
+**twice**, unguarded, before and after the harvest, and `_burnTokenSide` calls it a third time. A
+launched token whose `transfer` works and whose `balanceOf` **reverts** therefore bricks the entire
+crank — the quote fees, the treasury's and the creator's alike, become permanently unreachable, with
+no setter, no rescue and no second bind. Measured, with the control firing in the same run
+(`test_theBurnPathSurvivesARevertingTransferButNotARevertingBalanceOf`): the bind succeeds because
+nothing reads `balanceOf` at bind time, the first crank succeeds while `balanceOf` answers, and every
+crank afterwards reverts. **The asymmetry is the finding: the burn path was hardened against exactly
+this and the measurement path was not.** Severity is low — it needs a pathological launched token and
+the Portal chooses the token, so an `ArgusTaxToken` clone cannot do it — but the stronger property
+this section claims ("a token whose transfer can fail must not brick the quote payout") is
+implemented for `transfer` and not for `balanceOf`, and the difference was invisible.
 
 ---
 
@@ -320,8 +346,8 @@ preference:
 | Removed | Measurement |
 |---|---|
 | `pool()` | **C-11.** Under v4 there is no per-pool contract. A stored `pool` address could only be the PoolManager singleton — every pool at once — and would identify nothing. The `PoolId` goes into `PositionBound` instead, where an indexer reads it, at no storage and no ABI cost. |
-| `onERC721Received(address,address,uint256,bytes)` | **C-15.** v4's PositionManager mints with `_mint`, not `_safeMint`, so custody forces nothing onto this surface. Re-measured against **this** contract on the fork, not inherited from the spike's stand-in: `test_F3`. Its absence is also strictly better than its presence — without it a stranger cannot `safeTransferFrom` an unrelated position in here, because the receiver check fails. |
-| `receive()` | **C-19.** Fees are taken and paid in the `0x3600` ERC-20 view, never native, and `PoolManager.take` on a non-zero-address currency issues a plain `transfer(address,uint256)` (read in `v4-core/src/types/Currency.sol`). A `0x3600` credit does not invoke the recipient's `receive()`. Re-measured at the fork block in `test_F3b`. A contract whose premise is "nothing leaves except fees" should not be able to accept something it has no path to pay out. |
+| `onERC721Received(address,address,uint256,bytes)` | **C-15.** v4's PositionManager mints with `_mint`, not `_safeMint`, so custody forces nothing onto this surface. Re-measured against **this** contract on the fork, not inherited from the spike's stand-in: `test_F3`. ~~Its absence is also strictly better than its presence — without it a stranger cannot `safeTransferFrom` an unrelated position in here, because the receiver check fails.~~ **HALF STRUCK 2026-09-04 — true of the SAFE variant only.** Reproduced on the fork against the real PositionManager (`test_T5_plainTransferFromStrandsAnAlienPositionForever`): `safeTransferFrom(stranger → locker)` does revert, and **plain `transferFrom` succeeds**. The stranger's position (id **160**, liquidity **5,000,000,000,000,000**) landed on the locker permanently — `POSM.ownerOf(160) == locker`, `bindPosition(160, token)` reverts `PositionAlreadyBound()` because the one-shot is already spent on the real position (id 159), and there is no `transferPosition` and no rescue. The absence buys nothing against stranding; it only redirects a griefer to the non-safe function, which every ERC-721 has. **The part that survives is the part that matters:** v4 mints with `_mint`, so custody forces nothing onto this surface, and the griefer burns their own position. **A consequence worth stating:** anything enumerating positions *by owner* now sees two on the locker with no on-chain discriminator but `positionId()`, which makes `positionId()` the only authoritative answer to "which position is the lock". |
+| `receive()` | **C-19.** Fees are taken and paid in the `0x3600` ERC-20 view, never native, and `PoolManager.take` on a non-zero-address currency issues a plain `transfer(address,uint256)` (read in `v4-core/src/types/Currency.sol`). A `0x3600` credit does not invoke the recipient's `receive()`. Re-measured at the fork block in `test_F3b`. ~~A contract whose premise is "nothing leaves except fees" should not be able to accept something it has no path to pay out.~~ **STRUCK 2026-09-04 — the struck sentence is refuted by C-19 itself.** If a `0x3600` credit does not invoke `receive()`, then the locker does not need one to be *paid* **and nobody needs it to have one in order to force value in**: on Arc the ERC-20 view IS the native balance, so any stranger can push value at the locker with an ordinary `transfer`. Measured on the fork (`test_T0_aDonationBeforeTheCrankIsStrandedNotDistributed`): 7 USDC transferred in by an unrelated address is **not** picked up by the next crank — `collect()` sizes the split from a DELTA taken across `modifyLiquidities`, so a pre-existing donation appears in both terms and cancels — and it is not claimable, because `claimableNative18` only rises when a push failed. Raw numbers: harvest 49,999 (6dp) split 14,999,000,000,000,000 / 35,000,000,000,000,000 wei, locker left holding **7,000,000,000,000,000,000 wei forever**, `claim()` reverting `NothingToClaim()` for the treasury, the creator and the donor alike. The removal is still right; the reason is narrower than it was written. **The honest version: no `receive()` because none is needed, and having one buys nothing.** No theft, no brick, no other party's money moves — a donor loses their own money. |
 | `bindPosition`'s third argument | follows `pool()`: there is no pool address to pass. |
 
 `bindPosition` also **gained** two guards (`hooks == address(0)`, `liquidity != 0`) without gaining
@@ -405,6 +431,31 @@ mock does — it refuses `0x00` with `UnsupportedAction`, which is why U16 is RE
 this run wrote, so it pins the *intent* rather than the chain's requirement. This is recorded here
 rather than papered over because a later reader looking at F1 could reasonably conclude the byte was
 verified end to end. It was not.
+
+**CORRECTED 2026-09-04 — ~~one~~ THREE of the six slot-0 bytes are fork-equivalent, not one**
+(independent audit F-9, reproduced here). `0x04 INCREASE_LIQUIDITY_FROM_DELTAS` also leaves every
+fork assertion green while the unit mock refuses it (`UnsupportedAction(4)`), so the set the fork
+suite cannot tell apart from `0x01` is `{0x00, 0x01, 0x04}`. Read from `v4-periphery@dce236d`:
+`_increaseFromDeltas` derives its liquidity from `getLiquidityForAmounts(…, _getFullCredit(c0),
+_getFullCredit(c1))`, and at the first action of the batch both credits are zero, so it reaches the
+identical `_modifyLiquidity(info, key, 0, salt, hookData)`; its `validateMaxIn(0,0)` only fires on a
+negative amount.
+
+**And this run found a bound the audit did not: the `0x04` equivalence is CONTINGENT ON THE TOKEN ID,
+and the threshold is 160.** `decodeIncreaseLiquidityFromDeltasParams` reads `hookData` with
+`params.toBytes(3)`, and word 3 of *this* contract's five-field encoding is the `amount1Min` zero, so
+`toBytes` takes the slice length from word 0 — the **tokenId** — starting 32 bytes in. Its bounds
+check is `params.length + params.offset >= length + offset`, i.e. `192 >= tokenId + 32`, i.e.
+`tokenId <= 160`. The locked position at the repo's fork pin is id 159, three under the edge. **A
+launch that mints position 161 or higher makes `0x04` revert `SliceOutOfBounds` and the fork suite
+red.** Measured against the real PositionManager, both sides, in
+`test_T3_theZeroX04EquivalenceIsBoundedByTheTokenId`. So the report's blind spot is real but
+narrower than the audit states, and it is an accident of one number rather than a property.
+`{0x00, 0x01}` remains genuinely equivalent at any tokenId.
+
+Slot 1 is tight by comparison: every other accepted byte is fork-RED, including `0x13 CLEAR_OR_TAKE`
+(which would forfeit the fee) and `0x14 SWEEP` (which would redirect it). See
+`V4_FEE_LOCKER_REMEDIATION.md` Task 3 for the per-value table.
 
 ### 4.2 The run's own instrument defects
 
@@ -683,9 +734,23 @@ deployment changed.
 Covered in §4.1. `INCREASE_LIQUIDITY 0x00` and `DECREASE_LIQUIDITY 0x01` are the same operation at
 zero liquidity on the deployed PositionManager, measured (`test_S2`, 24,999 harvested through
 `0x00`) and explained from source. The fork suite cannot distinguish them; only the unit suite's
-mock does.
+mock does. **CORRECTED 2026-09-04: so is `0x04 INCREASE_LIQUIDITY_FROM_DELTAS`, for tokenIds up to
+160 — three of the six slot-0 bytes, not one. See the correction in §4.1.**
 
 ### 9.4 A design decision, recorded as a decision rather than a measurement
+
+**ADDED 2026-09-04 — THE HOOK REFUSAL ALSO FORBIDS A DYNAMIC-FEE POOL, AND THAT IS LOAD-BEARING AND
+WAS UNDOCUMENTED** (independent audit F.4.1, reproduced here). `Hooks.isValidHookAddress` returns
+`!fee.isDynamicFee()` when the hook is the zero address, so v4's `PoolManager.initialize` will not
+create an **unhooked** pool at `fee == 0x800000` (`LPFeeLibrary.DYNAMIC_FEE_FLAG`) at all. Measured
+live against the deployed PoolManager rather than only read
+(`test_T5_anUnhookedPoolCannotHaveADynamicFee`): the dynamic-fee key reverts on `initialize` while
+the identical key at a static fee initializes in the same run. So `key.hooks == address(0)` is doing
+a **second** job nobody claimed — it guarantees the locked position sits in a pool whose LP fee
+cannot be changed underneath it. That matters here because the whole fee-harvest economics assume a
+fee tier that is fixed for the life of the lock, and nothing else in this contract checks it. It is
+recorded as a consequence, not a new guard: it is enforced by v4, not by `bindPosition`, and it holds
+only for as long as the hook refusal does.
 
 **`bindPosition` refusing a hooked pool is a choice, not a constraint anyone measured.** Nothing in
 the three spikes or the audit says a v4 locker *must* refuse a hooked pool. The argument for it is

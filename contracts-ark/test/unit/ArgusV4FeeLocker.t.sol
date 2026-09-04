@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -271,6 +272,24 @@ contract ConfigurableReceiver {
     }
 }
 
+/// @notice A launched token whose `transfer` works and whose `balanceOf`
+///         REVERTS. Audit F-7's subject.
+///
+/// @dev `_burnTokenSide` is defensive about `transfer` and `collect()` is not
+///      defensive about `balanceOf`, which it calls twice per currency. This
+///      fixture is the only thing in the repo that can tell those two apart.
+contract BalanceOfRefusingToken {
+    error BalanceOfRefused();
+
+    function balanceOf(address) external pure returns (uint256) {
+        revert BalanceOfRefused();
+    }
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return true;
+    }
+}
+
 /// @notice A contract that has both of the things the locker must not have.
 ///
 /// @dev GROUND RULE 4. `test_abiHasNoFallbackNoReceiveAndOnlyTheExpectedFunctionCount`
@@ -285,6 +304,60 @@ contract DefectiveShape {
     receive() external payable {}
 
     fallback() external payable {}
+}
+
+/// @notice A payee that PARKS first and then re-enters `claim()` from inside
+///         its own `receive()`, recording what it saw rather than only what it
+///         got.
+///
+/// @dev {ConfigurableReceiver} mode 3 re-enters {ArgusV4FeeLocker-collect}, not
+///      {ArgusV4FeeLocker-claim}, which is exactly the gap audit F-1 names: the
+///      shipped suite drives a hostile receiver through the crank and never
+///      through the withdrawal. This one is the missing instrument.
+///
+///      IT RECORDS THREE THINGS, and the middle one is why it exists. The money
+///      alone cannot tell the two defences apart, because either one on its own
+///      produces the correct payout. So it also reads the claim slot from inside
+///      the payout (checks-effects, which M8 breaks) and captures the re-entrant
+///      call's REVERT DATA (the guard, which M9 breaks and which a bare "it
+///      reverted" would not distinguish from `NothingToClaim`).
+contract ReentrantClaimer {
+    ArgusV4FeeLocker private _target;
+    bool private _armed;
+
+    bool public reentered;
+    bool public innerSucceeded;
+    bytes public innerRevert;
+    uint256 public claimableSeenDuringPayout;
+    uint256 public totalReceived;
+
+    error Refused();
+
+    function arm(ArgusV4FeeLocker target) external {
+        _target = target;
+        _armed = true;
+    }
+
+    function claimFrom() external returns (uint256) {
+        return _target.claim();
+    }
+
+    receive() external payable {
+        // Before it is armed it REFUSES, so the push parks and there is money
+        // in the locker to try to take twice.
+        if (!_armed) revert Refused();
+
+        totalReceived += msg.value;
+        if (reentered) return;
+        reentered = true;
+
+        claimableSeenDuringPayout = _target.claimableNative18(address(this));
+        try _target.claim() returns (uint256) {
+            innerSucceeded = true;
+        } catch (bytes memory err) {
+            innerRevert = err;
+        }
+    }
 }
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -604,6 +677,9 @@ contract ArgusV4FeeLockerTest is Test {
         ArgusV4FeeLocker l = _newLocker(treasury, creator, TREASURY_BPS);
         vm.expectRevert(ArgusV4FeeLocker.PositionNotBound.selector);
         l.collect();
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l);
     }
 
     function test_collectWithNothingAccruedSucceeds() public {
@@ -613,6 +689,9 @@ contract ArgusV4FeeLockerTest is Test {
         assertEq(a1, 0);
         assertEq(treasury.balance, 0);
         assertEq(creator.balance, 0);
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l);
     }
 
     function test_collectSplitsTheQuoteAndBurnsTheTokenSide() public {
@@ -636,6 +715,9 @@ contract ArgusV4FeeLockerTest is Test {
         );
         assertEq(IERC20(TOKEN_HIGH).balanceOf(address(l)), 0, "tokens left on the locker");
         assertEq(cranker.balance, 0, "the cranker must earn nothing");
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l);
     }
 
     /// @dev The delta, not the balance. A locker sitting on somebody's parked
@@ -663,6 +745,9 @@ contract ArgusV4FeeLockerTest is Test {
             "the second crank paid out of the parked balance"
         );
         assertEq(l.claimableNative18(address(rc)), parked + ArgusUnits.toNative18(350_000));
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, treasury, address(rc));
     }
 
     function testFuzz_splitIsExactAndLossless(uint96 rawQuoteUsdc6, uint16 rawBps) public {
@@ -682,6 +767,9 @@ contract ArgusV4FeeLockerTest is Test {
         assertTrue(ArgusUnits.isRepresentable(t.balance), "treasury share is 1e12-clean");
         assertTrue(ArgusUnits.isRepresentable(c.balance), "creator share is 1e12-clean");
         assertEq(address(l).balance, 0, "no residue left behind");
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, t, c);
     }
 
     function testFuzz_splitIsExactAndLossless_reversedOrdering(uint96 rawQuoteUsdc6, uint16 rawBps) public {
@@ -700,6 +788,9 @@ contract ArgusV4FeeLockerTest is Test {
         assertEq(t.balance + c.balance, ArgusUnits.toNative18(quoteUsdc6));
         assertEq(t.balance, ArgusUnits.toNative18((quoteUsdc6 * bps) / ArgusConstants.BPS));
         assertEq(address(l).balance, 0);
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, t, c);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -725,6 +816,9 @@ contract ArgusV4FeeLockerTest is Test {
         bad.claimFrom(address(l));
         assertEq(bad.received(), expectedTreasury);
         assertEq(l.claimableNative18(address(bad)), 0);
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, address(bad), creator);
     }
 
     function test_aGasBurningRecipientCannotDictateTheCrankGasLimit() public {
@@ -742,6 +836,9 @@ contract ArgusV4FeeLockerTest is Test {
         assertLt(used, 1_000_000, "the stipend did not bound the push");
         assertGt(l.claimableNative18(address(hog)), 0, "the out-of-gas push must park");
         assertEq(creator.balance, ArgusUnits.toNative18(700_000), "the other party is still paid");
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, address(hog), creator);
     }
 
     function test_aReentrantRecipientCannotReEnterCollect() public {
@@ -756,6 +853,9 @@ contract ArgusV4FeeLockerTest is Test {
 
         assertTrue(evil.reentryAttempted(), "the attack never fired - this test proves nothing");
         assertFalse(evil.reentrySucceeded(), "collect() was re-entered");
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, address(evil), creator);
     }
 
     function test_claimRevertsWithNothingParked() public {
@@ -763,6 +863,9 @@ contract ArgusV4FeeLockerTest is Test {
         vm.prank(cranker);
         vm.expectRevert(ArgusV4FeeLocker.NothingToClaim.selector);
         l.claim();
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l);
     }
 
     function test_claimPaysOnlyTheCaller() public {
@@ -778,6 +881,9 @@ contract ArgusV4FeeLockerTest is Test {
         vm.expectRevert(ArgusV4FeeLocker.NothingToClaim.selector);
         l.claim();
         assertGt(l.claimableNative18(address(bad)), 0, "the park is still there");
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l, address(bad), creator);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -795,6 +901,9 @@ contract ArgusV4FeeLockerTest is Test {
 
         assertEq(treasury.balance, ArgusUnits.toNative18(300_000), "the quote payout must survive");
         assertEq(IERC20(TOKEN_HIGH).balanceOf(address(l)), 4e18, "the tokens stay put");
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l);
     }
 
     function test_aBurnThatRevertsDoesNotBrickTheQuotePayout() public {
@@ -814,6 +923,9 @@ contract ArgusV4FeeLockerTest is Test {
         assertEq(
             IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), 5e18, "the retry did not sweep the backlog"
         );
+        // SOLVENCY, asserted at the end of every state-changing test in this
+        // suite rather than in one dedicated place - audit F-2.
+        _assertParkedClaimsAreBacked(l);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -1059,7 +1171,704 @@ contract ArgusV4FeeLockerTest is Test {
         return false;
     }
 
+    /*//////////////////////////////////////////////////////////////
+        REMEDIATION - THE FREEZE, AS BEHAVIOUR RATHER THAN AS NAMES
+
+        `AUDIT_V4_FEE_LOCKER.md` F-3 defeated the thirteen-entry enumeration
+        four ways out of eight. Two of the four move money. Neither adds an
+        ABI entry, so neither net above can see them:
+
+          C4  five lines inside collect() reading calldataload(4), which
+              drained the whole balance to an attacker-supplied address with
+              all fifty shipped tests green;
+          C7  `payable` on collect(), and C8 the same on bindPosition() -
+              invisible because the only value test sends EMPTY calldata,
+              which reaches no function at all.
+
+        The property that actually needs freezing is not "these thirteen
+        names". It is "the executable body is the one that was reviewed, no
+        entry point accepts value, and nothing reachable moves value to an
+        address that is not the treasury, the creator, a claimant, or the
+        burn address". The four instruments below assert that directly. Each
+        is proven by planting the defect it exists to catch - the runs are in
+        `V4_FEE_LOCKER_REMEDIATION.md` section "Task 1".
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev The metadata-stripped runtime code of the reviewed contract. Pinned
+    ///      rather than the FULL runtime hash on purpose: solc appends a CBOR
+    ///      trailer containing a hash of the source TEXT, so a full-artifact pin
+    ///      fires on a comment edit. A pin that fires on every doc change gets
+    ///      re-blessed reflexively, and the next real body change is waved
+    ///      through with the same reflex. This one fires on executable code and
+    ///      on nothing else.
+    bytes32 internal constant RUNTIME_CODEHASH_STRIPPED =
+        0x6ed14bcb3c648b8095a2a79ce493cd9507614c650d3c8b100fe1ae3dd8d8fb47;
+    uint256 internal constant RUNTIME_LENGTH_STRIPPED = 5131;
+
+    /// @notice THE BODY IS PINNED, not just its ABI. Any edit to the compiled
+    ///         executable of `ArgusV4FeeLocker` turns this red, whether or not
+    ///         it changes the external surface.
+    ///
+    /// @dev This is the instrument that catches C4. The smuggled-recipient edit
+    ///      adds no ABI entry and no forbidden name, so the two nets above stay
+    ///      green - but it is 111 more bytes of executable code, and a hash over
+    ///      that code cannot be talked out of noticing.
+    ///
+    ///      SCOPE, STATED SO IT IS NOT OVER-TRUSTED. This pin covers ONE
+    ///      artifact. A second contract added to the same `.sol` file (audit C5)
+    ///      compiles to its own artifact and leaves this one byte-identical, so
+    ///      this does NOT catch that - correctly, since such a contract is not
+    ///      reachable at the locker's address and is informational in the audit
+    ///      for that reason.
+    function test_theReviewedBodyIsPinnedByItsRuntimeCodehash() public view {
+        (bytes32 stripped, uint256 strippedLen, uint256 fullLen) =
+            _strippedRuntime("out/ArgusV4FeeLocker.sol/ArgusV4FeeLocker.json");
+
+        assertEq(strippedLen, RUNTIME_LENGTH_STRIPPED, "the executable body changed SIZE");
+        assertEq(stripped, RUNTIME_CODEHASH_STRIPPED, "THE REVIEWED BODY CHANGED - re-audit, then re-pin");
+
+        // The stripper must actually have stripped something, or the two
+        // assertions above degrade into a pin on the raw artifact and quietly
+        // start firing on comment edits instead of on code.
+        assertGt(fullLen, strippedLen, "no metadata trailer was removed");
+        assertLt(fullLen - strippedLen, 200, "implausible trailer - the length prefix was misread");
+
+        // CONTROL: the same computation over a DIFFERENT contract must produce a
+        // DIFFERENT hash. Without it, a stripper that returned a constant would
+        // satisfy the pin for free.
+        (bytes32 v3Stripped, uint256 v3Len,) = _strippedRuntime("out/ArgusFeeLocker.sol/ArgusFeeLocker.json");
+        assertTrue(v3Stripped != stripped, "control: the hasher does not discriminate");
+        assertTrue(v3Len != strippedLen, "control: the v3 locker is a different size");
+    }
+
+    /// @notice NO ENTRY POINT ACCEPTS VALUE, asserted per entry rather than by
+    ///         bouncing one empty-calldata send off the front door.
+    ///
+    /// @dev This is the instrument that catches C7/C8. `payable` on collect() is
+    ///      invisible to `test_neitherShapeAcceptsAPlainValueSend`, which sends
+    ///      empty calldata and therefore reaches no function; and invisible to
+    ///      the walker above, which counts `type == "function"` and never reads
+    ///      `stateMutability`. The mutability of all thirteen entries is fixed
+    ///      here: nine views, four nonpayable state-changers, zero payable.
+    function test_noEntryPointIsPayableAndTheMutabilitiesAreFrozen() public view {
+        string memory json = vm.readFile("out/ArgusV4FeeLocker.sol/ArgusV4FeeLocker.json");
+
+        string[9] memory views = [
+            "claimableNative18",
+            "creator",
+            "portal",
+            "positionId",
+            "positionManager",
+            "quoteIsToken0",
+            "token",
+            "treasury",
+            "treasuryBps"
+        ];
+        string[4] memory changers = ["bindPosition", "claim", "collect", "initialize"];
+
+        uint256 seenViews;
+        uint256 seenChangers;
+        uint256 payables;
+
+        for (uint256 i; i < 256; ++i) {
+            string memory key = string.concat(".abi[", vm.toString(i), "]");
+            if (!vm.keyExistsJson(json, key)) break;
+            if (
+                keccak256(bytes(vm.parseJsonString(json, string.concat(key, ".type"))))
+                    != keccak256("function")
+            ) {
+                continue;
+            }
+
+            string memory name = vm.parseJsonString(json, string.concat(key, ".name"));
+            string memory mut = vm.parseJsonString(json, string.concat(key, ".stateMutability"));
+
+            if (_eq(mut, "payable")) ++payables;
+
+            bool isView;
+            for (uint256 j; j < views.length; ++j) {
+                if (_eq(name, views[j])) isView = true;
+            }
+            bool isChanger;
+            for (uint256 j; j < changers.length; ++j) {
+                if (_eq(name, changers[j])) isChanger = true;
+            }
+
+            assertTrue(isView || isChanger, string.concat("unclassified entry: ", name));
+            if (isView) {
+                assertTrue(_eq(mut, "view"), string.concat("expected a view: ", name, " is ", mut));
+                ++seenViews;
+            } else {
+                assertTrue(
+                    _eq(mut, "nonpayable"), string.concat("A STATE CHANGER TOOK VALUE: ", name, " is ", mut)
+                );
+                ++seenChangers;
+            }
+        }
+
+        assertEq(payables, 0, "an entry point accepts value this contract cannot pay out");
+        assertEq(seenViews, 9, "view count changed");
+        assertEq(seenChangers, 4, "state-changer count changed");
+
+        // CONTROL: the reader must be shown FINDING a payable function, or
+        // `payables == 0` is an absence nothing has ever detected a presence of.
+        // `MockV4Posm.modifyLiquidities` is payable, in this same test file's
+        // artifacts, and it is the only one.
+        string memory mockJson = vm.readFile("out/ArgusV4FeeLocker.t.sol/MockV4Posm.json");
+        uint256 mockPayables;
+        for (uint256 i; i < 256; ++i) {
+            string memory key = string.concat(".abi[", vm.toString(i), "]");
+            if (!vm.keyExistsJson(mockJson, key)) break;
+            if (
+                keccak256(bytes(vm.parseJsonString(mockJson, string.concat(key, ".type"))))
+                    != keccak256("function")
+            ) {
+                continue;
+            }
+            if (_eq(vm.parseJsonString(mockJson, string.concat(key, ".stateMutability")), "payable")) {
+                ++mockPayables;
+            }
+        }
+        assertEq(mockPayables, 1, "control: the reader must SEE a payable function");
+    }
+
+    /// @notice THE SAME TWO ENTRIES, PROVEN AT RUNTIME rather than off the ABI:
+    ///         `collect()` and `claim()` refuse a value-carrying call.
+    ///
+    /// @dev The ABI test above reads a compiler annotation. This one reaches the
+    ///      deployed clone with `{value: 1 wei}` and real calldata, so it sees
+    ///      the `callvalue` check in the bytecode rather than the JSON that
+    ///      describes it. Positive control on the last line: the same call with
+    ///      no value succeeds, so the refusal is the value and not a dead call.
+    function test_theStateChangersRefuseAValueCarryingCall() public {
+        ArgusV4FeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        vm.deal(address(this), 10 ether);
+
+        (bool okCollect,) = address(l).call{value: 1 wei}(abi.encodeWithSignature("collect()"));
+        assertFalse(okCollect, "collect() ACCEPTED VALUE");
+
+        (bool okClaim,) = address(l).call{value: 1 wei}(abi.encodeWithSignature("claim()"));
+        assertFalse(okClaim, "claim() ACCEPTED VALUE");
+
+        (bool okBind,) = address(l).call{value: 1 wei}(
+            abi.encodeWithSignature("bindPosition(uint256,address)", TOKEN_ID + 1, TOKEN_HIGH)
+        );
+        assertFalse(okBind, "bindPosition() ACCEPTED VALUE");
+
+        (bool okCtl,) = address(l).call(abi.encodeWithSignature("collect()"));
+        assertTrue(okCtl, "positive control: collect() with no value must succeed");
+    }
+
+    /// @notice APPENDED CALLDATA REACHES NOTHING. `collect()` and `claim()` take
+    ///         no arguments; a caller may still append a word, and the audit's
+    ///         C4 mutant read exactly that word and sent it the balance.
+    ///
+    /// @dev THIS IS THE BEHAVIOURAL HALF OF THE FREEZE. The name nets cannot see
+    ///      C4 and the runtime pin catches it only as "the body changed"; this
+    ///      says what actually must not happen, in the shape an attacker would
+    ///      use it: `abi.encodePacked(selector, bytes32(uint160(thief)))`, the
+    ///      audit's own call, against a locker holding real money.
+    ///
+    ///      Asserted three ways, because "the thief got nothing" alone would
+    ///      also hold if the call had simply reverted: the call SUCCEEDS, the
+    ///      thief's balance is untouched, and the outcome is byte-identical to
+    ///      the same crank with a bare four-byte selector.
+    function test_appendedCalldataIsInertOnBothZeroArgumentEntries() public {
+        address thief = makeAddr("calldataThief");
+
+        // Run A: the honest four-byte crank, snapshotted for comparison.
+        uint256 snap = vm.snapshotState();
+        ArgusV4FeeLocker a = _launch(TOKEN_HIGH, TREASURY_BPS);
+        _accrue(TOKEN_HIGH, 1_000_000, 5e18);
+        vm.prank(cranker);
+        (bool okA, bytes memory retA) = address(a).call(abi.encodeWithSignature("collect()"));
+        assertTrue(okA, "the control crank reverted");
+        uint256 treasuryA = treasury.balance;
+        uint256 creatorA = creator.balance;
+        uint256 deadA = IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD);
+        vm.revertToState(snap);
+
+        // Run B: the identical world, cranked with a thief's address appended.
+        ArgusV4FeeLocker b = _launch(TOKEN_HIGH, TREASURY_BPS);
+        _accrue(TOKEN_HIGH, 1_000_000, 5e18);
+        assertEq(thief.balance, 0, "the thief starts empty");
+
+        vm.prank(cranker);
+        (bool okB, bytes memory retB) = address(b)
+            .call(abi.encodePacked(ArgusV4FeeLocker.collect.selector, bytes32(uint256(uint160(thief)))));
+        assertTrue(okB, "the crank with trailing calldata reverted");
+
+        assertEq(thief.balance, 0, "A SMUGGLED WORD REACHED AN EXTERNAL CALL");
+        assertEq(address(b).balance, 0, "value was left on the locker");
+        assertEq(keccak256(retB), keccak256(retA), "trailing calldata changed the RETURN");
+        assertEq(treasury.balance, treasuryA, "trailing calldata changed the treasury's share");
+        assertEq(creator.balance, creatorA, "trailing calldata changed the creator's share");
+        assertEq(IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), deadA, "the burn changed");
+
+        // And the same on claim(), which is the other zero-argument entry and
+        // the one holding parked money.
+        ConfigurableReceiver payee = new ConfigurableReceiver();
+        payee.setMode(1); // refuse, so the push parks
+        ArgusV4FeeLocker d = _newLocker(address(payee), creator, 10_000);
+        posm.mintTo(address(d), TOKEN_ID, _keyFor(TOKEN_HIGH, address(0)), LIQ);
+        d.bindPosition(TOKEN_ID, TOKEN_HIGH);
+        _accrue(TOKEN_HIGH, 1_000_000, 0);
+        d.collect();
+        assertEq(d.claimableNative18(address(payee)), 1e18, "nothing parked - the claim below is vacuous");
+
+        payee.setMode(0); // accept
+        address thief2 = makeAddr("claimCalldataThief");
+        vm.prank(address(payee));
+        (bool okClaim,) = address(d)
+            .call(abi.encodePacked(ArgusV4FeeLocker.claim.selector, bytes32(uint256(uint160(thief2)))));
+        assertTrue(okClaim, "claim() with trailing calldata reverted");
+        assertEq(thief2.balance, 0, "A SMUGGLED WORD REACHED AN EXTERNAL CALL FROM claim()");
+        assertEq(payee.received(), 1e18, "the claimant was not paid their park");
+        assertEq(address(d).balance, 0, "value left on the locker after the claim");
+    }
+
+    /// @notice VALUE-FLOW CLOSURE. After a crank, every unit of quote that left
+    ///         the locker arrived at the treasury, the creator, or stayed as a
+    ///         parked claim - and every unit of the launched token that left
+    ///         went to the burn address. Nothing reaches a fourth party.
+    ///
+    /// @dev The freeze asks "can anything else move value out". This answers it
+    ///      as arithmetic over the whole call rather than as a list of names,
+    ///      and it is driven in the four shapes that exercise each branch of
+    ///      `_push` and `_burnTokenSide`.
+    function test_everyUnitThatLeavesReachesOneOfTheThreeLegitimateSinks() public {
+        address stranger = makeAddr("fourthParty");
+
+        for (uint8 shape; shape < 4; ++shape) {
+            uint256 snap = vm.snapshotState();
+
+            ConfigurableReceiver t = new ConfigurableReceiver();
+            ConfigurableReceiver cr = new ConfigurableReceiver();
+            // shape 0: both accept. 1: treasury refuses. 2: creator refuses.
+            // 3: both refuse.
+            t.setMode(shape == 1 || shape == 3 ? 1 : 0);
+            cr.setMode(shape == 2 || shape == 3 ? 1 : 0);
+
+            ArgusV4FeeLocker l = _newLocker(address(t), address(cr), TREASURY_BPS);
+            posm.mintTo(address(l), TOKEN_ID, _keyFor(TOKEN_HIGH, address(0)), LIQ);
+            l.bindPosition(TOKEN_ID, TOKEN_HIGH);
+            _accrue(TOKEN_HIGH, 1_000_000, 5e18);
+
+            uint256 quoteIn18 = ArgusUnits.toNative18(1_000_000);
+
+            vm.prank(cranker);
+            l.collect();
+
+            uint256 out = t.received() + cr.received();
+            uint256 parked = l.claimableNative18(address(t)) + l.claimableNative18(address(cr));
+
+            assertEq(out + parked, quoteIn18, "QUOTE LEAKED: paid + parked does not equal harvested");
+            assertEq(address(l).balance, parked, "the parked claims are not backed by the balance");
+            assertEq(stranger.balance, 0, "a fourth party received quote");
+            assertEq(cranker.balance, 0, "the cranker received quote");
+            assertEq(
+                IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD),
+                5e18,
+                "the token leg did not reach the burn"
+            );
+            assertEq(IERC20(TOKEN_HIGH).balanceOf(address(l)), 0, "tokens left on the locker");
+            assertEq(IERC20(TOKEN_HIGH).balanceOf(stranger), 0, "a fourth party received tokens");
+            _assertParkedClaimsAreBacked(l, address(t), address(cr));
+
+            vm.revertToState(snap);
+        }
+    }
+
+    /*//////////////////////////////////////////////////////////////
+        REMEDIATION - claim()'s TWO DEFENCES, AND THE SOLVENCY INVARIANT
+
+        Audit F-1 and F-2. Both defences on claim() could be removed - singly
+        or together - with all fifty shipped tests green, and removing both is
+        a measured theft out of the other payee's parked money. And nothing
+        anywhere asserted that a parked claim is backed by the balance, which
+        is what makes a phantom credit on `_push`'s SUCCESS branch invisible.
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice THE SOLVENCY INVARIANT, as a helper so it can be asserted at
+    ///         every state change rather than in one dedicated test.
+    ///
+    /// @dev Sum of all parked claims <= the locker's actual balance. It is the
+    ///      property `_push` maintains by crediting only on FAILURE, and audit
+    ///      mutant M20 (credit on success too) breaks it while every shipped
+    ///      test stays green.
+    function _assertParkedClaimsAreBacked(ArgusV4FeeLocker l, address a, address b) internal view {
+        uint256 claims = l.claimableNative18(a) + l.claimableNative18(b);
+        assertLe(claims, address(l).balance, "INSOLVENT: parked claims exceed the balance");
+    }
+
+    function _assertParkedClaimsAreBacked(ArgusV4FeeLocker l) internal view {
+        _assertParkedClaimsAreBacked(l, treasury, creator);
+    }
+
+    /// @notice A PAID PAYEE HOLDS NO CLAIM. The direct statement of M20.
+    ///
+    /// @dev `test_collectSplitsTheQuoteAndBurnsTheTokenSide` asserts the locker
+    ///      ends at a zero balance, which is still true with a phantom credit -
+    ///      the money left, only the claim remains. So the assertion has to be
+    ///      on the CLAIM, and it has to be made about the party that was PAID.
+    function test_aPaidPayeeIsLeftWithNoClaimAndTheLockerStaysSolvent() public {
+        ArgusV4FeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+        _accrue(TOKEN_HIGH, 1_000_000, 0);
+
+        vm.prank(cranker);
+        l.collect();
+
+        // Both were paid outright: neither may hold a claim afterwards.
+        assertEq(treasury.balance, 3e17, "treasury was not paid - this test would be vacuous");
+        assertEq(creator.balance, 7e17, "creator was not paid - this test would be vacuous");
+        assertEq(l.claimableNative18(treasury), 0, "A PAID PAYEE HOLDS A CLAIM");
+        assertEq(l.claimableNative18(creator), 0, "A PAID PAYEE HOLDS A CLAIM");
+        assertEq(address(l).balance, 0, "quote residue");
+        _assertParkedClaimsAreBacked(l);
+
+        // And the claim they must not have cannot be drawn.
+        vm.expectRevert(ArgusV4FeeLocker.NothingToClaim.selector);
+        vm.prank(treasury);
+        l.claim();
+        vm.expectRevert(ArgusV4FeeLocker.NothingToClaim.selector);
+        vm.prank(creator);
+        l.claim();
+    }
+
+    /// @notice THE CANARY FOR F-1: a hostile claimant re-entering `claim()` from
+    ///         its own `receive()` draws its park and NOT ONE UNIT MORE, and
+    ///         BOTH of the defences that make that true are observed firing.
+    ///
+    /// @dev It has to watch the mechanism, not only the money, because either
+    ///      defence alone produces the right money. Three observations:
+    ///
+    ///        1. the slot the claimant is paid from reads ZERO from inside its
+    ///           own `receive()` - that is checks-effects, and it is the only
+    ///           thing audit mutant M8 (zero AFTER the send) changes;
+    ///        2. the re-entrant `claim()` reverts with `ReentrancyGuardReentrantCall`
+    ///           SPECIFICALLY, not merely with something - that is the guard,
+    ///           and M9 (guard removed) makes it revert `NothingToClaim` instead;
+    ///        3. the total drawn equals the park, and the other payee's park is
+    ///           still there and still claimable - which is what M10 (both
+    ///           removed) breaks, drawing 600000 against a 300000 park out of
+    ///           the creator's money.
+    function test_aReentrantClaimantDrawsItsParkAndNoMore() public {
+        ReentrantClaimer attacker = new ReentrantClaimer();
+        ConfigurableReceiver other = new ConfigurableReceiver();
+        other.setMode(1); // refuse, so the creator side parks too
+
+        ArgusV4FeeLocker l = _newLocker(address(attacker), address(other), TREASURY_BPS);
+        posm.mintTo(address(l), TOKEN_ID, _keyFor(TOKEN_HIGH, address(0)), LIQ);
+        l.bindPosition(TOKEN_ID, TOKEN_HIGH);
+        _accrue(TOKEN_HIGH, 1_000_000, 0);
+
+        // Phase 0: the attacker refuses the push, so its share parks.
+        l.collect();
+        assertEq(l.claimableNative18(address(attacker)), 3e17, "the attacker did not park");
+        assertEq(l.claimableNative18(address(other)), 7e17, "the other payee did not park");
+        assertEq(address(l).balance, 1e18, "the locker does not hold both parks");
+        _assertParkedClaimsAreBacked(l, address(attacker), address(other));
+
+        // Phase 1: accept, and re-enter claim() from receive().
+        attacker.arm(l);
+        uint256 drawn = attacker.claimFrom();
+
+        assertTrue(attacker.reentered(), "THE ATTACK NEVER FIRED - this test proves nothing");
+
+        // (1) checks-effects: the slot was already zero when control was handed over.
+        assertEq(
+            attacker.claimableSeenDuringPayout(), 0, "THE SLOT WAS STILL FUNDED WHEN THE PAYEE GOT CONTROL"
+        );
+
+        // (2) the guard, by its own error and not by any revert.
+        assertFalse(attacker.innerSucceeded(), "THE RE-ENTRANT claim() SUCCEEDED");
+        assertEq(
+            bytes4(attacker.innerRevert()),
+            bytes4(0x3ee5aeb5), // ReentrancyGuardReentrantCall()
+            "the re-entrant claim() was stopped by something OTHER than the guard"
+        );
+
+        // (3) the money.
+        assertEq(drawn, 3e17, "claim() returned more than the park");
+        assertEq(attacker.totalReceived(), 3e17, "claim() PAID MORE THAN THE PARKED AMOUNT");
+        assertEq(l.claimableNative18(address(attacker)), 0, "the attacker kept a claim");
+        assertEq(l.claimableNative18(address(other)), 7e17, "the other payee's park was raided");
+        assertEq(address(l).balance, 7e17, "the locker no longer backs the other park");
+        _assertParkedClaimsAreBacked(l, address(attacker), address(other));
+
+        // And the untouched payee can still take theirs, in full.
+        other.setMode(0);
+        assertEq(other.claimFrom(address(l)), 7e17, "the other payee could not draw their park");
+        assertEq(address(l).balance, 0);
+    }
+
+    /// @notice AUDIT F-7, REPRODUCED: `_burnTokenSide` is hardened against a
+    ///         `transfer` that fails and `collect()` is NOT hardened against a
+    ///         `balanceOf` that reverts. A launched token that does the second
+    ///         bricks the quote payout permanently.
+    ///
+    /// @dev THE ASYMMETRY IS THE FINDING, so both halves are in one test and the
+    ///      control fires in the same run: the same locker cranks successfully
+    ///      while `balanceOf` answers, and the reverting-`transfer` case is shown
+    ///      NOT to brick immediately beside it.
+    ///
+    ///      There is no rescue, no setter and no second bind, so the treasury's
+    ///      and the creator's quote fees are unreachable forever. Severity is low
+    ///      - it needs a pathological launched token and the Portal chooses the
+    ///      token - but §2.6 claims the stronger property and this is the gap.
+    function test_theBurnPathSurvivesARevertingTransferButNotARevertingBalanceOf() public {
+        // ---- half one: a reverting TRANSFER does not brick -------------------
+        ArgusV4FeeLocker a = _launch(TOKEN_HIGH, TREASURY_BPS);
+        MockLaunchToken(TOKEN_HIGH).setBurnMode(2); // revert on transfer
+        _accrue(TOKEN_HIGH, 1_000_000, 4e18);
+        a.collect();
+        assertEq(treasury.balance, 3e17, "a reverting burn bricked the quote payout");
+        MockLaunchToken(TOKEN_HIGH).setBurnMode(0);
+        _assertParkedClaimsAreBacked(a);
+
+        // ---- half two: a reverting BALANCEOF does ---------------------------
+        ArgusV4FeeLocker b = _launch(TOKEN_LOW, TREASURY_BPS);
+        _accrue(TOKEN_LOW, 1_000_000, 1e18);
+
+        // CONTROL, in this run: the same locker cranks while balanceOf answers.
+        uint256 creatorBefore = creator.balance;
+        b.collect();
+        assertGt(creator.balance - creatorBefore, 0, "control: the first crank must pay");
+
+        // Now the token's balanceOf starts refusing. Nothing else changes: its
+        // `transfer` still works, so this is not the U11 defect again.
+        vm.etch(TOKEN_LOW, address(new BalanceOfRefusingToken()).code);
+        assertTrue(BalanceOfRefusingToken(TOKEN_LOW).transfer(address(1), 1), "transfer must still work");
+
+        // Accrued inline rather than through `_accrue`, which mints on the
+        // launched token - a function the etched fixture does not have. TOKEN_LOW
+        // sorts BELOW the quote asset, so the quote is currency1.
+        vm.deal(address(posm), address(posm).balance + ArgusUnits.toNative18(1_000_000));
+        posm.setOwed(0, 1_000_000);
+
+        vm.expectRevert(BalanceOfRefusingToken.BalanceOfRefused.selector);
+        b.collect();
+
+        // And it is permanent: no setter, no rescue, no second bind.
+        vm.expectRevert(BalanceOfRefusingToken.BalanceOfRefused.selector);
+        b.collect();
+    }
+
+    /// @notice THE TOKEN LEG IS A DELTA TOO. Audit F-8: only the QUOTE leg had
+    ///         an instrument, so measuring the token side as a BALANCE instead
+    ///         (mutant M15) left all fifty shipped tests green.
+    ///
+    /// @dev The two are only distinguishable when a BACKLOG exists, which is
+    ///      what `setBurnMode(2)` manufactures: the first crank's burn reverts
+    ///      and leaves 4e18 sitting on the locker, so the second crank's balance
+    ///      is 5e18 while its harvest is 1e18. No money moves differently - the
+    ///      burn takes the whole balance either way - so the assertion has to be
+    ///      on what {ArgusV4FeeLocker-collect} REPORTS, which is what an indexer
+    ///      and the `FeesCollected` event carry.
+    function test_theTokenLegIsReportedAsADeltaAndNotAsTheBalance() public {
+        ArgusV4FeeLocker l = _launch(TOKEN_HIGH, TREASURY_BPS);
+
+        MockLaunchToken(TOKEN_HIGH).setBurnMode(2); // revert on transfer
+        _accrue(TOKEN_HIGH, 0, 4e18);
+        l.collect();
+        assertEq(IERC20(TOKEN_HIGH).balanceOf(address(l)), 4e18, "no backlog - this test would be vacuous");
+
+        MockLaunchToken(TOKEN_HIGH).setBurnMode(0);
+        _accrue(TOKEN_HIGH, 0, 1e18);
+
+        vm.expectEmit(true, false, false, true, address(l));
+        emit ArgusV4FeeLocker.FeesCollected(address(this), 0, 1e18);
+        (uint256 a0, uint256 a1) = l.collect();
+
+        // TOKEN_HIGH sorts above the quote asset, so the token leg is amount1.
+        assertEq(a0, 0, "the quote leg should be empty in this crank");
+        assertEq(a1, 1e18, "THE TOKEN LEG WAS REPORTED AS A BALANCE, NOT A DELTA");
+        assertEq(
+            IERC20(TOKEN_HIGH).balanceOf(ArgusConstants.DEAD), 5e18, "the burn must still sweep the backlog"
+        );
+        _assertParkedClaimsAreBacked(l);
+    }
+
+    /// @dev Read the artifact's deployed bytecode, strip solc's CBOR metadata
+    ///      trailer, and hash what is left. The trailer's own length lives in
+    ///      its final two bytes.
+    function _strippedRuntime(string memory path)
+        internal
+        view
+        returns (bytes32 codehash, uint256 strippedLen, uint256 fullLen)
+    {
+        bytes memory rt = vm.parseJsonBytes(vm.readFile(path), ".deployedBytecode.object");
+        fullLen = rt.length;
+        uint256 cbor = (uint256(uint8(rt[fullLen - 2])) << 8) | uint256(uint8(rt[fullLen - 1]));
+        strippedLen = fullLen - cbor - 2;
+
+        bytes memory body = new bytes(strippedLen);
+        for (uint256 i; i < strippedLen; ++i) {
+            body[i] = rt[i];
+        }
+        codehash = keccak256(body);
+    }
+
     function _eq(string memory a, string memory b) internal pure returns (bool) {
         return keccak256(bytes(a)) == keccak256(bytes(b));
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+    THE SOLVENCY INVARIANT, STATEFUL
+
+    Audit F-2's property - sum of all parked claims <= the locker's balance -
+    asserted after EVERY call in a fuzzed sequence rather than at the end of a
+    scripted one. The targeted assertions in `ArgusV4FeeLockerTest` cover the
+    shapes a human thought to write; this covers the orders nobody wrote.
+
+    Mutant M20 (`_push` credits a claim on its SUCCESS branch as well) is the
+    defect it exists to catch, and the run proving it goes red is in
+    `V4_FEE_LOCKER_REMEDIATION.md` section "Task 2".
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @notice The only actor that touches the locker during the invariant run.
+///
+/// @dev Every entry point is bounded rather than raw: an unbounded `quoteUsdc6`
+///      would spend the whole run reverting inside the mock's funding, and an
+///      invariant suite whose calls all revert is a green run over nothing. The
+///      call counters below are asserted non-zero by the invariant contract for
+///      exactly that reason.
+contract SolvencyHandler {
+    Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+    ArgusV4FeeLocker public immutable locker;
+    MockV4Posm public immutable posm;
+    address public immutable launchToken;
+    ConfigurableReceiver public immutable partyA;
+    ConfigurableReceiver public immutable partyB;
+
+    uint256 public collects;
+    uint256 public claims;
+    uint256 public parks;
+
+    constructor(
+        ArgusV4FeeLocker l,
+        MockV4Posm p,
+        address token_,
+        ConfigurableReceiver a,
+        ConfigurableReceiver b
+    ) {
+        locker = l;
+        posm = p;
+        launchToken = token_;
+        partyA = a;
+        partyB = b;
+    }
+
+    function accrueAndCollect(uint96 rawQuote6, uint96 rawToken18) external {
+        uint256 quote6 = uint256(rawQuote6) % 2_000_001;
+        uint256 token18 = uint256(rawToken18) % 1e19;
+
+        VM.deal(address(posm), address(posm).balance + ArgusUnits.toNative18(quote6));
+        MockLaunchToken(launchToken).mint(address(posm), token18);
+        // The launched token sorts ABOVE the quote asset in this fixture, so
+        // the quote is currency0. Asserted in the invariant contract's setUp.
+        posm.setOwed(quote6, token18);
+
+        locker.collect();
+        ++collects;
+        if (locker.claimableNative18(address(partyA)) + locker.claimableNative18(address(partyB)) > 0) {
+            ++parks;
+        }
+    }
+
+    function setModes(uint8 a, uint8 b) external {
+        // 0 = accept, 1 = refuse. Nothing else: modes 2 and 3 are gas burners
+        // and re-entrants, which belong in their own dedicated tests where the
+        // attack can be asserted to have FIRED.
+        partyA.setMode(a % 2);
+        partyB.setMode(b % 2);
+    }
+
+    function claimAs(bool useA) external {
+        ConfigurableReceiver who = useA ? partyA : partyB;
+        uint8 saved = who.mode();
+        who.setMode(0); // a refusing claimant would only ever revert
+        try who.claimFrom(address(locker)) {
+            ++claims;
+        } catch {}
+        who.setMode(saved);
+    }
+}
+
+contract ArgusV4FeeLockerSolvencyInvariant is Test {
+    address internal constant TOKEN_HIGH = 0x9999999999999999999999999999999999999999;
+    uint256 internal constant TOKEN_ID = 7;
+    uint128 internal constant LIQ = 5e15;
+    uint16 internal constant TREASURY_BPS = 3_000;
+
+    ArgusV4FeeLocker internal locker;
+    SolvencyHandler internal handler;
+    ConfigurableReceiver internal partyA;
+    ConfigurableReceiver internal partyB;
+
+    function setUp() public {
+        vm.etch(ArgusUnits.USDC, address(new MockArcUsdc()).code);
+        vm.allowCheatcodes(ArgusUnits.USDC);
+        vm.etch(TOKEN_HIGH, address(new MockLaunchToken()).code);
+        assertGt(uint160(TOKEN_HIGH), uint160(ArgusUnits.USDC), "the fixture assumes the quote is currency0");
+
+        ArgusV4FeeLocker impl = new ArgusV4FeeLocker();
+        MockV4Posm posm = new MockV4Posm();
+
+        partyA = new ConfigurableReceiver();
+        partyB = new ConfigurableReceiver();
+
+        locker = ArgusV4FeeLocker(Clones.clone(address(impl)));
+        locker.initialize(IV4PositionManager(address(posm)), address(partyA), address(partyB), TREASURY_BPS);
+
+        V4PoolKey memory k = V4PoolKey({
+            currency0: ArgusUnits.USDC,
+            currency1: TOKEN_HIGH,
+            fee: 10_000,
+            tickSpacing: 200,
+            hooks: address(0)
+        });
+        posm.mintTo(address(locker), TOKEN_ID, k, LIQ);
+        locker.bindPosition(TOKEN_ID, TOKEN_HIGH);
+        assertTrue(locker.quoteIsToken0(), "the handler encodes owed amounts quote-first");
+
+        handler = new SolvencyHandler(locker, posm, TOKEN_HIGH, partyA, partyB);
+        targetContract(address(handler));
+    }
+
+    /// @notice EVERY PARKED CLAIM IS BACKED BY THE BALANCE, at every point in
+    ///         every sequence the fuzzer builds.
+    function invariant_parkedClaimsAreAlwaysBacked() public view {
+        uint256 claims = locker.claimableNative18(address(partyA)) + locker.claimableNative18(address(partyB));
+        assertLe(claims, address(locker).balance, "INSOLVENT: parked claims exceed the balance");
+    }
+
+    /// @notice The run's own control, in `afterInvariant` rather than as a
+    ///         second invariant: an invariant is asserted BEFORE the first call
+    ///         as well as after each one, so a counter-based control expressed
+    ///         that way fails at setup by construction (measured).
+    ///
+    ///         An invariant suite whose every call reverted would satisfy the
+    ///         assertion above for free, so the sequence is required to have
+    ///         actually cranked, actually parked, and actually paid a claim out.
+    ///
+    /// @dev IF THIS FIRES AND NOTHING ELSE DOES, SUSPECT THE CACHE FIRST.
+    ///      Foundry persists a failing sequence under
+    ///      `cache/invariant/failures/<contract>/<invariant>` and REPLAYS it on
+    ///      the next run - one shrunk call, which cranks nothing, so these three
+    ///      assertions fail on a contract that is now correct. Measured while
+    ///      building this file: a mutation run left the M20 counterexample in
+    ///      the cache and the pristine contract then "failed" here. `forge
+    ///      clean`, or delete that directory, before reading a result.
+    function afterInvariant() public view {
+        assertGt(
+            handler.collects(),
+            0,
+            "no crank ever ran - the invariant proves nothing (a cached failure replay looks like this)"
+        );
+        assertGt(handler.parks(), 0, "nothing ever parked - solvency was never under test");
+        assertGt(handler.claims(), 0, "no claim was ever drawn");
     }
 }
