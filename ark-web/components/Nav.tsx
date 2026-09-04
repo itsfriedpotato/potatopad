@@ -25,11 +25,25 @@ const short = (a: string) => `${a.slice(0, 6)}...${a.slice(-4)}`;
 
 /// 20x20 in the same viewBox at the same 1.6 stroke as the theme toggle and the
 /// hamburger, so all three are interchangeable inside a fixed 44px box.
+/// A WALLET, not a card. The first version was a rounded rect with a full-width
+/// rule across it and a dot below - which is a credit card, and reads as one at
+/// every size. The difference is the compartment: a wallet is a body with a
+/// card pocket set into one edge and a clasp on it, and that pocket is the whole
+/// of what makes the silhouette legible at 20px.
+///
+/// Same 20x20 viewBox and 1.6 stroke as the theme toggle and the hamburger, so
+/// all three are interchangeable inside a fixed 44px box.
 const WALLET_ICON = (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <rect x="2.4" y="4.8" width="15.2" height="11" rx="2.2" stroke="currentColor" strokeWidth="1.6" />
-    <path d="M2.4 8.6h15.2" stroke="currentColor" strokeWidth="1.6" />
-    <circle cx="14" cy="12.2" r="1.15" fill="currentColor" />
+    <rect x="2.4" y="4.9" width="15.2" height="11" rx="2.4" stroke="currentColor" strokeWidth="1.6" />
+    {/* The card pocket, flush to the body's inner right edge. Drawn as a
+        separate rounded rect rather than a notch cut out of the body, because a
+        cut-out needs a mask and a mask needs an id - and two of these on one
+        page would silently share geometry. */}
+    <rect x="11.4" y="8.4" width="6.2" height="4" rx="1.4" stroke="currentColor" strokeWidth="1.6" />
+    {/* The clasp. Filled rather than stroked: at this size a 0.9 radius ring is
+        a smudge, and the dot is what tells the pocket from a stray rectangle. */}
+    <circle cx="14.1" cy="10.4" r="0.95" fill="currentColor" />
   </svg>
 );
 
