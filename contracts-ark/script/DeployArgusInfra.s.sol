@@ -244,20 +244,25 @@ contract DeployArgusInfra is Script {
     ///      What is true unconditionally is the LAUNCH half: a clone gets its own
     ///      storage and the Portal only ever `delegatecall`s the implementation,
     ///      so no launch reads implementation storage and no launch is affected
-    ///      by who owns it. What is not true is that the implementation address
-    ///      itself is inert. {ArgusTaxToken}, {ArgusFeeLocker} and, since L-4,
-    ///      {ArgusTaxProcessor} each lock theirs in a constructor, and the
-    ///      processor is why: its `initialize` writes the `token` pointer that
-    ///      `uniswapV3SwapCallback` authorises callers against, so a stranger who
-    ///      claimed it could name their own contract the pool and take any native
-    ///      that had landed on the implementation. It is locked now.
-    ///      {ArgusDividendTracker} is still unlocked, and is claimable by anyone
-    ///      the moment this script returns - harmless as far as anyone has shown,
-    ///      because a claimed tracker's payouts are bounded by the deposits the
-    ///      claimer themselves made and cannot reach a stray balance
-    ///      (`test_unlockedTrackerImplementationCannotReachStrayNative`), but
-    ///      that is a narrower statement than "changes nothing" and it is the
-    ///      only one this comment should be making.
+    ///      by who owns it. What was NOT true is that the implementation address
+    ///      itself is inert, and the fix is that ALL FOUR now lock themselves in
+    ///      a constructor.
+    ///
+    ///      The processor is why the wide claim was wrong: its `initialize`
+    ///      writes the `token` pointer that `uniswapV3SwapCallback` authorises
+    ///      callers against, so a stranger who claimed it could name their own
+    ///      contract the pool and take any native that had landed there - and on
+    ///      Arc native IS USDC.
+    ///
+    ///      {ArgusDividendTracker} was locked last, and the order is worth
+    ///      recording rather than tidying away. Nobody could show a fund path
+    ///      off a claimed tracker: its payouts are bounded by the deposits the
+    ///      claimer made themselves and cannot reach a stray balance, which
+    ///      `test_lockedTrackerImplementationKeepsStrayNative` still measures
+    ///      rather than assumes. But that is a property of `_deposit`'s current
+    ///      shape, not a structural guarantee, and resting on it means every
+    ///      future edit to that function silently carries this argument. A
+    ///      constructor does not.
     function _deploy(Config memory c) internal returns (Deployed memory d) {
         d.tokenImpl = address(new ArgusTaxToken());
         d.processorImpl = address(new ArgusTaxProcessor());
