@@ -1028,7 +1028,17 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
     "ok",
     `/token/${launched} is a real Ark launch but rendered an absent state`,
   );
-  for (const stat of ["Market cap", "Liquidity", "Supply", "Bond milestone", "Taxes"]) {
+  // "Bond milestone" is NOT in this list any more, and its removal is the point
+  // rather than a casualty. The stat is now rendered only while the milestone is
+  // still ahead: "Reached" stops being news the moment it is true, and it was
+  // taking a fifth slot in a four-wide grid to say it. A bonded token's page
+  // does not mention bonding, deliberately.
+  //
+  // This test skips today, so nothing here has ever run against a real launch.
+  // It arms itself the moment one exists - and the first one that does, ARGUS,
+  // is bonded. Asserting the old label would have failed on the very launch
+  // this test was written to start guarding.
+  for (const stat of ["Market cap", "Liquidity", "Supply", "Burned", "Taxes"]) {
     assert.ok(v.includes(stat), `the live token page is missing its "${stat}" stat`);
   }
   // Fee claiming is half of what the operator asked to be sure about, and the

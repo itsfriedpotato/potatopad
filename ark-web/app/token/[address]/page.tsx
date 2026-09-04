@@ -416,6 +416,22 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
     read.burnedRaw === null || read.burnedRaw === "0"
       ? null
       : formatSupply(read.burnedRaw, read.decimals);
+  /// The share of supply sitting at the burn address, as a string, or null.
+  ///
+  /// Computed from the RAW base units on both sides rather than from `burned`
+  /// above. `formatSupply` truncates sub-token dust and compacts to one decimal
+  /// past a million, so a percentage recovered from its output would be a
+  /// percentage of a rounded number. These two are raw units at the same
+  /// `decimals`, so the ratio is exact and needs no decimal conversion at all.
+  ///
+  /// Two decimal places, because the interesting values here are small: a burn
+  /// of 0.6% of supply reads as "1%" at zero places and as nothing at all if it
+  /// rounds to zero. Scaled by 10,000 rather than 100 so the division keeps
+  /// those places before it leaves bigint.
+  const burnedPct =
+    read.burnedRaw === null || read.burnedRaw === "0" || BigInt(read.totalSupply) === 0n
+      ? null
+      : (Number((BigInt(read.burnedRaw) * 10_000n) / BigInt(read.totalSupply)) / 100).toFixed(2);
   const hasDividends = read.tracker !== "0x0000000000000000000000000000000000000000";
   const taxState = taxWindow(read.taxExpiry, read.chainTime);
   /// Whether anything is being charged RIGHT NOW, which is what the sentences
@@ -453,11 +469,34 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       // Null renders "Unavailable" rather than 0. A failed read and an
       // unburned token are different findings and only one of them is a
       // statement about this token.
-      value: burned ? `${burned} ${symbol}` : read.burnedRaw === null ? "Unavailable" : `0 ${symbol}`,
+      //
+      // The percentage says "of supply", and it has to, because that is the
+      // denominator that is true. It is NOT a share of anything destroyed -
+      // nothing was - so a reader who subtracts it from the market cap above is
+      // wrong, and the wording has to leave no room for that reading.
+      value: burned
+        ? `${burned} ${symbol}${burnedPct === null ? "" : ` · ${burnedPct}%`}`
+        : read.burnedRaw === null
+          ? "Unavailable"
+          : `0 ${symbol}`,
     },
-    // The bond milestone is a latched flag on the launch, not a percentage, and
-    // it is rendered as the two words it actually is.
-    {label: "Bond milestone", value: read.bonded ? "Reached" : "Not yet reached"},
+    // THE BOND MILESTONE, AND ONLY WHILE IT IS STILL AHEAD.
+    //
+    // "Reached" is a fact that stops being news the moment it is true, and it
+    // was taking a fifth slot in a four-wide grid to say it - so a bonded token
+    // wrapped one lonely stat onto a second row to report something that had
+    // already happened. Dropped once bonded, the row is exactly four wide.
+    //
+    // Worth knowing rather than rediscovering: `bonded` and `graduated` are
+    // DIFFERENT flags, and the banner above and the trade panel's notice are
+    // both about `graduated`. So this line is the only place the token page
+    // states the bond milestone, and after this a bonded token's page does not
+    // mention bonding at all. That is the intent - the board card carries it,
+    // through lib/board.ts mapping `graduated: bonded` - but it is a deliberate
+    // silence rather than an oversight.
+    ...(read.bonded
+      ? []
+      : [{label: "Bond milestone", value: "Not yet reached"}]),
   ];
 
   return (

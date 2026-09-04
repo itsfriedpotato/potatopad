@@ -204,7 +204,7 @@ function usage() {
       "                   rest of the fleet after earlier wallets have already paid.",
       "                   (its own default is 500). Lower is a stronger guarantee that a",
       "                   wallet lands the supply it paid for.",
-      "  --bond-fdv N     bondFdvUsdc6, dollars (default 69000, the /create default)",
+      "  --bond-fdv N     bondFdvUsdc6, dollars (default 45000, the /create default)",
       "  --supply N       total supply, whole tokens (default 1000000000)",
       "  --name S         token name (default \"Argus\")",
       "  --symbol S       token symbol (default \"ARGUS\")",
@@ -243,7 +243,15 @@ async function main() {
 
   const fdv = Number(flag("--fdv", ""));
   if (!(fdv > 0)) throw new Error("--fdv N is required: startFdvUsdc6, the opening valuation in dollars");
-  const bondFdv = Number(flag("--bond-fdv", "69000"));
+  // 45000, tracking the /create default. It was 69000 until 2026-09-04. The
+  // number reads bigger than it is: the curve is sqrt-shaped, so an FDV target
+  // runs about 5x ahead of the money that reaches it, and $69,000 FDV measured
+  // out at roughly $13,300 of net buying on the live pool. $45,000 is about
+  // $10,100. If this ever disagrees with BOND_FDV_USDC6 in ark-web's
+  // app/create/page.tsx, the disagreement is the bug - a token launched from
+  // the CLI would carry a different milestone from one launched through the
+  // site, and nothing on chain would object.
+  const bondFdv = Number(flag("--bond-fdv", "45000"));
   if (!(bondFdv > fdv)) {
     throw new Error(
       `--bond-fdv must be above --fdv (launch reverts InvalidConfig otherwise): got ${bondFdv} against ${fdv}`

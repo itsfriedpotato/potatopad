@@ -132,13 +132,33 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 /// per-token price here would be off by nine orders of magnitude and would
 /// still launch, silently, at a valuation nobody chose.
 ///
-/// The 27x spread between them is also load-bearing. `ArkPortal._openPool`
-/// snaps both to a multiple of the 200 tick spacing (~2%) and reverts
-/// `TickRangeInvalid` if they collide, so two valuations set close together
-/// would be rejected on chain.
+/// The SPREAD matters, but far less than an earlier version of this comment
+/// claimed. It said "the 27x spread is load-bearing", which read as though the
+/// curve were shaped by it. It is not. `ArgusPortal` mints the position from
+/// `tickStart` to MAX_USABLE_TICK, deliberately - "the curve does not stop at
+/// the bond tick: bond() is a milestone, so liquidity has to keep existing
+/// above it or the pool would simply run out of tokens at the moment a launch
+/// succeeds." So the position's shape depends on START_FDV and the supply, and
+/// on nothing else.
+///
+/// What the spread genuinely constrains is two things. `_openPool` snaps both
+/// FDVs to a multiple of the 200 tick spacing (~2%) and reverts
+/// `TickRangeInvalid` if they collide, so valuations set close together are
+/// rejected on chain. And BOND_FDV is the price limit on the in-launch dev buy,
+/// which on this Portal is the ONLY limit: `devBuyMaxBps` is 10000, so a
+/// creator's opening buy is bounded by the bond tick and by nothing else.
+///
+/// BOND_FDV WAS $69,000 AND IS NOW $45,000, decided 2026-09-04 against measured
+/// numbers rather than feel. The curve is sqrt-shaped, so an FDV target runs
+/// about 5x ahead of the money that reaches it: the live pool put $69,000 FDV
+/// at roughly $13,300 of net buying, which is within a few hundred dollars of
+/// pump.fun's 85 SOL. The bar was never absurd, it just reads that way quoted
+/// as a valuation instead of as money raised. $45,000 moves it to roughly
+/// $10,100 - about $3,200 easier, not $24,000 - and takes the supply sold on
+/// the way from ~81% to ~76%, which is also the new ceiling on a dev buy.
 const SUPPLY = 1_000_000_000n * 10n ** 18n; // 1,000,000,000 tokens, 18dp
 const START_FDV_USDC6 = 2_500n * 10n ** 6n; // $2,500
-const BOND_FDV_USDC6 = 69_000n * 10n ** 6n; // $69,000
+const BOND_FDV_USDC6 = 45_000n * 10n ** 6n; // $45,000
 
 /// Taxes on Argus are permanent. There is no expiry, so this is a constant
 /// the write path passes through, never a control on this screen.
