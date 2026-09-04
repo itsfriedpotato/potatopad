@@ -1,5 +1,5 @@
 import {ChartCursor, type Mark} from "@/components/ChartCursor";
-import {formatTokenPrice} from "@/lib/arc";
+import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
 /// One observation: a price the pool actually printed, and when.
 ///
@@ -12,7 +12,7 @@ import {formatTokenPrice} from "@/lib/arc";
 /// into the CLIENT bundle by components/AdvancedChart.
 export type PricePoint = {t: number; p: string};
 
-/// WHERE THE POINTS CAME FROM, which decides what the caption may claim.
+/// WHERE THE POINTS CAME FROM, which decides what the READOUT may claim.
 ///
 /// This component has two callers and they differ in exactly the way that
 /// matters for honesty, so the difference is a prop rather than an assumption:
@@ -24,7 +24,13 @@ export type PricePoint = {t: number; p: string};
 /// - "replay" is app/token, fed by lib/priceSeries.ts, which walks one pool's
 ///   own logs over a bounded window and takes every timestamp from that log's
 ///   own `blockTimestamp`. Nothing is thinned and nothing is inferred, so the
-///   axis is exact and the caption says so.
+///   axis is exact and the readout states its time flatly.
+///
+/// The prose caption that used to carry this distinction has been cut, so the
+/// ONLY thing still separating the two callers is the "approx" the index path
+/// stamps on every readout time. That makes it load-bearing rather than a
+/// flourish: delete it and an inferred timestamp becomes indistinguishable from
+/// a measured one, in the figure a reader is most likely to copy out.
 ///
 /// The default is "index" deliberately. A caller that forgets gets the caveated
 /// wording, which is wrong only in being more cautious than it needed to be; the
@@ -69,6 +75,7 @@ export type Provenance = "index" | "replay";
 export function PriceSeriesChart({
   points,
   symbol,
+  supply,
   explorerUrl,
   provenance = "index",
   windowLabel = provenance === "index" ? "Last 7 days" : "Recent window",
@@ -78,9 +85,34 @@ export function PriceSeriesChart({
 }: {
   points: PricePoint[];
   symbol: string;
+  /// Whole-token supply in BASE UNITS, with the decimals to scale it by, or
+  /// undefined.
+  ///
+  /// Present ONLY so the money on this chart can be denominated in MARKET CAP,
+  /// which is the number people compare tokens by. On a token priced at
+  /// $0.00009761 a price reads as noise; the same series read as $111.4K is
+  /// legible at a glance.
+  ///
+  /// Undefined is a REAL state and is handled by falling back to price, never by
+  /// defaulting to a supply nobody read. A cap synthesised from a guessed supply
+  /// is a fabricated number in the most prominent figure on the card, which is
+  /// the same class of defect as the invented price series this whole component
+  /// replaced. The two fields travel together as one object so the choice cannot
+  /// be made half way: there is no state where the supply is known and its
+  /// decimals are not.
+  ///
+  /// app/token always passes it, because chain.ts fails the whole page when
+  /// totalSupply cannot be read. components/AdvancedChart on /arc-token does
+  /// not, so the fallback is a live path rather than a defensive one.
+  supply?: {totalSupply: string; decimals: number};
   /// Where to send someone who wants a real charting tool. GMGN indexes Arc,
   /// which GeckoTerminal does not, but sends x-frame-options: SAMEORIGIN, so it
   /// can be linked and cannot be embedded.
+  ///
+  /// Reaches ONLY the empty states now. The caption that carried it under a
+  /// drawn chart was cut as noise, and that is the right half to lose: beside a
+  /// working line the link is an alternative nobody needs, while over "we found
+  /// no trades" it is the one useful thing left to offer.
   explorerUrl?: string;
   provenance?: Provenance;
   /// The range walked, e.g. "Last 24 hours". Not the range the DATA spans: a
@@ -98,11 +130,12 @@ export function PriceSeriesChart({
   /// distinction this whole app turns on and the one an empty array cannot draw
   /// on its own. Absent on the index path, which has no pages.
   ///
-  /// USED ONLY FOR THAT TEST, never as the number in the caption about holes.
-  /// A refused page that falls OUTSIDE the drawn range - older than the first
-  /// trade or newer than the last - raises `pagesFailed` while producing no
-  /// break and therefore no band, so quoting it beside the hatching would assert
-  /// a refusal the drawing does not show. The caption counts bands.
+  /// USED ONLY FOR THAT TEST. A refused page that falls OUTSIDE the drawn range
+  /// - older than the first trade or newer than the last - raises `pagesFailed`
+  /// while producing no break and therefore no hatched band, so these counts have
+  /// never described what the picture shows and must not be printed as though
+  /// they did. Nothing prints them now that the caption is gone; the hole itself
+  /// is drawn, and hovering it says there is no observation there.
   pagesTotal?: number;
   pagesFailed?: number;
 }) {
@@ -198,12 +231,36 @@ export function PriceSeriesChart({
       ? null
       : Number(((BigInt(last) - BigInt(first)) * 10_000n) / BigInt(first)) / 100;
 
+  /// A point's price, rendered as MARKET CAP when the supply is known and as a
+  /// per-token price when it is not.
+  ///
+  /// THE LINE DOES NOT MOVE. Multiplying every price by one supply is a pure
+  /// scale factor, so the shape, the percentage change and the geometry are
+  /// identical either way; only the labels change. That is why this is a
+  /// formatting decision taken here rather than anything the projection knows
+  /// about.
+  ///
+  /// The expression is `(supply * priceX18) / 10^(decimals+18)`, which is the
+  /// SAME expression app/token/[address]/chain.ts uses for `marketCapUsdc6`,
+  /// term for term, and the result goes through the SAME `formatCompactUsd` the
+  /// page prints its Market cap stat with. That is deliberate and it is the
+  /// whole reason the conversion lives on this side of the boundary: if the
+  /// readout and the stat above it were computed by two expressions that merely
+  /// agreed, the page would eventually argue with itself about what this token
+  /// is worth, in two figures a reader can see at the same time.
+  const money = (priceX18: string): string =>
+    supply
+      ? formatCompactUsd((BigInt(supply.totalSupply) * BigInt(priceX18)) / 10n ** (BigInt(supply.decimals) + 18n))
+      : formatTokenPrice(priceX18);
+
   // Exact, from the strings. `lo` and `hi` above are doubles because the
   // geometry needs doubles, and a label taken off one would print digits the
-  // pool never quoted.
+  // pool never quoted. These two now reach only the accessible name: the visible
+  // Low/High line was cut as noise, but a screen reader has no line to look at,
+  // so the range is the only thing telling it what the shape spans.
   const ordered = points.map((q) => BigInt(q.p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const loLabel = formatTokenPrice(ordered[0].toString());
-  const hiLabel = formatTokenPrice(ordered[ordered.length - 1].toString());
+  const loLabel = money(ordered[0].toString());
+  const hiLabel = money(ordered[ordered.length - 1].toString());
 
   const id = `ark-series-${symbol.replace(/[^a-zA-Z0-9]/g, "") || "x"}`;
   const holes = breakAfter
@@ -223,43 +280,42 @@ export function PriceSeriesChart({
   /// somebody edits one of them, failing by drawing the marker a few pixels off
   /// the line it marks, which reads as a rendering quirk rather than as a bug.
   ///
-  /// It also means components/ChartCursor imports no price formatter, holds no
-  /// bigint and has no notion of a price scale, so the `usdcIsToken0` inversion
-  /// and the 1e24 scale stay in one place.
+  /// It also means components/ChartCursor imports no formatter, holds no bigint
+  /// and has no notion of a price scale or a supply, so the `usdcIsToken0`
+  /// inversion, the 1e24 scale and the market-cap multiply stay in one place and
+  /// a client copy cannot drift from the server copy.
   ///
   /// "approx" on the index path is not decoration. That series takes its times
   /// from block height at the chain's cadence, so a readout printing
-  /// "03 Sep 05:54 UTC" to the minute would state a precision the caption below
-  /// it explicitly disclaims, in the one place a reader is most likely to copy
-  /// the figure out of. The replay path measured every timestamp and says so by
-  /// saying nothing.
+  /// "03 Sep 05:54 UTC" to the minute would claim a precision that series does
+  /// not have, in the one place a reader is most likely to copy the figure out
+  /// of. The replay path measured every timestamp and says so by saying nothing.
+  /// Since the caption was cut this qualifier is the only surviving marker of
+  /// the difference between the two callers.
   const marks: Mark[] = points.map((q) => ({
     x: Number(x(q.t).toFixed(1)),
     y: Number(y(Number(q.p)).toFixed(1)),
     at: `${utc(q.t)} UTC${replay ? "" : " approx"}`,
-    price: formatTokenPrice(q.p),
+    money: money(q.p),
   }));
   const cursorBreaks = breakAfter.filter((i) => i >= 0 && i < points.length - 1);
 
   return (
     <div>
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <div className="flex items-baseline gap-3">
-          <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{windowLabel}</span>
-          {changePct !== null && (
-            <span className={`text-[13px] tabular-nums ${up ? "text-gain" : "text-loss"}`}>
-              {up ? "+" : ""}
-              {changePct.toFixed(2)}%
-            </span>
-          )}
-        </div>
-        {/* The window's LOW and HIGH, not its first and last. The endpoints are
-            already carried by the line's shape and by the percentage beside it,
-            while the extremes are what the vertical scale is stretched to and
-            are otherwise unlabelled anywhere on the card. */}
-        <span className="text-[11px] tabular-nums text-muted">
-          Low {loLabel} &middot; High {hiLabel}
-        </span>
+      {/* The window is NAMED here and this is the only place it now appears, so
+          this label is load-bearing rather than decorative: a bare heading over
+          a partial line reads as the token's whole life. The Low/High figures
+          that used to sit on the right of this row are gone as noise; they
+          survive in the chart's accessible name, where there is no line to look
+          at instead. */}
+      <div className="mb-2 flex items-baseline gap-3">
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{windowLabel}</span>
+        {changePct !== null && (
+          <span className={`text-[13px] tabular-nums ${up ? "text-gain" : "text-loss"}`}>
+            {up ? "+" : ""}
+            {changePct.toFixed(2)}%
+          </span>
+        )}
       </div>
 
       {/* The line below is SERVER-RENDERED and ships no JavaScript. ChartCursor
@@ -270,6 +326,7 @@ export function PriceSeriesChart({
           lack is only the ability to move the cursor. */}
       <ChartCursor
         marks={marks}
+        absentLabel={supply ? "No market cap" : "No price"}
         breaks={cursorBreaks}
         W={W}
         H={H}
@@ -296,7 +353,11 @@ export function PriceSeriesChart({
           className="h-[190px] w-full touch-pan-y focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           role="img"
           tabIndex={0}
-          aria-label={`${symbol} price, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
+          // Names the DENOMINATION, not the component. With the caption and the
+          // Low/High line both cut, this string and the live readout are the
+          // whole of what a screen reader gets, so calling a market cap a price
+          // here would be the only description of the chart and be wrong.
+          aria-label={`${symbol} ${supply ? "market cap" : "price"}, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
             holes.length ? `, with ${holes.length} unread period${holes.length === 1 ? "" : "s"}` : ""
           }. Arrow keys step through individual trades.`}
         >
@@ -374,48 +435,18 @@ export function PriceSeriesChart({
           </svg>
       </ChartCursor>
 
-      <p className="mt-3 text-[11px] leading-relaxed text-muted/70">
-        Replayed from {points.length} Uniswap swap{points.length === 1 ? "" : "s"}
-        {replay ? (
-          <>
-            {" "}
-            between <span className="tabular-nums">{utc(t0)}</span> and{" "}
-            <span className="tabular-nums">{utc(tEnd)}</span> UTC. Every price is one the pool
-            actually printed, and every time is the block timestamp the chain reported for that
-            trade, so both axes are measured rather than inferred.
-          </>
-        ) : (
-          <>
-            . Every price here is one the pool actually printed. The times are derived from block
-            height rather than fetched per trade, so the spacing is approximate while the prices are
-            exact.
-          </>
-        )}{" "}
-        Hover, drag or use the arrow keys to read a single trade; the readout snaps to a recorded
-        swap rather than interpolating between two.
-        {holes.length > 0 ? (
-          <>
-            {" "}
-            The hatched{" "}
-            {holes.length === 1 ? "band covers a block range" : "bands cover block ranges"} the RPC
-            refused. The line is broken there rather than drawn across it, because nobody read those
-            blocks and a straight segment would show that as a steady price.
-          </>
-        ) : null}
-        {explorerUrl ? (
-          <>
-            {" "}
-            <a
-              href={explorerUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="text-gold-lo transition-colors hover:text-gold-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
-            >
-              Full chart on GMGN
-            </a>
-          </>
-        ) : null}
-      </p>
+      {/* NO CAPTION. It carried the provenance sentence, the hover hint and the
+          GMGN link, and all three were cut as noise. The one load-bearing claim
+          it made survives: the window is named in the header row above, which is
+          what stopped a partial line from reading as the token's whole life.
+
+          The provenance distinction is not lost either, and that is the part
+          worth checking before anyone deletes more. An "index" series still
+          stamps every readout time with "approx", because those times are
+          derived from block height rather than measured; a "replay" series says
+          nothing extra because its times came off the logs. So the one place the
+          two callers must not be confused with each other still separates them,
+          in the figure a reader actually reads. */}
     </div>
   );
 }

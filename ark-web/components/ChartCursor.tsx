@@ -27,7 +27,13 @@ export type Mark = {
   /// "approx" qualifier when the caller's timestamps are inferred rather than
   /// measured.
   at: string;
-  price: string;
+  /// The money figure, ALREADY DENOMINATED AND ALREADY FORMATTED. It is a market
+  /// cap when the caller knew the supply and a per-token price when it did not,
+  /// and this file cannot tell which and does not need to: it prints the string.
+  /// That is what keeps the supply multiply and the 1e24 scale in exactly one
+  /// place rather than in a server copy and a client copy that agree until one
+  /// of them is edited.
+  money: string;
 };
 
 /// What the pointer or the keyboard is resting on. `null` is idle.
@@ -49,6 +55,7 @@ type Cursor = {kind: "point"; i: number} | {kind: "hole"} | null;
 /// rather than by two files agreeing about padding.
 export function ChartCursor({
   marks,
+  absentLabel,
   breaks,
   W,
   H,
@@ -56,6 +63,11 @@ export function ChartCursor({
   children,
 }: {
   marks: Mark[];
+  /// What to print in the money slot over a hole. Supplied rather than hardcoded
+  /// because this file does not know whether it is showing caps or prices, and
+  /// "No price" standing under a heading that says Market cap would be the card
+  /// contradicting itself in two adjacent lines.
+  absentLabel: string;
   /// Indices AFTER which an unread block range sits. The readout must refuse to
   /// answer inside one: see the hole test in `locate`.
   breaks: number[];
@@ -194,11 +206,11 @@ export function ChartCursor({
           {inHole ? "No trade here" : mark.at}
           <span className="ml-2 text-muted/60">{state}</span>
         </span>
-        {/* "No price", not a dash. A dash in the money slot reads as a value
-            that failed to load; the words say the thing that is true, which is
-            that there is no observation here to have a price. */}
+        {/* Words, not a dash. A dash in the money slot reads as a value that
+            failed to load; the words say the thing that is true, which is that
+            there is no observation here to have a figure at all. */}
         <span className={`text-[13px] ${inHole ? "text-muted" : "text-bone"}`}>
-          {inHole ? "No price" : mark.price}
+          {inHole ? absentLabel : mark.money}
         </span>
       </div>
 

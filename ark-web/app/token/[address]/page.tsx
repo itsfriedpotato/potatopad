@@ -139,13 +139,40 @@ function Card({className = "", children}: {className?: string; children: React.R
 /// constant, so the card and the line can never disagree about their range.
 const WINDOW_LABEL = `Last ${WINDOW_HOURS} hours`;
 
-function PriceHead({note}: {note: string}) {
-  return (
-    <div className="mb-5 flex items-baseline justify-between gap-4">
-      <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
-      <Eyebrow>{note}</Eyebrow>
-    </div>
-  );
+/// The card's heading, and it NAMES THE DENOMINATION rather than the card.
+///
+/// "Market cap" whenever the money on the chart is a cap, "Price" when the
+/// supply was unreadable and the chart fell back. The eyebrow that used to sit
+/// opposite it ("Replayed from swaps", "No pool", "Not open yet") is gone as
+/// noise; nothing was lost with it, because each of the four states below
+/// already opens with a heading that says the same thing in words.
+///
+/// No justify-between any more: with the eyebrow gone this row has one child,
+/// and a flex container that distributes a single item is a leftover rather
+/// than a layout.
+function PriceHead({title}: {title: string}) {
+  return <h2 className="mb-5 font-display text-[19px] leading-none text-bone">{title}</h2>;
+}
+
+/// The supply the chart denominates its money in, or null.
+///
+/// NEVER SYNTHESISED. ./chain.ts fails the whole page when totalSupply cannot be
+/// read, so in practice this is non-null on every rendered token, and the branch
+/// is kept anyway because the alternative to keeping it is a market cap computed
+/// from a supply nobody read - a fabricated number in the largest figure on the
+/// card, which is the exact defect this route was rewritten to remove.
+///
+/// A supply of zero is refused as well as an unparseable one. It is arithmetically
+/// fine and produces "$0" at every point, which is not a cap anyone can read a
+/// chart from; falling back to the price says more.
+function capSupply(read: Extract<TokenRead, {kind: "ok"}>): {totalSupply: string; decimals: number} | null {
+  try {
+    return BigInt(read.totalSupply) > 0n
+      ? {totalSupply: read.totalSupply, decimals: read.decimals}
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /// The same box the chart's own empty state uses, so the four states above and
@@ -174,6 +201,9 @@ async function PriceLine(props: {
   decimals: number;
   symbol: string;
   address: string;
+  /// Null only when the supply was unreadable or zero; the chart then labels its
+  /// money as a price instead of inventing a cap. See capSupply.
+  supply: {totalSupply: string; decimals: number} | null;
 }) {
   // `usdcIsToken0`, and the negation is the whole reason this argument is named
   // for USDC rather than for the token. setMainPool has already checked the pool
@@ -191,6 +221,7 @@ async function PriceLine(props: {
     <PriceSeriesChart
       points={series.points}
       symbol={props.symbol}
+      supply={props.supply ?? undefined}
       windowLabel={WINDOW_LABEL}
       provenance="replay"
       breakAfter={series.breakAfter}
@@ -203,11 +234,16 @@ async function PriceLine(props: {
 
 function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   const pool = read.poolRead;
+  // One decision, used twice: it picks the heading AND the denomination the
+  // chart labels its money in. Deriving the two separately is how a card ends up
+  // headed "Market cap" over a per-token price.
+  const supply = capSupply(read);
+  const title = supply ? "Market cap" : "Price";
 
   if (pool.kind === "unreadable") {
     return (
       <>
-        <PriceHead note="Unavailable" />
+        <PriceHead title={title} />
         <PriceNote heading="Could not read the pool">
           The pool read failed, so there is nothing to replay trades from. This says nothing about
           whether {read.symbol} has traded - only that we could not look just now.
@@ -219,7 +255,7 @@ function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   if (pool.kind === "unset") {
     return (
       <>
-        <PriceHead note="No pool" />
+        <PriceHead title={title} />
         <PriceNote heading="No pool to chart">
           {read.symbol} reports no main pool, so there is no market to read swaps from. A price line
           appears once the token has a pool and something trades in it.
@@ -231,7 +267,7 @@ function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
   if (!read.graduated) {
     return (
       <>
-        <PriceHead note="Not open yet" />
+        <PriceHead title={title} />
         <PriceNote heading="Nothing has traded yet">
           Until the Portal graduates {read.symbol}, every transfer touching its pool reverts, so no
           swap can have happened and there is nothing to replay. The price above is the pool&apos;s
@@ -243,7 +279,7 @@ function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
 
   return (
     <>
-      <PriceHead note="Replayed from swaps" />
+      <PriceHead title={title} />
       <Suspense
         fallback={
           <div className="grid min-h-[233px] place-items-center rounded-[8px] border border-line bg-nav px-5 py-6">
@@ -252,6 +288,7 @@ function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
         }
       >
         <PriceLine
+          supply={supply}
           pool={pool.pool}
           tokenIsToken0={pool.tokenIsToken0}
           decimals={read.decimals}
