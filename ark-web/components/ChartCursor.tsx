@@ -61,6 +61,8 @@ export function ChartCursor({
   H,
   accent,
   children,
+  gutter,
+  footer,
 }: {
   marks: Mark[];
   /// What to print in the money slot over a hole. Supplied rather than hardcoded
@@ -77,6 +79,24 @@ export function ChartCursor({
   accent: string;
   /// The server-rendered `<svg>` holding the line. Passed through untouched.
   children: React.ReactNode;
+  /// The money axis, as finished server-rendered nodes, placed in a fixed-width
+  /// column to the RIGHT of the plot.
+  ///
+  /// A column rather than something drawn inside the SVG, and the reason is the
+  /// one thing about this chart that surprises everyone once: the plot sets
+  /// `preserveAspectRatio="none"`, so the viewBox is stretched horizontally by
+  /// whatever ratio the container needs. The LINE wants exactly that distortion.
+  /// A numeral very much does not, and at 288px inside a card the horizontal
+  /// scale is about 0.45, which would squash every label to nonsense. So the
+  /// shape is SVG and every character on this chart is real HTML at its real
+  /// size.
+  ///
+  /// Passed in already rendered, so this file still holds no formatter: it
+  /// decides where the column goes, never what is in it.
+  gutter?: React.ReactNode;
+  /// The time axis, placed UNDER the plot and inside the plot's own column, so
+  /// its ticks line up with the x positions they name rather than with the card.
+  footer?: React.ReactNode;
 }) {
   const [cursor, setCursor] = useState<Cursor>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -256,6 +276,18 @@ export function ChartCursor({
           because that svg is server-rendered and arrives as children. Key events
           bubble here from it, and it carries the tabIndex, so the focus target
           and the accessible name are both in the no-JS HTML. */}
+      {/* items-start, not the default stretch: the gutter states its own height
+          to match the plot exactly, and stretching it to cover the footer row as
+          well would slide every money label down by half a line.
+
+          The plot is `min-w-0 flex-1` and the gutter is `shrink-0`. That pairing
+          is what makes horizontal overflow structurally impossible rather than a
+          thing to test for at each width: the column that can shrink does, and
+          the one that cannot is a fixed number of pixels. min-w-0 is the
+          load-bearing half - a flex item defaults to min-width:auto and refuses
+          to shrink below its content. */}
+      <div className="flex items-start gap-1.5">
+        <div className="min-w-0 flex-1">
       <div
         ref={boxRef}
         className="relative touch-pan-y"
@@ -308,6 +340,10 @@ export function ChartCursor({
             </g>
           </svg>
         )}
+      </div>
+          {footer}
+        </div>
+        {gutter}
       </div>
     </>
   );

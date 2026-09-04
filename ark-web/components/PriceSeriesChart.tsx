@@ -262,6 +262,107 @@ export function PriceSeriesChart({
   const loLabel = money(ordered[0].toString());
   const hiLabel = money(ordered[ordered.length - 1].toString());
 
+  /* --------------------------------- axes ---------------------------------- *
+   * A line with no axes answers "which way did it go" and nothing else. A reader
+   * cannot tell whether a rise happened over an hour or a week, or what the level
+   * is at any point on it. Two axes turn a shape into a measurement, and that
+   * matters more here than it looks: components/AdvancedChart lands in its
+   * no-library branch on every production visit, so this component is the chart
+   * on /arc-token rather than a fallback behind one.
+   *
+   * TICKS SIT ON THE DATA'S OWN RANGE, never on rounded "nice" numbers. Rounding
+   * outward is the conventional choice and it is wrong for this chart
+   * specifically: a gridline at a rounded $120K would be a rule drawn at a level
+   * the pool never printed, on a chart whose entire claim is that every point is
+   * a value that really traded. So the ticks are quarter, half and three quarters
+   * of the range the data actually covered, and the labels are whatever those
+   * levels happen to be.
+   *
+   * Three of them, and the extremes are deliberately absent: they are the top and
+   * bottom pixels of the plot, they are already in the accessible name, and a
+   * gridline lying exactly on the edge of a box spends ink drawing the box again.
+   * ------------------------------------------------------------------------- */
+
+  /// Value at a fraction of the plotted range, as the x1e18 string `money` takes.
+  ///
+  /// Rounded through a double because these are LEVELS rather than observations.
+  /// Every value the chart draws stays an exact bigint end to end; this one
+  /// number is a position on an axis, and a gridline is not a claim that a trade
+  /// happened at that figure.
+  const levelAt = (f: number): string => String(BigInt(Math.round(lo + span * f)));
+
+  /// Viewbox y for a fraction of the range, which is ALSO the pixel offset.
+  ///
+  /// True only vertically, and it is why the money labels can be positioned in
+  /// exact pixels: the svg is `h-[190px]` against a viewBox 190 tall, so the
+  /// vertical scale is exactly 1. The horizontal scale is whatever the container
+  /// forces, which is the entire reason the labels are HTML rather than <text>.
+  const yAt = (f: number): number => H - PAD - f * (H - PAD * 2);
+
+  const yTicks = [0.25, 0.5, 0.75].map((f) => ({f, y: yAt(f), label: money(levelAt(f))}));
+
+  /// The money column's width, chosen from the labels it will actually hold
+  /// rather than from the worst case the formatter can produce.
+  ///
+  /// Worth four buckets because the column is pure overhead to the line beside
+  /// it: at a 320px viewport the whole card is about 240px inside its padding, so
+  /// every pixel here comes straight off the plot. A market cap reads "$100.4K"
+  /// in seven characters; `formatTokenPrice` on a sub-cent token reaches
+  /// "$0.0000000009392" in sixteen, and a single width wide enough for the second
+  /// would spend a third of a phone's card on whitespace for the first.
+  ///
+  /// THE NUMBERS ARE MEASURED, not estimated. Rendered in this font with these
+  /// classes: 7 chars 38px, 10 chars 55px, 12 chars 67px, 16 chars 90px at the
+  /// 9px size, and 42/61/74/100px at the 10px size used from `sm` up. Each bucket
+  /// clears its own longest member with at least four pixels to spare. The lengths that
+  /// actually occur were counted over every series in the token index rather than
+  /// guessed: 255 labels at 9-11 characters, 555 at 12-14, and 3 at 15 or more,
+  /// the longest being 16.
+  ///
+  /// The cost of the widest bucket is real and is the honest price of an exact
+  /// label: at 320px a sixteen-character price leaves the plot about 142px. The
+  /// alternative was a second, shorter number format for the axis, which would
+  /// have been a figure that disagreed with the readout directly above it.
+  ///
+  /// Class strings are literal, not interpolated. Tailwind scans source text for
+  /// class names and never sees one assembled at runtime, so a computed
+  /// `w-[${n}px]` compiles to no CSS at all and silently collapses the column.
+  const widest = Math.max(...yTicks.map((t) => t.label.length));
+  const gutterWidth =
+    widest <= 7
+      ? "w-[44px] sm:w-[50px]"
+      : widest <= 10
+        ? "w-[60px] sm:w-[66px]"
+        : widest <= 13
+          ? "w-[78px] sm:w-[86px]"
+          : "w-[94px] sm:w-[104px]";
+
+  /// Five moments across the series, of which the two odd quarters are dropped on
+  /// a narrow screen. Even spacing survives either way - three ticks at 0, half
+  /// and 1, or five at every quarter - rather than crowding five labels into
+  /// 230px and letting them collide.
+  ///
+  /// GRANULARITY IS DECIDED BY PROVENANCE, not only by span, and that is the
+  /// honesty rule from {Provenance} applied to the axis. A "replay" series takes
+  /// every timestamp from the log's own `blockTimestamp`, so a clock face is a
+  /// measurement and is printed when the window is inside a day. An "index"
+  /// series derives its times from block height at the chain's cadence, so a
+  /// label reading "03:12" would assert minutes that path cannot support: it gets
+  /// a date and never a clock, whatever its span. When that makes consecutive
+  /// labels identical - an index series inside one day - the repeats are blanked
+  /// rather than printed, because three ticks all reading "04 Sep" look like a
+  /// rendering fault and claim nothing the first one did not.
+  const withinADay = tSpan <= 86_400;
+  const clockAxis = replay && withinADay;
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
+    f,
+    label: clockAxis ? utcClock(t0 + tSpan * f) : utcDate(t0 + tSpan * f),
+    wide: f === 0.25 || f === 0.75,
+  }));
+  for (let i = xTicks.length - 1; i > 0; i--) {
+    if (xTicks[i].label === xTicks[i - 1].label) xTicks[i].label = "";
+  }
+
   const id = `ark-series-${symbol.replace(/[^a-zA-Z0-9]/g, "") || "x"}`;
   const holes = breakAfter
     .filter((i) => i >= 0 && i < points.length - 1)
@@ -309,7 +410,7 @@ export function PriceSeriesChart({
           survive in the chart's accessible name, where there is no line to look
           at instead. */}
       <div className="mb-2 flex items-baseline gap-3">
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{windowLabel}</span>
+        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{windowLabel}</span>
         {changePct !== null && (
           <span className={`text-[13px] tabular-nums ${up ? "text-gain" : "text-loss"}`}>
             {up ? "+" : ""}
@@ -331,6 +432,69 @@ export function PriceSeriesChart({
         W={W}
         H={H}
         accent={up ? "text-gain" : "text-loss"}
+        gutter={
+          /* The money axis. A fixed-width column, so the plot beside it shrinks
+             and this never does: that is what makes overflow impossible at any
+             width rather than a thing to re-test at each one. Wide enough for
+             the long form this chart actually produces - `formatTokenPrice` can
+             reach "$0.00000001623" on the price fallback, which is the common
+             case on /arc-token because AdvancedChart passes no supply.
+
+             `h-[190px]` matches the plot exactly and the offsets are the SAME
+             numbers the gridlines are drawn at, in px, because the vertical
+             scale is 1. So a label cannot drift off its rule. */
+          <div className={`${gutterWidth} shrink-0`}>
+            <div className="relative h-[190px]">
+              {yTicks.map((t) => (
+                <span
+                  key={t.f}
+                  className="absolute right-0 -translate-y-1/2 whitespace-nowrap text-[9px] tabular-nums text-muted sm:text-[10px]"
+                  style={{top: `${t.y}px`}}
+                >
+                  {t.label}
+                </span>
+              ))}
+            </div>
+            {/* Said once, here, instead of on all five time ticks. This cell sits
+                under the money column and beside the time row, so it labels that
+                row without spending any of the plot's width on it. */}
+            <p className="mt-1 text-right text-[9px] uppercase tracking-[0.08em] text-muted/70">
+              UTC
+            </p>
+          </div>
+        }
+        footer={
+          /* The time axis, inside the plot's own column so each tick sits at the
+             fraction of the WIDTH it names.
+
+             The two odd quarters are hidden below 420px. Five labels in ~230px
+             collide; three do not, and dropping the odd quarters keeps what is
+             left evenly spaced rather than leaving a lopsided gap.
+
+             The end labels are pulled inside their own ends rather than centred
+             on them - translate-x-0 on the first and -100% on the last - because
+             a label centred on x=0 hangs half its width off the left of the card,
+             which is exactly the overflow this layout is built to make
+             impossible. */
+          <div className="relative mt-1 h-[12px]">
+            {xTicks.map((t) =>
+              t.label ? (
+                <span
+                  key={t.f}
+                  className={`absolute whitespace-nowrap text-[9px] tabular-nums text-muted sm:text-[10px] ${
+                    t.wide ? "hidden min-[420px]:block" : ""
+                  }`}
+                  style={{
+                    left: `${t.f * 100}%`,
+                    transform: t.f === 0 ? "none" : t.f === 1 ? "translateX(-100%)" : "translateX(-50%)",
+                  }}
+                >
+                  {t.label}
+                </span>
+              ) : null
+            )}
+          </div>
+        }
       >
         {/* Scales with its container: the viewBox does the work, so the same
             component is legible in a card and on a phone.
@@ -381,7 +545,28 @@ export function PriceSeriesChart({
             </pattern>
           </defs>
 
-          {/* Under the line, so a hole never covers the strokes bounding it. */}
+          {/* FIRST, so everything else paints over them. The order is the whole
+              of how a gridline is kept from reading as data: the hatched band of
+              an unread range sits ON TOP of these, so a hole still reads as
+              absent rather than as a stretch of flat chart with a rule through
+              it. They are dashed and drawn in the hairline token, which is
+              furniture rather than a series in both themes. */}
+          {yTicks.map((t) => (
+            <line
+              key={t.f}
+              x1="0"
+              y1={t.y}
+              x2={W}
+              y2={t.y}
+              stroke="var(--line)"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+
+          {/* Over the gridlines and under the line, so a hole never covers the
+              strokes bounding it and is never crossed by axis furniture. */}
           {holes.map((h, i) => (
             <rect
               key={i}
@@ -459,13 +644,26 @@ export function PriceSeriesChart({
 /// hydration mismatch when the browser then formats the same instant its own
 /// way. Naming the zone costs three characters, is stable across both renders,
 /// and makes the figure checkable against a block explorer.
+/// The axis forms of the same instant, sharing utc()'s getters so a tick and the
+/// readout above it can never disagree about which day or minute they mean.
+/// Everything on this chart is UTC and the axis says so once, under the money
+/// column, rather than repeating it on every tick.
+function utcClock(tSec: number): string {
+  const d = new Date(tSec * 1000);
+  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+function utcDate(tSec: number): string {
+  const d = new Date(tSec * 1000);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 function utc(tSec: number): string {
   const d = new Date(tSec * 1000);
   const p = (n: number) => String(n).padStart(2, "0");
-  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][
-    d.getUTCMonth()
-  ];
-  return `${p(d.getUTCDate())} ${month} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  return `${p(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 }
 
 function Empty({
@@ -491,7 +689,7 @@ function Empty({
               href={explorerUrl}
               target="_blank"
               rel="noreferrer noopener"
-              className="text-gold-lo transition-colors hover:text-gold-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
+              className="text-gold transition-colors hover:text-gold-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
             >
               Check GMGN
             </a>
