@@ -546,7 +546,35 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
     // silence rather than an oversight.
     ...(read.bonded
       ? []
-      : [{label: "Bond milestone", value: "Not yet reached"}]),
+      : [
+          {
+            label: "Bond milestone",
+            // A PERCENTAGE, NOT TWO WORDS. "Not yet reached" is true of a token
+            // that has moved 2% and of one sitting at 99%, and those are not the
+            // same news. The figure is how far the price has travelled from the
+            // opening tick toward the bond tick, computed in chain.ts with the
+            // identical expression lib/board.ts uses so this page and the board
+            // card cannot disagree about the same token.
+            //
+            // 100% WITHOUT `bonded` IS ITS OWN STATE and it is why this is not
+            // simply a number. `bond()` is permissionless, latches a flag and
+            // moves no funds, so nothing calls it automatically unless a keeper
+            // is running and scoped to include it - ARGUS sat past its own tick
+            // for a while before anything cranked it. Printing "100%" there
+            // reads as "nearly there" when the truth is "done, waiting for
+            // anyone at all to press the button", so it says that instead.
+            value:
+              read.boardingBps === null
+                ? "Unavailable"
+                : read.boardingBps >= 10_000
+                  ? "Ready to bond"
+                  : `${(read.boardingBps / 100).toFixed(read.boardingBps % 100 === 0 ? 0 : 1)}%`,
+            note:
+              read.boardingBps !== null && read.boardingBps >= 10_000
+                ? "Past the milestone; anyone can call bond()"
+                : undefined,
+          },
+        ]),
   ];
 
   return (

@@ -198,6 +198,18 @@ export type TokenRead =
       /// getter answering nothing is a live possibility rather than a defensive
       /// one, and "no tax window" is a claim that needs a reading behind it.
       taxExpiry: string | null;
+      /// How far the price has travelled from the opening tick toward the bond
+      /// tick, in basis points, clamped to 0..10000. Null when the ticks are
+      /// equal or the pool could not be read.
+      ///
+      /// It is an ABSOLUTE distance rather than a signed one. Which direction
+      /// the curve runs depends on the token's ordering against USDC - roughly
+      /// one launch in five sorts below the quote asset and the pair comes out
+      /// reversed - so a sign here would be right for four tokens in five and
+      /// silently inverted for the fifth. Same computation lib/board.ts uses,
+      /// deliberately, so the board card and this page cannot disagree about
+      /// how far along the same token is.
+      boardingBps: number | null;
       /// Raw base units held at DEAD. Null when the read FAILED, never zero:
       /// "nothing has been burned" and "we could not look" are different answers
       /// and only one of them is a claim about the token.
@@ -347,7 +359,10 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     chainTime: nowR.status === "success" ? nowR.result.toString() : null,
   };
 
-  if (mainPool === ZERO) return {...base, poolRead: {kind: "unset"}, block: null};
+  // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
+  // a claim that the price has not moved off the opening price; null is the
+  // truth, which is that nothing was read.
+  if (mainPool === ZERO) return {...base, boardingBps: null, poolRead: {kind: "unset"}, block: null};
 
   // Round 3. Price, depth and the block they were taken at, together in one
   // call. The pool is mainPool() from the token itself, which setMainPool has
@@ -370,7 +385,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       ],
     });
   } catch {
-    return {...base, poolRead: {kind: "unreadable"}, block: null};
+    return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
   }
 
   // `liquidity()` is deliberately NOT read. Nothing on this page renders in-range
@@ -384,8 +399,30 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     feeR.status !== "success" ||
     depthR.status !== "success"
   ) {
-    return {...base, poolRead: {kind: "unreadable"}, block: null};
+    return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
   }
+
+  // CURVE PROGRESS, and it needs the pool's tick, so it cannot be computed with
+  // the rest of `base` above - which is why it is spliced in below rather than
+  // living up there with the launch fields it comes from.
+  //
+  // Character for character the expression in lib/board.ts, on purpose. The
+  // board card and this page describe the same journey for the same token, and
+  // two implementations of one percentage is how they end up disagreeing by a
+  // point and nobody being able to say which is right.
+  const tickStart = launch[1];
+  const tickBond = launch[2];
+  const tickNow = slot0R.result[1];
+  const boardingBps =
+    tickBond === tickStart
+      ? null
+      : Math.max(
+          0,
+          Math.min(
+            10_000,
+            Math.round((Math.abs(tickNow - tickStart) / Math.abs(tickBond - tickStart)) * 10_000)
+          )
+        );
 
   const sqrtPriceX96 = slot0R.result[0];
   const tokenIsToken0 = token0R.result.toLowerCase() === address;
@@ -398,6 +435,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
 
   return {
     ...base,
+    boardingBps,
     poolRead: {
       kind: "ok",
       pool: mainPool,
