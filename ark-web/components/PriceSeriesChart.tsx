@@ -458,7 +458,13 @@ export function PriceSeriesChart({
             {/* Said once, here, instead of on all five time ticks. This cell sits
                 under the money column and beside the time row, so it labels that
                 row without spending any of the plot's width on it. */}
-            <p className="mt-1 text-right text-[9px] uppercase tracking-[0.08em] text-muted/70">
+            {/* text-muted, NOT text-muted/70. At 70% this measures 3.24:1 on
+                the card and 3.34:1 in light - under the 4.5:1 that 9px text
+                needs, and this is the smallest type on the page. Full muted is
+                5.04:1 dark and 6.73:1 light. The same fade was removed from the
+                footer for the same reason; it reads as restraint and lands as a
+                label people have to lean in to read. */}
+            <p className="mt-1 text-right text-[9px] uppercase tracking-[0.08em] text-muted">
               UTC
             </p>
           </div>
