@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useState} from "react";
-import {formatUnits, parseAbi, type Address} from "viem";
+import {formatUnits, parseAbi, toEventSelector, type Address} from "viem";
 
 import {
   anyParked,
@@ -120,12 +120,17 @@ function Row({label, value}: {label: string; value: string}) {
 ///
 ///  - a figure, with a claim button. Money is waiting.
 ///  - "nothing waiting right now". The processor answered zero.
-///  - NOTHING AT ALL. `parkedTaxCreatorNative18` is null, which means either the
-///    read failed or this launch predates claim-based payouts and pushes the tax
-///    straight to the creator's wallet. Both behaviours exist on chain forever
-///    because processors are immutable clones, and neither one means the creator
-///    earned nothing - so the card says nothing rather than printing a zero that
-///    would read as "you have no tax income".
+///  - NOTHING AT ALL. `parkedTaxCreatorNative18` is null, meaning this launch
+///    PUSHES the creator's tax straight to their wallet, or the probe could not
+///    be read. Both behaviours exist on chain forever because processors are
+///    immutable clones, and a push-based launch is not one that earned nothing -
+///    it is one already being paid. Printing "$0.00 to claim" there would tell a
+///    creator receiving every cent that they have no tax income, which is the
+///    exact confusion this card was added to end.
+///
+///    Reached by a CODE probe, not by a failed read - see the note at the call
+///    site. `claimable()` answers 0 on the push builds too, so the obvious
+///    catch-to-null never fires and this branch would be dead.
 ///
 /// The button is offered to any connected wallet, not just the creator's.
 /// `claim(account)` names its beneficiary in the argument and is permissionless,
@@ -270,24 +275,43 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         }),
       ]);
 
-      // The creator's swept tax, waiting to be claimed.
+      // The creator's swept tax, waiting to be claimed - on the builds that
+      // park it.
       //
-      // CAUGHT, NOT THROWN, and it resolves to null rather than 0n. Two
-      // different situations land here and neither means "you earned nothing":
-      // an older launch whose processor pushes the tax straight to the creator's
-      // wallet and has no `claimable` to read, and a read that simply failed.
-      // Rendering either as "$0.00 to claim" would tell a creator they have no
-      // tax income when they may have been paid every cent of it already.
-      const parkedTaxCreatorNative18: bigint | null = processor
-        ? await pc
+      // PROBED FROM THE CODE, and a `claimable()` read is NOT the probe. That
+      // was the first attempt and it is wrong in the quiet direction: the older
+      // push-based processors also expose `claimable`, as the landing place for
+      // a push that FAILED, so the call succeeds and answers 0. It never throws,
+      // so a catch-to-null never fires, and the card would tell ARCASH's and
+      // ARGUS's creators "Tax earned, ready to claim: $0.00" while their tax was
+      // being paid to them automatically the whole time. Verified against both
+      // live processors before this was written.
+      //
+      // `CreatorFeeAccrued` exists only on the parking build, so its topic in
+      // the runtime code is a positive tell that does not depend on any money
+      // having moved yet - which matters most for a launch that has just opened
+      // and has nothing accrued either way. The keeper's sweep.mjs makes the
+      // same decision the same way; if one of them ever changes, the other is
+      // the place to look.
+      let parkedTaxCreatorNative18: bigint | null = null;
+      if (processor) {
+        const code = await pc.getBytecode({address: processor}).catch(() => null);
+        const parks =
+          code != null &&
+          code.toLowerCase().includes(
+            toEventSelector("CreatorFeeAccrued(address,uint256,uint256)").slice(2).toLowerCase()
+          );
+        if (parks) {
+          parkedTaxCreatorNative18 = await pc
             .readContract({
               address: processor,
               abi: processorAbi,
               functionName: "claimable",
               args: [creator],
             })
-            .catch(() => null)
-        : null;
+            .catch(() => null);
+        }
+      }
 
       // What the position has accrued and not yet paid out.
       //
