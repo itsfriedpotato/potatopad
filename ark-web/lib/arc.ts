@@ -122,7 +122,21 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
 /// deployed, the edit should be one line in a constants file rather than a hunt
 /// through a fee-claim card.
 const DEPLOYED_PORTALS = [
+  /// NEWEST FIRST, and the order is not cosmetic: index 0 is what
+  /// ARK_LAUNCH_PORTAL takes, so moving an address up this list moves where
+  /// every new launch goes.
+  ///
+  /// Deployed 2026-09-04 at block 19,056,397, carrying the fixes from the
+  /// audit of the same week: the crank's return-data griefing, the empty-pool
+  /// seed theft in the deploy script, the stranded-dividend recovery, the
+  /// held-bank flush, all four implementations locked, and the locker's
+  /// creator taken from the config instead of from msg.sender.
+  "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C",
   /// The first, launched ARGUS at 0xeCe5cA8bf9220718E5727754026757512212cb3c.
+  /// It stays here forever. The Portal is immutable with no owner and ARGUS's
+  /// token, locker and processor are clones pointing at it, so there is nothing
+  /// to migrate and no way to migrate it - the token keeps trading, keeps
+  /// earning, and keeps every defect that shipped with it.
   "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A",
 ] as const;
 

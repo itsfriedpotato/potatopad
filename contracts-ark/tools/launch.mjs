@@ -90,7 +90,15 @@ const DOTENV = path.resolve(ROOT, ".env");
 // together: prepend it to that array, and replace the line below. Doing only the
 // first launches through the old pad; doing only the second launches into a
 // Portal the site does not read, and the token appears nowhere.
-const PORTAL = "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A";
+// The LAUNCH Portal - where a new token goes - which must stay equal to index 0
+// of DEPLOYED_PORTALS in ark-web/lib/arc.ts. If the two ever disagree, a token
+// launched from this CLI lands on a Portal the site does not launch through,
+// and nothing on chain objects.
+//
+// Deployed 2026-09-04. The previous one, 0x0F1C7Cb26D6cD36BD4189E41947658b39437587A,
+// still holds ARGUS and is still read by the site; it is simply no longer where
+// new launches go.
+const PORTAL = "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C";
 
 // Struct field orders mirror ArgusPortal.sol's LaunchParams / TaxConfig /
 // TokenMeta declarations exactly. See the header: the simulation, not a
