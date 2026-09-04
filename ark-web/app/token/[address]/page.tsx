@@ -100,11 +100,18 @@ function Eyebrow({children}: {children: React.ReactNode}) {
 /// min-w-0 and break-words on every stat, because of one of them: Supply
 /// carries a creator-chosen ticker, and a grid item defaults to min-width:auto
 /// and refuses to shrink below its longest unbreakable run.
-function Stat({label, value}: {label: string; value: string}) {
+/// `note` is a SECOND LINE, not a suffix, and that is the whole reason it
+/// exists. "6.2M ARGUS - 0.62%" is one string, so at this column width it wrapped
+/// wherever the characters happened to land: the separator ended a line and the
+/// percentage began the next, which reads as a broken value rather than as two
+/// facts. Given its own line it wraps on purpose, in quieter type, and the
+/// figure above stays whole.
+function Stat({label, value, note}: {label: string; value: string; note?: string}) {
   return (
     <div className="min-w-0">
       <Eyebrow>{label}</Eyebrow>
       <p className="mt-1.5 break-words text-[19px] tabular-nums text-bone">{value}</p>
+      {note ? <p className="mt-1 break-words text-[12px] tabular-nums text-muted">{note}</p> : null}
     </div>
   );
 }
@@ -491,7 +498,13 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       label: "Liquidity",
       value: pool ? formatCompactUsd(BigInt(pool.liquidityUsdc6)) : "Unavailable",
     },
-    {label: "Supply", value: supply ? `${supply} ${symbol}` : "Unavailable"},
+    // SUPPLY IS NOT HERE. Every Argus launch mints the same 1,000,000,000, so
+    // the figure was the same on every token page and told a reader nothing they
+    // could act on. It also stopped being needed the moment the headline became
+    // a market cap rather than a price - a cap already contains the supply.
+    //
+    // The burn percentage below names its own denominator, so nothing on this
+    // row now depends on the supply being printed beside it.
     {
       label: "Burned",
       // BESIDE SUPPLY, because that is the number it qualifies and a reader
@@ -511,11 +524,11 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       // denominator that is true. It is NOT a share of anything destroyed -
       // nothing was - so a reader who subtracts it from the market cap above is
       // wrong, and the wording has to leave no room for that reading.
-      value: burned
-        ? `${burned} ${symbol}${burnedPct === null ? "" : ` · ${burnedPct}%`}`
-        : read.burnedRaw === null
-          ? "Unavailable"
-          : `0 ${symbol}`,
+      value: burned ? `${burned} ${symbol}` : read.burnedRaw === null ? "Unavailable" : `0 ${symbol}`,
+      // "of supply", spelled out rather than left as a bare percentage. It is
+      // the honest denominator and it is no longer inferable from the row, since
+      // the supply figure that used to sit beside it is gone.
+      note: burned && burnedPct !== null ? `${burnedPct}% of supply` : undefined,
     },
     // THE BOND MILESTONE, AND ONLY WHILE IT IS STILL AHEAD.
     //
@@ -646,9 +659,20 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
           </Card>
 
           <Card>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-7 sm:grid-cols-4">
+            {/* THE COLUMN COUNT FOLLOWS THE ROW. A fixed `sm:grid-cols-4` left a
+                dead slot once Supply came out and the bond milestone dropped
+                itself on a bonded token, and an empty quarter reads as a figure
+                that failed to load rather than as one that was never there.
+                Both class strings are written out in full because Tailwind
+                scans source text - a computed `sm:grid-cols-${n}` is a class
+                that never gets generated. */}
+            <div
+              className={`grid grid-cols-2 gap-x-6 gap-y-7 ${
+                stats.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4"
+              }`}
+            >
               {stats.map((s) => (
-                <Stat key={s.label} label={s.label} value={s.value} />
+                <Stat key={s.label} label={s.label} value={s.value} note={s.note} />
               ))}
             </div>
 

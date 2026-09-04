@@ -8,7 +8,7 @@ import {createPublicClient, http, parseAbi} from "viem";
 // figure below is compared against arithmetic done in this file: importing the
 // renderers to build the expected values is what made the numeric assertions
 // unable to fail. See the "figures, by value" block.
-import {arc, ARK_PORTAL} from "./arc.js";
+import {arc, ARK_PORTALS} from "./arc.js";
 
 /* ------------------------------------------------------------------------- *
  * Every route, loaded from a running dev server, asserted on what came back.
@@ -483,25 +483,42 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   // branch used to rest entirely on matching the page's own copy, and prose is
   // how a check quietly stops checking: reword the empty state and the match
   // becomes a no-op that still reports green. The chain cannot be reworded.
-  let launched: number | null = null;
-  try {
-    launched = Number(
-      await createPublicClient({chain: arc, transport: http()}).readContract({
-        address: ARK_PORTAL,
-        abi: parseAbi(["function tokenCount() view returns (uint256)"]),
-        functionName: "tokenCount",
-      }),
-    );
-  } catch {
-    launched = null;
+  //
+  // Summed across EVERY Portal, because the board is. A Portal cannot be
+  // replaced - it has no owner and no upgrade path - so a second one is deployed
+  // beside the first and the first keeps launching nothing while its tokens go
+  // on trading. Reading only the newest here would assert the board against a
+  // number that leaves earlier launches out, and the assertion would then pass
+  // on precisely the bug it exists to catch.
+  //
+  // ANY Portal failing gives up the whole verdict rather than summing the rest:
+  // a short expected total compared against a short board agrees for the wrong
+  // reason.
+  let launched: number | null = 0;
+  const client = createPublicClient({chain: arc, transport: http()});
+  for (const portal of ARK_PORTALS) {
+    try {
+      launched += Number(
+        await client.readContract({
+          address: portal,
+          abi: parseAbi(["function tokenCount() view returns (uint256)"]),
+          functionName: "tokenCount",
+        }),
+      );
+    } catch {
+      launched = null;
+      break;
+    }
   }
 
-  // No verdict is available when we cannot read the Portal either: the board is
+  // No verdict is available when we cannot read a Portal either: the board is
   // entitled to render "could not reach the chain", and this run cannot tell
   // that apart from a board that lost its cards. Skipping says so; asserting
   // either way here would be guessing.
   if (launched === null) {
-    return t.skip(`could not read ArgusPortal ${ARK_PORTAL}.tokenCount(); no verdict possible`);
+    return t.skip(
+      `could not read tokenCount() on all of ${ARK_PORTALS.join(", ")}; no verdict possible`,
+    );
   }
 
   // The load-bearing assertion of the empty case, and the one no wording can
@@ -994,28 +1011,38 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
 
   // Read-only. ArgusPortal.allTokens is a public array, so index 0 reverts when
   // nothing has launched.
+  //
+  // EVERY Portal is tried, oldest last, and the first launch found wins. The
+  // token this exercises today - ARGUS - sits on the FIRST Portal, which stops
+  // being the newest the moment a second one is deployed. Asking only the newest
+  // would skip this test on the day the second Portal ships and go on skipping
+  // it, reporting green while the one page that renders a real launch went
+  // uncovered.
   let launched: string | null = null;
-  try {
-    const client = createPublicClient({chain: arc, transport: http()});
-    launched = await client.readContract({
-      address: ARK_PORTAL,
-      abi: parseAbi(["function allTokens(uint256) view returns (address)"]),
-      functionName: "allTokens",
-      args: [0n],
-    });
-  } catch {
-    launched = null;
+  const client = createPublicClient({chain: arc, transport: http()});
+  for (const portal of ARK_PORTALS) {
+    try {
+      launched = await client.readContract({
+        address: portal,
+        abi: parseAbi(["function allTokens(uint256) view returns (address)"]),
+        functionName: "allTokens",
+        args: [0n],
+      });
+      if (launched) break;
+    } catch {
+      launched = null;
+    }
   }
 
   if (!launched) {
-    // Not a failure, and the message is the point: as of writing, ArgusPortal at
-    // ARK_PORTAL has launched zero tokens, so the `ok` branch of
-    // /token/[address] - the one that renders market cap, taxes, dividends and
-    // the fee-claim card, the page the operator will look at on launch day -
-    // has never been rendered against a real launch by anything, including
-    // this file. This test starts running by itself the moment that changes.
+    // Not a failure, and the message is the point: if no Portal in the list has
+    // launched anything, the `ok` branch of /token/[address] - the one that
+    // renders market cap, taxes, dividends and the fee-claim card, the page the
+    // operator will look at on launch day - has never been rendered against a
+    // real launch by anything, including this file. This test starts running by
+    // itself the moment that changes.
     return t.skip(
-      `ArgusPortal ${ARK_PORTAL} has no launches yet (or the Arc RPC is ` +
+      `no Portal in ${ARK_PORTALS.join(", ")} reports a launch (or the Arc RPC is ` +
         `unreachable), so the live token page cannot be exercised.`,
     );
   }
@@ -1038,7 +1065,12 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
   // It arms itself the moment one exists - and the first one that does, ARGUS,
   // is bonded. Asserting the old label would have failed on the very launch
   // this test was written to start guarding.
-  for (const stat of ["Market cap", "Liquidity", "Supply", "Burned", "Taxes"]) {
+  // "Supply" is out too, and for a different reason from the bond milestone.
+  // Every Argus launch mints the same 1,000,000,000, so the figure was identical
+  // on every token page - and once the headline became a market cap rather than
+  // a price, the cap already contained it. The burn percentage names its own
+  // denominator, so nothing left on the row needs it printed alongside.
+  for (const stat of ["Market cap", "Liquidity", "Burned", "Taxes"]) {
     assert.ok(v.includes(stat), `the live token page is missing its "${stat}" stat`);
   }
   // Fee claiming is half of what the operator asked to be sure about, and the
