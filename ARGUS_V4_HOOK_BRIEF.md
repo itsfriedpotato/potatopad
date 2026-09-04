@@ -117,6 +117,32 @@ pressure this migration exists to remove.
 
 ---
 
+## Scope: this brief is the fee mechanism, not the integration
+
+**Read this before estimating.** Everything above concerns the hook — how a fee is
+taken. That is roughly a third of moving Argus to V4. The rest is not designed here and
+is mostly frontend and indexer work:
+
+| Area | Today (V3) | On V4 | Status |
+|---|---|---|---|
+| Fee mechanism | transfer tax + `swapBack()` crank | hook, `afterSwapReturnsDelta` | **this brief** |
+| Pool creation + LP mint | `IUniswapV3Factory` + NFT position | PositionManager, `modifyLiquidities` | **not started** — PositionManager not even located on Arc |
+| Trading path | `exactInputSingle` on SwapRouter02 | UniversalRouter + Permit2 + encoded `PoolKey` | not started |
+| Reading pool state | `slot0()` on a pool address — **14 files** | `extsload` / StateView, keyed by `bytes32` pool id | not started |
+| Price series + charts | replays `Swap` logs from a pool address | `Swap` emitted by the singleton, keyed by pool id | not started |
+| Keeper (`sweep.mjs`) | targets V3 pools | new sweep against the escrow | partial reuse |
+
+The structural change underneath all of that: **a V4 pool is not a contract.** There is
+no address to point at, no `slot0()` to call, no per-pool log source. A pool is a
+`bytes32` id derived from its `PoolKey`, and everything lives in the singleton.
+**16 files** in `ark-web` currently pass a pool address around; every one of them changes
+shape.
+
+None of this is hard. It is just considerably more than the hook, and the hook is the
+part that looks like the whole job from the outside.
+
+---
+
 ## Open, before committing
 
 - **[unverified]** No V4 **PositionManager**, **Permit2** or **StateView** found on Arc
