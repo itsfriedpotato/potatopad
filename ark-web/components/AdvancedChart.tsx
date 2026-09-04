@@ -62,15 +62,16 @@ const LIBRARY_PATH = "/charting_library/";
 /// output and this file has to survive a fresh checkout.
 const CHROME_CSS = "/charting-library-chrome.css";
 
-/// Where the library comes from, printed at the user rather than logged, for
-/// the one case where it is genuinely absent. public/charting_library/ is
-/// gitignored (26MB of vendored third-party build output), so a fresh checkout
-/// has this component and not the thing it drives. A blank box would send
-/// whoever hits it looking for a bug in this file.
-const LIBRARY_PROVENANCE =
-  "The TradingView Charting Library is not being served from /charting_library/. " +
-  "It is vendored from the sibling not.trade project and kept out of git for size, " +
-  "so a fresh checkout has to copy public/charting_library/ in before this chart can render.";
+/// Where the library comes from. NOT rendered any more - see the no-library
+/// branch below - because being gitignored means `railway up` never uploads it
+/// and the deployed site 404s on /charting_library/charting_library.js, so the
+/// "fresh checkout" this text describes is in fact every production visit.
+/// Kept as the answer to "where did the chart library go", for a developer.
+/// It is vendored from the sibling not.trade project and kept out of git for
+/// size - 26MB of third-party build output - so a fresh checkout has this
+/// component and not the thing it drives, and so does every deploy. Copy
+/// public/charting_library/ in by hand if you want the TradingView surface
+/// back, and change ark-web/.dockerignore and the .gitignore entry with it.
 
 /// How long to wait for `window.TradingView` before calling the library absent.
 /// Generous, because it is 26MB over whatever connection the visitor has, and
@@ -804,12 +805,22 @@ export function AdvancedChart({
   }
 
   if (phase.kind === "no-library") {
-    return (
-      <>
-        <Notice>{LIBRARY_PROVENANCE}</Notice>
-        <PriceSeriesChart points={points} symbol={symbol} explorerUrl={explorerUrl} />
-      </>
-    );
+    // NO NOTICE. This used to print LIBRARY_PROVENANCE at the visitor, on the
+    // reasoning that a blank box would send whoever hit it looking for a bug in
+    // this file. That reasoning was right about a fresh checkout and wrong about
+    // production, where it turns out to be the ONLY state: public/charting_library
+    // is gitignored, `railway up` honours .gitignore, so the library has never
+    // been uploaded and /charting_library/charting_library.js is a 404 on the
+    // deployed site. Every visitor to an Arc token page was reading a paragraph
+    // about a git checkout.
+    //
+    // The fallback is not a degraded chart either, which is what makes silence
+    // honest rather than convenient: PriceSeriesChart replays the pool's own
+    // Swap logs, so every point is a price that actually printed, with exact
+    // timestamps and a scrubbable readout. Falling back to it costs the visitor
+    // nothing they can name. The provenance is still recorded above, for the
+    // developer who wonders where the library went.
+    return <PriceSeriesChart points={points} symbol={symbol} explorerUrl={explorerUrl} />;
   }
 
   if (phase.kind === "no-render") {

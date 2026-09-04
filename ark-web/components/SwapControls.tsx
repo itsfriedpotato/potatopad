@@ -149,19 +149,53 @@ export function AmountField({
             $
           </span>
         )}
-        <input
-          ref={inputRef ?? fallback}
-          value={amount}
-          // Filtered rather than type="number": a number input lets a scroll
-          // wheel silently change an amount, which is unforgivable here. The
-          // second replace drops every dot after the first, so "1.2.3" cannot
-          // reach parseUnits and become a silent 0.
-          onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"))}
-          inputMode="decimal"
-          placeholder="0"
-          size={Math.max(1, Math.min(amount.length || 1, 12))}
-          className={`w-auto max-w-full border-none bg-transparent p-0 text-left font-display leading-none tabular-nums text-cream caret-gold outline-none placeholder:text-muted/30 focus:outline-none focus-visible:outline-none ${digits}`}
-        />
+        {/* THE INPUT IS SIZED BY A COPY OF ITS OWN TEXT, not by the `size`
+            attribute. `size` counts AVERAGE CHARACTER WIDTHS, which is a
+            fiction in a proportional serif: the box came out far wider than
+            the digits it held, `text-left` pinned them to its left edge, and
+            the ticker was pushed to the far right. The row was centred the
+            whole time - its contents were not, which is why "11111" sat hard
+            left with "BEAN..." hard right and a hole between them.
+
+            A one-cell grid with an invisible sizer solves it exactly and with
+            no measuring code: the cell takes the width of the widest child,
+            the sizer is the same string in the same font, and the input
+            stretches to it. Both carry `tabular-nums` and the same size class,
+            so the two can never disagree about how wide a digit is.
+
+            `whitespace-pre` on the sizer, because a trailing "1." is a real
+            intermediate state while typing and collapsing its space would make
+            the field jump by a character. `|| "0"` matches the placeholder, so
+            an empty field is exactly as wide as the zero it shows. */}
+        <span className="grid max-w-full">
+          <span
+            aria-hidden
+            className={`invisible col-start-1 row-start-1 whitespace-pre font-display leading-none tabular-nums ${digits}`}
+          >
+            {amount || "0"}
+          </span>
+          <input
+            ref={inputRef ?? fallback}
+            value={amount}
+            // Filtered rather than type="number": a number input lets a scroll
+            // wheel silently change an amount, which is unforgivable here. The
+            // second replace drops every dot after the first, so "1.2.3" cannot
+            // reach parseUnits and become a silent 0.
+            onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"))}
+            inputMode="decimal"
+            placeholder="0"
+            // size={1}, and it is doing the opposite of what `size` usually
+            // does. An input with no `size` defaults to TWENTY characters of
+            // intrinsic width, and a grid track sized to its contents takes the
+            // widest of them - so the sizer beside it was ignored and the field
+            // stayed 268px whatever was typed. One character makes the input's
+            // own contribution negligible and hands the width to the sizer,
+            // which is the only thing here that knows how wide the text really
+            // is. `w-full` then stretches it back across whatever the sizer won.
+            size={1}
+            className={`col-start-1 row-start-1 w-full min-w-0 border-none bg-transparent p-0 text-center font-display leading-none tabular-nums text-cream caret-gold outline-none placeholder:text-muted/30 focus:outline-none focus-visible:outline-none ${digits}`}
+          />
+        </span>
         {!buying && (
           <span
             aria-hidden
