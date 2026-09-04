@@ -1,0 +1,43 @@
+import Link from "next/link";
+import {RANGES, type RangeKey} from "@/lib/priceSeries";
+
+/// The chart's range picker.
+///
+/// LINKS, NOT BUTTONS, and that is the design rather than a shortcut. The chart
+/// is server-rendered: the walk decodes one pool's Swap logs with the pool
+/// address and its decimals, none of which the browser has or should be sent.
+/// Making this a client control would mean shipping that whole decode to the
+/// browser to obtain a picture the server already draws. As links the range
+/// lives in the URL instead, which also makes a range shareable and reloadable,
+/// and lets the page cache do its job across visitors asking for the same one.
+///
+/// `scroll={false}` because the picker sits mid-page. Next scrolls to the top on
+/// navigation by default, so without it choosing "7d" would answer by throwing
+/// the reader back to the header they had scrolled past.
+export function ChartRange({current}: {current: RangeKey}) {
+  return (
+    // A radiogroup rather than a nav: these are one setting with three values,
+    // and a screen reader announcing "3 links" says less than "6h, 1 of 3,
+    // selected".
+    <div role="radiogroup" aria-label="Chart range" className="flex items-center gap-1">
+      {RANGES.map((r) => {
+        const on = r.key === current;
+        return (
+          <Link
+            key={r.key}
+            href={`?range=${r.key}`}
+            scroll={false}
+            replace
+            role="radio"
+            aria-checked={on}
+            className={`rounded-[4px] px-2.5 py-1 text-[11px] uppercase tracking-[0.08em] transition-colors duration-150 ${
+              on ? "bg-gold-lo text-gold-hi" : "text-muted hover:text-bone"
+            }`}
+          >
+            {r.label}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}

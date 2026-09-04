@@ -6,7 +6,8 @@ import {FeeClaimCard} from "@/components/FeeClaimCard";
 import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
-import {WINDOW_HOURS, buildPriceSeries} from "@/lib/priceSeries";
+import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
+import {ChartRange} from "./ChartRange";
 import {CopyAddress} from "./CopyAddress";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
@@ -142,9 +143,10 @@ function Card({className = "", children}: {className?: string; children: React.R
  * an emptiness the contract guarantees. Only the fourth state charts.
  * -------------------------------------------------------------------------- */
 
-/// Named once. The chart repeats it in its own header row from the same
-/// constant, so the card and the line can never disagree about their range.
-const WINDOW_LABEL = `Last ${WINDOW_HOURS} hours`;
+/// The window is no longer one constant: a reader picks it, so it travels as a
+/// {RANGES} entry from the URL down to the chart. The label still comes from
+/// that single entry, so the card and the line still cannot disagree about
+/// which range they are showing.
 
 /// The card's heading, and it NAMES THE DENOMINATION rather than the card.
 ///
@@ -157,8 +159,22 @@ const WINDOW_LABEL = `Last ${WINDOW_HOURS} hours`;
 /// No justify-between any more: with the eyebrow gone this row has one child,
 /// and a flex container that distributes a single item is a leftover rather
 /// than a layout.
-function PriceHead({title}: {title: string}) {
-  return <h2 className="mb-5 font-display text-[19px] leading-none text-bone">{title}</h2>;
+function PriceHead({title, children}: {title: string; children?: React.ReactNode}) {
+  // justify-between is BACK, and only because the row has two children again.
+  // It was removed when the "Replayed from swaps" eyebrow was cut as noise and a
+  // flex container distributing one item became a leftover. The range control is
+  // not an eyebrow: it is the one thing on this card a reader can operate, so it
+  // earns the position the eyebrow did not.
+  //
+  // items-end, not items-center: the heading is 19px display and the buttons are
+  // 11px, and centring them leaves the small text floating off the heading's
+  // baseline.
+  return (
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+      <h2 className="font-display text-[19px] leading-none text-bone">{title}</h2>
+      {children}
+    </div>
+  );
 }
 
 /// The supply the chart denominates its money in, or null.
@@ -211,6 +227,9 @@ async function PriceLine(props: {
   /// Null only when the supply was unreadable or zero; the chart then labels its
   /// money as a price instead of inventing a cap. See capSupply.
   supply: {totalSupply: string; decimals: number} | null;
+  /// The chosen {RANGES} entry. Carries both the walk's depth and the words the
+  /// chart prints for it, so the picture and its label come from one object.
+  range: (typeof RANGES)[number];
 }) {
   // `usdcIsToken0`, and the negation is the whole reason this argument is named
   // for USDC rather than for the token. setMainPool has already checked the pool
@@ -223,13 +242,14 @@ async function PriceLine(props: {
     pool: props.pool,
     usdcIsToken0: !props.tokenIsToken0,
     decimals: props.decimals,
+    windowBlocks: props.range.blocks,
   });
   return (
     <PriceSeriesChart
       points={series.points}
       symbol={props.symbol}
       supply={props.supply ?? undefined}
-      windowLabel={WINDOW_LABEL}
+      windowLabel={props.range.windowLabel}
       provenance="replay"
       breakAfter={series.breakAfter}
       pagesTotal={series.pagesTotal}
@@ -239,7 +259,7 @@ async function PriceLine(props: {
   );
 }
 
-function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
+function PriceCard({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
   const pool = read.poolRead;
   // One decision, used twice: it picks the heading AND the denomination the
   // chart labels its money in. Deriving the two separately is how a card ends up
@@ -286,8 +306,18 @@ function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
 
   return (
     <>
-      <PriceHead title={title} />
+      {/* The control sits ONLY here. The three branches above are "could not
+          read the pool", "no pool" and "nothing has traded yet", and none of
+          them has anything to range over - offering 6h/1d/7d beside "no pool"
+          would be three buttons that all redraw the same sentence. */}
+      <PriceHead title={title}>
+        <ChartRange current={range.key} />
+      </PriceHead>
       <Suspense
+        // Keyed by the range so a change re-suspends and shows the reading
+        // notice. Without it React keeps the resolved boundary mounted and the
+        // old line sits there, unlabelled and wrong, for the whole of the walk.
+        key={range.key}
         fallback={
           <div className="grid min-h-[233px] place-items-center rounded-[8px] border border-line bg-nav px-5 py-6">
             <p className="text-[13px] text-muted">Reading {read.symbol} trades from Arc&#8230;</p>
@@ -295,6 +325,7 @@ function PriceCard({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
         }
       >
         <PriceLine
+          range={range}
           supply={supply}
           pool={pool.pool}
           tokenIsToken0={pool.tokenIsToken0}
@@ -437,18 +468,27 @@ function NotAnArkLaunch({address}: {address: string}) {
 
 /* ---------------------------------- page ---------------------------------- */
 
-export default async function TokenPage({params}: {params: Promise<{address: string}>}) {
+export default async function TokenPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{address: string}>;
+  /// `?range=`. A URL parameter, so its value is whatever a visitor typed;
+  /// rangeFor falls back to 1d rather than throwing on anything else.
+  searchParams: Promise<{range?: string}>;
+}) {
   const {address} = await params;
+  const range = rangeFor((await searchParams).range);
   const read = await readToken(address);
 
   if (read.kind === "bad-address") return <NotAnAddress />;
   if (read.kind === "unreadable") return <Unreadable address={address} />;
   if (read.kind === "not-a-launch") return <NotAnArkLaunch address={read.address} />;
 
-  return <ArkLaunch read={read} />;
+  return <ArkLaunch read={read} range={range} />;
 }
 
-function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
+function ArkLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
   const symbol = read.symbol || "?";
   const name = read.name || symbol;
   const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
@@ -693,7 +733,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
             own; these do. Delete either and it returns. */}
         <div className="grid min-w-0 gap-6">
           <Card className="min-w-0">
-            <PriceCard read={read} />
+            <PriceCard read={read} range={range} />
           </Card>
 
           <Card>

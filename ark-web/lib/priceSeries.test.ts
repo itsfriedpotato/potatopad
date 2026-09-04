@@ -15,11 +15,13 @@ import {describe, it} from "node:test";
 
 import {
   PAGE_BLOCKS,
+  RANGES,
   WINDOW_BLOCKS,
   WINDOW_HOURS,
   computeBreaks,
   mergeGaps,
   pagesFor,
+  rangeFor,
   type Gap,
 } from "./priceSeries";
 import {BLOCK_SECONDS} from "./candles";
@@ -155,5 +157,40 @@ describe("computeBreaks", () => {
     // exist.
     assert.deepEqual(computeBreaks(pts(100), [{fromBlock: 1, toBlock: 99_999}]), []);
     assert.deepEqual(computeBreaks([], [{fromBlock: 1, toBlock: 99_999}]), []);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ranges
+// ---------------------------------------------------------------------------
+
+describe("ranges", () => {
+
+  it("rangeFor falls back to 1d rather than throwing on URL input", () => {
+    // `?range=` is in the URL, so the value is whatever a visitor typed - or what
+    // a crawler invented. None of these may take the page down.
+    for (const bad of [undefined, "", "1y", "30d", "../../etc", "6H", "1e9"]) {
+      assert.equal(rangeFor(bad).key, "1d", `${String(bad)} should fall back to 1d`);
+    }
+    for (const good of ["6h", "1d", "7d"] as const) {
+      assert.equal(rangeFor(good).key, good);
+    }
+  });
+
+  it("no range costs more log requests than the endpoints will bear", () => {
+    // The bound this file exists to defend. A page is PAGE_BLOCKS because Arc
+    // refuses a wider eth_getLogs, batching is refused outright, and the walk runs
+    // 3 at a time, so a window's cost is linear in its depth. 7d is ~133 pages;
+    // a year would be ~6,900, which does not even fit the 2,000-page cache and so
+    // would pay in full on every single reload.
+    for (const r of RANGES) {
+      const pages = Number(r.blocks / PAGE_BLOCKS);
+      assert.ok(pages <= 200, `${r.key} walks ${pages} pages, which is past what this design serves`);
+    }
+  });
+
+  it("every range carries its own label, so the chart cannot mislabel its window", () => {
+    const labels = new Set(RANGES.map((r) => r.windowLabel));
+    assert.equal(labels.size, RANGES.length, "two ranges share a label and one of them is a lie");
   });
 });

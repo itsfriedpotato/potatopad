@@ -71,6 +71,51 @@ export const WINDOW_BLOCKS = 170_000n;
 /// cadence so the two cannot drift apart silently.
 export const WINDOW_HOURS = Math.round((Number(WINDOW_BLOCKS) * BLOCK_SECONDS) / 3_600);
 
+/// The ranges a reader may ask for, and the reason the list stops where it does.
+///
+/// EVERY ENTRY COSTS eth_getLogs REQUESTS, and the arithmetic is not close. A
+/// page is {PAGE_BLOCKS} blocks because Arc refuses a wider one, Arc mines about
+/// 170,000 blocks a day, and {CONCURRENCY} is 3 because the endpoints rate-limit
+/// hard and JSON-RPC batching is refused outright ("batch disabled for this
+/// project"). So a window costs about 19 requests per day of it, walked three at
+/// a time:
+///
+///   6h    5 pages     2 rounds
+///   1d   19 pages     7 rounds
+///   7d  133 pages    45 rounds
+///  30d  567 pages   189 rounds
+///   1y 6900 pages  2300 rounds
+///
+/// 30d AND 1y ARE NOT HERE, and it is not a matter of patience. The page cache
+/// holds {PAGE_CACHE_MAX} = 2,000 pages across every token the process has
+/// served, so a year of one pool does not fit in it even alone: the walk would
+/// evict its own earlier pages before finishing, cache nothing, and pay the full
+/// 6,900 requests again on the next reload. 30d fits about three tokens before
+/// it starts thrashing, at half a minute of server render each.
+///
+/// The honest fix for those two is a STORED series - an indexer that writes
+/// candles once and reads them back in one query - not a wider walk. Adding them
+/// here as "the same endpoint with a bigger from/to" would ship a button that
+/// times out, or quietly serves a chart with most of its window hatched as
+/// unread, which is the failure this component was built to stop telling.
+///
+/// A coarser resolution does NOT help and is the obvious wrong idea: the cap is
+/// on BLOCKS SCANNED, not on rows returned, so an hourly chart of a year reads
+/// exactly as many logs as a minute one.
+export const RANGES = [
+  {key: "6h", label: "6h", windowLabel: "Last 6 hours", blocks: 42_500n},
+  {key: "1d", label: "1d", windowLabel: `Last ${WINDOW_HOURS} hours`, blocks: WINDOW_BLOCKS},
+  {key: "7d", label: "7d", windowLabel: "Last 7 days", blocks: WINDOW_BLOCKS * 7n},
+] as const;
+
+export type RangeKey = (typeof RANGES)[number]["key"];
+
+/// The default is 1d, and an unknown key falls back to it rather than throwing.
+/// `?range=` is in the URL, so its value is whatever a visitor typed.
+export function rangeFor(key: string | undefined): (typeof RANGES)[number] {
+  return RANGES.find((r) => r.key === key) ?? RANGES[1];
+}
+
 /// Parallel eth_getLogs calls. Three is the candle route's number and its
 /// measurement: twelve pool-filtered pages at this concurrency completed in
 /// 401ms, and higher spends a rate-limited endpoint's goodwill on tenths of a
@@ -365,6 +410,10 @@ export async function buildPriceSeries(opts: {
   pool: string;
   usdcIsToken0: boolean;
   decimals: number;
+  /// How far back to walk. Defaults to {WINDOW_BLOCKS}, the 24 hours this
+  /// function served when the window was fixed. See {RANGES} for what a caller
+  /// may pass and why the list is short.
+  windowBlocks?: bigint;
 }): Promise<PriceSeries> {
   const stats: Stats = {rpcCalls: 0};
   const pool = opts.pool.toLowerCase();
@@ -388,7 +437,8 @@ export async function buildPriceSeries(opts: {
     return empty();
   }
 
-  const fromBlock = head > WINDOW_BLOCKS ? head - WINDOW_BLOCKS : 0n;
+  const window = opts.windowBlocks ?? WINDOW_BLOCKS;
+  const fromBlock = head > window ? head - window : 0n;
   const pages = pagesFor(fromBlock, head);
 
   const results: RangeResult[] = new Array(pages.length);
