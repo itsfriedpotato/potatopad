@@ -175,9 +175,18 @@ export function BoardControls({
                 THE WHOLE LADDER FOLLOWS FROM ONE CONSTRAINT, which is that the
                 money row must hold a price without it spilling. The track is
                 about (column - 53) / 2 once the border, the p-4 and the gap-x-3
-                are taken out, and the widest realistic price - a sub-cent token
-                at "$0.000012345" - needs 103.5px at 14px and 96.1 at the 13px
-                the xl step drops to. So a column has to reach roughly 260.
+                are taken out.
+
+                WHAT THE PRICE ACTUALLY COSTS comes from lib/arc.ts's
+                formatTokenPrice, not from a guessed string, and reading it is
+                what set these numbers. Under a dollar it prints four SIGNIFICANT
+                digits after the leading zeros, so it pads: this pad's own
+                opening price, $2,500 FDV over 1,000,000,000 tokens, is not the
+                ten characters "$0.0000025" but the twelve of "$0.000002500".
+                That is day one of every launch, so twelve characters is the
+                COMMON case rather than a worst case. Each further 10x down adds
+                one: 13 characters at a $250 FDV, 14 at $25, 15 at $2.50. At 14px
+                those cost 103.5, 112.6, 121.7 and 130.7px.
 
                 FIVE ACROSS CAN NEVER REACH IT. The container caps at
                 max-w-[1180px], so lg:grid-cols-5 gives a 207px column and a 77px
@@ -190,16 +199,36 @@ export function BoardControls({
                 all of it, because one card in a five-column grid still only
                 gets one column.
 
-                Measured margins, track minus need, at each tier's boundaries:
-                2-up +9.5 at 640 and +41.5 at 768; 3-up +21.5 at 1024 and +47.5
-                at 1180; 4-up +8.9 at 1280 and at 1920. Four is the widest that
-                ever clears, and it only clears because the container caps at
-                1180 before the font drops at 1280, so it never holds a 14px
-                value. Nothing here fires above 1536: the last step is xl, there
-                is deliberately no 2xl - app/globals.css says the first one added
+                THERE IS NO xl STEP, and that is the one tier that was measured
+                and then rejected. A fourth column at xl gives a 105px track, and
+                against the 13px the value drops to there it holds the opening
+                price by +8.9 but a token 10x below it by +0.5 - half a pixel -
+                and breaks outright at 14 characters, -8.0. Three columns at xl
+                give 151px and hold the same strings by +54.9, +46.5 and +38.0.
+                Since the container caps at 1180, lg and xl would then be the
+                same three columns, so the xl step is not written at all rather
+                than written to repeat lg.
+
+                Measured margins against the opening price, track minus need:
+                1-up +17.5 at 320; 2-up +9.5 at 640 and +41.5 at 768; 3-up +21.5
+                at 1024, +47.5 at 1180, and +54.9 from 1280 up once the font
+                drops to 13px.
+
+                WHAT THIS LADDER DOES NOT BUY, so nobody reads it as solved: it
+                is safe to 13 characters and not to 14. At 14 the floors are the
+                NARROW tiers, not the wide ones - 640 goes to -8.7 and even 1-up
+                at 320 to -0.7 - because the money row splits the card 50/50 and
+                the price only ever gets half of it. Columns buy about one
+                character; they cannot buy more. Closing it properly means
+                letting that row wrap BETWEEN its two columns on a narrow card,
+                which keeps each number atomic, rather than taking columns off
+                the board.
+
+                Nothing here fires above 1536: the last step is lg, there is
+                deliberately no 2xl - app/globals.css says the first one added
                 silently breaks the 1600 zoom step - and the zoom ladder above
                 that magnifies this layout rather than reflowing it. */}
-            <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+            <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
               {pageRows.map((row) => (
                 <li key={row.address}>{cards[row.address]}</li>
               ))}
