@@ -280,7 +280,11 @@ contract ArgusTaxProcessor is IArgusTaxProcessor, ReentrancyGuard {
             creatorBucket -= creatorAmt;
             claimable[creatorWallet] += creatorAmt;
             totalClaimable += creatorAmt;
-            emit PayoutParked(creatorWallet, creatorAmt);
+            // CreatorFeeAccrued, NOT PayoutParked. Both land the money in the
+            // same mapping, but PayoutParked means "a push failed" and monitors
+            // treat it as one - so emitting it on the happy path would alert on
+            // every healthy dispatch of every claim-based launch, forever.
+            emit CreatorFeeAccrued(creatorWallet, creatorAmt, totalClaimable);
         }
 
         // 2. dividends
@@ -355,6 +359,23 @@ contract ArgusTaxProcessor is IArgusTaxProcessor, ReentrancyGuard {
     ///      blocklisted address can still SIGN; it just cannot receive.
     function claimTo(address destination) external nonReentrant returns (uint256 amountNative18) {
         if (destination == address(0)) revert ArgusErrors.ZeroAddress();
+        // AND NOT THIS CONTRACT, which is a footgun rather than a theoretical
+        // one now that every creator has a standing parked balance to redirect.
+        //
+        // `receive()` here is an empty payable that deliberately accepts stray
+        // native without treating it as tax, so `claimTo(processor)` SUCCEEDS.
+        // The money never leaves, `claimable` is zeroed and `totalClaimable` is
+        // decremented, and the balance lands in the gap {untrackedNative18}
+        // reports - held by a contract with no owner, no sweep and no path back.
+        // The caller destroys their own fees, permanently, in one call that
+        // returns success.
+        //
+        // Rejected rather than made recoverable: a recovery function is a
+        // privileged mover of other people's money, which is the thing this
+        // contract's whole shape refuses. Any OTHER destination stays the
+        // caller's business, including a wrong one - this is the single case
+        // where the contract itself swallows the value.
+        if (destination == address(this)) revert ArgusErrors.ZeroAddress();
 
         amountNative18 = claimable[msg.sender];
         if (amountNative18 == 0) revert NothingToClaim();

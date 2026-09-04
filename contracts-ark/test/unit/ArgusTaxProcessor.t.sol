@@ -665,6 +665,16 @@ contract ArgusTaxProcessorTest is Test {
         assertEq(_creatorHolding(), 475 ether);
     }
 
+    /// @dev RENAMED IN SPIRIT: there is no longer a creator push that can fail,
+    ///      so a creator wallet that rejects native is no longer a failure case
+    ///      at dispatch time at all - it accrues exactly like any other. The
+    ///      rejection only surfaces later, at {claim}, which
+    ///      {test_Claim_RevertsWhenTheRecipientStillCannotBePaid} covers.
+    ///
+    ///      That is a real improvement worth pinning: under the old push, a
+    ///      creator whose wallet could not receive generated a PayoutParked
+    ///      soft-failure on every single dispatch. Now their income is simply
+    ///      normal until they come to collect it.
     function test_Dispatch_CreatorFailureParksAndTheRestStillGoOut() public {
         RejectingWallet blocked = new RejectingWallet();
         ArgusTaxProcessor p = _deploy(address(tracker), address(blocked), treasury, FEE_BPS, 5000, 3000, 2000);
@@ -672,8 +682,10 @@ contract ArgusTaxProcessorTest is Test {
         vm.deal(address(this), 1_000 ether);
         p.processTax{value: 1_000 ether}();
 
+        // The HAPPY-PATH event, not the failure one - even though this wallet
+        // genuinely cannot receive. Nothing was attempted, so nothing failed.
         vm.expectEmit(true, false, false, true, address(p));
-        emit IArgusTaxProcessor.PayoutParked(address(blocked), 475 ether);
+        emit IArgusTaxProcessor.CreatorFeeAccrued(address(blocked), 475 ether, 475 ether);
         p.dispatch();
 
         assertEq(p.claimable(address(blocked)), 475 ether);
@@ -900,6 +912,42 @@ contract ArgusTaxProcessorTest is Test {
 
         assertEq(creator.balance, 475 ether, "the creator was not paid");
         assertEq(stranger.balance, strangerBefore, "the caller took the money");
+    }
+
+    /// @notice A creator cannot redirect their parked fees INTO the processor.
+    ///
+    /// @dev Found by audit, and it is a real destruction path rather than a
+    ///      theoretical one. `receive()` is an empty payable that accepts stray
+    ///      native on purpose, so the transfer SUCCEEDS: `claimable` is zeroed,
+    ///      `totalClaimable` is decremented, and the value lands in the gap
+    ///      {untrackedNative18} reports - inside a contract with no owner, no
+    ///      sweep, and no way back. The call returns success while permanently
+    ///      destroying the caller's own money.
+    ///
+    ///      It only became reachable-in-practice when the creator's slice
+    ///      started parking: before that, `claimable` was an
+    ///      almost-never-populated failure path.
+    function test_ClaimTo_CannotSendParkedFundsIntoTheProcessorItself() public {
+        _graduate(true, 1, 1);
+        _pay(1_000 ether);
+        processor.dispatch();
+        assertEq(processor.claimable(creator), 475 ether, "premise: the creator has a parked balance");
+
+        vm.prank(creator);
+        vm.expectRevert(ArgusErrors.ZeroAddress.selector);
+        processor.claimTo(address(processor));
+
+        // Nothing moved and nothing was forgotten.
+        assertEq(processor.claimable(creator), 475 ether, "the parked balance was consumed");
+        assertEq(processor.totalClaimable(), 475 ether, "the books drifted");
+        assertEq(processor.untrackedNative18(), 0, "value fell out of the accounting");
+
+        // And the legitimate redirect still works.
+        address nominee = address(0xA11CE);
+        vm.prank(creator);
+        assertEq(processor.claimTo(nominee), 475 ether);
+        assertEq(nominee.balance, 475 ether);
+        assertEq(processor.untrackedNative18(), 0);
     }
 
     function test_Claim_RevertsWhenNothingIsParked() public {

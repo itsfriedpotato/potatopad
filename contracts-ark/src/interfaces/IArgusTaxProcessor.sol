@@ -16,7 +16,20 @@ pragma solidity 0.8.24;
 interface IArgusTaxProcessor {
     event TaxReceived(address indexed from, uint256 amountNative18, uint256 feeNative18);
     event Dispatched(uint256 creator, uint256 burn, uint256 dividend, uint256 treasury);
+    /// @notice A push FAILED and the amount was parked for {claim} instead.
+    /// @dev Still means what it always meant: something went wrong at a
+    ///      destination. Monitoring should keep treating it as a soft failure.
     event PayoutParked(address indexed to, uint256 amountNative18);
+
+    /// @notice The creator's slice was credited to {claimable} - the normal,
+    ///         successful outcome of every dispatch on a claim-based launch.
+    /// @dev A SEPARATE EVENT from {PayoutParked}, and the separation is the whole
+    ///      point. Both end with money in `claimable`, but one is a fault and the
+    ///      other is the happy path, and a monitor cannot tell them apart from
+    ///      the state alone. Reusing PayoutParked here would have made every
+    ///      healthy dispatch on every new launch raise a payout-failure alert
+    ///      forever - which is exactly what the keeper's watcher did with it.
+    event CreatorFeeAccrued(address indexed creator, uint256 amountNative18, uint256 totalClaimableNow);
 
     /// @notice Post-graduation inflow, from the token's `swapBack()`.
     function processTax() external payable;
