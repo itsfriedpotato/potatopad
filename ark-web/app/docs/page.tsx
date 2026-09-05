@@ -15,7 +15,7 @@ const CONTENTS = [
   {id: "boarding", label: "Boarding, then graduated"},
   {id: "tax", label: "Tax tokens"},
   {id: "split", label: "Where the tax goes"},
-  {id: "rations", label: "Rations, paid in USDC"},
+  {id: "dividends", label: "Dividends, paid in USDC"},
   {id: "fixed", label: "Fixed at launch"},
 ] as const;
 
@@ -198,10 +198,19 @@ export default function DocsPage() {
               At launch the creator also fixes how the tax is divided. The three shares must add
               up to exactly 100 percent, and the split is public from the first block.
             </p>
+            {/* THE SAME THREE WORDS THE LAUNCH FORM USES, and that is the whole
+                reason they changed. These read "The captain's share", "Ballast"
+                and "Rations" - nautical names from The Ark, which this product
+                is no longer called. The cost was not that they were whimsical:
+                a creator setting the split sees "Creator Funds Wallet",
+                "Buyback and Burn" and "Dividends" on the form, so the docs were
+                teaching three names for three things the product calls
+                something else, and a reader had to work out the mapping before
+                they could follow either one. */}
             <dl className="my-6 space-y-5 border-l border-gold-lo/40 pl-6">
               <div>
                 <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
-                  The captain’s share
+                  Creator funds
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
                   USDC, held for a creator funds wallet named at launch and collected from the
@@ -212,7 +221,7 @@ export default function DocsPage() {
               </div>
               <div>
                 <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
-                  Ballast
+                  Buyback and burn
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
                   USDC spent buying the token back and burning what it buys. Supply goes down and
@@ -222,11 +231,11 @@ export default function DocsPage() {
               </div>
               <div>
                 <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
-                  Rations
+                  Dividends
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
-                  USDC paid out to holders, pro rata to what they hold. This is the share the next
-                  section is about.
+                  USDC paid out to holders, in proportion to what they hold. This is the share the
+                  next section is about.
                 </dd>
               </div>
             </dl>
@@ -237,7 +246,7 @@ export default function DocsPage() {
             </p>
           </Section>
 
-          <Section id="rations" kicker="Five" title="Rations, paid in USDC">
+          <Section id="dividends" kicker="Five" title="Dividends, paid in USDC">
             <p>
               Dividends are paid in USDC, in proportion to your balance at the time each
               distribution lands. You earn only from distributions that happen while you are
@@ -247,8 +256,8 @@ export default function DocsPage() {
             <p>
               Holding is enough. There is no staking, no opt-in, no lockup, and nothing to sign.
               That works because the claim function is permissionless: anyone at all can call it
-              on your behalf and pay the gas, and the USDC still goes to you and only to you. The
-              Ark runs a bot that does this for every holder as soon as what they are owed is
+              on your behalf and pay the gas, and the USDC still goes to you and only to you.
+              Argus runs a bot that does this for every holder as soon as what they are owed is
               worth more than the gas to send it, which is why the money simply appears. If that
               bot ever stops, nothing is lost. Your balance keeps accruing on-chain, and you, or
               anyone feeling generous, can claim it later.
