@@ -1,0 +1,26 @@
+{
+  "range": {
+    "from": 0,
+    "to": 19325000
+  },
+  "total": 941,
+  "byEvent": {
+    "TokenCreated_CONTROL": 226,
+    "Claimed": 60,
+    "PoolExcluded": 3,
+    "ShareUpdated": 651,
+    "Deposited": 1
+  },
+  "trackerEvents": 715,
+  "strandedProbed": 0,
+  "strandedRedistributed": 0,
+  "controlTokenCreated": 226,
+  "controlEmitters": {
+    "0xe18afd444d6e366459279d2caded3eda066a6fa7": 1,
+    "0xcad7ee36ac193bf2eddb7b3e2736c5bdb8269c8b": 195,
+    "0x0f1c7cb26d6cd36bd4189e41947658b39437587a": 1,
+    "0x86f7ac9f0220c0bf4dab337cf029e80fe78d890b": 19,
+    "0x24196cd6e534cfce8f480b53e70809b68ea86f29": 9,
+    "0xbed9880a0ba12722ba4b8791c0b6f8c74338246c": 1
+  }
+}
