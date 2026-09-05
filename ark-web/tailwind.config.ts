@@ -71,7 +71,7 @@ export default {
         loss:    "rgb(var(--loss-rgb) / <alpha-value>)",
       },
       fontFamily: {
-        display: ["var(--font-display)", "Georgia", "serif"],
+        display: ["var(--font-display)", "ui-sans-serif", "system-ui", "sans-serif"],
         sans:    ["var(--font-sans)", "system-ui", "sans-serif"],
       },
       borderRadius: {card: "8px"},

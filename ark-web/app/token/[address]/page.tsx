@@ -376,12 +376,12 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
   const robots = {index: false, follow: false};
   switch (read.kind) {
     case "bad-address":
-      return {title: "Not an address · Argus", description: "That is not a contract address on Arc.", robots};
+      return {title: "Not an address", description: "That is not a contract address on Arc.", robots};
     case "unreadable":
-      return {title: "Could not read this token · Argus", description: "The chain read failed.", robots};
+      return {title: "Could not read this token", description: "The chain read failed.", robots};
     case "not-a-launch":
       return {
-        title: "Not an Argus launch · Argus",
+        title: "Not an Argus launch",
         description: "Argus Portal has no record of launching this token.",
         robots,
       };
@@ -391,7 +391,7 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
       return {
         // Plenty of tokens name themselves after their ticker, and
         // "Architects ($Architects)" reads as a bug rather than a title.
-        title: `${name === symbol ? name : `${name} ($${symbol})`} · Argus`,
+        title: `${name === symbol ? name : `${name} ($${symbol})`}`,
         description: `${name}, launched on Argus. Price, market cap, liquidity and taxes, read from Arc.`,
       };
     }

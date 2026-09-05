@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 export const metadata = {
-  title: "Nothing here to watch | Argus",
+  title: "Nothing here to watch",
 };
 
 /// 404.

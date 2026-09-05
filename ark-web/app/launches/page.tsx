@@ -4,7 +4,7 @@ import {ProgressBar} from "@/components/ProgressBar";
 import {formatCompactUsd} from "@/lib/arc";
 
 export const metadata: Metadata = {
-  title: "Launches | Argus",
+  title: "Launches",
   description: "Every token launched on Argus, boarding and graduated.",
 };
 

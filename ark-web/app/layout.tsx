@@ -1,15 +1,36 @@
 import type {Metadata} from "next";
-import {Inter, Playfair_Display} from "next/font/google";
+import {Geist, Inter} from "next/font/google";
 import "./globals.css";
 import {Nav} from "@/components/Nav";
 import {RiskGate} from "@/components/RiskGate";
 import {WalletProvider} from "@/lib/wallet";
 
-const display = Playfair_Display({subsets: ["latin"], variable: "--font-display", display: "swap"});
+/// THE DISPLAY FACE IS A SANS NOW. It was Playfair Display, a book serif, and
+/// on a page whose headlines are dollar figures that read as a novel rather than
+/// an instrument - "$507.9K" set in a Didone has serifs and a thin/thick stroke
+/// contrast that fight a number a reader is trying to compare against the one
+/// beside it.
+///
+/// Geist rather than more Inter: Inter still carries body text, and a display
+/// face that IS the body face leaves the page with no typographic hierarchy at
+/// all, only size. Geist is a technical grotesque with the numerals this site
+/// actually needs - it ships true tabular figures, so a column of caps lines up
+/// on the decimal instead of shimmering as digits change width under a refresh.
+///
+/// One line to reconsider. Everything downstream is `font-display`, 53 sites,
+/// and the fallback stack in tailwind.config.ts moved with it - it used to end
+/// in Georgia and serif, which would have thrown the whole site back into a book
+/// for the seconds before a webfont loads, and on any device that blocks them.
+const display = Geist({subsets: ["latin"], variable: "--font-display", display: "swap"});
 const sans = Inter({subsets: ["latin"], variable: "--font-sans", display: "swap"});
 
 export const metadata: Metadata = {
-  title: "Argus",
+  /// ONE RULE FOR EVERY TAB. The pages had drifted into three separators -
+  /// "Docs | Argus", "Arc tokens - Argus", "... · Argus" - because each wrote
+  /// its own full string. A template means a page states only its own name and
+  /// cannot get the suffix wrong; `default` is what the root itself uses, since
+  /// a template never applies to the segment that declares it.
+  title: {default: "Argus", template: "%s - Argus"},
   description: "Every idea gets a seat.",
 };
 

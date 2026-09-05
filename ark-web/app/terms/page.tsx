@@ -2,7 +2,7 @@ import type {Metadata} from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Terms | Argus",
+  title: "Terms",
   description:
     "The terms you accept by using Argus: permissionless software, no vetting, no warranty, and what the numbers on this site actually are.",
 };

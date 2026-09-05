@@ -5,7 +5,7 @@ import {TokenIndex, type ArcTokenRow} from "@/components/TokenIndex";
 import {IndexAge} from "@/components/IndexAge";
 
 export const metadata: Metadata = {
-  title: "Arc tokens - Argus",
+  title: "Arc tokens",
   description: "Every token on Arc with a Uniswap v3 pool, by market cap.",
 };
 

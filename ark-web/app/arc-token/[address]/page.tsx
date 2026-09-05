@@ -284,12 +284,12 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
     // never asked for.
     return isAddress(address)
       ? {
-          title: "Token not in the index · Argus",
+          title: "Token not in the index",
           description: "This address has no entry in the Arc token index.",
           robots,
         }
       : {
-          title: "Not an address · Argus",
+          title: "Not an address",
           description: "That is not a contract address on Arc.",
           robots,
         };
@@ -300,7 +300,7 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
   return {
     // Plenty of Arc tokens name themselves after their ticker, and
     // "Architects ($Architects)" reads as a bug rather than a title.
-    title: `${name === symbol ? name : `${name} ($${symbol})`} · Arc token · Argus`,
+    title: `${name === symbol ? name : `${name} ($${symbol})`} - Arc token`,
     description:
       cleanText(token.description, 155) ??
       `${name} on Arc. Price, market cap, liquidity and Uniswap v3 pool, from the Argus token index.`,

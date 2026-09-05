@@ -403,6 +403,10 @@ const toRow = (t: BoardEntry, i: number, buys: LastTrades | null): BoardRow => (
   lastTradeBlock: buys?.byPool.get(t.pool.toLowerCase())?.block ?? null,
 });
 
+/// The board had no metadata of its own, so its tab read plainly "Argus" while
+/// every other page named itself. It is the page people keep open.
+export const metadata = {title: "Board"};
+
 export default async function BoardPage() {
   // Read the Portal, do not invent. This page used to serve ten hardcoded
   // tokens with market caps, 24h changes and GRADUATED seals, and no disclosure

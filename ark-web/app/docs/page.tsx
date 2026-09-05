@@ -1,7 +1,7 @@
 import type {Metadata} from "next";
 
 export const metadata: Metadata = {
-  title: "Docs | Argus",
+  title: "Docs",
   description:
     "How Argus works: boarding, graduation, creator-set taxes, and dividends paid in USDC.",
 };
