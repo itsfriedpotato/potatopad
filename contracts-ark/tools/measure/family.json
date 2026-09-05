@@ -1,0 +1,19 @@
+{
+  "totalLaunches": 226,
+  "byImpl": {
+    "standalone-2331B": 1,
+    "standalone-2181B": 195,
+    "0x122c82cfca7a3a2227285cc21f4522e8f551db3a": 1,
+    "standalone-2520B": 19,
+    "standalone-2687B": 9,
+    "0x59466ac3025285c8b815d7fda9c39271a1c0644f": 1
+  },
+  "argusFamily": [
+    {
+      "token": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "pad": "0x0f1c7cb26d6cd36bd4189e41947658b39437587a",
+      "block": 18819901,
+      "impl": "0x122c82cfca7a3a2227285cc21f4522e8f551db3a"
+    }
+  ]
+}
