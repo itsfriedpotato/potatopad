@@ -67,7 +67,8 @@ export default function PrivacyPage() {
 
           <Section id="browser" kicker="Two" title="What your browser stores">
             <p>
-              One thing: the risk notice acknowledgment, kept in your browser under a key beginning
+              One thing: the acknowledgment from the notice you accept on your first visit, kept in your
+              browser under a key beginning
               with ark:risk. Its value is the timestamp of the moment you pressed Continue, and it
               exists so the notice does not reappear on every page. It stays on your device and is
               never sent to us. Clearing your site data deletes it, and the notice comes back.
@@ -139,7 +140,7 @@ export default function PrivacyPage() {
           <Section id="changes" kicker="Seven" title="Changes">
             <p>
               If this changes, in particular if analytics or any error reporting is ever added, it
-              gets written here first, and a material change re-prompts the risk notice. The{" "}
+              gets written here first, and a material change re-prompts that notice. The{" "}
               <Link href="/terms" className={LINK}>
                 terms
               </Link>{" "}

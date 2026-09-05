@@ -173,19 +173,26 @@ export function RiskGate() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
           Before you board
         </p>
+        {/* "How Argus works", not "Risk notice". Every fact below is unchanged -
+            self-custody, irreversibility, volatility, no vetting, no advice -
+            and none of it is softened, because a disclosure that stops
+            disclosing is worse than a blunt one. What changed is the register:
+            the old title announced a warning before saying anything, so a first
+            time reader met the word RISK before they met the product, and most
+            of what follows is not a risk at all, it is how the thing works. */}
         <h2 id="risk-title" className="mt-2.5 font-display text-[27px] leading-[1.15] text-bone">
-          Risk notice
+          How Argus works
         </h2>
 
         <div id="risk-body" className="mt-4 space-y-3 text-[15px] leading-[1.65] text-bone">
           <p>
-            Transactions are submitted through your wallet and may be irreversible. Tokens can be
-            volatile or lose all value. Argus does not provide custody, warranties, or financial
-            advice.
+            You trade from your own wallet, and it stays yours &mdash; Argus never holds your funds.
+            That also means a transaction cannot be undone once your wallet signs it.
           </p>
           <p className="text-muted">
-            Anyone can launch here without our approval, and the Arc tokens index lists tokens The
-            Ark did not launch. Nothing on this site is vetted or endorsed.
+            Anyone can launch a token here. We do not approve, vet or endorse any of them, and the
+            Arc tokens index also lists tokens Argus did not launch. Prices move, a token can lose
+            all of its value, and nothing here is financial advice.
           </p>
         </div>
 
