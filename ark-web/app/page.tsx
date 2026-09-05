@@ -1,7 +1,6 @@
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
-import {GraduatedSeal} from "@/components/GraduatedSeal";
 import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
 import {launchStage, readBoard, type BoardEntry} from "@/lib/board";
 import {lastBuyLabel, readLastBuys, type LastBuys} from "@/lib/lastTrade";
@@ -169,8 +168,8 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
     // The whole card is one link, per the design system: a board of cards that
     // cannot be opened is not a board. The link wraps rather than overlays, so
     // there is a single tab stop and the accessible name is the card's own
-    // text. It sets no position of its own, which keeps the article the seal's
-    // positioning ancestor and leaves the graduated z-10 working as written.
+    // text. It sets no position of its own, so the article stays its own
+    // positioning context.
     <Link
       href={`/token/${address}`}
       className="block rounded-card focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
@@ -179,24 +178,21 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
         className={[
           "relative rounded-card bg-card p-4 transition-colors duration-[120ms] lg:p-5",
           graduated
-            ? // The gold border and the seal are the entire graduated treatment.
-              // z-10 lifts the card above its later siblings so the overhanging
-              // seal is not painted over by the next card in the row.
-              "z-10 border border-gold"
+            ? // The gold border is now the whole of the graduated treatment.
+              "border border-gold"
             : "border border-line hover:border-gold-lo",
         ].join(" ")}
       >
-        {graduated && (
-          <>
-            <GraduatedSeal uid={address} corner />
-            {/* The seal is decorative once the card says this in text. */}
-            <span className="sr-only">Graduated, this token has left the bonding curve.</span>
-          </>
-        )}
-
-        {/* Right padding on a graduated card keeps a long ticker out from under
-            the seal; truncate is the backstop for one longer than that. */}
-        <div className={`flex items-center gap-3 ${graduated ? "pr-11" : ""}`}>
+        {/* NO SEAL. The card already says "Left the curve" in text, in gold, on
+            its own row, so the corner medallion said the same fact a second
+            time in the one spot on the card that had to reserve space for it.
+            Removing it takes three things with it: the sr-only line that
+            existed only because the seal was decorative, the pr-11 that kept
+            long tickers out from under it, and the z-10 above that lifted the
+            whole card over its siblings so the OVERHANG would not be painted
+            over. The row view keeps its "Graduated" pill: that one is a word
+            where there is no other word, which is the opposite case. */}
+        <div className="flex items-center gap-3">
           {/* The token's own art when it has any, and the two-letter monogram
               disc when it does not. TokenAvatar already owns that fallback,
               including the case where a URL resolves but the image 404s, so the
