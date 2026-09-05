@@ -180,11 +180,25 @@ function TaxClaim({
   );
 }
 
-/// The eyebrow is a CLAIM, not a decoration, so it is a prop with a default
-/// rather than a constant: "LP locked forever" is a statement about an Argus
-/// vault, and there is one state below where this card is looking at a token
-/// that has no Argus vault at all. Pass null there.
-function Shell({eyebrow = "LP locked forever", children}: {eyebrow?: string | null; children: React.ReactNode}) {
+/// The eyebrow is a CLAIM, not a decoration, and the default is now null
+/// because of which way round that cuts.
+///
+/// "LP locked forever" is a statement about a specific Argus vault, and it is
+/// only true once this card has RESOLVED one - `launches(token)` answered by a
+/// Portal in the published list, naming a locker. Three states below reached
+/// this shell without that having happened: still reading, nothing deployed at
+/// the Portal address, and could not reach the network. Each printed the badge
+/// over a paragraph saying the opposite, and the middle two say it in so many
+/// words - "Nothing is deployed at its address yet" under "LP locked forever".
+///
+/// Defaulting to null is the difference between a card that has to REMEMBER to
+/// stay quiet and one that has to EARN the claim. The states that have resolved
+/// a locker pass it explicitly; a state added later and not thought about says
+/// nothing, which is the safe direction for a sentence about somebody being
+/// unable to pull liquidity.
+const LOCKED = "LP locked forever";
+
+function Shell({eyebrow = null, children}: {eyebrow?: string | null; children: React.ReactNode}) {
   return (
     <section className="rounded-card border border-line bg-card p-6">
       <div className="flex items-baseline justify-between gap-3">
@@ -729,7 +743,12 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   const btn = feeButton({view: v, account, yoursNative18, busy});
 
   return (
-    <Shell>
+    // THE ONE STATE THAT HAS EARNED IT. Reaching here means `resolveLaunch`
+    // got an answer from a Portal in the published list and that answer named
+    // a locker, which is what the badge is a claim about. It is passed rather
+    // than defaulted so that the claim and the evidence for it are the same
+    // edit.
+    <Shell eyebrow={LOCKED}>
       {/* THE TAX, FIRST, because on this pad it is the bigger stream by two
           orders of magnitude - measured on a live launch, ~$3,780 of tax against
           ~$32 of pool fees. The card showed only the pool fees until now, so a
