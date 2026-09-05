@@ -1,6 +1,6 @@
 "use client";
 
-import { Sprout } from "lucide-react";
+import { Clock } from "lucide-react";
 import Link from "next/link";
 import { getAddress, isAddress, type Address } from "viem";
 import { formatUsd, shortAddress, timeAgo } from "@/lib/format";
@@ -20,9 +20,9 @@ export interface TokenRow {
   name: string;
   symbol: string;
   creator: Address;
-  /** The planter's profile name. Falls back to their short address when absent. */
+  /** The creator's profile name. Falls back to their short address when absent. */
   creatorName?: string;
-  /** The planter's avatar (ipfs/data URL). Falls back to a gradient circle when absent. */
+  /** The creator's avatar (ipfs/data URL). Falls back to a generated tile when absent. */
   creatorAvatar?: string | null;
   pool: Address;
   /** WETH per whole token (float); null when price is unknown / failed. */
@@ -48,9 +48,9 @@ export interface TokenRow {
   /** unix ms of the latest live-observed buy (pool Swap watch) — drives the
    *  "Recent buys" recency sort and the card's buy flash. */
   lastBuyAt?: number;
-  /** Launched in "Give the Poor Mode" — shows the lime badge. */
+  /** Launched in "Give the Poor Mode", shows the plum-ruled badge. */
   poor?: boolean;
-  /** Holder-rewards launch — shows the gold "Rewards holders" badge (unless it's
+  /** Holder-rewards launch, shows the "Rewards holders" badge (unless it's
    *  also a poor/cashback token, in which case the "Give to the Poor" badge wins). */
   rewards?: boolean;
   /** Cashback launch (reward token, 0% creator, all fees to holders) — shows the
@@ -67,15 +67,23 @@ function creatorHref(creator: Address): string | null {
   }
 }
 
+// Depth is a 1px rule and a panel tint, nothing else (design/DESIGN.md 3). The
+// dark card carried a drop shadow, an inset highlight and a gold hover glow; all
+// three are manufactured depth, and on white the shadow reads as grime.
+// Page white, not the panel tint, for two reasons: the loading CardSkeleton is
+// necessarily white (`.skeleton` IS the panel tint, so a panel shell would hide
+// its bars), and a card that changed colour the moment the feed landed would
+// flash the whole grid. It also gives TokenAvatar's panel-coloured image
+// backdrop a plate to read against instead of bleeding into the card.
 const cardShell =
-  "group card-enter relative flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.02)] transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-500/30 hover:shadow-[0_0_20px_rgba(234,179,8,0.15)]";
+  "group card-enter relative flex flex-col overflow-hidden rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#2F578C]";
 
-/** A buy observed within this window renders the green flash ring. */
+/** A buy observed within this window renders the flash ring. */
 const BUY_FLASH_WINDOW_MS = 10_000;
 
 export function TokenCard({
   row,
-  /** When true, omit the planter profile link (e.g. already on that profile). */
+  /** When true, omit the creator profile link (e.g. already on that profile). */
   hideCreatorLink = false,
 }: {
   row: TokenRow;
@@ -92,19 +100,20 @@ export function TokenCard({
     : quoteUsd !== null && row.marketCapEth != null && row.marketCapEth > 0
       ? row.marketCapEth * quoteUsd
       : 0;
-  const mc = mcapUsd > 0 ? formatUsd(mcapUsd) : "—";
+  const mc = mcapUsd > 0 ? formatUsd(mcapUsd) : "-";
   const profile = !hideCreatorLink && !row.ancient ? creatorHref(row.creator) : null;
-  // Prefer the planter's profile name; fall back to the raw address in mono.
+  // Prefer the creator's profile name; fall back to the raw address in mono.
   const creatorLabel = row.creatorName ? (
     row.creatorName
   ) : (
     <span className="font-mono">{shortAddress(row.creator)}</span>
   );
-  // A launch under an hour old glows green (with a fresh sprout); older ones stay muted.
+  // A launch under an hour old reads in validator-blue; older ones stay body grey.
+  // Arc's palette has no green, so freshness cannot be a green tint (DESIGN.md 1.4).
   const isFresh =
     row.createdAt !== undefined && row.createdAt > 0 && Date.now() / 1000 - row.createdAt < 3600;
-  // The planter chip (avatar + name) shared by the linked / unlinked footer branches.
-  const planter = (
+  // The creator chip (avatar + name) shared by the linked / unlinked footer branches.
+  const creatorChip = (
     <>
       <ProfileAvatar address={row.creator} avatarUrl={row.creatorAvatar} size="xs" />
       <span className="min-w-0 truncate">{creatorLabel}</span>
@@ -113,7 +122,7 @@ export function TokenCard({
 
   // ── Ancient card: image, name, MC + 24h VOL, Ancient tag ──
   if (row.ancient) {
-    const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "—";
+    const vol = row.volume24Usd && row.volume24Usd > 0 ? formatUsd(row.volume24Usd) : "-";
     return (
       <Link
         href={tokenHref(row.address, rowChainId)}
@@ -122,22 +131,28 @@ export function TokenCard({
       >
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#1C1917] via-[#1C1917]/40 to-transparent" />
-          <span className="absolute right-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-400/90 backdrop-blur-md">
+          {/* Chips sit on arbitrary token art, so they need their own opaque
+              ground. That used to be a black wash plus a blur; on a light page
+              it becomes a near-solid page-white plate with a 1px rule. */}
+          <span className="absolute right-2 top-2 rounded border border-[#D5E0E7] bg-[rgba(255,255,255,0.92)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#1B3158]">
             Ancient
           </span>
         </div>
         <div className="flex flex-1 flex-col justify-between gap-2 p-3">
           <div className="space-y-0.5">
-            <h3 className="truncate text-sm font-bold text-[#E8E1DF]">{row.name || row.symbol}</h3>
-            <div className="font-mono text-[11px] text-[#EAB308]">${row.symbol}</div>
+            <h3 className="truncate font-display text-sm font-bold text-[#1B3158]">
+              {row.name || row.symbol}
+            </h3>
+            <div className="text-[11px] font-medium text-[#664C88]">${row.symbol}</div>
           </div>
-          <div className="space-y-1 font-mono text-xs">
-            <p className="font-bold text-[#E8E1DF]">
-              {mc} <span className="text-[9px] font-normal text-[#78716C]">MC</span>
+          {/* Figures, not hashes, so they are sans with tabular numerals rather
+              than Space Mono (design/DESIGN.md 2: mono is addresses only). */}
+          <div className="space-y-1 text-xs tabular-nums">
+            <p className="font-bold text-[#1B3158]">
+              {mc} <span className="text-[9px] font-normal text-[#41464C]">MC</span>
             </p>
-            <p className="text-[#A8A29E]">
-              {vol} <span className="text-[9px] font-normal text-[#78716C]">VOL</span>
+            <p className="text-[#41464C]">
+              {vol} <span className="text-[9px] font-normal text-[#41464C]">VOL</span>
             </p>
           </div>
         </div>
@@ -145,7 +160,7 @@ export function TokenCard({
     );
   }
 
-  // ── PotatoPad card: sibling token + creator destinations (no nested anchors) ──
+  // ── Pad launch card: sibling token + creator destinations (no nested anchors) ──
   // Bonding-curve progress is shown ONLY for a curve token that hasn't bonded yet.
   // Direct-pad coins have no curve at all, and a bonded coin is already done —
   // neither shows a bonding progress bar.
@@ -170,83 +185,86 @@ export function TokenCard({
           against the wallet's chain, find no contract, and render "not found". */}
       <Link
         href={tokenHref(row.address, rowChainId)}
-        className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500/60"
+        className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F578C]"
       >
         <div className="relative">
           <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#1C1917] via-[#1C1917]/40 to-transparent" />
           {/* Badge priority: a Give-the-Poor/cashback launch shows its mode badge
               even after it migrates (the Migrated tab already implies migration);
               only non-poor tokens show the "Migrated" badge. */}
           {migrated && !row.poor && !row.cashback && (
-            <span className="absolute left-2 top-2 rounded border border-[#EAB308]/40 bg-black/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#F7BE1D] backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded border border-[#D5E0E7] bg-[rgba(255,255,255,0.92)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#1B3158]">
               Migrated
             </span>
           )}
           {(row.poor || row.cashback) && (
-            <span className="absolute left-2 top-2 rounded border border-[#CCFF00]/40 bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#CCFF00] backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded border border-[#664C88] bg-[rgba(255,255,255,0.92)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#664C88]">
               Give to the Poor
             </span>
           )}
           {row.rewards && !row.poor && !row.cashback && (
-            <span className="absolute left-2 top-2 rounded border border-[#EAB308]/35 bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#F7BE1D] backdrop-blur-md">
+            <span className="absolute left-2 top-2 rounded border border-[#D5E0E7] bg-[rgba(255,255,255,0.92)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#664C88]">
               Rewards holders
             </span>
           )}
         </div>
         <div className="flex flex-1 flex-col justify-between gap-2.5 p-3 pb-1">
           <div className="space-y-0.5">
-            <h3 className="truncate text-[15px] font-bold leading-tight text-[#E8E1DF]">{row.name}</h3>
+            <h3 className="truncate font-display text-[15px] font-bold leading-tight text-[#1B3158]">
+              {row.name}
+            </h3>
             <div className="flex items-center gap-1.5">
-              <div className="truncate font-mono text-[11px] text-[#EAB308]">${row.symbol}</div>
+              <div className="truncate text-[11px] font-medium text-[#664C88]">${row.symbol}</div>
             </div>
           </div>
           <div className="space-y-1">
-            <p className="font-mono text-sm font-bold text-[#E8E1DF]">
-              {mc} <span className="text-[10px] font-normal text-[#78716C]">MC</span>
+            <p className="text-sm font-bold tabular-nums text-[#1B3158]">
+              {mc} <span className="text-[10px] font-normal text-[#41464C]">MC</span>
             </p>
             {/* Pre-bond curve token: show the bonding progress; otherwise the address. */}
             {onCurve ? (
               <div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#221F1E]">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#D5E0E7]">
                   <div
-                    className="h-full rounded-full bg-[#EAB308]"
+                    className="h-full rounded-full bg-[#664C88]"
                     style={{ width: `${Math.max(2, progress)}%` }}
                   />
                 </div>
-                <div className="mt-1 text-right font-mono text-[10px] tabular-nums text-[#78716C]">{progress.toFixed(0)}% to bond</div>
+                <div className="mt-1 text-right text-[10px] tabular-nums text-[#41464C]">
+                  {progress.toFixed(0)}% to bond
+                </div>
               </div>
             ) : (
-              <div className="truncate font-mono text-[9px] text-[#78716C]">
+              <div className="truncate font-mono text-[9px] text-[#41464C]">
                 {shortAddress(row.address)}
               </div>
             )}
           </div>
         </div>
       </Link>
-      {/* Footer: planter chip (avatar + name) on the left, launch age on the right.
-          A sibling link (not nested) opens the planter profile without leaving
-          token nav. The launch time rides on the right, sprouting green when fresh. */}
-      <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] px-3 py-2">
+      {/* Footer: creator chip (avatar + name) on the left, launch age on the right.
+          A sibling link (not nested) opens the creator profile without leaving
+          token nav. */}
+      <div className="flex items-center justify-between gap-2 border-t border-[#D5E0E7] px-3 py-2">
         {profile ? (
           <Link
             href={profile}
-            className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#78716C] transition-colors hover:text-amber-400 focus-visible:text-amber-400 focus-visible:outline-none"
+            className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#41464C] transition-colors hover:text-[#2F578C] focus-visible:text-[#2F578C] focus-visible:outline-none"
           >
-            {planter}
+            {creatorChip}
           </Link>
         ) : (
-          <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#78716C]">
-            {planter}
+          <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#41464C]">
+            {creatorChip}
           </div>
         )}
         {row.createdAt !== undefined && row.createdAt > 0 && (
           <span
-            className={`flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums ${
-              isFresh ? "text-emerald-400" : "text-[#78716C]"
+            className={`flex shrink-0 items-center gap-1 text-[10px] tabular-nums ${
+              isFresh ? "text-[#2F578C]" : "text-[#41464C]"
             }`}
           >
-            <Sprout className="h-3 w-3" aria-hidden />
+            <Clock className="h-3 w-3" aria-hidden />
             {timeAgo(row.createdAt)}
           </span>
         )}

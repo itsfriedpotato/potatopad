@@ -53,6 +53,11 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // Today's `lockerTreasuryBps`. 10 to the treasury, 90 to the creator.
     treasuryBps: 1000,
     positionBound: true,
+    // A claim-based launch with nothing swept yet. Tests about the tax pot set
+    // this explicitly; every other test is unaffected by it, which is the point
+    // of the default.
+    processor: null,
+    parkedTaxCreatorNative18: null,
     pendingKnown: true,
     pendingQuoteUsdc6: 0n,
     pendingTokenRaw18: 0n,
@@ -64,7 +69,7 @@ function view(over: Partial<LockerView> = {}): LockerView {
 
 /* ------------------------------------------------------------------ split -- */
 
-describe("splitQuote mirrors ArkFeeLocker._splitQuote", () => {
+describe("splitQuote mirrors ArgusFeeLocker._splitQuote", () => {
   it("gives the rounding remainder to the creator, never to the treasury", () => {
     // ONE 6dp unit, which is 1e12 native wei, on a 10% split. The contract
     // computes treasury = 1 * 1000 / 10000 = 0, then creator = 1 - 0 = 1.
@@ -185,19 +190,19 @@ describe("splitQuote is checked against the contract, not against a comment", ()
   // turn a semantic claim into a red test about layout.
   //
   // Collapsing to " " does not achieve that, which was checked rather than
-  // assumed. Wrapping `_push(treasury, ArkUnits.toNative18(treasuryUsdc6));`
+  // assumed. Wrapping `_push(treasury, ArgusUnits.toNative18(treasuryUsdc6));`
   // across lines puts the indentation INSIDE the parentheses, so the collapsed
   // text reads `_push( treasury, ... );` with spaces where the pattern has none
   // and every one of these assertions goes red on a pure reformat. Deleting the
   // whitespace entirely is what actually makes them layout-immune: `forge fmt`
   // moves whitespace and nothing else, so the token sequence is the invariant.
   const sol = readFileSync(
-    new URL("../../contracts-ark/src/ArkFeeLocker.sol", import.meta.url),
+    new URL("../../contracts-ark/src/ArgusFeeLocker.sol", import.meta.url),
     "utf8"
   ).replace(/\s+/g, "");
 
   it("still computes the treasury side as the floored multiplication", () => {
-    assert.match(sol, /uint256treasuryUsdc6=\(quoteUsdc6\*treasuryBps\)\/ArkConstants\.BPS;/);
+    assert.match(sol, /uint256treasuryUsdc6=\(quoteUsdc6\*treasuryBps\)\/ArgusConstants\.BPS;/);
   });
 
   it("still gives the creator the REMAINDER rather than a second product", () => {
@@ -212,8 +217,8 @@ describe("splitQuote is checked against the contract, not against a comment", ()
     //
     // Naming both halves also pins the ORDER: swapping the two legs so the
     // treasury is paid `creatorUsdc6` breaks both of these.
-    assert.match(sol, /_push\(treasury,ArkUnits\.toNative18\(treasuryUsdc6\)\);/);
-    assert.match(sol, /_push\(creator,ArkUnits\.toNative18\(creatorUsdc6\)\);/);
+    assert.match(sol, /_push\(treasury,ArgusUnits\.toNative18\(treasuryUsdc6\)\);/);
+    assert.match(sol, /_push\(creator,ArgusUnits\.toNative18\(creatorUsdc6\)\);/);
   });
 
   it("still parks on a failed push rather than reverting", () => {
@@ -576,7 +581,7 @@ describe("feeButton", () => {
   });
 
   it("does not gate claim() on being the creator", () => {
-    // ArkFeeLocker.claim() reads claimableNative18[msg.sender] and pays
+    // ArgusFeeLocker.claim() reads claimableNative18[msg.sender] and pays
     // msg.sender. A push parks for whoever it failed to reach - the treasury, a
     // Safe, a redirected payout - and that address is entitled to withdraw it.
     // Gating this on `isCreator` strands real money behind a disabled button.
@@ -797,12 +802,12 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
         (m) => [m[1], m[2]]
       )
     );
+    // Two rows, not four. The earned side used to carry "Creator's share" and
+    // "Treasury (10%)" here; both were removed at the operator's word, and the
+    // test below is what keeps them removed. The parked rows stay, and stay
+    // pinned: they are a failure ledger, and showing the creator the treasury's
+    // stranded balance is exactly the swap this assertion exists to catch.
     assert.deepEqual(rows, {
-      // The percentage in the label is read off the same view the figure beside
-      // it is computed from. A literal here - `pct(1000)` - is the disagreement
-      // between label and figure that `pct` exists to prevent.
-      "Creator's share": "earnedCreator",
-      "Treasury (${pct(v.treasuryBps)})": "earnedTreasury",
       Creator: "parkedCreator",
       Treasury: "parkedTreasury",
     });
@@ -812,16 +817,44 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // A field used twice means one of them displaced another: the "Yours"
     // headline rendering `figures.parkedCreator` shows a visitor the CREATOR's
     // balance as their own, and `figures.yours` then appears nowhere.
-    for (const field of [
-      "earnedCreator",
-      "earnedTreasury",
-      "parkedCreator",
-      "parkedTreasury",
-      "yours",
-    ]) {
+    for (const field of ["parkedCreator", "parkedTreasury", "yours"]) {
       const n = src.split(`figures.${field}`).length - 1;
       assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
     }
+
+    // ZERO, and asserted rather than left unmentioned. feeFigures still computes
+    // the earned split - it is a pure formatter over numbers the headline has
+    // already read, it costs no call, and its own tests above are the record of
+    // what the chain does in that transaction. What changed is that the CARD
+    // does not show it. Pinning the count at zero makes putting either row back
+    // a deliberate edit to this file rather than something that drifts in.
+    for (const field of ["earnedCreator", "earnedTreasury"]) {
+      const n = src.split(`figures.${field}`).length - 1;
+      assert.equal(n, 0, `figures.${field} is rendered ${n} times; the card shows no split`);
+    }
+  });
+
+  it("takes the headline from the pre-split leg, not from the two halves", () => {
+    // The assertion above says the card prints no split. This one says what it
+    // prints INSTEAD, and it is the half of the pair that guards money.
+    //
+    // With both rows gone, the obvious way to restore the total is to add the
+    // creator and treasury figures back together. That is wrong by a cent and
+    // reliably so: `usd` truncates, each half drops its sub-cent residue, and
+    // the two rendered halves sum BELOW the real figure - $3.22 + $0.35 against
+    // $3.58, measured on the live launch. `pendingQuoteUsdc6` is the quote leg
+    // before `splitQuote` touches it, so it carries the whole amount and loses
+    // nothing.
+    //
+    // Neither the zero-count assertion above nor any pure test in this file
+    // catches that edit: a hand-rolled sum uses no `figures.` field, so the
+    // counts stay at zero, `splitQuote` stays green, and the card quietly
+    // under-reports somebody's fees. Source text is a weak instrument, and
+    // pinning this one expression is what it is good for.
+    assert.ok(
+      src.includes("usd(v.pendingQuoteUsdc6)"),
+      "the fee headline is no longer the pre-split quote leg"
+    );
   });
 
   it("gates each block on the state that makes it true", () => {

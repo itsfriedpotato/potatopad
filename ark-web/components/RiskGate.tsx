@@ -161,8 +161,14 @@ export function RiskGate() {
         aria-modal="true"
         aria-labelledby="risk-title"
         aria-describedby="risk-body"
+        // The one colour on this panel that does NOT flip with the theme. The
+        // backdrop above is `bg-page/90` and inverts with the page, but a
+        // shadow is an absence of light rather than a brand colour: a pale
+        // shadow on a white ground is not a light-theme shadow, it is no shadow.
+        // `--shadow` stays black in both and only drops its alpha, hard enough
+        // to read on near-black and soft enough not to smear on white.
         className="mt-auto w-full max-w-[460px] rounded-card border border-gold-lo/40 bg-card p-6
-                   outline-none shadow-[0_24px_60px_rgba(8,10,14,0.72)] sm:my-auto sm:p-7"
+                   outline-none shadow-[0_24px_60px_var(--shadow)] sm:my-auto sm:p-7"
       >
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
           Before you board
@@ -174,7 +180,7 @@ export function RiskGate() {
         <div id="risk-body" className="mt-4 space-y-3 text-[15px] leading-[1.65] text-bone">
           <p>
             Transactions are submitted through your wallet and may be irreversible. Tokens can be
-            volatile or lose all value. The Ark does not provide custody, warranties, or financial
+            volatile or lose all value. Argus does not provide custody, warranties, or financial
             advice.
           </p>
           <p className="text-muted">

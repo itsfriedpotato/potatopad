@@ -25,7 +25,7 @@ export default function TerminalPage() {
     // The terminal wants width, but the app layout boxes every page into max-w-6xl.
     // Break out to a wider, viewport-centered band (capped so it never forces a
     // horizontal scrollbar) just for this tool.
-    <div className="relative left-1/2 min-h-screen w-[min(1600px,100vw-1rem)] -translate-x-1/2 bg-[#0C0A09] px-3 py-6 sm:px-4">
+    <div className="relative left-1/2 min-h-screen w-[min(1600px,100vw-1rem)] -translate-x-1/2 bg-[#FFFFFF] px-3 py-6 sm:px-4">
       <ScreenerView />
     </div>
   );

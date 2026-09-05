@@ -730,32 +730,32 @@ export default function AddLiquidityPanel({
           // calm neutral so the amber overlay reads cleanly instead of fighting a
           // muddy green/olive backdrop — the silhouette still shows where the
           // pool's liquidity sits.
-          const fill = preview ? "#57534E" : b.side === "token1" ? "#2DD4BF" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
+          const fill = preview ? "#41464C" : b.side === "token1" ? "#2F578C" : b.side === "token0" ? "#8A6FB0" : "#1B3158";
           const op = preview ? (inRange ? 0.3 : 0.22) : inRange ? 0.9 : 0.28;
           return <rect key={i} x={bx0} y={H - h} width={Math.max(0.5, bwi - 0.4)} height={h} rx={Math.min(1.2, bwi / 4)} fill={fill} opacity={op} />;
         })}
         {/* selected band (amber-tinted, Meteora-style) */}
-        <rect x={Math.min(xLo, xHi)} y={0} width={Math.abs(xHi - xLo)} height={H} fill="#F59E0B" opacity={0.08} />
+        <rect x={Math.min(xLo, xHi)} y={0} width={Math.abs(xHi - xLo)} height={H} fill="#664C88" opacity={0.08} />
         {/* strategy shape overlay: YOUR liquidity distribution across N positions */}
         {preview?.map((c, i) => {
           const x0 = geo.xForTick(c.tickLower);
           const x1 = geo.xForTick(c.tickUpper);
           const bh = Math.max(2, c.weight * (H - 10));
-          return <rect key={`pv${i}`} x={x0 + 0.4} y={H - bh} width={Math.max(1, x1 - x0 - 0.8)} height={bh} fill="#F59E0B" opacity={0.9} rx={0.5} />;
+          return <rect key={`pv${i}`} x={x0 + 0.4} y={H - bh} width={Math.max(1, x1 - x0 - 0.8)} height={bh} fill="#664C88" opacity={0.9} rx={0.5} />;
         })}
         {/* current price */}
-        <line x1={xCur} y1={0} x2={xCur} y2={H} stroke="#E8E1DF" strokeWidth={1} strokeDasharray="3 2" opacity={0.5} />
+        <line x1={xCur} y1={0} x2={xCur} y2={H} stroke="#1B3158" strokeWidth={1} strokeDasharray="3 2" opacity={0.5} />
         {/* handles (wide invisible hit area + visible grip) */}
         {(["lower", "upper"] as const).map((which) => {
           const x = which === "lower" ? xLo : xHi;
           return (
             <g key={which} style={{ cursor: "ew-resize" }} onPointerDown={onHandleDown(which)} onPointerMove={onHandleMove(which)} onPointerUp={onHandleUp} onPointerCancel={onHandleUp}>
               <rect x={x - 8} y={0} width={16} height={H} fill="transparent" />
-              <line x1={x} y1={0} x2={x} y2={H} stroke="#F59E0B" strokeWidth={1.5} />
+              <line x1={x} y1={0} x2={x} y2={H} stroke="#664C88" strokeWidth={1.5} />
               {/* top + bottom caps and a center grip make the handle clearly draggable */}
-              <rect x={x - 2.5} y={0} width={5} height={5} rx={1.5} fill="#F59E0B" />
-              <rect x={x - 2.5} y={H - 5} width={5} height={5} rx={1.5} fill="#F59E0B" />
-              <rect x={x - 3} y={H / 2 - 10} width={6} height={20} rx={1.5} fill="#F59E0B" />
+              <rect x={x - 2.5} y={0} width={5} height={5} rx={1.5} fill="#664C88" />
+              <rect x={x - 2.5} y={H - 5} width={5} height={5} rx={1.5} fill="#664C88" />
+              <rect x={x - 3} y={H / 2 - 10} width={6} height={20} rx={1.5} fill="#664C88" />
             </g>
           );
         })}
@@ -766,11 +766,11 @@ export default function AddLiquidityPanel({
         const tSpan = geo.tMax - geo.tMin || 1;
         const curF = (view.currentTick - geo.tMin) / tSpan;
         return (
-          <div className="mt-1 flex justify-between font-mono text-[10px] tabular-nums text-[#A8A29E]">
+          <div className="mt-1 flex justify-between font-mono text-[10px] tabular-nums text-[#41464C]">
             {[0, 0.25, 0.5, 0.75, 1].map((f) => {
               const isCurrent = Math.abs(f - curF) < 0.125;
               return (
-                <span key={f} className={isCurrent ? "text-[#2DD4BF]" : undefined}>
+                <span key={f} className={isCurrent ? "text-[#2F578C]" : undefined}>
                   {fmtHeadline(tickToPrice(geo.tMin + f * tSpan, dec0, dec1))}
                 </span>
               );
@@ -782,16 +782,16 @@ export default function AddLiquidityPanel({
       {/* min / max inputs */}
       <div className="mt-3 grid grid-cols-2 gap-2">
         {(["lower", "upper"] as const).map((which) => (
-          <div key={which} className="rounded-lg border border-[#352a1f] bg-[#221F1E] p-2">
-            <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-[#78716C]">
+          <div key={which} className="rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] p-2">
+            <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-[#41464C]">
               <span>{which === "lower" ? "Min" : "Max"} {showMcap ? "mcap" : "price"}</span>
               <span className="flex gap-1">
-                <button onClick={() => step(which, -0.01)} className="rounded bg-[#241c14] px-1 leading-none hover:text-[#E8E1DF]">−</button>
-                <button onClick={() => step(which, 0.01)} className="rounded bg-[#241c14] px-1 leading-none hover:text-[#E8E1DF]">+</button>
+                <button onClick={() => step(which, -0.01)} className="rounded bg-[#F4F6F8] px-1 leading-none hover:text-[#1B3158]">−</button>
+                <button onClick={() => step(which, 0.01)} className="rounded bg-[#F4F6F8] px-1 leading-none hover:text-[#1B3158]">+</button>
               </span>
             </div>
             <div className="flex items-center">
-              {usdMult ? <span className="text-sm text-[#78716C]">$</span> : null}
+              {usdMult ? <span className="text-sm text-[#41464C]">$</span> : null}
               <input
                 // The `usdMult ? 1 : 0` segment matters: this input is UNCONTROLLED,
                 // so if the panel first renders before `detail` lands (usdMult 0)
@@ -805,24 +805,24 @@ export default function AddLiquidityPanel({
                 inputMode="decimal"
                 onBlur={(e) => setFromValue(which, e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && setFromValue(which, (e.target as HTMLInputElement).value)}
-                className="w-full bg-transparent font-mono text-lg font-bold tabular-nums text-[#E8E1DF] outline-none"
+                className="w-full bg-transparent font-mono text-lg font-bold tabular-nums text-[#1B3158] outline-none"
               />
             </div>
-            <div className="text-[10px] text-[#57534E]">{showMcap ? `market cap · ${view.token0.symbol}` : denomLabel}</div>
+            <div className="text-[10px] text-[#41464C]">{showMcap ? `market cap · ${view.token0.symbol}` : denomLabel}</div>
           </div>
         ))}
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2">
-          <button onClick={setFullRange} className="rounded-md border border-[#352a1f] px-2 py-1 text-[#A8A29E] hover:text-[#E8E1DF]">Full range</button>
+          <button onClick={setFullRange} className="rounded-md border border-[#D5E0E7] px-2 py-1 text-[#41464C] hover:text-[#1B3158]">Full range</button>
           {canMcap && (
-            <div className="flex overflow-hidden rounded-md border border-[#352a1f]">
+            <div className="flex overflow-hidden rounded-md border border-[#D5E0E7]">
               {(["mcap", "price"] as const).map((u) => (
                 <button
                   key={u}
                   onClick={() => setUnit(u)}
-                  className={`px-1.5 py-1 text-[10px] font-semibold transition-colors ${unit === u ? "bg-amber-500 text-[#0C0A09]" : "text-[#78716C] hover:text-[#A8A29E]"}`}
+                  className={`px-1.5 py-1 text-[10px] font-semibold transition-colors ${unit === u ? "bg-amber-500 text-[#FFFFFF]" : "text-[#41464C] hover:text-[#41464C]"}`}
                 >
                   {u === "mcap" ? "MCap" : "Price"}
                 </button>
@@ -830,13 +830,13 @@ export default function AddLiquidityPanel({
             </div>
           )}
         </div>
-        <span className="text-[#78716C]">
-          current <span className="font-mono text-[#E8E1DF]">{fmtHeadline(view.currentPrice)}</span>
+        <span className="text-[#41464C]">
+          current <span className="font-mono text-[#1B3158]">{fmtHeadline(view.currentPrice)}</span>
         </span>
       </div>
 
       {/* deposit amounts */}
-      <div className="mt-3 space-y-2 border-t border-[#2a2119] pt-3">
+      <div className="mt-3 space-y-2 border-t border-[#F4F6F8] pt-3">
         {/* strategy shape: single position, or split across N weighted positions */}
         <div className="flex flex-wrap items-center gap-1">
           {presets.map((m) => (
@@ -845,29 +845,29 @@ export default function AddLiquidityPanel({
               onClick={() => setMode(m)}
               title={m === "spot" ? "Uniform across the range" : m === "curve" ? "Concentrated at the current price" : m === "bidask" ? "Weighted to the range edges" : m === "skew" ? "Ladder: weight toward spot or toward the far edge" : m === "optimize" ? "Mirrors the pool's live liquidity" : "One position"}
               className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
-                effMode === m ? "bg-amber-500 text-[#0C0A09]" : "bg-[#241c14] text-[#A8A29E] hover:text-[#E8E1DF]"
+                effMode === m ? "bg-amber-500 text-[#FFFFFF]" : "bg-[#F4F6F8] text-[#41464C] hover:text-[#1B3158]"
               }`}
             >
               {m === "single" ? "Single" : m === "spot" ? "Spot" : m === "curve" ? "Curve" : m === "bidask" ? "Bid-Ask" : m === "skew" ? "Ladder" : "Optimize"}
             </button>
           ))}
           {strat && (
-            <span className="ml-auto flex items-center gap-1.5 text-[11px] text-[#A8A29E]">
-              <button onClick={() => setN((v) => Math.max(2, v - 1))} className="rounded bg-[#241c14] px-1.5 leading-none hover:text-[#E8E1DF]">−</button>
+            <span className="ml-auto flex items-center gap-1.5 text-[11px] text-[#41464C]">
+              <button onClick={() => setN((v) => Math.max(2, v - 1))} className="rounded bg-[#F4F6F8] px-1.5 leading-none hover:text-[#1B3158]">−</button>
               <span className="font-mono tabular-nums">{strat.capacity}</span>
-              <button onClick={() => setN((v) => Math.min(15, v + 1))} className="rounded bg-[#241c14] px-1.5 leading-none hover:text-[#E8E1DF]">+</button>
-              <span className="text-[#78716C]">positions</span>
+              <button onClick={() => setN((v) => Math.min(15, v + 1))} className="rounded bg-[#F4F6F8] px-1.5 leading-none hover:text-[#1B3158]">+</button>
+              <span className="text-[#41464C]">positions</span>
             </span>
           )}
         </div>
         {effMode !== "single" && (
-          <div className="text-[10px] text-[#78716C]">
+          <div className="text-[10px] text-[#41464C]">
             {effMode === "spot"
               ? "Spot: liquidity spread evenly across your whole range."
               : effMode === "curve"
-                ? "Curve: concentrated near the current price — more fees while price stays put, tighter risk."
+                ? "Curve: concentrated near the current price, so more fees while price stays put, and tighter risk."
                 : effMode === "bidask"
-                  ? "Bid-Ask: weighted to the range edges — for pairs you expect to swing or mean-revert."
+                  ? "Bid-Ask: weighted to the range edges, for pairs you expect to swing or mean-revert."
                   : effMode === "skew"
                     ? "Ladder: weights your positions toward spot or toward the far end of the range."
                     : effMode === "optimize"
@@ -876,13 +876,13 @@ export default function AddLiquidityPanel({
           </div>
         )}
         {effMode === "skew" && (
-          <div className="rounded-lg border border-[#2a2119] bg-[#17130f] p-2">
-            <div className="flex items-center justify-between text-[10px] text-[#8A8079]">
+          <div className="rounded-lg border border-[#F4F6F8] bg-[#F4F6F8] p-2">
+            <div className="flex items-center justify-between text-[10px] text-[#41464C]">
               {/* Orientation-neutral verbs on purpose: whether this ladder is
                   selling or bidding depends on the pool's token ordering, not
                   just on which side of spot the range sits. */}
               <span>Fills sooner</span>
-              <span className="font-mono tabular-nums text-[#E8E1DF]">
+              <span className="font-mono tabular-nums text-[#1B3158]">
                 {skew === 0 ? "even" : `${skew > 0 ? "+" : ""}${skew.toFixed(1)}`}
               </span>
               <span>Fills further out</span>
@@ -896,9 +896,9 @@ export default function AddLiquidityPanel({
               onChange={(e) => setSkew(Number(e.target.value))}
               aria-label="Ladder skew: toward spot or toward the far end of the range"
               className="mt-1 w-full cursor-pointer accent-amber-500"
-              style={{ accentColor: "#F59E0B" }}
+              style={{ accentColor: "#664C88" }}
             />
-            <div className="mt-1 text-[10px] text-[#8A8079]">
+            <div className="mt-1 text-[10px] text-[#41464C]">
               {skew < 0
                 ? "Weighted near the current price. Fills sooner, at worse prices."
                 : skew > 0
@@ -908,12 +908,12 @@ export default function AddLiquidityPanel({
           </div>
         )}
         {strat && n > strat.capacity && (
-          <div className="text-[10px] text-[#78716C]">range fits {strat.capacity} · widen it for more positions</div>
+          <div className="text-[10px] text-[#41464C]">range fits {strat.capacity} · widen it for more positions</div>
         )}
         {strat && n <= strat.capacity && inputRaw === 0n && (
-          <div className="text-[10px] text-[#78716C]">enter a deposit to fund {strat.capacity} positions</div>
+          <div className="text-[10px] text-[#41464C]">enter a deposit to fund {strat.capacity} positions</div>
         )}
-        <div className="text-[10px] uppercase tracking-wide text-[#78716C]">Deposit</div>
+        <div className="text-[10px] uppercase tracking-wide text-[#41464C]">Deposit</div>
         {(["token0", "token1"] as const).map((tk) => {
           const meta = tk === "token0" ? view.token0 : view.token1;
           const disp = tk === "token0" ? disp0 : disp1;
@@ -925,7 +925,7 @@ export default function AddLiquidityPanel({
           // "max" on the ETH side keeps a little back for gas (you can't spend it all).
           const maxRaw = useEthHere ? (ethBal > ETH_GAS_RESERVE ? ethBal - ETH_GAS_RESERVE : 0n) : shownBal;
           return (
-            <div key={tk} className={`rounded-lg border border-[#352a1f] bg-[#221F1E] p-2 ${disabled ? "opacity-40" : ""}`}>
+            <div key={tk} className={`rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] p-2 ${disabled ? "opacity-40" : ""}`}>
               <div className="flex items-center gap-2">
                 <input
                   disabled={disabled}
@@ -936,22 +936,22 @@ export default function AddLiquidityPanel({
                     setSide(tk);
                     setAmountStr(e.target.value);
                   }}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-base tabular-nums text-[#E8E1DF] outline-none"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-base tabular-nums text-[#1B3158] outline-none"
                 />
                 {isWethSide ? (
                   <button
                     onClick={() => setPayWithEth((v) => !v)}
                     title="Deposit native ETH (wrapped in the tx, no approval) or wrapped WETH"
-                    className="shrink-0 rounded bg-[#241c14] px-1.5 py-0.5 text-sm font-medium text-[#E8E1DF] transition-colors hover:bg-[#2e251b]"
+                    className="shrink-0 rounded bg-[#F4F6F8] px-1.5 py-0.5 text-sm font-medium text-[#1B3158] transition-colors hover:bg-[#D5E0E7]"
                   >
-                    {useEthHere ? "ETH" : "WETH"} <span className="text-[9px] text-[#78716C]">⇄</span>
+                    {useEthHere ? "ETH" : "WETH"} <span className="text-[9px] text-[#41464C]">⇄</span>
                   </button>
                 ) : (
-                  <span className="shrink-0 text-sm font-medium text-[#E8E1DF]">{meta.symbol}</span>
+                  <span className="shrink-0 text-sm font-medium text-[#1B3158]">{meta.symbol}</span>
                 )}
               </div>
               {isConnected && !disabled && (
-                <div className="mt-0.5 flex justify-end gap-1 text-[10px] text-[#78716C]">
+                <div className="mt-0.5 flex justify-end gap-1 text-[10px] text-[#41464C]">
                   <span>bal {trimAmt(shownBal, d)}</span>
                   <button onClick={() => { setSide(tk); setAmountStr(formatUnits(maxRaw, d)); }} className="text-amber-400/80 hover:text-amber-300">max</button>
                 </div>
@@ -963,38 +963,38 @@ export default function AddLiquidityPanel({
         {/* Fee disclosure. Shown as soon as the route is live (before an amount is
             typed), then with the exact skim and what is left to deploy. */}
         {routeRouter && (
-          <div className="text-[10px] text-[#78716C]">
+          <div className="text-[10px] text-[#41464C]">
             {feeBps / 100}% liquidity fee
             {routerFee > 0n
               ? ` · ${trimAmt(routerFee, feeSideDec)} ${feeSideSym} fee · ${trimAmt(deployedFeeSide, feeSideDec)} ${feeSideSym} deployed`
               : ""}
           </div>
         )}
-        {badRatio && <div className="text-[10px] text-red-400">ratio check failed — adjust the range or amount</div>}
+        {badRatio && <div className="text-[10px] text-red-400">ratio check failed, adjust the range or amount</div>}
         {confirmed && <div className="text-center text-[10px] text-emerald-400">position minted ✓</div>}
 
         {!isConnected ? (
-          <div className="rounded-lg border border-[#2a2119] py-2 text-center text-[11px] text-[#78716C]">Connect your wallet (top right) to deposit</div>
+          <div className="rounded-lg border border-[#F4F6F8] py-2 text-center text-[11px] text-[#41464C]">Connect your wallet (top right) to deposit</div>
         ) : !hasAmount ? (
-          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#1e1810] py-2 text-xs font-semibold text-[#57534E]">Enter an amount</button>
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#F4F6F8] py-2 text-xs font-semibold text-[#41464C]">Enter an amount</button>
         ) : badRatio ? (
-          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#1e1810] py-2 text-xs font-semibold text-[#57534E]">Adjust range or amount</button>
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#F4F6F8] py-2 text-xs font-semibold text-[#41464C]">Adjust range or amount</button>
         ) : insufficient ? (
-          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#1e1810] py-2 text-xs font-semibold text-[#57534E]">Insufficient balance</button>
+          <button disabled className="w-full cursor-not-allowed rounded-lg bg-[#F4F6F8] py-2 text-xs font-semibold text-[#41464C]">Insufficient balance</button>
         ) : needApprove0 ? (
-          <button onClick={() => approve(view.token0.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
+          <button onClick={() => approve(view.token0.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-amber-400 disabled:opacity-60">
             {busy ? "Approving…" : `Approve ${view.token0.symbol}`}
           </button>
         ) : needApprove1 ? (
-          <button onClick={() => approve(view.token1.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
+          <button onClick={() => approve(view.token1.address)} disabled={busy} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-amber-400 disabled:opacity-60">
             {busy ? "Approving…" : `Approve ${view.token1.symbol}`}
           </button>
         ) : (
-          <button onClick={doMint} disabled={busy || badRatio} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:opacity-60">
+          <button onClick={doMint} disabled={busy || badRatio} className="w-full rounded-lg bg-amber-500 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-amber-400 disabled:opacity-60">
             {busy ? "Confirming…" : strat ? `Add ${strat.binCount} positions` : "Add Liquidity"}
           </button>
         )}
-        <div className="text-center text-[10px] text-[#57534E]">
+        <div className="text-center text-[10px] text-[#41464C]">
           {strat ? `${hasAmount ? strat.binCount : strat.capacity} positions in one tx · ` : ""}{SLIPPAGE_BPS / 100}% slippage · you sign in your wallet
           {payEth ? " · ETH wrapped in-tx, no WETH approval" : ""}
         </div>
@@ -1005,21 +1005,21 @@ export default function AddLiquidityPanel({
 
 function Shell({ children, onClose, onSwap }: { children: React.ReactNode; onClose: () => void; onSwap?: () => void }) {
   return (
-    <div className="rounded-2xl border border-amber-500/20 bg-[#17130f] p-4">
+    <div className="rounded-2xl border border-amber-500/20 bg-[#F4F6F8] p-4">
       <div className="mb-3 flex items-center justify-between">
         {onSwap ? (
           // Light "Create Position | Swap" affordance. Create Position is the
           // active view; Swap reuses the page's existing Ape/trade entry.
-          <div className="flex gap-0.5 rounded-lg border border-[#2a2119] bg-[#0C0A09] p-0.5 text-xs">
-            <span className="rounded-md bg-amber-500 px-3 py-1 font-semibold text-[#0C0A09]">Create Position</span>
-            <button onClick={onSwap} className="rounded-md px-3 py-1 font-semibold text-[#A8A29E] transition-colors hover:text-[#E8E1DF]">
+          <div className="flex gap-0.5 rounded-lg border border-[#F4F6F8] bg-[#FFFFFF] p-0.5 text-xs">
+            <span className="rounded-md bg-amber-500 px-3 py-1 font-semibold text-[#FFFFFF]">Create Position</span>
+            <button onClick={onSwap} className="rounded-md px-3 py-1 font-semibold text-[#41464C] transition-colors hover:text-[#1B3158]">
               Swap
             </button>
           </div>
         ) : (
           <span className="text-sm font-bold text-teal-300">Add liquidity · select range</span>
         )}
-        <button onClick={onClose} className="text-base text-[#78716C] hover:text-[#E8E1DF]">✕</button>
+        <button onClick={onClose} className="text-base text-[#41464C] hover:text-[#1B3158]">✕</button>
       </div>
       {children}
     </div>

@@ -20,12 +20,12 @@ import {ArcDesyncHarness} from "./ArcDesyncHarness.sol";
 ///      clean of 2,669, zero hits. READ THAT AS CLIENT PARITY, NOT AS ABSENCE.
 ///
 ///      What this harness cannot do is test the case that matters. The desync in
-///      `ArkMoneyPathProbe` needs the tracker's storage COLD - which is the
+///      `ArgusMoneyPathProbe` needs the tracker's storage COLD - which is the
 ///      condition of every real transfer, since nothing in a normal transaction
 ///      has touched the tracker's slots before the share hook runs. Inside a
 ///      single `eth_call` the setup necessarily warms them first, and EIP-2929
 ///      warmth is per-transaction with no way back. So this harness only ever
-///      exercises the warm case, and `ArkMoneyPathProbe`'s own warm control
+///      exercises the warm case, and `ArgusMoneyPathProbe`'s own warm control
 ///      finds zero too. The two results agree with each other and neither one
 ///      refutes the cold-slot window (90,736..101,744) that probe measures.
 ///

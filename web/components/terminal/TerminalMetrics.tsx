@@ -48,12 +48,12 @@ function Metric({
   tone?: "default" | "muted" | "teal";
 }) {
   const valueColor =
-    tone === "muted" ? "text-[#8A8079]" : tone === "teal" ? "text-teal-300" : "text-[#E8E1DF]";
+    tone === "muted" ? "text-[#41464C]" : tone === "teal" ? "text-teal-300" : "text-[#1B3158]";
   return (
     <div className="min-w-0" title={hint}>
-      <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+      <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">
         <span className="truncate">{label}</span>
-        {hint ? <span className="text-[#57534E]">ⓘ</span> : null}
+        {hint ? <span className="text-[#41464C]">ⓘ</span> : null}
       </div>
       <div className="mt-1">
         {loading ? (
@@ -62,7 +62,7 @@ function Metric({
           <span className={`font-mono text-[15px] font-bold tabular-nums ${valueColor}`}>{value}</span>
         )}
       </div>
-      {!loading && sub ? <div className="mt-0.5 text-[10px] text-[#57534E]">{sub}</div> : null}
+      {!loading && sub ? <div className="mt-0.5 text-[10px] text-[#41464C]">{sub}</div> : null}
     </div>
   );
 }
@@ -133,7 +133,7 @@ export default function TerminalMetrics({ pool, detail }: { pool: string; detail
     : undefined;
 
   return (
-    <section className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-4">
+    <section className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-4">
       <h3 className="mb-3 text-sm font-bold text-teal-300">Position metrics</h3>
 
       {/* Decision metrics — computed from our own candle + histogram data. */}
@@ -193,7 +193,7 @@ export default function TerminalMetrics({ pool, detail }: { pool: string; detail
       </div>
 
       {/* Raw 24h pool stats straight from the detail feed. */}
-      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-[#2a2119] pt-4">
+      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-[#F4F6F8] pt-4">
         <Metric label={`${win} Volume`} value={detail ? compactUsd(detail.volumeUsd) : "n/a"} />
         <Metric label={`${win} Fees`} value={detail ? compactUsd(detail.feesUsd) : "n/a"} />
         <Metric

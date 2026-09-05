@@ -12,6 +12,7 @@ import { useLaunchActivity } from "@/lib/events";
 import { useProfile } from "@/lib/profile/useProfile";
 import { AddressChip } from "@/components/AddressChip";
 import { TokenAvatar } from "@/components/TokenAvatar";
+import { SITE_NAME, SITE_VERB_PAST } from "@/lib/siteBrand";
 
 export function TokenHeaderCard({
   token,
@@ -125,12 +126,12 @@ export function TokenHeaderCard({
             <button
               type="button"
               onClick={() => setZoomOpen(true)}
-              className="group relative shrink-0 cursor-zoom-in rounded-xl shadow-[0_0_15px_rgba(234,179,8,0.1)]"
+              className="group relative shrink-0 cursor-zoom-in rounded-xl"
               aria-label="Enlarge image"
               title="Click to enlarge"
             >
               <TokenAvatar address={token} symbol={symbol} imageURI={effectiveImage} size="lg" />
-              <span className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-transparent transition group-hover:ring-[#EAB308]/50" />
+              <span className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-transparent transition group-hover:ring-[#664C88]/50" />
             </button>
           ) : (
             <TokenAvatar
@@ -138,32 +139,31 @@ export function TokenHeaderCard({
               symbol={symbol}
               imageURI={effectiveImage}
               size="lg"
-              className="shadow-[0_0_15px_rgba(234,179,8,0.1)]"
             />
           )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <h1 className="text-xl font-bold text-[#E8E1DF]">{name}</h1>
-              <span className="font-mono text-lg text-[#EAB308]">${symbol}</span>
+              <h1 className="text-xl font-bold text-[#1B3158]">{name}</h1>
+              <span className="text-lg font-medium text-[#664C88]">${symbol}</span>
               {ancient && (
                 <span
-                  className="rounded-full border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-xs font-semibold text-[#F7BE1D]"
-                  title="Pre-existing Robinhood token, not a PotatoPad launch"
+                  className="rounded-full border border-[#664C88]/40 bg-[#664C88]/10 px-2 py-0.5 text-xs font-semibold text-[#4F3A6B]"
+                  title={`Pre-existing Robinhood token, not a ${SITE_NAME} launch`}
                 >
                   Ancient
                 </span>
               )}
               {(meta?.poor || isCashback) && (
                 <span
-                  className="rounded-full border border-[#CCFF00]/40 bg-[#CCFF00]/10 px-2 py-0.5 text-xs font-semibold text-[#CCFF00]"
-                  title="Give to the Poor: flat cashback — all trade fees go to holders, the creator takes nothing, everyone shares equally."
+                  className="rounded-full border border-[#664C88]/40 bg-[#664C88]/10 px-2 py-0.5 text-xs font-semibold text-[#664C88]"
+                  title="Give to the Poor: flat cashback. All trade fees go to holders, the creator takes nothing, everyone shares equally."
                 >
                   Give to the Poor Mode
                 </span>
               )}
               {rewardsEnabled && !isCashback && meta && !meta.poor && (
                 <span
-                  className="rounded-full border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-xs font-semibold text-[#F7BE1D]"
+                  className="rounded-full border border-[#664C88]/40 bg-[#664C88]/10 px-2 py-0.5 text-xs font-semibold text-[#4F3A6B]"
                   title="Holder rewards: the creator's fee share is paid to holders pro-rata."
                 >
                   Rewards holders
@@ -171,32 +171,36 @@ export function TokenHeaderCard({
               )}
               {burntPct >= 0.01 && (
                 <span
-                  className="rounded-full border border-orange-500/40 bg-orange-500/10 px-2 py-0.5 text-xs font-semibold text-orange-400"
+                  className="rounded-full border border-[#702718]/40 bg-[#702718]/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-[#702718]"
                   title="Supply permanently burned to the dead address (deflationary fee model)."
                 >
                   {burntPct.toLocaleString("en-US", { maximumFractionDigits: 2 })}% burnt
                 </span>
               )}
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#78716C]">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#41464C]">
               <span className="flex items-center gap-1.5">
                 Contract <AddressChip address={token} chainId={chainId} />
               </span>
               {hasCreator && (
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="text-[#78716C]">Planted by</span>
+                  {/* "Planted by" was the potato metaphor. The verb is the
+                      deployment's own, so higher.fm reads "Shipped by". */}
+                  <span className="text-[#41464C]">
+                    {SITE_VERB_PAST.charAt(0).toUpperCase() + SITE_VERB_PAST.slice(1)} by
+                  </span>
                   <Link
                     href={`/creator/${getAddress(creator)}`}
                     className="group inline-flex items-center gap-1.5"
-                    title={`${creatorName} — coins this wallet has planted on PotatoPad`}
+                    title={`${creatorName}, coins this wallet has launched on ${SITE_NAME}`}
                   >
                     <CreatorAvatar address={creator} avatarUrl={creatorProfile?.avatarUrl} />
-                    <span className="max-w-[180px] truncate font-medium text-[#D3C5AC] transition-colors group-hover:text-[#F7BE1D]">
+                    <span className="max-w-[180px] truncate font-medium text-[#41464C] transition-colors group-hover:text-[#4F3A6B]">
                       {creatorName}
                     </span>
                   </Link>
                   {createdAt ? (
-                    <span className="text-[#78716C]" title={new Date(createdAt * 1000).toLocaleString()}>
+                    <span className="text-[#41464C]" title={new Date(createdAt * 1000).toLocaleString()}>
                       · {timeAgo(createdAt)}
                     </span>
                   ) : null}
@@ -211,7 +215,7 @@ export function TokenHeaderCard({
                     href={s.href}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 text-xs text-[#D3C5AC] transition-colors hover:border-[#EAB308] hover:text-[#F7BE1D]"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#D5E0E7] bg-[#F4F6F8] px-2.5 py-1 text-xs text-[#41464C] transition-colors hover:border-[#664C88] hover:text-[#4F3A6B]"
                   >
                     {s.icon}
                     {s.label}
@@ -220,7 +224,7 @@ export function TokenHeaderCard({
               </div>
             )}
             {description && (
-              <p className="mt-3 whitespace-pre-line break-words text-sm leading-relaxed text-[#D3C5AC]">
+              <p className="mt-3 whitespace-pre-line break-words text-sm leading-relaxed text-[#41464C]">
                 {description}
               </p>
             )}
@@ -230,7 +234,7 @@ export function TokenHeaderCard({
 
       {zoomOpen && zoomIdx < zoomCandidates.length && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[#1B3158]/85 p-6 backdrop-blur-sm"
           onClick={() => setZoomOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -239,14 +243,14 @@ export function TokenHeaderCard({
           <img
             src={zoomCandidates[zoomIdx]}
             alt={name}
-            className="max-h-[85vh] max-w-[85vw] rounded-2xl border border-white/[0.08] object-contain shadow-2xl"
+            className="max-h-[85vh] max-w-[85vw] rounded-2xl border border-[#D5E0E7] object-contain"
             onClick={(e) => e.stopPropagation()}
             onError={() => setZoomIdx((i) => i + 1)}
           />
           <button
             type="button"
             onClick={() => setZoomOpen(false)}
-            className="absolute right-4 top-4 rounded-full border border-white/[0.08] bg-[#1C1917]/80 p-2 text-[#D3C5AC] transition-colors hover:text-[#E8E1DF]"
+            className="absolute right-4 top-4 rounded-full border border-[#D5E0E7] bg-[#F4F6F8]/80 p-2 text-[#41464C] transition-colors hover:text-[#1B3158]"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
@@ -258,7 +262,7 @@ export function TokenHeaderCard({
 }
 
 /**
- * The planter's avatar. Base layer is a deterministic warm-gold gradient (the
+ * The creator's avatar. Base layer is a deterministic blue-violet gradient (the
  * identicon fallback); when the wallet is a registered user with a claimed
  * picture, the avatar fades in over it, proxied through /api/img via
  * imageProxyCandidates so a raw ipfs:// URI never hits an <img> directly.
@@ -270,8 +274,11 @@ function CreatorAvatar({ address, avatarUrl }: { address: string; avatarUrl?: st
     for (let i = 0; i < s.length; i++) acc = (acc * 31 + s.charCodeAt(i)) | 0;
     return Math.abs(acc);
   }, [address]);
-  const hue1 = 24 + (h % 26);
-  const hue2 = 24 + ((h >> 8) % 26);
+  // Arc's blue-to-violet arc (validator-blue 214 through quantum-plum 267),
+  // not the old 24-49 warm-gold band. Nothing is drawn on top of this disc, so
+  // unlike the token tile it stays mid-dark and reads as a filled mark at 20px.
+  const hue1 = 214 + (h % 54);
+  const hue2 = 214 + ((h >> 8) % 54);
   const angle = h % 360;
 
   const candidates = useMemo(() => imageProxyCandidates(avatarUrl), [avatarUrl]);
@@ -281,9 +288,9 @@ function CreatorAvatar({ address, avatarUrl }: { address: string; avatarUrl?: st
 
   return (
     <span
-      className="relative inline-block h-5 w-5 shrink-0 overflow-hidden rounded-full border border-white/[0.08]"
+      className="relative inline-block h-5 w-5 shrink-0 overflow-hidden rounded-full border border-[#D5E0E7]"
       style={{
-        background: `linear-gradient(${angle}deg, hsl(${hue1} 60% 40%), hsl(${hue2} 65% 22%))`,
+        background: `linear-gradient(${angle}deg, hsl(${hue1} 42% 46%), hsl(${hue2} 46% 30%))`,
       }}
       aria-hidden
     >

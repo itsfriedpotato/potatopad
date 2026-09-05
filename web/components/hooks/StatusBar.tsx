@@ -50,10 +50,17 @@ const ICONS: Record<"setup" | "compile" | "checks", Record<ReadinessState, Lucid
   checks: { blocked: ShieldAlert, pending: Shield, ok: ShieldCheck },
 };
 
+/**
+ * Arc's palette has no green, so "ok" cannot be a green tick. Positive is
+ * validator-blue and negative is burnt-block, both above 7:1 on white, and the
+ * pair is friendlier to a colour-blind reader than green against red would have
+ * been. Pending stays plain body colour: an unrun check is absent, not a state
+ * worth lighting up.
+ */
 const TONE: Record<ReadinessState, string> = {
-  blocked: "text-red-400",
-  pending: "text-[#78716C]",
-  ok: "text-teal-400",
+  blocked: "text-notable",
+  pending: "text-[#41464C]",
+  ok: "text-[#2F578C]",
 };
 
 /**
@@ -92,7 +99,7 @@ export function StatusBar({
   ];
 
   return (
-    <div className="flex items-stretch gap-1 rounded-xl border border-[#2a2119] bg-[#17130f] px-1.5 py-1.5">
+    <div className="flex items-stretch gap-1 card-level-1 rounded-xl px-1.5 py-1.5">
       {cells.map(({ id, concern }, i) => {
         const Icon = ICONS[id][concern.state];
         const tone = TONE[concern.state];
@@ -102,7 +109,7 @@ export function StatusBar({
             // min-w-0 is load-bearing: without it a flex child refuses to shrink
             // below its content, and the truncate below silently does nothing.
             className={`flex min-w-0 flex-1 items-center gap-2 px-1.5 ${
-              i > 0 ? "border-l border-[#221b14]" : ""
+              i > 0 ? "border-l border-[color:var(--rule)]" : ""
             }`}
           >
             <Icon className={`h-4 w-4 shrink-0 ${tone}`} aria-hidden />
@@ -111,14 +118,14 @@ export function StatusBar({
                   are about 115px each, which is exactly where "COMPILED · NOT
                   YET" wraps, and one wrapped title puts the whole bar over the
                   height it is allowed to be. */}
-              <p className="truncate text-[10px] font-semibold uppercase leading-[13px] tracking-wide text-[#78716C]">
+              <p className="truncate text-[10px] font-semibold uppercase leading-[13px] tracking-wide text-[#41464C]">
                 {TITLE[id]} <span className={tone}>&middot; {WORD[id][concern.state]}</span>
               </p>
               {/* The detail is an arbitrary sentence from the parent, and some of
                   them are long. One line, clipped, with the whole thing on hover
                   rather than a bar that grows to three lines and shoves the
                   canvas down. */}
-              <p className="truncate text-[11px] leading-[15px] text-[#A8A29E]" title={concern.detail}>
+              <p className="truncate text-[11px] leading-[15px] text-[#41464C]" title={concern.detail}>
                 {concern.detail}
               </p>
             </div>
@@ -126,7 +133,7 @@ export function StatusBar({
         );
       })}
 
-      {right && <div className="flex shrink-0 items-center gap-1.5 border-l border-[#221b14] pl-2">{right}</div>}
+      {right && <div className="flex shrink-0 items-center gap-1.5 border-l border-[color:var(--rule)] pl-2">{right}</div>}
     </div>
   );
 }

@@ -26,6 +26,31 @@ export type KingToken = {
   marketCapUsdc6: string;
   /// Curve fill, 0 to 10_000.
   boardingBps: number;
+  /// WHY this token holds the crown, which decides what the card claims.
+  ///
+  /// "climbing" is the ordinary case. "largest" is the fallback for a board
+  /// where nothing is still on the curve, and it exists because the alternative
+  /// was rendering nothing: the slot is a fixed hole in the hero, and an empty
+  /// one reads as broken rather than as "no token qualifies".
+  ///
+  /// "bondable" IS A CORRECTION, not a third flavour of the same claim. A token
+  /// whose price has crossed the bond tick with the Portal's flag not yet
+  /// latched has `boardingBps` clamped at 10,000, so it wins the crown outright
+  /// and this card described it as BOARDING 100%, "Closest to graduating" - a
+  /// token that has finished the curve, called still on it, on the most looked-at
+  /// card on the site. It is the same state `lib/board.ts`'s `launchStage` names,
+  /// and it is not a race that resolves itself: `bond()` is permissionless and
+  /// nothing calls it unless somebody or some keeper does.
+  ///
+  /// "bonded" is the SAME correction one state further along, and it is live on
+  /// the pad today rather than hypothetical. Once every launch has graduated the
+  /// crown falls back to the largest, and `pickKing` hands a graduated token a
+  /// boardingBps of 10,000 so the bar is full - which had this card printing
+  /// BOARDING 100% under the line "Largest on the board", describing a token
+  /// that left the curve as travelling it. Distinguished from "largest" because
+  /// that fallback also catches a board where nothing recorded a bond tick, and
+  /// those launches have NOT graduated.
+  reason: "climbing" | "bondable" | "bonded" | "largest";
 };
 
 /// The crown, drawn rather than sourced, because it renders at 19x14 and nothing
@@ -139,6 +164,10 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
   // form rather than printing a number that is not true. Spelled out for the
   // label because screen readers do not reliably announce "<" or ">".
   const started = token.boardingBps > 0 && pct === 0;
+  // Strictly under 10,000, which is now load-bearing rather than incidental:
+  // 10,000 exactly is the "bondable" state above, and it prints a true 100%
+  // under a label that no longer says BOARDING. This ">99%" case is only the
+  // genuine near-miss between 99.5% and the tick itself.
   const nearly = token.boardingBps < 10_000 && pct === 100;
   const boarded = started ? "<1%" : nearly ? ">99%" : `${pct}%`;
   const spoken = started ? "less than 1%" : nearly ? "more than 99%" : `${pct}%`;
@@ -162,9 +191,25 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
     // sampled against the actual pixels of the hull it bottomed out at 4.05:1,
     // already under AA, and widening the card puts more of that lit passage
     // behind it.
+    //
+    // The floor survives the light theme because the argument INVERTS with it
+    // and lands in the same place. Dark's worst case is the lightest pixel
+    // behind the card; light's is the darkest, and the plate under this corner
+    // is near-black by construction. Composited over PURE BLACK the light card
+    // ground is rgb(221,221,222), against which muted measures 4.96:1, gold
+    // 5.23:1 and bone 10.37:1 - the same numbers as dark's other extreme, which
+    // is what a token set solved on contrast relationships rather than on
+    // appearance is supposed to do. Nothing here needed a light-specific value;
+    // `page` moving was enough.
     <Link
       href={`/token/${token.address}`}
-      aria-label={`King of the hill: ${token.name}, ${spoken} boarded`}
+      aria-label={
+        token.reason === "bondable"
+          ? `King of the hill: ${token.name}, ready to bond`
+          : token.reason === "bonded"
+            ? `King of the hill: ${token.name}, graduated`
+            : `King of the hill: ${token.name}, ${spoken} boarded`
+      }
       className="group block w-[260px] rounded-[12px] border border-gold-lo bg-page/90 p-4 backdrop-blur-[2px]
         transition-colors hover:border-gold
         focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
@@ -176,10 +221,10 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
         <span className="text-[10px] uppercase tracking-[0.14em] text-gold">King of the hill</span>
       </div>
 
-      {/* 40px, above the 32 of design system 4.3. The call site hands this card
-          imageUrl: null, so the disc is never a logo and always the monogram,
-          which TokenAvatar sets at 0.46 of the diameter: 15px at 32, 18px at 40.
-          40 is also what squares the disc against the two-line stack beside it. */}
+      {/* 40px, above the 32 of design system 4.3, which is what squares the disc
+          against the two-line stack beside it. The call site now hands over the
+          token's real logo; when a token has none, TokenAvatar draws the
+          monogram at 0.46 of the diameter, so 18px here. */}
       <div className="mt-3 flex items-center gap-3">
         <TokenAvatar src={token.imageUrl ?? null} symbol={token.ticker} address={token.address} size={40} />
         <div className="min-w-0">
@@ -197,7 +242,20 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
           bar it belongs to. */}
       <div className="mt-4 flex items-baseline justify-between text-[10px] uppercase tracking-[0.1em]">
         <span className="text-muted">Market cap</span>
-        <span className="text-gold">Boarding</span>
+        {/* The label changes with the state, because the number under it means
+            something different in each. Boarding 84% is progress; 100% under
+            "Ready to bond" is a finished curve waiting on a call; 100% under
+            "Left the curve" is a curve that is history. Only the first of the
+            three is boarding, and the word is reserved for it. The board card
+            uses these same two phrases in the same slot, so the hero and the
+            grid describe one token the same way. */}
+        <span className="text-gold">
+          {token.reason === "bondable"
+            ? "Ready to bond"
+            : token.reason === "bonded"
+              ? "Left the curve"
+              : "Boarding"}
+        </span>
       </div>
       <div className="mt-1 flex items-baseline justify-between text-[14px] tabular-nums text-bone">
         <span>{formatCompactUsd(BigInt(token.marketCapUsdc6))}</span>
@@ -205,11 +263,17 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
       </div>
 
       {/* The shared .ark-bar, which is what design system 4.5 asks for: literally
-          one component in all three places. Its track is a fixed #1B1E24, where
-          the bespoke bar this replaced tinted the track 25% gold over whatever
-          the card happened to be sitting on, so the fill-against-track ratio
-          slid with the painting: 5.81:1 over flat page, 4.53:1 over the hull's
-          lit passages. Fixed, it is 6.39:1 wherever the card lands.
+          one component in all three places. Its track is opaque, where the
+          bespoke bar this replaced tinted the track 25% gold over whatever the
+          card happened to be sitting on, so the fill-against-track ratio slid
+          with the painting: 5.81:1 over flat page, 4.53:1 over the hull's lit
+          passages. Opaque, it is fixed wherever the card lands - 6.13:1 in
+          dark, and 5.61:1 in light, where the track takes the hairline value
+          and the fill takes the light accent. The dark figure read 6.39:1 here
+          before; both were re-measured for the light theme and the recheck put
+          it at 6.13, so the number moved and the claim did not. The track is
+          `--bar-track` now rather than a literal, which is what makes the second
+          of those two figures exist at all.
 
           Still aria-hidden. It is decoration over a number written beside it,
           inside a link whose own label already carries that number, so it has no
@@ -221,8 +285,19 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
       {/* The card's claim, stated once. Everything above says which token holds
           the crown and nothing says why it does, and a reader arriving from
           pump.fun will assume the answer is "it is the biggest". The wording is
-          the Board's own sort option, per design system 5.1. */}
-      <p className="mt-2 text-[11px] leading-none text-muted">Closest to graduating</p>
+          the Board's own sort option, per design system 5.1.
+
+          It CHANGES with the reason, because on a board where everything has
+          graduated the crown really is held by the biggest, and saying "closest
+          to graduating" about a token that already has would be a small lie told
+          on the most prominent card on the page. */}
+      <p className="mt-2 text-[11px] leading-none text-muted">
+        {token.reason === "climbing"
+          ? "Closest to graduating"
+          : token.reason === "bondable"
+            ? "Anyone can bond it now"
+            : "Largest on the board"}
+      </p>
     </Link>
   );
 }

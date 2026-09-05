@@ -25,7 +25,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           <span className="text-neutral-200">Wallet address.</span> When you connect a wallet or make
-          a transaction, your public address is visible on-chain — that is inherent to any blockchain,
+          a transaction, your public address is visible on-chain. That is inherent to any blockchain,
           not something we store off-chain.
         </li>
         <li>

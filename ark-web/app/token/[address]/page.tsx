@@ -1,15 +1,19 @@
 import Link from "next/link";
 import type {Metadata} from "next";
+import {Suspense} from "react";
 
 import {FeeClaimCard} from "@/components/FeeClaimCard";
+import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
+import {ChartRange} from "./ChartRange";
 import {CopyAddress} from "./CopyAddress";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
 
 /* ------------------------------------------------------------------------- *
- * A token The Ark launched.
+ * A token Argus launched.
  *
  * WHAT THIS FILE USED TO BE, because the shape of the fix follows from it: a
  * `const TOKEN` block, a `PRICE_SERIES` of 25 invented hourly prices, and a
@@ -48,84 +52,6 @@ function formatSupply(totalSupply: string, decimals: number): string | null {
   } catch {
     return null;
   }
-}
-
-/**
- * A token balance that is not a supply. It may be a handful of base units, and
- * a nonzero balance must never be reported as none.
- *
- * FOUR SIGNIFICANT DIGITS, wherever the first one falls. That is the whole rule,
- * and it is the rule because the alternatives both lie at one end of the range:
- * fixed decimal places print 1,247,000.0000 or 0.0000, and integer division
- * prints 0.
- *
- * formatSupply cannot do this job, at either end. It integer-divides by
- * 10^decimals, so an 18dp balance of 5e17 - half a token, a perfectly ordinary
- * tax accrual - comes back as the string "0", and 1.5 tokens comes back as "1".
- * The sentence built around either then contradicts the chain it claims to come
- * from, which is the defect this whole route was rebuilt to remove, in
- * miniature. Both were caught by rendering rather than by reading: 5e17 printed
- * "0 ALPHA" on the page before this function existed, and 1.5e18 printed "1"
- * on the first version of it.
- *
- * Above a million whole tokens the fraction genuinely is noise beside the
- * integer part, the compact suffix is what a reader wants, and formatSupply
- * already writes it - so that range is handed back to it deliberately, with the
- * truncation understood.
- */
-function formatTokenAmount(base: string, decimals: number): string | null {
-  let v: bigint;
-  try {
-    v = BigInt(base);
-  } catch {
-    return null;
-  }
-  if (v < 0n) return null;
-  // Genuinely nothing. Handled here rather than left to the digit loop below,
-  // which would otherwise walk all the way to `decimals` and write "0.000...0".
-  // Callers that must not print a zero at all check for it themselves.
-  if (v === 0n) return "0";
-
-  const unit = 10n ** BigInt(decimals);
-  const whole = v / unit;
-
-  if (whole >= 1_000_000n) return formatSupply(base, decimals);
-  // A thousand or more whole tokens already carries four digits, and a fraction
-  // beside them is precision the reader has no use for.
-  if (whole >= 1_000n) return whole.toLocaleString("en-US");
-
-  if (whole >= 1n) {
-    // 1 to 999. Spend what the integer part leaves of the four digits on the
-    // fraction: 1.500, 12.34, 123.4.
-    const fracDp = 4 - whole.toString().length;
-    const scaled = (v * 10n ** BigInt(fracDp)) / unit;
-    const s = scaled.toString().padStart(fracDp + 1, "0");
-    // Trailing zeros dropped, so 1.5 does not print as 1.500. A remainder too
-    // small to reach the last of the four digits drops out here, which is what
-    // "four significant digits" means and is not the same as the truncation
-    // above: the magnitude survives.
-    const frac = s.slice(-fracDp).replace(/0+$/, "");
-    const int = BigInt(s.slice(0, -fracDp)).toLocaleString("en-US");
-    return frac ? `${int}.${frac}` : int;
-  }
-
-  // Under one whole token. Four digits from the first non-zero, the way
-  // {formatTokenPrice} handles the same problem.
-  let lead = 0;
-  let rest = v;
-  while (rest * 10n < unit && lead < decimals) {
-    rest *= 10n;
-    lead++;
-  }
-  // `|| "0"` keeps the result from ending in a bare ".": the four digits are
-  // trimmed of trailing zeros, and 1000 trims to "1", but an all-zero run can
-  // only happen for v == 0n, which returned above.
-  const digits = ((rest * 10_000n) / unit)
-    .toString()
-    .padStart(4, "0")
-    .slice(0, 4)
-    .replace(/0+$/, "");
-  return `0.${"0".repeat(lead)}${digits || "0"}`;
 }
 
 /// Written the way components/TokenIndex.tsx writes a fee, so no two pages on
@@ -169,23 +95,247 @@ function taxWindow(
 /* --------------------------------- pieces --------------------------------- */
 
 function Eyebrow({children}: {children: React.ReactNode}) {
-  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
+  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{children}</span>;
 }
 
 /// min-w-0 and break-words on every stat, because of one of them: Supply
 /// carries a creator-chosen ticker, and a grid item defaults to min-width:auto
 /// and refuses to shrink below its longest unbreakable run.
-function Stat({label, value}: {label: string; value: string}) {
+/// `note` is a SECOND LINE, not a suffix, and that is the whole reason it
+/// exists. "6.2M ARGUS - 0.62%" is one string, so at this column width it wrapped
+/// wherever the characters happened to land: the separator ended a line and the
+/// percentage began the next, which reads as a broken value rather than as two
+/// facts. Given its own line it wraps on purpose, in quieter type, and the
+/// figure above stays whole.
+function Stat({label, value, note}: {label: string; value: string; note?: string}) {
   return (
     <div className="min-w-0">
       <Eyebrow>{label}</Eyebrow>
       <p className="mt-1.5 break-words text-[19px] tabular-nums text-bone">{value}</p>
+      {note ? <p className="mt-1 break-words text-[12px] tabular-nums text-muted">{note}</p> : null}
     </div>
   );
 }
 
 function Card({className = "", children}: {className?: string; children: React.ReactNode}) {
   return <section className={`rounded-card border border-line bg-card p-6 ${className}`}>{children}</section>;
+}
+
+/* ------------------------------- the price card ---------------------------- *
+ * WHAT USED TO BE HERE, because the shape of the replacement follows from it: a
+ * hardcoded box reading "no price history to chart / nothing indexes Arc, so the
+ * only price we can show is the one in the pool at the moment you loaded this
+ * page", left in place with a comment asking the next reader not to fill it with
+ * fiction. That was true and is now stale. Nothing indexes Arc still, but the
+ * pool indexes itself: every Uniswap v3 Swap log carries the sqrtPriceX96 the
+ * pool held immediately after that trade, so walking the pool's own logs yields
+ * prices that genuinely printed. The empty box and its comment are gone rather
+ * than left sitting under a working chart contradicting it.
+ *
+ * FOUR STATES, not two, and the separations are the point. `unset` means the
+ * token answered mainPool() and the answer was the zero address - we looked, and
+ * there is no pool. `unreadable` means the read itself failed and says nothing
+ * about the pool at all; printing "we did not manage to look" over a real
+ * reading, or the reverse, is the defect ./chain.ts's discriminated union exists
+ * to prevent, and collapsing them one level up would reintroduce it. A token
+ * before graduate() reverts every transfer touching its pool, so no trade can
+ * have happened and the twenty-page walk is skipped rather than run to confirm
+ * an emptiness the contract guarantees. Only the fourth state charts.
+ * -------------------------------------------------------------------------- */
+
+/// The window is no longer one constant: a reader picks it, so it travels as a
+/// {RANGES} entry from the URL down to the chart. The label still comes from
+/// that single entry, so the card and the line still cannot disagree about
+/// which range they are showing.
+
+/// The card's heading, and it NAMES THE DENOMINATION rather than the card.
+///
+/// "Market cap" whenever the money on the chart is a cap, "Price" when the
+/// supply was unreadable and the chart fell back. The eyebrow that used to sit
+/// opposite it ("Replayed from swaps", "No pool", "Not open yet") is gone as
+/// noise; nothing was lost with it, because each of the four states below
+/// already opens with a heading that says the same thing in words.
+///
+/// No justify-between any more: with the eyebrow gone this row has one child,
+/// and a flex container that distributes a single item is a leftover rather
+/// than a layout.
+function PriceHead({title, children}: {title: string; children?: React.ReactNode}) {
+  // justify-between is BACK, and only because the row has two children again.
+  // It was removed when the "Replayed from swaps" eyebrow was cut as noise and a
+  // flex container distributing one item became a leftover. The range control is
+  // not an eyebrow: it is the one thing on this card a reader can operate, so it
+  // earns the position the eyebrow did not.
+  //
+  // items-end, not items-center: the heading is 19px display and the buttons are
+  // 11px, and centring them leaves the small text floating off the heading's
+  // baseline.
+  return (
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+      <h2 className="font-display text-[19px] leading-none text-bone">{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+/// The supply the chart denominates its money in, or null.
+///
+/// NEVER SYNTHESISED. ./chain.ts fails the whole page when totalSupply cannot be
+/// read, so in practice this is non-null on every rendered token, and the branch
+/// is kept anyway because the alternative to keeping it is a market cap computed
+/// from a supply nobody read - a fabricated number in the largest figure on the
+/// card, which is the exact defect this route was rewritten to remove.
+///
+/// A supply of zero is refused as well as an unparseable one. It is arithmetically
+/// fine and produces "$0" at every point, which is not a cap anyone can read a
+/// chart from; falling back to the price says more.
+function capSupply(read: Extract<TokenRead, {kind: "ok"}>): {totalSupply: string; decimals: number} | null {
+  try {
+    return BigInt(read.totalSupply) > 0n
+      ? {totalSupply: read.totalSupply, decimals: read.decimals}
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/// The same box the chart's own empty state uses, so the four states above and
+/// the two the chart owns read as one card rather than as two designs.
+function PriceNote({heading, children}: {heading: string; children: React.ReactNode}) {
+  return (
+    <div className="rounded-[8px] border border-line bg-nav px-5 py-6">
+      <p className="text-[13px] text-bone">{heading}</p>
+      <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-muted">{children}</p>
+    </div>
+  );
+}
+
+/// Twenty eth_getLogs on the render path, so it streams.
+///
+/// A Suspense boundary rather than a fetch-on-mount: the page is already server
+/// rendered and already reads the chain server side, and moving this to the
+/// client would mean shipping the pool address, the decimals and the whole
+/// decode to the browser to obtain a picture the server can draw. What the
+/// boundary buys is that the walk, measured at 411ms cold and 36ms against a
+/// warm page cache, does not sit in front of the header price and the trade
+/// panel. The fallback holds the card's height so nothing below it jumps.
+async function PriceLine(props: {
+  pool: string;
+  tokenIsToken0: boolean;
+  decimals: number;
+  symbol: string;
+  address: string;
+  /// Null only when the supply was unreadable or zero; the chart then labels its
+  /// money as a price instead of inventing a cap. See capSupply.
+  supply: {totalSupply: string; decimals: number} | null;
+  /// The chosen {RANGES} entry. Carries both the walk's depth and the words the
+  /// chart prints for it, so the picture and its label come from one object.
+  range: (typeof RANGES)[number];
+}) {
+  // `usdcIsToken0`, and the negation is the whole reason this argument is named
+  // for USDC rather than for the token. setMainPool has already checked the pool
+  // is this token against native USDC, so the two sides are exhaustive and one
+  // is exactly the other's complement. Passed backwards it would not throw, it
+  // would draw 1/p, which is why the verification is that the chart's last point
+  // equals the slot0 price printed in the header above it. On ARGUS they are the
+  // same integer.
+  const series = await buildPriceSeries({
+    pool: props.pool,
+    usdcIsToken0: !props.tokenIsToken0,
+    decimals: props.decimals,
+    windowBlocks: props.range.blocks,
+  });
+  return (
+    <PriceSeriesChart
+      points={series.points}
+      symbol={props.symbol}
+      supply={props.supply ?? undefined}
+      windowLabel={props.range.windowLabel}
+      provenance="replay"
+      breakAfter={series.breakAfter}
+      pagesTotal={series.pagesTotal}
+      pagesFailed={series.pagesFailed}
+      explorerUrl={`https://gmgn.ai/arc/token/${props.address}`}
+    />
+  );
+}
+
+function PriceCard({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
+  const pool = read.poolRead;
+  // One decision, used twice: it picks the heading AND the denomination the
+  // chart labels its money in. Deriving the two separately is how a card ends up
+  // headed "Market cap" over a per-token price.
+  const supply = capSupply(read);
+  const title = supply ? "Market cap" : "Price";
+
+  if (pool.kind === "unreadable") {
+    return (
+      <>
+        <PriceHead title={title} />
+        <PriceNote heading="Could not read the pool">
+          The pool read failed, so there is nothing to replay trades from. This says nothing about
+          whether {read.symbol} has traded - only that we could not look just now.
+        </PriceNote>
+      </>
+    );
+  }
+
+  if (pool.kind === "unset") {
+    return (
+      <>
+        <PriceHead title={title} />
+        <PriceNote heading="No pool to chart">
+          {read.symbol} reports no main pool, so there is no market to read swaps from. A price line
+          appears once the token has a pool and something trades in it.
+        </PriceNote>
+      </>
+    );
+  }
+
+  if (!read.graduated) {
+    return (
+      <>
+        <PriceHead title={title} />
+        <PriceNote heading="Nothing has traded yet">
+          Until the Portal graduates {read.symbol}, every transfer touching its pool reverts, so no
+          swap can have happened and there is nothing to replay. The price above is the pool&apos;s
+          opening price.
+        </PriceNote>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {/* The control sits ONLY here. The three branches above are "could not
+          read the pool", "no pool" and "nothing has traded yet", and none of
+          them has anything to range over - offering 6h/1d/7d beside "no pool"
+          would be three buttons that all redraw the same sentence. */}
+      <PriceHead title={title}>
+        <ChartRange current={range.key} />
+      </PriceHead>
+      <Suspense
+        // Keyed by the range so a change re-suspends and shows the reading
+        // notice. Without it React keeps the resolved boundary mounted and the
+        // old line sits there, unlabelled and wrong, for the whole of the walk.
+        key={range.key}
+        fallback={
+          <div className="grid min-h-[233px] place-items-center rounded-[8px] border border-line bg-nav px-5 py-6">
+            <p className="text-[13px] text-muted">Reading {read.symbol} trades from Arc&#8230;</p>
+          </div>
+        }
+      >
+        <PriceLine
+          range={range}
+          supply={supply}
+          pool={pool.pool}
+          tokenIsToken0={pool.tokenIsToken0}
+          decimals={read.decimals}
+          symbol={read.symbol}
+          address={read.address}
+        />
+      </Suspense>
+    </>
+  );
 }
 
 function OutLink({href, children}: {href: string; children: React.ReactNode}) {
@@ -225,13 +375,13 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
   const robots = {index: false, follow: false};
   switch (read.kind) {
     case "bad-address":
-      return {title: "Not an address · The Ark", description: "That is not a contract address on Arc.", robots};
+      return {title: "Not an address · Argus", description: "That is not a contract address on Arc.", robots};
     case "unreadable":
-      return {title: "Could not read this token · The Ark", description: "The chain read failed.", robots};
+      return {title: "Could not read this token · Argus", description: "The chain read failed.", robots};
     case "not-a-launch":
       return {
-        title: "Not an Ark launch · The Ark",
-        description: "The Ark Portal has no record of launching this token.",
+        title: "Not an Argus launch · Argus",
+        description: "Argus Portal has no record of launching this token.",
         robots,
       };
     default: {
@@ -240,8 +390,8 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
       return {
         // Plenty of tokens name themselves after their ticker, and
         // "Architects ($Architects)" reads as a bug rather than a title.
-        title: `${name === symbol ? name : `${name} ($${symbol})`} · The Ark`,
-        description: `${name}, launched on The Ark. Price, market cap, liquidity and taxes, read from Arc.`,
+        title: `${name === symbol ? name : `${name} ($${symbol})`} · Argus`,
+        description: `${name}, launched on Argus. Price, market cap, liquidity and taxes, read from Arc.`,
       };
     }
   }
@@ -287,7 +437,7 @@ function Unreadable({address}: {address: string}) {
 }
 
 /// `launches(token).creator == 0`. That mapping is the Portal's own record and
-/// the only authority on what The Ark launched.
+/// the only authority on what Argus launched.
 ///
 /// What is deliberately NOT here: any claim that the token does not exist, and
 /// every word about locked LP, fee vaults or taxes. Those describe contracts we
@@ -296,12 +446,12 @@ function Unreadable({address}: {address: string}) {
 /// unlikely to be true.
 function NotAnArkLaunch({address}: {address: string}) {
   return (
-    <Shell title="Not an Ark launch">
+    <Shell title="Not an Argus launch">
       <div className="mt-4">
         <CopyAddress address={address} />
       </div>
       <p className="mt-5 max-w-[72ch] text-[14px] leading-relaxed text-muted">
-        The Ark Portal has no record of launching this token, so this page has nothing to say about
+        Argus Portal has no record of launching this token, so this page has nothing to say about
         it. That is a fact about our launch records rather than about the address, which may well
         hold a perfectly real token that started somewhere else.
       </p>
@@ -318,64 +468,177 @@ function NotAnArkLaunch({address}: {address: string}) {
 
 /* ---------------------------------- page ---------------------------------- */
 
-export default async function TokenPage({params}: {params: Promise<{address: string}>}) {
+export default async function TokenPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{address: string}>;
+  /// `?range=`. A URL parameter, so its value is whatever a visitor typed;
+  /// rangeFor falls back to 1d rather than throwing on anything else.
+  searchParams: Promise<{range?: string}>;
+}) {
   const {address} = await params;
+  const range = rangeFor((await searchParams).range);
   const read = await readToken(address);
 
   if (read.kind === "bad-address") return <NotAnAddress />;
   if (read.kind === "unreadable") return <Unreadable address={address} />;
   if (read.kind === "not-a-launch") return <NotAnArkLaunch address={read.address} />;
 
-  return <ArkLaunch read={read} />;
+  return <ArkLaunch read={read} range={range} />;
 }
 
-function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
+function ArkLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
   const symbol = read.symbol || "?";
   const name = read.name || symbol;
   const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
   const supply = formatSupply(read.totalSupply, read.decimals);
+  /// Null when the read failed OR when nothing has been burned; the two are
+  /// told apart at the render site, which is the only place that difference
+  /// can be shown honestly.
+  const burned =
+    read.burnedRaw === null || read.burnedRaw === "0"
+      ? null
+      : formatSupply(read.burnedRaw, read.decimals);
+  /// The share of supply sitting at the burn address, as a string, or null.
+  ///
+  /// Computed from the RAW base units on both sides rather than from `burned`
+  /// above. `formatSupply` truncates sub-token dust and compacts to one decimal
+  /// past a million, so a percentage recovered from its output would be a
+  /// percentage of a rounded number. These two are raw units at the same
+  /// `decimals`, so the ratio is exact and needs no decimal conversion at all.
+  ///
+  /// Two decimal places, because the interesting values here are small: a burn
+  /// of 0.6% of supply reads as "1%" at zero places and as nothing at all if it
+  /// rounds to zero. Scaled by 10,000 rather than 100 so the division keeps
+  /// those places before it leaves bigint.
+  const burnedPct =
+    read.burnedRaw === null || read.burnedRaw === "0" || BigInt(read.totalSupply) === 0n
+      ? null
+      : (Number((BigInt(read.burnedRaw) * 10_000n) / BigInt(read.totalSupply)) / 100).toFixed(2);
   const hasDividends = read.tracker !== "0x0000000000000000000000000000000000000000";
   const taxState = taxWindow(read.taxExpiry, read.chainTime);
   /// Whether anything is being charged RIGHT NOW, which is what the sentences
   /// about where the tax goes are in the present tense about.
   const taxed = read.buyTaxBps > 0 || read.sellTaxBps > 0;
-  /// Null when the read failed, when the balance is genuinely zero, or when the
-  /// figure will not format. All three drop the line. Zero is in that list on
-  /// purpose: "0 SYMBOL of tax is sitting in the contract, waiting to be
-  /// swapped" describes a pending swap-back that does not exist.
-  const accruedTax =
-    read.accumulatedTax === null || read.accumulatedTax === "0"
-      ? null
-      : formatTokenAmount(read.accumulatedTax, read.decimals);
-
   // The stats row the old page filled with market cap, 24h change, liquidity
   // and holders. Two of those four are gone for good and are documented at the
   // bottom of this card rather than replaced.
   const stats = [
     {
-      label: "Market cap",
-      // Fully diluted, and the note under the row says so. This is the live
-      // price against the entire supply, which counts tokens that have never
-      // moved - and an Ark launch mints the whole supply into one position on
-      // day one, so that is most of them.
-      value: pool?.marketCapUsdc6 ? formatCompactUsd(BigInt(pool.marketCapUsdc6)) : "Unavailable",
+      label: "Price",
+      // formatTokenPrice, never a formatter written for an 18dp value. This
+      // scale is USDC-6dp-units per whole token times 1e18, so dollars are 1e24
+      // down. The route's deleted PriceChart shipped a formatPrice that divided
+      // by 1e18, and feeding this value to that one renders a $0.0025 token as
+      // $2,515.01.
+      value: pool?.priceUsdc6X18 ? formatTokenPrice(pool.priceUsdc6X18) : "Unavailable",
     },
     {
       label: "Liquidity",
       value: pool ? formatCompactUsd(BigInt(pool.liquidityUsdc6)) : "Unavailable",
     },
-    {label: "Supply", value: supply ? `${supply} ${symbol}` : "Unavailable"},
-    // The bond milestone is a latched flag on the launch, not a percentage, and
-    // it is rendered as the two words it actually is.
-    {label: "Bond milestone", value: read.bonded ? "Reached" : "Not yet reached"},
+    // SUPPLY IS NOT HERE. Every Argus launch mints the same 1,000,000,000, so
+    // the figure was the same on every token page and told a reader nothing they
+    // could act on. It also stopped being needed the moment the headline became
+    // a market cap rather than a price - a cap already contains the supply.
+    //
+    // The burn percentage below names its own denominator, so nothing on this
+    // row now depends on the supply being printed beside it.
+    {
+      label: "Burned",
+      // BESIDE SUPPLY, because that is the number it qualifies and a reader
+      // comparing the two is doing the right arithmetic.
+      //
+      // It is a BALANCE, not a supply reduction. The processor's dispatch()
+      // sends the burn leg to 0x…dEaD rather than calling burn(), so these
+      // tokens are out of circulation and still inside totalSupply - which
+      // means the market cap in the header counts every one of them. Saying
+      // "burned" without saying that would let a reader subtract it twice.
+      //
+      // Null renders "Unavailable" rather than 0. A failed read and an
+      // unburned token are different findings and only one of them is a
+      // statement about this token.
+      //
+      // The percentage says "of supply", and it has to, because that is the
+      // denominator that is true. It is NOT a share of anything destroyed -
+      // nothing was - so a reader who subtracts it from the market cap above is
+      // wrong, and the wording has to leave no room for that reading.
+      value: burned ? `${burned} ${symbol}` : read.burnedRaw === null ? "Unavailable" : `0 ${symbol}`,
+      // "of supply", spelled out rather than left as a bare percentage. It is
+      // the honest denominator and it is no longer inferable from the row, since
+      // the supply figure that used to sit beside it is gone.
+      note: burned && burnedPct !== null ? `${burnedPct}% of supply` : undefined,
+    },
+    // THE BOND MILESTONE, AND ONLY WHILE IT IS STILL AHEAD.
+    //
+    // "Reached" is a fact that stops being news the moment it is true, and it
+    // was taking a fifth slot in a four-wide grid to say it - so a bonded token
+    // wrapped one lonely stat onto a second row to report something that had
+    // already happened. Dropped once bonded, the row is exactly four wide.
+    //
+    // Worth knowing rather than rediscovering: `bonded` and `graduated` are
+    // DIFFERENT flags, and the banner above and the trade panel's notice are
+    // both about `graduated`. So this line is the only place the token page
+    // states the bond milestone, and after this a bonded token's page does not
+    // mention bonding at all. That is the intent - the board card carries it,
+    // through lib/board.ts mapping `graduated: bonded` - but it is a deliberate
+    // silence rather than an oversight.
+    ...(read.bonded
+      ? []
+      : [
+          {
+            label: "Bond milestone",
+            // A PERCENTAGE, NOT TWO WORDS. "Not yet reached" is true of a token
+            // that has moved 2% and of one sitting at 99%, and those are not the
+            // same news. The figure is how far the price has travelled from the
+            // opening tick toward the bond tick, computed in chain.ts with the
+            // identical expression lib/board.ts uses so this page and the board
+            // card cannot disagree about the same token.
+            //
+            // 100% WITHOUT `bonded` IS ITS OWN STATE and it is why this is not
+            // simply a number. `bond()` is permissionless, latches a flag and
+            // moves no funds, so nothing calls it automatically unless a keeper
+            // is running and scoped to include it - ARGUS sat past its own tick
+            // for a while before anything cranked it. Printing "100%" there
+            // reads as "nearly there" when the truth is "done, waiting for
+            // anyone at all to press the button", so it says that instead.
+            value:
+              read.boardingBps === null
+                ? "Unavailable"
+                : read.boardingBps >= 10_000
+                  ? "Ready to bond"
+                  : `${(read.boardingBps / 100).toFixed(read.boardingBps % 100 === 0 ? 0 : 1)}%`,
+            note:
+              read.boardingBps !== null && read.boardingBps >= 10_000
+                ? "Past the milestone; anyone can call bond()"
+                : undefined,
+          },
+        ]),
   ];
 
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
       <header className="flex flex-wrap items-start gap-x-6 gap-y-8">
-        {/* The address seeds the monogram tint rather than the symbol. Symbols
+        {/* A PLATE, not a bare disc. The avatar used to float against the page
+            with nothing under it, which left the one round object on the page
+            reading as something dropped on top rather than as part of the
+            layout - every other block here is a squared card on the same
+            surface. The box is that surface, at the same radius, border and
+            fill the Price, Taxes and Fees cards use, so the header opens with
+            the same vocabulary the rest of the page continues in.
+
+            Square and fixed at 88, with the 64px disc centred inside it. Fixed
+            rather than padded because `items-start` on the row means a box that
+            sized to its content would shift if the avatar ever rendered at a
+            different size, and `shrink-0` because the row wraps on a phone and
+            a squeezed plate would go oval under a round mask.
+
+            The address seeds the monogram tint rather than the symbol. Symbols
             are not unique and a creator picks their own. */}
-        <TokenAvatar src={read.logo} symbol={symbol} size={64} address={read.address} />
+        <div className="grid h-[88px] w-[88px] shrink-0 place-items-center rounded-card border border-line bg-card">
+          <TokenAvatar src={read.logo} symbol={symbol} size={64} address={read.address} />
+        </div>
 
         <div className="min-w-0">
           {/* break-words: the name is whatever the creator typed, and at 34px it
@@ -385,29 +648,61 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
             {name}
             {name === symbol ? null : <span className="ml-3 text-muted">${symbol}</span>}
           </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <CopyAddress address={read.address} />
-            <OutLink href={`${EXPLORER}/token/${read.address}`}>Arcscan</OutLink>
-          </div>
+          {/* BOTH ADDRESSES AS ONE LABELLED PAIR. They were two rows built
+              differently - the contract bare, the creator behind an inline
+              label - so the two pills started at different x and the block read
+              as one address plus an afterthought. They are the same kind of
+              fact and they line up now.
+
+              The label column is `auto` and the row grid only from sm up: at
+              phone width a label beside a pill costs the pill the space its
+              own text needs, so below sm the labels stack above their rows.
+
+              The creator comes from the Portal's launches() mapping rather than
+              from anything the token says about itself, which matters because a
+              token cannot lie about its creator when it is not the one being
+              asked. It is the second thing a reader wants after the contract:
+              the same wallet's other launches are one explorer click away, and
+              that is the cheapest due diligence this page can point at.
+
+              No zero-address branch on the creator. A launch whose creator is
+              zero is not a launch, and this route returns "not-a-launch" long
+              before here, so a guard would be dead code wearing the costume of
+              caution. */}
+          <dl className="mt-3 grid gap-x-4 gap-y-2 sm:inline-grid sm:grid-cols-[auto_1fr] sm:items-center">
+            <dt className="text-[10px] uppercase tracking-[0.09em] text-muted">Contract</dt>
+            <dd className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <CopyAddress address={read.address} />
+              <OutLink href={`${EXPLORER}/token/${read.address}`}>Arcscan</OutLink>
+            </dd>
+            <dt className="mt-1 text-[10px] uppercase tracking-[0.09em] text-muted sm:mt-0">Creator</dt>
+            <dd className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <CopyAddress address={read.creator} label="creator wallet" />
+              {/* /address/, not /token/: this is a wallet, and the explorer's
+                  token view of an EOA is an empty page. */}
+              <OutLink href={`${EXPLORER}/address/${read.creator}`}>Arcscan</OutLink>
+            </dd>
+          </dl>
         </div>
 
+        {/* MARKET CAP is the headline, and price moved down into the stats row.
+            They swapped because they answer different questions and only one of
+            them is the question a reader arrives with. "$97.6K" says how big
+            this thing is; "$0.00009761" says almost nothing on its own, because
+            a per-token price is only meaningful against a supply, and supply is
+            a launch parameter a reader has not seen yet at this point on the
+            page. Two tokens at the same price can be a hundred times apart in
+            size.
+
+            Fully diluted, as it was in the row: the live price against the
+            entire supply, counting tokens that have never moved - and an Argus
+            launch mints the whole supply into one position on day one, so that
+            is most of them. */}
         <div className="ml-auto text-right">
-          <Eyebrow>Price</Eyebrow>
-          {/* formatTokenPrice, never a formatter written for an 18dp value.
-              This scale is USDC-6dp-units per whole token times 1e18, so
-              dollars are 1e24 down. The route's deleted PriceChart shipped a
-              formatPrice that divided by 1e18, and feeding this value to that
-              one renders a $0.0025 token as $2,515.01. */}
+          <Eyebrow>Market cap</Eyebrow>
           <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
-            {pool?.priceUsdc6X18 ? formatTokenPrice(pool.priceUsdc6X18) : "Unavailable"}
+            {pool?.marketCapUsdc6 ? formatCompactUsd(BigInt(pool.marketCapUsdc6)) : "Unavailable"}
           </p>
-          {/* Every figure on this page came out of one block, and the largest of
-              them is right here, so this is where that is said. */}
-          {read.block ? (
-            <p className="mt-2 text-[11px] text-muted/70">
-              block {Number(read.block).toLocaleString("en-US")}
-            </p>
-          ) : null}
         </div>
       </header>
 
@@ -418,7 +713,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
           transaction, so this banner is not expected to appear - which is
           exactly why it must not be assumed away. */}
       {read.graduated ? null : (
-        <p className="mt-8 rounded-[8px] border border-line bg-[#1B1E24] px-5 py-4 text-[13px] leading-relaxed text-muted">
+        <p className="mt-8 rounded-[8px] border border-line bg-[var(--surface-2)] px-5 py-4 text-[13px] leading-relaxed text-muted">
           Trading is not open yet. Until the Portal graduates this token, every transfer touching
           its pool reverts, so the price beside it is the pool&apos;s opening price and nothing has
           traded at it.
@@ -426,56 +721,39 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
       )}
 
       <div className="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="grid gap-6">
-          <Card>
-            <div className="mb-5 flex items-baseline justify-between gap-4">
-              <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
-              <Eyebrow>One live reading</Eyebrow>
-            </div>
-            {/* THE CHART SLOT, KEPT AND LEFT EMPTY ON PURPOSE.
-                This is where 25 invented hourly prices used to be drawn. There
-                is no price history to replace them with: Arc has no indexer and
-                GeckoTerminal does not cover the chain, so what this page can
-                read is the pool's price right now, once. A line through a single
-                point is not a smaller version of a chart - it asserts a
-                steadiness that was never measured, which is the same lie the
-                fabricated series told. The empty box stays so that the next
-                person to open this file finds the reason rather than a gap. */}
-            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[#1B1E24] px-6 py-10 text-center">
-              <div>
-                <p className="text-[15px] text-bone">No price history to chart</p>
-                <p className="mx-auto mt-2.5 max-w-[46ch] text-[13px] leading-relaxed text-muted">
-                  Nothing indexes Arc, so the only price we can show is the one in the pool at the
-                  moment you loaded this page. A chart drawn from one reading would be drawing
-                  prices that never traded.
-                </p>
-              </div>
-            </div>
+        {/* `min-w-0` HERE AND ON THE CARD BELOW, and neither is decoration. A
+            grid item's automatic minimum size is min-width:auto, so an item
+            refuses to shrink below the min-content width of what is inside it
+            and overflows its track instead. The chart's readout row holds its
+            time and its price on one line (see components/ChartCursor.tsx),
+            which makes that min-content the sum of both, and without these two
+            the column stretched to 337px inside a 288px track and pushed the
+            document to 353 at a 320px viewport - a horizontal scrollbar on the
+            token page. The truncate in ChartCursor does not prevent that on its
+            own; these do. Delete either and it returns. */}
+        <div className="grid min-w-0 gap-6">
+          <Card className="min-w-0">
+            <PriceCard read={read} range={range} />
           </Card>
 
           <Card>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-7 sm:grid-cols-4">
+            {/* THE COLUMN COUNT FOLLOWS THE ROW. A fixed `sm:grid-cols-4` left a
+                dead slot once Supply came out and the bond milestone dropped
+                itself on a bonded token, and an empty quarter reads as a figure
+                that failed to load rather than as one that was never there.
+                Both class strings are written out in full because Tailwind
+                scans source text - a computed `sm:grid-cols-${n}` is a class
+                that never gets generated. */}
+            <div
+              className={`grid grid-cols-2 gap-x-6 gap-y-7 ${
+                stats.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4"
+              }`}
+            >
               {stats.map((s) => (
-                <Stat key={s.label} label={s.label} value={s.value} />
+                <Stat key={s.label} label={s.label} value={s.value} note={s.note} />
               ))}
             </div>
 
-            <div className="mt-7 space-y-2.5 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
-              <p>
-                Market cap is fully diluted: the live price against the entire supply, including
-                the tokens still sitting in the launch position that have never traded. Liquidity
-                is the USDC currently in the pool, which starts at nothing because an Ark launch
-                opens single-sided and fills only as people buy.
-              </p>
-              {/* The two stats that were fabricated and are not coming back.
-                  Naming them is the point: an unexplained gap is an invitation
-                  to fill it, and both of these were filled once already. */}
-              <p className="text-muted/70">
-                No 24h change and no holder count. The first needs yesterday&apos;s price, which
-                nothing on Arc records. The second means replaying every Transfer this token has
-                ever emitted, which is an offline job and not something to do while a page loads.
-              </p>
-            </div>
           </Card>
 
           <div className="grid gap-6 sm:grid-cols-2">
@@ -508,14 +786,15 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 <p className="mt-6 text-[13px] leading-relaxed text-muted">
                   {taxState === "closed"
                     ? "The tax window has closed. This token now trades untaxed, and the rate can never be re-armed."
-                    : "This token charges no tax on trades. An Ark launch's rates can only ever be lowered, so a zero here can never go back up."}
+                    : "This token charges no tax on trades. An Argus launch's rates can only ever be lowered, so a zero here can never go back up."}
                 </p>
               ) : (
-                <p className="mt-6 text-[13px] leading-relaxed text-muted">
-                  {taxState === "open"
-                    ? "Read live from the token. The creator may lower these and may never raise them, and they stop for good when the tax window closes."
-                    : "Read live from the token. The creator may lower these and may never raise them."}
-                </p>
+                // Nothing. The two numbers above are the answer, and the
+                // sentence that used to sit here explained the ratchet a second
+                // time to a reader who has already met it on the board and in
+                // the docs. The zero case below still speaks, because there a
+                // pair of zeros genuinely is ambiguous.
+                null
               )}
 
               {hasDividends ? (
@@ -551,15 +830,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 </p>
               )}
 
-              {/* Denominated in TOKENS. It is the balance the token holds of
-                  itself, waiting for a swap-back, and formatting it as dollars
-                  would be wrong by the whole price. */}
-              {accruedTax !== null ? (
-                <p className="mt-3 text-[12px] leading-relaxed text-muted/70">
-                  {accruedTax} {symbol} of tax is sitting in the contract, waiting to be swapped.
-                  That is a token balance, not a dollar figure.
-                </p>
-              ) : null}
             </Card>
 
             {/* Resolves its own locker through the Portal and renders its own
@@ -567,41 +837,23 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
             <FeeClaimCard token={read.address} symbol={symbol} />
           </div>
 
-          <div className="grid gap-6 sm:grid-cols-2">
+          {/* The Pool card used to live here and showed, for every token, the
+              pool address and fee tier under a sentence explaining that prices
+              come from a Uniswap v3 pool. That is plumbing: true, and not what
+              anyone opened the page to find out. The address is still one click
+              away on the explorer.
+
+              What survives is only the part that is load-bearing, and only when
+              it applies. With no readable pool there is no price, no market cap
+              and no liquidity anywhere above, and the reader is owed the reason
+              - "the token reports no pool" and "we could not look" are
+              different findings and the page knows which one it made. Removing
+              this with the rest would leave three blank figures and no account
+              of them. */}
+          {pool ? null : (
             <Card>
-              <h2 className="font-display text-[19px] leading-none text-bone">Pool</h2>
-              {pool ? (
-                <>
-                  <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                    Every price on this page comes from this Uniswap v3 pool, quoted against USDC,
-                    which is also the token Arc charges gas in.
-                  </p>
-                  <dl className="mt-6 grid gap-y-5">
-                    <div className="min-w-0">
-                      <dt>
-                        <Eyebrow>Pool address</Eyebrow>
-                      </dt>
-                      <dd className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <CopyAddress address={pool.pool} />
-                        {/* /address/, not /token/: a pool is a contract, and the
-                            explorer's token view would show an empty page. */}
-                        <OutLink href={`${EXPLORER}/address/${pool.pool}`}>Arcscan</OutLink>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        <Eyebrow>Fee tier</Eyebrow>
-                      </dt>
-                      {/* Read from the pool's own fee(), not taken from the
-                          Portal's POOL_FEE constant. The constant describes what
-                          the Portal opens; this describes what is there. */}
-                      <dd className="mt-1.5 text-[19px] tabular-nums text-bone">
-                        {formatFee(pool.fee)}
-                      </dd>
-                    </div>
-                  </dl>
-                </>
-              ) : read.poolRead.kind === "unset" ? (
+              <h2 className="font-display text-[19px] leading-none text-bone">No pool</h2>
+              {read.poolRead.kind === "unset" ? (
                 // mainPool() ANSWERED, and its answer was the zero address. The
                 // "we did not manage to look" line below is false about this
                 // case: we looked, and the token told us there is no pool.
@@ -622,7 +874,7 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
                 </p>
               )}
             </Card>
-          </div>
+          )}
         </div>
 
         <aside className="lg:sticky lg:top-8">
@@ -645,14 +897,6 @@ function ArkLaunch({read}: {read: Extract<TokenRead, {kind: "ok"}>}) {
               </p>
             </div>
           )}
-          {/* The one claim this page is entitled to make, and its limit. The
-              Portal mints the launch position straight to the locker, so the
-              lock is a fact about a contract we deployed. Everything else about
-              the token was chosen by its creator. */}
-          <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
-            The Ark launched this token and locked its liquidity. It did not write the name, choose
-            the taxes, or vouch for whoever did.
-          </p>
         </aside>
       </div>
     </main>

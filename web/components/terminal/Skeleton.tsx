@@ -4,15 +4,15 @@
  */
 
 export function Sk({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded bg-[#241d16] motion-reduce:animate-none ${className}`} aria-hidden />;
+  return <div className={`animate-pulse rounded bg-[#F4F6F8] motion-reduce:animate-none ${className}`} aria-hidden />;
 }
 
 /** Full screener-table skeleton shown while the pool list loads. */
 export function ScreenerSkeleton() {
   return (
-    <div className="overflow-hidden rounded-xl border border-[#2a2119]">
+    <div className="overflow-hidden rounded-xl border border-[#F4F6F8]">
       {Array.from({ length: 12 }).map((_, i) => (
-        <div key={i} className="flex items-center gap-3 border-b border-[#221b14] px-4 py-3 last:border-b-0 sm:gap-4">
+        <div key={i} className="flex items-center gap-3 border-b border-[#F4F6F8] px-4 py-3 last:border-b-0 sm:gap-4">
           <Sk className="h-5 w-5 shrink-0 rounded-full" />
           <Sk className="h-4 w-32" />
           <Sk className="ml-auto hidden h-4 w-14 sm:block" />

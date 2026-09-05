@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useState} from "react";
-import {formatUnits, parseAbi, type Address} from "viem";
+import {formatUnits, parseAbi, toEventSelector, type Address} from "viem";
 
 import {
   anyParked,
@@ -10,40 +10,47 @@ import {
   feeFigures,
   hasPending,
   isCreator as isCreatorOf,
-  pct,
   pendingNote,
+  usd,
+  usdFromNative18,
   yoursNote,
   type LockerView,
 } from "@/lib/fees";
-import {publicClient, walletClient} from "@/lib/swap";
+import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
+import {useWallet} from "@/lib/wallet";
 
-// Re-exported so existing importers keep working. The definition moved to
-// lib/arc.ts, beside the other permanent chain addresses, so a redeploy is one
-// line in a constants file rather than an edit to a client component that half
-// the app then has to pull in.
-// Imported for local use AND re-exported for existing importers. A bare
-// `export ... from` re-exports without binding the name in this module, which
-// compiles as a module graph and then fails on every local reference.
-import {ARK_PORTAL} from "@/lib/arc";
-export {ARK_PORTAL};
+// The Portal list lives in lib/arc.ts beside the other permanent chain
+// addresses, and the question this card actually asks - WHICH Portal launched
+// this token - lives in lib/portals.ts, shared with the token page's own read so
+// the two cannot disagree about which fee locker holds a creator's money. The
+// old single-address re-export from this file is gone rather than aliased: a
+// caller that imported it would silently get single-Portal semantics back, which
+// on this card means telling the creator of an earlier launch that their fees do
+// not exist.
+import {ARK_PORTALS, arc} from "@/lib/arc";
+import {resolveLaunch} from "@/lib/portals";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
 
-/// The Portal's `launches` mapping getter. Ten fields, in the struct's declared
-/// order, and the order is read off `ArkPortal.sol` rather than guessed: the
-/// first five are packed into one slot and a reordering here would silently hand
-/// back `processor` where `locker` belongs. `locker` is index 8.
+/// The Portal's `launches` getter is defined once in lib/portals.ts. What still
+/// matters here is how its answer is read: viem decodes a multi-output function
+/// to a POSITIONAL array whether or not the outputs are named - verified,
+/// because if it returned an object instead then `launch[0]` would be
+/// `undefined`, the zero-creator test would pass, and an undefined locker
+/// address would be fed into the next read. `locker` is index 8.
+
+/// The tax processor's two claim-side entry points.
 ///
-/// The names are documentation only. viem decodes a multi-output function to a
-/// POSITIONAL array whether or not the outputs are named - verified, because if
-/// it returned an object instead then `launch[0]` would be `undefined`, the
-/// zero-creator test would pass, and an undefined locker address would be fed
-/// into the next read.
-const portalAbi = parseAbi([
-  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
+/// `claim` takes the ACCOUNT as an argument and is permissionless: the money
+/// goes to `account` whoever calls it. That is why this card can offer the
+/// button to anybody looking at the page - a visitor pressing it does the
+/// creator a favour and cannot redirect a wei of it.
+const processorAbi = parseAbi([
+  "function claimable(address) view returns (uint256)",
+  "function claim(address) returns (uint256)",
 ]);
 
 /// ArkFeeLocker's whole read surface plus its two writes. The contract's own
@@ -71,9 +78,16 @@ const lockerAbi = parseAbi([
 /// checkable by connecting a wallet and looking. This component reads the chain
 /// and renders; it does not decide.
 type Status =
-  /// The address is unset or nothing is deployed at it. Today's state.
+  /// No Portal is configured at all. lib/arc.ts now refuses to load with an
+  /// empty list, so this is a belt-and-braces guard rather than a state the app
+  /// can reach; it is kept because the alternative to a guard here is a card
+  /// that reads a creator's fees off `undefined`. An address that HOLDS NO CODE
+  /// does not land here: through the multicall a codeless address is
+  /// indistinguishable from a Portal that refused to answer, and of the two
+  /// mistakes, telling a creator their fees do not exist is the one this card
+  /// must never make. So a Portal that is not deployed reads as `unreadable`.
   | {kind: "unconfigured"}
-  /// A Portal exists but has never launched this token.
+  /// Every Portal answered and none of them launched this token.
   | {kind: "not-an-ark-launch"}
   /// The RPC failed. Deliberately NOT folded into "unconfigured": a network
   /// blip must not tell a creator their fees do not exist.
@@ -87,7 +101,7 @@ function short(a: Address) {
 /* --------------------------------- pieces --------------------------------- */
 
 function Eyebrow({children}: {children: React.ReactNode}) {
-  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
+  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{children}</span>;
 }
 
 function Row({label, value}: {label: string; value: string}) {
@@ -95,6 +109,73 @@ function Row({label, value}: {label: string; value: string}) {
     <div className="flex items-baseline justify-between gap-3">
       <span className="text-[12px] text-muted">{label}</span>
       <span className="shrink-0 text-[14px] tabular-nums text-bone">{value}</span>
+    </div>
+  );
+}
+
+/// The creator's swept tax, and the button that moves it.
+///
+/// THREE STATES, and the difference between two of them is the whole reason
+/// this is a component rather than a Row.
+///
+///  - a figure, with a claim button. Money is waiting.
+///  - "nothing waiting right now". The processor answered zero.
+///  - NOTHING AT ALL. `parkedTaxCreatorNative18` is null, meaning this launch
+///    PUSHES the creator's tax straight to their wallet, or the probe could not
+///    be read. Both behaviours exist on chain forever because processors are
+///    immutable clones, and a push-based launch is not one that earned nothing -
+///    it is one already being paid. Printing "$0.00 to claim" there would tell a
+///    creator receiving every cent that they have no tax income, which is the
+///    exact confusion this card was added to end.
+///
+///    Reached by a CODE probe, not by a failed read - see the note at the call
+///    site. `claimable()` answers 0 on the push builds too, so the obvious
+///    catch-to-null never fires and this branch would be dead.
+///
+/// The button is offered to any connected wallet, not just the creator's.
+/// `claim(account)` names its beneficiary in the argument and is permissionless,
+/// so a stranger pressing it pays the creator and can take nothing.
+function TaxClaim({
+  view,
+  account,
+  busy,
+  onClaim,
+}: {
+  view: LockerView;
+  account: Address | null;
+  busy: string | null;
+  onClaim: () => void;
+}) {
+  const parked = view.parkedTaxCreatorNative18;
+  if (parked === null) return null;
+
+  return (
+    <div className="mt-5 border-b border-line pb-5">
+      <Eyebrow>Tax earned, ready to claim</Eyebrow>
+      <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">
+        {usdFromNative18(parked)}
+      </p>
+      {parked > 0n ? (
+        <>
+          <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
+            Swept from buy and sell tax and already converted to USDC. It is held for the
+            creator&apos;s wallet and moves only there.
+          </p>
+          <button
+            type="button"
+            onClick={onClaim}
+            disabled={!account || busy !== null}
+            className={`mt-4 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold transition-colors hover:border-gold hover:text-gold-hi disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
+          >
+            {busy === "Claiming" ? "Claiming..." : account ? "Claim tax" : "Connect wallet to claim"}
+          </button>
+        </>
+      ) : (
+        <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
+          Nothing waiting right now. Tax is swept and converted automatically; whatever it
+          collects appears here to claim.
+        </p>
+      )}
     </div>
   );
 }
@@ -115,29 +196,17 @@ function Shell({eyebrow = "LP locked forever", children}: {eyebrow?: string | nu
   );
 }
 
-/// The sentence this card exists to make. The locker has no `withdraw`, no
-/// `rescue`, no `sweep` and no owner, and a creator looking for their fees is
-/// exactly the person who wants to be told that here.
-///
-/// It is a claim about an ARK LOCKER, so it only goes out where one is known to
-/// exist or is the thing being described. Never on a token the Ark did not
-/// launch: there it would assert that a stranger's liquidity can never be pulled,
-/// which is not something this app knows or has any business saying.
-function LockNote() {
-  return (
-    <p className="mt-5 text-[10px] leading-relaxed text-muted/60">
-      The liquidity itself never comes out. It sits in a vault with no withdraw
-      function and no owner, so neither the creator nor The Ark can take it. Only
-      the swap fees it earns can leave.
-    </p>
-  );
-}
-
 /* --------------------------------- card ---------------------------------- */
 
 export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) {
+  /// Read from the shared context in lib/wallet.tsx, not held here. This card
+  /// was the worst case of the old per-panel state: a creator who had just
+  /// connected in the trade panel one section above was told "Connect to see
+  /// whether this vault is holding anything for your wallet" by a card sitting
+  /// on the same page as their connected address.
+  const {chosen, account, connect: connectWallet} = useWallet();
+
   const [status, setStatus] = useState<Status | null>(null);
-  const [account, setAccount] = useState<Address | null>(null);
   /// The connected wallet's OWN parked balance. Read separately from the view
   /// because it changes with the account, not with the token. Native 18dp.
   const [yoursNative18, setYoursNative18] = useState<bigint | null>(null);
@@ -148,34 +217,32 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   /* ------------------------------- reads -------------------------------- */
 
   const load = useCallback(async () => {
-    if (ARK_PORTAL === ZERO) {
+    if (ARK_PORTALS.length === 0) {
       setStatus({kind: "unconfigured"});
       return;
     }
     try {
       const pc = publicClient();
 
-      // An address with no code answers every `view` call with empty data, which
-      // viem surfaces as a decode error rather than a zero. Check for the code
-      // first so a missing deployment lands in the deliberate empty state
-      // instead of the error state.
-      const code = await pc.getCode({address: ARK_PORTAL});
-      if (!code || code === "0x") {
-        setStatus({kind: "unconfigured"});
+      // Which Portal launched this token, asked of all of them at once. The
+      // getCode probe this replaced was a second `eth_call` that only ever
+      // guarded ONE address, and it does not generalise: with a list, "nothing
+      // deployed there" would cost a call per Portal to establish and would
+      // still be the wrong verdict to render, because the honest reading of a
+      // Portal that will not answer is that we could not look.
+      const found = await resolveLaunch(pc, token);
+      if (found.kind === "unreadable") {
+        setStatus({kind: "unreadable"});
         return;
       }
-
-      const launch = await pc.readContract({
-        address: ARK_PORTAL,
-        abi: portalAbi,
-        functionName: "launches",
-        args: [token],
-      });
-      // creator is the struct's existence flag: an unlaunched token reads back
-      // as an all-zero struct, and the Portal's own views use the same test.
-      const launchCreator = launch[0];
-      const locker = launch[8];
-      if (launchCreator === ZERO || locker === ZERO) {
+      if (found.kind === "none") {
+        setStatus({kind: "not-an-ark-launch"});
+        return;
+      }
+      // A launch with no locker is a launch this card has nothing to say about,
+      // which is the same empty state as a token no Portal launched.
+      const locker = found.launch[8];
+      if (locker === ZERO) {
         setStatus({kind: "not-an-ark-launch"});
         return;
       }
@@ -186,6 +253,12 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         pc.readContract({address: locker, abi: lockerAbi, functionName: "treasuryBps"}),
         pc.readContract({address: locker, abi: lockerAbi, functionName: "positionId"}),
       ]);
+
+      // Index 6 is the processor; 8 is the locker. Read from the same launch
+      // tuple the locker came from, so the two pots on this card can never be
+      // resolved from different sources and disagree about which launch they
+      // belong to.
+      const processor = found.launch[6] === ZERO ? null : found.launch[6];
 
       const [parkedCreatorNative18, parkedTreasuryNative18] = await Promise.all([
         pc.readContract({
@@ -201,6 +274,44 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           args: [treasury],
         }),
       ]);
+
+      // The creator's swept tax, waiting to be claimed - on the builds that
+      // park it.
+      //
+      // PROBED FROM THE CODE, and a `claimable()` read is NOT the probe. That
+      // was the first attempt and it is wrong in the quiet direction: the older
+      // push-based processors also expose `claimable`, as the landing place for
+      // a push that FAILED, so the call succeeds and answers 0. It never throws,
+      // so a catch-to-null never fires, and the card would tell ARCASH's and
+      // ARGUS's creators "Tax earned, ready to claim: $0.00" while their tax was
+      // being paid to them automatically the whole time. Verified against both
+      // live processors before this was written.
+      //
+      // `CreatorFeeAccrued` exists only on the parking build, so its topic in
+      // the runtime code is a positive tell that does not depend on any money
+      // having moved yet - which matters most for a launch that has just opened
+      // and has nothing accrued either way. The keeper's sweep.mjs makes the
+      // same decision the same way; if one of them ever changes, the other is
+      // the place to look.
+      let parkedTaxCreatorNative18: bigint | null = null;
+      if (processor) {
+        const code = await pc.getBytecode({address: processor}).catch(() => null);
+        const parks =
+          code != null &&
+          code.toLowerCase().includes(
+            toEventSelector("CreatorFeeAccrued(address,uint256,uint256)").slice(2).toLowerCase()
+          );
+        if (parks) {
+          parkedTaxCreatorNative18 = await pc
+            .readContract({
+              address: processor,
+              abi: processorAbi,
+              functionName: "claimable",
+              args: [creator],
+            })
+            .catch(() => null);
+        }
+      }
 
       // What the position has accrued and not yet paid out.
       //
@@ -259,6 +370,8 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           pendingTokenRaw18,
           parkedCreatorNative18,
           parkedTreasuryNative18,
+          processor,
+          parkedTaxCreatorNative18,
         },
       });
     } catch {
@@ -282,8 +395,13 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         setYoursNative18(v);
         return v;
       } catch {
+        // NULL, not 0n. The state already made this distinction - `null` is
+        // "the read failed" and the card withholds the figure rather than
+        // printing $0.00 - and the RETURN threw it away, handing 0n to the one
+        // caller that decides whether to claim from it. A failed read is not a
+        // statement that nothing is parked.
         setYoursNative18(null);
-        return 0n;
+        return null;
       }
     },
     []
@@ -300,12 +418,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   const connect = useCallback(async () => {
     setError(null);
     try {
-      const [addr] = await walletClient().requestAddresses();
-      setAccount(addr);
+      await connectWallet();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not connect.");
     }
-  }, []);
+  }, [connectWallet]);
 
   const view = status?.kind === "ready" ? status.view : null;
 
@@ -320,20 +437,66 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     setError(null);
     setTxHash(null);
     try {
-      const wc = walletClient();
+      // The CHOSEN provider, not window.ethereum. See lib/providers.ts.
+      const wc = walletClient(chosen?.provider);
+      // Arc or nothing. Signing this on whatever chain the wallet
+      // happens to be on sends it to a different contract at the same
+      // address, or to nothing at all.
+      await ensureArc(wc);
       const pc = publicClient();
+      /*
+       * WHO WE ASK ABOUT THE USER'S OWN TRANSACTION.
+       *
+       * Not `pc`, and not without a timeout, which is what this card did. Our
+       * proxy is one upstream behind /api/rpc; a single `null` for a receipt
+       * that exists - from a lagging or rate-limited node - left the wait
+       * polling forever, because nothing ever told it to stop.
+       *
+       * That is worse here than it was in the trade panels. There a hang only
+       * stalled the UI. Here the claim DECISION is made from a read taken after
+       * this wait, so a hang does not stall the flow, it skips the decision
+       * entirely and the creator's money stays parked with no sign of why.
+       *
+       * NO POLLABLE CONDITION, and it is worth saying why rather than leaving
+       * the asymmetry with the swap panels unexplained. There `waitForAllowance`
+       * works because the allowance IS the thing the next step needs. Nothing
+       * equivalent exists for `collect()`: on the normal path it PUSHES, so
+       * `claimableNative18` is unchanged at zero afterwards and a landed collect
+       * is indistinguishable from one that never arrived. So a timed receipt
+       * wait is the honest instrument, asked of the wallet, which broadcast the
+       * transaction and is therefore the one witness guaranteed to have it, with
+       * the proxy as the fallback rather than the only asker.
+       */
+      const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
 
       if (pending) {
         setBusy("Collecting");
         const hash = await wc.writeContract({
           account,
-          chain: null,
           address: view.locker,
           abi: lockerAbi,
           functionName: "collect",
         });
         setTxHash(hash);
-        await pc.waitForTransactionReceipt({hash});
+        const collected = await receiptOn
+          .waitForTransactionReceipt({hash, timeout: 90_000})
+          .catch(() => null);
+
+        // An UNCONFIRMED collect stops the flow, unlike an unconfirmed claim
+        // below. Everything after this reads the chain and decides from what it
+        // finds, and a read that may predate the collect is not evidence about
+        // it. Refusing to continue is the only honest move; the transaction link
+        // is already on screen.
+        if (!collected) {
+          setError(
+            "The collect was sent but we could not confirm it from here, so nothing else was done. Check the transaction below, then reload this page."
+          );
+          return;
+        }
+        if (collected.status === "reverted") {
+          setError("The collect reverted on chain and nothing moved.");
+          return;
+        }
 
         // Re-read BEFORE deciding to claim, and gate on the fresh number.
         //
@@ -344,6 +507,16 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         // anyway would revert with NothingToClaim and cost them a failed
         // transaction to learn it.
         const refreshedNative18 = await loadYours(account, view.locker);
+        // NULL IS NOT ZERO, and conflating them was the second half of the same
+        // defect: `loadYours` used to answer a FAILED READ with 0n, which this
+        // line then read as "nothing is parked, we are done" and returned on. A
+        // creator whose push had failed would have been told nothing at all.
+        if (refreshedNative18 === null) {
+          setError(
+            "The collect landed, but your parked balance could not be read afterwards, so nothing was claimed. Reload this page and claim if a balance is showing."
+          );
+          return;
+        }
         if (refreshedNative18 === 0n) {
           await load();
           return;
@@ -353,13 +526,22 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       setBusy("Claiming");
       const hash = await wc.writeContract({
         account,
-        chain: null,
         address: view.locker,
         abi: lockerAbi,
         functionName: "claim",
       });
       setTxHash(hash);
-      await pc.waitForTransactionReceipt({hash});
+      const claimed = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 90_000})
+        .catch(() => null);
+      if (claimed && claimed.status === "reverted") {
+        setError("The claim reverted on chain and nothing moved.");
+        return;
+      }
+      // An unconfirmed claim needs no message, and that is not an oversight: the
+      // refresh below IS the answer either way. If it landed the parked figure
+      // reads zero, and if it did not the balance is still sitting there. A red
+      // sentence would only add doubt to a card that is about to state the fact.
       await Promise.all([load(), loadYours(account, view.locker)]);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Transaction failed.";
@@ -367,7 +549,75 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     } finally {
       setBusy(null);
     }
-  }, [account, view, pending, load, loadYours]);
+    // `chosen` was missing, which is a stale closure over the WALLET: change
+    // wallet after this callback is created and it would keep signing through
+    // the old provider. Cheap to fix while the witness is being changed here
+    // anyway, and the same list is what picks the receipt client now.
+  }, [account, chosen, view, pending, load, loadYours]);
+
+  /// Withdraw the creator's swept TAX from the processor.
+  ///
+  /// A separate handler from `run` rather than another branch inside it, because
+  /// it is a different contract, a different pot, and a different failure story.
+  /// Folding it in would mean one button whose meaning depends on which pile
+  /// happens to be non-empty, and this card's whole job is keeping those two
+  /// piles apart in a reader's head.
+  ///
+  /// `claim(creator)` takes the account as an argument and is permissionless, so
+  /// this works for ANY connected wallet - a visitor pressing it delivers the
+  /// creator's money to the creator and cannot take a wei of it. That is why
+  /// there is no isCreator gate here, unlike the locker's claim.
+  const claimTax = useCallback(async () => {
+    if (!account || !view) return;
+    // Captured into locals BEFORE the first await. `view` is state, so narrowing
+    // it does not survive the awaits below - and the wrong half of that is not
+    // the type error, it is that a re-render between the ensureArc prompt and
+    // the signature could otherwise send this claim at a DIFFERENT launch's
+    // processor than the one the reader was looking at.
+    const processor = view.processor;
+    const creator = view.creator;
+    if (!processor) return;
+
+    setError(null);
+    setTxHash(null);
+    try {
+      await ensureArc(walletClient(chosen?.provider));
+      const wc = walletClient(chosen?.provider);
+      setBusy("Claiming");
+      const hash = await wc.writeContract({
+        account,
+        address: processor,
+        abi: processorAbi,
+        functionName: "claim",
+        args: [creator],
+        chain: arc,
+      });
+      setTxHash(hash);
+      // The WALLET is asked for the receipt, falling back to our own node - the
+      // same witness order `run` uses, and for the same reason: the wallet
+      // broadcast this transaction, so it is the one party guaranteed to have
+      // heard of it. A timeout rather than an open-ended wait, because a hang
+      // here would leave the creator's money claimed on chain with the card
+      // still saying it is waiting.
+      const receiptOn = walletPublicClient(chosen?.provider) ?? publicClient();
+      const receipt = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 90_000})
+        .catch(() => null);
+      if (receipt && receipt.status === "reverted") {
+        setError("The claim reverted on chain and nothing moved.");
+        return;
+      }
+      await load();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Transaction failed.";
+      // A regex rather than a string literal, so the first line survives a
+      // wallet that reports CRLF and there is no escaped newline in the source
+      // for a codemod to break in half.
+      setError(msg.split(/\r?\n/)[0].slice(0, 160));
+    } finally {
+      setBusy(null);
+    }
+  }, [account, chosen, view, load]);
 
   /* ------------------------------- states ------------------------------- */
 
@@ -381,9 +631,9 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   // NOT folded together with the state below, although both are "no vault to
   // read". Everything else on this card - the "LP locked forever" eyebrow, the
-  // two-step explanation, the lock note - describes an ARK LOCKER, and here one
-  // is simply not deployed yet. Every word of it is still true of the launches
-  // this Portal will make, so it all stays.
+  // two-step explanation - describes an ARK LOCKER, and here one is simply not
+  // deployed yet. Every word of it is still true of the launches this Portal
+  // will make, so it all stays.
   //
   // No figures at all, though, and not zeros: a row of "$0.00" would say this
   // token earns nothing, which is a different and false claim.
@@ -391,7 +641,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     return (
       <Shell>
         <p className="mt-4 text-[13px] leading-relaxed text-muted">
-          Fee reads go live with the Ark Portal. Nothing is deployed at its address yet, so there is
+          Fee reads go live with the Argus Portal. Nothing is deployed at its address yet, so there is
           no vault to read and this card shows no figures rather than zeros.
         </p>
         <div className="mt-5 border-t border-line pt-5">
@@ -408,25 +658,24 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             </li>
           </ol>
         </div>
-        <LockNote />
       </Shell>
     );
   }
 
   // One sentence, and then the card stops talking.
   //
-  // This is somebody else's token. The eyebrow, the two-step explanation and the
-  // lock note are all claims about an Ark locker, and this token has none - so
-  // rendering them here would tell a visitor, on the same card that just said
-  // the Ark did not launch this token, that its liquidity can never be pulled
-  // and that anyone can crank its fees. The Ark does not know either of those
-  // things and neither is likely to be true. Do not re-merge this branch with
-  // the one above to save the duplication; the duplication IS the fix.
+  // This is somebody else's token. The eyebrow and the two-step explanation are
+  // both claims about an Ark locker, and this token has none - so rendering them
+  // here would tell a visitor, on the same card that just said the Ark did not
+  // launch this token, that its liquidity can never be pulled and that anyone
+  // can crank its fees. Argus does not know either of those things and neither
+  // is likely to be true. Do not re-merge this branch with the one above to save
+  // the duplication; the duplication IS the fix.
   if (status.kind === "not-an-ark-launch") {
     return (
       <Shell eyebrow={null}>
         <p className="mt-4 text-[13px] leading-relaxed text-muted">
-          The Ark did not launch this token, so it has no Ark fee vault. Whatever fees its pool earns
+          Argus did not launch this token, so it has no Ark fee vault. Whatever fees its pool earns
           are the business of whoever holds its liquidity, on terms this page cannot see.
         </p>
       </Shell>
@@ -453,36 +702,74 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
 
   const v = status.view;
 
-  // Five separate figures and NO TOTAL. `feeFigures` is the only thing that
-  // converts anything to dollars here, so the 1e12 native/6dp boundary is
-  // crossed in one tested place instead of at four call sites, and the two piles
-  // of money cannot be added together on the way to the screen.
+  // `feeFigures` is still the only thing that converts anything to dollars here,
+  // so the 1e12 native/6dp boundary is crossed in one tested place, and the two
+  // piles of money still cannot be added together on the way to the screen.
   const figures = feeFigures(v, yoursNative18);
+
+  // The headline for the pool pile, and it is the PRE-SPLIT quote leg rather
+  // than the creator and treasury figures added back together.
+  //
+  // `splitQuote` is exhaustive by construction - the treasury side is the
+  // multiplication and the creator side is the remainder - so in 6dp units this
+  // number IS their sum, to the unit.
+  //
+  // In PRINTED cents it would not be, which is why the sum is not the route
+  // even now that the two halves are off the card. The dollar formatter
+  // truncates, so each half drops its sub-cent residue and adding the two
+  // rendered halves lands a cent under the real figure (measured on this token:
+  // $3.22 + $0.35 against $3.58). That cent belongs on the headline, because the
+  // headline is the number somebody reads as their money.
+  //
+  // Summing the two sides is only honest because they are one pile with one
+  // owner-agnostic quantity behind them. Nothing similar is done for the parked
+  // block below: that one is two different addresses' entitlements, and their
+  // sum is a figure no single party can withdraw.
+  const earnedTotal = usd(v.pendingQuoteUsdc6);
   const btn = feeButton({view: v, account, yoursNative18, busy});
 
   return (
     <Shell>
+      {/* THE TAX, FIRST, because on this pad it is the bigger stream by two
+          orders of magnitude - measured on a live launch, ~$3,780 of tax against
+          ~$32 of pool fees. The card showed only the pool fees until now, so a
+          creator could sit on this page looking at $23 while thousands of
+          dollars of their own money went unmentioned. That is the confusion this
+          section exists to end. */}
+      <TaxClaim view={v} account={account} busy={busy} onClaim={claimTax} />
+
       <div className="mt-5">
         <Eyebrow>Earned, still in the pool</Eyebrow>
         {v.pendingKnown && (
-          <div className="mt-3 space-y-2">
-            {/* Deliberately NOT summed with anything below. This money has not
-                moved yet and nobody can claim it until someone runs collect. */}
-            <Row label="Creator's share" value={figures.earnedCreator} />
-            <Row label={`Treasury (${pct(v.treasuryBps)})`} value={figures.earnedTreasury} />
-          </div>
+          // ONE figure, deliberately larger than every other number on the card.
+          // Two matched figures read as a pair to be reconciled, and these two
+          // piles are not comparable - see the section below. Still NOT summed
+          // with anything under it: this money has not moved and nobody can
+          // claim it until someone runs collect.
+          <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">{earnedTotal}</p>
         )}
         <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">{pendingNote(v)}</p>
         {v.pendingKnown && v.pendingTokenRaw18 > 0n && (
+          // The token leg, in one line. "Burned" carries what the paragraph here
+          // used to spell out - a burn pays nobody, and the supply it removes is
+          // worth the same to every holder - and "rather than paid out" keeps
+          // the part a reader cannot infer from the verb.
           <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
-            The fees also include{" "}
+            Plus{" "}
             {Number(formatUnits(v.pendingTokenRaw18, 18)).toLocaleString("en-US", {
               maximumFractionDigits: 2,
             })}{" "}
-            {symbol}. Nobody is paid that side. Collect burns it, so it accrues to every holder
-            instead of to two addresses.
+            {symbol}, burned on collect rather than paid out.
           </p>
         )}
+        {/* "Where it goes" stood here, first as two rows and then folded into a
+            disclosure, and it is now gone outright at the operator's word. The
+            split still happens on chain in the same transaction; the card is
+            simply not the place it gets explained. The question this card is
+            asked is "how much is there", and answering "who gets which slice"
+            beside it was answering a question nobody had. The percentages are
+            in the docs and the terms, which is where a reader goes when they do
+            have it. */}
       </div>
 
       {anyParked(v) && (
@@ -500,15 +787,37 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         </div>
       )}
 
+      {/* THE TWO POTS.
+
+          A creator reading a large figure above a "Yours $0.00" concludes their
+          money is missing, and that has now happened to a real one. The two
+          numbers are not the same money at two stages: the pool figure is paid
+          out by collect, straight to the wallets it belongs to, and never passes
+          through here at all. This section is the exception path, and on a
+          healthy launch it reads zero forever.
+
+          Three things say so, and the ordering of them is the fix:
+
+          1. The heading is no longer the word "Yours", which invites exactly the
+             reading "my share of the number above".
+          2. The relationship is stated BEFORE the figure rather than under it,
+             so the reader has the frame at the moment they first see $0.00
+             instead of after they have drawn a conclusion from it.
+          3. The figure is smaller than the headline above. Equal weight would
+             ask to be reconciled with it. */}
       <div className="mt-5 border-t border-line pt-5">
-        <Eyebrow>Yours</Eyebrow>
+        <Eyebrow>Held here for your wallet</Eyebrow>
+        <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
+          A different pot from the fees above, not a share of them. Collect pays those out directly;
+          an amount only lands here when a payment could not reach the wallet it was addressed to.
+        </p>
         {account ? (
           <>
             {/* The connected wallet's own parked balance and NOTHING else. The
                 money above is still in the pool: adding it here would tell a
                 creator they can withdraw what nobody has harvested yet, which is
                 what the sibling HarvestCard does. */}
-            <p className="mt-2 text-[20px] leading-none tabular-nums text-bone">{figures.yours}</p>
+            <p className="mt-3 text-[16px] leading-none tabular-nums text-bone">{figures.yours}</p>
             {/* Four states, not three. `yoursNative18` is null when the balance
                 read has not landed or failed, and the ternary that used to be
                 here fell through in that case to the sentence for an empty
@@ -519,7 +828,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             </p>
           </>
         ) : (
-          <p className="mt-2 text-[12px] leading-relaxed text-muted">
+          <p className="mt-3 text-[12px] leading-relaxed text-muted">
             Connect to see whether this vault is holding anything for your wallet.
           </p>
         )}
@@ -536,7 +845,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           href={`https://arc-scan.org/tx/${txHash}`}
           target="_blank"
           rel="noreferrer noopener"
-          className={`mt-4 block text-[12px] text-gold-lo transition-colors hover:text-gold-hi ${FOCUS}`}
+          className={`mt-4 block text-[12px] text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
         >
           View transaction
         </a>
@@ -569,8 +878,6 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           Anyone can run this. It pays the creator and the treasury, not you, and you cover the gas.
         </p>
       )}
-
-      <LockNote />
     </Shell>
   );
 }

@@ -334,14 +334,14 @@ export function LiquidityCard({
   if (unsupportedVenue) {
     return (
       <div className="card p-5">
-        <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-          <Droplets className="h-4 w-4 text-[#EAB308]" />
+        <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+          <Droplets className="h-4 w-4 text-[#664C88]" />
           Add LP
         </h3>
-        <p className="mt-2 text-xs text-[#D3C5AC]">
-          Adding liquidity from here is a potato.fm feature. This coin&apos;s pool
-          is live and trading normally, and you can add liquidity to it directly
-          on the exchange it launched on.
+        <p className="mt-2 text-xs text-[#41464C]">
+          Adding liquidity from here only works for Uniswap V3 pools. This
+          coin&apos;s pool is live and trading normally, and you can add liquidity
+          to it directly on the exchange it launched on.
         </p>
       </div>
     );
@@ -349,8 +349,8 @@ export function LiquidityCard({
 
   return (
     <div className="card p-5">
-      <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-        <Droplets className="h-4 w-4 text-[#EAB308]" />
+      <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+        <Droplets className="h-4 w-4 text-[#664C88]" />
         Add LP
       </h3>
 
@@ -359,20 +359,20 @@ export function LiquidityCard({
           <div className="mb-1.5 flex items-center justify-between">
             <label
               htmlFor={`lp-${token}`}
-              className="text-xs font-semibold uppercase tracking-wider text-[#D3C5AC]"
+              className="text-xs font-semibold uppercase tracking-wider text-[#41464C]"
             >
               You add (ETH)
             </label>
             {ethBalance && (
-              <span className="font-mono text-xs text-[#78716C]">
+              <span className="text-xs tabular-nums text-[#41464C]">
                 Bal {formatEth(ethBalance.value)} ETH
               </span>
             )}
           </div>
-          <div className="rounded-lg border border-white/[0.08] bg-[#100E0D] p-3 transition-colors focus-within:border-[#EAB308] focus-within:ring-1 focus-within:ring-[rgba(234,179,8,0.4)]">
+          <div className="rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-3 transition-colors focus-within:border-[#664C88] focus-within:ring-1 focus-within:ring-[#664C88]">
             <input
               id={`lp-${token}`}
-              className="w-full bg-transparent font-mono text-base text-[#E8E1DF] placeholder-[#78716C] outline-none"
+              className="w-full bg-transparent text-base tabular-nums text-[#1B3158] placeholder-[#41464C] outline-none"
               placeholder="0.0"
               inputMode="decimal"
               value={ethIn}
@@ -384,7 +384,7 @@ export function LiquidityCard({
                   key={v}
                   type="button"
                   onClick={() => setEthIn(v)}
-                  className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[rgba(234,179,8,0.4)] hover:text-[#F7BE1D]"
+                  className="rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-2.5 py-1 text-xs tabular-nums text-[#41464C] transition-colors hover:border-[#664C88] hover:text-[#4F3A6B]"
                 >
                   {v}
                 </button>
@@ -393,7 +393,7 @@ export function LiquidityCard({
                 type="button"
                 onClick={fillMax}
                 disabled={!ethBalance}
-                className="rounded-md border border-white/[0.08] bg-[#221F1E] px-2.5 py-1 font-mono text-xs text-[#D3C5AC] transition-colors hover:border-[rgba(234,179,8,0.4)] hover:text-[#F7BE1D] disabled:opacity-50"
+                className="rounded-md border border-[#D5E0E7] bg-[#F4F6F8] px-2.5 py-1 text-xs tabular-nums text-[#41464C] transition-colors hover:border-[#664C88] hover:text-[#4F3A6B] disabled:opacity-50"
               >
                 Max
               </button>
@@ -401,31 +401,31 @@ export function LiquidityCard({
           </div>
 
           {ethIn.trim() !== "" && ethWei === undefined && (
-            <p className="mt-1.5 text-xs text-red-400">Enter a valid amount.</p>
+            <p className="mt-1.5 text-xs text-notable">Enter a valid amount.</p>
           )}
-          {exceedsEth && <p className="mt-1.5 text-xs text-red-400">Not enough ETH.</p>}
+          {exceedsEth && <p className="mt-1.5 text-xs text-notable">Not enough ETH.</p>}
           {exceedsToken && (
-            <p className="mt-1.5 text-xs text-red-400">Not enough ${symbol} for this pair.</p>
+            <p className="mt-1.5 text-xs text-notable">Not enough ${symbol} for this pair.</p>
           )}
         </div>
 
         {/* pair quote */}
-        <dl className="mt-4 space-y-1.5 rounded-lg border border-white/[0.05] bg-[#100E0D] p-3 text-sm">
+        <dl className="mt-4 space-y-1.5 rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-3 text-sm">
           <div className="flex justify-between">
-            <dt className="text-[#78716C]">Pairing with ≈</dt>
-            <dd className="font-mono text-[#E8E1DF]">
+            <dt className="text-[#41464C]">Pairing with ≈</dt>
+            <dd className="tabular-nums text-[#1B3158]">
               {!hasAmount || exceedsBalance ? "-" : `${formatTokens(tokenWei)} ${symbol}`}
             </dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-[#78716C]">Your ${symbol} balance</dt>
-            <dd className="font-mono text-[#D3C5AC]">
+            <dt className="text-[#41464C]">Your ${symbol} balance</dt>
+            <dd className="tabular-nums text-[#41464C]">
               {tokenBalance !== undefined ? formatTokens(tokenBalance) : "…"}
             </dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-[#78716C]">Range</dt>
-            <dd className="font-mono text-[#D3C5AC]">Full range</dd>
+            <dt className="text-[#41464C]">Range</dt>
+            <dd className="text-[#41464C]">Full range</dd>
           </div>
         </dl>
 
@@ -433,17 +433,17 @@ export function LiquidityCard({
             once the wallet actually has a position to grow. */}
         {existingId !== undefined && (
           <div className="mt-4">
-            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[#D3C5AC]">
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[#41464C]">
               Destination
             </div>
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#100E0D] p-1">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-1">
               <button
                 type="button"
                 onClick={() => setMode("grow")}
                 className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
                   mode === "grow"
-                    ? "bg-[#2C2928] text-[#F7BE1D]"
-                    : "text-[#78716C] hover:text-[#D3C5AC]"
+                    ? "bg-[#F4F6F8] text-[#4F3A6B]"
+                    : "text-[#41464C] hover:text-[#41464C]"
                 }`}
               >
                 Add to #{existingId.toString()}
@@ -453,14 +453,14 @@ export function LiquidityCard({
                 onClick={() => setMode("new")}
                 className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
                   mode === "new"
-                    ? "bg-[#2C2928] text-[#F7BE1D]"
-                    : "text-[#78716C] hover:text-[#D3C5AC]"
+                    ? "bg-[#F4F6F8] text-[#4F3A6B]"
+                    : "text-[#41464C] hover:text-[#41464C]"
                 }`}
               >
                 New position
               </button>
             </div>
-            <p className="mt-1.5 text-[11px] text-[#78716C]">
+            <p className="mt-1.5 text-[11px] text-[#41464C]">
               {willIncrease
                 ? "Grows your existing position, no new NFT."
                 : "Mints a separate position NFT."}
@@ -485,7 +485,7 @@ export function LiquidityCard({
         ) : (
           <button
             type="button"
-            className="btn mt-4 w-full border border-white/[0.08] bg-[#2C2928] text-[#E8E1DF] hover:border-[rgba(234,179,8,0.4)] hover:bg-[#373433]"
+            className="btn mt-4 w-full border border-[#D5E0E7] bg-[#F4F6F8] text-[#1B3158] hover:border-[#664C88] hover:bg-[#D5E0E7]"
             disabled={!canAdd || addTx.busy}
             onClick={onAdd}
           >
@@ -506,17 +506,17 @@ export function LiquidityCard({
           successLabel={
             willIncrease
               ? "Liquidity added to your position!"
-              : "Liquidity added — position NFT minted to your wallet!"
+              : "Liquidity added. Position NFT minted to your wallet!"
           }
         />
 
         {/* positions in this pool */}
-        <div className="mt-5 border-t border-white/[0.08] pt-4">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-[#D3C5AC]">
+        <div className="mt-5 border-t border-[#D5E0E7] pt-4">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-[#41464C]">
             Your LP positions{mine.length > 0 ? ` (${mine.length})` : ""}
           </h4>
           {mine.length === 0 ? (
-            <p className="mt-2 text-xs text-[#78716C]">No positions in this pool yet.</p>
+            <p className="mt-2 text-xs text-[#41464C]">No positions in this pool yet.</p>
           ) : (
             <div className="mt-3 space-y-3">
               {mine.map(({ id, p }) => (
@@ -535,8 +535,8 @@ export function LiquidityCard({
           )}
         </div>
 
-        <p className="mt-3 text-[11px] text-[#78716C]">
-          Fees accrue to your position NFT and collect in WETH. Slippage floor 5% —
+        <p className="mt-3 text-[11px] text-[#41464C]">
+          Fees accrue to your position NFT and collect in WETH. Slippage floor 5%,
           unused ETH is refunded in the same transaction.
         </p>
       </ConnectGate>
@@ -611,16 +611,16 @@ function PositionRow({
   }
 
   return (
-    <div className="rounded-lg border border-white/[0.05] bg-[#100E0D] p-3">
+    <div className="rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-3">
       <div className="flex items-center justify-between">
-        <span className="font-mono text-xs text-[#D3C5AC]">#{id.toString()}</span>
+        <span className="font-mono text-xs text-[#41464C]">#{id.toString()}</span>
         <span
           className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider ${
             fullRange
-              ? "bg-[#221F1E] text-[#D3C5AC]"
+              ? "bg-[#D5E0E7] text-[#41464C]"
               : inRange
-                ? "bg-[rgba(83,238,216,0.15)] text-[#53EED8]"
-                : "bg-rose-500/15 text-rose-400"
+                ? "bg-[#2F578C]/[0.12] text-[#2F578C]"
+                : "bg-[#702718]/[0.12] text-[#702718]"
           }`}
         >
           {fullRange ? "Full range" : inRange ? "In range" : "Out of range"}
@@ -628,14 +628,14 @@ function PositionRow({
       </div>
       <dl className="mt-2 space-y-1 text-xs">
         <div className="flex justify-between gap-2">
-          <dt className="shrink-0 text-[#78716C]">Holdings</dt>
-          <dd className="min-w-0 truncate font-mono text-[#E8E1DF]">
+          <dt className="shrink-0 text-[#41464C]">Holdings</dt>
+          <dd className="min-w-0 truncate tabular-nums text-[#1B3158]">
             {formatEth(held.weth)} ETH · {formatTokens(held.token)} {symbol}
           </dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="shrink-0 text-[#78716C]">Fees to claim</dt>
-          <dd className="min-w-0 truncate font-mono text-[#E8E1DF]">
+          <dt className="shrink-0 text-[#41464C]">Fees to claim</dt>
+          <dd className="min-w-0 truncate tabular-nums text-[#1B3158]">
             {hasFees
               ? `${formatEth(feeWeth)} WETH · ${formatTokens(feeToken)} ${symbol}`
               : "none yet"}

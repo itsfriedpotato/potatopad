@@ -41,24 +41,44 @@ const OPTIMIZED_HOSTS = new Set([
 /// seventeen identical discs in one column read as a rendering bug rather than
 /// as a deliberate blank.
 ///
-/// So: the same disc, rotated through a 30-degree hue band centred on gold-lo
-/// (#7B5A37 is hsl(31, 38%, 35%), which is the h=32 swatch here to within a
-/// rounding step). Lightness is solved per hue rather than held constant,
-/// because at fixed HSL lightness the same band swings contrast from 4.7:1 down
-/// to 3.2:1 as it turns olive. Measured against gold-hi these six run 4.04:1 to
-/// 4.22:1, and the design system's own gold-lo pairing measures 4.04:1, so no
-/// swatch is worse than the one already shipped. Against the page they run
-/// ~2.9:1, enough for the disc to read as a shape on an empty row.
+/// So: the same disc, rotated through a 30-degree hue band centred on gold-lo.
+/// Lightness is solved per hue rather than held constant, because at fixed HSL
+/// lightness a hue band swings contrast by more than a point as it turns.
 ///
-/// hsl() rather than hex so the relationship between the swatches is legible in
-/// the source instead of being six unrelated constants.
+/// REBUILT when the palette moved from gold to violet. gold-lo is #7C3AED now,
+/// hsl(262, 83%, 58%), so the band re-centred from hue 32 to hue 262. Leaving
+/// the old olive swatches would have put a warm disc beside a violet ticker on
+/// every logo-less row, which is the exact clash the palette change was for.
+///
+/// The CONSTRAINT was carried over rather than the numbers: each swatch is
+/// solved to sit near 4.1:1 against gold-hi, and these six measure 4.06:1 to
+/// 4.17:1 where the old six ran 4.04:1 to 4.22:1. Against the page they run
+/// 3.22:1 to 3.30:1, up from ~2.9:1, so the disc reads at least as well as it
+/// did on an empty row.
+///
+/// The DISCS DO NOT MOVE for the light theme, and that is a measurement rather
+/// than an omission. The band is centred on gold-lo, and gold-lo is the one
+/// palette entry the theme contract holds identical in both themes, so the
+/// centre of the band never moves and neither does the band. What moves is the
+/// INK: gold-hi swings #DDD6FE -> #4C1D95, and dark violet letters on a violet
+/// disc measure 1.92:1, which is the actual defect. So the letters take
+/// `--tint-ink` (gold-hi in dark, gold-on in light) and the same six discs then
+/// measure 5.64:1 to 5.80:1 for the monogram and 5.18:1 to 5.32:1 against the
+/// light page - better on both counts than the dark theme they were solved for,
+/// because white is further from this band than #DDD6FE is.
+///
+/// Held in CSS rather than here so no colour literal is left in a component;
+/// declared on :root only, with no light override, which is the source stating
+/// that the invariance above is deliberate. hsl() rather than hex over there for
+/// the same reason it was hsl() here: the relationship between the six swatches
+/// stays legible instead of becoming six unrelated constants.
 const TINTS = [
-  "hsl(14, 38%, 39%)",
-  "hsl(20, 38%, 37%)",
-  "hsl(26, 38%, 36%)",
-  "hsl(32, 38%, 34%)",
-  "hsl(38, 38%, 33%)",
-  "hsl(44, 38%, 31%)",
+  "var(--tint-1)",
+  "var(--tint-2)",
+  "var(--tint-3)",
+  "var(--tint-4)",
+  "var(--tint-5)",
+  "var(--tint-6)",
 ];
 
 /// FNV-1a. Any stable hash does; this one is four lines and has no dependency.
@@ -115,6 +135,22 @@ function usableSrc(src: string | null | undefined): {href: string; host: string}
   // construction here: every gateway this index has ever seen is a public FQDN.
   if (!host.includes(".") || /^[\d.]+$/.test(host)) return null;
   return {href: url.href, host};
+}
+
+/// Whether this component would draw an IMAGE for `src`, as opposed to the
+/// monogram disc.
+///
+/// Exported so a caller that offers to do something with the logo - enlarge it,
+/// link to it - can ask the renderer instead of guessing. The guess people
+/// reach for is `src != null`, and it is wrong on every value `usableSrc`
+/// rejects: http, data:, blob:, bare IPs, dotless hosts, and the index entry
+/// whose logo() returns "0.0.0.0:8080", which does not parse as a URL at all.
+///
+/// It answers about the URL, NOT about the image: a perfectly formed https URL
+/// pointing at a host that stopped serving still returns true here and still
+/// paints a monogram. Deciding otherwise would mean fetching it.
+export function hasRenderableLogo(src: string | null | undefined): boolean {
+  return usableSrc(src) !== null;
 }
 
 type TokenAvatarProps = {
@@ -210,7 +246,11 @@ export function TokenAvatar({src, symbol, size, address}: TokenAvatarProps) {
           // of the 28px table disc, so the ratio is pulled in rather than the
           // disc pushed out.
           style={{fontSize: Math.round(size * 0.46)}}
-          className="font-display leading-none text-gold-hi"
+          // `--tint-ink`, not text-gold-hi. 4.3 says gold-hi and in dark that is
+          // exactly what this resolves to; light is where the rule as written
+          // breaks, because gold-hi goes dark there while the disc under it does
+          // not. See the TINTS note above for the numbers.
+          className="font-display leading-none text-[var(--tint-ink)]"
         >
           {monogram(symbol)}
         </span>

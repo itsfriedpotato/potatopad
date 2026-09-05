@@ -19,7 +19,7 @@ export default function TokenLoading() {
         <div className="card h-[360px] p-6 sm:h-[440px]">
           <div className="skeleton h-5 w-28 rounded" />
         </div>
-        <div className="card grid grid-cols-3 divide-x divide-white/[0.08] p-0">
+        <div className="card grid grid-cols-3 divide-x divide-[#D5E0E7] p-0">
           {[0, 1, 2].map((i) => (
             <div key={i} className="space-y-2 px-4 py-3">
               <div className="skeleton h-3 w-16 rounded" />

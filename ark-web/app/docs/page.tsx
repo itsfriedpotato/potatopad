@@ -1,9 +1,9 @@
 import type {Metadata} from "next";
 
 export const metadata: Metadata = {
-  title: "Docs | The Ark",
+  title: "Docs | Argus",
   description:
-    "How The Ark works: boarding, graduation, creator-set taxes, and dividends paid in USDC.",
+    "How Argus works: boarding, graduation, creator-set taxes, and dividends paid in USDC.",
 };
 
 /// Static prose, so the whole page stays a server component. The only
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 /// needs no JavaScript from us.
 
 const CONTENTS = [
-  {id: "what", label: "What The Ark is"},
+  {id: "what", label: "What Argus is"},
   {id: "boarding", label: "Boarding, then graduated"},
   {id: "tax", label: "Tax tokens"},
   {id: "split", label: "Where the tax goes"},
@@ -58,7 +58,7 @@ export default function DocsPage() {
             Documentation
           </p>
           <h1 className="mt-3 font-display text-[44px] font-medium leading-[1.08] text-bone">
-            How The Ark works
+            How Argus works
           </h1>
           <p className="mt-4 font-display text-[20px] leading-[1.45] text-muted">
             The launchpad that carries them through the flood. What follows is the whole
@@ -82,9 +82,9 @@ export default function DocsPage() {
         </nav>
 
         <div className="mt-14 pb-4">
-          <Section id="what" kicker="One" title="What The Ark is">
+          <Section id="what" kicker="One" title="What Argus is">
             <p>
-              The Ark is a launchpad on Arc. You create a token, it opens on a bonding curve,
+              Argus is a launchpad on Arc. You create a token, it opens on a bonding curve,
               and when that curve fills the token graduates into a Uniswap v3 market with a
               full-range position minted from the USDC collected on the way up. There is no
               listing to apply for and no vote to win. Every idea gets a seat.
@@ -137,7 +137,7 @@ export default function DocsPage() {
               tax is taken in the token itself and accumulates inside the token contract until it
               is converted to USDC. That conversion is its own transaction, and anyone can send
               it: Uniswap v3 will not let a token swap through its own pool in the middle of a
-              trade, so the two steps have to be separate. The Ark runs a bot that sends it, and
+              trade, so the two steps have to be separate. Argus runs a bot that sends it, and
               whoever sends it keeps a small share of the proceeds, so it happens with or without
               us. The destination is identical either way. It simply arrives in one more step.
             </p>
@@ -154,9 +154,10 @@ export default function DocsPage() {
                   The captain’s share
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
-                  USDC paid to a creator funds wallet named at launch. Art, hosting, marketing,
+                  USDC, held for a creator funds wallet named at launch and collected from the
+                  token&rsquo;s page whenever the creator wants it. Art, hosting, marketing,
                   whatever the creator said it was for. The wallet address is set once and cannot
-                  be changed afterwards.
+                  be changed afterwards, so the money can only ever go there.
                 </dd>
               </div>
               <div>
@@ -180,7 +181,7 @@ export default function DocsPage() {
               </div>
             </dl>
             <p>
-              The Ark takes a small protocol fee out of the collected tax before that three-way
+              Argus takes a small protocol fee out of the collected tax before that three-way
               split. We do not take a cut of the curve, and we hold no keys over the token once it
               is launched.
             </p>

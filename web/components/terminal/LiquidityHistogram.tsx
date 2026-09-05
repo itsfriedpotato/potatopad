@@ -22,7 +22,7 @@ const SUBS = "₀₁₂₃₄₅₆₇₈₉";
 /** Human price: plain for normal magnitudes, DexScreener-style subscript
  *  (0.0₄333) for tiny memecoin prices instead of 3.33e-5. */
 function fmtPrice(n: number): string {
-  if (!n || !isFinite(n)) return "—";
+  if (!n || !isFinite(n)) return "-";
   if (n >= 1) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
   if (n >= 0.01) return n.toPrecision(3);
   const dec = n.toFixed(20).split(".")[1] ?? "";
@@ -68,7 +68,7 @@ export default function LiquidityHistogram({ pool, detail }: { pool: string; det
     const rects = bins.map((b, i) => {
       const h = Math.max(0, (Number(BigInt(b.liquidity)) / max) * (H - 4));
       if (b.side === "current") currentX = i * bw + bw / 2;
-      const fill = b.side === "token1" ? "#2DD4BF" : b.side === "token0" ? "#FBBF24" : "#E8E1DF";
+      const fill = b.side === "token1" ? "#2F578C" : b.side === "token0" ? "#8A6FB0" : "#1B3158";
       return <rect key={i} x={i * bw} y={H - h} width={Math.max(0.5, bw - 0.4)} height={h} fill={fill} opacity={0.85} />;
     });
     return { rects, currentX, first: bins[0], last: bins[bins.length - 1] };
@@ -89,35 +89,35 @@ export default function LiquidityHistogram({ pool, detail }: { pool: string; det
   const baseIsToken0 = !view ? true : detail ? same(view.token0.address, detail.token0.address) : !same(view.token0.address, WETH);
   const flip = hasUsd && !baseIsToken0;
   const toUsd = (raw: number) => (raw > 0 ? (baseIsToken0 ? raw * t1Usd : t0Usd / raw) : 0);
-  const showP = (raw: number) => (hasUsd ? (toUsd(raw) ? `$${fmtPrice(toUsd(raw))}` : "—") : fmtPrice(raw));
+  const showP = (raw: number) => (hasUsd ? (toUsd(raw) ? `$${fmtPrice(toUsd(raw))}` : "-") : fmtPrice(raw));
 
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#0C0A09] p-3">
+    <div className="rounded-xl border border-[#F4F6F8] bg-[#FFFFFF] p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <span className="flex items-center gap-1.5 text-xs font-semibold text-[#E8E1DF]">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-[#1B3158]">
           Liquidity distribution
           {view?.hooked && (
             <span
               className="rounded bg-violet-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase text-violet-300"
-              title="This v4 pool has a hooks contract — fees or behavior may be customized."
+              title="This v4 pool has a hooks contract, so fees or behavior may be customized."
             >
               ⚓ hook
             </span>
           )}
         </span>
         {view && (
-          <span className="text-[10px] text-[#78716C]">
-            <span className="text-[#2DD4BF]">{view.token1.symbol}</span> ·{" "}
-            <span className="text-[#FBBF24]">{view.token0.symbol}</span> · price{" "}
-            <span className="font-mono tabular-nums text-[#C7C0B8]">{showP(view.currentPrice)}</span>
+          <span className="text-[10px] text-[#41464C]">
+            <span className="text-[#2F578C]">{view.token1.symbol}</span> ·{" "}
+            <span className="text-[#8A6FB0]">{view.token0.symbol}</span> · price{" "}
+            <span className="font-mono tabular-nums text-[#41464C]">{showP(view.currentPrice)}</span>
           </span>
         )}
       </div>
       {view && view.protocolFeePct > 0 && (
-        <div className="mb-2 -mt-1 text-[10px] text-[#78716C]">
+        <div className="mb-2 -mt-1 text-[10px] text-[#41464C]">
           {view.fee / 10000}% pool fee · protocol keeps{" "}
           {view.protocolFeePct % 1 ? view.protocolFeePct.toFixed(1) : view.protocolFeePct}% ·{" "}
-          <span className="text-[#FBBF24]/90">
+          <span className="text-[#8A6FB0]/90">
             ~{((view.fee / 10000) * (1 - view.protocolFeePct / 100)).toFixed(2)}% to LPs
           </span>
         </div>
@@ -133,18 +133,18 @@ export default function LiquidityHistogram({ pool, detail }: { pool: string; det
             <g transform={flip ? `translate(${W},0) scale(-1,1)` : undefined}>
               {bars.rects}
               {bars.currentX != null && (
-                <line x1={bars.currentX} y1={0} x2={bars.currentX} y2={H} stroke="#E8E1DF" strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
+                <line x1={bars.currentX} y1={0} x2={bars.currentX} y2={H} stroke="#1B3158" strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
               )}
             </g>
           </svg>
-          <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] tabular-nums text-[#C7C0B8]">
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] tabular-nums text-[#41464C]">
             <span>{showP(flip ? bars.last.price : bars.first.price)}</span>
-            <span className="text-[10px] font-sans text-[#78716C]">← price →</span>
+            <span className="text-[10px] font-sans text-[#41464C]">← price →</span>
             <span>{showP(flip ? bars.first.price : bars.last.price)}</span>
           </div>
         </>
       )}
-      {state === "ok" && !bars && <p className="py-8 text-center text-xs text-[#57534E]">no initialized ticks in range</p>}
+      {state === "ok" && !bars && <p className="py-8 text-center text-xs text-[#41464C]">no initialized ticks in range</p>}
     </div>
   );
 }

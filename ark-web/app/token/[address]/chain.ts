@@ -1,7 +1,9 @@
 import {cache} from "react";
+import {resolveLogo} from "@/lib/board";
 import {parseAbi, type Address} from "viem";
 
-import {ARK_PORTAL} from "@/lib/arc";
+import {DEAD} from "@/lib/arc";
+import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
 
 /* ------------------------------------------------------------------------- *
@@ -25,17 +27,13 @@ import {publicClient, USDC} from "@/lib/swap";
 /// otherwise be reported as "not an address". Same fix as the arc-token route.
 const ADDRESS_RE = /^0[xX][0-9a-fA-F]{40}$/;
 
-/// The Portal's `launches` mapping getter. Signature copied verbatim from
-/// components/FeeClaimCard.tsx rather than retyped: the first five fields pack
-/// into one slot, and a reordering here would silently hand back `processor`
-/// where `locker` belongs.
-///
-/// viem decodes a multi-output function POSITIONALLY whether or not the outputs
-/// are named, so these are indices, not keys. creator is 0, bonded is 4,
-/// pool is 5, tracker is 7.
-const portalAbi = parseAbi([
-  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
-]);
+/// The Portal's `launches` getter no longer lives here. It is one signature in
+/// lib/portals.ts, shared with the fee-claim card, because the first five fields
+/// pack into one slot and a reordering in one transcription and not the other
+/// would silently hand back `processor` where `locker` belongs - in one file
+/// only, which is the version of that bug nobody finds. Positional decoding
+/// still applies to the record this module reads out of it: creator is 0, bonded
+/// is 4, pool is 5, tracker is 7.
 
 /// ArkTaxToken's read surface. GENERATED, not transcribed: every entry below was
 /// taken from `forge inspect ArkTaxToken abi` and its selector checked against
@@ -47,11 +45,11 @@ const tokenAbi = parseAbi([
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
   "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
   "function logo() view returns (string)",
   "function currentTaxes() view returns (uint16 buyTaxBps, uint16 sellTaxBps)",
   "function graduated() view returns (bool)",
   "function mainPool() view returns (address)",
-  "function accumulatedTax() view returns (uint256)",
   "function taxExpiry() view returns (uint256)",
 ]);
 
@@ -77,6 +75,7 @@ const multicall3Abi = parseAbi([
 ]);
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
+
 const Q192 = 1n << 192n;
 
 /* ------------------------------- price math ------------------------------- */
@@ -122,6 +121,13 @@ export type PoolRead =
   | {
       kind: "ok";
       pool: Address;
+      /// Which side of the pool the token sorts to, READ from token0() rather
+      /// than derived from the address ordering. It is the argument the price
+      /// replay in lib/priceSeries.ts most needs right: the pool quotes token1
+      /// per token0 in raw units, so this decides whether the ratio is inverted,
+      /// and getting it backwards does not throw, it reports 1/p. Roughly one
+      /// Arc token in five sorts below 0x3600 and flips.
+      tokenIsToken0: boolean;
       /// The pool's own fee tier, read rather than assumed. ArkPortal opens every
       /// launch at 10000, but that is the Portal's constant, not this pool's.
       fee: number;
@@ -152,9 +158,13 @@ export type TokenRead =
   /// folded into `not-a-launch`: that branch asserts the Portal has no record of
   /// this token, and an RPC timeout is not evidence of that.
   | {kind: "unreadable"; address: string}
-  /// `launches(token).creator == 0`. The Portal's mapping is the authority, and
-  /// a zero creator is its way of saying it never launched this address. Says
-  /// nothing about whether the address holds a token.
+  /// NO PORTAL knows this token: every one of them answered, and every one
+  /// returned a zero creator. The plural is the whole meaning of this branch.
+  /// While there was a single Portal it could be read as "the Portal has no
+  /// record of this", and the day a second Portal is deployed that reading turns
+  /// every earlier launch into a page saying it was never a launch - which is
+  /// the failure this whole change exists to prevent. One Portal declining to
+  /// answer is `unreadable`, never this.
   | {kind: "not-a-launch"; address: string}
   | {
       kind: "ok";
@@ -182,13 +192,28 @@ export type TokenRead =
       graduated: boolean;
       /// Tax collected and waiting for a swap-back. DENOMINATED IN TOKENS, in
       /// base units - not USDC, and never to be handed to formatUsd.
-      accumulatedTax: string | null;
       /// Unix seconds after which currentTaxes() returns (0, 0). Zero means the
       /// tax is permanent. Null when the read failed, which is NOT the same as
       /// zero: the live tokenImpl is old enough that logo() reverts on it, so a
       /// getter answering nothing is a live possibility rather than a defensive
       /// one, and "no tax window" is a claim that needs a reading behind it.
       taxExpiry: string | null;
+      /// How far the price has travelled from the opening tick toward the bond
+      /// tick, in basis points, clamped to 0..10000. Null when the ticks are
+      /// equal or the pool could not be read.
+      ///
+      /// It is an ABSOLUTE distance rather than a signed one. Which direction
+      /// the curve runs depends on the token's ordering against USDC - roughly
+      /// one launch in five sorts below the quote asset and the pair comes out
+      /// reversed - so a sign here would be right for four tokens in five and
+      /// silently inverted for the fifth. Same computation lib/board.ts uses,
+      /// deliberately, so the board card and this page cannot disagree about
+      /// how far along the same token is.
+      boardingBps: number | null;
+      /// Raw base units held at DEAD. Null when the read FAILED, never zero:
+      /// "nothing has been burned" and "we could not look" are different answers
+      /// and only one of them is a claim about the token.
+      burnedRaw: string | null;
       /// The chain's own clock, from the SAME eth_call as currentTaxes(). It
       /// exists for exactly one comparison - has taxExpiry passed - and that
       /// comparison is only sound against the clock the token answered under.
@@ -229,22 +254,16 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
 
   const pc = publicClient();
 
-  // Round 1. The Portal's mapping is the gate: everything after it is only
-  // meaningful for a token the Portal actually launched.
-  let launch: readonly [Address, number, number, boolean, boolean, Address, Address, Address, Address, bigint];
-  try {
-    launch = await pc.readContract({
-      address: ARK_PORTAL,
-      abi: portalAbi,
-      functionName: "launches",
-      args: [address],
-    });
-  } catch {
-    return {kind: "unreadable", address};
-  }
-
+  // Round 1. The Portals' mappings are the gate: everything after it is only
+  // meaningful for a token one of them actually launched. `resolveLaunch` asks
+  // all of them in ONE multicall, so this costs the same single `eth_call` it
+  // cost when there was one Portal to ask, and it comes back already separating
+  // "nobody launched this" from "somebody could not be asked".
+  const found = await resolveLaunch(pc, address);
+  if (found.kind === "unreadable") return {kind: "unreadable", address};
+  if (found.kind === "none") return {kind: "not-a-launch", address};
+  const launch = found.launch;
   const creator = launch[0];
-  if (creator === ZERO) return {kind: "not-a-launch", address};
 
   // Round 2. One eth_call through Multicall3, so the eleven answers describe one
   // block rather than eleven moments. The clock is APPENDED rather than slotted
@@ -264,8 +283,12 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         {...t, functionName: "graduated"},
         {...t, functionName: "mainPool"},
         {...t, functionName: "logo"},
-        {...t, functionName: "accumulatedTax"},
         {...t, functionName: "taxExpiry"},
+        // Tokens sitting at the burn address. The processor's dispatch() sends
+        // the burn leg to DEAD rather than calling burn(), so these are out of
+        // circulation but still inside totalSupply - which is why the market cap
+        // above still counts every one of them.
+        {...t, functionName: "balanceOf", args: [DEAD]},
         {
           address: pc.chain.contracts.multicall3.address,
           abi: multicall3Abi,
@@ -277,7 +300,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     return {kind: "unreadable", address};
   }
 
-  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, accruedR, expiryR, nowR] =
+  const [nameR, symbolR, decimalsR, supplyR, taxesR, graduatedR, mainPoolR, logoR, expiryR, burnedR, nowR] =
     token;
 
   // The required seven. A launch that cannot answer these is not something to
@@ -309,7 +332,13 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   // an immutable on the Portal, and the getter was added after that Portal went
   // out. Tokens from the current Portal have no logo() at all, so a revert here
   // is the expected answer rather than a fault.
-  const logo = logoR.status === "success" ? asString(logoR.result) : null;
+  // RESOLVED, not raw. logo() returns the bare `ipfs://CID` the token stores on
+  // purpose - baking a gateway into a token's storage would freeze one company
+  // into data that outlives us - and TokenAvatar is https-only by design, so the
+  // raw form was silently rejected and every Argus token drew a monogram on its
+  // own page. resolveLogo is the same one the board uses, so the two cannot
+  // drift into disagreeing about what a token's art is.
+  const logo = resolveLogo(logoR.status === "success" ? asString(logoR.result) : null);
 
   const base = {
     kind: "ok" as const,
@@ -325,12 +354,15 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     buyTaxBps: Number(buyTaxBps),
     sellTaxBps: Number(sellTaxBps),
     graduated: graduatedR.result,
-    accumulatedTax: accruedR.status === "success" ? accruedR.result.toString() : null,
     taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
+    burnedRaw: burnedR.status === "success" ? burnedR.result.toString() : null,
     chainTime: nowR.status === "success" ? nowR.result.toString() : null,
   };
 
-  if (mainPool === ZERO) return {...base, poolRead: {kind: "unset"}, block: null};
+  // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
+  // a claim that the price has not moved off the opening price; null is the
+  // truth, which is that nothing was read.
+  if (mainPool === ZERO) return {...base, boardingBps: null, poolRead: {kind: "unset"}, block: null};
 
   // Round 3. Price, depth and the block they were taken at, together in one
   // call. The pool is mainPool() from the token itself, which setMainPool has
@@ -353,7 +385,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       ],
     });
   } catch {
-    return {...base, poolRead: {kind: "unreadable"}, block: null};
+    return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
   }
 
   // `liquidity()` is deliberately NOT read. Nothing on this page renders in-range
@@ -367,8 +399,42 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     feeR.status !== "success" ||
     depthR.status !== "success"
   ) {
-    return {...base, poolRead: {kind: "unreadable"}, block: null};
+    return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
   }
+
+  // CURVE PROGRESS, and it needs the pool's tick, so it cannot be computed with
+  // the rest of `base` above - which is why it is spliced in below rather than
+  // living up there with the launch fields it comes from.
+  //
+  // Character for character the expression in lib/board.ts, on purpose. The
+  // board card and this page describe the same journey for the same token, and
+  // two implementations of one percentage is how they end up disagreeing by a
+  // point and nobody being able to say which is right.
+  const tickStart = launch[1];
+  const tickBond = launch[2];
+  const tickNow = slot0R.result[1];
+  // SIGNED, and dividing one signed span by the other is what makes it correct
+  // for both orderings without needing to know which one this is. Roughly one
+  // launch in five sorts below USDC and its curve runs the other way; the sign
+  // of `tickBond - tickStart` already encodes that, so the ratio comes out
+  // positive when the price is travelling TOWARD the milestone either way.
+  //
+  // This replaced an absolute distance, taken from lib/board.ts, which is wrong
+  // in a way that only shows at the edges: |tickNow - tickStart| grows whichever
+  // direction the price moves, so a token that fell BELOW its opening price
+  // would climb back toward 100% as it fell further. The pad's own liquidity
+  // starts at the opening tick, but third parties can and do mint below it, so
+  // that is reachable rather than theoretical.
+  //
+  // The clamp still matters at the top: a price past the bond tick reads 10000
+  // and stays there.
+  const boardingBps =
+    tickBond === tickStart
+      ? null
+      : Math.max(
+          0,
+          Math.min(10_000, Math.round(((tickNow - tickStart) / (tickBond - tickStart)) * 10_000))
+        );
 
   const sqrtPriceX96 = slot0R.result[0];
   const tokenIsToken0 = token0R.result.toLowerCase() === address;
@@ -381,9 +447,11 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
 
   return {
     ...base,
+    boardingBps,
     poolRead: {
       kind: "ok",
       pool: mainPool,
+      tokenIsToken0,
       fee: Number(feeR.result),
       // A pool that was never initialized has sqrtPriceX96 == 0 and therefore no
       // price at all. Zero would render as "$0.00", a price nobody quoted.

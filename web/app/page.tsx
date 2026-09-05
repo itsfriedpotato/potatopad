@@ -1,6 +1,6 @@
 "use client";
 
-import { Hourglass, Search, Sprout } from "lucide-react";
+import { Hourglass, Rocket, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
@@ -21,10 +21,17 @@ import {
 import { clPoolAbi } from "@/lib/venue";
 import { DEFAULT_ANALYTICS_CHAIN_ID } from "@/lib/robinhoodPublicClient";
 import { useProfiles } from "@/lib/profile/useProfile";
-import { useFlipGrid } from "@/lib/useFlip";
+import {
+  SITE_VENUE_LABEL,
+  SITE_VERB,
+  SITE_VERB_PAST,
+  SITE_VERB_TITLE,
+} from "@/lib/siteBrand";
 import { NotDeployed } from "@/components/NotDeployed";
 import { useSearch } from "@/components/SearchContext";
-import { TokenCard, type TokenRow } from "@/components/TokenCard";
+import { type TokenRow } from "@/components/TokenCard";
+import { TokenGrid } from "@/components/TokenGrid";
+import { StatStrip } from "@/components/StatStrip";
 import { TrendingNow } from "@/components/TrendingNow";
 
 /**
@@ -55,10 +62,14 @@ type Slot0 = readonly [bigint, number, number, number, number, number, boolean];
 
 function CardSkeleton() {
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#1C1917]">
+    // Page white, not panel: `.skeleton` IS the panel tint, so a panel-filled
+    // shell would hide every bar it contains and the loading grid would render
+    // as blank rectangles.
+    <div className="overflow-hidden rounded border border-[#D5E0E7] bg-[#FFFFFF]">
       <div className="skeleton aspect-square w-full rounded-none" />
       <div className="space-y-2 p-3">
         <div className="skeleton h-3 w-2/3" />
+        <div className="skeleton h-2.5 w-1/3" />
         <div className="skeleton h-3 w-1/2" />
       </div>
     </div>
@@ -84,7 +95,7 @@ export default function DiscoverPage() {
   useEffect(() => setMounted(true), []);
   const isAncientTab = tab === "ancient";
 
-  // PotatoPad launches across EVERY deployed chain, spanning all pads (curve +
+  // Launches across EVERY deployed chain, spanning all pads (curve +
   // direct/legacy). Each row carries its own chainId; see useLaunchActivity.
   const { creations, unavailable: launchUnavailable, isLoading: launchLoading } =
     useLaunchActivity();
@@ -199,7 +210,7 @@ export default function DiscoverPage() {
   });
 
   const creatorAddresses = useMemo(() => creations.map((c) => c.creator), [creations]);
-  // ONE batched request resolves every planter name on this page, never one per card.
+  // ONE batched request resolves every creator name on this page, never one per card.
   const { data: creatorProfiles } = useProfiles(creatorAddresses);
 
   // The durable "ever-migrated" set, fetched ONCE for the whole grid. A curve
@@ -349,11 +360,11 @@ export default function DiscoverPage() {
       .slice(0, 5);
   }, [padRows, isAncientTab]);
 
-  // FLIP reorder animation: whenever the visible order changes (a live buy
-  // bumping a card, a sort switch, a new launch), moved cards glide instead of
-  // jumping. Keys are token addresses — stable across re-sorts.
-  const visibleOrderKey = useMemo(() => visible.map((r) => r.address).join(","), [visible]);
-  const gridRef = useFlipGrid<HTMLDivElement>(visibleOrderKey);
+  // The FLIP reorder animation went with the card grid. It measured elements
+  // carrying data-flip-key, which table rows do not, so keeping the hook would
+  // have been a no-op running on every sort. A reorder reads fine without it in
+  // a table: the column headings hold still, which is what the animation
+  // existed to preserve.
 
   // Discover is a READ-ONLY browse surface over a combined, multi-chain feed, so
   // it must not be gated on the CONNECTED chain being deployed. Gating on that
@@ -376,131 +387,277 @@ export default function DiscoverPage() {
   const segBase = "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors";
 
   return (
-    <div className="space-y-5">
-      {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
-          hidden while searching or before the feed has loaded. */}
-      {tab === "growing" && !query.trim() && !loading && trending.length >= 3 && (
-        <TrendingNow rows={trending} chainId={DEFAULT_ANALYTICS_CHAIN_ID} />
-      )}
-      {/* Unified header + controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-[#E8E1DF]">
-            {isAncientTab ? "Ancient Heritage" : "Explore Sprouts"}
-          </h1>
-          {isAncientTab && (
-            <p className="mt-1 text-xs text-[#78716C]">
-              Verified legacy runners from Noxa. Honored here, protected from copycats.
-            </p>
-          )}
-        </div>
+    // The page is a stack of full-bleed bands, so it cancels <main>'s own
+    // vertical padding and each band supplies its own.
+    <div className="-mb-8 -mt-8">
+      {/* BAND 1, the hero. Deep navy, edge to edge.
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-          <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#221F1E] p-1">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`${segBase} ${
-                  tab === t.id
-                    ? "bg-amber-500 text-[#0C0A09]"
-                    : "text-[#A8A29E] hover:text-[#E8E1DF]"
-                }`}
+          This was previously a rounded, bordered box sitting on white, which is
+          exactly why the page read as "the old site, painted white": a card
+          cannot carry a page. As a band it becomes the ground itself, and Arc's
+          lattice artwork bleeds off the right edge instead of being framed.
+
+          It is the one surface here where type is light on dark. White on
+          protocol-navy measures 12.9:1. */}
+      <section className="band relative overflow-hidden bg-[#1B3158]">
+        {/* The artwork.
+
+            Generated with Gemini rather than drawn by hand, and it earns the
+            swap: the hand-drawn SVG was a scatter of eyes that read as a pattern,
+            where this is a scene. Argus at a wall of trading screens, watching
+            the screens rather than the viewer, which is the panopticon inversion
+            the whole brand rests on.
+
+            Prompted against the Arc palette so it is navy, violet and sky-sync
+            with nothing else in it, and composed with the left third deliberately
+            empty so the headline has somewhere to sit.
+
+            object-RIGHT, not object-left. The old lattice image had its subject
+            on the left, so it cropped from the left; this one puts Argus on the
+            right and leaves the left third empty on purpose, so cropping left
+            showed nothing but empty navy.
+
+            Decorative, so aria-hidden and alt="". Below md it would crowd the
+            headline into two words a line, so it does not render at all. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/argus/hero-watcher.webp"
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[58%] object-cover object-right md:block"
+        />
+        <div className="band-inner relative py-12 md:py-16">
+          <div className="max-w-2xl">
+            {/* The page's only h1.
+                
+                The obvious reading of the name is a trap: "we never sleep" is a
+                claim the myth itself refutes, since Argus was lulled asleep and
+                killed by the very trick he had used on Echidna, and it is also
+                false about this product, because nobody here is monitoring
+                anything. Borrowing the panopticon is worse, since a panopticon
+                works precisely because the watched CANNOT check whether anyone
+                is in the tower, and this is the inverse: the position is on
+                chain and the code is public.
+
+                So the sleeplessness belongs to the READER, not to us. It is also
+                the myth's actual mechanism: in Ovid the eyes rest in shifts, so
+                some are always open, which is why Argus was the watchman. */}
+            <h1 className="font-display text-[2.25rem] font-light leading-[1.05] tracking-[-0.03em] text-[#FFFFFF] sm:text-[3rem] lg:text-display">
+              Some eyes never close.
+            </h1>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              {/* .btn-primary is ink on white and would vanish on navy, so the
+                  hero carries its own inverted pair. */}
+              <Link
+                href="/create"
+                className="btn bg-[#FFFFFF] text-[#1B3158] hover:bg-[#DCE7F2]"
               >
-                {t.id === "growing" && (
-                  <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#53EED8] align-middle" />
-                )}
-                {t.label}
-              </button>
-            ))}
+                {SITE_VERB_TITLE} a coin
+              </Link>
+              <Link
+                href="/terminal"
+                className="btn border border-[#ACC6E9] text-[#DCE7F2] hover:border-[#FFFFFF] hover:text-[#FFFFFF]"
+              >
+                Browse pools
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* BAND 2, four aggregate figures on the panel tint.
+
+          A scrolling launch ticker sat here first and was cut. With no recent
+          launches it announced "nothing launched yet", which is a full-width
+          band spending the best space on the page to report an absence.
+
+          StatStrip returns null when the numbers are missing or all zero, so
+          this band collapses to nothing rather than ever saying that again. */}
+      <section className="band border-b border-[#D5E0E7] bg-[color:var(--panel)] empty:hidden">
+        <StatStrip />
+      </section>
+
+      {/* BAND 3, the launches. White ground, the tallest band. */}
+      <section className="band eye-field bg-[color:var(--tint)]">
+        <div className="band-inner space-y-6 py-14">
+        {/* Trending now — a "what's hot" rail above the grid. Growing tab only, and
+            hidden while searching or before the feed has loaded. */}
+        {tab === "growing" && !query.trim() && !loading && trending.length >= 3 && (
+          <TrendingNow rows={trending} chainId={DEFAULT_ANALYTICS_CHAIN_ID} />
+        )}
+        {/* Unified header + controls */}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            {/* h2, not h1: the hero band above owns the page's single h1. */}
+            <h2 className="font-display text-question font-light text-[#1B3158]">
+              {isAncientTab ? "Ancient Heritage" : "Explore launches"}
+            </h2>
+            {isAncientTab && (
+              <p className="mt-1 text-xs text-[#41464C]">
+                Verified legacy runners from Noxa. Honored here, protected from copycats.
+              </p>
+            )}
           </div>
 
-          {!isAncientTab && (
-            <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#221F1E] p-1 font-mono">
-              {SORTS.map((s) => (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
+              {TABS.map((t) => (
                 <button
-                  key={s.id}
+                  key={t.id}
                   type="button"
-                  onClick={() => setSort(s.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
-                    sort === s.id ? "bg-[#2C2928] text-[#E8E1DF]" : "text-[#78716C] hover:text-[#A8A29E]"
+                  onClick={() => setTab(t.id)}
+                  className={`${segBase} ${
+                    tab === t.id
+                      ? "bg-amber-500 text-[#FFFFFF]"
+                      : "text-[#41464C] hover:text-[#1B3158]"
                   }`}
                 >
-                  {s.id === "recent" && (
-                    <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#FFB4AB] align-middle shadow-[0_0_6px_#FFB4AB] animate-pulse" />
+                  {t.id === "growing" && (
+                    <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#2F578C] align-middle" />
                   )}
-                  {s.label}
+                  {t.label}
                 </button>
               ))}
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* Mobile search — the header search bar is desktop-only (md:block). */}
-      <div className="relative md:hidden">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
-        <input
-          type="search"
-          aria-label="Search coins by name or symbol"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search coins…"
-          className="w-full rounded-xl border border-white/[0.08] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-amber-500/60"
-        />
-      </div>
-
-      {/* Container panel: amber accent for Growing, stone-gray for Ancients */}
-      <div>
-        {loading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {Array.from({ length: 10 }).map((_, i) => (
-              <CardSkeleton key={i} />
-            ))}
-          </div>
-        ) : activeRows.length === 0 ? (
-          <div className="mx-auto max-w-lg px-6 py-12 text-center">
-            {isAncientTab ? (
-              <>
-                <Hourglass className="mx-auto h-10 w-10 text-amber-600/70" aria-hidden />
-                <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">No ancient tokens yet</h2>
-                <p className="mt-2 text-sm text-[#A8A29E]">
-                  Couldn&apos;t load the pre-existing Robinhood runners right now. Try again in a
-                  moment.
-                </p>
-              </>
-            ) : (
-              <>
-                <Sprout className="mx-auto h-10 w-10 text-green-500/70" aria-hidden />
-                <h2 className="mt-4 text-lg font-bold text-[#E8E1DF]">Nothing planted yet</h2>
-                <p className="mt-2 text-sm text-[#A8A29E]">
-                  Be the first to plant a coin. It launches straight onto Uniswap V3, live from the
-                  first block.
-                </p>
-                <Link href="/create" className="btn-primary mt-5">
-                  Plant the first coin
-                </Link>
-              </>
+            {!isAncientTab && (
+              <div className="flex gap-1 rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] p-1">
+                {SORTS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSort(s.id)}
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] transition-colors ${
+                      sort === s.id ? "bg-[color:var(--panel)] text-[#1B3158]" : "text-[#41464C] hover:text-[#1B3158]"
+                    }`}
+                  >
+                    {s.id === "recent" && (
+                      // A quiet filled ink dot, DESIGN.md 1.4. The old marker was a
+                      // glowing warm dot, and glow is not part of a flat palette.
+                      <span className="mr-1 inline-block h-1 w-1 rounded-full bg-[#1B3158] align-middle animate-pulse" />
+                    )}
+                    {s.label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-        ) : visible.length === 0 ? (
-          <div className="mx-auto max-w-lg px-6 py-12 text-center">
-            <h2 className="text-lg font-bold text-[#E8E1DF]">No coins match</h2>
-            <p className="mt-2 text-sm text-[#A8A29E]">
-              {query.trim()
-                ? `Nothing matches “${query.trim()}” in this patch of the field.`
-                : "Nothing in this patch of the field yet."}
-            </p>
-          </div>
-        ) : (
-          <div ref={gridRef} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {visible.map((row) => (
-              <TokenCard key={`${row.chainId}:${row.address}`} row={row} />
+        </div>
+
+        {/* Mobile search — the header search bar is desktop-only (md:block). */}
+        <div className="relative md:hidden">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#41464C]" />
+          <input
+            type="search"
+            aria-label="Search coins by name or symbol"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search coins…"
+            className="w-full rounded-xl border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none focus:border-[#2F578C]"
+          />
+        </div>
+
+        <div>
+          {loading ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <CardSkeleton key={i} />
+              ))}
+            </div>
+          ) : activeRows.length === 0 ? (
+            <div className="mx-auto max-w-lg px-6 py-12 text-center">
+              {isAncientTab ? (
+                <>
+                  <Hourglass className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
+                  <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">No ancient tokens yet</h2>
+                  <p className="mt-2 text-sm text-[#41464C]">
+                    Couldn&apos;t load the pre-existing Robinhood runners right now. Try again in a
+                    moment.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <Rocket className="mx-auto h-10 w-10 text-[#664C88]" aria-hidden />
+                  <h2 className="mt-4 font-display text-lg font-bold text-[#1B3158]">
+                    Nothing {SITE_VERB_PAST} yet
+                  </h2>
+                  <p className="mt-2 text-sm text-[#41464C]">
+                    Be the first to {SITE_VERB} a coin. It goes straight onto {SITE_VENUE_LABEL},
+                    live from the first block.
+                  </p>
+                  <Link href="/create" className="btn-primary mt-5">
+                    {SITE_VERB_TITLE} the first coin
+                  </Link>
+                </>
+              )}
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="mx-auto max-w-lg px-6 py-12 text-center">
+              <h2 className="font-display text-lg font-bold text-[#1B3158]">No coins match</h2>
+              <p className="mt-2 text-sm text-[#41464C]">
+                {query.trim()
+                  ? `Nothing here matches “${query.trim()}”.`
+                  : "Nothing here yet."}
+              </p>
+            </div>
+          ) : (
+            <TokenGrid rows={visible} />
+          )}
+        </div>
+        </div>
+      </section>
+
+      {/* BAND 4, how a launch works. Panel tint, closing the page on the same
+          ground the ticker opened it. Three steps separated by 1px rules rather
+          than sat in boxes, because a box here would be the only card left on
+          the page. */}
+      <section className="band border-t border-[#D5E0E7] bg-[color:var(--panel)]">
+        <div className="band-inner py-16">
+          <h2 className="font-display text-2xl font-light tracking-[-0.01em] text-[#1B3158]">
+            How a launch works
+          </h2>
+          <ol className="mt-8 grid gap-8 sm:grid-cols-3 sm:gap-0">
+            {[
+              {
+                n: "01",
+                title: "Name it",
+                body: `A name, a ticker and an image. The contract deploys straight away, with a fixed supply that can never change.`,
+              },
+              {
+                n: "02",
+                title: "It opens a pool",
+                body: `The whole supply mints into a single ${SITE_VENUE_LABEL} position, paired with your deposit. There is no separate curve contract to graduate from.`,
+              },
+              {
+                n: "03",
+                title: "The pool is locked",
+                body: `The position is locked forever, so the liquidity cannot be withdrawn, and the coin trades from the first block.`,
+              },
+            ].map((step, i) => (
+              <li
+                key={step.n}
+                className={`sm:px-8 ${
+                  i === 0
+                    ? "sm:pl-0"
+                    : "sm:border-l sm:border-[#D5E0E7]"
+                } ${i === 2 ? "sm:pr-0" : ""}`}
+              >
+                {/* The numeral is the structure. Large and light, so it reads as
+                    a folio rather than as a value the reader has to take in. */}
+                <p className="font-display text-3xl font-light text-[#908290]">
+                  {step.n}
+                </p>
+                <h3 className="mt-3 text-[15px] font-semibold text-[#1B3158]">
+                  {step.title}
+                </h3>
+                <p className="mt-2 text-sm leading-[1.6] text-[#41464C]">
+                  {step.body}
+                </p>
+              </li>
             ))}
-          </div>
-        )}
-      </div>
+          </ol>
+        </div>
+      </section>
     </div>
   );
 }

@@ -35,8 +35,8 @@ const SHOW_CHAIN_SWITCHER =
 const mobileNavLink = (active: boolean) =>
   `flex min-h-[44px] items-center rounded-lg border-l-2 px-3 text-[15px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 ${
     active
-      ? "border-[#F7BE1D] bg-[#1C1917] text-[#F7BE1D]"
-      : "border-transparent text-[#A8A29E] hover:bg-[#17130f] hover:text-[#E8E1DF]"
+      ? "border-[#4F3A6B] bg-[#F4F6F8] text-[#4F3A6B]"
+      : "border-transparent text-[#41464C] hover:bg-[#F4F6F8] hover:text-[#1B3158]"
   }`;
 
 export function Header() {
@@ -103,15 +103,45 @@ export function Header() {
 
   return (
     <>
-    <header className="relative z-50 border-b border-[#352a1f] bg-[#0C0A09]/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-20 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2">
-          <img src="/logo.png" alt={SITE_NAME} className="h-9 w-auto md:h-11" />
+    <header className="relative z-50 border-b border-[#D5E0E7] bg-[#FFFFFF]/80 backdrop-blur-xl">
+      <div className="mx-auto flex h-24 w-full max-w-6xl items-center gap-3 px-4 sm:px-8 md:gap-6">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5 md:gap-3">
+          {/* The mark carries the whole brand, so it is never scaled below 28px, at
+              which point the sphere of eyes is a dark smudge rather than a sphere of
+              eyes. 64px from `md` inside a 96px bar, which is the proportion the
+              sibling app strikes. It has grown twice: 44px read as type with a logo
+              stuck on it beside the 34px carved wordmark, and 52px still had the
+              wordmark leading. At 64px the mark leads and the name follows it. */}
+          <span className="relative block h-12 w-12 shrink-0 overflow-hidden rounded-full md:h-16 md:w-16">
+            <img src="/argus/logo.png" alt="" className="h-full w-full rounded-full" />
+            {/* The lid is positioned as a fraction of the mark, not in pixels, so the
+                two stay registered if the mark is ever resized again. The central
+                eye's white sclera sits at roughly 22-78% across and 30-60% down the
+                artwork; the lid is inset slightly inside that so it never clips the
+                small eyes on either side of it, which must stay open. The animation
+                itself, and why it is 6.6s, is in app/globals.css. */}
+            <span
+              aria-hidden
+              className="argus-lid pointer-events-none absolute left-[24%] top-[29%] h-[32%] w-[52%] rounded-b-[50%]"
+            />
+          </span>
           <span className="flex flex-col leading-none">
-            <span className="text-base font-bold tracking-tight text-[#E8E1DF] md:text-lg">
-              Potato<span className="text-[#F7BE1D]">.fm</span>
+            {/* The wordmark reads from SITE_NAME rather than being spelled out, so
+                the higher.fm deployment stops introducing itself by this one's name.
+                SITE_NAME is already capitalised, so these are real capitals rather
+                than an `uppercase` transform on mixed case, and a screen reader
+                announces the name instead of spelling out a styled string.
+
+                34px because Caesar Dressing ships a single 400 weight and sets small
+                for its point size: the presence a bold cut used to give the name has
+                to come from size instead. The old wordmark was 18/20px Space
+                Grotesk, which this face cannot survive being set at. */}
+            <span className="font-wordmark text-[24px] leading-none tracking-[0.03em] text-[#1B3158] md:text-[34px]">
+              {SITE_NAME}
             </span>
-            <span className="mt-1 whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.15em] text-[#78716C]">
+            {/* 10px, up from 9. The line under a 34px wordmark has to read as the
+                second line of a lockup rather than as a caption that drifted in. */}
+            <span className="mt-1.5 whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.15em] text-[#41464C]">
               People&apos;s launchpad
             </span>
           </span>
@@ -119,14 +149,14 @@ export function Header() {
 
         {/* Search — filters the Discover list client-side */}
         <div className="relative mx-auto hidden w-full max-w-md md:block">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#41464C]" />
           <input
             type="search"
             aria-label="Search coins by name or symbol"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search coins by name or symbol…"
-            className="w-full rounded-full border border-[#352a1f] bg-[#221F1E] py-2.5 pl-9 pr-3 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none transition-colors focus:border-amber-500/60 focus:shadow-[0_0_10px_rgba(234,179,8,0.2)]"
+            className="w-full rounded-full border border-[#D5E0E7] bg-[#FFFFFF] py-2.5 pl-9 pr-3 text-sm text-[#1B3158] placeholder-[#41464C] outline-none transition-colors focus:border-amber-500/60"
           />
         </div>
 
@@ -138,8 +168,8 @@ export function Header() {
             href="/"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
               pathname === "/"
-                ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
-                : "text-[#A8A29E] hover:text-[#E8E1DF]"
+                ? "text-[#4F3A6B] border-b-2 border-[#4F3A6B] rounded-none pb-1"
+                : "text-[#41464C] hover:text-[#1B3158]"
             }`}
           >
             Discover
@@ -151,15 +181,15 @@ export function Header() {
             href="/terminal"
             className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
               pathname.startsWith("/terminal")
-                ? "text-[#F7BE1D] border-b-2 border-[#F7BE1D] rounded-none pb-1"
-                : "text-[#A8A29E] hover:text-[#E8E1DF]"
+                ? "text-[#4F3A6B] border-b-2 border-[#4F3A6B] rounded-none pb-1"
+                : "text-[#41464C] hover:text-[#1B3158]"
             }`}
           >
             Pools
           </Link>
           <Link
             href="/create"
-            className={`whitespace-nowrap rounded-full bg-[#EAB308] px-4 py-2 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-colors hover:brightness-110 ${
+            className={`whitespace-nowrap rounded-full bg-[#664C88] px-4 py-2 text-sm font-bold text-[#FFFFFF] transition-colors hover:brightness-110 ${
               pathname === "/create" ? "" : ""
             }`}
           >
@@ -221,7 +251,7 @@ export function Header() {
             aria-label={menuOpen ? "Close menu" : "Open menu"}
             aria-expanded={menuOpen}
             aria-controls="mobile-nav"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#352a1f] bg-[#1C1917] text-[#A8A29E] transition-colors hover:border-amber-500/40 hover:text-[#E8E1DF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 md:hidden"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] text-[#41464C] transition-colors hover:border-amber-500/40 hover:text-[#1B3158] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 md:hidden"
           >
             {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -235,7 +265,7 @@ export function Header() {
         id="mobile-nav"
         ref={panelRef}
         tabIndex={-1}
-        className={`absolute inset-x-0 top-full border-b border-[#352a1f] bg-[#100e0d] px-4 pb-4 pt-3 shadow-2xl shadow-black/50 outline-none transition-[opacity,transform,visibility] duration-150 ease-out sm:px-8 md:hidden ${
+        className={`absolute inset-x-0 top-full border-b border-[#D5E0E7] bg-[#FFFFFF] px-4 pb-4 pt-3 outline-none transition-[opacity,transform,visibility] duration-150 ease-out sm:px-8 md:hidden ${
           menuOpen ? "visible translate-y-0 opacity-100" : "invisible -translate-y-2 opacity-0"
         }`}
       >
@@ -258,7 +288,7 @@ export function Header() {
         <Link
           href="/create"
           onClick={() => setMenuOpen(false)}
-          className="mt-3 flex min-h-[44px] items-center justify-center rounded-xl bg-[#EAB308] px-4 text-sm font-bold text-[#0C0A09] shadow-[0_0_10px_rgba(234,179,8,0.2)] transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#100e0d]"
+          className="mt-3 flex min-h-[44px] items-center justify-center rounded-xl bg-[#664C88] px-4 text-sm font-bold text-[#FFFFFF] transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#FFFFFF]"
         >
           Create +
         </Link>
@@ -271,7 +301,7 @@ export function Header() {
     <div
       aria-hidden
       onClick={() => setMenuOpen(false)}
-      className={`fixed inset-0 z-40 bg-black/60 transition-[opacity,visibility] duration-150 md:hidden ${
+      className={`fixed inset-0 z-40 bg-[#1B3158]/40 transition-[opacity,visibility] duration-150 md:hidden ${
         menuOpen ? "visible opacity-100" : "invisible opacity-0"
       }`}
     />
@@ -352,7 +382,7 @@ function ConnectedMenu({
   };
 
   const itemClass =
-    "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-[#E8E1DF] transition-colors hover:bg-[#241c14]";
+    "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-[#1B3158] transition-colors hover:bg-[#F4F6F8]";
 
   return (
     <div ref={ref} className="relative">
@@ -361,19 +391,19 @@ function ConnectedMenu({
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-[#221F1E] py-1 pl-1 pr-2.5 text-sm font-semibold text-[#E8E1DF] transition-colors hover:border-amber-500/50"
+        className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-[#FFFFFF] py-1 pl-1 pr-2.5 text-sm font-semibold text-[#1B3158] transition-colors hover:border-amber-500/50"
       >
         <ProfileAvatar address={address} avatarUrl={profile?.avatarUrl} size="sm" />
         <span className="hidden max-w-[9rem] truncate sm:inline">{username}</span>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-[#A8A29E] transition-transform ${open ? "rotate-180" : ""}`}
+          className={`h-4 w-4 shrink-0 text-[#41464C] transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
 
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-lg border border-[#352a1f] bg-[#1C1917] py-1 shadow-xl shadow-black/40"
+          className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded border border-[#D5E0E7] bg-[#F4F6F8] py-1"
         >
           {myProfileHref && (
             <Link
@@ -382,7 +412,7 @@ function ConnectedMenu({
               onClick={() => setOpen(false)}
               className={itemClass}
             >
-              <User className="h-4 w-4 shrink-0 text-[#A8A29E]" />
+              <User className="h-4 w-4 shrink-0 text-[#41464C]" />
               My profile
             </Link>
           )}
@@ -396,7 +426,7 @@ function ConnectedMenu({
               }}
               className={itemClass}
             >
-              <ArrowLeftRight className="h-4 w-4 shrink-0 text-[#A8A29E]" />
+              <ArrowLeftRight className="h-4 w-4 shrink-0 text-[#41464C]" />
               Switch network
             </button>
           )}
@@ -404,7 +434,7 @@ function ConnectedMenu({
             {copied ? (
               <Check className="h-4 w-4 shrink-0 text-emerald-400" />
             ) : (
-              <Copy className="h-4 w-4 shrink-0 text-[#A8A29E]" />
+              <Copy className="h-4 w-4 shrink-0 text-[#41464C]" />
             )}
             {copied ? "Copied" : "Copy address"}
           </button>
@@ -417,7 +447,7 @@ function ConnectedMenu({
             }}
             className={itemClass}
           >
-            <Wallet className="h-4 w-4 shrink-0 text-[#A8A29E]" />
+            <Wallet className="h-4 w-4 shrink-0 text-[#41464C]" />
             Wallet details
           </button>
           <button

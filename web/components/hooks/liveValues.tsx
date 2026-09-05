@@ -36,7 +36,7 @@ export const useLiveValues = () => useContext(LiveValuesContext);
  * Percent params are stored as pips, so 250000 has to read back as "25".
  */
 export function formatLive(value: bigint | undefined, unit: string): string {
-  if (value === undefined) return "—";
+  if (value === undefined) return "-";
   if (unit === "percent") return String(Number((Number(value) / 10_000).toFixed(4)));
   if (unit === "bps") return value.toString();
   return value.toString();

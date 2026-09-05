@@ -4,9 +4,21 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 // Bump the version to re-prompt every visitor (e.g. if the terms materially change).
+// The prefix is historical and deliberately NOT rebranded: it is a localStorage
+// key, invisible to users, and renaming it would re-prompt every existing visitor.
 const ACCEPT_KEY = "potatopad:disclaimer:v1";
+
+/**
+ * The modal scrim. A 75%-black wash under a blur was right on a near-black page;
+ * on white it would black out the whole site behind the dialog, so it is a light
+ * protocol-navy veil instead, and the blur is gone (depth here is the card's own
+ * 1px rule, per design/DESIGN.md 3).
+ */
+const SCRIM =
+  "fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(27,49,88,0.35)] p-4";
 
 /**
  * First-visit risk gate. A new visitor must tick the acknowledgment box and press
@@ -58,19 +70,19 @@ export function DisclaimerGate() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="disclaimer-title"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className={SCRIM}
     >
       <div className="card w-full max-w-md p-6">
-        <div className="flex items-center gap-2 text-amber-400">
+        <div className="flex items-center gap-2 text-[#664C88]">
           <AlertTriangle className="h-5 w-5" aria-hidden />
-          <h2 id="disclaimer-title" className="text-lg font-bold text-neutral-100">
+          <h2 id="disclaimer-title" className="font-display text-lg font-bold text-[#1B3158]">
             Before you continue
           </h2>
         </div>
 
-        <div className="mt-3 space-y-2 text-sm leading-relaxed text-neutral-300">
+        <div className="mt-3 space-y-2 text-sm leading-relaxed text-[#41464C]">
           <p>
-            Anyone can launch a token on Potato Pad, and the coins here are made by third
+            Anyone can launch a token on {SITE_NAME}, and the coins here are made by third
             parties, so we don&apos;t vet or endorse any of them.
           </p>
           <p>
@@ -79,19 +91,19 @@ export function DisclaimerGate() {
           </p>
         </div>
 
-        <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-neutral-800 bg-neutral-950 p-3 text-sm text-neutral-300">
+        <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] p-3 text-sm text-[#41464C]">
           <input
             type="checkbox"
             checked={checked}
             onChange={(e) => setChecked(e.target.checked)}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-amber-500"
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[#664C88]"
           />
           <span>
             I have read and agree to the{" "}
             <Link
               href="/terms"
               target="_blank"
-              className="text-amber-500 underline decoration-amber-500/40 underline-offset-2 hover:text-amber-400"
+              className="text-[#2F578C] underline underline-offset-2 hover:text-[#1B3158]"
             >
               Terms &amp; Disclaimers
             </Link>

@@ -8,7 +8,7 @@ import { useNarratives, useNarrativeAdmin } from "@/lib/admin/useNarratives";
 
 // Warm-gold styling to match the rest of the app.
 const input =
-  "w-full rounded-lg border border-white/[0.08] bg-[#0C0A09] px-3 py-2.5 text-sm text-[#E8E1DF] placeholder-[#78716C] outline-none focus:border-[#EAB308]/60";
+  "w-full rounded-lg border border-[color:var(--rule)] bg-[#FFFFFF] px-3 py-2.5 text-sm text-[#1B3158] placeholder-[#41464C] outline-none focus:border-[#664C88]/60";
 const inputMono = `${input} font-mono text-xs`;
 
 function short(addr: string): string {
@@ -23,10 +23,10 @@ export default function AdminPage() {
   if (!isAdmin(address)) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center px-4 text-center">
-        <div className="rounded-2xl border border-white/[0.08] bg-[#1C1917] px-8 py-10">
-          <Lock className="mx-auto mb-3 h-8 w-8 text-[#78716C]" />
-          <h1 className="text-lg font-bold text-[#E8E1DF]">Not authorized</h1>
-          <p className="mt-1 max-w-xs text-xs text-[#A8A29E]">
+        <div className="rounded-2xl border border-[color:var(--rule)] bg-[#F4F6F8] px-8 py-10">
+          <Lock className="mx-auto mb-3 h-8 w-8 text-[#41464C]" />
+          <h1 className="text-lg font-bold text-[#1B3158]">Not authorized</h1>
+          <p className="mt-1 max-w-xs text-xs text-[#41464C]">
             This page is restricted to the treasury wallet. Connect the admin wallet to manage token
             narratives.
           </p>
@@ -37,16 +37,16 @@ export default function AdminPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-8 px-4 py-8">
-      <header className="border-b border-white/[0.08] pb-4">
+      <header className="border-b border-[color:var(--rule)] pb-4">
         <div className="flex items-center gap-2">
-          <Shield className="h-5 w-5 text-[#EAB308]" />
-          <h1 className="text-2xl font-bold tracking-tight text-[#E8E1DF]">Token Narratives</h1>
+          <Shield className="h-5 w-5 text-[#664C88]" />
+          <h1 className="text-2xl font-bold tracking-tight text-[#1B3158]">Token Narratives</h1>
         </div>
-        <p className="mt-1 text-xs text-[#A8A29E]">
+        <p className="mt-1 text-xs text-[#41464C]">
           Add or edit the one-line narrative shown on the Trending Now cards. Every action is signed with
           the admin wallet (gasless, no transaction).
         </p>
-        <p className="mt-2 font-mono text-[10px] uppercase tracking-widest text-[#78716C]">
+        <p className="mt-2 font-mono text-[10px] uppercase tracking-widest text-[#41464C]">
           Signed in as {short(address!)}
         </p>
       </header>
@@ -80,8 +80,8 @@ function AddNarrative() {
   };
 
   return (
-    <section className="rounded-xl border border-white/[0.08] bg-[#1C1917] p-5">
-      <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-widest text-[#EAB308]">
+    <section className="rounded-xl border border-[color:var(--rule)] bg-[#F4F6F8] p-5">
+      <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-widest text-[#664C88]">
         Add a narrative
       </h2>
       <div className="space-y-3">
@@ -101,12 +101,12 @@ function AddNarrative() {
           type="button"
           onClick={submit}
           disabled={save.isPending || !token.trim() || !narrative.trim()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAB308] px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-widest text-[#0C0A09] transition-colors hover:bg-[#F7BE1D] disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#664C88] px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-widest text-[#FFFFFF] transition-colors hover:bg-[#4F3A6B] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {save.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
           Save
         </button>
-        {ok && <p className="font-mono text-[10px] tracking-wide text-[#84CC16]">Saved.</p>}
+        {ok && <p className="font-mono text-[10px] tracking-wide text-[#2F578C]">Saved.</p>}
         {save.error && (
           <p className="font-mono text-[10px] tracking-wide text-rose-400">{(save.error as Error).message}</p>
         )}
@@ -128,25 +128,25 @@ function SeedRows() {
   if (seeds.length === 0) return null;
 
   return (
-    <section className="rounded-xl border border-white/[0.08] bg-[#1C1917] p-5">
-      <h2 className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-[#EAB308]">
+    <section className="rounded-xl border border-[color:var(--rule)] bg-[#F4F6F8] p-5">
+      <h2 className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-[#664C88]">
         Seed from curated fallbacks
       </h2>
-      <p className="mb-4 text-[11px] text-[#78716C]">
+      <p className="mb-4 text-[11px] text-[#41464C]">
         These narratives ship hardcoded. Persist them to the database so they are managed here going forward.
       </p>
       <div className="space-y-2">
         {seeds.map(([token, text]) => (
-          <div key={token} className="flex items-center gap-2 rounded-lg border border-white/[0.06] bg-[#0C0A09] p-2.5">
+          <div key={token} className="flex items-center gap-2 rounded-lg border border-[color:var(--rule)] bg-[#FFFFFF] p-2.5">
             <div className="min-w-0 flex-1">
-              <p className="truncate font-mono text-[10px] text-[#78716C]">{short(token)}</p>
-              <p className="truncate text-xs text-[#E8E1DF]">{text}</p>
+              <p className="truncate font-mono text-[10px] text-[#41464C]">{short(token)}</p>
+              <p className="truncate text-xs text-[#1B3158]">{text}</p>
             </div>
             <button
               type="button"
               onClick={() => save.mutate({ token, narrative: text })}
               disabled={save.isPending}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#EAB308]/30 bg-[#EAB308]/10 px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#EAB308] transition-colors hover:bg-[#EAB308]/20 disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#664C88]/30 bg-[#664C88]/10 px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#664C88] transition-colors hover:bg-[#664C88]/20 disabled:opacity-50"
             >
               <Plus className="h-3 w-3" /> Save to DB
             </button>
@@ -163,14 +163,14 @@ function ExistingNarratives() {
   const entries = Object.entries(narratives).sort(([a], [b]) => a.localeCompare(b));
 
   return (
-    <section className="rounded-xl border border-white/[0.08] bg-[#1C1917] p-5">
-      <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-widest text-[#EAB308]">
+    <section className="rounded-xl border border-[color:var(--rule)] bg-[#F4F6F8] p-5">
+      <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-widest text-[#664C88]">
         Saved narratives
       </h2>
       {isLoading ? (
-        <div className="h-16 animate-pulse rounded-lg border border-white/[0.06] bg-[#0C0A09]" />
+        <div className="h-16 animate-pulse rounded-lg border border-[color:var(--rule)] bg-[#FFFFFF]" />
       ) : entries.length === 0 ? (
-        <p className="rounded-lg border border-white/[0.06] bg-[#0C0A09] px-4 py-8 text-center text-xs text-[#78716C]">
+        <p className="rounded-lg border border-[color:var(--rule)] bg-[#FFFFFF] px-4 py-8 text-center text-xs text-[#41464C]">
           No narratives saved yet.
         </p>
       ) : (
@@ -190,8 +190,8 @@ function NarrativeRow({ token, initial }: { token: string; initial: string }) {
   const dirty = text.trim() !== initial.trim();
 
   return (
-    <div className="rounded-lg border border-white/[0.06] bg-[#0C0A09] p-2.5">
-      <p className="mb-1.5 truncate font-mono text-[10px] text-[#78716C]">{short(token)}</p>
+    <div className="rounded-lg border border-[color:var(--rule)] bg-[#FFFFFF] p-2.5">
+      <p className="mb-1.5 truncate font-mono text-[10px] text-[#41464C]">{short(token)}</p>
       <div className="flex items-center gap-2">
         <input value={text} onChange={(e) => setText(e.target.value)} className={`${input} py-1.5`} />
         <button
@@ -199,7 +199,7 @@ function NarrativeRow({ token, initial }: { token: string; initial: string }) {
           onClick={() => save.mutate({ token, narrative: text })}
           disabled={save.isPending || !dirty || !text.trim()}
           title="Save changes"
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#EAB308]/30 bg-[#EAB308]/10 px-2.5 py-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[#EAB308] transition-colors hover:bg-[#EAB308]/20 disabled:opacity-40"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#664C88]/30 bg-[#664C88]/10 px-2.5 py-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[#664C88] transition-colors hover:bg-[#664C88]/20 disabled:opacity-40"
         >
           <Check className="h-3.5 w-3.5" />
         </button>

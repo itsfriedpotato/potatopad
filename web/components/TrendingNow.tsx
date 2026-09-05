@@ -27,8 +27,10 @@ export function TrendingNow({ rows, chainId }: { rows: TokenRow[]; chainId?: num
   return (
     <section className="mb-6">
       <div className="mb-3 flex items-center gap-2">
-        <TrendingUp className="h-4 w-4 text-[#F7BE1D]" />
-        <h2 className="text-sm font-bold uppercase tracking-wider text-[#D3C5AC]">Trending now</h2>
+        <TrendingUp className="h-4 w-4 text-[#664C88]" />
+        <h2 className="font-display text-sm font-bold uppercase tracking-wider text-[#1B3158]">
+          Trending now
+        </h2>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {rows.map((row) => (
@@ -70,19 +72,23 @@ function TrendingCard({
   return (
     <Link
       href={tokenHref(row.address, rowChain)}
-      className="group relative aspect-square overflow-hidden rounded-lg border border-white/[0.08] bg-[#1D1B1A] transition-transform hover:-translate-y-0.5"
+      className="group relative aspect-square overflow-hidden rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] transition-transform hover:-translate-y-0.5"
     >
       <TokenAvatar address={row.address} symbol={row.symbol} imageURI={row.imageURI} fill />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 border-t border-white/[0.06] bg-black/40 p-2.5 backdrop-blur-md">
-        <h3 className="truncate text-sm font-bold text-[#E8E1DF]">{row.name}</h3>
+      {/* The caption plate sits on arbitrary token art, so it needs its own
+          ground. It used to be a black gradient wash plus a blurred black bar,
+          which on a light page left ink text sitting on near-black. It is a
+          near-solid panel plate with a 1px rule now: flat, and legible over any
+          image (design/DESIGN.md 3). */}
+      <div className="absolute inset-x-0 bottom-0 border-t border-[#D5E0E7] bg-[rgba(244,246,248,0.92)] p-2.5">
+        <h3 className="truncate font-display text-sm font-bold text-[#1B3158]">{row.name}</h3>
         {description && (
-          <p className="mt-0.5 truncate text-[11px] text-[#A8A29E]">{description}</p>
+          <p className="mt-0.5 truncate text-[11px] text-[#41464C]">{description}</p>
         )}
         <div className="mt-0.5 flex items-center justify-between gap-1">
-          <span className="truncate font-mono text-[11px] text-[#EAB308]">${row.symbol}</span>
+          <span className="truncate text-[11px] font-medium text-[#664C88]">${row.symbol}</span>
           {mcUsd > 0 && (
-            <span className="shrink-0 font-mono text-[10px] text-[#D3C5AC]">
+            <span className="shrink-0 text-[10px] tabular-nums text-[#41464C]">
               {formatUsd(mcUsd)} MC
             </span>
           )}

@@ -3,7 +3,7 @@ pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IUniswapV3Factory, IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {Arc} from "../utils/Arc.sol";
 
 interface IERC20Min {
@@ -70,16 +70,16 @@ contract ArcFork_SanityTest is Test {
     }
 
     /// @dev THE decimal invariant. Native USDC (18dp) and the 0x3600 ERC-20 view
-    ///      (6dp) are one balance at exactly 1e12. Everything in {ArkUnits}
+    ///      (6dp) are one balance at exactly 1e12. Everything in {ArgusUnits}
     ///      depends on this holding.
     function test_nativeAndErc20ViewAreTheSameBalance() public view {
         address[2] memory probes = [Arc.REF_POOL, Arc.NPM];
         for (uint256 i = 0; i < probes.length; i++) {
             uint256 native18 = probes[i].balance;
             uint256 usdc6 = IERC20Min(Arc.USDC).balanceOf(probes[i]);
-            assertEq(native18, usdc6 * ArkUnits.SCALE, "1e12 scale broken");
-            assertEq(ArkUnits.toUsdc6(native18), usdc6);
-            assertEq(ArkUnits.toNative18(usdc6), native18);
+            assertEq(native18, usdc6 * ArgusUnits.SCALE, "1e12 scale broken");
+            assertEq(ArgusUnits.toUsdc6(native18), usdc6);
+            assertEq(ArgusUnits.toNative18(usdc6), native18);
         }
         assertEq(IERC20Min(Arc.USDC).decimals(), 6);
     }

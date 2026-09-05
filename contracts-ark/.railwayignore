@@ -1,0 +1,25 @@
+# What must never leave this machine.
+#
+# `railway up` uploads the working directory. It honours .gitignore, and
+# .wallet-fleet.json is already listed there, so this file is redundant by
+# design. It exists anyway because the cost of the two mechanisms disagreeing
+# once is every key in that file, and a second explicit "no" is cheap.
+.wallet-fleet.json
+*.fleet.json
+.env
+.env.*
+
+# Local state that would be stale the moment it lands in a container.
+tools/.cache/
+.watch-state.json
+*.cursor.json
+
+# Not part of the keeper runtime. Excluded to keep the upload small and the
+# image surface narrow, not for secrecy.
+src/
+test/
+script/
+lib/
+out/
+cache/
+broadcast/

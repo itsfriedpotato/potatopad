@@ -4,8 +4,8 @@ import {ProgressBar} from "@/components/ProgressBar";
 import {formatCompactUsd} from "@/lib/arc";
 
 export const metadata: Metadata = {
-  title: "Launches | The Ark",
-  description: "Every token launched on The Ark, boarding and graduated.",
+  title: "Launches | Argus",
+  description: "Every token launched on Argus, boarding and graduated.",
 };
 
 /// PLACEHOLDER DATA. Nothing here is read from a contract yet.
@@ -221,8 +221,19 @@ export default function LaunchesPage() {
 
       {/* The table keeps its columns rather than collapsing on small screens:
           a manifest that reflows into stacked cards stops being comparable,
-          which is the only reason to read it. It scrolls sideways instead. */}
-      <div className="mt-10 overflow-x-auto rounded-card border border-line">
+          which is the only reason to read it. It scrolls sideways instead.
+
+          `relative` is load-bearing and is the whole reason this page did not
+          overflow sideways. An absolutely positioned box is clipped by an
+          ancestor scroller only when that scroller is its containing block, and
+          a static one is not: the `sr-only` span beside each GRADUATED seal
+          therefore resolved against the initial containing block, escaped this
+          overflow-x entirely, and sat at x=520 whatever the viewport. The
+          document measured 521px wide at 320, 360, 390 and 414 - a horizontal
+          scrollbar on every phone, produced by a span nobody can see. Making
+          this element the containing block puts that span back inside the
+          scroller, and the document goes to 320. Measured before and after. */}
+      <div className="relative mt-10 overflow-x-auto rounded-card border border-line">
         <table className="w-full min-w-[720px] border-collapse text-left">
           <thead>
             {/* Muted grey rather than gold-lo on the column labels: gold-lo

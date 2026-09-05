@@ -108,13 +108,13 @@ export default function TokenPageClient() {
         ? ancient.fdvUsd
         : 0;
 
-  // Live browser-tab title: "{SYMBOL} {marketCap} | Potato" (e.g. "CHIP $76.4K
-  // | Potato"), falling back to "{SYMBOL} | Potato" when the cap is unknown.
-  // This is a client-side override of the server generateMetadata title.
+  // Live browser-tab title: "{SYMBOL} {marketCap} | {SITE_NAME}" (e.g. "CHIP
+  // $76.4K | ARGUS"), falling back to "{SYMBOL} | {SITE_NAME}" when the cap is
+  // unknown. This is a client-side override of the server generateMetadata title.
   useEffect(() => {
     if (!symbol) return;
     document.title =
-      mcapUsd > 0 ? `${symbol} ${formatUsd(mcapUsd)} | Potato` : `${symbol} | Potato`;
+      mcapUsd > 0 ? `${symbol} ${formatUsd(mcapUsd)} | ${SITE_NAME}` : `${symbol} | ${SITE_NAME}`;
   }, [symbol, mcapUsd]);
 
   if (!isDeployed) return <NotDeployed chainId={chainId} />;
@@ -122,8 +122,8 @@ export default function TokenPageClient() {
   if (!token) {
     return (
       <div className="card mx-auto max-w-lg p-8 text-center">
-        <h2 className="text-lg font-bold text-[#E8E1DF]">Invalid token address</h2>
-        <p className="mt-2 text-sm text-[#D3C5AC]">
+        <h2 className="text-lg font-bold text-[#1B3158]">Invalid token address</h2>
+        <p className="mt-2 text-sm text-[#41464C]">
           The URL doesn&apos;t contain a valid address.
         </p>
         <Link href="/" className="btn-secondary mt-5">
@@ -136,9 +136,9 @@ export default function TokenPageClient() {
   if (isError) {
     return (
       <div className="card mx-auto max-w-lg p-8 text-center">
-        <h2 className="text-lg font-bold text-[#E8E1DF]">Token not found</h2>
-        <p className="mt-2 text-sm text-[#D3C5AC]">
-          This address isn&apos;t a Potato Pad launch or a known Robinhood token.
+        <h2 className="text-lg font-bold text-[#1B3158]">Token not found</h2>
+        <p className="mt-2 text-sm text-[#41464C]">
+          This address isn&apos;t a {SITE_NAME} launch or a known Robinhood token.
         </p>
         <Link href="/" className="btn-secondary mt-5">
           Back to Discover
@@ -212,11 +212,11 @@ export default function TokenPageClient() {
             <TradeWidget token={token} symbol={symbol} pool={pool} feeTier={ancient.feeTier} chainId={chainId} />
           ) : (
             <div className="card p-5">
-              <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-                <ArrowLeftRight className="h-4 w-4 text-[#EAB308]" />
+              <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+                <ArrowLeftRight className="h-4 w-4 text-[#664C88]" />
                 Trade
               </h3>
-              <p className="mt-2 text-xs text-[#D3C5AC]">
+              <p className="mt-2 text-xs text-[#41464C]">
                 This token has no WETH pool for in-app trading. Trade it on DexScreener.
               </p>
               <a
@@ -232,27 +232,27 @@ export default function TokenPageClient() {
           )}
 
           <div className="card p-5">
-            <h3 className="flex items-center gap-2 font-bold text-[#E8E1DF]">
-              <BarChart3 className="h-4 w-4 text-[#EAB308]" />
+            <h3 className="flex items-center gap-2 font-bold text-[#1B3158]">
+              <BarChart3 className="h-4 w-4 text-[#664C88]" />
               Stats
             </h3>
             <dl className="mt-4 space-y-2.5 text-sm">
               <div className="flex items-center justify-between">
-                <dt className="text-[#78716C]">Market Cap</dt>
-                <dd className="font-mono text-[#E8E1DF]">
-                  {ancient.fdvUsd > 0 ? formatUsd(ancient.fdvUsd) : "—"}
+                <dt className="text-[#41464C]">Market Cap</dt>
+                <dd className="tabular-nums text-[#1B3158]">
+                  {ancient.fdvUsd > 0 ? formatUsd(ancient.fdvUsd) : "-"}
                 </dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-[#78716C]">24h Volume</dt>
-                <dd className="font-mono text-[#E8E1DF]">
-                  {ancient.volume24Usd > 0 ? formatUsd(ancient.volume24Usd) : "—"}
+                <dt className="text-[#41464C]">24h Volume</dt>
+                <dd className="tabular-nums text-[#1B3158]">
+                  {ancient.volume24Usd > 0 ? formatUsd(ancient.volume24Usd) : "-"}
                 </dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-[#78716C]">Liquidity</dt>
-                <dd className="font-mono text-[#E8E1DF]">
-                  {ancient.liquidityUsd > 0 ? formatUsd(ancient.liquidityUsd) : "—"}
+                <dt className="text-[#41464C]">Liquidity</dt>
+                <dd className="tabular-nums text-[#1B3158]">
+                  {ancient.liquidityUsd > 0 ? formatUsd(ancient.liquidityUsd) : "-"}
                 </dd>
               </div>
             </dl>
@@ -260,12 +260,12 @@ export default function TokenPageClient() {
               href={dexUrl}
               target="_blank"
               rel="noreferrer"
-              className="mt-4 inline-flex items-center gap-1 text-xs text-[#78716C] hover:text-[#F7BE1D]"
+              className="mt-4 inline-flex items-center gap-1 text-xs text-[#41464C] hover:text-[#4F3A6B]"
             >
               View on DexScreener
               <ExternalLink className="h-3 w-3" />
             </a>
-            <p className="mt-3 text-[11px] text-[#78716C]">
+            <p className="mt-3 text-[11px] text-[#41464C]">
               Data by GeckoTerminal. This is a pre-existing token, not a {SITE_NAME} launch.
             </p>
           </div>
@@ -274,7 +274,7 @@ export default function TokenPageClient() {
     );
   }
 
-  // ── PotatoPad token (curve or direct): full page with LP-fees card ──
+  // ── Pad token (curve or direct): full page with LP-fees card ──
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       {/* LEFT (2/3) */}

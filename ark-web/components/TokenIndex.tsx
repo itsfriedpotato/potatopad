@@ -369,10 +369,15 @@ function useLivePrices(): LiveState {
 /// class twice and animate once. The remount forced by the changing key on the
 /// span below is what makes the second one show.
 ///
-/// Colours are the palette's own gain/loss/gold, written literally because
-/// keyframes cannot reach the Tailwind theme. They END on bone (#B1B1A9), which
+/// Colours are the palette's own gain/loss/gold, reached through the CSS custom
+/// properties because keyframes cannot see the Tailwind theme. The channel
+/// triplets rather than the composed `var(--gain)` colours, because the resting
+/// background is the same hue at 18% and `rgb(r g b / a)` is the only way to put
+/// an alpha on a themed colour without restating it. They END on `--bone`, which
 /// is what the cell inherits, so the element is already at its resting colour
-/// when the animation stops and nothing jumps at the end.
+/// when the animation stops and nothing jumps at the end - and that stays true
+/// in light, where bone is #2B2B31 and the flash decays into a dark cell instead
+/// of a pale one.
 const TICK_CSS = `
 .ark-tick {
   border-radius: 3px;
@@ -385,16 +390,16 @@ const TICK_CSS = `
 .ark-tick-down { animation-name: ark-tick-down; }
 .ark-tick-flat { animation-name: ark-tick-flat; }
 @keyframes ark-tick-up {
-  from { color: #7FB069; background-color: rgba(127, 176, 105, 0.18); }
-  to { color: #B1B1A9; background-color: rgba(127, 176, 105, 0); }
+  from { color: var(--gain); background-color: rgb(var(--gain-rgb) / 0.18); }
+  to { color: var(--bone); background-color: rgb(var(--gain-rgb) / 0); }
 }
 @keyframes ark-tick-down {
-  from { color: #E58B72; background-color: rgba(229, 139, 114, 0.18); }
-  to { color: #B1B1A9; background-color: rgba(229, 139, 114, 0); }
+  from { color: var(--loss); background-color: rgb(var(--loss-rgb) / 0.18); }
+  to { color: var(--bone); background-color: rgb(var(--loss-rgb) / 0); }
 }
 @keyframes ark-tick-flat {
-  from { color: #C89848; background-color: rgba(200, 152, 72, 0.18); }
-  to { color: #B1B1A9; background-color: rgba(200, 152, 72, 0); }
+  from { color: var(--gold); background-color: rgb(var(--gold-rgb) / 0.18); }
+  to { color: var(--bone); background-color: rgb(var(--gold-rgb) / 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ark-tick { animation: none; }
@@ -554,7 +559,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
               setPage(1);
             }}
             placeholder="Symbol, name, or address"
-            className="w-[240px] rounded-[4px] border border-line bg-[#1B1E24] px-3 py-2 text-[13px] text-bone
+            className="w-[240px] rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
               placeholder:text-muted/50
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           />
@@ -569,7 +574,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
               setSort(e.target.value as Sort);
               setPage(1);
             }}
-            className="rounded-[4px] border border-line bg-[#1B1E24] px-3 py-2 text-[13px] text-bone
+            className="rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           >
             {SORTS.map((o) => (
@@ -684,7 +689,20 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
       ) : (
         // Wide content scrolls inside its own container rather than making the
         // page scroll sideways on a phone.
-        <div className="mt-6 overflow-x-auto rounded-[8px] border border-line">
+        //
+        // `relative` is preventative rather than a fix for anything visible
+        // here, and it is worth the word because the failure it forecloses is
+        // silent. An absolutely positioned box is clipped by an ancestor
+        // scroller only when that scroller is its containing block, and a
+        // static one is not - so the `sr-only` caption below resolves against
+        // the initial containing block and is not held inside this element at
+        // all. It happens to sit at the table's left edge, so today it lands at
+        // x=40 and costs nothing. The identical pattern on /launches, where the
+        // sr-only spans sat in the LAST column, put them at x=520 and gave that
+        // page 201px of document overflow at a 320px viewport. Anything
+        // absolutely positioned that is added to a right-hand column of this
+        // table would do the same. Measured on both pages.
+        <div className="relative mt-6 overflow-x-auto rounded-[8px] border border-line">
           {/* 800: the long-standing 720 floor plus an allowance for the seventh
               column, 24h volume, at roughly the width of the numeric columns
               beside it. An allowance, not a measurement.
@@ -704,7 +722,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
               {sortLabel.toLowerCase()}, page {current} of {pageCount}
             </caption>
             <thead>
-              <tr className="border-b border-line bg-[#1B1E24] text-[11px] uppercase tracking-[0.08em] text-muted">
+              <tr className="border-b border-line bg-[var(--surface-2)] text-[11px] uppercase tracking-[0.08em] text-muted">
                 <th scope="col" className="px-4 py-3 text-right font-medium w-[56px]">#</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Price</th>
@@ -720,9 +738,19 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                 <th scope="col" className="px-4 py-3 text-left font-medium">DEX</th>
               </tr>
             </thead>
+            {/* The row hover was `bg-[#1B1E24]/60`, and the Tailwind opacity
+                modifier does not survive an arbitrary `var()`, so the 60% moves
+                into color-mix rather than being quietly dropped. Worth keeping:
+                the composites measure 1.067:1 against the page in dark and
+                1.063:1 in light, a seven-level step in sRGB either way, so the
+                row lifts off the page by the same amount on both grounds - it
+                just lifts by darkening on one and by lightening on the other.
+                Full opacity would give 1.11 and 1.11, which is the header's own
+                weight, and a hover landing exactly on the header colour reads as
+                a stuck row. */}
             <tbody>
               {pageRows.map((r, i) => (
-                <tr key={r.address} className="border-b border-line/60 last:border-0 hover:bg-[#1B1E24]/60">
+                <tr key={r.address} className="border-b border-line/60 last:border-0 hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)]">
                   {/* Rank across the whole sorted list, not within the page. A
                       second page restarting at 1 would make the column
                       meaningless and the sort look broken. */}

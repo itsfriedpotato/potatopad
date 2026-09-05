@@ -1,0 +1,20 @@
+# Everything the image builds for itself, or must never see.
+#
+# node_modules is rebuilt by `npm ci` in both stages, and shipping the host's
+# copy would carry a Windows-built tree into a Linux image.
+node_modules
+.next
+out
+
+# Secrets. `next build` loads .env.local, so a copy inside the context would be
+# baked into the image even though nothing COPYs it by name.
+.env
+.env.*
+!.env.example
+
+# Local state and noise.
+.git
+.railway
+*.log
+.DS_Store
+coverage

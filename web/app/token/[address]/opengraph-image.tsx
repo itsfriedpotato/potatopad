@@ -37,15 +37,15 @@ export const alt = `${SITE_NAME} token`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-const BG = "#0c0a09";
-const CARD = "#1c1917";
-const AMBER = "#f59e0b";
-const MUTED = "#a3a3a3";
+const BG = "#FFFFFF";
+const CARD = "#F4F6F8";
+const ACCENT = "#664C88";
+const MUTED = "#41464C";
 
-// The potato mark (app/icon.svg), inlined so the card has no runtime file read.
-const POTATO_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#1c1917"/><path d="M15.5 4C19.5 4.5 22 8 21.5 13C21 18 17.5 21 12 20.5C6.5 20 2 16.5 2.5 11.5C3 6.5 7.5 3.5 15.5 4Z" fill="#f59e0b"/><circle cx="8" cy="10" r="1" fill="#171717" opacity="0.6"/><circle cx="15" cy="14" r="1.5" fill="#171717" opacity="0.6"/><circle cx="12" cy="7" r="0.75" fill="#171717" opacity="0.6"/><circle cx="18" cy="9" r="1" fill="#171717" opacity="0.6"/><circle cx="9" cy="15" r="1.25" fill="#171717" opacity="0.6"/></svg>';
-const POTATO_DATA_URI = `data:image/svg+xml;base64,${Buffer.from(POTATO_SVG).toString("base64")}`;
+// The ARGUS eye, inlined so the card has no runtime file read.
+const ARGUS_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#F4F6F8"/><path d="M1.5 12C1.5 12 6 5.5 12 5.5C18 5.5 22.5 12 22.5 12C22.5 12 18 18.5 12 18.5C6 18.5 1.5 12 1.5 12Z" stroke="#1B3158" stroke-width="1.6" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="4.5" fill="#664C88"/><circle cx="12" cy="12" r="2.1" fill="#1B3158"/><circle cx="13.5" cy="10.4" r="1.15" fill="#FFFFFF"/></svg>';
+const ARGUS_DATA_URI = `data:image/svg+xml;base64,${Buffer.from(ARGUS_SVG).toString("base64")}`;
 
 /** Reject loopback/private/link-local hosts so a token's imageURI can't SSRF the server. */
 function isPrivateHost(rawUrl: string): boolean {
@@ -142,7 +142,7 @@ export default async function Image({ params }: { params: Promise<{ address: str
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          background: `radial-gradient(1200px 600px at 80% -10%, #292524 0%, ${BG} 55%)`,
+          background: `radial-gradient(1200px 600px at 80% -10%, #F4F6F8 0%, ${BG} 55%)`,
           padding: "64px 72px",
           fontFamily: "sans-serif",
         }}
@@ -150,8 +150,8 @@ export default async function Image({ params }: { params: Promise<{ address: str
         {/* Header: wordmark */}
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={POTATO_DATA_URI} width={72} height={72} alt="" />
-          <div style={{ display: "flex", fontSize: 34, fontWeight: 700, color: "#fafafa" }}>
+          <img src={ARGUS_DATA_URI} width={72} height={72} alt="" />
+          <div style={{ display: "flex", fontSize: 34, fontWeight: 700, color: "#1B3158" }}>
             {SITE_NAME}
           </div>
         </div>
@@ -167,13 +167,13 @@ export default async function Image({ params }: { params: Promise<{ address: str
               height: 300,
               borderRadius: 40,
               background: CARD,
-              border: `2px solid #44403c`,
+              border: `2px solid #D5E0E7`,
               overflow: "hidden",
             }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={tokenImg ?? POTATO_DATA_URI}
+              src={tokenImg ?? ARGUS_DATA_URI}
               width={tokenImg ? 300 : 180}
               height={tokenImg ? 300 : 180}
               alt=""
@@ -187,14 +187,14 @@ export default async function Image({ params }: { params: Promise<{ address: str
                 display: "flex",
                 fontSize: 76,
                 fontWeight: 800,
-                color: "#fafafa",
+                color: "#1B3158",
                 lineHeight: 1.05,
               }}
             >
               {name.length > 22 ? `${name.slice(0, 22)}…` : name}
             </div>
             {symbol && (
-              <div style={{ display: "flex", fontSize: 44, fontWeight: 700, color: AMBER, marginTop: 8 }}>
+              <div style={{ display: "flex", fontSize: 44, fontWeight: 700, color: ACCENT, marginTop: 8 }}>
                 ${symbol}
               </div>
             )}
@@ -204,9 +204,9 @@ export default async function Image({ params }: { params: Promise<{ address: str
                   style={{
                     display: "flex",
                     fontSize: 30,
-                    color: "#e7e5e4",
+                    color: "#41464C",
                     background: CARD,
-                    border: "1px solid #44403c",
+                    border: "1px solid #D5E0E7",
                     borderRadius: 14,
                     padding: "8px 18px",
                   }}
@@ -218,9 +218,9 @@ export default async function Image({ params }: { params: Promise<{ address: str
                 style={{
                   display: "flex",
                   fontSize: 30,
-                  color: "#e7e5e4",
+                  color: "#41464C",
                   background: CARD,
-                  border: "1px solid #44403c",
+                  border: "1px solid #D5E0E7",
                   borderRadius: 14,
                   padding: "8px 18px",
                 }}

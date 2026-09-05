@@ -30,13 +30,13 @@ function Tile({
   className?: string;
 }) {
   return (
-    <div className={`${divide ? "lg:border-l lg:border-[#2a2119] lg:pl-6" : ""} ${className}`}>
+    <div className={`${divide ? "lg:border-l lg:border-[#F4F6F8] lg:pl-6" : ""} ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">{label}</span>
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">{label}</span>
         {action}
       </div>
       <div className="mt-1.5">{children}</div>
-      {hint ? <div className="mt-1 text-[10px] leading-relaxed text-[#57534E]">{hint}</div> : null}
+      {hint ? <div className="mt-1 text-[10px] leading-relaxed text-[#41464C]">{hint}</div> : null}
     </div>
   );
 }
@@ -68,12 +68,12 @@ export default function PortfolioSummary({
   onCollectAll: () => void;
 }) {
   return (
-    <section className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-4 sm:p-5">
+    <section className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-4 sm:p-5">
       <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:gap-x-6 lg:grid-cols-4">
         {/* The decision-critical figure: full width on phones, and a size louder
             than every other tile so it reads first at any breakpoint. */}
         <Tile label="Total portfolio value" hint={!loading ? totalNote : undefined} className="col-span-2 lg:col-span-1">
-          {loading ? <Sk className="h-9 w-40" /> : <span className="font-mono text-3xl font-bold tabular-nums text-[#E8E1DF]">{usd(totalUsd)}</span>}
+          {loading ? <Sk className="h-9 w-40" /> : <span className="font-mono text-3xl font-bold tabular-nums text-[#1B3158]">{usd(totalUsd)}</span>}
         </Tile>
 
         <Tile
@@ -87,7 +87,7 @@ export default function PortfolioSummary({
                 disabled={pending}
                 title={`Claim fees from ${collectCount} position${collectCount === 1 ? "" : "s"} in one transaction`}
                 className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-                  pending ? "cursor-not-allowed bg-[#1e1810] text-[#57534E]" : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                  pending ? "cursor-not-allowed bg-[#F4F6F8] text-[#41464C]" : "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400"
                 }`}
               >
                 {pending ? "…" : `Collect all (${collectCount})`}
@@ -95,7 +95,7 @@ export default function PortfolioSummary({
             ) : undefined
           }
         >
-          {loading ? <Sk className="h-8 w-24" /> : <span className={`font-mono text-2xl font-bold tabular-nums ${feesUsd > 0 ? "text-amber-400" : "text-[#8A8079]"}`}>{usd(feesUsd)}</span>}
+          {loading ? <Sk className="h-8 w-24" /> : <span className={`font-mono text-2xl font-bold tabular-nums ${feesUsd > 0 ? "text-amber-400" : "text-[#41464C]"}`}>{usd(feesUsd)}</span>}
         </Tile>
 
         <Tile
@@ -103,11 +103,11 @@ export default function PortfolioSummary({
           divide
           hint={!loading && inRangeCount !== undefined && positionCount > 0 ? `${inRangeCount} in range` : undefined}
         >
-          {loading ? <Sk className="h-8 w-12" /> : <span className="font-mono text-2xl font-bold tabular-nums text-[#E8E1DF]">{positionCount}</span>}
+          {loading ? <Sk className="h-8 w-12" /> : <span className="font-mono text-2xl font-bold tabular-nums text-[#1B3158]">{positionCount}</span>}
         </Tile>
 
         <Tile label="Pools" divide>
-          {loading ? <Sk className="h-8 w-12" /> : <span className="font-mono text-2xl font-bold tabular-nums text-[#E8E1DF]">{poolCount}</span>}
+          {loading ? <Sk className="h-8 w-12" /> : <span className="font-mono text-2xl font-bold tabular-nums text-[#1B3158]">{poolCount}</span>}
         </Tile>
       </div>
     </section>

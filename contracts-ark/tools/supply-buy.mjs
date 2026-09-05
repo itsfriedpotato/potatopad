@@ -147,6 +147,60 @@ const getRpc = () => RPC;
  * which is survivable, but a body starting with "<" must never be mistaken for
  * data by anything downstream.
  */
+/**
+ * `eth_call` via `trace_call`, for when a provider meters the two separately.
+ *
+ * Measured on Arc 2026-09-02: every endpoint refused `eth_call` at once — Infura
+ * "project ID exceeded quota", arc-scan "temporarily out of capacity for eth_call" —
+ * while on the SAME Infura endpoint `trace_call` answered 12 of 12 in 0.4s and
+ * returned byte-identical results (totalSupply 1e27, name "Architects", decimals 18).
+ * Providers bill these as different methods, so one budget running dry says nothing
+ * about the other.
+ *
+ * Without it, `readToken` returns nothing and the caller reports "does not answer
+ * totalSupply(), so it is not an ERC-20 token" — a real token declared fake because a
+ * quota ran out. That sentence is the reason this shim exists.
+ *
+ * REVERTS ARE PRESERVED, verified against every shape rather than assumed:
+ *
+ *   real ERC-20             output=<data>  trace[0].error=null       -> return data
+ *   EOA / no code           output=0x      trace[0].error=null       -> return "0x"
+ *   contract, bad selector  output=0x      trace[0].error="Reverted" -> throw
+ *
+ * The last row is the load-bearing one: `eth_call` throws on a revert, and callers
+ * read a throw as "this contract does not implement that method". Returning "0x" for
+ * a revert would invert every capability check that depends on it.
+ */
+async function traceCallShim(params) {
+  const res = await fetch(RPC, {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++rpcId,
+      // params[0] is the call object and params[1] the block tag, the same shape
+      // eth_call takes, so the trace type is the only addition.
+      method: "trace_call",
+      params: [params[0], ["trace"], params[1] ?? "latest"],
+    }),
+  });
+  const text = await res.text();
+  if (text.trimStart().startsWith("<")) throw new Error("trace_call: not JSON");
+  const body = JSON.parse(text);
+  if (body.error) throw new Error(`trace_call: ${body.error.message}`);
+  const traceError = body.result?.trace?.[0]?.error ?? body.result?.error ?? null;
+  if (traceError) {
+    const e = new Error(`eth_call: execution reverted (${traceError})`);
+    e.reverted = true;
+    throw e;
+  }
+  return body.result?.output ?? "0x";
+}
+
+/** Quota or capacity, as opposed to a revert or a malformed request. */
+const isBudgetError = (m) =>
+  /quota|out of capacity|exceeded|rate limit|too many|capacity/i.test(String(m ?? ""));
+
 async function rpc(method, params, attempt = 0) {
   try {
     const res = await fetch(RPC, {
@@ -159,10 +213,19 @@ async function rpc(method, params, attempt = 0) {
       throw new Error(`${method}: endpoint returned HTML, not JSON (rate limited or down)`);
     }
     const body = JSON.parse(text);
-    if (body.error) throw new Error(`${method}: ${body.error.message}`);
+    if (body.error) {
+      // The one substitution here. A spent eth_call budget does not mean the node
+      // cannot execute the call, only that it will not do it under that name.
+      if (method === "eth_call" && isBudgetError(body.error.message)) {
+        return await traceCallShim(params);
+      }
+      throw new Error(`${method}: ${body.error.message}`);
+    }
     return body.result;
   } catch (e) {
-    if (attempt >= 4) throw e;
+    // A revert is an ANSWER. Retrying it four times arrives at the same revert
+    // four times slower, and the caller is already written to read a throw.
+    if (e.reverted || attempt >= 4) throw e;
     await sleep(250 * 2 ** attempt);
     return rpc(method, params, attempt + 1);
   }
@@ -298,6 +361,66 @@ function quoteBuy(st, usdcIn6) {
 }
 
 /**
+ * Exact-input quote keyed on DIRECTION rather than on intent.
+ *
+ * quoteBuy above answers "USDC in" and a sell needs "token in", but the two are
+ * not different formulas. A v3 swap has exactly two cases and they are chosen by
+ * WHICH TOKEN GOES IN, not by whether a human calls it a buy or a sell:
+ *
+ *   token0 in  -> sqrtP FALLS, token1 comes out
+ *   token1 in  -> sqrtP RISES, token0 comes out
+ *
+ * Writing it once is the point. The alternative is a second copy of the
+ * arithmetic for the sell side, and the failure mode of that copy is not a
+ * crash: picking the wrong branch is wrong by the PRICE SQUARED while still
+ * returning a plausible-looking number. On Arc that is a live risk rather than a
+ * theoretical one, because USDC at 0x3600 sits about 21% up the address space,
+ * so roughly one token in five sorts below it and the branch flips.
+ *
+ * quoteBuy stays the caller-facing name for the buy path and is proved equal to
+ * this function on both orderings in tools.test.mjs, so the live measurements
+ * behind it carry over rather than having to be re-earned.
+ */
+function quoteExactIn(st, amountIn, zeroForOne) {
+  if (st.liquidity === 0n) return null;
+  if (amountIn <= 0n) return null;
+  const inLessFee = (amountIn * BigInt(1_000_000 - st.fee)) / 1_000_000n;
+  if (inLessFee === 0n) return null;
+
+  if (zeroForOne) {
+    const sqrtNew = (st.liquidity * st.sqrtP * Q96) / (st.liquidity * Q96 + inLessFee * st.sqrtP);
+    if (sqrtNew <= MIN_SQRT) return null;
+    return {out: (st.liquidity * (st.sqrtP - sqrtNew)) / Q96, sqrtNew};
+  }
+  const sqrtNew = st.sqrtP + (inLessFee * Q96) / st.liquidity;
+  if (sqrtNew >= MAX_SQRT) return null;
+  return {out: (st.liquidity * Q96 * (sqrtNew - st.sqrtP)) / (sqrtNew * st.sqrtP), sqrtNew};
+}
+
+/**
+ * Exact-input quote for TOKEN in, USDC out: the sell side.
+ *
+ * Selling is the opposite direction to buying, so the branch is the negation of
+ * the one quoteBuy takes. It is written as st.tokenIsToken0 rather than copied
+ * from quoteBuy with a sign flipped, because that is the single line a reader
+ * has to be able to check: the token is what goes IN, so zeroForOne is true
+ * exactly when the token is token0.
+ *
+ * This is the same rule the web app applies in both trade panels, where it reads
+ * zeroForOne === (buying === usdcIsToken0). Since usdcIsToken0 is
+ * !tokenIsToken0, a sell gives !(!tokenIsToken0), which is this line. Keeping
+ * them in agreement is deliberate: a quote that differs between the tool and the
+ * site is worse than either one being wrong on its own.
+ *
+ * POOL FILL ONLY. A token with a sell tax takes its cut in the transfer, before
+ * the pool sees the amount, so the USDC that actually lands is lower. A caller
+ * that knows the tax applies it; this function does not guess at one.
+ */
+function quoteSell(st, tokensIn) {
+  return quoteExactIn(st, tokensIn, st.tokenIsToken0);
+}
+
+/**
  * The largest token amount this range can deliver at any price. The inverse
  * below divides by a quantity that goes to zero here, so this is the wall the
  * plan hits when a target is simply not buyable.
@@ -420,6 +543,41 @@ function compressTick(tick, spacing) {
 const MAX_SCAN_WORDS = 128;
 
 /**
+ * How many bitmap words to read at once.
+ *
+ * This was `Promise.all` over all 128 at once, and the comment above still says
+ * "128 parallel eth_calls is cheap". That was true while eth_call was answered
+ * by the node directly. It stopped being true on 2026-09-02, when every endpoint
+ * metered eth_call and each of those 128 became a `trace_call` instead: a burst
+ * that size is a rate limit, not a request, and `Promise.all` rejects on the
+ * FIRST of them to fail.
+ *
+ * The cost of that was a whole campaign. The Argus launch stopped after three
+ * wallets with `tick bitmap unreadable mid-run`, thirteen wallets still funded
+ * and the token already live, because one word out of 128 came back throttled.
+ *
+ * 8 is not tuned; it is the same ceiling the rest of this tooling already uses
+ * against Arc endpoints, and it is small enough that `rpc()`'s own retry has
+ * room to work instead of 128 retries stampeding at once.
+ */
+const SCAN_CONCURRENCY = 8;
+
+/** `Promise.all` with a ceiling on how many are in flight. Order is preserved. */
+async function mapCapped(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({length: Math.min(limit, items.length)}, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+/**
  * Where the quote stops being arithmetic.
  *
  * This is NOT a decoration on the output any more: it is the cap that keeps the
@@ -463,7 +621,7 @@ async function findQuoteLimit(pool, spacing, tickCurrent, st) {
 
   let maps;
   try {
-    maps = await Promise.all(words.map((w) => call(pool, SEL.tickBitmap + encInt(w))));
+    maps = await mapCapped(words, SCAN_CONCURRENCY, (w) => call(pool, SEL.tickBitmap + encInt(w)));
   } catch {
     return {kind: "unknown"};
   }
@@ -1330,14 +1488,34 @@ function castSend(c, flags, label) {
  * that is the only place it can actually stop anything.
  */
 async function execute(ctx, pre) {
-  const {tok, pool0, targetTokens, buyTax, slippageBps, maxUsdc6, gasBuffer6} = ctx;
+  const {tok, pool0, targetTokens, buyTax, slippageBps, maxUsdc6, gasBuffer6, bestEffort, buyDelayMs} = ctx;
   let spent = 0n;
   let landed = 0n;
   const done = [];
+  // Every row that bought less than its share, and why. Kept so the run reports
+  // the deficit as a fact at the end rather than leaving the caller to infer it
+  // from a total that looks plausible.
+  const short = [];
 
+  let settled = 0;
   for (const r of pre) {
     const flags = walletFlags(r);
     if (!flags.real) throw new Error(`wallet ${r.label}: no key configured`);
+
+    // Pause BETWEEN wallets, never before the first or after the last.
+    //
+    // Not politeness, and not only rate limiting. `castSend` returns on a
+    // receipt, so the previous swap is mined - but the endpoint answering the
+    // next `readPool` is not obliged to have caught up, and Arc produces a
+    // block roughly every half second. Re-quoting against a "latest" that still
+    // predates our own swap sizes this wallet against a pool that has already
+    // moved, and the slippage floor is then set for tokens the pool will not
+    // send. That reverts, which is the failure --best-effort exists to absorb
+    // and this avoids needing to.
+    if (settled > 0 && buyDelayMs > 0) {
+      await sleep(buyDelayMs);
+    }
+    settled++;
 
     const fresh = await readPool(pool0.pool, tok.address);
     const st = {
@@ -1352,17 +1530,43 @@ async function execute(ctx, pre) {
     // against a range the pool has already left.
     const limit = await findQuoteLimit(fresh.pool, fresh.tickSpacing, fresh.tick, st);
     if (limit.kind === "unknown") {
-      throw new Error(`wallet ${r.label}: tick bitmap unreadable mid-run, so the quote is unbounded. Stopping.`);
+      if (!bestEffort) {
+        throw new Error(`wallet ${r.label}: tick bitmap unreadable mid-run, so the quote is unbounded. Stopping.`);
+      }
+      // Degrade rather than strand the fleet. Two things still bound the buy
+      // with no tick limit: the pool's own token balance, which sizeBuy applies
+      // anyway, and the wallet's USDC, which it cannot exceed. What is lost is
+      // the guarantee that liquidity is constant across the move, so an
+      // overstated quote sets too high a floor and the swap REVERTS. That fails
+      // closed, costs gas, and leaves the remaining wallets to carry on - which
+      // is strictly better than stopping with the token already live.
+      console.log(
+        `
+  wallet ${r.label}: tick bitmap unreadable, so the quote is unbounded. ` +
+          `Sizing against the pool balance alone (--best-effort).`
+      );
+      short.push({label: r.label, why: "tick bitmap unreadable", missing6: null});
     }
     const poolTokens = uintAt(await call(tok.address, SEL.balanceOf + encAddr(fresh.pool)), 0);
     const wantNet = (targetTokens * BigInt(r.bps)) / 10_000n;
     const taxBps = r.exempt ? 0 : buyTax.known ? buyTax.buyBps : 0;
-    const {solved, capped} = sizeBuy(st, wantNet, {
+    let {solved, capped} = sizeBuy(st, wantNet, {
       taxBps,
       poolLeft: (poolTokens * 98n) / 100n,
+      // "unknown" reaches here only under --best-effort, and lands on null:
+      // no tick bound, pool balance only. See the branch above.
       limitSqrt: limit.kind === "tick" || limit.kind === "scan-edge" ? limit.sqrt : null,
     });
-    if (!solved) throw new Error(`wallet ${r.label}: nothing left to buy against current state`);
+    if (!solved) {
+      if (!bestEffort) throw new Error(`wallet ${r.label}: nothing left to buy against current state`);
+      // Nothing for THIS wallet means nothing for the ones behind it either:
+      // the pool only gets emptier from here. Stop rather than log the same
+      // line once per remaining wallet.
+      console.log(`
+  wallet ${r.label}: nothing left to buy against current state. Stopping.`);
+      short.push({label: r.label, why: "pool exhausted", missing6: null});
+      break;
+    }
     if (capped) {
       // Loud, and it stops the run. A capped wallet means the world moved since
       // the plan, and the rest of the sequence was sized against the old world.
@@ -1372,11 +1576,19 @@ async function execute(ctx, pre) {
       // the plan and this wallet. The wallets BEFORE this one have already
       // bought and cannot be recalled. Stopping here caps the damage at a
       // partial campaign; it does not prevent one.
-      throw new Error(
-        `wallet ${r.label}: the ${capped === "pool" ? "pool balance" : "liquidity range"} now caps this ` +
-          `buy below its share of the target, after ${done.length} wallet(s) already bought. ` +
-          `Those cannot be undone. Re-plan against the pool as it now stands before continuing.`
-      );
+      const why = capped === "pool" ? "pool balance" : "liquidity range";
+      if (!bestEffort) {
+        throw new Error(
+          `wallet ${r.label}: the ${why} now caps this ` +
+            `buy below its share of the target, after ${done.length} wallet(s) already bought. ` +
+            `Those cannot be undone. Re-plan against the pool as it now stands before continuing.`
+        );
+      }
+      // `solved` is already sized to the cap, so buying it is the most this
+      // wallet can take. Continue rather than strand the rest of the fleet.
+      console.log(`
+  wallet ${r.label}: the ${why} caps this buy below its row — taking the cap (--best-effort).`);
+      short.push({label: r.label, why, missing6: null});
     }
 
     if (spent + solved.amountIn > maxUsdc6) {
@@ -1389,10 +1601,34 @@ async function execute(ctx, pre) {
 
     const bal6 = BigInt(await rpc("eth_getBalance", [r.address, "latest"])) / USDC_SCALE;
     if (bal6 < solved.amountIn + gasBuffer6) {
-      throw new Error(
-        `wallet ${r.label}: holds ${fmtUsd6(bal6)}, needs ${fmtUsd6(solved.amountIn + gasBuffer6)} ` +
-          `including the ${fmtUsd6(gasBuffer6)} gas buffer`
+      const missing6 = solved.amountIn + gasBuffer6 - bal6;
+      if (!bestEffort) {
+        throw new Error(
+          `wallet ${r.label}: holds ${fmtUsd6(bal6)}, needs ${fmtUsd6(solved.amountIn + gasBuffer6)} ` +
+            `including the ${fmtUsd6(gasBuffer6)} gas buffer`
+        );
+      }
+      // Spend the balance less the gas buffer, and RE-QUOTE for that smaller
+      // input. Reusing `solved.out` would set a floor for tokens this wallet is
+      // no longer buying, and the swap would revert on every single row.
+      const affordable = bal6 > gasBuffer6 ? bal6 - gasBuffer6 : 0n;
+      const q = affordable > 0n ? quoteBuy(st, affordable) : null;
+      if (!q || q.out <= 0n) {
+        console.log(
+          `
+  wallet ${r.label} SKIPPED: holds ${fmtUsd6(bal6)}, which does not cover the ` +
+            `${fmtUsd6(gasBuffer6)} gas buffer and a buy on top.`
+        );
+        short.push({label: r.label, why: "unfunded", missing6});
+        continue;
+      }
+      console.log(
+        `
+  wallet ${r.label}: holds ${fmtUsd6(bal6)}, its row needs ` +
+          `${fmtUsd6(solved.amountIn + gasBuffer6)} — spending ${fmtUsd6(affordable)} instead (--best-effort).`
       );
+      short.push({label: r.label, why: "short", missing6});
+      solved = {...solved, amountIn: affordable, out: q.out};
     }
 
     const live = {
@@ -1408,8 +1644,36 @@ async function execute(ctx, pre) {
 
     const [approve, swap] = buildCalls(live, tok, fresh);
     const allow = uintAt(await call(USDC, SEL.allowance + encAddr(r.address) + encAddr(SWAP_ROUTER_02)), 0);
-    if (allow < solved.amountIn) castSend(approve, flags, `wallet ${r.label} approve`);
-    const rc = castSend(swap, flags, `wallet ${r.label} swap`);
+    // A revert here is the one failure --best-effort had not covered: one stale
+    // quote would stop the campaign with the token live and the wallets behind
+    // it still holding their money. Caught, the wallet is named and skipped and
+    // the run goes on; a failed send moves no funds, and the closing --check
+    // reconciles. Without --best-effort a revert stays fatal, exactly as before.
+    if (allow < solved.amountIn) {
+      try {
+        castSend(approve, flags, `wallet ${r.label} approve`);
+      } catch (e) {
+        if (!bestEffort) throw e;
+        console.log(
+          `\n  wallet ${r.label} approve REVERTED: ${redactKeys(String(e.message ?? e)).slice(0, 200)} — ` +
+            `skipping it (--best-effort).`
+        );
+        short.push({label: r.label, why: "approve reverted", missing6: solved.amountIn});
+        continue;
+      }
+    }
+    let rc;
+    try {
+      rc = castSend(swap, flags, `wallet ${r.label} swap`);
+    } catch (e) {
+      if (!bestEffort) throw e;
+      console.log(
+        `\n  wallet ${r.label} swap REVERTED: ${redactKeys(String(e.message ?? e)).slice(0, 200)} — ` +
+          `continuing (--best-effort).`
+      );
+      short.push({label: r.label, why: "swap reverted", missing6: solved.amountIn});
+      continue;
+    }
 
     spent += solved.amountIn;
     const net = taxBps > 0 ? solved.out - (solved.out * BigInt(taxBps)) / 10_000n : solved.out;
@@ -1420,8 +1684,21 @@ async function execute(ctx, pre) {
 
   console.log("");
   console.log(`  spent ${fmtUsd6(spent)} across ${done.length} wallet(s)`);
+  if (short.length > 0) {
+    // Named, not summarised. Which wallets fell short is what the caller fixes;
+    // the percentage is what they decide on.
+    console.log("");
+    console.log(`  ${short.length} wallet(s) did NOT buy their full row:`);
+    for (const x of short) {
+      console.log(
+        `    ${String(x.label).padEnd(4)} ${x.why}${x.missing6 !== null ? `, short ${fmtUsd6(x.missing6)}` : ""}`
+      );
+    }
+    const gotPct = targetTokens > 0n ? Number((landed * 10_000n) / targetTokens) / 100 : 0;
+    console.log(`  landed ${gotPct.toFixed(2)}% of the tokens this run set out to buy.`);
+  }
   console.log(`  run --check, then node tools/holders.mjs ${tok.address}`);
-  return {spent, landed, done};
+  return {spent, landed, done, short};
 }
 
 // ------------------------------------------------------------------ check ---
@@ -1511,6 +1788,14 @@ function usage() {
       "",
       "options:",
       "  --slippage-bps N   floor under each swap, on the pool's gross output (default 500)",
+      "  --buy-delay N      seconds to wait between wallets (default 1, 0 disables).",
+      "                     Lets the endpoint catch up with our own last swap before the",
+      "                     next wallet re-quotes against it.",
+      "  --best-effort      a wallet that cannot afford its row buys what it CAN and the",
+      "                     run continues, instead of throwing and stranding the rest of",
+      "                     the fleet. Every short row is named at the end with the",
+      "                     percentage actually landed. Without it, one underfunded",
+      "                     wallet stops a campaign the earlier wallets already paid for.",
       "  --max-usdc N       cumulative dollar ceiling. Required by --execute.",
       "  --gas-buffer N     dollars left in each wallet for its own gas (default: measured)",
     ].join("\n")
@@ -1541,6 +1826,14 @@ async function main() {
   if (!(targetPct > 0) || targetPct > 100) {
     throw new Error(`--target must be a percent of supply above 0 and at most 100 (got ${flag("--target", cfg.targetPct)})`);
   }
+  const bestEffort = has("--best-effort") || cfg.bestEffort === true;
+  // Seconds, fractional allowed. 1s by default: cheap against a campaign that
+  // takes minutes anyway, and it buys the node time to agree with the chain.
+  const buyDelaySec = Number(flag("--buy-delay", cfg.buyDelaySec ?? 1));
+  if (!(buyDelaySec >= 0) || !Number.isFinite(buyDelaySec)) {
+    throw new Error("--buy-delay must be a non-negative number of seconds");
+  }
+  const buyDelayMs = Math.round(buyDelaySec * 1000);
   const slippageBps = Number(flag("--slippage-bps", cfg.slippageBps ?? 500));
   if (!(slippageBps >= 0 && slippageBps < 10_000)) throw new Error("--slippage-bps out of range");
 
@@ -1641,7 +1934,7 @@ async function main() {
 
   const ctx = {
     tok, pool0, poolPick, wallets, buyTax, targetPct, targetTokens,
-    slippageBps, gasBuffer6, gasNote, limit,
+    slippageBps, gasBuffer6, gasNote, limit, bestEffort, buyDelayMs,
     limitSqrt: limit.kind === "tick" || limit.kind === "scan-edge" ? limit.sqrt : null,
     maxUsdc6: has("--max-usdc") ? BigInt(Math.round(Number(flag("--max-usdc", "0")) * 1e6)) : cfg.maxUsdc ? BigInt(Math.round(Number(cfg.maxUsdc) * 1e6)) : null,
     configArg: cfgPath ? `--config ${cfgPath}` : `--token ${tok.address} --target ${targetPct} --wallets ${wallets.map((w) => `${w.address}:${(w.bps / 100).toFixed(2)}%`).join(",")}`,
@@ -1828,6 +2121,9 @@ export {
   readBuyTax,
   readExempt,
   // quote maths and the sequential plan
+  quoteBuy,
+  quoteSell,
+  quoteExactIn,
   findQuoteLimit,
   buildPlan,
   maxAchievable,

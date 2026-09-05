@@ -249,7 +249,7 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
 
   // ---- render helpers -------------------------------------------------------
   const inputCls =
-    "w-full rounded-lg border border-[#352a1f] bg-[#221F1E] px-3 py-2 font-mono text-sm text-[#E8E1DF] placeholder-[#57534E] outline-none focus:border-amber-500/60";
+    "w-full rounded-lg border border-[#D5E0E7] bg-[#FFFFFF] px-3 py-2 font-mono text-sm text-[#1B3158] placeholder-[#41464C] outline-none focus:border-amber-500/60";
   // `existingPoolRaw` is undefined ONLY while getPool is in flight; it's the ZERO
   // address once the read lands with no pool. Gating on `!== undefined` closes the
   // window where switching fee tiers resets the query and briefly clears the guard,
@@ -279,22 +279,22 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
         <div className="flex flex-col items-center gap-3 py-6 text-center">
           <div className="text-3xl" aria-hidden>🥔✨</div>
           <div className="text-sm font-semibold text-emerald-400">Pool created</div>
-          <p className="max-w-xs text-xs text-[#8A8079]">
+          <p className="max-w-xs text-xs text-[#41464C]">
             Your {symA}/{symB} pool is live and initialized. Add liquidity to start earning fees.
           </p>
           {createdPool ? (
             <Link
               href={`/terminal/${createdPool}`}
-              className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400"
+              className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-amber-400"
             >
               Add liquidity →
             </Link>
           ) : (
-            <div className="rounded-lg border border-[#2a2119] px-4 py-2 text-xs text-[#78716C]">
+            <div className="rounded-lg border border-[#F4F6F8] px-4 py-2 text-xs text-[#41464C]">
               Resolving pool address…
             </div>
           )}
-          <button onClick={resetForm} className="text-[11px] text-[#78716C] transition-colors hover:text-[#A8A29E]">
+          <button onClick={resetForm} className="text-[11px] text-[#41464C] transition-colors hover:text-[#41464C]">
             Create another pool
           </button>
         </div>
@@ -327,7 +327,7 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
         <Field
           label="Token B"
           hint={
-            <label className="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-[10px] font-medium text-[#A8A29E] transition-colors hover:text-[#E8E1DF]">
+            <label className="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-[10px] font-medium text-[#41464C] transition-colors hover:text-[#1B3158]">
               <input
                 type="checkbox"
                 checked={pairWithWeth}
@@ -339,9 +339,9 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
           }
         >
           {pairWithWeth ? (
-            <div className="flex h-[38px] items-center justify-between gap-2 rounded-lg border border-[#352a1f] bg-[#1a140e] px-3">
-              <span className="font-mono text-sm text-[#E8E1DF]">WETH</span>
-              <span className="truncate font-mono text-[10px] text-[#57534E]">{`${WETH.slice(0, 6)}…${WETH.slice(-4)}`}</span>
+            <div className="flex h-[38px] items-center justify-between gap-2 rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] px-3">
+              <span className="font-mono text-sm text-[#1B3158]">WETH</span>
+              <span className="truncate font-mono text-[10px] text-[#41464C]">{`${WETH.slice(0, 6)}…${WETH.slice(-4)}`}</span>
             </div>
           ) : (
             <input
@@ -374,10 +374,10 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
                   title={enabled ? undefined : "Not enabled on this factory"}
                   className={`rounded-md px-1 py-1.5 text-[11px] font-semibold tabular-nums transition-colors ${
                     active
-                      ? "bg-amber-500 text-[#0C0A09]"
+                      ? "bg-amber-500 text-[#FFFFFF]"
                       : enabled
-                        ? "bg-[#241c14] text-[#A8A29E] hover:text-[#E8E1DF]"
-                        : "cursor-not-allowed bg-[#1a140e] text-[#44403C] line-through"
+                        ? "bg-[#F4F6F8] text-[#41464C] hover:text-[#1B3158]"
+                        : "cursor-not-allowed bg-[#F4F6F8] text-[#908290] line-through"
                   }`}
                 >
                   {t.label}
@@ -394,7 +394,7 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
         <Field
           label="Initial price"
           hint={
-            <span className="min-w-0 truncate font-mono text-[10px] text-[#57534E]">
+            <span className="min-w-0 truncate font-mono text-[10px] text-[#41464C]">
               {symB} per {symA}
             </span>
           }
@@ -414,14 +414,14 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
               className="mt-1.5 block text-left text-[11px] font-medium leading-snug text-amber-400/90 hover:text-amber-300"
             >
               Use market price: {fmtNum(suggest.bPerA)} {symB} per {symA}{" "}
-              <span className="text-[#78716C]">(1 {symA} ≈ ${fmtNum(suggest.aUsd)})</span>
+              <span className="text-[#41464C]">(1 {symA} ≈ ${fmtNum(suggest.aUsd)})</span>
             </button>
           ) : suggestState === "none" ? (
-            <p className="mt-1.5 text-[11px] leading-snug text-[#57534E]">
-              No existing market for {symA} yet — set your launch price (target market cap ÷ total supply).
+            <p className="mt-1.5 text-[11px] leading-snug text-[#41464C]">
+              No existing market for {symA} yet. Set your launch price (target market cap ÷ total supply).
             </p>
           ) : suggestState === "loading" ? (
-            <p className="mt-1.5 text-[11px] text-[#57534E]">checking for an existing market price…</p>
+            <p className="mt-1.5 text-[11px] text-[#41464C]">checking for an existing market price…</p>
           ) : null}
           {priceStr.trim() !== "" && !priceRatio && (
             <Note tone="bad">Enter a positive number (plain decimals or 1e-9).</Note>
@@ -430,15 +430,15 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
 
         {/* implied-price confirmation (both directions) */}
         {seed && (
-          <div className="rounded-lg border border-[#2a2119] bg-[#1a140e] px-3 py-2.5">
-            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+          <div className="rounded-lg border border-[#F4F6F8] bg-[#F4F6F8] px-3 py-2.5">
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">
               Starting price
             </div>
             <div className="overflow-x-auto">
-              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums text-[#E8E1DF]">
+              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums text-[#1B3158]">
                 1 {symA} = <span className="text-teal-300">{fmtNum(seed.bPerA)}</span> {symB}
               </div>
-              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums text-[#A8A29E]">
+              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums text-[#41464C]">
                 1 {symB} = <span className="text-teal-300">{fmtNum(seed.aPerB)}</span> {symA}
               </div>
             </div>
@@ -454,17 +454,17 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
       {/* status / guards */}
       {reverted && (
         <p className="mt-4 text-[11px] leading-snug text-red-400">
-          The transaction reverted on-chain — the pool was not created. Check the fee tier and token addresses, then try again.
+          The transaction reverted on-chain, so the pool was not created. Check the fee tier and token addresses, then try again.
         </p>
       )}
       {decUnreadable && (
         <p className="mt-4 text-[11px] leading-snug text-red-400">
-          Couldn&apos;t read {`${!decAOk ? symA : symB}`} decimals — is it an ERC-20 on Robinhood?
+          Couldn&apos;t read {`${!decAOk ? symA : symB}`} decimals. Is it an ERC-20 on Robinhood?
         </p>
       )}
       {poolPriced && existingPool && (
-        <div className="mt-4 rounded-lg border border-[#2a2119] bg-[#1a140e] px-3 py-2.5">
-          <p className="text-[11px] leading-snug text-[#A8A29E]">
+        <div className="mt-4 rounded-lg border border-[#F4F6F8] bg-[#F4F6F8] px-3 py-2.5">
+          <p className="text-[11px] leading-snug text-[#41464C]">
             A {symA}/{symB} pool at this fee tier already exists.
           </p>
           <Link
@@ -476,8 +476,8 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
         </div>
       )}
       {poolUninitialized && (
-        <p className="mt-4 text-[11px] leading-snug text-[#A8A29E]">
-          A pool exists but has no price yet — creating will set the starting price above.
+        <p className="mt-4 text-[11px] leading-snug text-[#41464C]">
+          A pool exists but has no price yet. Creating will set the starting price above.
         </p>
       )}
       {onWrongChain && (
@@ -490,16 +490,16 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
       )}
 
       {/* action */}
-      <div className="mt-5 border-t border-[#2a2119] pt-4">
+      <div className="mt-5 border-t border-[#F4F6F8] pt-4">
         {!isConnected ? (
-          <div className="rounded-lg border border-[#2a2119] py-2.5 text-center text-[11px] text-[#78716C]">
+          <div className="rounded-lg border border-[#F4F6F8] py-2.5 text-center text-[11px] text-[#41464C]">
             Connect your wallet (top right) to create a pool
           </div>
         ) : (
           <button
             onClick={onCreate}
             disabled={!canCreate}
-            className="w-full rounded-lg bg-amber-500 py-2.5 text-sm font-semibold text-[#0C0A09] transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-[#1e1810] disabled:text-[#57534E]"
+            className="w-full rounded-lg bg-amber-500 py-2.5 text-sm font-semibold text-[#FFFFFF] transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-[#F4F6F8] disabled:text-[#41464C]"
           >
             {busy
               ? "Confirming…"
@@ -518,7 +518,7 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
                           : "Create pool"}
           </button>
         )}
-        <p className="mt-2 text-center text-[10px] leading-snug text-[#57534E]">
+        <p className="mt-2 text-center text-[10px] leading-snug text-[#41464C]">
           One transaction creates and initializes the pool · you sign in your wallet
         </p>
       </div>
@@ -533,13 +533,13 @@ export default function CreatePoolCard({ onClose }: { onClose?: () => void }) {
  */
 function Shell({ onClose, children }: { onClose?: () => void; children: React.ReactNode }) {
   return (
-    <div className="mx-auto w-full max-w-md rounded-2xl border border-amber-500/20 bg-[#17130f] p-4 sm:p-5">
-      <div className="mb-4 flex items-start justify-between gap-3 border-b border-[#2a2119] pb-3">
+    <div className="mx-auto w-full max-w-md rounded-2xl border border-amber-500/20 bg-[#F4F6F8] p-4 sm:p-5">
+      <div className="mb-4 flex items-start justify-between gap-3 border-b border-[#F4F6F8] pb-3">
         <div className="min-w-0">
           {/* h2, not h1: in the modal the screener's own h1 is still in the DOM
               behind the overlay, and two h1s on a page is a needless a11y smell. */}
           <h2 className="text-sm font-bold text-teal-300">Create a pool</h2>
-          <p className="mt-0.5 text-[11px] leading-snug text-[#78716C]">
+          <p className="mt-0.5 text-[11px] leading-snug text-[#41464C]">
             Spin up a Uniswap v3 pool for any token pair, then add liquidity to earn fees.
           </p>
         </div>
@@ -548,14 +548,14 @@ function Shell({ onClose, children }: { onClose?: () => void; children: React.Re
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="-mr-1.5 -mt-1 shrink-0 rounded-md px-1.5 py-1 text-sm text-[#78716C] transition-colors hover:text-[#E8E1DF]"
+            className="-mr-1.5 -mt-1 shrink-0 rounded-md px-1.5 py-1 text-sm text-[#41464C] transition-colors hover:text-[#1B3158]"
           >
             ✕
           </button>
         ) : (
           <Link
             href="/terminal"
-            className="shrink-0 pt-0.5 text-[11px] text-[#78716C] transition-colors hover:text-[#E8E1DF]"
+            className="shrink-0 pt-0.5 text-[11px] text-[#41464C] transition-colors hover:text-[#1B3158]"
           >
             ← Screener
           </Link>
@@ -579,7 +579,7 @@ function Field({
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+        <label className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-[#41464C]">
           {label}
         </label>
         {hint}
@@ -592,7 +592,7 @@ function Field({
 /** Sub-field helper line: neutral by default, red for a validation failure. */
 function Note({ tone = "muted", children }: { tone?: "muted" | "bad"; children: React.ReactNode }) {
   return (
-    <p className={`mt-1.5 text-[10px] leading-snug ${tone === "bad" ? "text-red-400" : "text-[#78716C]"}`}>
+    <p className={`mt-1.5 text-[10px] leading-snug ${tone === "bad" ? "text-red-400" : "text-[#41464C]"}`}>
       {children}
     </p>
   );
@@ -628,7 +628,7 @@ export function CreatePoolModal({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       aria-label="Create a pool"
-      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-[rgba(27,49,88,0.28)] p-4"
       onClick={onClose}
     >
       {/* max-w-md matches the card's own cap, so the fee-tier grid keeps its width */}

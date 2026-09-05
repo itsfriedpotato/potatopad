@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 export const metadata = {
-  title: "You missed the boat | The Ark",
+  title: "You missed the boat | Argus",
 };
 
 /// 404.
@@ -28,9 +28,15 @@ export default function NotFound() {
           className="h-[380px] w-full object-cover object-[62%_46%] sm:h-[440px]"
         />
 
+        {/* This shadow is the whole scrim - unlike the home hero there is no
+            gradient under it, so the halo is the only thing holding the type off
+            a lit painting. `--page` rather than a fixed near-black so it flips:
+            a dark halo behind light type in dark, a light halo behind dark type
+            in light. The painting itself does not move in either theme, which is
+            exactly why the halo has to. */}
         <div
           className="absolute inset-0 flex flex-col justify-end px-6 pb-8 sm:justify-center sm:px-12 sm:pb-0"
-          style={{textShadow: "0 2px 18px rgba(10,12,16,0.95), 0 1px 3px rgba(10,12,16,0.9)"}}
+          style={{textShadow: "0 2px 18px rgb(var(--page-rgb) / 0.95), 0 1px 3px rgb(var(--page-rgb) / 0.9)"}}
         >
           <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-gold">Error 404</p>
 

@@ -15,17 +15,44 @@ import {
   type Hex,
 } from "viem";
 
-import {ARK_PORTAL, arc, formatUsd} from "@/lib/arc";
-import {publicClient, walletClient} from "@/lib/swap";
+import {ARK_LAUNCH_PORTAL, arc} from "@/lib/arc";
+
+/// The deployed Portal, and the fee split recorded from it in
+/// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
+/// 18,817,867. Argus Portal it replaced answered `arkFeeBps()`; this one
+/// answers `argusFeeBps()`, so the read below is not merely renamed - pointed
+/// at the old pad it would revert, and the address guard is what catches that.
+///
+/// Used ONLY as a fallback when the live read fails, and only when the app is
+/// still pointed at that exact Portal. Both values are immutables with no
+/// setter, which is what makes a recorded copy legitimate rather than a stale
+/// guess: nothing on chain can change them. The address guard is what keeps
+/// that true if the pad is ever redeployed.
+///
+/// It is compared against ARK_LAUNCH_PORTAL, not against the Portal list, and
+/// that is the correct comparison of the two: this is a fallback for the terms
+/// THIS SCREEN is about to launch under. So the day a second Portal is prepended
+/// to the list, the guard goes false on its own and the screen goes back to
+/// saying nothing about the fee split until it has read the new Portal - which
+/// is right, because these figures were recorded from the old one and no reading
+/// of the new one has happened yet. Recording the new Portal's terms here is a
+/// deliberate edit made against its deployment, never a copy of these.
+const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
+const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
+import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
+import {useWallet} from "@/lib/wallet";
 
 /* ------------------------------------------------------------------ *
  * The Portal
  * ------------------------------------------------------------------ */
 
-/// `ARK_PORTAL` comes from `lib/arc.ts`, which is the ONE place it is defined
-/// and the one line a redeploy edits. `components/FeeClaimCard.tsx` re-exports
-/// it for older callers, and importing it from there instead pulls a 28KB
-/// "use client" module into this page's graph for the sake of one address.
+/// `ARK_LAUNCH_PORTAL` comes from `lib/arc.ts`, and it is deliberately NOT the
+/// list of Portals the rest of the site reads. This screen sends a transaction,
+/// and a transaction goes to exactly one address: launching must never iterate,
+/// and it must never be the first element of a list that some other caller could
+/// reorder or filter for its own reasons - the transaction would still build,
+/// still succeed, and land in the wrong pad. Reading iterates; launching does
+/// not; the two are separate exports so they cannot be confused here.
 
 /// The launch surface, plus the two immutables this screen quotes to the
 /// creator, plus every custom error a launch can revert with.
@@ -59,7 +86,7 @@ const portalAbi = parseAbi([
   "struct TaxConfig { uint16 buyTaxBps; uint16 sellTaxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; address creatorWallet; uint32 taxDuration; uint96 minimumShareBalance; }",
   "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint256 bondFdvUsdc6; TaxConfig tax; }",
   "function launch(LaunchParams p, TokenMeta meta, bytes32 salt) payable returns (address token)",
-  "function arkFeeBps() view returns (uint16)",
+  "function argusFeeBps() view returns (uint16)",
   "function lockerTreasuryBps() view returns (uint16)",
   "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, address pool, string imageURI, string website, string twitter, string telegram)",
   // ArkPortal
@@ -117,15 +144,35 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 /// per-token price here would be off by nine orders of magnitude and would
 /// still launch, silently, at a valuation nobody chose.
 ///
-/// The 27x spread between them is also load-bearing. `ArkPortal._openPool`
-/// snaps both to a multiple of the 200 tick spacing (~2%) and reverts
-/// `TickRangeInvalid` if they collide, so two valuations set close together
-/// would be rejected on chain.
+/// The SPREAD matters, but far less than an earlier version of this comment
+/// claimed. It said "the 27x spread is load-bearing", which read as though the
+/// curve were shaped by it. It is not. `ArgusPortal` mints the position from
+/// `tickStart` to MAX_USABLE_TICK, deliberately - "the curve does not stop at
+/// the bond tick: bond() is a milestone, so liquidity has to keep existing
+/// above it or the pool would simply run out of tokens at the moment a launch
+/// succeeds." So the position's shape depends on START_FDV and the supply, and
+/// on nothing else.
+///
+/// What the spread genuinely constrains is two things. `_openPool` snaps both
+/// FDVs to a multiple of the 200 tick spacing (~2%) and reverts
+/// `TickRangeInvalid` if they collide, so valuations set close together are
+/// rejected on chain. And BOND_FDV is the price limit on the in-launch dev buy,
+/// which on this Portal is the ONLY limit: `devBuyMaxBps` is 10000, so a
+/// creator's opening buy is bounded by the bond tick and by nothing else.
+///
+/// BOND_FDV WAS $69,000 AND IS NOW $45,000, decided 2026-09-04 against measured
+/// numbers rather than feel. The curve is sqrt-shaped, so an FDV target runs
+/// about 5x ahead of the money that reaches it: the live pool put $69,000 FDV
+/// at roughly $13,300 of net buying, which is within a few hundred dollars of
+/// pump.fun's 85 SOL. The bar was never absurd, it just reads that way quoted
+/// as a valuation instead of as money raised. $45,000 moves it to roughly
+/// $10,100 - about $3,200 easier, not $24,000 - and takes the supply sold on
+/// the way from ~81% to ~76%, which is also the new ceiling on a dev buy.
 const SUPPLY = 1_000_000_000n * 10n ** 18n; // 1,000,000,000 tokens, 18dp
 const START_FDV_USDC6 = 2_500n * 10n ** 6n; // $2,500
-const BOND_FDV_USDC6 = 69_000n * 10n ** 6n; // $69,000
+const BOND_FDV_USDC6 = 45_000n * 10n ** 6n; // $45,000
 
-/// Taxes on The Ark are permanent. There is no expiry, so this is a constant
+/// Taxes on Argus are permanent. There is no expiry, so this is a constant
 /// the write path passes through, never a control on this screen.
 const TAX_DURATION_SECONDS = 0;
 
@@ -334,22 +381,6 @@ async function pinImage(file: File): Promise<{uri: string; cid?: string}> {
  * Wallet
  * ------------------------------------------------------------------ */
 
-/// The launch must land on Arc and nowhere else. `walletClient()` is built with
-/// `chain: arc`, so passing no `chain` override to `writeContract` makes viem
-/// assert the wallet's current chain and throw rather than send. This tries to
-/// fix the mismatch first so that assertion is a backstop rather than the
-/// user's whole experience.
-async function ensureArc(wc: ReturnType<typeof walletClient>) {
-  if ((await wc.getChainId()) === arc.id) return;
-  try {
-    await wc.switchChain({id: arc.id});
-  } catch {
-    // 4902 and friends: the wallet has never heard of Arc. Add, then switch.
-    await wc.addChain({chain: arc});
-    await wc.switchChain({id: arc.id});
-  }
-}
-
 /// The NAME of a custom revert, not the first line of viem's message. The
 /// message for a reverted simulation is a paragraph of ABI detail; the name is
 /// the one token that maps to something a creator can fix.
@@ -382,7 +413,12 @@ type Phase =
 type PortalState = "checking" | "live" | "missing" | "unreachable";
 
 export default function CreatePage() {
-  const [account, setAccount] = useState<Address | null>(null);
+  /// This page already did the silent `eth_accounts` read on mount, and that
+  /// read is now the shared one in lib/wallet.tsx: same call, same guarantee
+  /// that no prompt opens on load, but the answer is visible to the nav and to
+  /// every panel on every other route instead of dying with this component.
+  const {chosen, account, connect: connectWallet} = useWallet();
+
   const [form, setForm] = useState<FormState>(() => initialState());
   const [image, setImage] = useState<{file: File; name: string; url: string} | null>(null);
   /// The pin is cached against the exact File it came from, so a launch that
@@ -395,28 +431,12 @@ export default function CreatePage() {
   const [phase, setPhase] = useState<Phase>({kind: "idle"});
   const [txHash, setTxHash] = useState<Hex | null>(null);
   const [portalState, setPortalState] = useState<PortalState>("checking");
-  const [terms, setTerms] = useState<{arkFeeBps: number; lockerTreasuryBps: number} | null>(null);
+  const [terms, setTerms] = useState<
+    {argusFeeBps: number; lockerTreasuryBps: number; confirmed: boolean} | null
+  >(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   /* -- wallet ------------------------------------------------------ */
-
-  /// `getAddresses` is `eth_accounts`: it reports an ALREADY authorised account
-  /// and never opens a wallet prompt, so this is safe to run on mount. A
-  /// visitor with no wallet at all just throws and stays disconnected.
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const [addr] = await walletClient().getAddresses();
-        if (alive && addr) setAccount(addr);
-      } catch {
-        /* no injected wallet */
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   /// Prefill only into an EMPTY field. Overwriting on every account change
   /// would silently undo a creator who deliberately typed a different payout
@@ -426,17 +446,21 @@ export default function CreatePage() {
     setForm((f) => (f.creatorWallet.trim() === "" ? {...f, creatorWallet: account} : f));
   }, [account]);
 
+  /// The `ensureArc` here is kept deliberately and is NOT something the shared
+  /// context does: this screen is about to ask for a launch signature, and
+  /// putting the wallet on Arc at the moment of connecting is kinder than
+  /// letting a creator fill the whole form before finding out. It stays a
+  /// belt-and-braces move either way, since the write path asserts the chain
+  /// again as it signs.
   const connect = useCallback(async () => {
     setPhase({kind: "idle"});
     try {
-      const wc = walletClient();
-      const [addr] = await wc.requestAddresses();
-      await ensureArc(wc);
-      setAccount(addr);
+      await connectWallet();
+      await ensureArc(walletClient(chosen?.provider));
     } catch (e) {
       setPhase({kind: "error", message: launchErrorMessage(e)});
     }
-  }, []);
+  }, [connectWallet]);
 
   /* -- pad terms, read rather than asserted ------------------------ */
 
@@ -451,7 +475,7 @@ export default function CreatePage() {
       const pc = publicClient();
       let code: string | undefined;
       try {
-        code = await pc.getCode({address: ARK_PORTAL});
+        code = await pc.getCode({address: ARK_LAUNCH_PORTAL});
       } catch {
         if (alive) setPortalState("unreachable");
         return;
@@ -463,13 +487,26 @@ export default function CreatePage() {
       }
       setPortalState("live");
       try {
-        const [ark, locker] = await Promise.all([
-          pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "arkFeeBps"}),
-          pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
+        const [argusFee, locker] = await Promise.all([
+          pc.readContract({address: ARK_LAUNCH_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
+          pc.readContract({address: ARK_LAUNCH_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
         ]);
-        if (alive) setTerms({arkFeeBps: Number(ark), lockerTreasuryBps: Number(locker)});
+        if (alive) {
+          setTerms({argusFeeBps: Number(argusFee), lockerTreasuryBps: Number(locker), confirmed: true});
+        }
       } catch {
-        /* terms stay unstated rather than guessed */
+        // The read failed, most often because the RPC is rate limiting. These
+        // are Portal IMMUTABLES with no setter, so the answer is not unknown,
+        // it is merely unfetched, and blanking the fee split is the wrong
+        // failure: it is the single most important economic fact on this page,
+        // and someone deciding whether to launch needs to see it more than they
+        // need it to have been read this second. So the recorded values are
+        // shown and LABELLED as unconfirmed, and only for the Portal they were
+        // recorded from. Point the app at a different Portal and this correctly
+        // goes back to saying nothing at all.
+        if (alive && ARK_LAUNCH_PORTAL.toLowerCase() === RECORDED_PORTAL) {
+          setTerms({...RECORDED_TERMS, confirmed: false});
+        }
       }
     })();
     return () => {
@@ -482,8 +519,25 @@ export default function CreatePage() {
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({...f, [key]: value}));
 
+  /// The three shares must sum to EXACTLY 10000bps or `launch` reverts, and the
+  /// old setter let them sum to 300%. That is a validation error the creator can
+  /// only fix by arithmetic, discovered after filling the whole form.
+  ///
+  /// So the slider being moved is capped at whatever is left. It cannot push the
+  /// total over 100, which makes the remaining error one-directional: the only
+  /// way to be wrong is to be UNDER, and "Total allocation must be 100%" then
+  /// names a gap the creator can see rather than an overflow they have to hunt.
+  ///
+  /// The other two are deliberately NOT rebalanced. Silently moving a slider the
+  /// creator did not touch is how a fee split ends up somewhere nobody chose.
   const setAlloc = (key: keyof Alloc, value: number) =>
-    setForm((f) => ({...f, alloc: {...f.alloc, [key]: value}}));
+    setForm((f) => {
+      const others = (Object.keys(f.alloc) as (keyof Alloc)[])
+        .filter((k) => k !== key)
+        .reduce((sum, k) => sum + f.alloc[k], 0);
+      const headroom = Math.max(0, 100 - others);
+      return {...f, alloc: {...f.alloc, [key]: Math.min(value, headroom)}};
+    });
 
   /// Object URLs are revoked here rather than in an effect cleanup: React
   /// StrictMode runs mount cleanups immediately in dev, which would revoke a
@@ -597,11 +651,19 @@ export default function CreatePage() {
 
     try {
       // 1. Wallet and chain, before anything irreversible or billable.
-      const wc = walletClient();
+      // The CHOSEN provider, not window.ethereum. See lib/providers.ts.
+      const wc = walletClient(chosen?.provider);
       const pc = publicClient();
       const [addr] = await wc.requestAddresses();
       await ensureArc(wc);
-      setAccount(addr);
+      // `addr` is re-read here rather than taken from the shared context on
+      // purpose, and that has not changed: this is the address the launch is
+      // signed with, and it must come from the wallet at the moment of signing.
+      // What went is the `setAccount(addr)` that used to follow, which was this
+      // component pushing the wallet's answer into state it no longer owns. The
+      // context learns an account change from `accountsChanged`, and reaching
+      // this line at all requires the button below to have been enabled, which
+      // requires an account already.
 
       // 2. Art. The launch does NOT proceed if this fails: `imageURI` is fixed
       //    at initialize, so "launch anyway" would mint a permanently art-less
@@ -664,7 +726,7 @@ export default function CreatePage() {
       //    anonymously would predict a different token address.
       setPhase({kind: "busy", step: "Checking the launch"});
       const sim = await pc.simulateContract({
-        address: ARK_PORTAL,
+        address: ARK_LAUNCH_PORTAL,
         abi: portalAbi,
         functionName: "launch",
         args: [params, meta, salt],
@@ -680,7 +742,33 @@ export default function CreatePage() {
       setTxHash(hash);
 
       setPhase({kind: "busy", step: "Launching", note: "Waiting for the transaction to be mined."});
-      const receipt = await pc.waitForTransactionReceipt({hash});
+      /*
+       * The WALLET is asked about the wallet's own transaction, and the wait is
+       * TIMED. Nothing else in this handler changes.
+       *
+       * This was `pc.waitForTransactionReceipt({hash})` with no timeout: our
+       * proxy is one upstream behind /api/rpc, and a single `null` for a receipt
+       * that exists leaves the wait polling forever with nothing to stop it. The
+       * screen then sits on "Launching" while the wallet has long since shown
+       * the transaction mined. The wallet broadcast it, so it is the one witness
+       * guaranteed to have it; the proxy stays as the fallback rather than the
+       * only asker.
+       *
+       * 120s rather than the swap paths' 90s. A launch deploys the parts, opens
+       * the pool and mints the position - the heaviest transaction this pad
+       * sends - and the cost of giving up early is worse here than on a swap,
+       * because the reader's next instinct is to press launch again and that
+       * would create a second token.
+       */
+      const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
+      const receipt = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 120_000})
+        .catch(() => null);
+      if (!receipt) {
+        throw new Error(
+          "The launch was sent but we could not confirm it from here. Open the transaction to see whether it landed before launching again - sending it twice would create two tokens."
+        );
+      }
       if (receipt.status !== "success") {
         throw new Error("The launch transaction reverted on chain. No token was created.");
       }
@@ -692,7 +780,7 @@ export default function CreatePage() {
       //    it deserves.
       let token: Address | null = null;
       for (const log of receipt.logs) {
-        if (log.address.toLowerCase() !== ARK_PORTAL.toLowerCase()) continue;
+        if (log.address.toLowerCase() !== ARK_LAUNCH_PORTAL.toLowerCase()) continue;
         try {
           const ev = decodeEventLog({
             abi: portalAbi,
@@ -718,7 +806,7 @@ export default function CreatePage() {
   return (
     <main className="mx-auto max-w-[720px] px-4 sm:px-10 pb-24 pt-14">
       <header className="mb-10">
-        <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Board the ark</p>
+        <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold">Board the ark</p>
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>
         <p className="mt-3 text-[15px] text-muted">Every idea gets a seat.</p>
 
@@ -732,7 +820,10 @@ export default function CreatePage() {
             <span className="text-muted/40">/</span>
             <span className="text-gold">{(10_000 - terms.lockerTreasuryBps) / 100}%</span> to
             creators
-            <span className="text-[11px] text-muted/60">on locked LP fees, fixed at launch</span>
+            <span className="text-[11px] text-muted/60">
+              on locked LP fees, fixed at launch
+              {terms.confirmed ? "" : " (recorded, not reachable right now)"}
+            </span>
           </p>
         )}
 
@@ -741,7 +832,7 @@ export default function CreatePage() {
             role="alert"
             className="mt-4 rounded-[6px] border border-loss/40 bg-nav px-3 py-2 text-[13px] leading-relaxed text-loss"
           >
-            No contract at {short(ARK_PORTAL)} on Arc. Launching is disabled until the Portal
+            No contract at {short(ARK_LAUNCH_PORTAL)} on Arc. Launching is disabled until the Portal
             address is updated.
           </p>
         )}
@@ -789,7 +880,7 @@ export default function CreatePage() {
                 inputMode="url"
                 value={form.website}
                 onChange={(e) => set("website", e.target.value.trim())}
-                placeholder="arcadia.fun"
+                placeholder="https://arcadia.com"
                 maxLength={100}
                 className={inputClass}
               />
@@ -801,7 +892,7 @@ export default function CreatePage() {
                 // Accepts @handle, a bare handle, or a full URL; normalising is
                 // left to submit so the field never fights the person typing.
                 onChange={(e) => set("x", e.target.value.trim())}
-                placeholder="@arcadia"
+                placeholder="x.com/arcadia"
                 maxLength={100}
                 className={inputClass}
               />
@@ -811,7 +902,7 @@ export default function CreatePage() {
                 type="text"
                 value={form.telegram}
                 onChange={(e) => set("telegram", e.target.value.trim())}
-                placeholder="@arcadia"
+                placeholder="t.me/arcadia"
                 maxLength={100}
                 className={inputClass}
               />
@@ -842,10 +933,14 @@ export default function CreatePage() {
                 <img
                   src={image.url}
                   alt=""
-                  className="h-16 w-16 shrink-0 rounded-[4px] object-cover"
+                  // Bigger than the empty slot on purpose. Before choosing, that
+                  // square is a drop target; after choosing it is the artwork the
+                  // creator is deciding whether to keep, and it goes on chain
+                  // permanently. 64px is too small to judge one at.
+                  className="h-24 w-24 shrink-0 rounded-[6px] border border-line object-cover"
                 />
               ) : (
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[20px] text-gold-lo">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[20px] text-gold">
                   &#9633;
                 </div>
               )}
@@ -854,12 +949,30 @@ export default function CreatePage() {
                   row stay on one line and truncate the filename to a few pixels
                   instead of wrapping the buttons underneath it. */}
               <div className="min-w-[150px] flex-1">
-                <p className="truncate text-[14px] text-bone">
+                {/* `truncate` ONLY on the filename, which is the case it was
+                    written for: a name of arbitrary length has to end somewhere
+                    and an ellipsis is the honest way to end it. Applied to the
+                    prompt as well it clipped a fixed string that is only just
+                    too long - 206px of text in 205px at a 320px viewport - so
+                    the phone that most needs the instruction read "Drop an
+                    image, or choose a f...". The prompt now wraps instead, which
+                    costs a line on the narrowest screens and nothing anywhere
+                    else. */}
+                <p className={`text-[14px] text-bone ${image ? "truncate" : ""}`}>
                   {image ? image.name : "Drop an image, or choose a file"}
                 </p>
-                <p className="mt-0.5 text-[12px] text-muted">
-                  Required. PNG, JPG, GIF or WebP, square, at least 400px. Pinned to IPFS on submit
-                  and written into the token, where it can never be changed.
+                {!image && (
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Square, 400px or larger. PNG, JPG, GIF or WebP.
+                  </p>
+                )}
+                {/* Given its own line and its own weight because it is the only
+                    irreversible thing on this screen. At the tail of a three-line
+                    paragraph it read as filler, which is the one way a permanence
+                    warning must not read. */}
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted/60">
+                  Written into the token at launch and{" "}
+                  <span className="text-muted">cannot be changed afterwards.</span>
                 </p>
               </div>
 
@@ -910,7 +1023,7 @@ export default function CreatePage() {
                   href={`https://ipfs.io/ipfs/${pinned.cid}`}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className={`text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+                  className={`text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
                 >
                   {pinned.cid}
                 </a>
@@ -922,22 +1035,27 @@ export default function CreatePage() {
         </Section>
 
         {/* 2 ---------------------------------------------------------- */}
-        <Section step="Two" title="Tax">
+        <Section step="Two" title="Tax (Fees)">
           {/* Rates and allocation are one decision, not two: the split is
               meaningless until there is a rate, and a rate with nowhere to go is
               not a configuration. They were two cards and read as two unrelated
               steps. Order is rates then allocation, which is the order the
               creator actually decides in. */}
-          <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Rates</h3>
+          <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold">Rates</h3>
           <div className="space-y-6">
+            {/* 0.01, not 0.1. The contract stores BASIS POINTS, so 1.25% is
+                125bps and exactly representable; a 0.1 step was the UI inventing
+                a coarser unit than the chain has and silently rounding 1.25 up
+                to 1.3. `decimals` is what actually rounds - see SliderField's
+                commit() - so both have to move together. */}
             <SliderField
               label="Buy tax"
               value={form.buyTax}
               onChange={(v) => set("buyTax", v)}
               min={MIN_TAX}
               max={MAX_TAX}
-              step={0.1}
-              decimals={1}
+              step={0.01}
+              decimals={2}
             />
             <SliderField
               label="Sell tax"
@@ -945,9 +1063,8 @@ export default function CreatePage() {
               onChange={(v) => set("sellTax", v)}
               min={MIN_TAX}
               max={MAX_TAX}
-              step={0.1}
-              decimals={1}
-              hint="Best effort. Some routes leave nothing to charge against."
+              step={0.01}
+              decimals={2}
             />
           </div>
           {taxError && <ErrorLine>Set a buy or sell tax above 0%.</ErrorLine>}
@@ -955,12 +1072,13 @@ export default function CreatePage() {
 
           <hr className="my-7 border-0 border-t border-gold-lo/20" />
 
-          <h3 className="mb-2 text-[11px] uppercase tracking-[0.09em] text-gold-lo">Allocation</h3>
-          <p className="mb-6 text-[12px] leading-relaxed text-muted">
-            {terms
-              ? `A ${terms.arkFeeBps / 100}% protocol fee is taken first. These shares divide what remains.`
-              : "The protocol fee is taken first. These shares divide what remains."}
-          </p>
+          {/* The heading alone. A sentence about the protocol fee used to sit
+              here, and it was true and in the wrong place: someone moving three
+              sliders that must total 100% does not want a second percentage
+              introduced in the same breath. The fee is still read from the
+              Portal and still shown on the review step, where a number is what
+              the reader is there for. */}
+          <h3 className="mb-6 text-[11px] uppercase tracking-[0.09em] text-gold">Allocation</h3>
 
           <div className="flex flex-col-reverse gap-8 sm:flex-row sm:items-center">
             <div className="flex-1 space-y-6">
@@ -999,6 +1117,65 @@ export default function CreatePage() {
           </div>
 
           {allocError && <ErrorLine>Total allocation must be 100%</ErrorLine>}
+
+          {/* ADVANCED, inside this card rather than beside it. It was its own
+              top-level section, which put the dust filter as far from the
+              allocation sliders as the form allows - and the only thing it
+              holds is `minimumShareBalance`, a field of the same TaxConfig
+              struct those sliders fill, which decides who is small enough to
+              skip when the dividend those sliders sized is paid out. It was
+              never a separate subject; it was the same subject, filed
+              elsewhere.
+
+              Still collapsed by default, because the default is right for
+              almost everyone and an open numeric field invites a number that
+              did not need choosing. A rule and a smaller heading rather than a
+              second bordered card: nested cards read as a different kind of
+              thing, and this is the same thing, further in. */}
+          <div className="mt-7 border-t border-line pt-5">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              className={`flex w-full items-center gap-3 text-left ${FOCUS}`}
+            >
+              <span className="text-[11px] uppercase tracking-[0.09em] text-gold">Advanced</span>
+              <span className="ml-auto text-[12px] text-muted">
+                {showAdvanced ? "Hide" : "Show"}
+              </span>
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-5">
+                <Field label="Minimum share balance">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={form.minShareBalance}
+                    onChange={(e) => set("minShareBalance", e.target.value.replace(/[^\d]/g, ""))}
+                    className={`${inputClass} sm:max-w-[220px]`}
+                  />
+                </Field>
+                <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                  Wallets holding less than this are skipped when dividends are paid. A dust
+                  filter: without one, distribution gas is spent on balances too small to pay out.
+                </p>
+                {minShareTooLarge && (
+                  <ErrorLine>
+                    Too large to encode. The dust filter is a uint96, so it cannot exceed about
+                    79,228,162,514 tokens.
+                  </ErrorLine>
+                )}
+                {!minShareTooLarge && minShareClamped && (
+                  <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                    Above {MIN_SHARE_EFFECTIVE_CAP.toLocaleString("en-US")} tokens this has no
+                    further effect: the tracker clamps the filter at 0.1% of supply so it can never
+                    be used to funnel dividends to one holder.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </Section>
 
         {/* 3 ---------------------------------------------------------- */}
@@ -1037,70 +1214,6 @@ export default function CreatePage() {
             Written into the token at launch and never changeable. Check it before you submit.
           </p>
         </Section>
-
-        {/* fixed terms ------------------------------------------------ */}
-        <section className="rounded-card border border-line bg-card px-6 py-6">
-          <div className="mb-4 flex items-baseline gap-3">
-            <h2 className="font-display text-[21px] leading-none text-bone">Fixed for every launch</h2>
-            <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold-lo">
-              Not yours to set
-            </span>
-          </div>
-          <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
-            <Fact term="Supply" value="1,000,000,000" />
-            <Fact term="Opening valuation" value={formatUsd(START_FDV_USDC6, 0)} />
-            <Fact term="Bond milestone" value={formatUsd(BOND_FDV_USDC6, 0)} />
-            <Fact term="Tax duration" value="Permanent" />
-          </dl>
-          <p className="mt-5 text-[12px] leading-relaxed text-muted">
-            The whole supply opens as one Uniswap v3 position above the opening price, so the launch
-            takes no USDC seed from you. It costs gas and nothing else. On Arc, gas is paid in USDC.
-          </p>
-        </section>
-
-        {/* advanced --------------------------------------------------- */}
-        <section className="rounded-card border border-line bg-card">
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((v) => !v)}
-            aria-expanded={showAdvanced}
-            className="flex w-full items-center gap-3 px-6 py-4 text-left"
-          >
-            <span className="font-display text-[17px] text-bone">Advanced</span>
-            <span className="ml-auto text-[12px] text-muted">{showAdvanced ? "Hide" : "Show"}</span>
-          </button>
-
-          {showAdvanced && (
-            <div className="border-t border-line px-6 py-6">
-              <Field label="Minimum share balance">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={form.minShareBalance}
-                  onChange={(e) => set("minShareBalance", e.target.value.replace(/[^\d]/g, ""))}
-                  className={`${inputClass} sm:max-w-[220px]`}
-                />
-              </Field>
-              <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                Wallets holding less than this are skipped when dividends are paid. A dust filter:
-                without one, distribution gas is spent on balances too small to pay out.
-              </p>
-              {minShareTooLarge && (
-                <ErrorLine>
-                  Too large to encode. The dust filter is a uint96, so it cannot exceed about
-                  79,228,162,514 tokens.
-                </ErrorLine>
-              )}
-              {!minShareTooLarge && minShareClamped && (
-                <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                  Above {MIN_SHARE_EFFECTIVE_CAP.toLocaleString("en-US")} tokens this has no further
-                  effect: the tracker clamps the filter at 0.1% of supply so it can never be used to
-                  funnel dividends to one holder.
-                </p>
-              )}
-            </div>
-          )}
-        </section>
 
         {/* submit ----------------------------------------------------- */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2">
@@ -1186,7 +1299,7 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
               href={explorer}
               target="_blank"
               rel="noreferrer noopener"
-              className={`text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+              className={`text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
             >
               View the transaction
             </a>
@@ -1208,7 +1321,7 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
             href={explorer}
             target="_blank"
             rel="noreferrer noopener"
-            className={`mt-3 block text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+            className={`mt-3 block text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
           >
             View the transaction
           </a>
@@ -1229,7 +1342,7 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
           href={explorer}
           target="_blank"
           rel="noreferrer noopener"
-          className={`mt-3 block text-gold-lo underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+          className={`mt-3 block text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
         >
           View the transaction
         </a>
@@ -1258,19 +1371,10 @@ function Section({step, title, children}: {step: string; title: string; children
     <section className="rounded-card border border-line bg-card px-6 py-6">
       <div className="mb-5 flex items-baseline gap-3">
         <h2 className="font-display text-[21px] leading-none text-bone">{title}</h2>
-        <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold-lo">{step}</span>
+        <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold">{step}</span>
       </div>
       {children}
     </section>
-  );
-}
-
-function Fact({term, value}: {term: string; value: string}) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2">
-      <dt className="text-[12px] text-muted">{term}</dt>
-      <dd className="text-[14px] tabular-nums text-bone">{value}</dd>
-    </div>
   );
 }
 
@@ -1469,7 +1573,7 @@ function AllocationDonut({alloc, total}: {alloc: Alloc; total: number}) {
         >
           {total}%
         </div>
-        <div className="mt-1.5 text-[10px] uppercase tracking-[0.09em] text-gold-lo">Allocated</div>
+        <div className="mt-1.5 text-[10px] uppercase tracking-[0.09em] text-gold">Allocated</div>
       </div>
     </div>
   );

@@ -2,26 +2,400 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; }
+/*
+  Tailwind's preflight sets every element's border-color to #e5e7eb, a light
+  grey, and that default only shows where a border WIDTH is set without a
+  border-colour class. There is one such place today, the /create dropzone's
+  `border border-dashed`, and on the dark theme it renders as a bright grey box
+  nobody chose.
 
-body {
-  background: #101318;
-  color: #B1B1A9;
+  Repointing the default at `line` rather than fixing that one call site,
+  because the failure is silent and the next person to write `border` without a
+  colour will not know they had to. This makes the token the default and the
+  literal impossible.
+*/
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
 }
 
 /*
-  The storm. Fixed and full-bleed so the page scrolls over the weather rather
-  than dragging it along, which is what makes it read as a backdrop instead of a
-  very tall banner.
+  The palette, and the only place either theme's values are written down.
 
-  Two layers on purpose. The image carries the cloud and the lightning; the
-  gradient over it is a scrim that pins the top back so the navbar keeps its
-  contrast and fades the whole thing into flat page colour by the time the
-  content starts. Baking that darkening into the JPEG instead would mean
-  regenerating the asset every time the balance needs a nudge.
+  Two properties per token, which looks redundant and is not. Tailwind v3 builds
+  its slash-opacity utilities by PARSING the colour string in the config, so a
+  key pointing at an opaque `var(--muted)` can be resolved for `text-muted` but
+  not for `text-muted/60` - and it does not error, it emits nothing, so the class
+  silently vanishes from the stylesheet. Compiled and diffed to confirm it: the
+  opaque form dropped `bg-page/90`, `text-muted/60` and `border-gold-lo/40`
+  entirely. Tailwind therefore needs bare channels (`--muted-rgb: 154 153 148`).
+  Hand-written CSS and components need a colour they can drop into any property,
+  which is what THEME-CONTRACT.md rule 1 assumes when it says a literal should
+  become `var(--token)`. So `--muted-rgb` is the channels and `--muted` is the
+  colour, and only the channels are restated per theme - the wrapper resolves
+  against whichever `-rgb` is in scope, because custom property substitution
+  happens at computed-value time, per element.
 
-  z-index -1 and pointer-events none: it must never sit above content and must
-  never eat a click.
+  Dark is the values on bare `:root`, with NO attribute involved, because that is
+  what the server renders before any script has run. `:root[data-theme="light"]`
+  is the only light selector; it is written with the `:root` prefix so it wins on
+  specificity rather than on source order.
+
+  One trap, if anyone ever wants a theme scoped to a SUBTREE - a light card inside
+  a dark page, an embedded preview - rather than to <html>. It is tempting to read
+  the arrangement below as "the wrapper re-resolves wherever the channels are
+  overridden", and that is not what happens. `--gold` is declared once, on :root,
+  so its var() is substituted once, on :root, against whichever `--gold-rgb` won
+  ON THAT ELEMENT; what descendants inherit is the already-substituted colour, not
+  a live reference. That is fine here only because both declarations sit on :root.
+  Measured in Chrome with the override moved to a mid-tree element: that element
+  reports `--gold-rgb: 109 40 217` and `--gold: rgb(167 139 250)` at the same
+  time, and its descendants split - `var(--gold)` stays dark while
+  `rgb(var(--gold-rgb))` and every Tailwind class go light. So a scoped theme has
+  to drop the `:root` anchor AND restate the thirteen wrappers alongside the
+  channels. Restating them is what fixes it; it is left undone here because with
+  the `:root` anchor the extra thirteen lines can never fire.
+*/
+:root {
+  --page-rgb:    16 19 24;
+  --nav-rgb:     17 20 27;
+  --card-rgb:    39 42 47;
+  --line-rgb:    11 14 19;
+  --gold-rgb:    167 139 250;
+  --gold-hi-rgb: 221 214 254;
+  --gold-lo-rgb: 124 58 237;
+  --gold-on-rgb: 46 16 101;
+  --bone-rgb:    177 177 169;
+  --cream-rgb:   237 235 227;
+  --muted-rgb:   154 153 148;
+  --gain-rgb:    127 176 105;
+  --loss-rgb:    229 139 114;
+
+  --page:    rgb(var(--page-rgb));
+  --nav:     rgb(var(--nav-rgb));
+  --card:    rgb(var(--card-rgb));
+  --line:    rgb(var(--line-rgb));
+  --gold:    rgb(var(--gold-rgb));
+  --gold-hi: rgb(var(--gold-hi-rgb));
+  --gold-lo: rgb(var(--gold-lo-rgb));
+  --gold-on: rgb(var(--gold-on-rgb));
+  --bone:    rgb(var(--bone-rgb));
+  --cream:   rgb(var(--cream-rgb));
+  --muted:   rgb(var(--muted-rgb));
+  --gain:    rgb(var(--gain-rgb));
+  --loss:    rgb(var(--loss-rgb));
+
+  /* Surfaces the contract has no token for, kept here so they still follow the
+     theme instead of hiding as literals in a rule further down.
+
+     Both start from the same dark literal, #1B1E24, which is a one-notch lift
+     off `page` and is doing two unrelated jobs across the app. In dark that goes
+     unnoticed because a lift and a groove look identical on a near-black ground.
+     On a white one they cannot be the same colour, so the roles are split here
+     and each takes a value already in the contract table. */
+
+  /* The groove: the progress-bar track, which has to read as recessed under a
+     violet fill. Light takes the hairline value. */
+  --bar-track: #1B1E24;
+
+  /* The lift: the note panels, the segmented control and its select, the search
+     input, and the index table head and row hover.
+
+     Light does NOT take `card`, which was the first guess here and was wrong.
+     Some of these sit on a card and some on the page, and white on white is a
+     separation of 1.00, so on the card ones the table head and the row hover
+     would have vanished outright. #E9E9EE instead, solved the way the contract
+     solved its own light set: it holds BOTH dark relationships rather than one,
+     1.11 against page and 1.21 against card where dark runs 1.11 and 1.16, so
+     the surface stays one step off the page toward the card on either ground
+     and does not care which parent it lands on. Measured by the agent
+     converting those components and reproduced here. */
+  --surface-2: #1B1E24;
+
+  /* The monogram discs on TokenAvatar: a 30-degree hue band centred on gold-lo,
+     with lightness solved per hue because at fixed HSL lightness a band this
+     wide swings contrast by more than a point as it turns.
+
+     No light override, and that is a measurement rather than an oversight.
+     gold-lo is the one entry the contract holds identical in both themes, so
+     the centre of the band never moves and neither does the band. What breaks
+     in light is the INK: gold-hi swings #DDD6FE -> #4C1D95, and dark violet
+     letters on a violet disc measure 1.89:1. Taking the ink to gold-on instead
+     leaves the same six discs reading 5.64:1 to 5.80:1 for the letters and
+     5.18:1 to 5.33:1 against the page, better on both counts than the dark
+     theme they were originally solved for, which runs 4.06-4.18 and 3.21-3.30.
+
+     hsl() rather than hex so the relationship between the six stays legible
+     instead of becoming six unrelated constants, and the ink as a role rather
+     than a literal so it follows gold-hi if that ever moves again. */
+  --tint-1: hsl(247, 55%, 57%);
+  --tint-2: hsl(253, 55%, 56%);
+  --tint-3: hsl(259, 55%, 55%);
+  --tint-4: hsl(265, 55%, 54%);
+  --tint-5: hsl(271, 55%, 52%);
+  --tint-6: hsl(277, 55%, 51%);
+  --tint-ink: var(--gold-hi);
+
+  /* How much of the backdrop artwork survives. See body::before. */
+  --bg-art: 1;
+  --bg-art-url: url("/brand/bg-argus.jpg");
+  --hero-art: url("/brand/hero-argus-wide.png");
+
+  /* Not a palette token and not a colour decision: a shadow is an absence of
+     light, so it is black in both themes and only the alpha moves. It is here
+     because components/RiskGate.tsx already spells `var(--shadow)` and an
+     undefined custom property does not fall back, it invalidates the whole
+     box-shadow declaration and the modal silently loses its lift. Dark needs the
+     heavier alpha because a shadow on a near-black ground is nearly invisible
+     until it is; on white a soft one is enough and more reads as grime. */
+  --shadow: rgb(0 0 0 / 0.6);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --page-rgb:    245 245 247;
+  --nav-rgb:     255 255 255;
+  --card-rgb:    255 255 255;
+  --line-rgb:    228 228 233;
+  --gold-rgb:    109 40 217;
+  --gold-hi-rgb: 76 29 149;
+  /* Deliberately the same violet as dark: it is the one value that reads
+     correctly on both grounds, and it is restated rather than inherited so a
+     future edit to the dark set cannot drag light along silently. */
+  --gold-lo-rgb: 124 58 237;
+  --gold-on-rgb: 255 255 255;
+  --bone-rgb:    43 43 49;
+  --cream-rgb:   22 22 26;
+  --muted-rgb:   91 91 99;
+  --gain-rgb:    47 125 50;
+  --loss-rgb:    179 64 42;
+
+  --bar-track: var(--line);
+  --surface-2: #E9E9EE;
+  /* The only half of the avatar that moves; the six discs above stay put. */
+  --tint-ink: var(--gold-on);
+  /* 1, not 0.14. The dark plate faded to 14% over a near-white page was a
+     value derived from layer arithmetic and never seen; rendered, it is a
+     grey haze rather than filaments. Light gets its own LIGHT-BUILT plate
+     instead, so the layer runs at full strength in both themes and the
+     knob stays only for anyone who wants to tune one down later. */
+  --bg-art: 1;
+  --bg-art-url: url("/brand/bg-argus-light.jpg");
+  --hero-art: url("/brand/hero-argus-wide-light.png");
+  --shadow: rgb(0 0 0 / 0.14);
+
+  color-scheme: light;
+}
+
+body {
+  background: var(--page);
+  color: var(--bone);
+}
+
+/*
+  The whole composition grows on large screens.
+
+  The complaint this answers is that on a 2560-wide monitor everything reads
+  small until the visitor reaches for the browser's own zoom, and that is not an
+  illusion. The shell is capped at 1180px, so measured on the board it fills
+  92.2% of the width at 1280, 76.8% at 1536, 61.5% at 1920 and 46.1% at 2560 -
+  and a 13px label is exactly 69.29 x 19.5 device pixels at every one of those,
+  so it gets physically SMALLER as the panel gets finer pitched. Widening the
+  shell answers the first half of that and not the second: a label is still 13px
+  however much room its column has. It also works against the other half of the
+  complaint, which was vertical dead space below the footer, because a wider
+  board reflows into fewer rows and makes the page shorter.
+
+  So everything scales instead, from one `zoom` on the wrapper around the body's
+  contents. Type, spacing, hairlines, radii and the 1180px cap move together in
+  the proportions somebody already chose, and no proportion can drift, because
+  none of the ~335 hardcoded px sizes across the app is touched. Converting all
+  of those to a rem scale is the textbook answer, and it reaches the same
+  rendered result through a diff across every file in the project with a chance
+  to fat-finger a size in each one.
+
+  Three properties of `zoom` decided the numbers.
+
+  MEDIA QUERIES DO NOT SEE IT. They evaluate against the real viewport, so at
+  2560 with zoom 1.3 the layout has 1969 CSS px of room while Tailwind still
+  believes it has 2560 and emits the classes for 2560. That is safe only while
+  every step still leaves more room than the largest breakpoint the app actually
+  uses, which is `xl` at 1280 - there are two `xl:` call sites and no `2xl:`
+  anywhere. The invariant for anyone retuning these: stepStart / zoom must stay
+  above the largest breakpoint in use. Today 1600/1.1 = 1454, 1900/1.2 = 1583
+  and 2400/1.3 = 1846, all clear of 1280. Introducing a single `2xl:` class
+  somewhere in the app raises that floor to 1536 and the first step stops
+  clearing it, so that class and these factors are coupled even though nothing
+  links them in the source.
+
+  IT COMPOUNDS. zoom multiplies down the tree, so a second declaration anywhere
+  inside this wrapper would silently multiply this one rather than override it.
+  There is none in the app today and there must not be one.
+
+  It DOES cross into a nested frame, which is the one thing here that had to be
+  measured rather than reasoned about, because a stylesheet normally cannot
+  reach inside an iframe at all and the TradingView chart renders into one.
+  Measured in Chrome with a probe frame inside this wrapper at zoom 1.3: the
+  frame ELEMENT's box grows to 1.3x, the child document still lays out at its
+  own unscaled CSS width, and the child's `devicePixelRatio` comes back at
+  exactly 1.3x the parent's. That last number is the one that matters, because a
+  canvas widget sizes its backing store from clientWidth x devicePixelRatio, so
+  the chart rasterises at the higher density and stays crisp instead of being a
+  bitmap stretched by a third. Nothing here has to be done for it; it is written
+  down so the next person does not go looking for the seam.
+
+  IT IS ON A WRAPPER INSIDE <body> RATHER THAN ON <html> OR <body>. On <html> it
+  compounds with the browser's own zoom control, and on <body> it would take
+  `body::before` with it - that is the backdrop artwork, a fixed full-viewport
+  layer that has to stay measured against the real viewport or its scrim stops
+  lining up with the screen. The wrapper is a plain server-rendered element that
+  React never reconciles against a client-computed value, so it cannot produce a
+  hydration mismatch the way an attribute set from a script could. The wrapper
+  also does NOT become a containing block for the fixed descendants inside it,
+  which a `transform` would have, and that is measured rather than assumed: at a
+  2560 viewport 900 tall the wrapper's own box is 1034 tall, and RiskGate's
+  `fixed inset-0` overlay comes back 900, so it resolved against the viewport
+  and not against the wrapper. Its `backdrop-blur-sm` survives the same trip.
+
+  The ladder starts at 1600 rather than at Tailwind's own 1536 deliberately. The
+  design was tuned by eye at 1200-1550 and nothing in that band may move; a 1536
+  step would have fired at the top of it.
+
+  The middle step is 1900 rather than 1920 so that a maximised window on a 1920
+  monitor lands inside it with room to spare rather than exactly on its edge.
+  Measured in Chrome, a `min-width` query is answered with `window.innerWidth`,
+  which INCLUDES the classic scrollbar: a top-level document reporting
+  innerWidth 1536 and clientWidth 1524 with a scrollbar on screen still matched
+  `(min-width: 1536px)`, and a frame behaved identically. So the scrollbar does
+  not cost a step here. 1900 is nonetheless the safer number, because that is a
+  Chrome behaviour rather than a guarantee, and because window chrome, a docked
+  inspector or an OS scaling remainder can each take a handful of pixels off a
+  nominal 1920. The first step is NOT given the same margin: 1580 would sit
+  thirty pixels off the band that must not move, which is too close to be worth
+  catching the rarer 1600-wide monitor.
+*/
+.app-scale {
+  zoom: 1;
+}
+
+@media (min-width: 1600px) {
+  .app-scale {
+    zoom: 1.1;
+  }
+}
+
+@media (min-width: 1900px) {
+  .app-scale {
+    zoom: 1.2;
+  }
+}
+
+@media (min-width: 2400px) {
+  .app-scale {
+    zoom: 1.3;
+  }
+}
+
+/* The mark blinks.
+
+   Argus Panoptes never closed every eye at once - that is the entire reason he
+   was the watchman - so the one thing this animation must not do is shut the
+   mark. The lid falls over the big central eye only; the two dozen small eyes
+   around it stay open throughout.
+
+   It is a <span> laid over the artwork, not a second image: the logo is a flat
+   PNG with no eyelid to animate. The lid drops from `transform-origin: top`,
+   which reads as a lid closing because that is geometrically what it is.
+
+   Six seconds of nothing, then a fifth of a second of blink. Faster reads as a
+   spinner and pulls the eye off the board, which is the whole cost of having an
+   animation on a page whose job is a table of numbers.
+
+   The geometry is measured against OUR copy of the mark, not inherited. The
+   sibling Argus site uses the untrimmed logo and puts the lid at 24%/29%/52%;
+   ours is trimmed to the opaque bounding box for the icon slots, so the same
+   numbers leave the eye's white corners poking out either side. Rendered and
+   compared: 20%/26% at 60%x38% is what actually covers it. */
+@keyframes argus-blink {
+  0%,
+  94% {
+    transform: scaleY(0);
+  }
+  96.5% {
+    transform: scaleY(1);
+  }
+  99%,
+  100% {
+    transform: scaleY(0);
+  }
+}
+
+.argus-lid {
+  transform-origin: top center;
+  transform: scaleY(0);
+  animation: argus-blink 6.6s infinite;
+  /* Sampled off our own artwork (#07090a just above the eye) rather than copied,
+     so a closed lid disappears into the sphere instead of reading as a dark
+     rectangle sitting on it. It stays this literal in BOTH themes and is not a
+     token candidate: it tracks the MARK, not the page, so tying it to `page` or
+     `card` would make the lid a dark slab floating on the eye the moment the
+     page went white.
+
+     Which means it is coupled to whatever Nav.tsx does to the logo. Contract
+     rule 5 lets the mark take a light treatment, and if it gets one - a reduced
+     opacity, a swapped asset - the lid needs the same multiplier applied here or
+     the blink will darken a faded eye. Nothing in this file can detect that. */
+  background: #07090a;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Set explicitly, not left to a zeroed duration: the first keyframe here is
+     scaleY(0), so freezing happens to hide the lid, but had the keyframes been
+     written the other way round, asking for less motion would have welded the
+     eye shut. */
+  .argus-lid {
+    animation: none;
+    transform: scaleY(0);
+  }
+}
+
+/*
+  The ground.
+
+  This was a full-bleed storm photograph - cloud and grey lightning down both
+  margins, fixed so the page scrolled over the weather. It was the last of the
+  flood: the ark went from the hero, the palette went violet, and a grey
+  lightning bolt stayed behind in the margin of both, off-palette and telling
+  the wrong story.
+
+  It also competed for the one thing the page can only do once. The hero is now
+  the single source of light in the composition, and a lit backdrop behind it
+  means neither reads as lit.
+
+  What is left is a barely-perceptible violet wash rising from the bottom, so
+  the ground is not dead flat and picks up the hero rather than arguing with it.
+  Fixed and pointer-events none for the same reasons as before: it must never
+  sit above content and must never eat a click.
+
+  The scrims are stated in `--page-rgb` rather than in the dark hex they used to
+  carry, which makes them white on a light ground for free - they were always
+  "the page colour, pulled over the image", and now they say so.
+
+  In light the whole layer is turned down by `--bg-art` instead of being
+  recoloured, per contract rule 5 and the no-inversion rule. It is a single
+  `opacity` on the pseudo-element, which is safe here only because the layer's
+  own base colour is `page` and the surface behind it is `body`, also `page`:
+  fading toward transparent reveals the identical colour, so nothing shows
+  through and no seam appears. At 0.14 the margins keep about six percent of a
+  dark image over white, a faint cool texture at the edges, and the centre goes
+  to the page colour. The image is NOT dimmed halfway and left as a grey smear,
+  which is the failure rule 5 names. Value chosen by arithmetic on the layer
+  stack, not by looking at it - nobody has viewed the light page yet.
 */
 body::before {
   content: "";
@@ -29,19 +403,25 @@ body::before {
   inset: 0;
   z-index: -1;
   pointer-events: none;
+  opacity: var(--bg-art);
   background:
-    linear-gradient(
-      to bottom,
-      rgba(16, 19, 24, 0.82) 0%,
-      rgba(16, 19, 24, 0.62) 22%,
-      rgba(16, 19, 24, 0.88) 58%,
-      #101318 88%
+    /* The scrim, over the image. Two jobs: hold the navbar's contrast at the
+       top, and keep the filaments to the MARGINS by darkening the middle where
+       content sits. Kept in CSS rather than baked into the JPEG so the balance
+       can be nudged without regenerating the asset. */
+    radial-gradient(
+      75% 55% at 50% 45%,
+      rgb(var(--page-rgb) / 0.94) 0%,
+      rgb(var(--page-rgb) / 0.86) 55%,
+      rgb(var(--page-rgb) / 0.55) 100%
     ),
-    url("/brand/ark-storm.jpg") center top / cover no-repeat;
+    linear-gradient(to bottom, rgb(var(--page-rgb) / 0.9) 0%, rgb(var(--page-rgb) / 0.35) 18%),
+    var(--bg-art-url) center center / cover no-repeat,
+    var(--page);
 }
 
-/* The one component the brand actually hangs on. Gold fill on a dark track,
-   used for bonding-curve progress (BOARDING) and reused verbatim for the
+/* The one component the brand actually hangs on. Accent fill on a recessed
+   track, used for bonding-curve progress (BOARDING) and reused verbatim for the
    next-liquidation bar on the token page. */
-.ark-bar { height: 3px; background: #1B1E24; border-radius: 2px; overflow: hidden; }
-.ark-bar > i { display: block; height: 100%; background: #C89848; }
+.ark-bar { height: 3px; background: var(--bar-track); border-radius: 2px; overflow: hidden; }
+.ark-bar > i { display: block; height: 100%; background: var(--gold); }

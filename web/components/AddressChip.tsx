@@ -30,23 +30,28 @@ export function AddressChip({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-300 ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-lg border border-[#D5E0E7] bg-[#F4F6F8] px-2 py-1 font-mono text-xs text-[#41464C] ${className}`}
     >
       <span>{shortAddress(address)}</span>
       <button
         type="button"
         onClick={copy}
-        className="text-neutral-500 transition-colors hover:text-amber-500"
+        className="text-[#41464C] transition-colors hover:text-[#664C88]"
         title="Copy address"
       >
-        {copied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+        {/* Arc's palette has no green, so the copied tick is validator-blue. */}
+        {copied ? (
+          <Check className="h-3.5 w-3.5 text-[#2F578C]" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" />
+        )}
       </button>
       {explorer && (
         <a
           href={explorer}
           target="_blank"
           rel="noreferrer"
-          className="text-neutral-500 transition-colors hover:text-amber-500"
+          className="text-[#41464C] transition-colors hover:text-[#664C88]"
           title="View on explorer"
         >
           <ExternalLink className="h-3.5 w-3.5" />

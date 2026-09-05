@@ -10,7 +10,7 @@ import {
     IUniswapV3Factory,
     IUniswapV3Pool
 } from "../../src/interfaces/IUniswapV3.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {Arc} from "./Arc.sol";
 import {ArcBlocklistShim, ArcNativeUsdcShim, ArcPrecompiles, MockToken, RawPoolSwapper} from "./Fixtures.sol";
@@ -49,7 +49,7 @@ interface IUniversalRouter {
 }
 
 /// @title ArcPoolFixture
-/// @notice Base for every Ark fork test: a real Uniswap v3 pool against real
+/// @notice Base for every Argus fork test: a real Uniswap v3 pool against real
 ///         Arc USDC, plus buy/sell helpers over all three routing paths §10
 ///         requires.
 ///
@@ -231,7 +231,7 @@ abstract contract ArcPoolFixture is Test {
 
     /// @notice Give `who` USDC, denominated the 6dp way people think in.
     function fundUsdc6(address who, uint256 amountUsdc6) internal {
-        vm.deal(who, ArkUnits.toNative18(amountUsdc6));
+        vm.deal(who, ArgusUnits.toNative18(amountUsdc6));
     }
 
     /// @notice Give `who` USDC, denominated in native wei.
@@ -240,7 +240,7 @@ abstract contract ArcPoolFixture is Test {
     ///      by construction, and then every later assertion of that invariant is
     ///      testing the fixture's sloppiness rather than the contract.
     function fundNative18(address who, uint256 amountNative18) internal {
-        require(ArkUnits.isRepresentable(amountNative18), "ArcPoolFixture: not a 1e12 multiple");
+        require(ArgusUnits.isRepresentable(amountNative18), "ArcPoolFixture: not a 1e12 multiple");
         vm.deal(who, amountNative18);
     }
 
@@ -252,8 +252,8 @@ abstract contract ArcPoolFixture is Test {
     function assertDecimalViewsAgree(address who) internal view {
         uint256 native18 = who.balance;
         uint256 usdc6 = IERC20(Arc.USDC).balanceOf(who);
-        assertEq(native18, usdc6 * ArkUnits.SCALE, "native/erc20 views disagree");
-        assertEq(ArkUnits.toUsdc6(native18), usdc6, "toUsdc6 disagrees");
+        assertEq(native18, usdc6 * ArgusUnits.SCALE, "native/erc20 views disagree");
+        assertEq(ArgusUnits.toUsdc6(native18), usdc6, "toUsdc6 disagrees");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -557,7 +557,7 @@ abstract contract ArcPoolFixture is Test {
 
     /// @notice Buy straight off the pool, no router in the path.
     /// @dev `swapper` must already hold `usdcIn6`. This is the shape
-    ///      `ArkTaxToken.swapBack()` takes, so it is the path that matters most
+    ///      `ArgusTaxToken.swapBack()` takes, so it is the path that matters most
     ///      even though it is the one no user will ever take.
     function buyViaRawPool(
         address pool,

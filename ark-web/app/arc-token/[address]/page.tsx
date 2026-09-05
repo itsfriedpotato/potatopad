@@ -4,10 +4,13 @@ import {cache} from "react";
 import Link from "next/link";
 import type {Metadata} from "next";
 
-import {IndexAge} from "@/components/IndexAge";
+import {AdvancedChart} from "@/components/AdvancedChart";
+import {HolderTable} from "@/components/HolderTable";
+import {TradeFeed} from "@/components/TradeFeed";
+import {LiveMarketCap, LiveTokenPrice} from "@/components/ArcTokenLive";
 import {OffChainSeal} from "@/components/OffChainSeal";
 import {TokenAvatar} from "@/components/TokenAvatar";
-import {formatCompactUsd, formatTokenPrice, formatUsd} from "@/lib/arc";
+import {formatCompactUsd, formatUsd} from "@/lib/arc";
 import {CopyAddress} from "@/app/token/[address]/CopyAddress";
 import {SwapPanel} from "./SwapPanel";
 
@@ -29,8 +32,16 @@ import {SwapPanel} from "./SwapPanel";
  * actually stand behind. Every departure below says which slot it is standing
  * in and why the original could not be copied.
  *
- * Everything here comes from public/arc-tokens.json, the periodic chain scan.
- * No chain reads happen at request time.
+ * THE RENDER comes entirely from public/arc-tokens.json, the periodic chain
+ * scan, and makes no chain read of its own. That scan is manual and slow, so
+ * this page was routinely serving figures four days old under a red "stale"
+ * flag, which was honest and not much use. Price and market cap are now
+ * corrected in the browser from /api/live-prices - the same shared cursor
+ * /tokens already polls, so the correction costs the chain nothing this site was
+ * not already spending. Liquidity, 24h volume and the whole token LIST still
+ * come from the snapshot and still go stale with it; see components/ArcTokenLive
+ * for why those three could not travel with the other two, and the note under
+ * the stats grid for where a reader is told.
  * ------------------------------------------------------------------------- */
 
 /// No generateStaticParams on purpose. Baking a page per indexed token, 544 of
@@ -77,6 +88,11 @@ type ArcToken = {
   /// until then the stats row is one narrower. Absent is never rendered as
   /// zero, which would be a measurement nobody took.
   volume24hUsdc6?: string;
+  /// Prices the pool actually printed, replayed from Uniswap Swap events over
+  /// the last seven days. Optional and usually absent: only about 26 pools trade
+  /// chain-wide in a given 10,000-block window, so most tokens genuinely have
+  /// nothing to plot and the chart renders its empty state rather than a line.
+  priceSeries?: {t: number; p: string}[];
   /// Optional, and permanently so: only about two thirds of indexed tokens
   /// expose any metadata at all. The page has to look finished without these,
   /// not degraded.
@@ -208,19 +224,22 @@ const LINK_FIELDS = [
 /* --------------------------------- pieces --------------------------------- */
 
 function Eyebrow({children}: {children: React.ReactNode}) {
-  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold-lo">{children}</span>;
+  return <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{children}</span>;
 }
 
-/// min-w-0 and break-words apply to every stat in the row, and are here BECAUSE
-/// of one of them: Supply, the only value carrying a deployer-chosen ticker. The
-/// rest are short formatted numbers, so the classes do nothing to them.
+/// min-w-0 and break-words apply to every stat in the row.
 ///
-/// A grid item defaults to min-width:auto and so refuses to shrink below its
-/// longest unbreakable run. Today's index holds a 20-character symbol ("USDC is
-/// for everyone" happens to have spaces, but nothing stops the next one being 20
-/// solid characters), and without these the stat pushes the card wider than a
-/// phone viewport and the whole page scrolls sideways.
-function Stat({label, value}: {label: string; value: string}) {
+/// They were added for Supply, which used to carry the token's ticker and so
+/// could hold a 20-character unbreakable run from a deployer-chosen symbol. That
+/// ticker is gone and every value here is now a short formatted number, so these
+/// classes currently do nothing.
+///
+/// They stay anyway, because the failure they prevent is bad and silent: a grid
+/// item defaults to min-width:auto and refuses to shrink below its longest
+/// unbreakable run, so one long value pushes the card past a phone viewport and
+/// the whole page scrolls sideways. The next stat added here gets that for free
+/// rather than rediscovering it on a phone.
+function Stat({label, value}: {label: string; value: React.ReactNode}) {
   return (
     <div className="min-w-0">
       <Eyebrow>{label}</Eyebrow>
@@ -265,12 +284,12 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
     // never asked for.
     return isAddress(address)
       ? {
-          title: "Token not in the index · The Ark",
+          title: "Token not in the index · Argus",
           description: "This address has no entry in the Arc token index.",
           robots,
         }
       : {
-          title: "Not an address · The Ark",
+          title: "Not an address · Argus",
           description: "That is not a contract address on Arc.",
           robots,
         };
@@ -281,10 +300,10 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
   return {
     // Plenty of Arc tokens name themselves after their ticker, and
     // "Architects ($Architects)" reads as a bug rather than a title.
-    title: `${name === symbol ? name : `${name} ($${symbol})`} · Arc token · The Ark`,
+    title: `${name === symbol ? name : `${name} ($${symbol})`} · Arc token · Argus`,
     description:
       cleanText(token.description, 155) ??
-      `${name} on Arc. Price, market cap, liquidity and Uniswap v3 pool, from the Ark token index.`,
+      `${name} on Arc. Price, market cap, liquidity and Uniswap v3 pool, from the Argus token index.`,
   };
 }
 
@@ -358,7 +377,7 @@ function Rebuilding() {
       <h1 className="font-display text-[34px] leading-tight text-bone">Arc token</h1>
       {/* Never print our own build step at a visitor. The index is ours to
           produce, and if it is missing that is our problem. */}
-      <p className="mt-6 max-w-[68ch] rounded-[8px] border border-line bg-[#1B1E24] px-5 py-4 text-[13px] text-muted">
+      <p className="mt-6 max-w-[68ch] rounded-[8px] border border-line bg-[var(--surface-2)] px-5 py-4 text-[13px] text-muted">
         The index is being rebuilt. Check back shortly.
       </p>
     </main>
@@ -395,10 +414,20 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
   // and volume slots in as a fifth the day the indexer emits it.
   const volume24h = optionalUsdc6(token.volume24hUsdc6);
   const stats = [
-    {label: "Market cap", value: formatCompactUsd(BigInt(token.marketCapUsdc6))},
+    // The one figure in this row that moves with the price above, and it has to:
+    // a cap is that price against the supply two stats along, so a reader can
+    // multiply, and a live price beside a snapshot cap would not survive the
+    // check. The other three genuinely are as of the index pass and the note
+    // under the grid says so.
+    {
+      label: "Market cap",
+      value: <LiveMarketCap token={token.address} indexCapUsdc6={token.marketCapUsdc6} />,
+    },
     ...(volume24h === null ? [] : [{label: "24h volume", value: formatCompactUsd(volume24h)}]),
     {label: "Liquidity", value: formatCompactUsd(BigInt(token.liquidityUsdc6))},
-    {label: "Supply", value: supply ? `${supply} ${symbol}` : "Unknown"},
+    // The ticker is not repeated here. It is already in the page title, the
+    // header and the trade panel, and "1B" answers the question the label asks.
+    {label: "Supply", value: supply ?? "Unknown"},
     {label: "Fee tier", value: formatFee(token.fee)},
   ];
 
@@ -438,23 +467,19 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
         <div className="ml-auto flex items-center gap-8">
           <div className="text-right">
             <Eyebrow>Price</Eyebrow>
-            {/* formatTokenPrice, never PriceChart's formatPrice. They take
-                different scales - 1e24 here, 1e18 there - and feeding this
-                value to that one renders a $0.002 token as $2,026.61. */}
-            <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
-              {formatTokenPrice(token.priceUsdc6X18)}
-            </p>
-            {/* Every number on this page is as of one block. Saying so next to
-                the largest of them keeps the whole page honest at a glance. */}
-            <p className="mt-2 text-[11px] text-muted/70">
-              block {Number(index.generatedAtBlock).toLocaleString("en-US")}
-              {index.generatedAt ? (
-                <>
-                  {" · "}
-                  <IndexAge iso={index.generatedAt} />
-                </>
-              ) : null}
-            </p>
+            {/* The figure and the line under it are ONE component rather than
+                two, because they are one claim. The price can come from the
+                snapshot or from a replayed swap, and a qualifier rendered
+                somewhere else is exactly how the wrong one of those ends up
+                wearing the other's label. The snapshot's own block and age are
+                passed in as the fallback the component reaches for when the live
+                layer has nothing to say about this pool. */}
+            <LiveTokenPrice
+              token={token.address}
+              indexPriceX18={token.priceUsdc6X18}
+              indexBlock={Number(index.generatedAtBlock)}
+              generatedAt={index.generatedAt}
+            />
           </div>
 
           {/* The slot the Ark token page fills with GRADUATED. Leaving it empty
@@ -478,7 +503,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
                 more words than the stamp has room for, because "off-chain"
                 alone can be read as "not on a blockchain", which is false. */}
             <span className="sr-only">
-              Off-chain. The Ark did not launch this token; we indexed it from the chain.
+              Off-chain. Argus did not launch this token; we indexed it from the chain.
             </span>
           </div>
         </div>
@@ -487,30 +512,35 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
       <div className="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid gap-6">
           <Card>
-            <div className="mb-5 flex items-baseline justify-between gap-4">
-              <h2 className="font-display text-[19px] leading-none text-bone">Price</h2>
-              {/* The Ark page's eyebrow here reads "Last 24 hours". Ours has to
-                  describe a single sample, not a window. */}
-              <Eyebrow>One price per scan</Eyebrow>
-            </div>
-            {/* The chart's slot, kept and left honestly empty. No indexer covers
-                Arc and our own scan records one price per pass, so there is a
-                single observation and a line through one point is a line we
-                invented. The Ark page's chart is fed a hardcoded series at the
-                top of its file, which is exactly what must not be copied here.
+            <h2 className="mb-5 font-display text-[19px] leading-none text-bone">Price</h2>
+              {/* A real chart now, replayed from Uniswap Swap events. Every v3 Swap
+                  carries sqrtPriceX96, the pool price immediately after that trade, so
+                  seven days of logs reconstruct prices that genuinely traded. Verified
+                  exact: the last Swap's price equals the pool's live slot0 to the digit.
+              
+                  This slot used to say "no price history to chart", and that was true of
+                  the INDEX, which records one price per pass. It was never true of the
+                  chain. The component still renders the honest empty state for a token
+                  that has not traded, which is most of them.
+              
+                  GMGN is linked rather than embedded: it does index Arc, unlike
+                  GeckoTerminal, but sends x-frame-options SAMEORIGIN, so an iframe from
+                  here renders nothing. That header is enforced by the visitor's browser,
+                  which is why no amount of server-side work changes it.
 
-                min-h is eyeballed at roughly the height that chart occupies at
-                this column width, not derived from it. */}
-            <div className="grid min-h-[240px] place-items-center rounded-[8px] border border-line bg-[#1B1E24] px-6 py-10 text-center">
-              <div>
-                <p className="text-[15px] text-bone">No price history to chart</p>
-                <p className="mx-auto mt-2.5 max-w-[46ch] text-[13px] leading-relaxed text-muted">
-                  The index is a periodic scan and records one price per pass, so this token has
-                  exactly one observation. A chart drawn from it would be drawing prices that
-                  never traded.
-                </p>
-              </div>
-            </div>
+                  AdvancedChart is a strict superset of the PriceSeriesChart that used to
+                  sit here, taking the same props plus the address. It asks /api/candles
+                  first and only mounts the TradingView library when that token actually
+                  has candles; on 404, on an unreadable answer, and on the common case of
+                  a token that has not traded, it renders exactly the component this line
+                  replaced. So the 26MB library is never fetched on a page that would have
+                  nothing to draw with it, and the empty state stays the honest one. */}
+              <AdvancedChart
+                token={token.address}
+                points={token.priceSeries ?? []}
+                symbol={symbol}
+                explorerUrl={`https://gmgn.ai/arc/token/${token.address}`}
+              />
           </Card>
 
           <Card>
@@ -530,14 +560,27 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
             {/* Attached to the stats, not to the chart slot it used to share,
                 because what it qualifies is the largest number in this row: a
                 cap taken against the whole supply rather than against anything
-                that has traded. */}
+                that has traded.
+
+                The second sentence is the one that has to keep being said now
+                that the price and the cap follow swaps. Making those two live
+                and saying nothing about the rest would be a net LOSS of honesty:
+                the header's red "stale" flag used to cover the whole page, and
+                the moment it stops appearing, liquidity and volume are the
+                figures still sitting on a four-day-old snapshot with nothing on
+                screen admitting it. Neither can travel with the price - see
+                components/ArcTokenLive - so they are named instead. */}
             <p className="mt-7 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
               Market cap is that one price against the full supply, which counts tokens that may
-              never have moved. Liquidity is the USDC sitting in the pool below.
+              never have moved. Liquidity is the USDC sitting in the pool below. Price and market
+              cap follow swaps as they land, but {volume24h === null ? "liquidity is" : "liquidity and volume are"} read
+              only by the index pass, so {volume24h === null ? "it is" : "they are"} as of block{" "}
+              {Number(index.generatedAtBlock).toLocaleString("en-US")} and do not move until it runs
+              again.
             </p>
           </Card>
 
-          {/* The Ark page's third row: a half-width card, with room beside it.
+          {/* Argus page's third row: a half-width card, with room beside it.
               Here the neighbour appears only when the token brought its own
               copy, and only about a third of the index carries one. So the
               common case is Pool sitting alone at half width, which is where
@@ -613,10 +656,30 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
               where it is spelled out, next to the only control that looks like
               it might act on the reader's money. */}
           <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
-            Indexed from the chain. The Ark did not launch this token, does not hold its keys and
+            Indexed from the chain. Argus did not launch this token, does not hold its keys and
             has not reviewed it.
           </p>
         </aside>
+      </div>
+
+      {/* Full width, BELOW the grid rather than inside the sidebar. Both of
+          these are tables: the feed carries six columns and the holder list
+          three, and neither survives the sidebar's width. They also answer a
+          different question from the panel above, which is "should I trade
+          this" rather than "what is this", so they read better as the thing you
+          scroll to than as something competing with the chart. */}
+      {/* The report card sits ABOVE the feed and the holder list, because it
+          answers "what is this and can it take my money" and those two answer
+          "what is it doing". A reader who is about to buy needs the first
+          question settled first. It is full width rather than in the aside for
+          the same reason the tables are: its rows are sentences, not figures,
+          and they do not survive a 380px column. */}
+      <div className="mt-6">
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_380px]">
+        <TradeFeed token={token.address} symbol={symbol} />
+        <HolderTable token={token.address} symbol={symbol} />
       </div>
     </main>
   );

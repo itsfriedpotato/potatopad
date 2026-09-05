@@ -58,16 +58,16 @@ export function FeePreview({ graph }: { graph: Graph | null }) {
   const last = samples[samples.length - 1]?.fee ?? 0;
 
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#17130f] p-3">
+    <div className="card-level-1 rounded-xl p-3">
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#A8A29E]">What traders pay</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#41464C]">What traders pay</span>
         <div className="flex gap-1">
           {AXES.map((a) => (
             <button
               key={a.id}
               onClick={() => setAxis(a.id)}
               className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${
-                axis === a.id ? "bg-amber-500 text-[#0C0A09]" : "bg-[#241c14] text-[#A8A29E] hover:text-[#E8E1DF]"
+                axis === a.id ? "bg-[#664C88] text-[#FFFFFF]" : "card text-[#41464C] hover:text-[#1B3158]"
               }`}
             >
               {a.label}
@@ -77,7 +77,7 @@ export function FeePreview({ graph }: { graph: Graph | null }) {
       </div>
 
       {samples.length === 0 ? (
-        <div className="flex h-[132px] items-center justify-center rounded-lg border border-dashed border-[#2a2119] text-[11px] text-[#57534E]">
+        <div className="flex h-[132px] items-center justify-center rounded-lg border border-dashed border-[color:var(--rule)] text-[11px] text-[#41464C]">
           Wire up a Set Swap Fee block to see the curve.
         </div>
       ) : (
@@ -90,7 +90,7 @@ export function FeePreview({ graph }: { graph: Graph | null }) {
                 y1={H - (MAX_FEE_PIPS / top) * H}
                 x2={W}
                 y2={H - (MAX_FEE_PIPS / top) * H}
-                stroke="#57534E"
+                stroke="#41464C"
                 strokeWidth={1}
                 strokeDasharray="4 4"
               />
@@ -106,19 +106,21 @@ export function FeePreview({ graph }: { graph: Graph | null }) {
                   width={Math.max(1, bw - 1.5)}
                   height={h}
                   rx={1.5}
-                  fill={s.fee >= MAX_FEE_PIPS ? "#F59E0B" : "#2DD4BF"}
-                  opacity={0.55 + 0.45 * (s.fee / top)}
+                  fill={s.fee >= MAX_FEE_PIPS ? "#664C88" : "#2F578C"}
+                  opacity={0.75 + 0.25 * (s.fee / top)}
                 />
               );
             })}
           </svg>
 
-          <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums text-[#78716C]">
-            <span>
+          {/* Mono is for the figures only. The axis name in the middle is a
+              phrase, and setting it in Space Mono makes it read as data. */}
+          <div className="mt-2 flex items-center justify-between text-[10px] text-[#41464C]">
+            <span className="font-mono tabular-nums">
               {pipsToPct(first).toFixed(2)}% {axis === "direction" ? "buying" : "at start"}
             </span>
-            <span className="text-[#57534E]">{spec.unit}</span>
-            <span>
+            <span>{spec.unit}</span>
+            <span className="font-mono tabular-nums">
               {pipsToPct(last).toFixed(2)}% {axis === "direction" ? "selling" : `at ${spec.max.toLocaleString()}`}
             </span>
           </div>

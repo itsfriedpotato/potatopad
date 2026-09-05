@@ -22,11 +22,14 @@ import { formatLive, useLiveValues } from "./liveValues";
 
 const KIND_STYLE: Record<string, { bar: string; pin: string; chip: string; label: string }> = {
   // Colour carries meaning: where values come from, what reshapes them, what
-  // takes effect, and which ones can cost a trader money.
-  input: { bar: "bg-teal-400", pin: "!bg-teal-400", chip: "bg-teal-400/10 text-teal-300", label: "Input" },
-  transform: { bar: "bg-[#A8A29E]", pin: "!bg-[#A8A29E]", chip: "bg-[#8A8079]/15 text-[#C7C0B8]", label: "Shape" },
-  action: { bar: "bg-amber-500", pin: "!bg-amber-500", chip: "bg-amber-500/10 text-amber-300", label: "Result" },
-  dangerous: { bar: "bg-red-400", pin: "!bg-red-400", chip: "bg-red-500/15 text-red-300", label: "Powerful" },
+  // takes effect, and which ones can cost a trader money. Every chip colour here
+  // is one of Arc's text-safe values on white, because the chip is a WORD, not a
+  // mark. The fill behind it is always the one panel tint the palette has: the
+  // colour that groups is the ink, not a family of invented pastel boxes.
+  input: { bar: "bg-[#2F578C]", pin: "!bg-[#2F578C]", chip: "bg-[#FFFFFF] text-[#2F578C]", label: "Input" },
+  transform: { bar: "bg-[#41464C]", pin: "!bg-[#41464C]", chip: "bg-[#FFFFFF] text-[#41464C]", label: "Shape" },
+  action: { bar: "bg-[#664C88]", pin: "!bg-[#664C88]", chip: "bg-[#FFFFFF] text-[#664C88]", label: "Result" },
+  dangerous: { bar: "bg-notable", pin: "!bg-notable", chip: "bg-[#FFFFFF] text-notable", label: "Powerful" },
 };
 
 export function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeType>) {
@@ -57,26 +60,28 @@ export function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeType>) 
 
   return (
     <div
-      className={`relative w-[224px] rounded-xl border bg-[#17130f] shadow-[0_4px_20px_rgba(0,0,0,0.55)] transition-colors ${
-        selected ? "border-amber-500" : "border-[#2a2119]"
+      // No shadow. Depth on this page is a 1px rule and the panel tint, and a
+      // block that floats off the canvas on a drop shadow was drawn for black.
+      className={`relative w-[224px] rounded-xl border bg-[#F4F6F8] transition-colors ${
+        selected ? "border-[#664C88]" : "border-[color:var(--rule)]"
       }`}
     >
       <div className={`h-[3px] w-full rounded-t-[10px] ${style.bar}`} />
 
       <div className="px-3 pb-2 pt-2.5">
         <div className="flex items-start justify-between gap-2">
-          <span className="text-[13px] font-bold leading-tight text-[#E8E1DF]">{spec.label}</span>
+          <span className="text-[13px] font-bold leading-tight text-[#1B3158]">{spec.label}</span>
           <span
             className={`mt-[1px] shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${style.chip}`}
           >
             {style.label}
           </span>
         </div>
-        <p className="mt-1 text-[10px] leading-snug text-[#78716C]">{spec.blurb}</p>
+        <p className="mt-1 text-[10px] leading-snug text-[#41464C]">{spec.blurb}</p>
       </div>
 
       {spec.params.length > 0 && (
-        <div className="border-t border-[#221b14] px-3 py-2">
+        <div className="border-t border-[color:var(--rule)] px-3 py-2">
           {spec.params.map((param, i) => (
             <ParamRow
               key={i}
@@ -98,10 +103,10 @@ export function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeType>) 
           <Handle
             type="source"
             position={Position.Right}
-            className={`!h-3.5 !w-3.5 !border-2 !border-[#0C0A09] !transition-transform hover:!scale-125 ${style.pin}`}
+            className={`!h-3.5 !w-3.5 !border-2 !border-[#FFFFFF] !transition-transform hover:!scale-125 ${style.pin}`}
             style={{ right: -8, top: 28 }}
           />
-          <span className="pointer-events-none absolute right-[15px] top-[21px] text-[9px] text-[#57534E]">out</span>
+          <span className="pointer-events-none absolute right-[15px] top-[21px] text-[9px] text-[#41464C]">out</span>
         </>
       )}
     </div>
@@ -153,18 +158,18 @@ function ParamRow({
         type="target"
         id={paramHandle(index)}
         position={Position.Left}
-        className={`!h-3.5 !w-3.5 !border-2 !border-[#0C0A09] !transition-transform hover:!scale-125 ${
-          wired ? "!bg-teal-300" : "!bg-[#57534E]"
+        className={`!h-3.5 !w-3.5 !border-2 !border-[#FFFFFF] !transition-transform hover:!scale-125 ${
+          wired ? "!bg-[#2F578C]" : "!bg-[#41464C]"
         }`}
         style={{ left: -20 }}
       />
-      <span className="w-[66px] shrink-0 truncate text-[10px] text-[#8A8079]" title={name}>
+      <span className="w-[66px] shrink-0 truncate text-[10px] text-[#41464C]" title={name}>
         {name}
       </span>
       <div className="relative min-w-0 flex-1">
         {unit === "dest" ? (
           <select
-            className="nodrag w-full rounded border border-[#2a2119] bg-[#0C0A09] px-1 py-[3px] text-right text-[10px] text-[#E8E1DF] outline-none focus:border-amber-500/60"
+            className="nodrag w-full card rounded px-1 py-[3px] text-right text-[10px] text-[#1B3158] outline-none focus:border-[#2F578C]"
             value={value || "0"}
             disabled={wired}
             onChange={(e) => update(e.target.value)}
@@ -183,10 +188,10 @@ function ParamRow({
               suffix ? (suffix.length > 2 ? "pr-[38px]" : "pr-[20px]") : "pr-1.5"
             } ${
               wired
-                ? "cursor-not-allowed border-[#221b14] bg-[#221b14] text-teal-300/80"
-                : "border-[#2a2119] bg-[#0C0A09] text-[#E8E1DF] focus:border-amber-500/60"
+                ? "cursor-not-allowed border-[color:var(--rule)] bg-[#F4F6F8] text-[#2F578C]"
+                : "border-[color:var(--rule)] bg-[#FFFFFF] text-[#1B3158] focus:border-[#2F578C]"
             }`}
-            value={wired ? (live ?? "—") : value}
+            value={wired ? (live ?? "-") : value}
             disabled={wired}
             title={wired ? "This value comes from the wire. Unplug it to type your own." : undefined}
             inputMode="decimal"
@@ -195,7 +200,7 @@ function ParamRow({
           />
         )}
         {suffix && unit !== "dest" && (
-          <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-[#57534E]">
+          <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-[#41464C]">
             {suffix}
           </span>
         )}

@@ -73,7 +73,7 @@ export default function FeedbackPage() {
             {isAdminUser && (
               <Link
                 href="/feedback/admin"
-                className="flex items-center gap-1.5 rounded-lg border border-[#CCFF00]/30 bg-[#CCFF00]/5 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#CCFF00] transition-colors hover:bg-[#CCFF00]/10"
+                className="flex items-center gap-1.5 rounded-lg border border-[#664C88]/30 bg-[#664C88]/5 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#664C88] transition-colors hover:bg-[#664C88]/10"
               >
                 <ShieldCheck className="h-3.5 w-3.5" /> Admin
               </Link>
@@ -85,8 +85,8 @@ export default function FeedbackPage() {
               title={canPost ? "" : eligibility?.reason ?? "Hold $50 of a listed token for a day to post"}
               className={`flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold uppercase tracking-widest transition-all ${
                 canPost
-                  ? "bg-amber-500 text-neutral-950 shadow-[0_0_15px_rgba(217,119,6,0.15)] hover:bg-amber-400"
-                  : "cursor-not-allowed border border-neutral-800 bg-neutral-900 text-neutral-600"
+                  ? "bg-amber-500 text-neutral-950 hover:bg-amber-400"
+                  : "cursor-not-allowed border border-neutral-700 bg-neutral-900 text-neutral-400 opacity-70"
               }`}
             >
               <Plus className="h-4 w-4" /> New Proposal
@@ -103,7 +103,7 @@ export default function FeedbackPage() {
                 type="button"
                 onClick={() => setTab(t)}
                 className={`rounded-md px-4 py-1.5 font-bold uppercase transition-all ${
-                  tab === t ? "bg-neutral-800 text-white" : "text-neutral-500 hover:text-neutral-300"
+                  tab === t ? "bg-neutral-800 text-neutral-100" : "text-neutral-500 hover:text-neutral-100"
                 }`}
               >
                 {t}
@@ -204,7 +204,7 @@ function ProposalRow({
           className={`flex w-full flex-col items-center justify-center rounded-lg border py-2.5 transition-all ${
             post.hasVoted
               ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
-              : "border-neutral-800 bg-neutral-900 text-neutral-500 enabled:hover:border-neutral-600 enabled:hover:text-white"
+              : "border-neutral-800 bg-neutral-900 text-neutral-500 enabled:hover:border-neutral-500 enabled:hover:text-neutral-100"
           } ${!canVote || voting ? "cursor-not-allowed opacity-70" : ""}`}
         >
           <ChevronUp className="mb-0.5 h-5 w-5" strokeWidth={post.hasVoted ? 3 : 2} />
@@ -216,13 +216,13 @@ function ProposalRow({
         <div className="mb-1 flex items-start justify-between gap-4">
           <h3 className="truncate text-base font-bold text-neutral-100">{post.title}</h3>
           {post.status === "adopted" && (
-            <span className="flex shrink-0 items-center gap-1 rounded border border-[#CCFF00]/20 bg-[#CCFF00]/5 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#CCFF00]">
+            <span className="flex shrink-0 items-center gap-1 rounded border border-[#664C88]/20 bg-[#664C88]/5 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#664C88]">
               <Check className="h-3 w-3" /> Adopted
             </span>
           )}
         </div>
         <p className="line-clamp-2 pr-8 text-xs leading-relaxed text-neutral-500">{post.body}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-neutral-900/40 pt-3 font-mono text-[10px] uppercase tracking-wider text-neutral-600">
+        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-neutral-900/40 pt-3 text-micro uppercase text-neutral-400">
           <span className="rounded border border-amber-900/30 bg-amber-500/5 px-2 py-0.5 text-amber-500/70">
             {post.category}
           </span>
@@ -257,13 +257,12 @@ function ProposalRow({
 function RewardPot({ rewards }: { rewards: RewardsInfo | null }) {
   const pot = rewards?.potUsd ?? 50;
   return (
-    <div className="relative overflow-hidden rounded-xl border border-amber-900/30 bg-gradient-to-br from-[#181405] to-neutral-950 p-5 shadow-[inset_0_1px_1px_rgba(217,119,6,0.05)]">
-      <div className="pointer-events-none absolute right-0 top-0 h-32 w-32 rounded-full bg-amber-500/10 blur-[50px]" />
+    <div className="rule-attention relative overflow-hidden rounded bg-[color:var(--panel)] py-5 pr-5">
       <div className="relative z-10">
-        <h3 className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-amber-500">
+        <h3 className="mb-1 text-micro font-medium uppercase text-[color:var(--ink)]">
           Weekly Reward Pot
         </h3>
-        <div className="text-2xl font-bold tracking-tight tabular-nums text-white">
+        <div className="font-display text-figure tabular-nums text-neutral-100">
           ${pot} <span className="text-base font-normal text-neutral-500">/ week</span>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-neutral-400">
@@ -271,7 +270,7 @@ function RewardPot({ rewards }: { rewards: RewardsInfo | null }) {
           are paid out, curated to keep it safe from vote-farming.
         </p>
         {rewards?.round && (
-          <div className="mt-4 flex items-center gap-2 border-t border-amber-900/20 pt-4 font-mono text-[10px] text-amber-500/80">
+          <div className="mt-4 flex items-center gap-2 border-t border-neutral-700 pt-4 text-[10px] text-neutral-400">
             <Clock className="h-3.5 w-3.5" /> Round open, closes{" "}
             {new Date(rewards.round.week_end).toLocaleDateString()}
           </div>
@@ -295,7 +294,7 @@ function AccessMatrix({
 
   return (
     <div className="space-y-4 rounded-xl border border-neutral-900 bg-neutral-950 p-5">
-      <h3 className="font-mono text-[10px] font-bold uppercase tracking-widest text-neutral-500">
+      <h3 className="text-micro font-medium uppercase text-neutral-500">
         Access Matrix
       </h3>
       {!connected ? (
@@ -331,7 +330,7 @@ function MatrixRow({ label, ok, okText, badText }: { label: string; ok: boolean;
     <div className="flex items-center justify-between">
       <span className="text-neutral-500">{label}</span>
       {ok ? (
-        <span className="flex items-center gap-1 font-bold text-[#CCFF00]">
+        <span className="flex items-center gap-1 font-bold text-[#664C88]">
           <Check className="h-3 w-3" /> {okText}
         </span>
       ) : (
@@ -400,7 +399,7 @@ function NewProposalModal({ onClose }: { onClose: () => void }) {
           onClick={submit}
           label="Sign & Post"
         />
-        <p className="text-center text-[10px] text-neutral-600">
+        <p className="text-center text-[10px] text-neutral-400">
           You will sign a gasless message to prove wallet ownership. 1 post per wallet per 3 days.
         </p>
       </div>
@@ -427,7 +426,7 @@ function EditModal({ post, onClose }: { post: FeedbackPost; onClose: () => void 
     <ModalShell title="Edit Proposal" onClose={onClose}>
       {done ? (
         <div className="space-y-3 py-4 text-center">
-          <p className="text-sm font-bold text-[#CCFF00]">Edit submitted</p>
+          <p className="text-sm font-bold text-[#664C88]">Edit submitted</p>
           <p className="text-xs text-neutral-400">
             Your changes are pending admin approval. The live post stays as it is until an admin
             approves the edit.
@@ -466,7 +465,7 @@ function EditModal({ post, onClose }: { post: FeedbackPost; onClose: () => void 
             onClick={submit}
             label="Sign & Submit Edit"
           />
-          <p className="text-center text-[10px] text-neutral-600">
+          <p className="text-center text-[10px] text-neutral-400">
             Edits require admin approval before they go live.
           </p>
         </div>
@@ -477,8 +476,8 @@ function EditModal({ post, onClose }: { post: FeedbackPost; onClose: () => void 
 
 function ModalShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm">
-      <div className="mt-16 w-full max-w-lg rounded-2xl border border-neutral-800 bg-neutral-950 p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[rgba(27,49,88,0.28)] p-4">
+      <div className="mt-16 w-full max-w-lg rounded-2xl border border-neutral-700 bg-neutral-950 p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold text-neutral-100">{title}</h2>
           <button type="button" onClick={onClose} className="text-neutral-500 hover:text-neutral-200">

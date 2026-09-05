@@ -1,145 +1,144 @@
 type GraduatedSealProps = {
-  /// Unique per rendered seal. The distress filter and the two text arcs live
-  /// in <defs> and are referenced by id, so two seals on one page with the same
-  /// ids would be invalid markup and would silently share one another's
-  /// geometry the moment the sizes differ. Pass the token address.
-  uid: string;
-  /// Rendered diameter in px. 58 on a board card. The artwork is authored in a
-  /// 100-unit viewBox, so every ratio in here survives a size change and the
-  /// token page can ask for the 96px variant without a second implementation.
-  size?: number;
-  /// Hang the seal off the top-right corner of the nearest positioned ancestor,
-  /// as on a board card.
+  /// Kept for the call sites, and no longer read.
   ///
-  /// Defaults to FALSE, and that default is deliberate. It used to be the only
-  /// behaviour, and absolute positioning with no positioned ancestor does not
-  /// fail visibly: the seal escapes its container and renders somewhere else
-  /// entirely, leaving an empty cell that reads as missing data rather than as a
-  /// layout bug. That cost two debugging sessions, once on the token page and
-  /// once on the launches table. Inline is what two of the three call sites
-  /// want, so inline is the default and the overlap is opt-in.
+  /// The old rubber stamp put a turbulence filter, a mask and two text arcs in
+  /// <defs> and referenced them by id, so every instance needed a unique
+  /// suffix or two seals on one board would silently share geometry. The mark
+  /// below has no <defs> at all: it is two shapes and a `currentColor`. The
+  /// prop stays because removing it would mean editing app/page.tsx and
+  /// app/launches/page.tsx, and because a future variant that does need an id
+  /// should not have to re-thread an identifier through both.
+  uid: string;
+  /// Height of the block this occupies, in px.
+  ///
+  /// NOT the glyph's diameter, which is the change from the stamp. Inline the
+  /// component is a lockup - mark plus label - and `size` is the height it has
+  /// to fill so a graduated row stands exactly as tall as a boarding one; the
+  /// mark itself is drawn at half of it. In `corner` mode there is no label and
+  /// the two are the same thing.
+  ///
+  /// The defaults are set so both call sites print the mark at the SAME 28px:
+  /// launches passes 56 for its 58px-tall status cell, the board card passes
+  /// nothing. That is deliberate. A stamp can be scaled 56 -> 96 and still read;
+  /// a hairline instrument cannot, because its strokes are the one thing that
+  /// must not change weight between two places on the same screen.
+  size?: number;
+  /// Place the mark in the top-right corner of the nearest positioned ancestor,
+  /// inset by that container's own padding, as on a board card.
+  ///
+  /// Defaults to FALSE. Absolute positioning with no positioned ancestor does
+  /// not fail visibly - the mark escapes its container and renders somewhere
+  /// else entirely, leaving a cell that reads as missing data rather than as a
+  /// layout bug - so the overlap stays opt-in. That cost two debugging sessions
+  /// under the previous design and the hazard has not changed.
   corner?: boolean;
 };
 
-/// The GRADUATED seal: a rotated, distressed rubber stamp that overlaps the
-/// card's top-right corner, as though someone in a customs house pressed it on.
-/// Built, never sourced as a flat image, because it has to scale and carry text.
+/// The graduated mark: a closed ring carrying a single index node.
 ///
-/// Two deliberate departures from the design system's 4.6 table:
+/// This replaced a distressed circular rubber stamp - arced GRADUATED / SEAL OF
+/// PASSAGE around an ark, rotated 12 degrees, hanging off the card's corner.
+/// That artwork was correct for a brand that no longer exists. Argus is a cold
+/// violet precision instrument built on a watching sphere; a novelty customs
+/// stamp is the last piece of the old costume, and no amount of recolouring
+/// makes a passport mark belong to a gauge.
 ///
-/// 1. GRADUATED rides the upper arc instead of sitting straight across the
-///    middle. A chord through the interior gives the word ~74 units of run; the
-///    arc gives ~93. At this diameter that is the whole difference between the
-///    load-bearing word being readable and being mush. THE ARK is the casualty,
-///    dropped because the navbar mark already says it on every screen.
-/// 2. The centre carries the ark glyph the arcs displaced, between the two
-///    rules the spec puts around the centre text.
-export function GraduatedSeal({uid, size = 58, corner = false}: GraduatedSealProps) {
-  const speckleId = `ark-seal-speckle-${uid}`;
-  const wearId = `ark-seal-wear-${uid}`;
-  const topArcId = `ark-seal-top-${uid}`;
-  const bottomArcId = `ark-seal-bottom-${uid}`;
+/// Three things follow from that, and they are the whole design:
+///
+/// 1. IT IS NOT A BADGE, because the card already is one. A graduated card
+///    carries `border border-gold` and states "LEFT THE CURVE / Uniswap v3" in
+///    text underneath. The state is already applied to the card. A second
+///    element shouting the same word is why the stamp read as bolted on. So
+///    this says nothing the card has not said, and only confirms it.
+/// 2. The form is the claim. A bonding curve is a track that fills; graduating
+///    closes it. The ring is that track complete - no gap, no partial arc, no
+///    percentage - and the node is its terminus, the endpoint marker of a plot
+///    rather than an ornament. It is also, deliberately, the same primitive as
+///    the Argus mark in the navbar: a sphere with something on it.
+/// 3. No rotation, no distress, no lettering inside the glyph. Wear is a
+///    property of rubber and paper. An instrument is machined.
+///
+/// The node sits AT twelve o'clock and straddles the ring stroke rather than
+/// floating outside it, which is what keeps this off the two icons a violet
+/// ring is closest to. Outside the ring with a gap it reads as a spinner; as a
+/// radial line breaking through it, it is a power symbol. Riding the stroke, it
+/// is a bead on a bezel, and the diamond rather than a dot is what makes it a
+/// scale marker at the sizes where the shape still resolves.
+export function GraduatedSeal({size = 28, corner = false}: GraduatedSealProps) {
+  // Inline, `size` is the block height and the label takes the rest of it.
+  // Both call sites land on 28 either way; the fraction exists so a taller slot
+  // cannot silently inflate the glyph.
+  const glyph = corner ? size : Math.round(size * 0.5);
 
-  // Roughly a fifth of the stamp hangs off the corner. Kept as a ratio of the
-  // diameter so the overhang stays proportional at the 96px size too.
-  const overhang = Math.round(size * 0.19);
+  // Authored in a 100-unit box, so the ratios hold, but only ONE rendered size
+  // is in use. At 28px the 7-unit ring stroke is 1.96px - a hairline that still
+  // resolves on a 1x display - and the node is 5.3px across. Both numbers are
+  // the reason the size spread was closed rather than widened.
+  const mark = (
+    <svg viewBox="0 0 100 100" width={glyph} height={glyph} fill="none">
+      {/* The curve, closed. r 35 with a 7 stroke puts the outer edge at 38.5,
+          leaving the node room to protrude without touching the viewBox. */}
+      <circle cx="50" cy="50" r="35" stroke="currentColor" strokeWidth="7" />
+      {/* The terminus. Centred on the ring at (50,15) with a 9.5 half-diagonal,
+          so it stands 6 units clear of the stroke on both sides and reads as a
+          bead sitting ON the track rather than as a lump in it. */}
+      <path d="M50,5.5 L59.5,15 L50,24.5 L40.5,15 Z" fill="currentColor" />
+    </svg>
+  );
+
+  // `text-gold`, at full strength, and the old 0.92 opacity is gone with the
+  // stamp it belonged to. Measured against every ground the mark actually
+  // lands on, all four well over the 3:1 floor for a graphical object:
+  //
+  //   card  (board card)              5.29:1 dark   7.10:1 light
+  //   page  (launches row)            6.84:1 dark   6.53:1 light
+  //
+  // and the launches row hovers to `card`, which is the first pair again.
+  //
+  // NOT `gold-lo`, which is what ProgressBar's label beside it uses. gold-lo is
+  // #7C3AED in BOTH themes by contract, and on the dark card that is 2.53:1 -
+  // under the floor for a graphic and nowhere near it for 10px text. The label
+  // below therefore matches ProgressBar's size, case and tracking exactly and
+  // departs from it on colour alone, which is a measurement rather than a
+  // preference. app/launches/page.tsx already made the same call for its column
+  // headers, and says so in a comment there.
+  if (corner) {
+    return (
+      // Inset by the card's own padding - p-4, p-5 at lg - rather than hung
+      // over the corner on a negative offset. The overhang was the stamp's
+      // gesture: pressed on afterwards, half off the edge. This is part of the
+      // card. It occupies 28 of the 44px the ticker row reserves as `pr-11`,
+      // so a long ticker still clears it by 16px.
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute right-4 top-4 text-gold lg:right-5 lg:top-5"
+      >
+        {mark}
+      </span>
+    );
+  }
 
   return (
-    <svg
-      viewBox="0 0 100 100"
-      width={size}
-      height={size}
+    // aria-hidden on the wrapper, not on the svg: both call sites already put
+    // an sr-only sentence next to this, and a visible GRADUATED label inside an
+    // exposed wrapper would have a screen reader announce the word and then the
+    // sentence containing it.
+    //
+    // The explicit height is what keeps the launches table honest. The cell is
+    // fixed at 58px so a status row and a bar row stand level; this block fills
+    // the 56 it is given whatever the glyph does.
+    <span
       aria-hidden="true"
-      style={corner ? {top: -overhang, right: -overhang} : undefined}
-      // z-10 is on the card, not here: a later sibling card would otherwise
-      // paint over the part of the seal that hangs into the grid gutter.
-      className={`pointer-events-none -rotate-12 text-gold opacity-[0.92] ${
-        corner ? "absolute" : ""
-      }`}
+      className="inline-flex items-center gap-2.5 text-gold"
+      style={{height: size}}
     >
-      <defs>
-        {/* Rubber stamps do not print evenly. One turbulence field, thresholded
-            hard so only the top of the noise survives, lifts roughly an eighth
-            of the ink away in irregular patches. Thresholding rather than
-            simply fading the noise is what keeps the rest of the ink at full
-            strength: a stamp is patchy, not translucent. */}
-        <filter
-          id={speckleId}
-          filterUnits="userSpaceOnUse"
-          x="0"
-          y="0"
-          width="100"
-          height="100"
-        >
-          <feTurbulence
-            type="fractalNoise"
-            baseFrequency="0.22"
-            numOctaves="3"
-            seed="7"
-            result="noise"
-          />
-          <feComponentTransfer in="noise" result="patches">
-            <feFuncA type="linear" slope="7" intercept="-5" />
-          </feComponentTransfer>
-          <feColorMatrix
-            in="patches"
-            type="matrix"
-            values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
-          />
-        </filter>
-
-        <mask id={wearId} maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
-          {/* A mask reads luminance, so these two are channel values rather than
-              brand colours: white keeps the ink, the black speckle removes it. */}
-          <rect x="0" y="0" width="100" height="100" fill="#fff" />
-          <rect x="0" y="0" width="100" height="100" filter={`url(#${speckleId})`} />
-        </mask>
-
-        {/* Upper arc runs left to right over the top; the lower arc runs left to
-            right under the bottom, so its letters stand up rather than hanging
-            upside down as a single continuous circle would leave them. */}
-        <path id={topArcId} d="M 20.5,50 A 29.5,29.5 0 0 1 79.5,50" fill="none" />
-        <path id={bottomArcId} d="M 17,50 A 33,33 0 0 0 83,50" fill="none" />
-      </defs>
-
-      <g mask={`url(#${wearId})`} fill="currentColor" stroke="none">
-        {/* Double rim, 2px and 1px inset 5px from it at the reference diameter. */}
-        <circle cx="50" cy="50" r="47.5" fill="none" stroke="currentColor" strokeWidth="2.7" />
-        <circle cx="50" cy="50" r="40.8" fill="none" stroke="currentColor" strokeWidth="1.35" />
-
-        <text
-          className="font-sans"
-          fontSize="12"
-          fontWeight={600}
-          letterSpacing="1.7"
-          textAnchor="middle"
-        >
-          <textPath href={`#${topArcId}`} startOffset="50%">
-            GRADUATED
-          </textPath>
-        </text>
-
-        <text
-          className="font-sans"
-          fontSize="7.4"
-          fontWeight={600}
-          letterSpacing="1.3"
-          textAnchor="middle"
-        >
-          <textPath href={`#${bottomArcId}`} startOffset="50%">
-            SEAL OF PASSAGE
-          </textPath>
-        </text>
-
-        <rect x="36" y="29.4" width="28" height="1.35" />
-        {/* The ark, as two masses with a waterline of bare card between them.
-            Drawn touching, the house and the hull merge into one blob: 13px of
-            silhouette has no room for internal detail, so that gap is the only
-            thing left doing the describing. */}
-        <path d="M42,49 V43.5 L50,37.5 L58,43.5 V49 Z" />
-        <path d="M36,52 H64 C62.3,58.6 56.3,61.6 50,61.6 C43.7,61.6 37.7,58.6 36,52 Z" />
-        <rect x="36" y="68.8" width="28" height="1.35" />
-      </g>
-    </svg>
+      {mark}
+      {/* Named, because in the launches Status column this is the only thing in
+          the cell - the boarding rows opposite carry a labelled bar, and an
+          unlabelled ring there would be a glyph asking to be decoded. On the
+          board card, where the text below already says it, `corner` returns
+          above and no label is drawn. */}
+      <span className="text-[10px] uppercase tracking-[0.09em]">Graduated</span>
+    </span>
   );
 }

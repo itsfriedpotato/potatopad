@@ -21,13 +21,17 @@ import {decodeFunctionData, toFunctionSelector, type Address} from "viem";
 import {formatTokenPrice} from "./arc";
 import {
   GAS_BUFFER_USDC6,
+  SLIPPAGE_BPS,
   SWAP_ROUTER,
   USDC,
+  afterBuyTax,
   encodeExactInputSingle,
   impactBps,
   maxSpendable,
+  minOut,
   quoteExactInput,
   routerAbi,
+  sellSurcharge,
 } from "./swap";
 
 const Q96 = 1n << 96n;
@@ -561,6 +565,72 @@ describe("maxSpendable", () => {
       assert.ok(out >= 0n, `negative for ${b}`);
       assert.ok(out <= b, `spendable exceeds balance for ${b}`);
     }
+  });
+});
+
+/**
+ * The floor and the two tax adjustments, which moved out of the panels and into
+ * lib/swap.ts so both of them can no longer disagree about what a tax does.
+ *
+ * These are the three lines that decide what a trader is TOLD they will get and
+ * what the router is allowed to fill at. Getting the sell one backwards is the
+ * expensive mistake: subtracting the tax from the USDC understates the fill, and
+ * subtracting it from `amountOutMinimum` would loosen the floor by exactly the
+ * tax and hand that much to a sandwich.
+ */
+describe("minOut, afterBuyTax and sellSurcharge", () => {
+  it("keeps the floor exactly one slippage step under the quote", () => {
+    assert.equal(SLIPPAGE_BPS, 100n);
+    assert.equal(minOut(10_000n), 9_900n);
+    // Truncating, never rounding up: a floor that rounds up is a floor above
+    // what the pool would have paid.
+    assert.equal(minOut(1n), 0n);
+    assert.equal(minOut(0n), 0n);
+  });
+
+  it("takes the buy tax out of what the pool sends, and nothing when there is none", () => {
+    // A 5% buy tax on 1000 tokens leaves 950 in the wallet.
+    assert.equal(afterBuyTax(1_000n, 500), 950n);
+    // Identity at zero, and at a negative that should never arrive but must not
+    // become a bonus if it does.
+    assert.equal(afterBuyTax(1_000n, 0), 1_000n);
+    assert.equal(afterBuyTax(1_000n, -1), 1_000n);
+  });
+
+  /**
+   * The property the contract goes out of its way to guarantee, and the one the
+   * UI must not "fix": a max sell pays NO sell tax.
+   *
+   * ArgusTaxToken._update clamps the surcharge to `balanceOf(from)` after the
+   * pool has been paid, because the pool must receive the full amount or v3's
+   * balance check reverts. Reverting instead was explicitly rejected as the
+   * exact signature honeypot scanners flag.
+   */
+  it("charges the sell tax as a surcharge, clamped to what is left", () => {
+    const balance = 1_000n;
+    // Selling a tenth: the full 5% of the sale, taken from the remainder.
+    assert.equal(sellSurcharge(100n, balance, 500), 5n);
+    // Selling everything: no remainder, so no tax at all.
+    assert.equal(sellSurcharge(balance, balance, 500), 0n);
+    // The band in between, where the surcharge is clamped rather than refused.
+    // Selling 990 of 1000 owes 49 and can only pay 10.
+    assert.equal(sellSurcharge(990n, balance, 500), 10n);
+    // No tax, no amount: nothing owed either way.
+    assert.equal(sellSurcharge(100n, balance, 0), 0n);
+    assert.equal(sellSurcharge(0n, balance, 500), 0n);
+  });
+
+  /**
+   * The two sides are NOT mirror images, which is the whole reason they are two
+   * functions. A buy reduces what arrives; a sell does not reduce the USDC at
+   * all, it bills separately in tokens.
+   */
+  it("never reduces the proceeds of a sell", () => {
+    const proceeds = 1_000_000n; // USDC back from the pool
+    // There is no sell-side equivalent of afterBuyTax by design. The surcharge
+    // is denominated in the TOKEN and is independent of the USDC returned.
+    assert.equal(sellSurcharge(500n, 10_000n, 900), 45n);
+    assert.equal(minOut(proceeds), 990_000n);
   });
 });
 

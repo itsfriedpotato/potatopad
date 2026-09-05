@@ -44,7 +44,7 @@ export function TokenActivityPanel({
     <div className="card p-5">
       {/* tab row: at most two tabs, gold underline on the active one. Never
           enough items to overflow, so no horizontal scroll is needed on mobile. */}
-      <div className="flex items-center gap-1 border-b border-white/[0.08]">
+      <div className="flex items-center gap-1 border-b border-[#D5E0E7]">
         {visibleTabs.map(({ id, label, Icon }) => {
           const active = tab === id;
           return (
@@ -55,11 +55,11 @@ export function TokenActivityPanel({
               aria-pressed={active}
               className={`-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-bold transition-colors ${
                 active
-                  ? "border-[#EAB308] text-[#F7BE1D]"
-                  : "border-transparent text-[#78716C] hover:text-[#A8A29E]"
+                  ? "border-[#664C88] text-[#4F3A6B]"
+                  : "border-transparent text-[#41464C] hover:text-[#41464C]"
               }`}
             >
-              <Icon className={`h-4 w-4 ${active ? "text-[#F7BE1D]" : "text-[#78716C]"}`} />
+              <Icon className={`h-4 w-4 ${active ? "text-[#4F3A6B]" : "text-[#41464C]"}`} />
               {label}
             </button>
           );

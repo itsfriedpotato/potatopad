@@ -116,30 +116,30 @@ export default function AnalyticsPage() {
           return (
             <div
               key={c.label}
-              className="rounded-xl border border-neutral-800/60 bg-neutral-950 p-4"
+              className="rounded-xl border border-neutral-700 bg-neutral-950 p-4"
             >
               <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
                 <Icon className={`h-3.5 w-3.5 ${c.accent}`} />
                 {c.label}
               </div>
-              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-neutral-100">
-                {isLoading ? <span className="text-neutral-600">…</span> : c.value}
+              <p className="mt-2 font-display text-figure tabular-nums text-neutral-100">
+                {isLoading ? <span className="text-neutral-400">…</span> : c.value}
               </p>
-              <p className="mt-0.5 text-[11px] text-neutral-600">{c.hint}</p>
+              <p className="mt-0.5 text-[11px] text-neutral-400">{c.hint}</p>
             </div>
           );
         })}
       </div>
 
       {isError && (
-        <p className="text-xs text-rose-400">Couldn&apos;t load stats right now — refreshing shortly.</p>
+        <p className="text-xs text-rose-400">Couldn&apos;t load stats right now. Refreshing shortly.</p>
       )}
       {data?.unavailable && (
         <p className="text-xs text-amber-500/80">
-          The feed is refreshing — these numbers may be briefly incomplete.
+          The feed is refreshing, so these numbers may be briefly incomplete.
         </p>
       )}
-      <p className="text-[11px] leading-relaxed text-neutral-600">
+      <p className="text-[11px] leading-relaxed text-neutral-400">
         All-time volume is summed from each pool&apos;s on-chain daily trade history and refreshes
         every few minutes; 24h volume, trades, traders, market cap and liquidity update continuously.
         Data by GeckoTerminal.

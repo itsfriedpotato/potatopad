@@ -1,7 +1,8 @@
 import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
-import {ARK_PORTAL, USDC_SCALE} from "@/lib/arc";
+import {ARK_PORTALS, USDC_SCALE} from "@/lib/arc";
+import {portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 
 /// One card on the board, built ENTIRELY from chain reads.
@@ -23,19 +24,56 @@ export type BoardEntry = {
   /// ordering precision on exactly the rows that sort to the top.
   marketCapUsdc6: string;
   priceUsdc6X18: string;
+  /// The token's own decimals, carried rather than assumed.
+  ///
+  /// It is already read to price the row and used to be thrown away. Anything
+  /// converting a RAW base-unit amount of this token into dollars needs it -
+  /// `pricedUsdc6` below is that conversion - and every alternative is worse:
+  /// hardcoding 18 is a guess about a token we did not write, and re-reading it
+  /// is an eth_call to re-learn something this function already knew.
+  decimals: number;
   /// Curve progress in basis points, 0 to 10000, derived from where the pool's
   /// tick sits between the launch tick and the bond tick. Null when the launch
   /// recorded no bond tick to measure against.
   boardingBps: number | null;
   /// The latched bond flag from the Portal, not an inference from the price.
   graduated: boolean;
+  /// The token's Uniswap pool, and which side of it the token sorted onto.
+  ///
+  /// Both are already read below to price the row, and both are exposed rather
+  /// than re-derived by whoever needs them next: lib/padStats.ts sums swap
+  /// volume and pool balances across every launch, and inferring the pool from
+  /// the factory or the orientation from an address comparison would be a
+  /// second answer to a question the launch record already answers.
+  pool: Address;
+  tokenIsToken0: boolean;
+  /// A resolved https logo URL, or null. Null is the ordinary case: a creator
+  /// may supply no art, and `logo()` is then the empty string.
+  logo: string | null;
 };
 
-const portalAbi = parseAbi([
-  "function tokenCount() view returns (uint256)",
-  "function allTokens(uint256) view returns (address)",
-  "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
-]);
+/// `ipfs://CID` -> a gateway that a browser can actually fetch.
+///
+/// The token stores the BARE form on purpose: baking a gateway into a token's
+/// storage would freeze one company into data that outlives every choice we make
+/// today. The cost of that correctness is that something has to resolve it, and
+/// on the board that something is here. Pinata is assumed because it is what we
+/// pin to, so a fresh CID is servable immediately.
+///
+/// Anything already https passes through untouched, and anything else becomes
+/// null rather than a broken <img>: TokenAvatar draws a monogram for null, which
+/// is the honest rendering of "this token has no art we can show".
+const IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
+
+export function resolveLogo(uri: string | null | undefined): string | null {
+  const raw = (uri ?? "").trim();
+  if (!raw) return null;
+  if (raw.startsWith("ipfs://")) {
+    const cid = raw.slice("ipfs://".length).replace(/^ipfs\//, "");
+    return cid ? IPFS_GATEWAY + cid : null;
+  }
+  return raw.startsWith("https://") ? raw : null;
+}
 
 const erc20Abi = parseAbi([
   "function name() view returns (string)",
@@ -43,6 +81,12 @@ const erc20Abi = parseAbi([
   "function decimals() view returns (uint8)",
   "function totalSupply() view returns (uint256)",
 ]);
+
+/// Separate from erc20Abi because it is NOT an ERC-20 method. Explorers and our
+/// own indexer discover art by STATICCALLing it, and a token that does not
+/// implement it reverts rather than answering, which is why the read below is
+/// allowed to fail on its own without taking the row with it.
+const logoAbi = parseAbi(["function logo() view returns (string)"]);
 
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -65,54 +109,128 @@ function usdcPerTokenX18(sqrtP: bigint, tokenIsToken0: boolean, decimals: number
     : (unit * 10n ** 18n * Q96 * Q96) / (sqrtP * sqrtP);
 }
 
-/// Every token the Portal has launched, newest first.
+/// The board, plus the Portals it could not ask.
 ///
-/// Returns null when the chain could not be read, which is DIFFERENT from an
-/// empty array. Empty means the Portal has launched nothing, which is true
-/// today and is a fact worth stating. Null means we do not know, and the two
-/// must not render the same way: "no launches yet" is a claim, and an RPC
-/// timeout is not evidence for it.
-export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
-  const pc = publicClient();
+/// `unreadable` is not diagnostics. A board is a LIST, and a short list is
+/// honest only while it says it is short - which is the exact shape of a failure
+/// this pad has already had in production, where the keeper pointed at a retired
+/// pad and silently did nothing rather than erroring. So the count of Portals
+/// that could not be read leaves this module with the rows, and the page states
+/// it. A total cannot do the same thing, which is why lib/padStats.ts refuses a
+/// partial board outright instead.
+export type Board = {
+  entries: BoardEntry[];
+  /// Portals whose `tokenCount` could not be read. Their launches are missing
+  /// from `entries` and there is no way to know how many that is.
+  unreadable: readonly Address[];
+};
 
-  let count: bigint;
+/// The slice of a viem public client the board needs. Narrow on purpose: it is
+/// what lets a test hand this function a Portal that fails without a chain, and
+/// the failure path is the half of this module that a live read cannot exercise
+/// while only one Portal has ever been deployed.
+export type BoardReader = Pick<ReturnType<typeof publicClient>, "multicall" | "readContract">;
+
+/// The cap, across every Portal rather than per Portal. It is a real limit on a
+/// real page, so it is applied where the rows are chosen and the caller states
+/// it.
+const MAX_ROWS = 60;
+
+/// Every token any Portal has launched.
+///
+/// Returns null only when NO Portal could be read, which is DIFFERENT from an
+/// empty board. Empty means the Portals have launched nothing between them,
+/// which is a fact worth stating. Null means we do not know, and the two must
+/// not render the same way: "no launches yet" is a claim, and an RPC timeout is
+/// not evidence for it. Between those sits the partial board, where some Portals
+/// answered and some did not - see `Board.unreadable`.
+///
+/// ORDER. Portals newest-first, and within each Portal newest-first by launch
+/// index. That is launch order inside a Portal and it is NOT a global
+/// chronology: the older Portal keeps running after a newer one is deployed, so
+/// it can launch a token later than one already on the new Portal, and nothing
+/// short of a per-token block lookup could order the two. Stating the rule is
+/// cheaper and more honest than a sort that looks chronological and is not.
+///
+/// COST. One multicall for every Portal's `tokenCount` - a single `eth_call`
+/// whatever the Portal count, replacing the single `readContract` it used to be
+/// - and then the same eight reads per TOKEN as before. Adding a Portal
+/// therefore adds no reads at all until it launches something. `allowFailure` on
+/// that one call is also what isolates a broken Portal from a working one.
+/// `portals` is a TEST SEAM with a default, not a knob: the app always omits it.
+/// Only one Portal has ever been deployed, so a Portal that fails while another
+/// answers - the case this function is being reshaped for - cannot be produced
+/// from the real list.
+async function readBoardWith(
+  pc: BoardReader,
+  portals: readonly Address[] = ARK_PORTALS
+): Promise<Board | null> {
+  if (portals.length === 0) return null;
+
+  let counts;
   try {
-    count = await pc.readContract({address: ARK_PORTAL, abi: portalAbi, functionName: "tokenCount"});
+    counts = await pc.multicall({
+      allowFailure: true,
+      contracts: portals.map((address) => ({
+        address,
+        abi: portalsAbi,
+        functionName: "tokenCount" as const,
+      })),
+    });
   } catch {
+    // Nothing was asked, so nothing is known about any Portal.
     return null;
   }
-  if (count === 0n) return [];
 
-  // Newest first, and capped. The cap is a real limit on a real page, so it is
-  // returned rather than hidden: the caller states it.
-  const MAX = 60n;
-  const take = count > MAX ? MAX : count;
-  const indices: bigint[] = [];
-  for (let i = 0n; i < take; i++) indices.push(count - 1n - i);
+  const unreadable: Address[] = [];
+  /// One row of work: which Portal to ask, and which of its indices.
+  const wanted: {portal: Address; index: bigint}[] = [];
+  counts.forEach((r, i) => {
+    const portal = portals[i];
+    if (r.status !== "success") {
+      unreadable.push(portal);
+      return;
+    }
+    const count = r.result;
+    for (let k = 0n; k < count; k++) wanted.push({portal, index: count - 1n - k});
+  });
+
+  // Every Portal refused. That is the same "we could not reach the chain" the
+  // single-Portal version reported, and it must not degrade into an empty board.
+  if (unreadable.length === portals.length) return null;
+
+  // Trimmed AFTER the Portals are interleaved in order, so the cap takes the
+  // newest Portal's launches first rather than truncating a Portal at a time.
+  const take = wanted.slice(0, MAX_ROWS);
 
   const entries = await Promise.all(
-    indices.map(async (i): Promise<BoardEntry | null> => {
+    take.map(async ({portal, index}): Promise<BoardEntry | null> => {
       try {
         const address = await pc.readContract({
-          address: ARK_PORTAL,
-          abi: portalAbi,
+          address: portal,
+          abi: portalsAbi,
           functionName: "allTokens",
-          args: [i],
+          args: [index],
         });
         const launch = await pc.readContract({
-          address: ARK_PORTAL,
-          abi: portalAbi,
+          address: portal,
+          abi: portalsAbi,
           functionName: "launches",
           args: [address],
         });
         const [, tickStart, tickBond, tokenIsToken0, bonded, pool] = launch;
 
-        const [name, symbol, decimals, totalSupply, slot0] = await Promise.all([
+        const [name, symbol, decimals, totalSupply, slot0, logoUri] = await Promise.all([
           pc.readContract({address, abi: erc20Abi, functionName: "name"}),
           pc.readContract({address, abi: erc20Abi, functionName: "symbol"}),
           pc.readContract({address, abi: erc20Abi, functionName: "decimals"}),
           pc.readContract({address, abi: erc20Abi, functionName: "totalSupply"}),
           pc.readContract({address: pool, abi: poolAbi, functionName: "slot0"}),
+          // A missing logo is not a broken row. Tokens launched before the
+          // Portal stored art, and any token from another pad, revert here.
+          pc
+            .readContract({address, abi: logoAbi, functionName: "logo"})
+            .catch(() => null),
         ]);
 
         const sqrtP = slot0[0];
@@ -123,21 +241,40 @@ export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
         // Curve progress. The token travels from tickStart to tickBond, and
         // which direction that is depends on the ordering, so the span is taken
         // as an absolute distance rather than assuming a sign.
+        // SIGNED, and dividing one signed span by the other is what makes it
+        // right for both orderings without needing to know which this is.
+        //
+        // It was an absolute distance, and that is wrong in a way that only
+        // shows at the edges: |tickNow - tickStart| grows whichever direction
+        // the price moves, so a token that fell BELOW its opening price would
+        // climb back toward 100% as it fell further. The pad's own liquidity
+        // starts at the opening tick, which makes that look unreachable - until
+        // you remember third parties can mint below it and on this chain
+        // demonstrably do: ARGUS's pool took three mints and a burn from
+        // ordinary EOAs in its first 33 hours.
+        //
+        // Clamped at both ends. 10000 therefore means genuinely at or past the
+        // bond tick, which is what lets a caller tell "ready" from "nearly".
         let boardingBps: number | null = null;
         if (tickBond !== tickStart) {
-          const span = Math.abs(tickBond - tickStart);
-          const moved = Math.abs(tickNow - tickStart);
-          boardingBps = Math.max(0, Math.min(10_000, Math.round((moved / span) * 10_000)));
+          boardingBps = Math.max(
+            0,
+            Math.min(10_000, Math.round(((tickNow - tickStart) / (tickBond - tickStart)) * 10_000))
+          );
         }
 
         return {
           address,
           name,
           symbol,
+          decimals: Number(decimals),
           marketCapUsdc6: capUsdc6.toString(),
           priceUsdc6X18: priceX18.toString(),
           boardingBps,
           graduated: bonded,
+          pool,
+          tokenIsToken0,
+          logo: resolveLogo(logoUri),
         };
       } catch {
         // One unreadable token must not blank the whole board. It is dropped and
@@ -148,12 +285,76 @@ export const readBoard = cache(async (): Promise<BoardEntry[] | null> => {
     })
   );
 
-  return entries.filter((e): e is BoardEntry => e !== null);
-});
+  return {entries: entries.filter((e): e is BoardEntry => e !== null), unreadable};
+}
+
+/// React-cached, so a request that renders the board and folds it into /stats
+/// pays for the Portals once. Split from `readBoardWith` only so that a test can
+/// supply its own reader: `cache()` and `publicClient()` are both baked in here,
+/// and the multi-Portal failure paths are unreachable from a live read while
+/// exactly one Portal has ever been deployed.
+export const readBoard = cache(async (): Promise<Board | null> => readBoardWith(publicClient()));
+
+export {readBoardWith};
+
+/// Where a launch actually stands on its curve. FOUR STATES, and the third one
+/// is why this function exists.
+///
+/// The board used to have two, and it was wrong. `boardingBps` CLAMPS at 10,000,
+/// so a token whose price has crossed the bond tick reads exactly 100 - and the
+/// card printed "BOARDING 100%" for it, which describes a token that has
+/// finished the curve as still travelling it. Observed on ARCASH: current
+/// Portal, tickStart -403,600, tickBond -372,200, price already past the bond
+/// tick, and `launches(token).bonded` still false.
+///
+/// THAT MIDDLE STATE IS NOT A RACE THAT RESOLVES ITSELF. `bond()` is
+/// permissionless and only latches a flag; it moves no funds, and nothing calls
+/// it automatically unless a keeper happens to be running and scoped to include
+/// the token. ARGUS sat there for a while for exactly that reason. So it can
+/// last hours, and "100%" reads as "nearly there" when the truth is "done,
+/// waiting for anyone at all to press the button".
+///
+/// `graduated` HERE IS THE PORTAL'S `bonded` FLAG, not the token's own
+/// `graduated()` getter - see the field on BoardEntry, which `readBoardWith`
+/// fills from the launch record. Two different things wear that name in this
+/// codebase and only one of them is on this type.
+export type LaunchStage =
+  /// Still travelling the curve. `boardingBps` is a real percentage.
+  | "boarding"
+  /// Price past the bond tick, flag not yet latched. Anyone may call `bond()`.
+  | "bondable"
+  /// The Portal's bond flag is set. The token trades on Uniswap now.
+  | "bonded"
+  /// The launch recorded no bond tick, so there is nothing to measure against
+  /// and no honest percentage to print. Distinct from 0%.
+  | "unknown";
+
+/// Derived in ONE place so the card, the list row, the featured strip and the
+/// hero's crown cannot end up disagreeing about which of the four a token is in.
+/// Every one of those surfaces printed its own ternary over the same two fields
+/// before this existed, which is how the same bug came to be in four places.
+export function launchStage(e: {boardingBps: number | null; graduated: boolean}): LaunchStage {
+  if (e.graduated) return "bonded";
+  if (e.boardingBps === null) return "unknown";
+  return e.boardingBps >= 10_000 ? "bondable" : "boarding";
+}
 
 /// The board's headline figure, kept here so the page and the card cannot
 /// disagree about what a market cap means: price times FULL supply, including
 /// tokens still sitting in the curve position that have never been bought.
 export const fullyDilutedUsdc6 = (e: BoardEntry) => BigInt(e.marketCapUsdc6);
+
+/// Any RAW base-unit amount of a launch's token, in the same 6dp USDC units the
+/// market cap is in.
+///
+/// Deliberately the same arithmetic as `capUsdc6` above, in the same order, and
+/// that is the point of it existing rather than being written out at the call
+/// site: `pricedUsdc6(e, totalSupply)` IS the market cap. A second amount of the
+/// same token - the balance sitting at the burn address, say - therefore cannot
+/// come out priced under a different convention from the cap it is compared to,
+/// and floor division at each step means a share of the supply can never price
+/// above the whole of it.
+export const pricedUsdc6 = (e: BoardEntry, raw: bigint) =>
+  (raw * BigInt(e.priceUsdc6X18)) / 10n ** BigInt(e.decimals) / 10n ** 18n;
 
 export {USDC_SCALE};

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type MouseEvent } from "react";
 import type { Address } from "viem";
 import { LP_ROUTER_FEE_BPS } from "@/lib/terminal/lpRouter";
+import { SITE_NAME } from "@/lib/siteBrand";
 
 /**
  * One position on the Portfolio page, in the two shapes the dashboard needs:
@@ -52,8 +53,8 @@ export type PositionProps = {
 
 const STATUS_TITLE = {
   closed: "This position has no liquidity left. It was withdrawn, but the NFT (and any uncollected fees) is still yours.",
-  in: "Current price is inside this range — it holds both tokens and earns fees.",
-  out: "Current price is outside this range — it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges.",
+  in: "Current price is inside this range, so it holds both tokens and earns fees.",
+  out: "Current price is outside this range, so it holds a single token and earns no fees until price reaches it. Normal for Bid-Ask edges.",
 } as const;
 
 /** In range / Out of range / Closed, as a single quiet pill. */
@@ -62,10 +63,10 @@ function StatusPill({ closed, inRange }: { closed: boolean; inRange: boolean }) 
     <span
       title={closed ? STATUS_TITLE.closed : inRange ? STATUS_TITLE.in : STATUS_TITLE.out}
       className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
-        closed ? "bg-[#241c14] text-[#57534E]" : inRange ? "bg-teal-400/15 text-teal-300" : "bg-red-400/10 text-red-300/90"
+        closed ? "bg-[#F4F6F8] text-[#41464C]" : inRange ? "bg-teal-400/15 text-teal-300" : "bg-red-400/10 text-red-300/90"
       }`}
     >
-      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${closed ? "bg-[#57534E]" : inRange ? "bg-teal-400" : "bg-red-400/80"}`} />
+      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${closed ? "bg-[#41464C]" : inRange ? "bg-teal-400" : "bg-red-400/80"}`} />
       {closed ? "Closed" : inRange ? "In range" : "Out of range"}
     </span>
   );
@@ -93,7 +94,7 @@ function Actions({ closed, hasFees, claim, pending, onCollect, onClose }: Pick<P
                 onClose();
               }}
               disabled={pending}
-              className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#0C0A09] transition-colors hover:bg-red-500 disabled:opacity-50"
+              className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#FFFFFF] transition-colors hover:bg-red-500 disabled:opacity-50"
             >
               {pending ? "…" : "Confirm"}
             </button>
@@ -102,7 +103,7 @@ function Actions({ closed, hasFees, claim, pending, onCollect, onClose }: Pick<P
                 stop(e);
                 setConfirming(false);
               }}
-              className="px-1 text-[10px] text-[#78716C] transition-colors hover:text-[#A8A29E]"
+              className="px-1 text-[10px] text-[#41464C] transition-colors hover:text-[#41464C]"
             >
               Cancel
             </button>
@@ -115,7 +116,7 @@ function Actions({ closed, hasFees, claim, pending, onCollect, onClose }: Pick<P
             }}
             disabled={pending}
             title="Withdraw all liquidity + fees to your wallet (returns WETH + token)"
-            className="rounded-md border border-[#4a2f26] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+            className="rounded-md border border-[#E3BDB3] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10 disabled:opacity-50"
           >
             Close
           </button>
@@ -128,13 +129,13 @@ function Actions({ closed, hasFees, claim, pending, onCollect, onClose }: Pick<P
         }}
         title={
           claim === "approve"
-            ? "One time only: approves the PotatoPad fee router so it can claim for you. Your position NFT stays in your wallet."
+            ? `One time only: approves the ${SITE_NAME} fee router so it can claim for you. Your position NFT stays in your wallet.`
             : claim === "router"
               ? `Claim this position's fees. The router keeps ${LP_ROUTER_FEE_BPS / 100}% of the WETH side of the claim.`
               : undefined
         }
         className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-          hasFees && !pending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed text-[#57534E]"
+          hasFees && !pending ? "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400" : "cursor-not-allowed text-[#41464C]"
         }`}
       >
         {pending ? "…" : claim === "approve" ? "Approve" : "Collect"}
@@ -174,7 +175,7 @@ export function PortfolioPositionRow(p: PositionProps) {
   return (
     <tr
       {...nav}
-      className="group cursor-pointer border-t border-[#221b14] transition-colors hover:bg-amber-500/[0.045] focus:outline-none focus-visible:bg-amber-500/[0.07]"
+      className="group cursor-pointer border-t border-[#F4F6F8] transition-colors hover:bg-amber-500/[0.045] focus:outline-none focus-visible:bg-amber-500/[0.07]"
     >
       <td className="py-2.5 pl-3 pr-3 align-middle">
         {/* A real link, so the pool page survives middle-click / open in new tab
@@ -183,15 +184,15 @@ export function PortfolioPositionRow(p: PositionProps) {
           href={`/terminal/${p.pool}`}
           onClick={(e) => e.stopPropagation()}
           title={`Open the pool page (position #${String(p.tokenId)})`}
-          className="font-mono text-[11px] tabular-nums text-[#8A8079] transition-colors hover:text-[#E8E1DF]"
+          className="font-mono text-[11px] tabular-nums text-[#41464C] transition-colors hover:text-[#1B3158]"
         >
           #{String(p.tokenId)}
-          <span className="ml-1.5 text-[#3f3a34] transition-colors group-hover:text-amber-400/70" aria-hidden>
+          <span className="ml-1.5 text-[#908290] transition-colors group-hover:text-amber-400/70" aria-hidden>
             ↗
           </span>
         </Link>
         {/* sm..md has no Range column — keep the range visible as a subline. */}
-        <div className="mt-0.5 max-w-[150px] truncate font-mono text-[10px] tabular-nums text-[#57534E] md:hidden" title={p.rangeLabel}>
+        <div className="mt-0.5 max-w-[150px] truncate font-mono text-[10px] tabular-nums text-[#41464C] md:hidden" title={p.rangeLabel}>
           {p.rangeLabel}
         </div>
       </td>
@@ -199,18 +200,18 @@ export function PortfolioPositionRow(p: PositionProps) {
         <StatusPill closed={p.closed} inRange={p.inRange} />
       </td>
       <td className="hidden px-3 py-2.5 align-middle md:table-cell">
-        <span className="block max-w-[190px] truncate font-mono text-xs tabular-nums text-[#A8A29E]" title={p.rangeLabel}>
+        <span className="block max-w-[190px] truncate font-mono text-xs tabular-nums text-[#41464C]" title={p.rangeLabel}>
           {p.rangeLabel}
         </span>
       </td>
       <td className="px-3 py-2.5 text-right align-middle">
-        <span className="ml-auto block max-w-[180px] truncate font-mono text-sm font-bold tabular-nums text-[#E8E1DF]" title={p.valueTitle}>
+        <span className="ml-auto block max-w-[180px] truncate font-mono text-sm font-bold tabular-nums text-[#1B3158]" title={p.valueTitle}>
           {p.valueLabel}
         </span>
       </td>
       <td className="px-3 py-2.5 text-right align-middle">
         <span
-          className={`ml-auto block max-w-[170px] truncate font-mono text-xs font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#57534E]"}`}
+          className={`ml-auto block max-w-[170px] truncate font-mono text-xs font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#41464C]"}`}
           title={p.feesTitle}
         >
           {p.feesLabel}
@@ -231,13 +232,13 @@ export default function PortfolioPositionCard(p: PositionProps) {
     <div
       {...nav}
       role="button"
-      className="group cursor-pointer rounded-xl border border-[#2a2119] bg-[#17130f] p-3 transition-colors hover:border-[#3d3025] focus:outline-none focus-visible:border-amber-500/60 focus-visible:ring-1 focus-visible:ring-amber-500/40"
+      className="group cursor-pointer rounded-xl border border-[#F4F6F8] bg-[#F4F6F8] p-3 transition-colors hover:border-[#D5E0E7] focus:outline-none focus-visible:border-amber-500/60 focus-visible:ring-1 focus-visible:ring-amber-500/40"
     >
       <div className="flex items-center justify-between gap-2">
         <StatusPill closed={p.closed} inRange={p.inRange} />
-        <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#57534E]">
+        <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#41464C]">
           #{String(p.tokenId)}
-          <span className="ml-1 text-[#3f3a34] transition-colors group-hover:text-amber-400/70" aria-hidden>
+          <span className="ml-1 text-[#908290] transition-colors group-hover:text-amber-400/70" aria-hidden>
             ↗
           </span>
         </span>
@@ -245,22 +246,22 @@ export default function PortfolioPositionCard(p: PositionProps) {
 
       <div className="mt-2.5 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Value</div>
-          <div className="mt-0.5 truncate font-mono text-lg font-bold tabular-nums text-[#E8E1DF]" title={p.valueTitle}>
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Value</div>
+          <div className="mt-0.5 truncate font-mono text-lg font-bold tabular-nums text-[#1B3158]" title={p.valueTitle}>
             {p.valueLabel}
           </div>
         </div>
         <div className="min-w-0 text-right">
-          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Unclaimed</div>
-          <div className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#57534E]"}`} title={p.feesTitle}>
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Unclaimed</div>
+          <div className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#41464C]"}`} title={p.feesTitle}>
             {p.feesLabel}
           </div>
         </div>
       </div>
 
-      <div className="mt-2 flex items-baseline gap-1.5 border-t border-[#221b14] pt-2">
-        <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Range</span>
-        <span className="truncate font-mono text-[11px] tabular-nums text-[#A8A29E]" title={p.rangeLabel}>
+      <div className="mt-2 flex items-baseline gap-1.5 border-t border-[#F4F6F8] pt-2">
+        <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Range</span>
+        <span className="truncate font-mono text-[11px] tabular-nums text-[#41464C]" title={p.rangeLabel}>
           {p.rangeLabel}
         </span>
       </div>

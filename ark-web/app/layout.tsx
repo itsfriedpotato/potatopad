@@ -3,39 +3,100 @@ import {Inter, Playfair_Display} from "next/font/google";
 import "./globals.css";
 import {Nav} from "@/components/Nav";
 import {RiskGate} from "@/components/RiskGate";
+import {WalletProvider} from "@/lib/wallet";
 
 const display = Playfair_Display({subsets: ["latin"], variable: "--font-display", display: "swap"});
 const sans = Inter({subsets: ["latin"], variable: "--font-sans", display: "swap"});
 
 export const metadata: Metadata = {
-  title: "The Ark",
+  title: "Argus",
   description: "Every idea gets a seat.",
 };
 
+/// Runs during HTML parsing, before the browser has painted anything and long
+/// before React exists on the page. That timing is the entire point: the server
+/// has no way to know a visitor's stored theme, so its HTML is always the dark
+/// default, and any correction made from a useEffect, or even a useLayoutEffect,
+/// arrives after the wrong colours have already been on screen. A blocking
+/// inline script is the only thing that runs early enough.
+///
+/// It only ever ADDS data-theme="light" or leaves the attribute off, because
+/// dark is the absence of it. Dark is also the DEFAULT rather than a fallback:
+/// the OS preference is not consulted at all, so a visitor who has never
+/// touched the toggle gets dark on a light desktop, deliberately. The storage
+/// key must match KEY in components/ThemeToggle.tsx, and every value that is
+/// not exactly "light" — missing, "dark", garbage — means dark.
+///
+/// The whole body is inside the try because the storage read is the only thing
+/// in it that can throw, and there is nothing left to do if it does.
+const THEME_SCRIPT = `(function(){try{if(localStorage.getItem("ark:theme")==="light")` +
+  `document.documentElement.setAttribute("data-theme","light")}catch(e){}})()`;
+
 export default function RootLayout({children}: {children: React.ReactNode}) {
   return (
-    <html lang="en" className={`${display.variable} ${sans.variable}`}>
+    // suppressHydrationWarning because the script above mutates this very
+    // element's attributes before React hydrates. It is scoped to <html> itself,
+    // not the tree under it, so a real mismatch anywhere in the page still warns.
+    <html lang="en" className={`${display.variable} ${sans.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{__html: THEME_SCRIPT}} />
+      </head>
       <body className="font-sans bg-page text-bone antialiased">
-        <Nav />
-        {children}
-        <footer className="mx-auto max-w-[1180px] px-4 sm:px-10 py-10 mt-16 border-t border-line
-                           flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted/70">
-          <span>The Ark. Nothing here is financial advice.</span>
-          {/* flex-wrap, because Terms and Privacy take this row to six links and
-              the unwrapped version overflowed a phone-width viewport. */}
-          <span className="ml-auto flex flex-wrap gap-x-6 gap-y-2">
-            <a href="/" className="hover:text-bone">Board</a>
-            <a href="/launches" className="hover:text-bone">Launches</a>
-            <a href="/tokens" className="hover:text-bone">Arc tokens</a>
-            <a href="/docs" className="hover:text-bone">Docs</a>
-            <a href="/terms" className="hover:text-bone">Terms</a>
-            <a href="/privacy" className="hover:text-bone">Privacy</a>
-          </span>
-        </footer>
-        {/* Last in the body: it is a fixed overlay, and keeping it after the
-            page means the tab order behind it is already settled when focus
-            moves in. */}
-        <RiskGate />
+        {/* The one element whose only job is to carry `zoom`, so the page scales
+            up on large monitors instead of stranding a 1180px column in the
+            middle of a 2560px screen. Everything that renders is inside it and
+            `body::before` is not, which is the whole reason it is a wrapper here
+            rather than a class on <body>: the backdrop is a fixed full-viewport
+            layer and has to keep measuring against the real viewport. The rule,
+            the factors and the breakpoint invariant behind them are in
+            app/globals.css. Plain and server-rendered on purpose - React never
+            computes anything about it, so it cannot desync on hydration. */}
+        <div className="app-scale">
+          {/* Inside <body> rather than around it. WalletProvider is a client
+              component, and wrapping the element itself would hand the server's
+              <body> to the client tree for no gain - everything that needs the
+              account is already in here.
+
+              EVERYTHING is inside, including the footer and RiskGate, because
+              the nav's wallet control and the trade, swap, fees and create
+              panels have to read one account between them. That sharing is the
+              entire feature: the authorisation was never per-panel, only the
+              knowledge of it was.
+
+              No suppressHydrationWarning, and that is a property of the provider
+              rather than an omission. It initialises to disconnected, which is
+              exactly what the server knows to be true, and the eth_accounts read
+              lands in an effect afterwards. */}
+          <WalletProvider>
+            <Nav />
+            {children}
+            {/* `text-muted`, not `text-muted/70`. At 70% over the page ground
+                this composites to about (113,113,111) and measures 3.80:1, under
+                the 4.5:1 floor - and a footer is the one place on a site where
+                the text is most often the thing somebody is squinting to read.
+                The full token is 6.52:1 and the row still reads as secondary on
+                size and position alone. */}
+            <footer className="mx-auto max-w-[1180px] px-4 sm:px-10 py-10 mt-16 border-t border-line
+                               flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted">
+              <span>Argus. Nothing here is financial advice.</span>
+              {/* flex-wrap, because Terms and Privacy take this row to six links
+                  and the unwrapped version overflowed a phone-width viewport. */}
+              <span className="ml-auto flex flex-wrap gap-x-6 gap-y-2">
+                <a href="/" className="hover:text-bone">Board</a>
+                <a href="/launches" className="hover:text-bone">Launches</a>
+                <a href="/tokens" className="hover:text-bone">Arc tokens</a>
+                <a href="/stats" className="hover:text-bone">Stats</a>
+                <a href="/docs" className="hover:text-bone">Docs</a>
+                <a href="/terms" className="hover:text-bone">Terms</a>
+                <a href="/privacy" className="hover:text-bone">Privacy</a>
+              </span>
+            </footer>
+            {/* Last in the body: it is a fixed overlay, and keeping it after the
+                page means the tab order behind it is already settled when focus
+                moves in. */}
+            <RiskGate />
+          </WalletProvider>
+        </div>
       </body>
     </html>
   );

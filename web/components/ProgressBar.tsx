@@ -13,19 +13,20 @@ export function ProgressBar({
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <div
-        className="h-2 w-full overflow-hidden rounded-full bg-neutral-800"
+        className="h-2 w-full overflow-hidden rounded-full bg-[#F4F6F8] ring-1 ring-inset ring-[#D5E0E7]"
         role="progressbar"
         aria-valuenow={Math.round(pct)}
         aria-valuemin={0}
         aria-valuemax={100}
       >
+        {/* Gold is a fill, never text. The percentage beside it is ink. */}
         <div
-          className="h-full rounded-full bg-gradient-to-r from-amber-600 to-amber-400 transition-[width] duration-500"
+          className="h-full rounded-full bg-[#E9A13F] transition-[width] duration-500"
           style={{ width: `${pct}%` }}
         />
       </div>
       {label && (
-        <span className="shrink-0 font-mono text-[11px] tabular-nums text-amber-300">{label}</span>
+        <span className="shrink-0 text-[11px] font-medium tabular-nums text-[#1B3158]">{label}</span>
       )}
     </div>
   );

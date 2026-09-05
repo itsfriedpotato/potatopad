@@ -1,9 +1,16 @@
-# Potato Pad — web frontend
+# ARGUS, web frontend
 
-Next.js 14 (app router) frontend for the PotatoPad bonding-curve launchpad
-("plant a coin" → grows on the curve → "harvested" to Uniswap V3).
-Stack: React 18, TypeScript, Tailwind CSS v3, wagmi v2 + viem v2, RainbowKit v2,
-TanStack Query v5, lucide-react icons.
+Next.js (app router) frontend for the ARGUS bonding-curve launchpad: launch a
+coin, it grows on the curve, it bonds to Uniswap V3.
+
+The site was potato.fm until the ARGUS rebrand. Contract names in this repo and
+in `lib/abi.ts` still read PotatoPad, PotatoToken and so on, and that is correct,
+not leftover: those are the identifiers of contracts already deployed on chain,
+and renaming them here would only make the code disagree with the chain.
+
+Stack: React 19, TypeScript, Tailwind CSS v3, wagmi v2 + viem v2, RainbowKit v2,
+TanStack Query v5, lucide-react icons. Type is Arc's own stack, Space Grotesk for
+headings, DM Sans for body, Space Mono for addresses and hashes only.
 
 > Open-source MVP — **unaudited, demo only**.
 

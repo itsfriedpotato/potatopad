@@ -79,7 +79,7 @@ function Bars({ bars }: { bars: ProfileBar[] }) {
       {bars.map((b, i) => (
         <span
           key={i}
-          className={`min-w-px flex-1 rounded-t-[1px] ${b.inRange ? "bg-teal-400/70" : "bg-[#4a3f33]"}`}
+          className={`min-w-px flex-1 rounded-t-[1px] ${b.inRange ? "bg-teal-400/70" : "bg-[#D5E0E7]"}`}
           // Floor at 8% so an emptied bin still reads as a bin rather than a gap.
           style={{ height: `${Math.max(8, Math.round(b.weight * 100))}%` }}
         />
@@ -98,7 +98,7 @@ function Toggle({ memberCount, closedCount, expanded, onToggle }: Pick<GroupProp
       }}
       aria-expanded={expanded}
       title={expanded ? "Hide the individual positions" : "Show the individual positions"}
-      className="inline-flex items-center gap-1 rounded-md bg-[#241c14] px-1.5 py-0.5 font-mono text-[9px] text-[#A8A29E] transition-colors hover:text-[#E8E1DF]"
+      className="inline-flex items-center gap-1 rounded-md bg-[#F4F6F8] px-1.5 py-0.5 font-mono text-[9px] text-[#41464C] transition-colors hover:text-[#1B3158]"
     >
       {memberCount} positions{closedCount > 0 ? ` (${closedCount} closed)` : ""}
       <span aria-hidden>{expanded ? "▲" : "▼"}</span>
@@ -123,7 +123,7 @@ function GroupActions({ hasFees, collectCount, collectRemaining, canClose, pendi
                 onCloseAll();
               }}
               disabled={pending}
-              className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#0C0A09] transition-colors hover:bg-red-500 disabled:opacity-50"
+              className="rounded-md bg-red-500/90 px-2 py-1 text-[10px] font-semibold text-[#FFFFFF] transition-colors hover:bg-red-500 disabled:opacity-50"
             >
               {pending ? "…" : "Confirm"}
             </button>
@@ -132,7 +132,7 @@ function GroupActions({ hasFees, collectCount, collectRemaining, canClose, pendi
                 stop(e);
                 setConfirming(false);
               }}
-              className="px-1 text-[10px] text-[#78716C] transition-colors hover:text-[#A8A29E]"
+              className="px-1 text-[10px] text-[#41464C] transition-colors hover:text-[#41464C]"
             >
               Cancel
             </button>
@@ -145,7 +145,7 @@ function GroupActions({ hasFees, collectCount, collectRemaining, canClose, pendi
             }}
             disabled={pending}
             title="Withdraw every position in this group (liquidity + fees) to your wallet, in one transaction"
-            className="rounded-md border border-[#4a2f26] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+            className="rounded-md border border-[#E3BDB3] px-2.5 py-1 text-[10px] font-semibold text-red-300/90 transition-colors hover:bg-red-500/10 disabled:opacity-50"
           >
             Close all
           </button>
@@ -161,7 +161,7 @@ function GroupActions({ hasFees, collectCount, collectRemaining, canClose, pendi
             ? `Claims ${collectCount} of ${collectCount + collectRemaining} positions in this transaction. Click again for the remaining ${collectRemaining}.`
             : "Claim every position in this group in one transaction"
         }
-        className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${hasFees && !pending ? "bg-amber-500 text-[#0C0A09] hover:bg-amber-400" : "cursor-not-allowed text-[#57534E]"}`}
+        className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${hasFees && !pending ? "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400" : "cursor-not-allowed text-[#41464C]"}`}
       >
         {pending ? "…" : collectRemaining > 0 ? `Collect ${collectCount} of ${collectCount + collectRemaining}` : "Collect all"}
       </button>
@@ -213,7 +213,7 @@ export function PortfolioGroupRow(p: GroupProps) {
   return (
     <tr
       {...nav}
-      className="cursor-pointer border-t border-[#221b14] bg-[#191410] transition-colors hover:bg-amber-500/[0.045] focus:outline-none focus-visible:bg-amber-500/[0.07]"
+      className="cursor-pointer border-t border-[#F4F6F8] bg-[#FFFFFF] transition-colors hover:bg-amber-500/[0.045] focus:outline-none focus-visible:bg-amber-500/[0.07]"
     >
       <td className="py-2.5 pl-3 pr-3 align-middle">
         <div className="flex items-center gap-2">
@@ -221,7 +221,7 @@ export function PortfolioGroupRow(p: GroupProps) {
           <span className="truncate text-[11px] font-bold text-teal-300" title={p.titleHint}>
             {p.title}
           </span>
-          <span className="shrink-0 text-[9px] text-[#57534E]" title={p.titleHint}>
+          <span className="shrink-0 text-[9px] text-[#41464C]" title={p.titleHint}>
             inferred
           </span>
         </div>
@@ -233,17 +233,17 @@ export function PortfolioGroupRow(p: GroupProps) {
         <RangeCount inRangeCount={p.inRangeCount} memberCount={p.memberCount} />
       </td>
       <td className="hidden px-3 py-2.5 align-middle md:table-cell">
-        <span className="block max-w-[190px] truncate font-mono text-xs tabular-nums text-[#A8A29E]" title={p.rangeLabel}>
+        <span className="block max-w-[190px] truncate font-mono text-xs tabular-nums text-[#41464C]" title={p.rangeLabel}>
           {p.rangeLabel}
         </span>
       </td>
       <td className="px-3 py-2.5 text-right align-middle">
-        <span className="ml-auto block max-w-[180px] truncate font-mono text-sm font-bold tabular-nums text-[#E8E1DF]" title={p.valueTitle}>
+        <span className="ml-auto block max-w-[180px] truncate font-mono text-sm font-bold tabular-nums text-[#1B3158]" title={p.valueTitle}>
           {p.valueLabel}
         </span>
       </td>
       <td className="px-3 py-2.5 text-right align-middle">
-        <span className={`ml-auto block max-w-[170px] truncate font-mono text-xs font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#57534E]"}`} title={p.feesTitle}>
+        <span className={`ml-auto block max-w-[170px] truncate font-mono text-xs font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#41464C]"}`} title={p.feesTitle}>
           {p.feesLabel}
         </span>
       </td>
@@ -270,7 +270,7 @@ export default function PortfolioGroupCard(p: GroupProps) {
     <div
       {...nav}
       role="button"
-      className="cursor-pointer rounded-xl border border-[#2a2119] bg-[#191410] p-3 transition-colors hover:border-[#3d3025] focus:outline-none focus-visible:border-amber-500/60 focus-visible:ring-1 focus-visible:ring-amber-500/40"
+      className="cursor-pointer rounded-xl border border-[#F4F6F8] bg-[#FFFFFF] p-3 transition-colors hover:border-[#D5E0E7] focus:outline-none focus-visible:border-amber-500/60 focus-visible:ring-1 focus-visible:ring-amber-500/40"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -278,7 +278,7 @@ export default function PortfolioGroupCard(p: GroupProps) {
           <span className="truncate text-[11px] font-bold text-teal-300" title={p.titleHint}>
             {p.title}
           </span>
-          <span className="shrink-0 text-[9px] text-[#57534E]" title={p.titleHint}>
+          <span className="shrink-0 text-[9px] text-[#41464C]" title={p.titleHint}>
             inferred
           </span>
         </div>
@@ -287,22 +287,22 @@ export default function PortfolioGroupCard(p: GroupProps) {
 
       <div className="mt-2.5 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Value</div>
-          <div className="mt-0.5 truncate font-mono text-lg font-bold tabular-nums text-[#E8E1DF]" title={p.valueTitle}>
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Value</div>
+          <div className="mt-0.5 truncate font-mono text-lg font-bold tabular-nums text-[#1B3158]" title={p.valueTitle}>
             {p.valueLabel}
           </div>
         </div>
         <div className="min-w-0 text-right">
-          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Unclaimed</div>
-          <div className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#57534E]"}`} title={p.feesTitle}>
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Unclaimed</div>
+          <div className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums ${p.hasFees ? "text-teal-300" : "text-[#41464C]"}`} title={p.feesTitle}>
             {p.feesLabel}
           </div>
         </div>
       </div>
 
-      <div className="mt-2 flex items-baseline gap-1.5 border-t border-[#221b14] pt-2">
-        <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">Range</span>
-        <span className="truncate font-mono text-[11px] tabular-nums text-[#A8A29E]" title={p.rangeLabel}>
+      <div className="mt-2 flex items-baseline gap-1.5 border-t border-[#F4F6F8] pt-2">
+        <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-[#41464C]">Range</span>
+        <span className="truncate font-mono text-[11px] tabular-nums text-[#41464C]" title={p.rangeLabel}>
           {p.rangeLabel}
         </span>
       </div>

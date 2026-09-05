@@ -27,7 +27,7 @@ const usd = (n: number) => `$${compact(n)}`;
 const feeLabel = (t: number) => `${(t / 10_000).toFixed(t < 3000 ? 2 : t < 10_000 ? 1 : 0)}%`;
 
 function Price({ n }: { n: number }) {
-  if (!n) return <>—</>;
+  if (!n) return <>-</>;
   if (n >= 1) return <>${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</>;
   if (n >= 0.01) return <>${n.toFixed(4)}</>;
   const dec = n.toFixed(20).split(".")[1] ?? "";
@@ -38,19 +38,19 @@ function Price({ n }: { n: number }) {
 
 function Avatar({ symbol, logo }: { symbol: string; logo?: string }) {
   const [err, setErr] = useState(false);
-  const cls = "h-9 w-9 rounded-full ring-2 ring-[#0C0A09] bg-[#1C1917] object-cover";
+  const cls = "h-9 w-9 rounded-full ring-2 ring-[#FFFFFF] bg-[#F4F6F8] object-cover";
   if (logo && !err) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={logo} alt={symbol} onError={() => setErr(true)} className={cls} />;
   }
-  return <div className={`${cls} flex items-center justify-center text-xs font-semibold text-[#A8A29E]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
+  return <div className={`${cls} flex items-center justify-center text-xs font-semibold text-[#41464C]`}>{symbol?.[0]?.toUpperCase() ?? "?"}</div>;
 }
 
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between border-b border-[#221b14] py-2.5 text-[13px] last:border-b-0">
-      <span className="text-[#8A8079]">{label}</span>
-      <span className="font-mono font-semibold tabular-nums text-[#E8E1DF]">{children}</span>
+    <div className="flex items-center justify-between border-b border-[#F4F6F8] py-2.5 text-[13px] last:border-b-0">
+      <span className="text-[#41464C]">{label}</span>
+      <span className="font-mono font-semibold tabular-nums text-[#1B3158]">{children}</span>
     </div>
   );
 }
@@ -84,7 +84,7 @@ function PoolReserves({ pool }: { pool: string }) {
     try {
       return compact(Number(BigInt(raw)) / 10 ** dec);
     } catch {
-      return "—";
+      return "-";
     }
   };
   return (
@@ -144,8 +144,8 @@ export default function PoolPage() {
   if (gate) return gate;
 
   return (
-    <div className="min-h-screen bg-[#0C0A09] px-4 py-5 sm:px-6">
-      <Link href="/terminal" className="mb-4 inline-flex items-center gap-1 text-xs text-[#78716C] hover:text-[#A8A29E]">
+    <div className="min-h-screen bg-[#FFFFFF] px-4 py-5 sm:px-6">
+      <Link href="/terminal" className="mb-4 inline-flex items-center gap-1 text-xs text-[#41464C] hover:text-[#41464C]">
         ← Back to screener
       </Link>
 
@@ -159,26 +159,26 @@ export default function PoolPage() {
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-extrabold tracking-tight text-[#E8E1DF]">
-                  {detail.token0.symbol}<span className="text-[#57534E]">/</span>{detail.token1.symbol}
+                <h1 className="text-2xl font-extrabold tracking-tight text-[#1B3158]">
+                  {detail.token0.symbol}<span className="text-[#41464C]">/</span>{detail.token1.symbol}
                 </h1>
-                <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold text-amber-400/90">{feeLabel(detail.feeTier)}</span>
+                <span className="rounded bg-[#F4F6F8] px-1.5 py-0.5 text-[10px] font-semibold text-amber-400/90">{feeLabel(detail.feeTier)}</span>
                 {detail.version === "v4" ? (
                   <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">V4</span>
                 ) : detail.dex && detail.version !== "v3" ? (
-                  <span className="rounded bg-[#241c14] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#A8A29E]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
+                  <span className="rounded bg-[#F4F6F8] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#41464C]">{detail.version === "other" ? detail.dex.replace(/-robinhood$/, "").slice(0, 12) : detail.version}</span>
                 ) : null}
               </div>
               <div className="mt-1 flex items-center gap-3">
-                <span className="font-mono text-xl font-bold tabular-nums text-[#E8E1DF]"><Price n={detail.priceUsd} /></span>
-                <span className={`text-sm font-semibold ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#78716C]"}`}>
+                <span className="font-mono text-xl font-bold tabular-nums text-[#1B3158]"><Price n={detail.priceUsd} /></span>
+                <span className={`text-sm font-semibold ${change > 0 ? "text-emerald-400" : change < 0 ? "text-red-400" : "text-[#41464C]"}`}>
                   {change > 0 ? "+" : ""}{(change * 100).toFixed(2)}% 24h
                 </span>
               </div>
             </div>
           </>
         ) : state === "error" ? (
-          <h1 className="text-lg font-bold text-[#78716C]">Pool not found</h1>
+          <h1 className="text-lg font-bold text-[#41464C]">Pool not found</h1>
         ) : (
           <PairHeaderSkeleton />
         )}
@@ -186,12 +186,12 @@ export default function PoolPage() {
 
       {/* chart + stats — hidden for v4 pools (write paths not wired); "coming soon" card instead */}
       {detail && isUniV4 ? (
-        <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-10 text-center">
+        <div className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-10 text-center">
           <div className="mb-3 text-3xl">🦄</div>
-          <h2 className="text-lg font-bold text-violet-300">Uniswap v4 — coming soon</h2>
-          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#8A8079]">
+          <h2 className="text-lg font-bold text-violet-300">Uniswap v4, coming soon</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#41464C]">
             v4 pools use a different architecture (a shared PoolManager plus hooks), so providing
-            liquidity works differently than v3. The terminal is v3-only for now — v4 support is on the way.
+            liquidity works differently than v3. The terminal is v3-only for now. v4 support is on the way.
           </p>
           <Link href="/terminal" className="mt-4 inline-block text-xs text-amber-400 hover:text-amber-300">
             ← Back to screener
@@ -200,7 +200,7 @@ export default function PoolPage() {
       ) : (
       <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
         <div className="space-y-4">
-          <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-3">
+          <div className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-3">
             <TVChartLazy
               pool={pool}
               rangeLines={showAddPanel ? range : null}
@@ -222,24 +222,24 @@ export default function PoolPage() {
           ) : canShowHistogram ? (
             <LiquidityHistogram pool={pool} detail={detail} />
           ) : (
-            <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5 text-center text-xs text-[#78716C]">
+            <div className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-5 text-center text-xs text-[#41464C]">
               Liquidity distribution is available for Uniswap v3 &amp; v4 pools.
             </div>
           )}
         </div>
         <div className="space-y-4">
-          <div className="rounded-2xl border border-[#2a2119] bg-[#17130f] p-5">
+          <div className="rounded-2xl border border-[#F4F6F8] bg-[#F4F6F8] p-5">
             <div className="mb-3 text-sm font-bold text-teal-300">Pool stats</div>
             {detail && (
               <>
-                <Stat label="Market cap">{detail.mcapUsd ? usd(detail.mcapUsd) : "—"}</Stat>
+                <Stat label="Market cap">{detail.mcapUsd ? usd(detail.mcapUsd) : "-"}</Stat>
                 <Stat label="TVL">{usd(detail.tvlUsd)}</Stat>
                 {isUniV3 && <PoolReserves pool={pool} />}
                 <Stat label="24h Volume">{usd(detail.volumeUsd)}</Stat>
                 <Stat label="24h Fees"><span className="text-teal-300">{usd(detail.feesUsd)}</span></Stat>
-                <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "—"}</Stat>
+                <Stat label="Fees/TVL">{detail.tvlUsd >= 1 ? `${((detail.feesUsd / detail.tvlUsd) * 100).toFixed(2)}%` : "-"}</Stat>
                 <Stat label="24h Txns">{detail.txns.toLocaleString()}</Stat>
-                <Stat label="24h Traders">{detail.traders ? detail.traders.toLocaleString() : "—"}</Stat>
+                <Stat label="24h Traders">{detail.traders ? detail.traders.toLocaleString() : "-"}</Stat>
                 <Stat label="Fee tier">{feeLabel(detail.feeTier)}</Stat>
                 <div className="pt-3">
                   <VolumeSpark pool={pool} />
@@ -250,14 +250,14 @@ export default function PoolPage() {
                       onClick={() => setAddMode((v) => !v)}
                       className={`w-full rounded-xl py-2.5 text-sm font-bold transition-colors ${
                         addMode
-                          ? "border border-[#352a1f] text-[#A8A29E] hover:text-[#E8E1DF]"
-                          : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+                          ? "border border-[#D5E0E7] text-[#41464C] hover:text-[#1B3158]"
+                          : "bg-amber-500 text-[#FFFFFF] hover:bg-amber-400"
                       }`}
                     >
                       {addMode ? "Cancel" : "+ Add Liquidity"}
                     </button>
                   ) : (
-                    <div className="rounded-xl border border-[#352a1f] py-2.5 text-center text-[11px] text-[#78716C]">
+                    <div className="rounded-xl border border-[#D5E0E7] py-2.5 text-center text-[11px] text-[#41464C]">
                       {isUniV4 ? "v4 LP coming soon" : "LP available on Uniswap v3 pools"}
                     </div>
                   )}

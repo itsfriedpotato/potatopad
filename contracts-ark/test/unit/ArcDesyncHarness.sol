@@ -3,9 +3,9 @@ pragma solidity 0.8.24;
 
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
-import {ArkDividendTracker} from "../../src/ArkDividendTracker.sol";
-import {ArkTaxToken, InitParams} from "../../src/ArkTaxToken.sol";
-import {TaxConfig} from "../../src/types/ArkTypes.sol";
+import {ArgusDividendTracker} from "../../src/ArgusDividendTracker.sol";
+import {ArgusTaxToken, InitParams} from "../../src/ArgusTaxToken.sol";
+import {TaxConfig} from "../../src/types/ArgusTypes.sol";
 
 address constant ARC_USDC = 0x3600000000000000000000000000000000000000;
 address constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -14,8 +14,8 @@ contract HarnessPool {
     address public token0;
     address public token1;
 
-    constructor(address ark, bool arkIs0) {
-        (token0, token1) = arkIs0 ? (ark, ARC_USDC) : (ARC_USDC, ark);
+    constructor(address ark, bool argusIs0) {
+        (token0, token1) = argusIs0 ? (ark, ARC_USDC) : (ARC_USDC, ark);
     }
 }
 
@@ -32,7 +32,7 @@ contract Holder {
     }
 }
 
-/// @notice Runs the REAL {ArkTaxToken} and {ArkDividendTracker} through the
+/// @notice Runs the REAL {ArgusTaxToken} and {ArgusDividendTracker} through the
 ///         share-desync sweep inside ONE call, so the whole thing can be
 ///         executed against Arc mainnet with `eth_call` and a code override.
 ///
@@ -50,13 +50,13 @@ contract ArcDesyncHarness {
     address public tokenImpl;
     address public trackerImpl;
 
-    function _build() internal returns (ArkTaxToken t, ArkDividendTracker tr) {
+    function _build() internal returns (ArgusTaxToken t, ArgusDividendTracker tr) {
         if (tokenImpl == address(0)) {
-            tokenImpl = address(new ArkTaxToken());
-            trackerImpl = address(new ArkDividendTracker());
+            tokenImpl = address(new ArgusTaxToken());
+            trackerImpl = address(new ArgusDividendTracker());
         }
-        tr = ArkDividendTracker(payable(Clones.clone(trackerImpl)));
-        t = ArkTaxToken(payable(Clones.clone(tokenImpl)));
+        tr = ArgusDividendTracker(payable(Clones.clone(trackerImpl)));
+        t = ArgusTaxToken(payable(Clones.clone(tokenImpl)));
         address proc = address(new HarnessProcessor());
         HarnessPool p = new HarnessPool(address(t), uint160(address(t)) < uint160(ARC_USDC));
 
@@ -110,7 +110,7 @@ contract ArcDesyncHarness {
             uint256 cleanTransfers
         )
     {
-        (ArkTaxToken t, ArkDividendTracker tr) = _build();
+        (ArgusTaxToken t, ArgusDividendTracker tr) = _build();
 
         for (uint256 g = lo; g <= hi; g += step) {
             ++attempts;
@@ -143,7 +143,7 @@ contract ArcDesyncHarness {
     /// @notice The unstarved cost of the whole `transfer`, on exactly the path
     ///         the sweep starves. The desync window, if any, sits just under it.
     function transferCost() external returns (uint256 spent, uint256 pendingAfter) {
-        (ArkTaxToken t, ArkDividendTracker tr) = _build();
+        (ArgusTaxToken t, ArgusDividendTracker tr) = _build();
         Holder h = new Holder();
         t.transfer(address(h), GRANT);
         tr.deposit{value: 1e9}();

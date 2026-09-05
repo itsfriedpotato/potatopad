@@ -10,10 +10,11 @@ export const metadata: Metadata = {
 };
 
 /**
- * Docs page. Renders inside the app's root layout, so it gets the real PotatoPad
- * header and footer (a way back to the app) for free. Content is generated from
- * docs/potatopad-docs.md by scratchpad/docs/build-embed.mjs into docsData.ts; all
- * styling is scoped under `.pp-docs` so it never touches the rest of the app.
+ * Docs page. Renders inside the app's root layout, so it gets the real site
+ * header and footer (a way back to the app) for free. Content lives in
+ * docsData.ts, whose `.pp-docs` styling is fully scoped so it never touches the
+ * rest of the app. That file was generated once and is now hand-maintained; see
+ * its header before regenerating anything.
  */
 export default function DocsPage() {
   return (

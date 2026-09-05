@@ -50,11 +50,13 @@ const MAX_BARS = 300;
  */
 const MAX_SWAPS = 2_000;
 
-// SVG `fill` cannot take a Tailwind class, so these mirror the tokens in
-// tailwind.config.ts: teal-400, red-400, and the muted ramp.
-const FEE_FILL = "#2DD4BF";
-const BLOCKED_FILL = "#d38b72";
-const GUIDE_STROKE = "#57534E";
+// SVG `fill` cannot take a Tailwind class, and the legend keys below the chart
+// cannot take a hex, so both read these. They used to be set independently and
+// had already drifted: the legend swatch for a charged fee was a different blue
+// from the bars it was labelling.
+const FEE_FILL = "#2F578C"; // validator-blue
+const BLOCKED_FILL = "#702718"; // burnt-block
+const GUIDE_STROKE = "#41464C"; // gray-700
 
 /* ─────────────────────────────────────────────────────────────── formatting ── */
 
@@ -91,7 +93,7 @@ function fmtDuration(seconds: number): string {
  * executed trades is a plausible way for the runner to hand back a NaN, and
  * "NaN%" printed in a headline tile is worse than admitting there is no answer.
  */
-const fmtPct = (pips: number) => (Number.isFinite(pips) ? `${pipsToPct(pips).toFixed(2)}%` : "—");
+const fmtPct = (pips: number) => (Number.isFinite(pips) ? `${pipsToPct(pips).toFixed(2)}%` : "-");
 
 const finite = (n: number) => (Number.isFinite(n) ? n : 0);
 
@@ -224,10 +226,10 @@ export function SimulatorPanel({ graph }: { graph: Graph | null }) {
   const set = (key: keyof FormState) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
 
   return (
-    <div className="rounded-xl border border-[#2a2119] bg-[#17130f] p-3">
+    <div className="card-level-1 rounded-xl p-3">
       <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#A8A29E]">Test drive</span>
-        <span className="text-[10px] text-[#57534E]">a pretend run, trade by trade</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#41464C]">Test drive</span>
+        <span className="text-[10px] text-[#41464C]">a pretend run, trade by trade</span>
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(92px,1fr))] gap-2">
@@ -240,10 +242,10 @@ export function SimulatorPanel({ graph }: { graph: Graph | null }) {
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <p className="text-[10px] leading-snug text-[#57534E]">The same inputs always give the same run.</p>
+        <p className="text-[10px] leading-snug text-[#41464C]">The same inputs always give the same run.</p>
         <button
           onClick={bumpSeed}
-          className="rounded-md border border-[#2a2119] bg-[#241c14] px-2 py-1 text-[10px] font-semibold text-[#A8A29E] transition-colors hover:text-[#E8E1DF]"
+          className="card rounded-md px-2 py-1 text-[10px] font-semibold text-[#41464C] transition-colors hover:text-[#1B3158]"
         >
           Different luck
         </button>
@@ -255,44 +257,47 @@ export function SimulatorPanel({ graph }: { graph: Graph | null }) {
         title={notReady ?? undefined}
         className={`mt-2.5 w-full rounded-lg px-3 py-2 text-[12px] font-bold transition-colors ${
           notReady !== null
-            ? "cursor-not-allowed bg-[#241c14] text-[#57534E]"
-            : "bg-amber-500 text-[#0C0A09] hover:bg-amber-400"
+            ? "cursor-not-allowed card text-[#41464C]"
+            : "bg-[#664C88] text-[#FFFFFF] hover:bg-[#4F3A6B]"
         }`}
       >
         {run ? "Run it again" : "Run simulation"}
       </button>
 
-      {notReady !== null && <p className="mt-2 text-[11px] leading-snug text-[#8A8079]">{notReady}</p>}
+      {notReady !== null && <p className="mt-2 text-[11px] leading-snug text-[#41464C]">{notReady}</p>}
 
       {run === null && notReady === null && (
-        <div className="mt-2.5 rounded-lg border border-dashed border-[#2a2119] px-3 py-4 text-center">
-          <p className="text-[11px] font-semibold text-[#C7C0B8]">Nothing has been run yet</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-[#78716C]">
+        <div className="mt-2.5 rounded-lg border border-dashed border-[color:var(--rule)] px-3 py-4 text-center">
+          <p className="text-[11px] font-semibold text-[#41464C]">Nothing has been run yet</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#41464C]">
             Press the button and the numbers appear here. Until then there is nothing to show, so nothing is shown.
           </p>
         </div>
       )}
 
       {stale && (
-        <div className="mt-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5">
-          <p className="text-[11px] leading-snug text-amber-200">
+        <div className="mt-2.5 card rounded-lg border-l-2 border-l-attention p-2.5">
+          <p className="text-[11px] leading-snug text-[#1B3158]">
             These numbers came from an earlier run. Something has changed since. Run it again to see what happens now.
           </p>
         </div>
       )}
 
       {run?.kind === "error" && (
-        <div className="mt-2.5 rounded-lg border border-red-500/30 bg-red-500/5 p-2.5">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-red-300">That run did not finish</p>
-          <p className="mt-1 text-[11px] leading-snug text-red-200/90">{run.message}</p>
+        <div className="mt-2.5 card rounded-lg border-l-2 border-l-notable p-2.5">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-notable">That run did not finish</p>
+          <p className="mt-1 text-[11px] leading-snug text-[#41464C]">{run.message}</p>
         </div>
       )}
 
-      {run?.kind === "ok" && (
-        <div className={stale ? "opacity-60 transition-opacity" : "transition-opacity"}>
-          <Results result={run.result} />
-        </div>
-      )}
+      {/*
+        A stale run is NOT dimmed. On the old near-black panel, fading the
+        results to 60% still left them around 5:1; on white the same fade drops
+        body text to 3.2:1 and the tile figures to 3.8:1, so the moment a run
+        went stale every number in it became unreadable. The notice directly
+        above says it in words, which is where the meaning belonged anyway.
+      */}
+      {run?.kind === "ok" && <Results result={run.result} />}
     </div>
   );
 }
@@ -309,7 +314,7 @@ function Results({ result }: { result: ScenarioResult }) {
 
   return (
     <>
-      <p className="mt-2.5 font-mono text-[10px] leading-relaxed tabular-nums text-[#57534E]">
+      <p className="mt-2.5 text-[10px] leading-relaxed tabular-nums text-[#41464C]">
         {fmtEth(config.totalVolumeMilli)} ETH over {config.swapCount.toLocaleString()} trades in{" "}
         {fmtDuration(config.durationSeconds)}, {Math.round(config.sellRatio * 100)}% sells,{" "}
         {config.walletCount.toLocaleString()} wallets, seed {config.seed}
@@ -320,7 +325,7 @@ function Results({ result }: { result: ScenarioResult }) {
         <Tile
           label="Trades stopped"
           value={totals.blockedCount.toLocaleString()}
-          tone={totals.blockedCount > 0 ? "text-red-400" : undefined}
+          tone={totals.blockedCount > 0 ? "text-notable" : undefined}
           foot={totals.blockedCount > 0 ? "these people kept their tokens and lost the gas" : "nobody was turned away"}
         />
         {/* The runner averages over EXECUTED swaps and reports zero when none
@@ -328,7 +333,7 @@ function Results({ result }: { result: ScenarioResult }) {
             is the opposite of what happened, so that case says so instead. */}
         <Tile
           label="Average fee"
-          value={executed === 0 ? "—" : fmtPct(totals.avgFeePips)}
+          value={executed === 0 ? "-" : fmtPct(totals.avgFeePips)}
           foot={
             executed === 0
               ? "nothing got through to charge"
@@ -339,20 +344,20 @@ function Results({ result }: { result: ScenarioResult }) {
           label="Fees to liquidity"
           value={fmtEth(totals.lpFeesMilli)}
           unit="ETH"
-          tone="text-teal-400"
+          tone="text-[#2F578C]"
           foot="the swap fee, paid to whoever supplies the pool"
         />
         <Tile
           label="Taken out of trades"
           value={fmtEth(cutTotal)}
           unit="ETH"
-          tone={cutTotal > 0n ? "text-red-400" : undefined}
+          tone={cutTotal > 0n ? "text-notable" : undefined}
           foot={cutTotal > 0n ? "skimmed by the graph, on top of the fee" : "the graph skimmed nothing"}
         />
       </div>
 
       {/* Said out loud because the two figures look addable and are not. */}
-      <p className="mt-1.5 text-[10px] leading-snug text-[#78716C]">
+      <p className="mt-1.5 text-[10px] leading-snug text-[#41464C]">
         Those last two are never added together. The fee is what the pool charges, and it goes to the people supplying
         liquidity. A cut comes out of the trade itself, on top of that fee, and goes wherever the graph sends it.
       </p>
@@ -373,15 +378,15 @@ function Results({ result }: { result: ScenarioResult }) {
 
       <FeeChart swaps={swaps} topPips={totals.maxFeePips} avgPips={totals.avgFeePips} />
 
-      <div className="mt-3 border-t border-[#221b14] pt-2">
-        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">What this run showed</p>
+      <div className="mt-3 border-t border-[color:var(--rule)] pt-2">
+        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#41464C]">What this run showed</p>
         {findings.length === 0 ? (
-          <p className="text-[11px] leading-snug text-[#8A8079]">Nothing stood out. This run was uneventful.</p>
+          <p className="text-[11px] leading-snug text-[#41464C]">Nothing stood out. This run was uneventful.</p>
         ) : (
           <ul className="space-y-1">
             {findings.map((f, i) => (
-              <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-[#8A8079]">
-                <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#57534E]" />
+              <li key={i} className="flex gap-1.5 text-[11px] leading-snug text-[#41464C]">
+                <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#41464C]" />
                 <span>{f}</span>
               </li>
             ))}
@@ -457,8 +462,8 @@ function FeeChart({ swaps, topPips, avgPips }: { swaps: SwapOutcome[]; topPips: 
   return (
     <div className="mt-2.5">
       <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 text-[10px]">
-        <span className="font-semibold uppercase tracking-wide text-[#78716C]">Fee on each trade</span>
-        <span className="font-mono tabular-nums text-[#57534E]">
+        <span className="font-semibold uppercase tracking-wide text-[#41464C]">Fee on each trade</span>
+        <span className="font-mono tabular-nums text-[#41464C]">
           {anyCharged ? `top of chart ${fmtPct(top)}` : "no trade got through"}
         </span>
       </div>
@@ -479,7 +484,7 @@ function FeeChart({ swaps, topPips, avgPips }: { swaps: SwapOutcome[]; topPips: 
               : `Trades ${(b.from + 1).toLocaleString()} to ${(b.to + 1).toLocaleString()}`;
           if (b.blocked) {
             return (
-              <rect key={i} x={x} y={0} width={w} height={H} fill={BLOCKED_FILL} opacity={0.7}>
+              <rect key={i} x={x} y={0} width={w} height={H} fill={BLOCKED_FILL} opacity={0.85}>
                 <title>{`${label}: stopped by the graph`}</title>
               </rect>
             );
@@ -494,7 +499,7 @@ function FeeChart({ swaps, topPips, avgPips }: { swaps: SwapOutcome[]; topPips: 
               height={h}
               rx={bw > 3 ? 1.5 : 0}
               fill={FEE_FILL}
-              opacity={0.55 + 0.45 * (b.feePips / top)}
+              opacity={0.8 + 0.2 * (b.feePips / top)}
             >
               <title>{`${label}: ${fmtPct(b.feePips)}`}</title>
             </rect>
@@ -506,26 +511,26 @@ function FeeChart({ swaps, topPips, avgPips }: { swaps: SwapOutcome[]; topPips: 
         )}
       </svg>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#78716C]">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#41464C]">
         {anyCharged && (
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-[2px] bg-teal-400" /> fee charged
+            <span className="h-2 w-2 rounded-[2px]" style={{ background: FEE_FILL }} /> fee charged
           </span>
         )}
         {anyBlocked && (
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-[2px] bg-red-400" /> trade stopped
+            <span className="h-2 w-2 rounded-[2px]" style={{ background: BLOCKED_FILL }} /> trade stopped
           </span>
         )}
         {avg > 0 && (
           <span className="flex items-center gap-1">
-            <span className="h-px w-3 bg-[#57534E]" /> average {fmtPct(avg)}
+            <span className="h-px w-3" style={{ background: GUIDE_STROKE }} /> average {fmtPct(avg)}
           </span>
         )}
       </div>
 
       {perBar > 1 && (
-        <p className="mt-1 text-[10px] leading-snug text-[#57534E]">
+        <p className="mt-1 text-[10px] leading-snug text-[#41464C]">
           Each bar covers {perBar.toLocaleString()} trades, drawn at the highest fee any of them paid, and red if any
           one of them was stopped.
         </p>
@@ -549,12 +554,12 @@ function Field({
 }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-1 block truncate text-[10px] font-semibold uppercase tracking-wide text-[#8A8079]">
+      <span className="mb-1 block truncate text-[10px] font-semibold uppercase tracking-wide text-[#41464C]">
         {label}
       </span>
       <span className="relative block">
         <input
-          className={`w-full rounded-md border border-[#2a2119] bg-[#0C0A09] py-[5px] pl-2 text-right font-mono text-[11px] tabular-nums text-[#E8E1DF] outline-none focus:border-amber-500/60 ${
+          className={`w-full card rounded-md py-[5px] pl-2 text-right font-mono text-[11px] tabular-nums text-[#1B3158] outline-none focus:border-[#2F578C] ${
             suffix ? (suffix.length > 2 ? "pr-[30px]" : "pr-[18px]") : "pr-2"
           }`}
           value={value}
@@ -562,7 +567,7 @@ function Field({
           onChange={(e) => onChange(e.target.value)}
         />
         {suffix && (
-          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[#57534E]">
+          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[#41464C]">
             {suffix}
           </span>
         )}
@@ -587,19 +592,19 @@ function Tile({
   small?: boolean;
 }) {
   return (
-    <div className="min-w-0 rounded-lg border border-[#221b14] bg-[#241c14] px-2.5 py-2">
-      <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#8A8079]" title={label}>
+    <div className="min-w-0 card rounded-lg px-2.5 py-2">
+      <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#41464C]" title={label}>
         {label}
       </p>
       <p
         className={`mt-0.5 font-mono font-bold tabular-nums ${small ? "text-[12px]" : "text-[15px]"} ${
-          tone ?? "text-[#E8E1DF]"
+          tone ?? "text-[#1B3158]"
         }`}
       >
         {value}
-        {unit && <span className="ml-1 text-[10px] font-semibold text-[#78716C]">{unit}</span>}
+        {unit && <span className="ml-1 text-[10px] font-semibold text-[#41464C]">{unit}</span>}
       </p>
-      {foot && <p className="mt-0.5 text-[10px] leading-snug text-[#57534E]">{foot}</p>}
+      {foot && <p className="mt-0.5 text-[10px] leading-snug text-[#41464C]">{foot}</p>}
     </div>
   );
 }
@@ -607,8 +612,8 @@ function Tile({
 function Row({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex items-baseline justify-between gap-2">
-      <dt className="truncate text-[10px] text-[#78716C]">{k}</dt>
-      <dd className="shrink-0 font-mono text-[11px] tabular-nums text-[#C7C0B8]">{v}</dd>
+      <dt className="truncate text-[10px] text-[#41464C]">{k}</dt>
+      <dd className="shrink-0 font-mono text-[11px] tabular-nums text-[#41464C]">{v}</dd>
     </div>
   );
 }

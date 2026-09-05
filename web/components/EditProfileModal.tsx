@@ -72,7 +72,7 @@ export function EditProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(27,49,88,0.28)] p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -116,7 +116,7 @@ export function EditProfileModal({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-full border border-neutral-800 p-1.5 text-neutral-400 transition-colors hover:text-white"
+            className="shrink-0 rounded-full border border-neutral-700 p-1.5 text-neutral-400 transition-colors hover:text-neutral-100"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -126,7 +126,7 @@ export function EditProfileModal({
         <label className="mt-5 block">
           <span className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-neutral-400">
             Username
-            <span className="font-mono text-[11px] text-neutral-600">
+            <span className="font-mono text-[11px] text-neutral-400">
               {normalizeUsername(username).length}/{USERNAME_MAX}
             </span>
           </span>
@@ -148,7 +148,7 @@ export function EditProfileModal({
         <label className="mt-4 block">
           <span className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-neutral-400">
             Bio
-            <span className="font-mono text-[11px] text-neutral-600">
+            <span className="font-mono text-[11px] text-neutral-400">
               {bio.length}/{BIO_MAX}
             </span>
           </span>

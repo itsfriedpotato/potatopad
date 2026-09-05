@@ -5,8 +5,8 @@ import {console2} from "forge-std/console2.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {IUniswapV3Factory, IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
-import {ArkConstants} from "../../src/types/ArkTypes.sol";
-import {ArkUnits} from "../../src/libraries/ArkUnits.sol";
+import {ArgusConstants} from "../../src/types/ArgusTypes.sol";
+import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture, ISwapRouter02} from "../utils/ArcPoolFixture.sol";
@@ -25,7 +25,7 @@ import {
 /// @notice Proves {ArcPoolFixture} itself, before anything is built on it.
 ///
 /// @dev Deliberately runs against a plain untaxed ERC-20. If one of these goes
-///      red while ArkTaxToken is under construction, the cause is the harness or
+///      red while ArgusTaxToken is under construction, the cause is the harness or
 ///      Arc, never the token - which is the only way this suite is worth having.
 ///
 ///      THE ARC-SPECIFIC SURPRISES, in the order they bit:
@@ -104,7 +104,7 @@ contract ArcPoolTest is ArcPoolFixture {
     function setUp() public {
         setUpArcFork();
 
-        token = new MockToken("Ark Harness Token", "ARKH", TOTAL_SUPPLY);
+        token = new MockToken("Argus Harness Token", "ARKH", TOTAL_SUPPLY);
         vm.label(address(token), "ARKH");
         token.transfer(lp, LP_TOKENS);
         fundUsdc6(lp, LP_USDC6);
@@ -149,7 +149,7 @@ contract ArcPoolTest is ArcPoolFixture {
     ///      buy can catch an inversion that the arithmetic is self-consistent
     ///      about.
     function test_theInvertedTokenOrderingIsPricedRightToo() public {
-        MockToken low = deployMockTokenBelowUsdc("Low Ark Token", "LOWK", TOTAL_SUPPLY);
+        MockToken low = deployMockTokenBelowUsdc("Low Argus Token", "LOWK", TOTAL_SUPPLY);
         assertLt(uint160(address(low)), uint160(Arc.USDC), "did not land below USDC");
         assertFalse(usdcIsToken0(address(low)), "fixture disagrees about ordering");
 
@@ -208,7 +208,7 @@ contract ArcPoolTest is ArcPoolFixture {
     ///      this check worth running. Asserting `sqrtPriceX96` equals what was
     ///      passed to `initialize` would pass just as happily on an inverted
     ///      price, and every test downstream would then be wrong in the same
-    ///      direction - the exact failure {ArkUnits} warns about.
+    ///      direction - the exact failure {ArgusUnits} warns about.
     function test_priceReadBackOutOfSlot0MatchesIntent() public view {
         assertEq(usdc6PerToken18(pool), PRICE_USDC6, "pool is not at the intended price");
     }
@@ -317,7 +317,7 @@ contract ArcPoolTest is ArcPoolFixture {
     //////////////////////////////////////////////////////////////*/
 
     /// @dev The path that matters most, because it is the one
-    ///      `ArkTaxToken.swapBack()` takes: swap straight against the pool and
+    ///      `ArgusTaxToken.swapBack()` takes: swap straight against the pool and
     ///      settle the callback out of your own balance.
     function test_buyAndSellThroughRawPoolSwap() public {
         RawPoolSwapper swapper = new RawPoolSwapper();
@@ -334,7 +334,7 @@ contract ArcPoolTest is ArcPoolFixture {
     }
 
     /// @dev A pool that was not asked to call back must not be able to.
-    ///      `ArkTaxToken` needs the same guard or anyone can hand it a fake pool
+    ///      `ArgusTaxToken` needs the same guard or anyone can hand it a fake pool
     ///      and drain the tax accumulator through the callback.
     function test_rawSwapperRejectsUnsolicitedCallback() public {
         RawPoolSwapper swapper = new RawPoolSwapper();
@@ -412,14 +412,14 @@ contract ArcPoolTest is ArcPoolFixture {
     }
 
     function test_fundNative18RejectsAnUnrepresentableAmount() public {
-        fundNative18(bob, 5 * ArkUnits.SCALE);
+        fundNative18(bob, 5 * ArgusUnits.SCALE);
         assertEq(IERC20(Arc.USDC).balanceOf(bob), 5);
 
         // Through an external call, because `expectRevert` needs the failure to
         // happen one frame down - an internal helper reverting in this frame is
         // reported as "call didn't revert at a lower depth".
         vm.expectRevert("ArcPoolFixture: not a 1e12 multiple");
-        this.fundNative18External(bob, 5 * ArkUnits.SCALE + 1);
+        this.fundNative18External(bob, 5 * ArgusUnits.SCALE + 1);
     }
 
     function fundNative18External(address who, uint256 amountNative18) external {
@@ -491,7 +491,7 @@ contract ArcPoolTest is ArcPoolFixture {
     ///      test so nobody refactors it into an approval. A contract on the
     ///      contract-level blocklist can still settle a swap it initiated
     ///      itself, because that path never calls `transferFrom` and so never
-    ///      reaches the check. This is the shape `ArkTaxToken.swapBack()` and
+    ///      reaches the check. This is the shape `ArgusTaxToken.swapBack()` and
     ///      the processor's buyback take.
     function test_aBlocklistedContractCanStillPayAPoolDirectly() public {
         RawPoolSwapper swapper = new RawPoolSwapper();
@@ -584,7 +584,7 @@ contract ArcPoolTest is ArcPoolFixture {
 
         A mock that does not do what its name says is worse than no
         mock: it turns into a green test that proves nothing. These
-        are the ones testable without ArkTaxToken.
+        are the ones testable without ArgusTaxToken.
     //////////////////////////////////////////////////////////////*/
 
     /// @dev Refuses even the 30k stipend, which is the case that matters - a
@@ -596,7 +596,7 @@ contract ArcPoolTest is ArcPoolFixture {
         (bool ok,) = address(rejector).call{value: 1e12}("");
         assertFalse(ok, "rejector accepted payment");
 
-        (ok,) = address(rejector).call{value: 1e12, gas: ArkConstants.PAYOUT_GAS_STIPEND}("");
+        (ok,) = address(rejector).call{value: 1e12, gas: ArgusConstants.PAYOUT_GAS_STIPEND}("");
         assertFalse(ok, "rejector accepted a stipend payment");
         assertEq(address(rejector).balance, 0);
     }
@@ -610,11 +610,11 @@ contract ArcPoolTest is ArcPoolFixture {
         fundUsdc6(address(this), 10e6);
 
         uint256 before = gasleft();
-        (bool ok,) = address(griefer).call{value: 1e12, gas: ArkConstants.PAYOUT_GAS_STIPEND}("");
+        (bool ok,) = address(griefer).call{value: 1e12, gas: ArgusConstants.PAYOUT_GAS_STIPEND}("");
         uint256 used = before - gasleft();
 
         assertFalse(ok, "griefer should have run out of gas");
-        assertLt(used, ArkConstants.PAYOUT_GAS_STIPEND + 10_000, "stipend did not bound the burn");
+        assertLt(used, ArgusConstants.PAYOUT_GAS_STIPEND + 10_000, "stipend did not bound the burn");
     }
 
     function test_revertingTrackerAlwaysReverts() public {
@@ -645,7 +645,7 @@ contract ArcPoolTest is ArcPoolFixture {
     ///      held, so anything that swaps through that same pool fails. It is why
     ///      `swapBack()` can never live inside `_transfer`.
     ///
-    ///      Uses a stand-in for the tax token, so this holds whatever ArkTaxToken
+    ///      Uses a stand-in for the tax token, so this holds whatever ArgusTaxToken
     ///      ends up doing - the constraint belongs to Uniswap, not to us.
     function test_poolLockIsHeldDuringItsOwnSwapCallback() public {
         SwapCallbackReentrant attacker = new SwapCallbackReentrant();
@@ -694,7 +694,7 @@ contract ArcPoolTest is ArcPoolFixture {
         claimer.configure(address(new RevertingTracker()), 1);
         fundUsdc6(address(this), 10e6);
 
-        (bool ok,) = address(claimer).call{value: 1e12, gas: ArkConstants.PAYOUT_GAS_STIPEND}("");
+        (bool ok,) = address(claimer).call{value: 1e12, gas: ArgusConstants.PAYOUT_GAS_STIPEND}("");
         assertFalse(ok, "the stipend was enough to re-enter");
         assertEq(claimer.reentryAttempts(), 0, "an attempt survived a reverted receive");
     }
@@ -712,7 +712,7 @@ contract ArcPoolTest is ArcPoolFixture {
     receive() external payable {}
 }
 
-/// @notice Stands in for `ArkTaxToken.swapBack()`: swaps through the pool.
+/// @notice Stands in for `ArgusTaxToken.swapBack()`: swaps through the pool.
 /// @dev Deliberately not the real token. The point being proven belongs to
 ///      Uniswap's reentrancy lock, so it must hold for ANY caller.
 contract SwapBackStub {
