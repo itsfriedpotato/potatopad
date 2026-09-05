@@ -15,8 +15,64 @@ Deployed 2026-09-02, blocks 18,817,852 to 18,817,867, by
 
 Read back off chain after deployment, not copied from the script's own output:
 `argusFeeBps()` 100, `lockerTreasuryBps()` 1000, `devBuyMaxBps()` 10000,
-`treasury()` `0x934DEA9Ab179De155db10519aA89a8C418C50705`, `tokenCount()` 0,
+`treasury()` `0x934DEA9Ab179De155db10519aA89a8C418C50705`, ~~`tokenCount()` 0~~,
 16,048 bytes of code at the Portal.
+
+> **CORRECTION 2026-09-04 - `tokenCount()` IS 1, NOT 0, AND HAS BEEN SINCE
+> BEFORE THIS FILE SAID OTHERWISE.** Found by an independent adversarial audit
+> (`AUDIT_V4_PORTAL.md`) and re-read live here at head block 19,195,292 rather
+> than taken from it. The 0 was true at the moment of deployment and was never
+> re-read; a number recorded once and captioned "read back off chain" reads as a
+> live fact forever.
+>
+> ```
+> ArgusPortal.tokenCount()              1
+> ArgusPortal.getTokens(0, 10)          [0xeCe5cA8bf9220718E5727754026757512212cb3c]
+> token.name() / symbol()               "Argus" / "ARGUS"
+> token.totalSupply()                   1e27
+> launches(token).creator               0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4
+> launches(token).tickStart / tickBond  403400 / 372200
+> launches(token).tokenIsToken0         false
+> launches(token).bonded                true      <- ALREADY GRADUATED
+> launches(token).pool                  0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02
+> token.mainPool()                      0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02
+> token.graduated()                     true
+> token.config()                        (buyTax 100, sellTax 100, creator 10000, burn 0, dividend 0)
+> token.balanceOf(mainPool)             1.8173e26   (18.17% of supply still in the v3 curve)
+> ```
+>
+> That `mainPool` is a genuine Uniswap **v3** pool and was checked as one rather
+> than assumed: `token0()` `0x3600...0000`, `token1()` the ARGUS token, `fee()`
+> 10000, and `factory()` `0xf0db7b58379503491d857dB50AC9ece64c653918`, which is
+> Arc's v3 factory in `test/utils/Arc.sol`.
+>
+> **WHAT THIS CHANGES FOR THE v4 TAX-TOKEN SEAM, which `V4_PORTAL_REPORT.md` §6
+> leaves open.** §6 discusses `setMainPool(address)` as a design question about a
+> token line with no instances. It is not: there is ONE live, graduated
+> `ArgusTaxToken` in production whose `mainPool` is a v3 POOL ADDRESS, and whose
+> buy/sell tax rules are keyed on that address (`ArgusTaxToken._update` compares
+> `from`/`to` against `mainPool`). Three consequences, none of them hypothetical:
+>
+> 1. **The seam question is now a MIGRATION question, not only a design one.**
+>    Whatever `mainPool` becomes under v4 - a `PoolId`, a hook, or nothing - the
+>    answer has to be reachable for a token that is already deployed, already
+>    graduated, and already taxing against a v3 address. `ArgusTaxToken` is
+>    cloned per launch from an implementation at
+>    `0x122c82cfcA7a3A2227285cC21f4522e8f551DB3A`; that implementation is not
+>    upgradeable, so a new interface means a new implementation and the live
+>    token keeps the old one forever.
+> 2. **A v4 launch of this token line cannot reuse `mainPool` at all.** Under v4
+>    there is no pool address to pass - every pool lives inside the PoolManager
+>    singleton - so a tax rule keyed on an address has nothing to key on. That is
+>    the constraint C-11 names, and it now has a production instance behind it.
+> 3. **The first-order blocker is still the initializer, not `mainPool`.** The
+>    v4 seam is `initialize(string,string,string,uint256,address,address,address,address[])`
+>    = `0xc4ee371e`; `ArgusTaxToken.initialize` takes one `InitParams` struct.
+>    Different selector, so this live token line could not be `tokenImpl` even if
+>    `mainPool` were solved. Both have to move together.
+>
+> Nothing was deployed to establish any of this - every line above is an
+> `eth_call` against `rpc.arc-scan.org`.
 
 ### The retired Ark Portal
 
