@@ -1,8 +1,10 @@
 # The Ark: tax-token contracts
 
-Creator-configurable tax tokens on Uniswap v3, for the Arc chain. Build spec is
-`../theArk/ark-tax-token-spec.md`; this document records what was verified
-on-chain, which is not always what the spec assumed.
+Creator-configurable tax tokens on Uniswap v3, for the Arc chain. This document
+records what was verified on-chain, which is not always what the original build
+spec assumed. That spec lived in `theArk/` and was removed with the rest of the
+non-Argus tree; it is in git history if the reasoning behind a decision is ever
+wanted.
 
 ## Setup
 

@@ -1,8 +1,8 @@
-# Contributing to PotatoPad
+# Contributing to Argus
 
-Thanks for wanting to build on PotatoPad — an open, direct-to-Uniswap-V3 launchpad. Web3 devs and contributors are welcome. This guide gets you from fork to merged PR.
+Thanks for wanting to build on Argus — a tax-token launchpad on Arc. Web3 devs and contributors are welcome. This guide gets you from fork to merged PR.
 
-> PotatoPad is unaudited, demo-grade software. Contributions should keep it honest: no hidden owner powers, no rug vectors, no misleading claims. Read the [README](./README.md) before you start.
+> Argus is unaudited, demo-grade software. Contributions should keep it honest: no hidden owner powers, no rug vectors, no misleading claims. Read the [README](./README.md) before you start.
 
 ## How contributions work
 
@@ -12,7 +12,7 @@ This repo uses a **fork + pull request** flow. Nobody has write access except th
 2. **Branch** off `main`: `git checkout -b fix/short-description`.
 3. **Make your change** and keep it focused — one concern per PR.
 4. **Run the checks locally** (see below) — a PR that doesn't build or breaks tests won't be merged.
-5. **Open a PR** against `itsfriedpotato/potatopad:main` and fill in the PR template.
+5. **Open a PR** against `iRedFox/ArgusPad:arc-chain` and fill in the PR template.
 6. A maintainer (**@itsfriedpotato**) reviews it. Only their approval can merge it — that's enforced by branch protection + `CODEOWNERS`, so review may take a bit. Be patient.
 
 ## Running the checks locally
