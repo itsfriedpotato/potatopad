@@ -117,7 +117,7 @@ export default function DocsPage() {
               Argus is a launchpad on Arc. You create a token, it opens on a bonding curve,
               and when that curve fills the token graduates into a Uniswap v3 market with a
               full-range position minted from the USDC collected on the way up. There is no
-              listing to apply for and no vote to win.
+              listing to apply for and no vote to win. Every idea gets a seat.
             </p>
             <p>
               Every number on this site is in USDC, because on Arc the gas token itself is USDC.

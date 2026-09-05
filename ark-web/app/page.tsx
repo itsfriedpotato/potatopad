@@ -537,19 +537,18 @@ export default async function BoardPage() {
             className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0"
             style={{textShadow: "0 2px 18px rgb(var(--page-rgb) / 0.95), 0 1px 3px rgb(var(--page-rgb) / 0.9)"}}
           >
-            {/* THE ARK'S TAGLINE, replaced rather than tidied. "Every idea
-                gets a seat" and "carries them through the flood" are both the
-                same boat: a seat is a place on the ark, and the flood is what
-                it was built for. Neither means anything on a product named
+            {/* ONLY THE FLOOD WENT. "The launchpad that carries them through
+                the flood" is the ark's own sentence - the flood is the thing
+                the ark was built for, and it means nothing on a product named
                 after the giant who never shut all his eyes.
 
-                What the old line was actually claiming is worth keeping, which
-                is why this is not just a deletion - a seat for every idea is a
-                promise about PERMISSION, that there is no gate. The new line
-                keeps that in its first half and spends the second on the thing
-                the ark never said: the watching is the product. */}
+                The headline stayed. "A seat" is faintly of the same boat, but
+                what it is actually claiming is PERMISSION - that there is no
+                gate and nobody to ask - and it says that in five words. The
+                line under it now describes the product instead of extending
+                the metaphor. */}
             <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[36px] lg:text-[42px]">
-              Anyone can launch. Everyone can watch.
+              Every idea gets a seat.
             </h1>
             <p className="mt-3 font-display text-[15px] text-bone sm:text-[18px] lg:text-[20px]">
               A launchpad on Arc, with the whole mechanism in view.
