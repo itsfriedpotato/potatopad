@@ -2,7 +2,7 @@
 
 import {useId, useLayoutEffect, useMemo, useState} from "react";
 
-import {byLastBuy} from "@/lib/lastTrade";
+import {byLastTrade} from "@/lib/lastTrade";
 import {LiveRefresh} from "@/components/LiveRefresh";
 
 /// The board's filter and sort row.
@@ -39,11 +39,11 @@ export type BoardRow = {
   /// with none. Null is NOT "never traded" - see `lib/lastTrade.ts`, which only
   /// looks back a couple of hours - and the sort treats it as an unknown that
   /// belongs at the end rather than as a zero.
-  lastBuyBlock: number | null;
+  lastTradeBlock: number | null;
 };
 
 type Filter = "all" | "boarding" | "graduated";
-type Sort = "lastBuy" | "marketCap" | "boarding" | "new";
+type Sort = "lastTrade" | "marketCap" | "boarding" | "new";
 
 const FILTERS: {id: Filter; label: string}[] = [
   {id: "all", label: "All"},
@@ -60,15 +60,15 @@ const FILTERS: {id: Filter; label: string}[] = [
 /// something, and offering one over data nobody has is a quieter lie than
 /// printing the number.
 ///
-/// "New" and "Last buy" join them because both ARE readable, by two completely
+/// "New" and "Last trade" join them because both ARE readable, by two completely
 /// different routes and at two completely different costs. "New" is free: the
 /// Portal's launch array is append-only, so its index is launch order and the
-/// board has already walked it. "Last buy" is the only figure on this page that
+/// board has already walked it. "Last trade" is the only figure on this page that
 /// costs a round trip nothing else was going to make - one `eth_getLogs` in the
 /// ordinary case, three at worst - and `lib/lastTrade.ts` is shaped entirely
 /// around keeping it that cheap.
 const SORTS: {id: Sort; label: string}[] = [
-  {id: "lastBuy", label: "Last buy"},
+  {id: "lastTrade", label: "Last trade"},
   {id: "marketCap", label: "Market cap"},
   {id: "boarding", label: "Closest to graduating"},
   {id: "new", label: "New"},
@@ -129,7 +129,7 @@ export function BoardControls({
   rows,
   cards,
   listRows,
-  lastBuyKnown,
+  lastTradeKnown,
 }: {
   rows: BoardRow[];
   /// Cards ALREADY RENDERED on the server, keyed by address.
@@ -149,8 +149,8 @@ export function BoardControls({
   /// Whether the last-buy walk succeeded. FALSE IS NOT "nothing has been
   /// bought": it is that we could not read the pools' logs at all, which is a
   /// different fact and must not silently reorder the board into something else
-  /// under a control still reading "Last buy".
-  lastBuyKnown: boolean;
+  /// under a control still reading "Last trade".
+  lastTradeKnown: boolean;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   // The default the operator asked for, WITH the one honest exception. Recency
@@ -158,13 +158,13 @@ export function BoardControls({
   // already the "what is big" answer - but a default the data cannot support is
   // a control that lies about what it is doing, so a failed walk falls back to
   // market cap and the notice below says so in the page rather than in a log.
-  const [sort, setSort] = useState<Sort>(lastBuyKnown ? "lastBuy" : "marketCap");
+  const [sort, setSort] = useState<Sort>(lastTradeKnown ? "lastTrade" : "marketCap");
 
   // CLAMPED ON READ, NEVER WRITTEN BACK, which is the same shape - and the same
   // reason - as `current` below. The initialiser above runs once, so a re-render
-  // that flips `lastBuyKnown` true to false without unmounting, which a
+  // that flips `lastTradeKnown` true to false without unmounting, which a
   // router.refresh or a revalidation on this route can do, would leave `sort`
-  // holding "lastBuy" after the option offering it has been withdrawn. Three
+  // holding "lastTrade" after the option offering it has been withdrawn. Three
   // surfaces would then disagree at once: a controlled <select> with no matching
   // option shows its first entry, the board sorts on blocks that are now all
   // null, and the notice says it fell back to market cap. Correcting it from a
@@ -176,10 +176,10 @@ export function BoardControls({
   // loses its visibility guard costs money rather than failing.
   //
   // It is still the reason `effectiveSort` below is a CLAMP rather than a
-  // setState. A refresh can flip `lastBuyKnown` under a live component without
+  // setState. A refresh can flip `lastTradeKnown` under a live component without
   // unmounting it, and correcting that from a useEffect would do it one paint
   // too late - after a frame of the wrong order.
-  const effectiveSort: Sort = !lastBuyKnown && sort === "lastBuy" ? "marketCap" : sort;
+  const effectiveSort: Sort = !lastTradeKnown && sort === "lastTrade" ? "marketCap" : sort;
   const [page, setPage] = useState(1);
   const sortId = useId();
 
@@ -193,13 +193,13 @@ export function BoardControls({
     const by: Record<Sort, (a: BoardRow, b: BoardRow) => number> = {
       // MARKET CAP SETTLES THE TAIL, and on a quiet pad the tail is most of the
       // board: every token with no buy inside the lookback ties with every
-      // other, and `byLastBuy` deliberately returns 0 for that pair rather than
+      // other, and `byLastTrade` deliberately returns 0 for that pair rather than
       // ordering them on the one field it has, which is a hex address and reads
       // as random. So the rows people are trading come first in the order they
       // were traded, and everything under them is a leaderboard rather than a
       // shuffle. The address fallback below is then only for two launches that
       // are equal on both, which keeps a re-render from reshuffling them.
-      lastBuy: (a, b) => byLastBuy(a, b) || cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
+      lastTrade: (a, b) => byLastTrade(a, b) || cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       marketCap: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
       boarding: (a, b) => b.boardingBps - a.boardingBps,
       // Ascending, because `order` is 0 for the newest launch. It is a total
@@ -327,12 +327,12 @@ export function BoardControls({
             className="rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           >
-            {/* "Last buy" is not offered when the walk failed. Left in, it
+            {/* "Last trade" is not offered when the walk failed. Left in, it
                 would be an option that silently degrades to alphabetical order
                 by address, because every row's block would be null - a control
                 that appears to work and does not, which is worse than one that
                 is absent. The notice above is where that absence is explained. */}
-            {SORTS.filter((o) => o.id !== "lastBuy" || lastBuyKnown).map((o) => (
+            {SORTS.filter((o) => o.id !== "lastTrade" || lastTradeKnown).map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
               </option>
@@ -350,7 +350,7 @@ export function BoardControls({
           the page, not in a log, and stated as a failed READ rather than as a
           quiet pad: an unreachable endpoint is not evidence that nobody is
           buying. */}
-      {!lastBuyKnown && (
+      {!lastTradeKnown && (
         <p
           role="status"
           className="mt-4 rounded-[8px] border border-line bg-nav px-4 py-3 text-[12px] leading-relaxed text-muted"
@@ -489,7 +489,7 @@ export function BoardControls({
               <table className="w-full min-w-[700px] border-collapse text-[13px]">
                 <caption className="sr-only">
                   {/* The label rather than the id, which would read out as
-                      "sorted by lastBuy". */}
+                      "sorted by lastTrade". */}
                   Tokens launched through the Portal, sorted by{" "}
                   {(SORTS.find((s) => s.id === effectiveSort)?.label ?? effectiveSort).toLowerCase()}, page {current}{" "}
                   of {pageCount}
@@ -513,7 +513,7 @@ export function BoardControls({
                         would be indistinguishable from a pad nobody is trading,
                         which is the one reading this whole feature exists to
                         avoid. */}
-                    {lastBuyKnown && (
+                    {lastTradeKnown && (
                       <th scope="col" className="px-4 py-3 text-right font-medium">Last buy</th>
                     )}
                   </tr>

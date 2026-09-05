@@ -1,6 +1,6 @@
 /// Tests for the three places the board's "last buy" order goes silently wrong.
 ///
-/// Nothing here opens a socket. `readLastBuys` is a walk over an RPC, and a test
+/// Nothing here opens a socket. `readLastTrades` is a walk over an RPC, and a test
 /// that stubbed the walk would only assert the stub was called. What IS
 /// exercised is every pure function the walk hands its answers to, because that
 /// is where a wrong result still looks like a right one: a sell counted as a
@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
 import {decodePage} from "./padStats";
-import {LOOKBACK_LABEL, byLastBuy, formatAge, lastBuyLabel, newestBuys} from "./lastTrade";
+import {LOOKBACK_LABEL, byLastTrade, formatAge, lastTradeLabel, newestTrades} from "./lastTrade";
 
 const POOL = "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
 const OTHER = "0x0069cb6f70e2f848405f4483f232274c720ce6f9";
@@ -53,20 +53,35 @@ const SELL = {
   blockTimestamp: "0x6a98fc71", // 1788410993
 };
 
+const SELL_BLOCK = 0x1204925;
+const SELL_TS = 1788410993;
+
 /// USDC is token0 for this pool, so the dollar side is amount0.
 const usdcIsToken0 = (pool: string) => (pool === POOL ? true : undefined);
 
-describe("picking the newest buy out of a page", () => {
-  it("takes the buy and ignores the later sell", () => {
-    const found = newestBuys(decodePage([BUY, SELL], usdcIsToken0));
+describe("picking the newest trade out of a page", () => {
+  // REVERSED DELIBERATELY. This used to assert the buy and ignore the later
+  // sell, back when the board's sentence was about buying; the column says
+  // "Last trade" now, so the LATER of the two wins whichever way it went.
+  it("takes the later swap, buy or sell", () => {
+    const found = newestTrades(decodePage([BUY, SELL], usdcIsToken0));
     assert.equal(found.size, 1);
-    assert.deepEqual(found.get(POOL), {block: 0x1204565, tsSec: 1788410507});
+    assert.deepEqual(found.get(POOL), {block: SELL_BLOCK, tsSec: SELL_TS});
   });
 
-  it("finds nothing in a page that only sold", () => {
-    // A pool with sells and no buys is NOT the same as a pool with no logs, and
-    // both have to come back empty here: the board's sentence is about buying.
-    assert.equal(newestBuys(decodePage([SELL], usdcIsToken0)).size, 0);
+  // Also reversed. A pool being actively sold used to read as "No buy in the
+  // last 2h" while its price moved, which is the opposite of what a recency
+  // column is for - the sell was on a page the walk had already fetched.
+  it("finds the sell in a page that only sold", () => {
+    const found = newestTrades(decodePage([SELL], usdcIsToken0));
+    assert.equal(found.size, 1);
+    assert.deepEqual(found.get(POOL), {block: SELL_BLOCK, tsSec: SELL_TS});
+  });
+
+  // The one thing the widening must NOT swallow: a swap that moved no dollars
+  // is not a trade anybody made, and it must not stamp a fresh age on a pool.
+  it("still drops a zero-dollar swap", () => {
+    assert.equal(newestTrades(new Map([[POOL, [{block: 9, tsSec: 1, usdc6: 0n}]]])).size, 0);
   });
 
   it("classifies every swap backwards when the orientation is inverted", () => {
@@ -74,9 +89,9 @@ describe("picking the newest buy out of a page", () => {
     // read the wrong way round. It does not throw. It reads the token leg as
     // dollars, so the SELL's positive token amount presents as a buy and the
     // real buy disappears, and the board reorders under a label still saying
-    // "Last buy". This is why the orientation comes off the Portal's launch
+    // "Last trade". This is why the orientation comes off the Portal's launch
     // record rather than from sorting the two addresses.
-    const found = newestBuys(decodePage([BUY, SELL], () => false));
+    const found = newestTrades(decodePage([BUY, SELL], () => false));
     assert.equal(found.get(POOL)?.block, 0x1204925);
   });
 
@@ -85,31 +100,31 @@ describe("picking the newest buy out of a page", () => {
     // carrying any payload, so the address filter on the request is the only
     // thing making this a pad reading, and decodePage restates it over the
     // answer. A stranger's log must not become somebody's last buy.
-    const found = newestBuys(decodePage([{...BUY, address: OTHER}], usdcIsToken0));
+    const found = newestTrades(decodePage([{...BUY, address: OTHER}], usdcIsToken0));
     assert.equal(found.size, 0);
   });
 
   it("keeps the highest block when a pool bought more than once", () => {
-    const found = newestBuys(
+    const found = newestTrades(
       decodePage([{...BUY, blockNumber: "0x1204999", blockTimestamp: "0x6a98fd00"}, BUY], usdcIsToken0)
     );
     assert.equal(found.get(POOL)?.block, 0x1204999);
   });
 });
 
-describe("ordering the board by last buy", () => {
-  const row = (address: string, lastBuyBlock: number | null, cap = "0") => ({
+describe("ordering the board by last trade", () => {
+  const row = (address: string, lastTradeBlock: number | null, cap = "0") => ({
     address,
-    lastBuyBlock,
+    lastTradeBlock,
     marketCapUsdc6: cap,
   });
 
   /// The comparator AS THE BOARD CHAINS IT, which is the thing worth asserting:
-  /// `byLastBuy` deliberately declines the two-null tie, so testing it alone
+  /// `byLastTrade` deliberately declines the two-null tie, so testing it alone
   /// would assert half a behaviour. This mirrors the chain in
   /// components/BoardControls.tsx - recency, then market cap, then address.
   const boardOrder = (a: ReturnType<typeof row>, b: ReturnType<typeof row>) =>
-    byLastBuy(a, b) ||
+    byLastTrade(a, b) ||
     (BigInt(b.marketCapUsdc6) > BigInt(a.marketCapUsdc6)
       ? 1
       : BigInt(b.marketCapUsdc6) < BigInt(a.marketCapUsdc6)
@@ -138,7 +153,7 @@ describe("ordering the board by last buy", () => {
 
   it("orders the untraded tail by market cap, not by address", () => {
     // On a quiet pad the tail is most of the board, so whatever settles it
-    // settles the page. `byLastBuy` returns 0 for two nulls precisely so this
+    // settles the page. `byLastTrade` returns 0 for two nulls precisely so this
     // can be a fact a reader can act on rather than a hex-address shuffle - the
     // input is deliberately in ascending address order so an address tie-break
     // would pass it through unchanged and fail here.
@@ -151,7 +166,7 @@ describe("ordering the board by last buy", () => {
   it("declines the two-null tie itself, leaving it to the caller", () => {
     // Asserted directly, because the whole tail behaviour above depends on this
     // returning 0 rather than an ordering of its own.
-    assert.equal(byLastBuy({lastBuyBlock: null}, {lastBuyBlock: null}), 0);
+    assert.equal(byLastTrade({lastTradeBlock: null}, {lastTradeBlock: null}), 0);
   });
 
   it("breaks a full tie by address, so a re-render cannot reshuffle", () => {
@@ -179,12 +194,12 @@ describe("what the board says about an age", () => {
   });
 });
 
-describe("the sentence for a token with no buy", () => {
+describe("the sentence for a token with no trade", () => {
   const at = {nowSec: 1788410507, nowBlock: 0x1204600, lookbackLabel: LOOKBACK_LABEL};
 
   it("names the window it actually looked at, and never claims more", () => {
-    const said = lastBuyLabel(null, at);
-    assert.equal(said, `No buy in the last ${LOOKBACK_LABEL}`);
+    const said = lastTradeLabel(null, at);
+    assert.equal(said, `No trade in the last ${LOOKBACK_LABEL}`);
     // The claim a short walk is not entitled to make. Asserted as a STRING
     // absence because the failure mode is an edit to the wording, not to the
     // logic: "never traded" about a pool nobody looked past two hours of is the
@@ -193,14 +208,14 @@ describe("the sentence for a token with no buy", () => {
   });
 
   it("says the age against the head block when the log carried its own timestamp", () => {
-    assert.equal(lastBuyLabel({block: 0x1204565, tsSec: 1788410507 - 300}, at), "Last buy 5m ago");
+    assert.equal(lastTradeLabel({block: 0x1204565, tsSec: 1788410507 - 300}, at), "Last trade 5m ago");
   });
 
   it("marks a block-derived age as an estimate", () => {
     // The path a proxy that strips `blockTimestamp` would take. 0x9b blocks back
     // at the measured 0.506s cadence is 78 seconds, which is a minute, and the
     // word "about" is what separates it from a figure read off the chain.
-    const said = lastBuyLabel({block: 0x1204600 - 0x9b, tsSec: null}, at);
-    assert.equal(said, "Last buy about 1m ago");
+    const said = lastTradeLabel({block: 0x1204600 - 0x9b, tsSec: null}, at);
+    assert.equal(said, "Last trade about 1m ago");
   });
 });

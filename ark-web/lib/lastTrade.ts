@@ -96,7 +96,7 @@ const hex = (b: bigint) => "0x" + b.toString(16);
 /// send and a proxy could drop. Ordering on the thing that is always there and
 /// labelling with the thing that is usually there means a missing timestamp
 /// costs a nicer sentence and never a wrong order.
-export type LastBuy = {
+export type LastTrade = {
   /// Block of the newest buy seen.
   block: number;
   /// Its own timestamp when the endpoint sent one, else null.
@@ -105,7 +105,7 @@ export type LastBuy = {
 
 /// What one pool's Swap logs on one page reduced to, cached under `pool:page`.
 /// `null` is a real answer and the common one: this pool traded nothing here.
-type PageEntry = {buy: LastBuy | null; sealed: boolean; atMs: number};
+type PageEntry = {buy: LastTrade | null; sealed: boolean; atMs: number};
 
 const pageCache = new Map<string, PageEntry>();
 
@@ -165,25 +165,30 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   throw lastErr instanceof Error ? lastErr : new Error("Arc RPC unavailable");
 }
 
-/// The newest BUY per pool out of one decoded page.
+/// The newest TRADE per pool out of one decoded page, in either direction.
 ///
-/// PURE, and exported for the same reason `decodePage` is: the sign convention
-/// is where this goes silently wrong. `usdc6` is the pool's USDC leg as a signed
-/// amount, positive when dollars entered the pool, so `> 0` is a buy. Read with
-/// the orientation inverted it does not error, it classifies every buy as a sell
-/// and every sell as a buy, and the board reorders under a label that still
-/// looks right.
+/// IT USED TO KEEP ONLY BUYS. `usdc6` is the pool's USDC leg as a signed amount,
+/// positive when dollars entered the pool, and this dropped everything that was
+/// not positive - so a token being actively sold read as "No buy in the last
+/// 2h" while its price moved on the same page of logs the walk had already
+/// fetched. The board is a recency signal, and a sell is activity.
+///
+/// The sign now decides nothing, which incidentally removes the sharpest edge in
+/// this file: read with the orientation inverted the old filter did not error,
+/// it silently kept sells and called them buys, and the board reordered under a
+/// label that still looked right. Zero is still dropped, because a swap that
+/// moved no dollars is not a trade anyone made.
 ///
 /// Ties on block go to whichever swap `decodePage` listed later, which is log
-/// order within the block, which is execution order. Two buys in one block are
+/// order within the block, which is execution order. Two trades in one block are
 /// the same second either way, so this only decides which timestamp is quoted.
-export function newestBuys(
+export function newestTrades(
   decoded: Map<string, {block: number; tsSec: number | null; usdc6: bigint}[]>
-): Map<string, LastBuy> {
-  const out = new Map<string, LastBuy>();
+): Map<string, LastTrade> {
+  const out = new Map<string, LastTrade>();
   for (const [pool, swaps] of decoded) {
     for (const s of swaps) {
-      if (s.usdc6 <= 0n) continue;
+      if (s.usdc6 === 0n) continue;
       const held = out.get(pool);
       if (!held || s.block >= held.block) out.set(pool, {block: s.block, tsSec: s.tsSec});
     }
@@ -211,12 +216,12 @@ export function newestBuys(
 /// random. So it declines, and the caller chains its own tie-break onto the
 /// back; components/BoardControls.tsx uses market cap, which is a fact a reader
 /// can act on, and only then the address for stability.
-export function byLastBuy(
-  a: {lastBuyBlock: number | null},
-  b: {lastBuyBlock: number | null}
+export function byLastTrade(
+  a: {lastTradeBlock: number | null},
+  b: {lastTradeBlock: number | null}
 ): number {
-  const x = a.lastBuyBlock;
-  const y = b.lastBuyBlock;
+  const x = a.lastTradeBlock;
+  const y = b.lastTradeBlock;
   if (x === null && y === null) return 0;
   if (x === null) return 1;
   if (y === null) return -1;
@@ -244,10 +249,10 @@ export function formatAge(tsSec: number, nowSec: number): string {
 }
 
 /// The board's last-buy reading, or the fact that there is not one.
-export type LastBuys = {
+export type LastTrades = {
   /// Keyed by POOL, lowercased. A pool absent from the map had no buy inside
   /// the lookback; it is not a claim that the token has never traded.
-  byPool: Map<string, LastBuy>;
+  byPool: Map<string, LastTrade>;
   /// The head block's timestamp, so ages are measured against the chain rather
   /// than against whatever the render server thinks the time is.
   nowSec: number;
@@ -273,7 +278,7 @@ export type LastBuys = {
 /// is only fetched for what page one missed and is usually not fetched at all.
 /// Running them in parallel would fetch every page every time and lose exactly
 /// the saving this shape exists for.
-export async function readLastBuys(entries: BoardEntry[]): Promise<LastBuys | null> {
+export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades | null> {
   /// Orientation from the Portal's own launch record, matching lib/padStats.ts
   /// line for line. `tokenIsToken0` false means USDC is token0. Inferring it by
   /// sorting the two addresses agrees today and stops agreeing the day the quote
@@ -303,7 +308,7 @@ export async function readLastBuys(entries: BoardEntry[]): Promise<LastBuys | nu
     return null;
   }
 
-  const byPool = new Map<string, LastBuy>();
+  const byPool = new Map<string, LastTrade>();
   // No pools to ask is not a failure. An empty board is an empty answer, and the
   // head read above is what makes even that carry a real `nowSec`.
   let pending = [...orientation.keys()];
@@ -338,7 +343,7 @@ export async function readLastBuys(entries: BoardEntry[]): Promise<LastBuys | nu
       } catch {
         return null;
       }
-      const found = newestBuys(decodePage(logs, (pool) => orientation.get(pool)));
+      const found = newestTrades(decodePage(logs, (pool) => orientation.get(pool)));
       const sealed = hiGrid + REORG_MARGIN <= head.block;
       // EVERY pool asked about gets an entry, including the ones with no logs.
       // Caching only the pools that traded would re-fetch a quiet pool's page on
@@ -368,9 +373,9 @@ export async function readLastBuys(entries: BoardEntry[]): Promise<LastBuys | nu
 /// The sentence the board prints for one token, in all three of its cases.
 ///
 /// PURE, and the reason it is a function rather than a ternary at the call site
-/// is the middle case. "No buy in the last 2h" is the only honest thing to say
+/// is the middle case. "No trade in the last 2h" is the only honest thing to say
 /// about a pool this walk did not find, and every shorter phrasing available -
-/// "no buys", "never traded", a dash - claims something about the pool's whole
+/// "no trades", "never traded", a dash - claims something about the pool's whole
 /// history that a two-hour lookback has no standing to claim. Written inline it
 /// would be one edit away from becoming one of them; written here it is one
 /// thing, said once, with the window it is true of carried in from the walk that
@@ -381,12 +386,12 @@ export async function readLastBuys(entries: BoardEntry[]): Promise<LastBuys | nu
 /// an estimate and drifts with block time, so it says so. Both known Arc
 /// endpoints send `blockTimestamp`, so this is the path a proxy in front of one
 /// would take rather than the ordinary one.
-export function lastBuyLabel(
-  buy: LastBuy | null | undefined,
+export function lastTradeLabel(
+  trade: LastTrade | null | undefined,
   at: {nowSec: number; nowBlock: number; lookbackLabel: string}
 ): string {
-  if (!buy) return `No buy in the last ${at.lookbackLabel}`;
-  if (buy.tsSec !== null) return `Last buy ${formatAge(buy.tsSec, at.nowSec)}`;
-  const estSec = at.nowSec - Math.round((at.nowBlock - buy.block) * BLOCK_SECONDS);
-  return `Last buy about ${formatAge(estSec, at.nowSec)}`;
+  if (!trade) return `No trade in the last ${at.lookbackLabel}`;
+  if (trade.tsSec !== null) return `Last trade ${formatAge(trade.tsSec, at.nowSec)}`;
+  const estSec = at.nowSec - Math.round((at.nowBlock - trade.block) * BLOCK_SECONDS);
+  return `Last trade about ${formatAge(estSec, at.nowSec)}`;
 }

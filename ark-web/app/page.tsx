@@ -3,7 +3,7 @@ import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
 import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
-import {lastBuyLabel, readLastBuys, type LastBuys} from "@/lib/lastTrade";
+import {lastTradeLabel, readLastTrades, type LastTrades} from "@/lib/lastTrade";
 import {boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {hasRenderableLogo, logoMonogram, logoTint} from "@/lib/logo";
@@ -197,7 +197,7 @@ function CardArt({
   );
 }
 
-function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}) {
+function TokenCard({token}: {token: BoardEntry}) {
   const {address, name, symbol: ticker, graduated, logo} = token;
   const stage = launchStage(token);
   const bps = token.boardingBps ?? 0;
@@ -292,7 +292,6 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
               render and does not tick; the page is a snapshot and this is that
               snapshot's reading. Nothing here is finer than a minute, so it does
               not pretend otherwise. */}
-          {lastBuy && <p className="mt-3 text-[11px] leading-none text-muted">{lastBuy}</p>}
         </div>
       </article>
     </Link>
@@ -313,13 +312,13 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
 /// anyway. That is also what components/TokenIndex.tsx does.
 function TokenListRow({
   token,
-  lastBuy,
+  lastTrade,
 }: {
   token: BoardEntry;
   /// Null when the walk failed, in which case the header omits the column too
   /// and the row must omit the cell to match - a <td> with no <th> over it puts
   /// every later cell under the wrong heading for a screen reader.
-  lastBuy: string | null;
+  lastTrade: string | null;
 }) {
   const stage = launchStage(token);
   return (
@@ -379,8 +378,8 @@ function TokenListRow({
               ? "-"
               : `${Math.min(100, Math.round((token.boardingBps ?? 0) / 100))}%`}
       </td>
-      {lastBuy !== null && (
-        <td className="whitespace-nowrap px-4 py-3 text-right text-muted">{lastBuy}</td>
+      {lastTrade !== null && (
+        <td className="whitespace-nowrap px-4 py-3 text-right text-muted">{lastTrade}</td>
       )}
     </tr>
   );
@@ -391,17 +390,17 @@ function TokenListRow({
 /// carrying them was only possible while the board was invented.
 /// `order` is the row's position in the board's own newest-first walk of the
 /// Portal's append-only launch array, so it is launch order and it costs
-/// nothing. `lastBuyBlock` is the one field here that cost a round trip; it is
+/// nothing. `lastTradeBlock` is the one field here that cost a round trip; it is
 /// null both when the token had no buy in the lookback and when the walk failed,
-/// and the two are told apart by `lastBuyKnown` on the component rather than by
+/// and the two are told apart by `lastTradeKnown` on the component rather than by
 /// this value, because a per-row null cannot carry that distinction.
-const toRow = (t: BoardEntry, i: number, buys: LastBuys | null): BoardRow => ({
+const toRow = (t: BoardEntry, i: number, buys: LastTrades | null): BoardRow => ({
   address: t.address,
   marketCapUsdc6: t.marketCapUsdc6,
   boardingBps: t.boardingBps ?? 0,
   graduated: t.graduated,
   order: i,
-  lastBuyBlock: buys?.byPool.get(t.pool.toLowerCase())?.block ?? null,
+  lastTradeBlock: buys?.byPool.get(t.pool.toLowerCase())?.block ?? null,
 });
 
 export default async function BoardPage() {
@@ -425,9 +424,9 @@ export default async function BoardPage() {
   // for why that ceiling is where it is. Null means the walk failed, which is a
   // different fact from "nothing has been bought" and is carried as such all the
   // way to the control that would otherwise silently reorder.
-  const buys = entries.length > 0 ? await readLastBuys(entries) : null;
-  const buyText = (t: BoardEntry): string | null =>
-    buys === null ? null : lastBuyLabel(buys.byPool.get(t.pool.toLowerCase()), buys);
+  const buys = entries.length > 0 ? await readLastTrades(entries) : null;
+  const tradeText = (t: BoardEntry): string | null =>
+    buys === null ? null : lastTradeLabel(buys.byPool.get(t.pool.toLowerCase()), buys);
 
   const live = entries.map((t, i) => toRow(t, i, buys));
   const king = pickKing(entries);
@@ -623,17 +622,17 @@ export default async function BoardPage() {
           <script dangerouslySetInnerHTML={{__html: VIEW_SCRIPT}} />
           <BoardControls
             rows={live}
-            lastBuyKnown={buys !== null}
+            lastTradeKnown={buys !== null}
             cards={Object.fromEntries(
               entries.map((t) => [
                 t.address,
-                <TokenCard key={t.address} token={t} lastBuy={buyText(t)} />,
+                <TokenCard key={t.address} token={t} />,
               ])
             )}
             listRows={Object.fromEntries(
               entries.map((t) => [
                 t.address,
-                <TokenListRow key={t.address} token={t} lastBuy={buyText(t)} />,
+                <TokenListRow key={t.address} token={t} lastTrade={tradeText(t)} />,
               ])
             )}
           />
