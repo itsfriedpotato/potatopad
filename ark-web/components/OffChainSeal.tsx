@@ -13,7 +13,7 @@ type OffChainSealProps = {
   size?: number;
 };
 
-/// The OFF-CHAIN stamp: what an Arc token page presses where the Ark token page
+/// The OFF-CHAIN stamp: what an Arc token page presses where the Argus token page
 /// presses GRADUATED.
 ///
 /// A sibling of GraduatedSeal rather than a generalisation of it. The two share

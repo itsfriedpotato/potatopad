@@ -29,7 +29,7 @@ import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 import type {Address} from "viem";
 
-import {ARK_PORTALS} from "./arc.js";
+import {ARGUS_PORTALS} from "./arc.js";
 import {readBoardWith, type BoardReader} from "./board.js";
 import {resolveLaunch, type LaunchRecord, type LaunchReader} from "./portals.js";
 
@@ -180,41 +180,71 @@ describe("resolveLaunch", () => {
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
 
-/// The board's reader. `tokenCount` arrives as ONE multicall carrying an entry
-/// per Portal; everything after it is a per-token `readContract`.
-/// It answers only for the Portals it was ASKED about - `counts.slice(0,
-/// contracts.length)` - which is what a real multicall does and what makes a
-/// narrowed fan-out visible here. Returning every count regardless would let a
-/// board that consults one Portal and ignores the rest pass every case below.
+/// The board's reader. EVERY read is a multicall now - the board batches by
+/// dependency phase, so there are four of them and no per-token `readContract`
+/// at all. `readContract` is kept and THROWS: if the board ever regresses to a
+/// per-token fan-out, these tests fail loudly instead of quietly costing 9
+/// eth_calls per token again.
+///
+/// The fake dispatches on the first contract's `functionName`, which is what
+/// makes a phase visible. For `tokenCount` it answers only for the Portals it
+/// was ASKED about - `counts.slice(0, contracts.length)` - which is what a real
+/// multicall does and what makes a narrowed fan-out visible here. Returning
+/// every count regardless would let a board that consults one Portal and
+/// ignores the rest pass every case below.
 function boardReader(
   counts: (bigint | "fail")[],
   tokens: Record<string, Address[]>,
   onMulticall?: () => void,
 ): BoardReader {
+  type Call = {address: Address; functionName: string; args?: readonly unknown[]};
+  const ok = (result: unknown) => ({status: "success", result});
+  // The per-token answers. The board drops any row it cannot complete, so these
+  // have to succeed or the assertions below would pass for the wrong reason - a
+  // missing row rather than a missing Portal.
+  const answer = (c: Call) => {
+    switch (c.functionName) {
+      case "allTokens":
+        return ok((tokens[c.address.toLowerCase()] ?? [])[Number(c.args?.[0] as bigint)]);
+      case "launches":
+        return ok(record(CREATOR));
+      case "name":
+        return ok("Argus");
+      case "symbol":
+        return ok("ARGUS");
+      case "decimals":
+        return ok(18);
+      case "totalSupply":
+        return ok(1_000_000_000n * 10n ** 18n);
+      case "slot0":
+        return ok([79228162514264337593543950336n, 0, 0, 0, 0, 0, true]);
+      case "logo":
+        return ok("");
+      case "currentTaxes":
+        return ok([100, 100]);
+      default:
+        return {status: "failure", error: new Error(`unexpected read: ${c.functionName}`)};
+    }
+  };
   const impl = {
-    async multicall({contracts}: {contracts: readonly unknown[]}) {
+    async multicall({contracts}: {contracts: readonly Call[]}) {
       onMulticall?.();
-      return counts
-        .slice(0, contracts.length)
-        .map((c) =>
-          c === "fail" ? {status: "failure", error: new Error("no code at address")} : {status: "success", result: c},
-        );
-    },
-    async readContract(args: {address: Address; functionName: string; args?: readonly unknown[]}) {
-      if (args.functionName === "allTokens") {
-        return (tokens[args.address.toLowerCase()] ?? [])[Number(args.args?.[0] as bigint)];
+      // The tokenCount phase is the only one keyed off `counts`, and it is the
+      // only one that can report a Portal as unreadable.
+      if (contracts[0]?.functionName === "tokenCount") {
+        return counts
+          .slice(0, contracts.length)
+          .map((c) =>
+            c === "fail" ? {status: "failure", error: new Error("no code at address")} : ok(c),
+          );
       }
-      if (args.functionName === "launches") return record(CREATOR);
-      // The per-token fan-out. The board drops any row it cannot complete, so
-      // these have to succeed or the assertions below would pass for the wrong
-      // reason - a missing row rather than a missing Portal.
-      if (args.functionName === "name") return "Argus";
-      if (args.functionName === "symbol") return "ARGUS";
-      if (args.functionName === "decimals") return 18;
-      if (args.functionName === "totalSupply") return 1_000_000_000n * 10n ** 18n;
-      if (args.functionName === "slot0") return [79228162514264337593543950336n, 0, 0, 0, 0, 0, true];
-      if (args.functionName === "logo") return "";
-      throw new Error(`unexpected read: ${args.functionName}`);
+      return contracts.map(answer);
+    },
+    async readContract(args: {functionName: string}) {
+      throw new Error(
+        `readContract(${args.functionName}) - the board batches every read into a ` +
+          "multicall by phase. A per-token fan-out here is the regression this throw exists to catch.",
+      );
     },
   };
   // viem's client types are generic over the ABI at every call site, which a
@@ -274,9 +304,36 @@ describe("readBoardWith", () => {
     // The cost claim the design rests on: adding a Portal must not add an
     // eth_call per page load. A loop of readContract calls would satisfy every
     // other test in this file.
+    //
+    // ONE, not four: an empty board skips the three phases that would have had
+    // nothing to ask about. A pad whose Portals have launched nothing is the
+    // normal state of a new deployment, not an edge case.
     let calls = 0;
     await readBoardWith(boardReader([0n, 0n], {}, () => calls++), BOTH);
     assert.equal(calls, 1);
+  });
+
+  it("costs FOUR calls for a populated board, and four is independent of the token count", async () => {
+    // The reason this number is pinned rather than bounded. The board reads
+    // nine things per token, and it used to read them one at a time: measured
+    // on the live board, two launches cost 19 eth_calls. `eth_call` is metered
+    // separately on Arc and the board refreshes itself every 20 seconds, so
+    // that shape is paid three times a minute per open tab.
+    //
+    // Four is the number of DEPENDENCY phases, not a batch size: counts, then
+    // addresses, then launch records, then the per-token detail. Each needs the
+    // previous answer. Six tokens across two Portals still cost four, which is
+    // the property that would silently regress if somebody reintroduced a
+    // per-token read - and `boardReader` throws on `readContract` for exactly
+    // that reason.
+    const six = Array.from({length: 3}, (_, i) => `0x${String(i + 1).repeat(40)}` as Address);
+    let calls = 0;
+    const board = await readBoardWith(
+      boardReader([3n, 3n], {[NEWEST.toLowerCase()]: six, [OLDEST.toLowerCase()]: six}, () => calls++),
+      BOTH,
+    );
+    assert.equal(calls, 4, "a populated board must cost four calls, whatever the token count");
+    assert.ok(board !== null && board.entries.length > 0, "premise: the board was populated");
   });
 });
 
@@ -289,13 +346,13 @@ describe("the Portal list itself", () => {
     // answering "not an Argus launch" and its creator's fee locker becomes
     // unreachable from the site. A new Portal is PREPENDED, never substituted.
     assert.ok(
-      ARK_PORTALS.some((p) => p.toLowerCase() === OLDEST.toLowerCase()),
+      ARGUS_PORTALS.some((p) => p.toLowerCase() === OLDEST.toLowerCase()),
       `${OLDEST} launched ARGUS and must stay readable forever`,
     );
   });
 
   it("holds no duplicates, since one Portal listed twice is every read twice", async () => {
-    const lower = ARK_PORTALS.map((p) => p.toLowerCase());
+    const lower = ARGUS_PORTALS.map((p) => p.toLowerCase());
     assert.equal(new Set(lower).size, lower.length);
   });
 });

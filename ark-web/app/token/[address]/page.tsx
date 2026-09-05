@@ -444,7 +444,7 @@ function Unreadable({address}: {address: string}) {
 /// deployed. Printing them beside somebody else's token would tell a visitor
 /// that its liquidity can never be pulled, which we do not know and which is
 /// unlikely to be true.
-function NotAnArkLaunch({address}: {address: string}) {
+function NotAnArgusLaunch({address}: {address: string}) {
   return (
     <Shell title="Not an Argus launch">
       <div className="mt-4">
@@ -483,12 +483,12 @@ export default async function TokenPage({
 
   if (read.kind === "bad-address") return <NotAnAddress />;
   if (read.kind === "unreadable") return <Unreadable address={address} />;
-  if (read.kind === "not-a-launch") return <NotAnArkLaunch address={read.address} />;
+  if (read.kind === "not-a-launch") return <NotAnArgusLaunch address={read.address} />;
 
-  return <ArkLaunch read={read} range={range} />;
+  return <ArgusLaunch read={read} range={range} />;
 }
 
-function ArkLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
+function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
   const symbol = read.symbol || "?";
   const name = read.name || symbol;
   const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
@@ -706,7 +706,7 @@ function ArkLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range
         </div>
       </header>
 
-      {/* Trading is shut before ArkPortal calls graduate(): the token reverts
+      {/* Trading is shut before ArgusPortal calls graduate(): the token reverts
           every transfer that touches its pool. Stated at the top rather than
           buried in the trade panel, because it changes what the price below
           means. In this Portal's lineage the two calls happen inside the launch

@@ -266,7 +266,7 @@ export function walletClient(chosen?: Eip1193 | null) {
  * Verified against the live STEVE/USDC 1% pool: $1 in returns 98.99% of spot,
  * $100 returns 98.74% (25bps impact), $1,000 returns 96.51% (259bps). Those
  * match 0.99/(1+d) where d is the trade as a fraction of the in-range virtual
- * reserve, which is the same derivation ArkConstants.MAX_PRICE_IMPACT_BPS uses.
+ * reserve, which is the same derivation ArgusConstants.MAX_PRICE_IMPACT_BPS uses.
  *
  * THE ASSUMPTION THAT MATTERS: liquidity is constant across the trade, i.e. the
  * swap stays inside the current tick range. A trade large enough to cross ticks

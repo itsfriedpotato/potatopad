@@ -1,7 +1,7 @@
 import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
-import {ARK_PORTALS, USDC_SCALE} from "@/lib/arc";
+import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
 import {portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 
@@ -12,7 +12,7 @@ import {publicClient} from "@/lib/swap";
 /// GeckoTerminal does not cover the chain. The board used to show both, from a
 /// hardcoded array of ten invented tokens, with no disclosure anywhere in the
 /// served HTML. Every card linked to a token page that then answered "not an
-/// Ark launch", so the site contradicted itself in one click.
+/// Argus launch", so the site contradicted itself in one click.
 ///
 /// A field is absent here when it cannot be read. It is never estimated.
 export type BoardEntry = {
@@ -177,7 +177,7 @@ const MAX_ROWS = 60;
 /// from the real list.
 async function readBoardWith(
   pc: BoardReader,
-  portals: readonly Address[] = ARK_PORTALS
+  portals: readonly Address[] = ARGUS_PORTALS
 ): Promise<Board | null> {
   if (portals.length === 0) return null;
 
@@ -217,97 +217,165 @@ async function readBoardWith(
   // newest Portal's launches first rather than truncating a Portal at a time.
   const take = wanted.slice(0, MAX_ROWS);
 
-  const entries = await Promise.all(
-    take.map(async ({portal, index}): Promise<BoardEntry | null> => {
-      try {
-        const address = await pc.readContract({
-          address: portal,
-          abi: portalsAbi,
-          functionName: "allTokens",
-          args: [index],
-        });
-        const launch = await pc.readContract({
-          address: portal,
-          abi: portalsAbi,
-          functionName: "launches",
-          args: [address],
-        });
-        const [, tickStart, tickBond, tokenIsToken0, bonded, pool] = launch;
+  // ── FOUR CALLS, NOT 1 + 9N ────────────────────────────────────────────────
+  //
+  // This loop used to be `Promise.all` over `take`, with nine `readContract`s
+  // inside each iteration: allTokens, launches, then name, symbol, decimals,
+  // totalSupply, slot0, logo and currentTaxes. Measured before the change, on
+  // the live board with two launches: 19 eth_calls, 1,263 ms.
+  //
+  // It matters more than it did last week, for a reason that has nothing to do
+  // with page load. The board now refreshes itself every 20 seconds, so that
+  // figure is not paid once per visit any more - it is paid three times a
+  // minute, per open tab, and `eth_call` is metered separately on Arc.
+  //
+  // So the reads are grouped by what they DEPEND on rather than by which token
+  // they belong to. Each phase needs the previous phase's answer and nothing
+  // else, which is why there are four and not one: an index cannot be resolved
+  // to an address until the Portal is asked, a launch record cannot be fetched
+  // without the address, and a pool cannot be read before the launch names it.
+  // Within a phase there is no ordering at all, so every token goes in one
+  // multicall and the count stops mattering.
+  //
+  // `allowFailure` throughout, and it is doing two different jobs. On `logo`
+  // and `currentTaxes` a failure is ORDINARY - a token from an older build has
+  // neither - and becomes null. On the rest a failure means the row cannot be
+  // built, and the row is dropped. Both were true before; what changed is that
+  // one token's revert can no longer reject a shared promise.
+  // Each phase is SKIPPED when its input is empty, and that is not a
+  // micro-optimisation: an empty board would otherwise cost four round trips to
+  // ask three questions about nothing, and viem has no reason to treat a
+  // zero-length `contracts` array as a no-op. A pad whose Portals have launched
+  // nothing is the normal state of a new deployment.
+  const addrs = take.length === 0 ? [] : await pc.multicall({
+    allowFailure: true,
+    contracts: take.map(({portal, index}) => ({
+      address: portal,
+      abi: portalsAbi,
+      functionName: "allTokens" as const,
+      args: [index] as const,
+    })),
+  });
 
-        const [name, symbol, decimals, totalSupply, slot0, logoUri, taxes] = await Promise.all([
-          pc.readContract({address, abi: erc20Abi, functionName: "name"}),
-          pc.readContract({address, abi: erc20Abi, functionName: "symbol"}),
-          pc.readContract({address, abi: erc20Abi, functionName: "decimals"}),
-          pc.readContract({address, abi: erc20Abi, functionName: "totalSupply"}),
-          pc.readContract({address: pool, abi: poolAbi, functionName: "slot0"}),
-          // A missing logo is not a broken row. Tokens launched before the
-          // Portal stored art, and any token from another pad, revert here.
-          pc
-            .readContract({address, abi: logoAbi, functionName: "logo"})
-            .catch(() => null),
-          // Soft-failing for the same reason `logo` is: this board shows every
-          // token its Portals launched, and a token from an older build - or
-          // from another pad entirely - has no `currentTaxes` to answer with.
-          // A row without a tax is a row that says nothing about tax, not a
-          // row that says zero.
-          pc
-            .readContract({address, abi: taxAbi, functionName: "currentTaxes"})
-            .catch(() => null),
-        ]);
-
-        const sqrtP = slot0[0];
-        const tickNow = slot0[1];
-        const priceX18 = usdcPerTokenX18(sqrtP, tokenIsToken0, Number(decimals));
-        const capUsdc6 = (totalSupply * priceX18) / 10n ** BigInt(decimals) / 10n ** 18n;
-
-        // Curve progress. The token travels from tickStart to tickBond, and
-        // which direction that is depends on the ordering, so the span is taken
-        // as an absolute distance rather than assuming a sign.
-        // SIGNED, and dividing one signed span by the other is what makes it
-        // right for both orderings without needing to know which this is.
-        //
-        // It was an absolute distance, and that is wrong in a way that only
-        // shows at the edges: |tickNow - tickStart| grows whichever direction
-        // the price moves, so a token that fell BELOW its opening price would
-        // climb back toward 100% as it fell further. The pad's own liquidity
-        // starts at the opening tick, which makes that look unreachable - until
-        // you remember third parties can mint below it and on this chain
-        // demonstrably do: ARGUS's pool took three mints and a burn from
-        // ordinary EOAs in its first 33 hours.
-        //
-        // Clamped at both ends. 10000 therefore means genuinely at or past the
-        // bond tick, which is what lets a caller tell "ready" from "nearly".
-        let boardingBps: number | null = null;
-        if (tickBond !== tickStart) {
-          boardingBps = Math.max(
-            0,
-            Math.min(10_000, Math.round(((tickNow - tickStart) / (tickBond - tickStart)) * 10_000))
-          );
-        }
-
-        return {
-          address,
-          name,
-          symbol,
-          decimals: Number(decimals),
-          marketCapUsdc6: capUsdc6.toString(),
-          priceUsdc6X18: priceX18.toString(),
-          boardingBps,
-          graduated: bonded,
-          pool,
-          tokenIsToken0,
-          logo: resolveLogo(logoUri),
-          buyTaxBps: taxes ? Number(taxes[0]) : null,
-          sellTaxBps: taxes ? Number(taxes[1]) : null,
-        };
-      } catch {
-        // One unreadable token must not blank the whole board. It is dropped and
-        // the caller is told the count it asked for versus the count it got, so
-        // a silently shorter board is visible rather than inferred.
-        return null;
-      }
+  /// Rows whose address resolved. The Portal and the address travel together
+  /// because `launches` is asked OF a Portal - a token found on the older
+  /// Portal must be looked up there, not on whichever one happens to be first.
+  const resolved = take
+    .map((row, i) => {
+      const r = addrs[i];
+      return r?.status === "success" ? {portal: row.portal, address: r.result as Address} : null;
     })
-  );
+    .filter((r): r is {portal: Address; address: Address} => r !== null);
+
+  const launches = resolved.length === 0 ? [] : await pc.multicall({
+    allowFailure: true,
+    contracts: resolved.map(({portal, address}) => ({
+      address: portal,
+      abi: portalsAbi,
+      functionName: "launches" as const,
+      args: [address] as const,
+    })),
+  });
+
+  type Pending = {
+    address: Address;
+    tickStart: number;
+    tickBond: number;
+    tokenIsToken0: boolean;
+    bonded: boolean;
+    pool: Address;
+  };
+  const pending: Pending[] = [];
+  resolved.forEach(({address}, i) => {
+    const r = launches[i];
+    if (r?.status !== "success") return;
+    const [, tickStart, tickBond, tokenIsToken0, bonded, pool] = r.result as readonly [
+      Address, number, number, boolean, boolean, Address, ...unknown[],
+    ];
+    pending.push({address, tickStart, tickBond, tokenIsToken0, bonded, pool});
+  });
+
+  /// Seven reads per token, all of them independent, in ONE call.
+  const READS_PER_TOKEN = 7;
+  const details = pending.length === 0 ? [] : await pc.multicall({
+    allowFailure: true,
+    contracts: pending.flatMap(({address, pool}) => [
+      {address, abi: erc20Abi, functionName: "name" as const},
+      {address, abi: erc20Abi, functionName: "symbol" as const},
+      {address, abi: erc20Abi, functionName: "decimals" as const},
+      {address, abi: erc20Abi, functionName: "totalSupply" as const},
+      {address: pool, abi: poolAbi, functionName: "slot0" as const},
+      {address, abi: logoAbi, functionName: "logo" as const},
+      {address, abi: taxAbi, functionName: "currentTaxes" as const},
+    ]),
+  });
+
+  const entries = pending.map((p, i): BoardEntry | null => {
+    const at = i * READS_PER_TOKEN;
+    const ok = <T,>(n: number): T | null => {
+      const r = details[at + n];
+      return r?.status === "success" ? (r.result as T) : null;
+    };
+    const name = ok<string>(0);
+    const symbol = ok<string>(1);
+    const decimals = ok<number>(2);
+    const totalSupply = ok<bigint>(3);
+    const slot0 = ok<readonly [bigint, number, ...unknown[]]>(4);
+    // Ordinary absences, not failures. See the note above.
+    const logoUri = ok<string>(5);
+    const taxes = ok<readonly [number, number]>(6);
+
+    // A row that cannot be priced is dropped rather than shown wrong, and the
+    // caller is told the count it asked for against the count it got.
+    if (name === null || symbol === null || decimals === null || totalSupply === null || !slot0) {
+      return null;
+    }
+
+    const sqrtP = slot0[0];
+    const tickNow = slot0[1];
+    const priceX18 = usdcPerTokenX18(sqrtP, p.tokenIsToken0, Number(decimals));
+    const capUsdc6 = (totalSupply * priceX18) / 10n ** BigInt(decimals) / 10n ** 18n;
+
+    // SIGNED, and dividing one signed span by the other is what makes it right
+    // for both orderings without needing to know which this is.
+    //
+    // It was an absolute distance, and that is wrong in a way that only shows at
+    // the edges: |tickNow - tickStart| grows whichever direction the price
+    // moves, so a token that fell BELOW its opening price would climb back
+    // toward 100% as it fell further. The pad's own liquidity starts at the
+    // opening tick, which makes that look unreachable - until you remember third
+    // parties can mint below it and on this chain demonstrably do: ARGUS's pool
+    // took three mints and a burn from ordinary EOAs in its first 33 hours.
+    //
+    // Clamped at both ends. 10000 therefore means genuinely at or past the bond
+    // tick, which is what lets a caller tell "ready" from "nearly".
+    let boardingBps: number | null = null;
+    if (p.tickBond !== p.tickStart) {
+      boardingBps = Math.max(
+        0,
+        Math.min(
+          10_000,
+          Math.round(((tickNow - p.tickStart) / (p.tickBond - p.tickStart)) * 10_000)
+        )
+      );
+    }
+
+    return {
+      address: p.address,
+      name,
+      symbol,
+      decimals: Number(decimals),
+      marketCapUsdc6: capUsdc6.toString(),
+      priceUsdc6X18: priceX18.toString(),
+      boardingBps,
+      graduated: p.bonded,
+      pool: p.pool,
+      tokenIsToken0: p.tokenIsToken0,
+      logo: resolveLogo(logoUri),
+      buyTaxBps: taxes ? Number(taxes[0]) : null,
+      sellTaxBps: taxes ? Number(taxes[1]) : null,
+    };
+  });
 
   return {entries: entries.filter((e): e is BoardEntry => e !== null), unreadable};
 }

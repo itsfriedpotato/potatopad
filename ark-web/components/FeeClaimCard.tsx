@@ -27,7 +27,7 @@ import {useWallet} from "@/lib/wallet";
 // caller that imported it would silently get single-Portal semantics back, which
 // on this card means telling the creator of an earlier launch that their fees do
 // not exist.
-import {ARK_PORTALS, arc} from "@/lib/arc";
+import {ARGUS_PORTALS, arc} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
@@ -53,10 +53,10 @@ const processorAbi = parseAbi([
   "function claim(address) returns (uint256)",
 ]);
 
-/// ArkFeeLocker's whole read surface plus its two writes. The contract's own
+/// ArgusFeeLocker's whole read surface plus its two writes. The contract's own
 /// comment is worth repeating here: its codehash is NOT proof that a launch's LP
 /// is locked, because anyone can clone and self-initialize the implementation.
-/// `ArkPortal.launches(token).locker` is the only authoritative answer to which
+/// `ArgusPortal.launches(token).locker` is the only authoritative answer to which
 /// locker belongs to which token, which is why this card resolves through the
 /// Portal instead of taking a locker address from anywhere else.
 const lockerAbi = parseAbi([
@@ -181,9 +181,9 @@ function TaxClaim({
 }
 
 /// The eyebrow is a CLAIM, not a decoration, so it is a prop with a default
-/// rather than a constant: "LP locked forever" is a statement about an Ark
+/// rather than a constant: "LP locked forever" is a statement about an Argus
 /// vault, and there is one state below where this card is looking at a token
-/// that has no Ark vault at all. Pass null there.
+/// that has no Argus vault at all. Pass null there.
 function Shell({eyebrow = "LP locked forever", children}: {eyebrow?: string | null; children: React.ReactNode}) {
   return (
     <section className="rounded-card border border-line bg-card p-6">
@@ -217,7 +217,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   /* ------------------------------- reads -------------------------------- */
 
   const load = useCallback(async () => {
-    if (ARK_PORTALS.length === 0) {
+    if (ARGUS_PORTALS.length === 0) {
       setStatus({kind: "unconfigured"});
       return;
     }
@@ -665,8 +665,8 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   // One sentence, and then the card stops talking.
   //
   // This is somebody else's token. The eyebrow and the two-step explanation are
-  // both claims about an Ark locker, and this token has none - so rendering them
-  // here would tell a visitor, on the same card that just said the Ark did not
+  // both claims about an Argus locker, and this token has none - so rendering them
+  // here would tell a visitor, on the same card that just said the Argus did not
   // launch this token, that its liquidity can never be pulled and that anyone
   // can crank its fees. Argus does not know either of those things and neither
   // is likely to be true. Do not re-merge this branch with the one above to save
@@ -675,7 +675,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
     return (
       <Shell eyebrow={null}>
         <p className="mt-4 text-[13px] leading-relaxed text-muted">
-          Argus did not launch this token, so it has no Ark fee vault. Whatever fees its pool earns
+          Argus did not launch this token, so it has no Argus fee vault. Whatever fees its pool earns
           are the business of whoever holds its liquidity, on terms this page cannot see.
         </p>
       </Shell>

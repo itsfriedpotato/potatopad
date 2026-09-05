@@ -200,7 +200,7 @@ export default function DocsPage() {
             </p>
             {/* THE SAME THREE WORDS THE LAUNCH FORM USES, and that is the whole
                 reason they changed. These read "The captain's share", "Ballast"
-                and "Rations" - nautical names from The Ark, which this product
+                and "Rations" - nautical names from The Argus, which this product
                 is no longer called. The cost was not that they were whimsical:
                 a creator setting the split sees "Creator Funds Wallet",
                 "Buyback and Burn" and "Dividends" on the form, so the docs were

@@ -108,7 +108,7 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
   return `$0.${"0".repeat(lead)}${digits}`;
 }
 
-/// Every ArkPortal ever deployed to Arc mainnet, NEWEST FIRST.
+/// Every ArgusPortal ever deployed to Arc mainnet, NEWEST FIRST.
 ///
 /// A LIST, and the reason is that a Portal cannot be replaced. It has no owner,
 /// no upgrade path and ten immutables with no setters, so shipping a fix means
@@ -135,7 +135,7 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
 /// through a fee-claim card.
 const DEPLOYED_PORTALS = [
   /// NEWEST FIRST, and the order is not cosmetic: index 0 is what
-  /// ARK_LAUNCH_PORTAL takes, so moving an address up this list moves where
+  /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
   /// every new launch goes.
   ///
   /// Deployed 2026-09-04 at block 19,056,397, carrying the fixes from the
@@ -157,21 +157,36 @@ const DEPLOYED_PORTALS = [
 /// rather than union so that the value of the variable is the whole answer: a
 /// union would quietly promote whatever an environment happened to hold into the
 /// set of Portals the site trusts, and nobody reading the deploy line could
-/// predict the result. `NEXT_PUBLIC_ARK_PORTAL`, singular, is the older spelling
-/// of the same thing and still means exactly what it used to - one Portal, and
-/// only that one.
+/// predict the result. The singular `..._PORTAL` is the older spelling of the
+/// same thing and still means exactly what it used to - one Portal, and only
+/// that one.
+///
+/// FOUR NAMES READ, TWO OF THEM DEAD, and the dead pair is kept on purpose. The
+/// ARK_ spellings are what this variable was called before the rebrand, and they
+/// are set NOWHERE - not on the deployed service, not in any .env.local here -
+/// so dropping them would break nothing that exists today. They stay because the
+/// failure they would cause is silent and expensive: a fork or a testnet still
+/// exporting ARK_PORTALS would not error, it would fall through to
+/// DEPLOYED_PORTALS and serve Arc mainnet's Portals under a configuration that
+/// was meant to replace them. Reading both costs one `||`.
 ///
 /// NEXT_PUBLIC_ is required: Next inlines only those, and without the prefix the
 /// value reads as `undefined` in the browser and every page silently decides the
 /// Portal is unconfigured.
-const configured = (process.env.NEXT_PUBLIC_ARK_PORTALS || process.env.NEXT_PUBLIC_ARK_PORTAL || "")
+const configured = (
+  process.env.NEXT_PUBLIC_ARGUS_PORTALS ||
+  process.env.NEXT_PUBLIC_ARGUS_PORTAL ||
+  process.env.NEXT_PUBLIC_ARK_PORTALS ||
+  process.env.NEXT_PUBLIC_ARK_PORTAL ||
+  ""
+)
   .split(",")
   .map((s) => s.trim())
   .filter((s) => /^0x[0-9a-fA-F]{40}$/.test(s));
 
 /// Deduped case-insensitively, because an address is the same address in any
 /// case and asking one Portal twice would double every read it costs.
-export const ARK_PORTALS: readonly `0x${string}`[] = (() => {
+export const ARGUS_PORTALS: readonly `0x${string}`[] = (() => {
   const source = configured.length > 0 ? configured : [...DEPLOYED_PORTALS];
   const seen = new Set<string>();
   return source.filter((a) => {
@@ -183,7 +198,7 @@ export const ARK_PORTALS: readonly `0x${string}`[] = (() => {
 })();
 
 /// An empty list is a CONFIGURATION ERROR, and it fails here, at module load,
-/// rather than downstream. `ARK_LAUNCH_PORTAL` below is typed as an address and
+/// rather than downstream. `ARGUS_LAUNCH_PORTAL` below is typed as an address and
 /// `tsconfig` does not run with `noUncheckedIndexedAccess`, so an empty array
 /// would hand every consumer a confidently-typed `undefined`: the launch screen
 /// would call `getCode({address: undefined})`, land in its own catch, and tell
@@ -193,20 +208,20 @@ export const ARK_PORTALS: readonly `0x${string}`[] = (() => {
 /// one: prepending a new Portal by REPLACING the array's contents rather than
 /// adding to them. Throwing turns that into a build that does not start, which
 /// is the cheapest moment for it to be found.
-if (ARK_PORTALS.length === 0) {
+if (ARGUS_PORTALS.length === 0) {
   throw new Error(
-    "ARK_PORTALS is empty: there is no Portal to read from or launch through. " +
-      "Check DEPLOYED_PORTALS in lib/arc.ts and NEXT_PUBLIC_ARK_PORTALS."
+    "ARGUS_PORTALS is empty: there is no Portal to read from or launch through. " +
+      "Check DEPLOYED_PORTALS in lib/arc.ts and NEXT_PUBLIC_ARGUS_PORTALS."
   );
 }
 
 /// The one Portal a NEW launch goes through.
 ///
-/// A SEPARATE EXPORT rather than `ARK_PORTALS[0]` at each call site, and the
+/// A SEPARATE EXPORT rather than `ARGUS_PORTALS[0]` at each call site, and the
 /// separation is the whole point. Launching must target exactly one Portal and
 /// must never iterate; reading must iterate and must never pick one. Written as
 /// an index into a shared list, a caller that reordered or filtered that list
 /// for its own reasons would move where real money is sent, and the transaction
 /// would still build and still succeed - into the wrong pad. Named once here,
 /// the two questions cannot be confused for each other.
-export const ARK_LAUNCH_PORTAL: `0x${string}` = ARK_PORTALS[0];
+export const ARGUS_LAUNCH_PORTAL: `0x${string}` = ARGUS_PORTALS[0];

@@ -37,7 +37,7 @@ export default {
         /// and the key follows later.
         ///
         /// Argus is a violet mark - the logo's own #6801FA - and this palette
-        /// was inherited from The Ark, a brand this site no longer is. A cold
+        /// was inherited from The Argus, a brand this site no longer is. A cold
         /// mark in a warm system reads as two brands sharing a page.
         ///
         /// #6801FA itself is NOT usable here: 2.64:1 on the dark page, under the

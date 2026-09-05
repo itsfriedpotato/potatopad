@@ -1,6 +1,6 @@
 import {parseAbi, type Address} from "viem";
 
-import {ARK_PORTALS} from "@/lib/arc";
+import {ARGUS_PORTALS} from "@/lib/arc";
 
 /* ------------------------------------------------------------------------- *
  * Which Portal, if any, launched a given token.
@@ -110,7 +110,7 @@ export type LaunchReader = {
 export async function resolveLaunch(
   pc: LaunchReader,
   token: Address,
-  portals: readonly Address[] = ARK_PORTALS
+  portals: readonly Address[] = ARGUS_PORTALS
 ): Promise<LaunchLookup> {
   if (portals.length === 0) return {kind: "unreadable"};
 
@@ -154,7 +154,7 @@ export async function resolveLaunch(
     console.error(
       `[portals] ${token} is claimed by ${claimants.length} Portals: ` +
         `${claimants.map((c) => c.portal).join(", ")}. Taking the newest. ` +
-        `This is impossible with genuine ArkPortals; check ARK_PORTALS.`
+        `This is impossible with genuine ArkPortals; check ARGUS_PORTALS.`
     );
   }
 

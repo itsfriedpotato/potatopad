@@ -8,7 +8,7 @@ import {createPublicClient, http, parseAbi} from "viem";
 // figure below is compared against arithmetic done in this file: importing the
 // renderers to build the expected values is what made the numeric assertions
 // unable to fail. See the "figures, by value" block.
-import {arc, ARK_PORTALS} from "./arc.js";
+import {arc, ARGUS_PORTALS} from "./arc.js";
 
 /* ------------------------------------------------------------------------- *
  * Every route, loaded from a running dev server, asserted on what came back.
@@ -47,7 +47,7 @@ import {arc, ARK_PORTALS} from "./arc.js";
  * broadcasts anything.
  * ------------------------------------------------------------------------- */
 
-const BASE = process.env.ARK_TEST_BASE_URL ?? "http://127.0.0.1:3100";
+const BASE = process.env.ARGUS_TEST_BASE_URL ?? "http://127.0.0.1:3100";
 
 /// Set by the `before` hook when the server does not answer. Non-null means
 /// every test skips with this text.
@@ -316,7 +316,7 @@ const ROUTES: {path: string; status: number; what: string}[] = [
   {path: "/stats", status: 200, what: "the pad-wide stats"},
   {path: "/terms", status: 200, what: "the terms"},
   {path: "/privacy", status: 200, what: "the privacy notice"},
-  {path: `/token/${NOWHERE}`, status: 200, what: "an Ark token page"},
+  {path: `/token/${NOWHERE}`, status: 200, what: "an Argus token page"},
   {path: `/arc-token/${NOWHERE}`, status: 200, what: "an indexed Arc token page"},
   {path: "/no-such-page-at-all-xyz", status: 404, what: "the 404"},
 ];
@@ -341,7 +341,7 @@ before(async () => {
   } catch (err) {
     SKIP =
       `no dev server at ${BASE}. Start one with "npm run dev" in ark-web ` +
-      `(port 3100), or set ARK_TEST_BASE_URL. (${(err as Error).message})`;
+      `(port 3100), or set ARGUS_TEST_BASE_URL. (${(err as Error).message})`;
   }
   // Warm every route in parallel so the dev server's on-demand compiles happen
   // once, concurrently, instead of serially inside whichever test got there
@@ -496,7 +496,7 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   // reason.
   let launched: number | null = 0;
   const client = createPublicClient({chain: arc, transport: http()});
-  for (const portal of ARK_PORTALS) {
+  for (const portal of ARGUS_PORTALS) {
     try {
       launched += Number(
         await client.readContract({
@@ -517,7 +517,7 @@ test("THE BOARD MUST NOT INVENT TOKENS: every card on / links to a real launch",
   // either way here would be guessing.
   if (launched === null) {
     return t.skip(
-      `could not read tokenCount() on all of ${ARK_PORTALS.join(", ")}; no verdict possible`,
+      `could not read tokenCount() on all of ${ARGUS_PORTALS.join(", ")}; no verdict possible`,
     );
   }
 
@@ -611,7 +611,7 @@ test("a market cap that cannot be checked says on the page that it is invented",
   // The rule, and it has to be stated carefully or it turns into a test that
   // breaks the day the site starts working: a page may print market caps if
   // either they can be checked, meaning every token it links to resolves to a
-  // real Ark launch, or it admits in the served HTML that they are made up.
+  // real Argus launch, or it admits in the served HTML that they are made up.
   // What it may not do is print confident dollar figures that are neither.
   //
   // /launches admits it: "Placeholder manifest. No contracts are wired to this
@@ -1006,7 +1006,7 @@ test("a path that does not exist 404s and says so", async (t: TestContext) => {
 
 /* ---------------- the launch-day page, which nothing else covers ---------- */
 
-test("a real Ark launch renders its own page end to end", async (t: TestContext) => {
+test("a real Argus launch renders its own page end to end", async (t: TestContext) => {
   if (SKIP) return t.skip(SKIP);
 
   // Read-only. ArgusPortal.allTokens is a public array, so index 0 reverts when
@@ -1020,7 +1020,7 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
   // uncovered.
   let launched: string | null = null;
   const client = createPublicClient({chain: arc, transport: http()});
-  for (const portal of ARK_PORTALS) {
+  for (const portal of ARGUS_PORTALS) {
     try {
       launched = await client.readContract({
         address: portal,
@@ -1042,7 +1042,7 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
     // real launch by anything, including this file. This test starts running by
     // itself the moment that changes.
     return t.skip(
-      `no Portal in ${ARK_PORTALS.join(", ")} reports a launch (or the Arc RPC is ` +
+      `no Portal in ${ARGUS_PORTALS.join(", ")} reports a launch (or the Arc RPC is ` +
         `unreachable), so the live token page cannot be exercised.`,
     );
   }
@@ -1053,7 +1053,7 @@ test("a real Ark launch renders its own page end to end", async (t: TestContext)
   assert.equal(
     tokenPageState(html),
     "ok",
-    `/token/${launched} is a real Ark launch but rendered an absent state`,
+    `/token/${launched} is a real Argus launch but rendered an absent state`,
   );
   // "Bond milestone" is NOT in this list any more, and its removal is the point
   // rather than a casualty. The stat is now rendered only while the milestone is

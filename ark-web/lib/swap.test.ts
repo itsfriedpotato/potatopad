@@ -46,7 +46,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  *          at that block height, 2026-08-30.
  *
  * token0 is USDC (0x3600...), token1 is Architects. So BUYING the token spends
- * token0 and is zeroForOne = true here. Roughly one Ark token in five sorts the
+ * token0 and is zeroForOne = true here. Roughly one Argus token in five sorts the
  * other way, which is why every assertion below names the direction explicitly
  * rather than assuming this layout.
  */
@@ -901,7 +901,7 @@ describe("swap callers", () => {
    * DIRECTION, which is the most expensive line in the app.
    *
    * zeroForOne means token0 is what goes IN. A buy spends USDC and a sell spends
-   * the token, and roughly one Ark token in five sorts below USDC, so the answer
+   * the token, and roughly one Argus token in five sorts below USDC, so the answer
    * is not a constant: it is zeroForOne === (buying === usdcIsToken0).
    *
    * All four rows are enumerated because the two arms of the ternary invert

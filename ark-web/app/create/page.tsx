@@ -15,7 +15,7 @@ import {
   type Hex,
 } from "viem";
 
-import {ARK_LAUNCH_PORTAL, arc} from "@/lib/arc";
+import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
@@ -29,7 +29,7 @@ import {ARK_LAUNCH_PORTAL, arc} from "@/lib/arc";
 /// guess: nothing on chain can change them. The address guard is what keeps
 /// that true if the pad is ever redeployed.
 ///
-/// It is compared against ARK_LAUNCH_PORTAL, not against the Portal list, and
+/// It is compared against ARGUS_LAUNCH_PORTAL, not against the Portal list, and
 /// that is the correct comparison of the two: this is a fallback for the terms
 /// THIS SCREEN is about to launch under. So the day a second Portal is prepended
 /// to the list, the guard goes false on its own and the screen goes back to
@@ -46,7 +46,7 @@ import {useWallet} from "@/lib/wallet";
  * The Portal
  * ------------------------------------------------------------------ */
 
-/// `ARK_LAUNCH_PORTAL` comes from `lib/arc.ts`, and it is deliberately NOT the
+/// `ARGUS_LAUNCH_PORTAL` comes from `lib/arc.ts`, and it is deliberately NOT the
 /// list of Portals the rest of the site reads. This screen sends a transaction,
 /// and a transaction goes to exactly one address: launching must never iterate,
 /// and it must never be the first element of a list that some other caller could
@@ -60,15 +60,15 @@ import {useWallet} from "@/lib/wallet";
 /// Written as `struct` declarations rather than one flattened tuple string
 /// BECAUSE field order is the whole risk here. `launch` takes two structs and a
 /// nested third; a tuple written inline is a comma-separated list that nothing
-/// checks against `ArkTypes.sol`, and swapping two adjacent `uint16` fields
+/// checks against `ArgusTypes.sol`, and swapping two adjacent `uint16` fields
 /// there would encode a 10% burn as a 10% creator cut and revert nowhere. In
 /// this form each struct sits next to its Solidity original and drift is
 /// visible by reading down the line. Mirrors, in order:
 ///
-///   TokenMeta    ArkPortal.sol, `struct TokenMeta`
-///   TaxConfig    types/ArkTypes.sol, `struct TaxConfig`
-///   LaunchParams ArkPortal.sol, `struct LaunchParams`
-///   launch()     ArkPortal.sol, `function launch`
+///   TokenMeta    ArgusPortal.sol, `struct TokenMeta`
+///   TaxConfig    types/ArgusTypes.sol, `struct TaxConfig`
+///   LaunchParams ArgusPortal.sol, `struct LaunchParams`
+///   launch()     ArgusPortal.sol, `function launch`
 ///
 /// Cited by DECLARATION, not by line. These four references were written as
 /// line ranges and were stale inside a day, because the same change that adds
@@ -89,7 +89,7 @@ const portalAbi = parseAbi([
   "function argusFeeBps() view returns (uint16)",
   "function lockerTreasuryBps() view returns (uint16)",
   "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, address pool, string imageURI, string website, string twitter, string telegram)",
-  // ArkPortal
+  // ArgusPortal
   "error InvalidConfig()",
   "error TickRangeInvalid()",
   "error PriceOutOfRange()",
@@ -99,7 +99,7 @@ const portalAbi = parseAbi([
   "error SeedFailed()",
   "error DevBuyFailed()",
   "error DevBuyExceedsCap()",
-  // ArkTaxToken / ArkTaxProcessor / ArkDividendTracker, via initialize
+  // ArgusTaxToken / ArkTaxProcessor / ArgusDividendTracker, via initialize
   "error TaxTooHigh()",
   "error ZeroTaxNotAllowed()",
   "error AllocationMustSumTo10000()",
@@ -132,7 +132,7 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
  * Fixed pad terms
  * ------------------------------------------------------------------ */
 
-/// Not creator inputs. Every Ark launch opens on the same curve, and these are
+/// Not creator inputs. Every Argus launch opens on the same curve, and these are
 /// the values the contracts' own tests assert round-trip within 2%
 /// (`ArkPortalTest.test_Launch_PricesTheRequestedFdv_BothOrderings`, against the
 /// START_FDV / BOND_FDV constants at the top of that contract, which are these
@@ -189,7 +189,7 @@ const MIN_TAX = 1;
 /// number, so it is a form blocker.
 const UINT96_MAX = 2n ** 96n - 1n;
 
-/// `ArkDividendTracker.MAX_MINIMUM_SHARE_BPS` is 10, so the dust filter's
+/// `ArgusDividendTracker.MAX_MINIMUM_SHARE_BPS` is 10, so the dust filter's
 /// EFFECT is clamped at 0.1% of supply no matter what is set here. The clamp is
 /// applied at payout rather than at initialize, so a larger number does not
 /// revert - it just quietly does nothing extra. That makes it a hint, not an
@@ -313,7 +313,7 @@ function addressProblem(raw: string): "shape" | "checksum" | "zero" | null {
   const v = raw.trim();
   if (!HEX40.test(v)) return "shape";
   // The zero address is well formed and unchecksummed, so both tests above wave
-  // it through, and `ArkTaxToken.initialize` then reverts
+  // it through, and `ArgusTaxToken.initialize` then reverts
   // CreatorWalletRequired. That revert arrives at the simulation, which runs
   // AFTER the image has been pinned, so a creator who leaves this at zero pays
   // for a pin to be told something the form already knew.
@@ -475,7 +475,7 @@ export default function CreatePage() {
       const pc = publicClient();
       let code: string | undefined;
       try {
-        code = await pc.getCode({address: ARK_LAUNCH_PORTAL});
+        code = await pc.getCode({address: ARGUS_LAUNCH_PORTAL});
       } catch {
         if (alive) setPortalState("unreachable");
         return;
@@ -488,8 +488,8 @@ export default function CreatePage() {
       setPortalState("live");
       try {
         const [argusFee, locker] = await Promise.all([
-          pc.readContract({address: ARK_LAUNCH_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
-          pc.readContract({address: ARK_LAUNCH_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
+          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
+          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
         ]);
         if (alive) {
           setTerms({argusFeeBps: Number(argusFee), lockerTreasuryBps: Number(locker), confirmed: true});
@@ -504,7 +504,7 @@ export default function CreatePage() {
         // shown and LABELLED as unconfirmed, and only for the Portal they were
         // recorded from. Point the app at a different Portal and this correctly
         // goes back to saying nothing at all.
-        if (alive && ARK_LAUNCH_PORTAL.toLowerCase() === RECORDED_PORTAL) {
+        if (alive && ARGUS_LAUNCH_PORTAL.toLowerCase() === RECORDED_PORTAL) {
           setTerms({...RECORDED_TERMS, confirmed: false});
         }
       }
@@ -579,16 +579,16 @@ export default function CreatePage() {
   const burnBps = form.alloc.buyback * 100;
   const dividendBps = form.alloc.dividends * 100;
 
-  // ArkTaxToken.initialize, TaxTooHigh / ZeroTaxNotAllowed. Both legs are
+  // ArgusTaxToken.initialize, TaxTooHigh / ZeroTaxNotAllowed. Both legs are
   // capped at MAX_TAX_BPS and their SUM must be non-zero. The sliders already
   // cannot exceed 10%, so the ceiling check is a belt on a fixed range rather
   // than a live error.
   const taxTooHigh = buyTaxBps > 1_000 || sellTaxBps > 1_000;
   const taxError = buyTaxBps + sellTaxBps === 0;
-  // ArkTaxToken.initialize, AllocationMustSumTo10000: exact equality, not <=.
+  // ArgusTaxToken.initialize, AllocationMustSumTo10000: exact equality, not <=.
   const allocTotal = form.alloc.creator + form.alloc.buyback + form.alloc.dividends;
   const allocError = creatorBps + burnBps + dividendBps !== 10_000;
-  // ArkTaxToken.initialize, CreatorWalletRequired: a creator share needs
+  // ArgusTaxToken.initialize, CreatorWalletRequired: a creator share needs
   // somewhere to send it.
   const walletRequired = creatorBps > 0;
   const walletMissing = walletRequired && form.creatorWallet.trim() === "";
@@ -726,7 +726,7 @@ export default function CreatePage() {
       //    anonymously would predict a different token address.
       setPhase({kind: "busy", step: "Checking the launch"});
       const sim = await pc.simulateContract({
-        address: ARK_LAUNCH_PORTAL,
+        address: ARGUS_LAUNCH_PORTAL,
         abi: portalAbi,
         functionName: "launch",
         args: [params, meta, salt],
@@ -780,7 +780,7 @@ export default function CreatePage() {
       //    it deserves.
       let token: Address | null = null;
       for (const log of receipt.logs) {
-        if (log.address.toLowerCase() !== ARK_LAUNCH_PORTAL.toLowerCase()) continue;
+        if (log.address.toLowerCase() !== ARGUS_LAUNCH_PORTAL.toLowerCase()) continue;
         try {
           const ev = decodeEventLog({
             abi: portalAbi,
@@ -832,7 +832,7 @@ export default function CreatePage() {
             role="alert"
             className="mt-4 rounded-[6px] border border-loss/40 bg-nav px-3 py-2 text-[13px] leading-relaxed text-loss"
           >
-            No contract at {short(ARK_LAUNCH_PORTAL)} on Arc. Launching is disabled until the Portal
+            No contract at {short(ARGUS_LAUNCH_PORTAL)} on Arc. Launching is disabled until the Portal
             address is updated.
           </p>
         )}

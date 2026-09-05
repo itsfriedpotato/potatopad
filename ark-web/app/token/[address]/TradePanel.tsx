@@ -56,7 +56,7 @@ import {
  *     launched it. The footer says exactly that and stays.
  *
  * WHAT IS NOT COPIED FROM app/arc-token/[address]/SwapPanel.tsx, and must not
- * be: an Ark token taxes its own transfers, and the tax lands in a DIFFERENT
+ * be: an Argus token taxes its own transfers, and the tax lands in a DIFFERENT
  * PLACE on each side. Rendering the pool's raw quote on both sides, or
  * subtracting the tax from the input on both sides, is wrong in opposite
  * directions. Both branches cite the contract, in lib/swap.ts.
@@ -90,7 +90,7 @@ export function TradePanel({
   /// never be re-armed), so a stale value can only overstate what is charged.
   buyTaxBps: number;
   sellTaxBps: number;
-  /// False before ArkPortal calls graduate(), during which every transfer
+  /// False before ArgusPortal calls graduate(), during which every transfer
   /// touching the pool reverts. Quoting a trade that cannot be mined is worse
   /// than showing nothing.
   graduated: boolean;

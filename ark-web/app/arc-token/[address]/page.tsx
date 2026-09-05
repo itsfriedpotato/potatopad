@@ -23,7 +23,7 @@ import {SwapPanel} from "./SwapPanel";
  * products is the complaint this answers.
  *
  * The CONTENT is not the same page and cannot be. That one is built out of
- * state only an Ark token has - buy and sell tax, dividends, swapback, a
+ * state only an Argus token has - buy and sell tax, dividends, swapback, a
  * bonding curve to graduate from - and it also carries a price chart and a 24h
  * change that come from placeholder constants at the top of its file. None of
  * that exists for an arbitrary Arc token, and nothing on this chain will sell
@@ -406,7 +406,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
     if (href) links.push({label: field.label, href});
   }
 
-  // The stats row the Ark token page fills with market cap, 24h change,
+  // The stats row the Argus token page fills with market cap, 24h change,
   // liquidity and holders. Two of those four are unavailable here and are not
   // faked: nothing on Arc records a price yesterday to change from, and a
   // holder count means walking every Transfer the token ever emitted, which the
@@ -462,7 +462,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
           </div>
         </div>
 
-        {/* Price and stamp as one right-hand cluster, which is the Ark token
+        {/* Price and stamp as one right-hand cluster, which is the Argus token
             page's header arrangement exactly. */}
         <div className="ml-auto flex items-center gap-8">
           <div className="text-right">
@@ -482,7 +482,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
             />
           </div>
 
-          {/* The slot the Ark token page fills with GRADUATED. Leaving it empty
+          {/* The slot the Argus token page fills with GRADUATED. Leaving it empty
               was the worse option: a page wearing that layout with a blank
               corner reads as a token that has not graduated yet, and this one
               was never on a curve to graduate from. The stamp says what is
@@ -584,7 +584,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
               Here the neighbour appears only when the token brought its own
               copy, and only about a third of the index carries one. So the
               common case is Pool sitting alone at half width, which is where
-              Taxes sits on the Ark page. */}
+              Taxes sits on the Argus page. */}
           <div className="grid gap-6 sm:grid-cols-2">
             <Card>
               <h2 className="font-display text-[19px] leading-none text-bone">Pool</h2>
@@ -649,7 +649,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
             fee={token.fee}
             decimals={token.decimals}
           />
-          {/* This page borrows the Ark token page's layout on purpose, so it
+          {/* This page borrows the Argus token page's layout on purpose, so it
               has to say plainly that it is not one. Nobody should read a
               familiar frame as a claim that we vetted what is inside it. The
               stamp in the header carries the same claim in two words; this is

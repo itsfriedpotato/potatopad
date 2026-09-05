@@ -40,7 +40,7 @@ import {
  * Same shape as app/token/[address]/TradePanel.tsx and deliberately NOT the
  * same component. The two make opposing claims - that page's token was launched
  * by this Portal and this one's was not - and the tax handling differs in kind
- * rather than in degree: an Ark launch declares its taxes, and a token found by
+ * rather than in degree: an Argus launch declares its taxes, and a token found by
  * the chain index declares nothing. Only the controls are shared, and they
  * carry no claims at all. See components/SwapControls.tsx.
  *

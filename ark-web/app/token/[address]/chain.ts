@@ -35,8 +35,8 @@ const ADDRESS_RE = /^0[xX][0-9a-fA-F]{40}$/;
 /// still applies to the record this module reads out of it: creator is 0, bonded
 /// is 4, pool is 5, tracker is 7.
 
-/// ArkTaxToken's read surface. GENERATED, not transcribed: every entry below was
-/// taken from `forge inspect ArkTaxToken abi` and its selector checked against
+/// ArgusTaxToken's read surface. GENERATED, not transcribed: every entry below was
+/// taken from `forge inspect ArgusTaxToken abi` and its selector checked against
 /// that output. `logo()` is 0xfb7f21eb. Two agents produced a wrong selector in
 /// one day by typing a signature by hand and running `cast sig` on their own
 /// typo, which validates the typo rather than the contract.
@@ -128,7 +128,7 @@ export type PoolRead =
       /// and getting it backwards does not throw, it reports 1/p. Roughly one
       /// Arc token in five sorts below 0x3600 and flips.
       tokenIsToken0: boolean;
-      /// The pool's own fee tier, read rather than assumed. ArkPortal opens every
+      /// The pool's own fee tier, read rather than assumed. ArgusPortal opens every
       /// launch at 10000, but that is the Portal's constant, not this pool's.
       fee: number;
       /// Null when the pool has never been initialized, which is a real state and
@@ -187,7 +187,7 @@ export type TokenRead =
       logo: string | null;
       buyTaxBps: number;
       sellTaxBps: number;
-      /// False only before ArkPortal calls graduate(). While false, every
+      /// False only before ArgusPortal calls graduate(). While false, every
       /// transfer touching the pool reverts, so trading is not open.
       graduated: boolean;
       /// Tax collected and waiting for a swap-back. DENOMINATED IN TOKENS, in

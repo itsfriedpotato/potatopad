@@ -19,7 +19,7 @@ import {formatUsd, toUsdc6} from "./arc";
  *
  *   ...Usdc6      raw 0x3600 units, which is what the pool pays the position
  *                 and what {formatUsd} expects.
- *   ...Native18   the native balance. {ArkFeeLocker-claimableNative18} is this
+ *   ...Native18   the native balance. {ArgusFeeLocker-claimableNative18} is this
  *                 one, and its field name says so.
  *
  * A native figure handed to {formatUsd} without {toUsdc6} renders a trillion
@@ -27,7 +27,7 @@ import {formatUsd, toUsdc6} from "./arc";
  * file mixes the two without a conversion on the same line.
  * --------------------------------------------------------------------------- */
 
-/// Basis-point denominator. The same 10000 as {ArkConstants-BPS}.
+/// Basis-point denominator. The same 10000 as {ArgusConstants-BPS}.
 export const BPS = 10_000n;
 
 /**
@@ -90,7 +90,7 @@ export type LockerView = {
 export type FeeSplitUsdc6 = {treasuryUsdc6: bigint; creatorUsdc6: bigint};
 
 /**
- * Mirrors {ArkFeeLocker-_splitQuote} exactly. Not approximately.
+ * Mirrors {ArgusFeeLocker-_splitQuote} exactly. Not approximately.
  *
  * Three properties are load-bearing and all three are easy to lose to a
  * "cleanup" that looks equivalent:
@@ -150,7 +150,7 @@ export function usdFromNative18(amountNative18: bigint): string {
 ///
 /// `lockerTreasuryBps` is set per deployment anywhere in 0..10000 and nothing
 /// rounds it to a whole percent - `DeployArkInfra` only bounds it by
-/// `ArkConstants.BPS` - so a fixed zero-decimal render prints 250 bps as "3%"
+/// `ArgusConstants.BPS` - so a fixed zero-decimal render prints 250 bps as "3%"
 /// beside the exact dollar figure that 2.5% produced, and the two disagree on a
 /// card whose whole argument is that its numbers are the real ones.
 export function pct(bps: number): string {

@@ -97,7 +97,7 @@ export function readableError(e: unknown): string | null {
     return "The price moved while this was being sent, so the swap reverted rather than filling worse than the floor. Try again.";
   }
   if (/PreGraduationPoolTransfer/i.test(raw)) {
-    // Ours, not the sibling site's: an Ark token reverts every transfer touching
+    // Ours, not the sibling site's: an Argus token reverts every transfer touching
     // its pool until the Portal graduates it. Naming it beats "the chain
     // rejected that: reverted", which reads as a broken token.
     return "This token has not graduated yet, so its pool rejects every transfer. Trading opens when the Portal graduates it.";
