@@ -1,0 +1,24 @@
+# Line endings are LF in this repository, and this file is what makes that true
+# on a Windows checkout rather than a convention people remember.
+#
+# WRITTEN AFTER THE FACT. A run of edits made through Python's text mode wrote
+# files back with os.linesep, which on Windows is CRLF, and silently converted
+# 19 of ark-web's 76 sources whole-file. Nothing broke - the build and the tests
+# never noticed - but every one of those commits carried a diff the size of the
+# file instead of the three lines that actually changed, which makes the history
+# unreadable exactly where someone would go looking for a regression.
+#
+# `text=auto eol=lf` normalises on commit whatever the working tree holds.
+* text=auto eol=lf
+
+# Binary, so git must never try.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
+*.docx binary
