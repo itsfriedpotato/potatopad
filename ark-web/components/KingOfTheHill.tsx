@@ -3,19 +3,18 @@ import Link from "next/link";
 import {formatCompactUsd} from "@/lib/arc";
 import {TokenAvatar} from "@/components/TokenAvatar";
 
-/// The token nearest to graduating, shown over the hero.
+/// The biggest token on the curve above the crown floor, shown over the hero.
 ///
-/// Pump.fun's "king of the hill" picks on a market-cap threshold. This picks on
-/// CURVE PROGRESS instead, and the difference is the whole point of the slot: a
-/// dollar threshold makes the crown a lagging badge that the largest token holds
-/// until something larger exists, where progress makes it a race with a finish
-/// line, and the token holding it is by definition the one about to do the
-/// interesting thing. It also cannot be bought outright by one large wallet on a
-/// token nobody else is trading.
+/// Pump.fun's rule, which this card now follows: a token takes the crown by
+/// clearing $30,000 fully diluted and being the largest thing that has, and it
+/// holds it until something bigger clears the same bar. `pickKing` in
+/// app/page.tsx is where that floor lives and why it sits where it does against
+/// the $45,000 bond.
 ///
-/// Graduated tokens are excluded for the same reason. Once a token has left the
-/// curve it has already crossed the line, and leaving it parked here would pin
-/// the crown permanently on whatever graduated most recently.
+/// Graduated tokens cannot contend. One that has left the curve already crossed
+/// the line, and letting the biggest all-time graduate hold the crown would put
+/// the bar out of reach of every token still climbing. They reach this card only
+/// through the fallback below, which says something different about them.
 export type KingToken = {
   address: string;
   name: string;
@@ -28,10 +27,11 @@ export type KingToken = {
   boardingBps: number;
   /// WHY this token holds the crown, which decides what the card claims.
   ///
-  /// "climbing" is the ordinary case. "largest" is the fallback for a board
-  /// where nothing is still on the curve, and it exists because the alternative
-  /// was rendering nothing: the slot is a fixed hole in the hero, and an empty
-  /// one reads as broken rather than as "no token qualifies".
+  /// "climbing" is the ordinary case: on the curve, over the floor, biggest of
+  /// those. "largest" is the fallback for a board where nothing clears the
+  /// floor, and it exists because the alternative was rendering nothing: the
+  /// slot is a fixed hole in the hero, and an empty one reads as broken rather
+  /// than as "no token qualifies".
   ///
   /// "bondable" IS A CORRECTION, not a third flavour of the same claim. A token
   /// whose price has crossed the bond tick with the Portal's flag not yet
@@ -284,16 +284,22 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
 
       {/* The card's claim, stated once. Everything above says which token holds
           the crown and nothing says why it does, and a reader arriving from
-          pump.fun will assume the answer is "it is the biggest". The wording is
-          the Board's own sort option, per design system 5.1.
+          pump.fun will assume the answer is "it is the biggest one still
+          climbing" - which, since the rule became a market-cap floor, is now
+          exactly what it is.
+
+          It used to read "Closest to graduating", and that line had to go with
+          the rule it described: under a floor the crown goes to the biggest
+          token above the bar, which is frequently NOT the one nearest the line.
+          The phrase survives as the Board's sort option, where it is still true
+          of what that sort does.
 
           It CHANGES with the reason, because on a board where everything has
-          graduated the crown really is held by the biggest, and saying "closest
-          to graduating" about a token that already has would be a small lie told
-          on the most prominent card on the page. */}
+          graduated the crown really is held by the biggest outright, and there
+          is no curve left for it to be on. */}
       <p className="mt-2 text-[11px] leading-none text-muted">
         {token.reason === "climbing"
-          ? "Closest to graduating"
+          ? "Biggest on the curve"
           : token.reason === "bondable"
             ? "Anyone can bond it now"
             : "Largest on the board"}

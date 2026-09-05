@@ -1,3 +1,5 @@
+import type {KingToken} from "@/components/KingOfTheHill";
+
 import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
@@ -450,3 +452,91 @@ export const pricedUsdc6 = (e: BoardEntry, raw: bigint) =>
   (raw * BigInt(e.priceUsdc6X18)) / 10n ** BigInt(e.decimals) / 10n ** 18n;
 
 export {USDC_SCALE};
+
+/// The biggest token still on the curve, once it clears the crown floor.
+///
+/// PUMP.FUN'S RULE, and it replaced one that picked on curve PROGRESS instead.
+/// The two differ in what dethrones you, and that is the whole of it. Under
+/// progress the crown goes to whoever is nearest the line, so a token at
+/// $5,000 on a thin curve outranks one at $40,000 - and "get to $30,000 to
+/// take the crown", which is the sentence every reader arriving from pump.fun
+/// already has in their head, is not true of it in any form.
+///
+/// $30,000 AGAINST A $45,000 BOND, so a reign covers the last third of the
+/// curve. Both numbers are FULLY DILUTED and are the same measure, which is
+/// the one thing here worth checking rather than assuming: `marketCapUsdc6` is
+/// price times full supply (lib/board.ts) and `BOND_FDV_USDC6` in app/create is
+/// an FDV target, so the comparison below is not converting between two
+/// different ideas of what a token is worth.
+///
+/// NOTHING PERSISTS THE KING, and nothing needs to. "The existing one stays
+/// when there is no activity" is what a deterministic recompute already gives:
+/// no trades means no market cap moved, so the same token wins again. The one
+/// case that differs is a reigning king dumping back under the floor with no
+/// challenger to replace it, where the crown drops to the fallback rather than
+/// staying put - which is honest, because the token no longer clears the bar it
+/// was crowned for.
+///
+/// THE FALLBACK IS THE LARGEST OVERALL, graduated included, and it is the case
+/// the board is in today: every Argus launch has graduated, so nothing is on
+/// the curve and the floor tier is empty. Without it the hero has a fixed hole
+/// in it and an empty card reads as broken rather than as "nothing qualifies".
+/// It is also the ONLY way a graduated token can wear the crown. Letting them
+/// contend outright would pin it permanently on the biggest all-time graduate
+/// and make the $30,000 bar unreachable by anything, which is the failure the
+/// progress rule was originally written to avoid.
+///
+/// Ties break on address, so the crown cannot flicker between two equal tokens
+/// across a re-render.
+export const KING_FLOOR_USDC6 = 30_000n * 10n ** 6n;
+
+export function pickKing(entries: BoardEntry[]): KingToken | null {
+  if (entries.length === 0) return null;
+
+  const capOf = (t: BoardEntry) => BigInt(t.marketCapUsdc6);
+  const byCapDesc = (a: BoardEntry, b: BoardEntry) =>
+    capOf(b) > capOf(a) ? 1 : capOf(b) < capOf(a) ? -1 : a.address.localeCompare(b.address);
+
+  // `boardingBps !== null` is not part of the crown rule, it is a guard on what
+  // the card can DRAW. The card renders a curve bar under the cap, and a launch
+  // that recorded no bond tick has no progress to put in it - crowning one would
+  // print a full-price king over an empty 0% bar. Such a token can still take
+  // the fallback below, where the card claims size rather than progress.
+  const contenders = entries.filter(
+    (t) => !t.graduated && t.boardingBps !== null && capOf(t) >= KING_FLOOR_USDC6
+  );
+  const crowned = contenders.length > 0;
+  const best = [...(crowned ? contenders : entries)].sort(byCapDesc)[0];
+
+  // DECIDED FROM THE WINNER, not from the pool. A token past its bond tick with
+  // the Portal's flag still unlatched is not graduated and clamps to 10,000 bps,
+  // so it contends and wins normally - and calling that "climbing" is how the
+  // hero came to describe a finished curve as still travelling. `launchStage` is
+  // the same derivation the card and the row use.
+  const reason: KingToken["reason"] = crowned
+    ? launchStage(best) === "bondable"
+      ? "bondable"
+      : "climbing"
+    : // The fallback splits, because it catches two different boards. One where
+      // everything has GRADUATED is the ordinary case and the one the pad is in
+      // today; one where nothing cleared the floor also lands here, and those
+      // launches have not graduated at all. Only the first may be told it left
+      // the curve.
+      best.graduated
+      ? "bonded"
+      : "largest";
+  return {
+    address: best.address,
+    name: best.name,
+    ticker: best.symbol,
+    // Was hardcoded null, from before board.ts read logo() at all. The crown is
+    // the most looked-at token on the page, so it was the most conspicuous place
+    // to draw a monogram for a token that has art.
+    imageUrl: best.logo,
+    marketCapUsdc6: best.marketCapUsdc6,
+    // A graduated token has finished the curve, so it reads 100 rather than the
+    // 0 that `?? 0` would give it once boardingBps stops being tracked.
+    boardingBps: best.boardingBps ?? (best.graduated ? 10_000 : 0),
+    reason,
+  };
+}

@@ -1,8 +1,8 @@
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
-import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
-import {launchStage, readBoard, type BoardEntry} from "@/lib/board";
+import {KingOfTheHill} from "@/components/KingOfTheHill";
+import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
 import {lastBuyLabel, readLastBuys, type LastBuys} from "@/lib/lastTrade";
 import {boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
@@ -403,90 +403,6 @@ const toRow = (t: BoardEntry, i: number, buys: LastBuys | null): BoardRow => ({
   order: i,
   lastBuyBlock: buys?.byPool.get(t.pool.toLowerCase())?.block ?? null,
 });
-
-/// Furthest along the curve, graduated tokens excluded.
-///
-/// Pump.fun's version of this picks on a market-cap threshold. Picking on curve
-/// PROGRESS instead is the whole point of the slot: a dollar threshold makes the
-/// crown a lagging badge the largest token holds until something larger exists,
-/// where progress makes it a race with a finish line, and the holder is by
-/// definition the token about to do the interesting thing.
-///
-/// Graduated tokens are excluded for the same reason. One that has left the
-/// curve already crossed the line, and leaving it here would pin the crown
-/// permanently on whatever graduated last.
-///
-/// Ties break on market cap, then address, so the crown cannot flicker between
-/// two tokens sitting at the same percent across a re-render.
-/// Furthest along the curve, graduated tokens excluded.
-///
-/// Pump.fun crowns on a market-cap threshold. Crowning on curve PROGRESS is the
-/// point of the slot: a dollar threshold makes it a lagging badge the largest
-/// token holds until something larger exists, where progress makes it a race
-/// with a finish line, so the holder is the token about to do the interesting
-/// thing. Graduated tokens are excluded for the same reason.
-///
-/// Ties break on market cap and then address, so the crown cannot flicker
-/// between two tokens on the same percent across a re-render.
-/// The crown never goes empty while the board has anything on it.
-///
-/// It used to return null once every token had graduated, which left a fixed
-/// hole in the hero and read as a broken card rather than as an empty category.
-/// A board whose tokens have all made it is a SUCCESS state and should not look
-/// like a failure.
-///
-/// So: still prefer a token on the curve, because "closest to graduating" is the
-/// interesting claim and a race is more interesting than a leaderboard. Fall
-/// back to the largest by market cap only when nothing is climbing, and tell the
-/// card which of the two it is so it can say the true thing.
-function pickKing(entries: BoardEntry[]): KingToken | null {
-  if (entries.length === 0) return null;
-  const climbing = entries.filter((t) => !t.graduated && t.boardingBps !== null);
-  const pool = climbing.length > 0 ? climbing : entries;
-  const best = [...pool].sort(
-    (a, b) =>
-      (b.boardingBps ?? 0) - (a.boardingBps ?? 0) ||
-      (BigInt(b.marketCapUsdc6) > BigInt(a.marketCapUsdc6)
-        ? 1
-        : BigInt(b.marketCapUsdc6) < BigInt(a.marketCapUsdc6)
-          ? -1
-          : 0) ||
-      a.address.localeCompare(b.address)
-  )[0];
-  // DECIDED FROM THE WINNER, not from the pool, and that ordering matters. A
-  // token past its bond tick with the flag unlatched clamps to 10,000 bps, so it
-  // sorts to the top of `climbing` and takes the crown - and calling that
-  // "climbing" is how the hero came to describe a finished curve as still
-  // travelling. `launchStage` is the same derivation the card and the row use.
-  const reason: KingToken["reason"] =
-    climbing.length > 0
-      ? launchStage(best) === "bondable"
-        ? "bondable"
-        : "climbing"
-      : // The fallback splits, because it was catching two different boards. A
-        // board where everything has GRADUATED is the ordinary case and the one
-        // the pad is in today; a board where nothing recorded a bond tick also
-        // lands here, and those launches have not graduated at all. Only the
-        // first may be told it left the curve.
-        best.graduated
-        ? "bonded"
-        : "largest";
-  return {
-    address: best.address,
-    name: best.name,
-    ticker: best.symbol,
-    // Was hardcoded null, from before board.ts read logo() at all. The crown is
-    // the most looked-at token on the page, so it was the most conspicuous place
-    // to draw a monogram for a token that has art.
-    imageUrl: best.logo,
-    marketCapUsdc6: best.marketCapUsdc6,
-    // A graduated token has finished the curve, so it reads 100 rather than the
-    // 0 that `?? 0` would give it once boardingBps stops being tracked.
-    boardingBps: best.boardingBps ?? (best.graduated ? 10_000 : 0),
-    reason,
-  };
-}
-
 
 export default async function BoardPage() {
   // Read the Portal, do not invent. This page used to serve ten hardcoded

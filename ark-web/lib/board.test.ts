@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
-import {launchStage} from "./board";
+import {launchStage, pickKing, type BoardEntry} from "./board";
 
 describe("which stage of the curve a launch is on", () => {
   it("calls a token below the bond tick boarding", () => {
@@ -53,5 +53,106 @@ describe("which stage of the curve a launch is on", () => {
       launchStage({boardingBps: null, graduated: false}),
       launchStage({boardingBps: 0, graduated: false})
     );
+  });
+});
+
+/// The crown.
+///
+/// `pickKing` moved out of app/page.tsx to be reachable from here at all: it was
+/// a module-private function in a server component, so the rule it encodes had
+/// no test and was changed twice on reasoning alone. These pin the two claims
+/// the card makes on the reader's behalf - that $30,000 is what takes the crown,
+/// and that an idle board does not hand it around.
+describe("pickKing", () => {
+  const t = (over: Partial<BoardEntry> & {address: string}): BoardEntry =>
+    ({
+      name: "Token",
+      symbol: "TKN",
+      decimals: 18,
+      marketCapUsdc6: "0",
+      priceUsdc6X18: "0",
+      boardingBps: 5_000,
+      graduated: false,
+      pool: "0xpool",
+      tokenIsToken0: true,
+      logo: null,
+      buyTaxBps: 300,
+      sellTaxBps: 300,
+      ...over,
+    }) as BoardEntry;
+
+  const usdc = (n: number) => (BigInt(n) * 1_000_000n).toString();
+
+  it("crowns the biggest token that has cleared $30,000", () => {
+    const king = pickKing([
+      t({address: "0xa", marketCapUsdc6: usdc(31_000)}),
+      t({address: "0xb", marketCapUsdc6: usdc(42_000)}),
+      t({address: "0xc", marketCapUsdc6: usdc(29_999)}),
+    ]);
+    assert.equal(king?.address, "0xb");
+    assert.equal(king?.reason, "climbing");
+  });
+
+  // The floor is the bar, not the incumbent's cap. This is the whole of "get
+  // your coin to ~$30,000 to dethrone the current king": a challenger that
+  // clears the floor takes the crown off a much larger GRADUATED token, because
+  // graduated tokens never contend in the first place.
+  it("a token just over the floor dethrones a far larger graduate", () => {
+    const king = pickKing([
+      t({address: "0xbig", marketCapUsdc6: usdc(400_000), graduated: true}),
+      t({address: "0xnew", marketCapUsdc6: usdc(30_000)}),
+    ]);
+    assert.equal(king?.address, "0xnew");
+  });
+
+  it("ignores anything under the floor, however close", () => {
+    const king = pickKing([t({address: "0xa", marketCapUsdc6: usdc(29_999)})]);
+    assert.equal(king?.reason, "largest");
+  });
+
+  // "When there's nothing - the existing one stays." Nothing persists the king;
+  // an unchanged board recomputes to the same answer, which is the same thing
+  // seen from the reader's side.
+  it("an idle board returns the same king every time", () => {
+    const board = [
+      t({address: "0xa", marketCapUsdc6: usdc(33_000)}),
+      t({address: "0xb", marketCapUsdc6: usdc(38_000)}),
+    ];
+    assert.equal(pickKing(board)?.address, pickKing([...board].reverse())?.address);
+  });
+
+  // Every Argus launch has graduated, so this is the board as it stands today:
+  // the floor tier is empty and the crown falls to the largest overall rather
+  // than leaving a hole in the hero.
+  it("falls back to the largest when nothing is on the curve", () => {
+    const king = pickKing([
+      t({address: "0xa", marketCapUsdc6: usdc(144_000), graduated: true}),
+      t({address: "0xb", marketCapUsdc6: usdc(393_000), graduated: true}),
+    ]);
+    assert.equal(king?.address, "0xb");
+    assert.equal(king?.reason, "bonded");
+  });
+
+  // A token past its bond tick with the Portal's flag unlatched is not
+  // graduated and clamps to 10,000 bps, so it contends and wins. It must not be
+  // told it is still boarding.
+  it("names a finished curve bondable rather than climbing", () => {
+    const king = pickKing([t({address: "0xa", marketCapUsdc6: usdc(46_000), boardingBps: 10_000})]);
+    assert.equal(king?.reason, "bondable");
+  });
+
+  // The card draws a curve bar under the cap. A launch with no recorded bond
+  // tick has no progress to put in it, so it cannot wear the crown on a claim
+  // about the curve - it may still be the largest.
+  it("will not crown a launch with no bond tick to measure", () => {
+    const king = pickKing([
+      t({address: "0xa", marketCapUsdc6: usdc(80_000), boardingBps: null}),
+      t({address: "0xb", marketCapUsdc6: usdc(31_000)}),
+    ]);
+    assert.equal(king?.address, "0xb");
+  });
+
+  it("has no king on an empty board", () => {
+    assert.equal(pickKing([]), null);
   });
 });
