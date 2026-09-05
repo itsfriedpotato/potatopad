@@ -514,7 +514,7 @@ export function BoardControls({
                         which is the one reading this whole feature exists to
                         avoid. */}
                     {lastTradeKnown && (
-                      <th scope="col" className="px-4 py-3 text-right font-medium">Last buy</th>
+                      <th scope="col" className="px-4 py-3 text-right font-medium">Last trade</th>
                     )}
                   </tr>
                 </thead>
