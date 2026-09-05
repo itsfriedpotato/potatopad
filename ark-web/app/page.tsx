@@ -102,10 +102,11 @@ function ChangeValue({bps}: {bps: number}) {
 }
 
 /// LeftTheCurveRow and ReadyToBondRow lived here and are gone with the card
-/// redesign: the state moved onto the art as a pill and the curve progress
-/// became the strip along its bottom edge, so a row under the money saying the
-/// same thing twice had nothing left to add.  survives them and
-/// is still the one place a percentage becomes words.
+/// redesign: curve progress became the strip along the art's bottom edge, so a
+/// row under the money saying the same thing twice had nothing left to add.
+/// `boardingLabel` survives them, and is still the one place a percentage
+/// becomes words - now for the strip's accessible name rather than for a label
+/// anybody reads.
 
 
 /// One card. Every value on it is a chain read: market cap and price from the
@@ -126,26 +127,30 @@ function ChangeValue({bps}: {bps: number}) {
 /// letters, whether a URL is drawable - and those are imported rather than
 /// re-derived, so the two drawings of a logoless token cannot drift apart.
 ///
-/// A square, because launch art is square: the form asks for "square, 400px or
-/// larger", so `object-cover` is a safety net for the ones that ignore it rather
-/// than the normal path.
+/// 4:3 rather than the square the art is uploaded as, and it is a LAYOUT
+/// decision rather than a framing one. Square art in a 4-across grid made the
+/// card taller than the hero section above it, which put one row of tokens on a
+/// screen and made the board feel like a gallery instead of a market.
+/// `object-cover` crops to the shorter box; the form asks for square, 400px or
+/// larger, so there is resolution to spare.
 function CardArt({
   logo,
   ticker,
   address,
-  pill,
   fillPct,
+  spoken,
 }: {
   logo: string | null;
   ticker: string;
   address: string;
-  pill: string;
   /// How much of the strip along the art's bottom edge is filled, 0-100.
   fillPct: number;
+  /// The same fact in words, for anyone who cannot see the strip.
+  spoken: string;
 }) {
   const drawable = hasRenderableLogo(logo);
   return (
-    <div className="relative aspect-square w-full overflow-hidden bg-nav">
+    <div className="relative aspect-[4/3] w-full overflow-hidden bg-nav">
       {drawable ? (
         // A plain img: the hosts are creator-chosen and mostly outside
         // next/image's allowlist, and an unoptimized next/image is this with
@@ -174,32 +179,15 @@ function CardArt({
         </div>
       )}
 
-      {/* The state, over the art, where the eye already is. It replaces the row
-          that used to sit under the money: the same fact, in the place a reader
-          looks first, costing no vertical space.
-
-          LITERAL black and white, not palette tokens, and this is the one place
-          in the file where that is right. Every other surface is themed because
-          the page under it is themed; this one sits on ARTWORK A STRANGER
-          UPLOADED, which is the same pixels in both themes. A themed scrim would
-          take `--page` - near-black in dark, near-WHITE in light - and the
-          light theme would then paint pale text on a pale scrim over an unknown
-          image.
-
-          The first attempt was `bg-ink/75`, and there is no `ink` in this
-          config: the class resolved to nothing, so the pill rendered as grey
-          text directly on the art. Invisible over ARGUS's dark logo, unreadable
-          over ARCASH's white one - which is exactly how a missing Tailwind
-          colour fails, quietly and only on some data. */}
-      <span className="absolute left-2.5 top-2.5 rounded-[4px] bg-black/70 px-2 py-1 text-[10px] uppercase tracking-[0.08em] text-white backdrop-blur-[2px]">
-        {pill}
-      </span>
-
       {/* Curve progress as a strip along the art's bottom edge, which is what
           replaces the ProgressBar row. The bar was worth keeping - a percentage
           says how far, a bar says how far AT A GLANCE - and this keeps the
           glance while giving the row back. A graduated token fills it. */}
-      <div className="absolute inset-x-0 bottom-0 h-[3px] bg-black/45">
+      <div
+        className="absolute inset-x-0 bottom-0 h-[3px] bg-black/45"
+        role="img"
+        aria-label={spoken}
+      >
         <div
           className="h-full bg-gold"
           style={{width: `${Math.max(0, Math.min(100, fillPct))}%`}}
@@ -214,18 +202,23 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
   const stage = launchStage(token);
   const bps = token.boardingBps ?? 0;
 
-  // ONE derivation for the pill and the strip, so they cannot disagree. The
-  // figure comes from boardingLabel rather than from rounding the percentage:
-  // 99.6 rounds to 100 and then reads as done on a token whose flag is still
-  // false, which is the state $ARCASH was in while the Portal's own bondable()
-  // said no.
-  const pill =
+  // The strip's fill, and the ONE place the card decides how far along a token
+  // is. `stage` is what separates "past the bond tick" from "flag latched" -
+  // both fill the strip, because both mean the curve is finished.
+  const fillPct = stage === "bonded" || stage === "bondable" ? 100 : bps / 100;
+
+  // The words, for a screen reader only. The strip is a coloured bar with no
+  // text, so without this the whole state is conveyed by pixel width - which is
+  // nothing at all to somebody listening to the page. Taken from boardingLabel
+  // rather than from rounding the percentage: 99.6 rounds to 100 and then reads
+  // as done on a token whose flag is still false, the state $ARCASH was in while
+  // the Portal's own bondable() said no.
+  const spoken =
     stage === "bonded"
       ? "Left the curve"
       : stage === "bondable"
         ? "Ready to bond"
-        : `Boarding ${boardingLabel(bps).text}`;
-  const fillPct = stage === "bonded" || stage === "bondable" ? 100 : bps / 100;
+        : `Boarding, ${boardingLabel(bps).spoken}`;
 
   return (
     // The whole card is one link, per the design system: a board of cards that
@@ -245,7 +238,7 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
           graduated ? "border border-gold" : "border border-line hover:border-gold-lo",
         ].join(" ")}
       >
-        <CardArt logo={logo} ticker={ticker} address={address} pill={pill} fillPct={fillPct} />
+        <CardArt logo={logo} ticker={ticker} address={address} fillPct={fillPct} spoken={spoken} />
 
         <div className="p-4 lg:p-5">
           <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">

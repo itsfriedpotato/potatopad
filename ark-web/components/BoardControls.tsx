@@ -487,7 +487,7 @@ export function BoardControls({
                 deliberately no 2xl - app/globals.css says the first one added
                 silently breaks the 1600 zoom step - and the zoom ladder above
                 that magnifies this layout rather than reflowing it. */}
-            <ul className="ark-board-cards mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+            <ul className="ark-board-cards mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
               {pageRows.map((row) => (
                 <li key={row.address}>{cards[row.address]}</li>
               ))}
