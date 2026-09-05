@@ -2,14 +2,15 @@ import Image from "next/image";
 import Link from "next/link";
 
 export const metadata = {
-  title: "You missed the boat | Argus",
+  title: "Nothing here to watch | Argus",
 };
 
 /// 404.
 ///
-/// The art is the painting's own crying emoji, standing on the shore while the
-/// gangplank is still up. It is the one frame in the source that already means
-/// "did not make it", so nothing had to be invented for it.
+/// The art is the painting's own crying emoji. It was chosen when this page
+/// said "you missed the boat" and read as somebody left on the shore; the copy
+/// is no longer the ark's, but a face that has not found what it came for still
+/// fits a 404, so the image stays rather than being swapped for its own sake.
 ///
 /// Aiming for funny rather than apologetic: a 404 is a dead end either way, and
 /// the brand's whole line is that everyone gets aboard, so the joke writes
@@ -40,13 +41,18 @@ export default function NotFound() {
         >
           <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-gold">Error 404</p>
 
+          {/* Was "You missed the boat", with a body about forty days of water.
+              Both were the ark's, and neither told a lost reader anything they
+              could act on. The eye is the brand and the replacement uses it, but
+              the body now spends its second sentence on the ONE thing that
+              actually recovers a mistyped token URL. */}
           <h1 className="max-w-[16ch] font-display text-[34px] leading-[1.03] tracking-[-0.01em] text-cream sm:text-[46px] lg:text-[54px]">
-            You missed the boat.
+            Nothing here to watch.
           </h1>
 
           <p className="mt-4 max-w-[46ch] font-display text-[16px] leading-relaxed text-bone sm:text-[19px]">
-            This page never boarded. Whatever was here is somewhere under forty days of
-            water by now.
+            This page does not exist. If you were after a token, every launch lives at
+            its own contract address &mdash; check the one you followed.
           </p>
 
           <div className="mt-7 flex flex-wrap gap-3">

@@ -29,8 +29,13 @@ export default function Error({
     <main className="mx-auto flex max-w-[1180px] flex-col items-start px-4 sm:px-10 py-24">
       <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-gold">Something broke</p>
 
+      {/* "Argus blinked", not "We sprang a leak". The old line was one of the
+          ark's - a boat taking on water - and this product is an EYE. The
+          replacement is on-brand without explaining itself, and it says the
+          right thing about severity: a blink is momentary and involuntary, which
+          is what a 500 usually is, where a leak implies the thing is sinking. */}
       <h1 className="max-w-[18ch] font-display text-[32px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[42px]">
-        We sprang a leak.
+        Argus blinked.
       </h1>
 
       <p className="mt-4 max-w-[52ch] text-[15px] leading-relaxed text-bone">
