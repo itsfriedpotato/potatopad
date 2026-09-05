@@ -20,11 +20,22 @@ import {V4PortalBase} from "./ArgusV4Portal.t.sol";
 /*//////////////////////////////////////////////////////////////////////////
         VERIFICATION SUITE - DOES THE F3 FIX CLOSE THE CLASS OR THE INSTANCE?
 
-    `V4_PORTAL_REMEDIATION.md` 3.4 and the seam natspec both say the anchor
-    makes the LAUNCH-TIME claim self-anchoring: "the launch-time claim becomes
-    self-anchoring, in exactly the way section 4 argues everything else is",
-    and "what this closes is the launch-time claim, which is the one the three
-    events publish."
+    CITATION CORRECTED BY THE CLOSING PASS. "the launch-time claim becomes
+    self-anchoring, in exactly the way section 4 argues everything else is" is
+    the AUDIT's sentence - `AUDIT_V4_PORTAL.md:173`, readable with
+    `git show audit/v4-portal:contracts-ark/AUDIT_V4_PORTAL.md` - written while
+    PROPOSING the fix. It is not in `V4_PORTAL_REMEDIATION.md` 3.4, which this
+    header used to attribute it to; the string "self-anchoring" does not appear
+    in that document at all. The remediation's own claim, and the one that
+    shipped, was the seam natspec's weaker "what this closes is the launch-time
+    claim, which is the one the three events publish."
+
+    Both are refuted by this suite, and BOTH SENTENCES ARE NOW GONE FROM THE
+    SHIPPED CONTRACT: the closing pass rewrote the `_mintCurve` anchor comment
+    and the SEAMS note to say that the anchor is a self-CONSISTENCY check
+    against a deploy-time-chosen `tokenImpl`, that it buys no honesty from a
+    hostile implementation (test_V1, 909 bps), and that "launch-time" does not
+    even mean transaction-time (test_V3, 99 bps in the same transaction).
 
     Every token here is `PremintingLaunchToken` with ONE deviation, so a change
     in outcome is attributable to the deviation. The honest control launches in

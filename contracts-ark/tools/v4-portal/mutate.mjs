@@ -9,7 +9,7 @@
 //
 // Usage:  node tools/v4-portal/mutate.mjs [--only <id>] [--list]
 import {execFileSync} from 'node:child_process';
-import {readFileSync, writeFileSync, copyFileSync, unlinkSync} from 'node:fs';
+import {readFileSync, writeFileSync, copyFileSync, unlinkSync, existsSync} from 'node:fs';
 
 const SRC = 'src/ArgusV4Portal.sol';
 const BAK = 'src/ArgusV4Portal.sol.mutbak';
@@ -251,16 +251,54 @@ const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 // environment from a mutant that breaks construction.
 //
 // So the environment is measured directly, by a suite that CANNOT be affected
-// by any mutation (it never imports src/), in the SAME forge invocation and the
-// same fork session as the mutant's own suite. Four outcomes, and the two
-// middle rows are the point:
+// by any mutation (it never imports src/) - and it is measured TWICE, once on
+// each side of the subject.
 //
-//   canary GREEN + suite RED    -> KILLED      (the guard fired)
-//   canary GREEN + suite GREEN  -> SURVIVED    (a hole, reported as one)
-//   canary RED   + suite RED    -> ENV_FAULT   (unattributable - NOT a kill)
-//   canary RED   + suite GREEN  -> SURVIVED    (sound: a red environment cannot
-//                                  produce a green fork suite, so this is a
-//                                  unit-only selector; flagged, not discarded)
+// THE CONTROL IS SAMPLED BEFORE AND AFTER, AND THAT IS NOT COSMETIC. An
+// independent verification of THIS harness defeated it a third time: forge runs
+// the canary LAST in every one of the eight selector combinations used here
+// (measured; forge's ordering rule is not specified and is not relied on).
+// A single control taken after the subject bounds the environment at one
+// instant on the WRONG SIDE of the measurement, so a proxy that is broken
+// FIRST and recovers lands its fault entirely on the subject and is gone by the
+// time the control runs. Demonstrated end to end with a mutant that NOTHING can
+// kill - `tools/v4-portal/verify-harness-probe.mjs null` - which came back
+// `KILLED (expected KILLED) as expected`, `canary: GREEN`, exit 0. That is the
+// original defect's exact signature: score-improving and silent.
+//
+//   pre-control   a forge invocation containing ONLY the canary, run BEFORE
+//                 the mutant's suite. Its own invocation, because ordering
+//                 inside one invocation is forge's to choose, not ours.
+//   post-control  the canary in the SAME invocation as the subject, where
+//                 forge places it last.
+//
+// EITHER sample red is treated as a red control. Five outcomes:
+//
+//   both GREEN + suite RED    -> KILLED      (the guard fired)
+//   both GREEN + suite GREEN  -> SURVIVED    (a hole, reported as one)
+//   either RED + suite RED    -> ENV_FAULT   (unattributable - NOT a kill)
+//   either RED + suite GREEN  -> SURVIVED    (sound in the only direction that
+//                                matters: a degraded endpoint cannot make a
+//                                test PASS. Flagged with the side that went
+//                                red, and NOT explained away as a unit-only
+//                                selector - measured false: a fault aimed at
+//                                the pre-control clears before the subject
+//                                runs, and a FORK suite comes back green)
+//   pre RED, run abandoned    -> ENV_FAULT   (the pre-control did not even run)
+//
+// 🔴 THIS IS A PARTIAL FIX AND IT IS LABELLED AS ONE. Bracketing narrows the
+// undetectable window from "everything before the control" to "exactly the
+// subject's own window" - which for a warm cache is about 2 requests and 0.8 s
+// out of a bracketed span - but it does not close the class. A fault aimed
+// INSIDE the bracket still produces a false kill behind two green controls, and
+// that was measured against this very fix rather than argued: see
+// V4_PORTAL_VERIFICATION.md, CLOSING PASS - THE RESIDUAL. Nothing that SAMPLES
+// the environment closes the class; only ATTRIBUTING the failure does, and the
+// discriminator for that is already in this harness's output - a subject whose
+// failure text is a cheat-code error (`vm.createSelectFork: ... Max retries
+// exceeded`) rather than a contract revert (`[FAIL: InvalidConfig()]`, M21).
+// That rule is NOT implemented here. It is the next step, deliberately not
+// taken in the same pass as this one.
 //
 // ENV_FAULT is a non-zero exit for the whole run. A mutation score computed
 // across an unattributable result is not a measurement, and the failure mode
@@ -302,8 +340,58 @@ function runSuites(contracts) {
   return {suites, out, threw};
 }
 
+// ---------------------------------------------------------------------------
+// INTERRUPT SAFETY. FOUND IN THE CLOSING PASS, BY DOING IT.
+//
+// The `finally` below restores `src/` after a normal run and after a throw. It
+// does NOT run on a signal. MEASURED: this harness was killed mid-sweep and left
+// `M20-wrong-side-and-no-ceiling` - the range on the WRONG SIDE with the quote
+// ceiling DELETED, the most dangerous mutant in the set - sitting in the working
+// tree as an ordinary `M src/ArgusV4Portal.sol`, with `.mutbak` beside it. One
+// `git commit -a` away from shipping a mutant.
+//
+// The compound is worse than the first-order hazard and it is why the guard
+// below REFUSES rather than recovers: run the harness again from that state and
+// `copyFileSync(SRC, BAK)` overwrites the good backup WITH THE MUTANT, making it
+// the new `original`. Every anchor then misses, and `PATCH_DID_NOT_MATCH` exits
+// 0 and is counted nowhere - so a run that measures nothing looks like a clean
+// run while the mutant is cemented in the tree.
+// ---------------------------------------------------------------------------
+if (existsSync(BAK)) {
+  console.error(`REFUSING TO RUN: ${BAK} already exists.`);
+  console.error('A previous run did not finish, so the source on disk may be MUTATED.');
+  console.error('Running now would overwrite the good backup with the mutant. Restore first:');
+  console.error(`  cp ${BAK} ${SRC} && rm ${BAK}`);
+  console.error('then check the hash against the one the reports pin before re-running.');
+  process.exit(2);
+}
 copyFileSync(SRC, BAK);
 const original = readFileSync(SRC, 'utf8');
+
+let restored = false;
+function restore() {
+  if (restored) return;
+  restored = true;
+  try { copyFileSync(BAK, SRC); unlinkSync(BAK); } catch (e) {}
+}
+
+// 🔴 AND THE OBVIOUS FIX FOR THE ABOVE - A SIGNAL HANDLER - CANNOT WORK HERE.
+// I wrote one, and it was a dead instrument. `process.on('SIGTERM', restore)`
+// registers a callback ON THE EVENT LOOP, and this harness's sweep is a single
+// SYNCHRONOUS top-level `for` loop over blocking `execFileSync` calls, so the
+// loop never turns until the whole sweep is over and the handler cannot run
+// while there is anything to protect. MEASURED, not reasoned: with the handler
+// installed, `kill -TERM` at 8 s produced NO handler output, 24 of 24 mutants
+// still ran, and exit was 0 - the restore that followed was the `finally`
+// below, from a run that simply finished. It was deleted rather than kept as
+// decoration, because a guard that does nothing is worse than none: it is read
+// as protection.
+//
+// Making it real means rewriting the sweep async, which is a bigger change than
+// this pass is allowed. THE `existsSync` REFUSAL ABOVE IS THE PROTECTION, and
+// it is the half that matters: it cannot stop a kill from leaving a mutant on
+// disk, but it stops the SECOND run from cementing it, and it tells the
+// operator the one command that fixes it.
 const results = [];
 let envFaults = 0;
 
@@ -359,6 +447,13 @@ try {
       continue;
     }
 
+    // PRE-CONTROL. Its own forge invocation, taken BEFORE the subject, because
+    // inside one invocation forge decides the order and it puts the canary
+    // last - which is the hole this closes half of. See the header.
+    const preSuite = runSuites([CANARY]).suites[CANARY];
+    const preRed = !preSuite || preSuite.failing.length > 0;
+    const preFailing = preSuite ? preSuite.failing : ['<did not run>'];
+
     const {suites} = runSuites([m.tests, CANARY]);
     const subject = suites[m.tests];
     const control = suites[CANARY];
@@ -367,21 +462,31 @@ try {
     if (!subject || !control) {
       envFaults++;
       const missing = !subject ? m.tests : CANARY;
-      results.push({id: m.id, status: 'ENV_FAULT', tests: m.tests, note: `${missing} did not run`, failing: [], canary: 'DID_NOT_RUN'});
+      results.push({
+        id: m.id, status: 'ENV_FAULT', tests: m.tests, note: `${missing} did not run`, failing: [],
+        canary: 'DID_NOT_RUN', canaryPre: preRed ? 'RED' : 'GREEN', canaryPost: 'DID_NOT_RUN',
+      });
       console.error(`[${m.id}] ENV_FAULT *** ${missing} did not run - NOT counted as a kill ***`);
       continue;
     }
 
     const subjectRed = subject.failing.length > 0;
-    const canaryRed = control.failing.length > 0;
+    const postRed = control.failing.length > 0;
+    // EITHER sample red is a red control. The pre-control is the half that
+    // catches a fault which lands on the subject and clears before the post.
+    const canaryRed = preRed || postRed;
 
     if (canaryRed && subjectRed) {
       envFaults++;
+      const which = preRed && postRed ? 'BOTH' : preRed ? 'PRE' : 'POST';
+      const failing = preRed ? preFailing : control.failing;
       results.push({
         id: m.id, status: 'ENV_FAULT', tests: m.tests, why: m.why, note: m.note,
-        failing: subject.failing, canary: 'RED', canaryFailing: control.failing,
+        failing: subject.failing, canary: 'RED', canaryRedSide: which,
+        canaryPre: preRed ? 'RED' : 'GREEN', canaryPost: postRed ? 'RED' : 'GREEN',
+        canaryFailing: failing,
       });
-      console.error(`[${m.id}] ENV_FAULT *** the control suite is RED - this is the environment, not the mutant. NOT counted as a kill ***  canary: ${control.failing.slice(0, 2).join(', ')}`);
+      console.error(`[${m.id}] ENV_FAULT *** the ${which} control suite is RED - this is the environment, not the mutant. NOT counted as a kill ***  canary(${which}): ${failing.slice(0, 2).join(', ')}`);
       continue;
     }
 
@@ -391,13 +496,21 @@ try {
     results.push({
       id: m.id, status, expected, verdict, tests: m.tests, why: m.why, note: m.note,
       failing: subject.failing, canary: canaryRed ? 'RED_BUT_SUBJECT_GREEN' : 'GREEN',
+      canaryPre: preRed ? 'RED' : 'GREEN', canaryPost: postRed ? 'RED' : 'GREEN',
     });
-    const flag = canaryRed ? '  [control red, subject green: unit-only selector, result stands]' : '';
+    // A degraded endpoint cannot manufacture a PASS, so a green subject is a
+    // sound SURVIVED whichever side went red - but do NOT restate the old
+    // "so this is a unit-only selector" here. MEASURED FALSE: with the fault
+    // aimed at requests 5-22 the PRE control goes red, the endpoint recovers,
+    // and the FORK suite V4PortalLaunchTest comes back green. Recovery explains
+    // it as well as scope does, and this line cannot tell them apart.
+    const flag = canaryRed
+      ? `  [control red (${preRed && postRed ? 'BOTH' : preRed ? 'PRE' : 'POST'}), subject green: SURVIVED stands - a red endpoint cannot make a test pass - but the environment was degraded around this mutant]`
+      : '';
     console.error(`[${m.id}] ${status} (expected ${expected}) ${verdict}  killers: ${subject.failing.slice(0, 4).join(', ')}${flag}`);
   }
 } finally {
-  copyFileSync(BAK, SRC);
-  unlinkSync(BAK);
+  restore();
   try { forge(['build']); } catch (e) {}
 }
 

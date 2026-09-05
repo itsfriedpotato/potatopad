@@ -11,6 +11,14 @@
 // lands on the SUBJECT suite and is gone by the time the canary runs, so the
 // canary is GREEN beside a RED subject - which the harness scores as KILLED.
 //
+// AMENDED BY THE CLOSING PASS. `mutate.mjs` now samples the canary on BOTH
+// sides of the subject, so the window has to be aimed at the subject's own
+// bracket rather than at everything before the control. Warm, the harness's
+// request sequence per mutant is: 1-2 baseline subject, 3-4 baseline canary,
+// 5-6 PRE-control, 7-8 subject, 9-10 POST-control. `5-22` therefore lands on
+// the pre-control and the harness reports it; `7-24` lands strictly inside the
+// bracket and the false kill returns behind two green controls. Both measured.
+//
 //   node verify-recover-proxy.mjs <port> [rejectFirstN] [logfile]
 import http from 'node:http';
 import {appendFileSync, writeFileSync} from 'node:fs';

@@ -1,6 +1,6 @@
-# `ArgusV4Portal` — the v4 launch core for Arc, built, audited, remediated and verified
+# `ArgusV4Portal` — the v4 launch core for Arc, built, audited, remediated, verified and closed
 
-**Branch:** `feat/v4-portal` · **Base:** `arc-chain` · **Chain:** Arc mainnet 5042
+**Branch:** `close/v4-portal` · **Base:** `argus-rebrand` · **Chain:** Arc mainnet 5042
 **NOTHING IS DEPLOYED, ON ANY CHAIN, AND THIS PR DEPLOYS NOTHING.** Every on-chain line below is an
 `eth_call` or a Foundry fork. There is no deploy script, deliberately.
 
@@ -20,7 +20,14 @@ pre-existing contract under `src/` is modified** — `ArgusV4FeeLocker.sol` is b
  tools/v4-portal/mutate.mjs                         24 mutants
  tools/v4-portal/{tickmath,envelope-grid}.py        the FDV model and the grid reproduction
  tools/v4-portal/verify-*.{mjs,py}                  the verification's own instruments
+ tools/v4-portal/close-envelope-region.py           the closing pass's FDV region derivation
 ```
+
+**A fourth pass (`V4_PORTAL_VERIFICATION.md` § CLOSING PASS) closed three of the verification's own
+findings.** It landed the harness's before-and-after control **as an explicitly partial fix**,
+rewrote the two false sentences in the shipped contract's natspec, and replaced R1's unqualified
+FDV bound with a derived region. **The only change under `src/` is comment text** — the diff filtered
+for non-comment lines is empty — and `ArgusV4FeeLocker.sol` is still byte-identical.
 
 ---
 
@@ -110,12 +117,29 @@ pass), each hitting a different failure surface.
 > **THE BOUND IS `spacing/2 + 1` = 101 TICKS, OPEN, OVER THE RANGE ANY REAL LAUNCH USES. THE SIBLING
 > PAD ON 4663 IS RIGHT AND SHOULD KEEP ITS NUMBER.**
 >
-> ⚠️ **With the scope the audit stated and the first correction dropped:** it is the bound over
-> supply 1e18–1e33 at FDV $1–$1e9 (own sweep, 400,000 points, sup 100.996444, 0.249% over 100). It is
-> **not** a bound over everything `launch` admits — a geometric sweep of the corners puts 2.20% over
-> 101, worst **5,305.73 ticks**, because `Math.sqrt` floors and at a tiny ratio that floor is a large
-> relative fraction of the price. Nobody launches a 1e38 supply at one micro-USDC, and the economic
-> cost there is nil, but the bound is stated over the reachable range and not over the admitted one.
+> 🔴 **CORRECTED AGAIN BY THE CLOSING PASS — THE BOX ABOVE IS STILL THE `c = 0` IDEALISATION.**
+> There are **two** floors on this path, not one: `Math.sqrt(ratioX128)` (call the result `q`), and
+> `getTickAtSqrtRatio`, which turns any part of the first floor's cost that crosses an integer tick
+> into a **whole** tick. The bound is therefore
+>
+> > **`spacing/2 + 1 + ceil(c_max(q))` TICKS, OPEN**, where `c_max(q) = 2·log₁.₀₀₀₁((q+1)/q)`.
+> > **For `q ≥ 20001` that is `102`, one more than published.** `101` is an excellent EMPIRICAL
+> > number over the band anyone launches in — supply 1e18–1e33 at FDV \$1–\$1e9, 400,000 points,
+> > sup **100.996444**, zero over 101 — and it is **not a theorem**: measured breaches with
+> > `c_max < 1` tick exist, worst **101.725582** at `q = 20,296`. Below `q = 20001` the bound grows
+> > without limit, to **8,211** at the floor `q = 2`.
+>
+> `q ≥ 20001 ⟺ ratio ≥ 1.175612e-30`, `ratio = fdv6/supply` (currency0) or `supply/fdv6`
+> (currency1). **At a fixed 1e27 supply the corner is unreachable** — the minimum `q` over the whole
+> admitted FDV range is **583,337**, 29× the floor, because `fdv6 ≥ 1` already clears it; reaching it
+> needs **≥ 8.506e29 base units, 850 billion whole tokens at 18 decimals.**
+>
+> ⚠️ **And the verification's own `2.20%` does not reproduce and cannot.** Its geometric-sweep script
+> was never committed — only the numbers. Its **worst case is exact** (5,305.7346 at supply 1e38 /
+> fdv6 2, and the audit's E.5 point at 5,452.8975, both re-derived to the digit), but every ladder its
+> description admits gives **0.5–0.7%**, not 2.20%, because a rate over a geometric ladder is a
+> statistic about the ladder. Instrument: `tools/v4-portal/close-envelope-region.py`, which refuses to
+> proceed if either published corner point stops reproducing.
 
 *(pin count: 2 — 19,100,000 for the six real launches, plus an off-chain model validated against
 them and against the report's published intermediates.)*
@@ -181,18 +205,43 @@ No flag, no `ENV_FAULT`, exit 0 — the original defect's exact signature, three
 Reproducible in two commands (`tools/v4-portal/verify-harness-probe.mjs`), with a positive control on
 the live endpoint in the same script.
 
-**Why it is disclosed rather than fixed here.** The fix — run the canary before *and* after and
-require both green — is one call and ~7 s across the set, but it still does not close the class:
-nothing that *samples* the environment does, only attributing the failure does. Landing a
-half-measure inside the PR that closes this pass's finding would repeat the exact pattern this branch
-has now recorded twice. **It is written down as an open item with the fix named** (OPEN ITEM 3).
+🟢 **LANDED BY THE CLOSING PASS, AND LABELLED PARTIAL.** The canary now runs in its **own** forge
+invocation before the subject as well as inside the subject's invocation after it, and **either
+sample red is a red control**; every result records `canaryPre` and `canaryPost` separately. The
+verification's exact two-command reproduction now returns the truth —
+`SURVIVED (expected KILLED) *** UNEXPECTED ***`, `canaryPre RED`, `canaryPost GREEN` — and the
+`ENV_FAULT` quadrant still exits 3.
+
+🔴 **AND THE FIX WAS THEN ATTACKED AND IT LOSES.** Under the repaired harness the warm request
+sequence is `1-2` baseline subject, `3-4` baseline canary, `5-6` pre-control, `7-8` subject, `9-10`
+post-control. Move the fault window one invocation later — `7-24` instead of `5-22`, i.e. strictly
+between the two samples — and the defeat returns intact: `KILLED (expected KILLED) as expected`,
+**both controls GREEN**, exit 0. Bracketing narrows the undetectable window from *everything before
+the control* to *the subject's own window* (2 requests / ~0.8 s warm; far worse cold, where the
+subject is 133 requests to the canary's 21). **Nothing that samples the environment closes the class;
+only attributing the failure does** — and that rule, keyed on a cheat-code error string rather than a
+test name, is named and deliberately NOT landed in the same pass. The reason the partial fix shipped
+anyway: publishing mutation numbers from an instrument we have documented as defeatable, with the fix
+known and unlanded, is worse than shipping a partial fix that says so. The harness header,
+`verify-harness-probe.mjs` and `verify-recover-proxy.mjs` all carry both windows in their own text.
+
+🔴 **A SECOND HARNESS DEFECT, FOUND BY BEING BITTEN BY IT.** The `finally` that restores `src/` does
+not run when the process is **killed**. A sweep killed mid-run left
+**`M20-wrong-side-and-no-ceiling`** — the mutant that defeats single-sidedness outright — in the
+working tree as an ordinary `M src/ArgusV4Portal.sol`. The compound is worse: re-running from that
+state overwrites the good backup **with the mutant**, after which every anchor misses and
+`PATCH_DID_NOT_MATCH` exits 0 and is counted nowhere. Fixed by a startup refusal (proven to fire,
+exit 2). **The obvious fix — a signal handler — was written, measured dead and deleted**: the sweep
+is one synchronous loop over blocking `execFileSync` calls, so an event-loop callback cannot run
+while there is anything to protect (`kill -TERM` at 8 s: no handler output, 24/24 mutants still ran,
+exit 0).
 
 Also disclosed, from reading the harness: it prints **no summary and returns no verdict** — the
 headline below is hand-counted from its JSON — and only `ENV_FAULT` and a red baseline exit non-zero.
 `*** UNEXPECTED ***`, `NOT_APPLIED`, and `PATCH_DID_NOT_MATCH` (the failure `forge fmt` caused once
 already, silently dropping M1 and M19) all exit **0**.
 
-### DISCLOSURE 2 — MEDIUM. The F3 anchor is not "self-anchoring"
+### DISCLOSURE 2 — MEDIUM. The F3 anchor is not "self-anchoring" — 🟢 NATSPEC CORRECTED BY THE CLOSING PASS
 
 `totalSupply()` is a `view` on the clone, and the clone is the thing whose honesty is in question. A
 token that **reports** the number the Portal asked for while crediting ten times that to the creator
@@ -225,9 +274,10 @@ overrun points and nothing else, taking the report's own grid from 100.981110 to
 200,000-point realistic band to sup 99.999842 with zero over 100 — and on chain, that mutation turns
 `test_L7`'s reachability control red because no launch in its sweep exceeds 100 any more.
 
-**No change is proposed.** The gain is one basis point on 0.28% of launches and the cost is touching
-a contract that has just been through an audit and a remediation. It is recorded so that the sibling
-pad on 4663, which is being told to keep its 101, is told it is a choice.
+**No change is proposed or made.** The gain is one basis point on 0.28% of launches and the cost is
+touching a contract that has just been through an audit and a remediation. 🟢 **The closing pass moved
+this finding out of the verification and into R1 itself**, where the instruction to another codebase
+lives, so a pad told to keep its 101 is told in the same place that it is a choice.
 
 ### DISCLOSURE 4 — LOW. Test coverage that the mutation table does not show
 
@@ -257,7 +307,16 @@ was checked rather than assumed.
 
 One behaviour change nobody named: **the anchor refuses a token that treats `0x…dEaD` as a burn
 address**, because the residue burn runs before it and the residue is almost never zero. Correct
-outcome, but it is a requirement on `tokenImpl` that the seam's declared list does not carry.
+outcome, but it is a requirement on `tokenImpl` that the seam's declared list did not carry.
+🟢 **It carries it now** — the closing pass rewrote the `SEAMS` note to list **three** binding
+requirements instead of two, and replaced the residue-burn sentence, which asserted a property of
+`tokenImpl` as a property of this contract.
+
+🔴 **And one citation in a shipped test file was in the wrong mouth.** `VerifyV4PortalAnchorClass.t.sol`
+attributed *"the launch-time claim becomes self-anchoring…"* to `V4_PORTAL_REMEDIATION.md` §3.4. The
+string `self-anchoring` does not appear in that document at all; the sentence is the **audit's**
+(`f0885f1:contracts-ark/AUDIT_V4_PORTAL.md:173`), written while proposing the fix. Located with a
+repo-wide grep and `git log -S`, and corrected in place.
 
 ---
 
@@ -268,10 +327,17 @@ verification pass from the harness's own JSON, because the harness prints no sum
 
 ```
 24 mutants   19 KILLED   4 SURVIVED   1 NOT_APPLIED   0 unexpected   0 ENV_FAULT
-canary GREEN on all 23 evaluated mutants (M5 does not compile, so no suite ran)
+             0 PATCH_DID_NOT_MATCH
 SURVIVED     M6  M7  M8  M10
 NOT_APPLIED  M5
+BOTH control samples GREEN on all 23 evaluated mutants (M5 does not compile, so no suite ran)
 ```
+
+**Re-run from the settled tree under the REPAIRED harness (DISCLOSURE 1): identical, including the
+survivor set.** Said plainly because the brief asked for it loudly if it had moved — it did not. What
+changed is the provenance, not the score: every evaluated mutant is now bracketed by two green
+control samples instead of one taken after the fact. The six instrument mutants `MV1`–`MV6` are
+still red, exit 0.
 
 **M5 — `HOOKS` non-zero. `NOT_APPLIED` is the strongest outcome here, not a gap.** The constructor's
 `if (HOOKS != address(0)) revert InvalidConfig()` makes construction unconditionally revert, so solc
@@ -303,7 +369,7 @@ list and is now M21.
 ## THE GATE
 
 ```
-forge test --no-match-path 'test/fork/*' --threads 1     16 suites, 366 passed, 0 failed, 0 skipped
+forge test --no-match-path 'test/fork/*' --threads 1     18 suites, 404 passed, 0 failed, 0 skipped
 test/fork/ArgusV4Portal.t.sol                            10 suites,  25 passed
 test/fork/ArgusV4PadMeasure.t.sol                         4 suites,  18 passed
 test/fork/AuditV4Portal*.t.sol                            5 suites,  30 passed
@@ -372,13 +438,18 @@ requirements are now declared in the seam's own natspec: mint exactly `totalSupp
 do not inflate during the mint, do not treat `0x…dEaD` as a burn address — and note that no line in
 the Portal bounds what it does afterwards.
 
-**2. The seam natspec overstates what the anchor closes.** "What this closes is the launch-time
-claim" should be "what this closes is a launch-time claim about a token that reports its supply
-honestly". Documentation, not code.
+**2. ✅ CLOSED — the seam natspec overstated what the anchor closes.** The closing pass deleted both
+false sentences and replaced them with what is true: the anchor is a **self-consistency** check
+against a deploy-time-chosen `tokenImpl`, it buys no honesty from a hostile implementation
+(`test_V1`, 909 bps against the fixed Portal), and "launch-time" is not transaction-time (`test_V3`,
+99 bps in the same transaction). Comment-only; no test was weakened.
 
-**3. The mutation harness's control samples the environment after the measurement.** Fix named in
-DISCLOSURE 1; deliberately not landed in this PR. Alongside it: give the harness a summary line and a
-non-zero exit for `*** UNEXPECTED ***` and `PATCH_DID_NOT_MATCH`.
+**3. ⚠️ PARTIALLY CLOSED — the mutation harness's control now samples on BOTH sides, and the class is
+still open.** See DISCLOSURE 1 for what was landed, the measured attack that still defeats it, and
+the attribution rule that would close it and was deliberately not landed here. **Still owed, and
+unchanged:** a summary line, and a non-zero exit for `*** UNEXPECTED ***` and
+`PATCH_DID_NOT_MATCH`. **Newly owed:** an async rewrite of the sweep, without which no signal handler
+can restore `src/` on a kill — the startup refusal is the working half.
 
 **4. F4 (LOW) is open and was never in scope.** `launchFdv` returns **0** for a real launch at an
 extreme-but-admitted FDV, and a front end cannot distinguish that from "no such launch" except by the
@@ -386,8 +457,26 @@ absence of the `UnknownToken` revert. Independent of any token behaviour. Its tw
 modes are now closed *at launch* by the anchor and remain reachable *after* it for a supply-mutating
 `tokenImpl`.
 
-**5. The FDV bound needs its scope carried with it** when it is taken back to the sibling pad on 4663
-— 101 over the reachable range, not over everything `launch` admits (F2's box above).
+**5. 🔴 A CORRECTION IS OWED TO THE CLIENT ON THE 4663 PAD, AND IT IS THE MOST IMPORTANT LINE IN THIS
+SECTION.** We told them launches there land within **+101.5 / −100.5 bps** and that the mechanism is
+`spacing/2 + 1`. Arithmetically, `+101.5 / −100.5 bps` **is exactly `|Δtick| ≤ 101`**
+(`1.0001^101 − 1 = +101.5067`; `1.0001^-101 − 1 = −100.4867`) — the same claim in different units, so
+it inherits F2's box above. Reasoned from the mechanism, because that repository is not in hand:
+
+* **The corner does NOT travel** if that pad's supply is fixed at 1e27. Minimum `q` over its entire
+  admitted FDV range is **583,337**, 29× the threshold, so the thousands-of-ticks region is
+  unreachable. The corner is a supply-side phenomenon and a pad with a fixed supply does not have it.
+* **The `+1` DOES travel.** The theorem there is one tick wider — **`+102.5168 / −101.4765 bps`** —
+  and *"the mechanism is `spacing/2 + 1`"* is the `c = 0` idealisation stated as the mechanism.
+* **Three things one read of that repo settles**, and the third can make the number we gave them
+  correct after all: (1) is `sqrtPriceX96` a floored integer sqrt? (2) is the tick derived with
+  `getTickAtSqrtRatio`? (3) **does its tick-snapping break negative ties away from zero
+  (`r <= -spacing/2`) or toward `+∞` (`r < -spacing/2`)?** With `<` the `+1` is not there, its bound
+  is 101, and only our stated *mechanism* was wrong. **Do that read before sending anything.**
+
+The economic cost is one basis point and nothing turns on it. The cost is to the record, and this
+time the record is a statement made to a client about a live pad. Full derivation:
+`V4_PORTAL_VERIFICATION.md` § CLOSING PASS C3.5.
 
 **6. Seams left open on purpose, each in one place in the report:** the dev buy (`launch` is not
 payable and `unlockCallback` is on the forbidden-name list precisely so adding it is a decision rather
@@ -427,24 +516,46 @@ matters.
 ## CHAIN OF CUSTODY
 
 ```
-feat/v4-portal        2a6f977   the build          V4_PORTAL_REPORT.md
-audit/v4-portal       f0885f1   the audit          AUDIT_V4_PORTAL.md          <- NOT carried by this PR
-remediate/v4-portal   55ce771   the remediation    V4_PORTAL_REMEDIATION.md
-verify/v4-portal                the verification   V4_PORTAL_VERIFICATION.md
+feat/v4-portal        2a6f977   the build           V4_PORTAL_REPORT.md
+audit/v4-portal       f0885f1   the audit           AUDIT_V4_PORTAL.md          <- NOT carried by this PR
+remediate/v4-portal   55ce771   the remediation     V4_PORTAL_REMEDIATION.md
+verify/v4-portal      d5d96a6   the verification    V4_PORTAL_VERIFICATION.md
+close/v4-portal                 the closing pass    V4_PORTAL_VERIFICATION.md § CLOSING PASS
 ```
 
-The audit branch is a **sibling** of the remediation, not its ancestor: both were cut from `2a6f977`,
-and `AUDIT_V4_PORTAL.md` therefore does not exist on this branch. Its five test suites do — committed
-unmodified, because every reproduction in the remediation needs them and the audit flagged that gap
-itself. Read the finding document with
-`git show audit/v4-portal:contracts-ark/AUDIT_V4_PORTAL.md`.
-
-**`contracts-ark/src/` is byte-identical to `remediate/v4-portal@55ce771`.** The verification pass
-added four files and two documents and changed no contract.
+🔴 **`AUDIT_V4_PORTAL.md` IS NOT IN THIS PR AND CANNOT BE READ FROM IT.** The audit branch is a
+**sibling** of the remediation, not its ancestor — both were cut from `2a6f977` — so the finding
+document the sections above cite lives only on `audit/v4-portal`. The verification observed this and
+it is repeated here because every `F1`/`F2`/`F3` citation in this body resolves to a file a reviewer
+of this diff will not find. **Read it with:**
 
 ```
-b1622ffa58b65b17ddc90251b780ad02d20c2fc00c80165dd7712832425e84bf  src/ArgusV4Portal.sol
-05a09afaa942d07653b1250af97dcaf3e1c04c3ade64fb348124d346b623b7ba  src/ArgusV4FeeLocker.sol
+git show audit/v4-portal:contracts-ark/AUDIT_V4_PORTAL.md
+```
+
+Its five test suites **are** carried, committed unmodified, because every reproduction in the
+remediation needs them and the audit flagged that gap itself. One sentence quoted as the
+remediation's in a shipped test file turned out to be the audit's, at
+`f0885f1:contracts-ark/AUDIT_V4_PORTAL.md:173` — corrected in place, and a demonstration of why the
+`git show` line matters.
+
+🔴 **AND THE BASE MOVED UNDER EVERY `ArgusTaxToken` LINE CITATION.** `argus-rebrand` carries **+53
+lines** in `ArgusTaxToken.sol`, so the remediation's and verification's citations to `:174`, `:215`,
+`:224`, `:329` and `:338` are all stale by **+21** — they now resolve to `:195`, `:236`, `:245`,
+`:350` and `:359`. **The facts hold; the addresses moved.** The historical documents are deliberately
+not rewritten — they were right at their own commits, and the mapping table lives in
+`V4_PORTAL_VERIFICATION.md` § CLOSING PASS C3b. Third instance of this class on this branch: **a line
+number is a fact about a commit, not about a file.** The same base also takes the unit gate from
+366/16 to **404/18** (its own `ArgusCrankBomb` and `ArgusStrandedValue` suites), all green.
+
+**The base moved.** `remediate/v4-fee-locker-evidence` merged into `argus-rebrand` as PR #3
+(`b8e5d44`), so this branch is rebased onto `origin/argus-rebrand`. **`contracts-ark/src/` is
+byte-identical across that rebase**, and byte-identical to `remediate/v4-portal@55ce771` **except for
+the natspec the closing pass rewrote** — the diff filtered for non-comment lines is empty.
+
+```
+816cc636995f8fb7fc7be8c3332a42e927429bf37e3e29ccc3bbf3399056cef5  src/ArgusV4Portal.sol   (was b1622ffa…e84bf; comments only)
+05a09afaa942d07653b1250af97dcaf3e1c04c3ade64fb348124d346b623b7ba  src/ArgusV4FeeLocker.sol  <- FROZEN, unchanged since 2a6f977
 ```
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

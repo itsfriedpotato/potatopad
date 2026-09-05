@@ -1047,3 +1047,516 @@ contracts-ark/tools/v4-portal/verify-envelope.py            an independent prici
 ```
 
 Nothing under `contracts-ark/src/` was modified.
+
+---
+
+# CLOSING PASS
+
+**Branch:** `close/v4-portal`, cut from `verify/v4-portal` = `d5d96a6`.
+**Chain:** Arc mainnet 5042, `https://rpc.arc-scan.org`. All fork suites `--threads 1`.
+**Nothing was deployed to any chain.** `ArgusV4FeeLocker.sol` is frozen and was not touched:
+`sha256 05a09afaa942d07653b1250af97dcaf3e1c04c3ade64fb348124d346b623b7ba`, re-checked after every
+mutation run below and at the end.
+
+Three items, closed. **The only change under `src/` is comment text** — verified by filtering the
+diff for non-comment lines, which comes back empty. `sha256(src/ArgusV4Portal.sol)`
+`b1622ffa…e84bf` → `816cc636995f8fb7fc7be8c3332a42e927429bf37e3e29ccc3bbf3399056cef5`.
+
+---
+
+## C1. THE HARNESS — the defeat reproduced, the control landed, and where it still ends
+
+### C1.1 Reproduced first, on the unrepaired harness
+
+The two-command reproduction, run before anything was changed. Positive control on the live
+endpoint first, so the probe is known to work:
+
+```
+$ ARC_RPC_URL=https://rpc.arc-scan.org node tools/v4-portal/verify-harness-probe.mjs control
+[MNULL-no-op-declared-as-killable] SURVIVED (expected KILLED) *** UNEXPECTED ***   <- correct
+```
+
+Then the fault, aimed at the subject:
+
+```
+$ node tools/v4-portal/verify-recover-proxy.mjs 8705 5-22 &
+$ ARC_RPC_URL=http://127.0.0.1:8705 node tools/v4-portal/verify-harness-probe.mjs null
+[MNULL-no-op-declared-as-killable] KILLED (expected KILLED) as expected  killers: setUp()
+  "canary": "GREEN"        harness exit code: 0
+```
+
+The proxy's own request log shows exactly why, and it is worth keeping because it is the calibration
+the fix has to beat: `1-4` forwarded (the harness's baseline invocation), `5-22` refused (the
+mutant's subject burning its nine-attempt fork-retry budget), `23-24` forwarded — the canary, running
+last, on a healthy endpoint. **CONFIRMED, exactly as §A.1.4 describes.**
+
+### C1.2 The control now runs on both sides
+
+`tools/v4-portal/mutate.mjs` runs the canary in its **own** forge invocation before the subject, and
+keeps the existing in-invocation sample after it. Its own invocation, because ordering *inside* one
+invocation is forge's to choose and not ours. **Either sample red is a red control**, and every
+result now records `canaryPre` and `canaryPost` separately so a later reader can see which side went.
+
+The verification's exact two-command reproduction, unchanged, against the repaired harness:
+
+```
+$ node tools/v4-portal/verify-recover-proxy.mjs 8705 5-22 &
+$ ARC_RPC_URL=http://127.0.0.1:8705 node tools/v4-portal/verify-harness-probe.mjs null
+[MNULL-no-op-declared-as-killable] SURVIVED (expected KILLED) *** UNEXPECTED ***
+    [control red (PRE), subject green: ...]
+  "canary": "RED_BUT_SUBJECT_GREEN",  "canaryPre": "RED",  "canaryPost": "GREEN"
+```
+
+**The false kill is gone and the truth is reported instead** — the mutant genuinely survives, and it
+is flagged `*** UNEXPECTED ***` with the red side named. The other quadrants were re-checked rather
+than assumed: the positive control on the live endpoint still returns `SURVIVED *** UNEXPECTED ***`
+with both samples green, and the repo's own `trip-proxy.mjs` still produces
+`ENV_FAULT *** the BOTH control suite is RED ***` and **exit 3**.
+
+⚠️ **And one message I wrote in the same change was measured false and corrected before it shipped.**
+The old `RED + subject GREEN` branch explained itself as *"a red environment cannot produce a green
+fork suite, so this is a unit-only selector."* That reasoning was sound for a control taken *beside*
+the subject and is **not** sound for one taken *before* it: the run above is a FORK suite
+(`V4PortalLaunchTest`) coming back green under a red pre-control, because the endpoint recovered.
+Recovery explains it as well as scope does and the line cannot tell them apart. The verdict is
+unchanged and still sound — a degraded endpoint cannot make a test **pass** — but the sentence
+justifying it is now the true one.
+
+### C1.3 🔴 THE RESIDUAL — I attacked the fix and it loses
+
+**The reproduction above stops working for a reason that is partly luck, and saying otherwise would
+be the same defect this pass exists to close.** Under the repaired harness the warm request sequence
+per mutant is `1-2` baseline subject, `3-4` baseline canary, `5-6` **pre-control**, `7-8` subject,
+`9-10` post-control. The window `5-22` was calibrated against the *old* harness and now lands on the
+pre-control. Move it one invocation later — `7-24`, strictly between the two control samples — and
+nothing else:
+
+```
+$ node tools/v4-portal/verify-recover-proxy.mjs 8707 7-24 &
+$ ARC_RPC_URL=http://127.0.0.1:8707 node tools/v4-portal/verify-harness-probe.mjs null
+[MNULL-no-op-declared-as-killable] KILLED (expected KILLED) as expected  killers: setUp()
+  "canaryPre": "GREEN",  "canaryPost": "GREEN"        harness exit code: 0
+```
+
+Proxy log: `1-6` forwarded, `7-24` refused, `25-26` forwarded. **A mutant nothing can kill, scored as
+a clean kill, behind TWO green controls, exit 0.** The defeat survives intact.
+
+**So here is where it ends, stated once.** Bracketing does not close the class; it narrows the
+undetectable window from *everything before the control* to *exactly the subject's own window* —
+warm, 2 requests and about 0.8 s, of a bracketed span of roughly 10 requests. The fault shape that
+still gets through is precisely the realistic one: not an outage, but a limiter that denies a burst
+and releases, timed to the subject's own fork instantiation. It is strictly harder to hit by accident
+and no harder to hit on purpose. Cold, the exposure is worse, because §A.1.5's measured asymmetry is
+untouched — a cold subject is 133 requests over 101.4 s against a cold canary's 21 over 11.6 s, so
+the window a fault must fit inside is not small at all when the cache is empty. **Nothing that
+samples the environment closes this; only attributing the failure does**, and the discriminator is
+still sitting unread one field over: a subject whose failure text is a cheat-code error
+(`vm.createSelectFork: … Max retries exceeded`) rather than a contract revert (`[FAIL: InvalidConfig()]`,
+M21). That rule is deliberately NOT implemented here — it is a second change with its own failure
+modes, and the brief for this pass was one fix, labelled. **The fix is shipped as partial, and the
+harness header, `verify-harness-probe.mjs` and `verify-recover-proxy.mjs` all now say so in their own
+text, with both windows named, so the next reader inherits the attack rather than the reassurance.**
+
+### C1.4 🔴 A SECOND HARNESS DEFECT, FOUND BY BEING BITTEN BY IT
+
+A sweep was started in the background and killed when an unrelated edit landed mid-run. The
+harness's `finally` restores `src/` after a normal run and after a throw; **it does not run when the
+process is killed.** Measured, on disk:
+
+```
+$ git status --short src/
+ M src/ArgusV4Portal.sol
+?? src/ArgusV4Portal.sol.mutbak
+$ diff src/ArgusV4Portal.sol.mutbak src/ArgusV4Portal.sol
+  the single-sided range placed on the WRONG SIDE, and both quote/token amountMax ceilings
+  replaced with type(uint128).max
+```
+
+That is **`M20-wrong-side-and-no-ceiling`** — the mutant that defeats single-sidedness outright —
+left in the working tree as an ordinary modification, one `git commit -a` from shipping.
+
+**The compound is worse than the first-order hazard.** Run the harness again from that state and
+`copyFileSync(SRC, BAK)` overwrites the good backup **with the mutant**, which then becomes
+`original`. Every anchor misses, and `PATCH_DID_NOT_MATCH` exits 0 and is counted nowhere (§A.3) — so
+a run that measures nothing looks like a clean run while the mutant is cemented in the tree.
+
+Fixed by a startup refusal, and it is proven to fire:
+
+```
+$ node tools/v4-portal/mutate.mjs --only M6-quote-ceiling-removed     # with a .mutbak present
+REFUSING TO RUN: src/ArgusV4Portal.sol.mutbak already exists.
+  cp src/ArgusV4Portal.sol.mutbak src/ArgusV4Portal.sol && rm src/ArgusV4Portal.sol.mutbak
+EXIT=2
+```
+
+🔴 **And the obvious fix — a signal handler — was written, measured dead, and deleted rather than
+kept.** `process.on('SIGTERM', restore)` registers a callback on the event loop; this harness's sweep
+is one synchronous top-level `for` loop over blocking `execFileSync` calls, so the loop never turns
+while there is anything to protect. With the handler installed, `kill -TERM` at 8 s produced **no
+handler output, 24 of 24 mutants still ran, and exit 0** — the restore that followed was the
+`finally`, from a run that had simply finished. A guard that does nothing is worse than none, because
+it is read as protection. Making it real means an async rewrite, which is out of this pass's scope;
+the refusal guard is the half that works, and it is the half that stops the compound.
+
+### C1.5 THE SWEEP UNDER THE REPAIRED HARNESS — THE NUMBERS DID NOT MOVE
+
+Run from the settled tree, live endpoint, counted out of the JSON by a script rather than read off a
+line — the harness still prints no summary (§A.3, unchanged):
+
+```
+TOTAL RESULTS: 24        {"KILLED":19,"NOT_APPLIED":1,"SURVIVED":4}
+unexpected           : (none)
+SURVIVED             : M6, M7, M8, M10
+NOT_APPLIED          : M5
+ENV_FAULT            : (none)
+PATCH_DID_NOT_MATCH  : (none)
+canaryPre not GREEN  : (none)
+canaryPost not GREEN : (none)
+results carrying BOTH control samples : 23 of 24     (M5 does not compile, so no suite ran)
+```
+
+**24 / 19 / 4 / 1 / 0 — IDENTICAL, INCLUDING THE SURVIVOR SET.** Said plainly because the brief asked
+for it loudly if it had moved: it did not. What changed is not the score but its provenance — every
+one of the 23 evaluated mutants is now bracketed by two green control samples instead of one taken
+after the fact. As in the remediation's own re-run, this is the less interesting outcome, and it is
+the one that happened.
+
+The six instrument mutants are unaffected and still red: `MV1 MV2 MV3 MV4 MV5 MV6`, exit 0.
+`sha256(src/ArgusV4Portal.sol)` `816cc636…56cef5` before and after every run;
+`ArgusV4FeeLocker.sol` `05a09afa…b623b7ba` throughout.
+
+---
+
+## C2. THE FALSE SENTENCE IN THE SHIPPING CONTRACT
+
+### C2.1 The 909 bps launch, reproduced against the fixed Portal
+
+`test_V1_aLyingTotalSupplyLaunchesAndTheLockIsStillHollow`, real Arc PoolManager, pin 19,100,000,
+beside its honest control in the same suite:
+
+```
+[PASS] test_V0_control_theHonestSeamTokenLaunches
+[PASS] test_V1_aLyingTotalSupplyLaunchesAndTheLockIsStillHollow
+   totalSupply() REPORTS      1,000,000,000,000,000,000,000,000,000
+   in the v4 curve              999,999,999,999,999,999,745,830,432
+   held by the creator       10,000,000,000,000,000,000,000,000,000
+   circulating (balances)    11,000,000,000,000,000,000,000,000,000
+   curve share of REPORTED bps  9999
+   curve share of REAL     bps   909      <- the audit's F3 number, after the fix
+[PASS] test_V3_theSameTransactionCanEndDiluted
+   at the end of launch()  9999 bps      at the end of the SAME transaction  99 bps
+```
+
+**CONFIRMED.** V2 and V7 reproduce with it (`test_V2` inflate-during-mint refused; `test_V4` the
+burn-on-`0x…dEaD` refusal).
+
+### C2.2 🔴 A CITATION CORRECTED FIRST — the quoted sentence is the AUDIT's, not the remediation's
+
+Before rewriting anything, the sentence being refuted was traced to its source, because the shipped
+test file put it in the wrong mouth. `VerifyV4PortalAnchorClass.t.sol:24` attributed *"the
+launch-time claim becomes self-anchoring, in exactly the way section 4 argues everything else is"* to
+`V4_PORTAL_REMEDIATION.md` §3.4. **The string `self-anchoring` does not appear in that document at
+all** — measured with a repo-wide grep across every branch and then located by `git log -S`:
+
+```
+f0885f1:contracts-ark/AUDIT_V4_PORTAL.md:173
+  "...closes test_S8 outright: the launch-time claim becomes self-anchoring, in exactly the way
+   §4 argues everything else is."
+```
+
+It is the **audit's** sentence, written while *proposing* the fix. The remediation never used the
+word; its own claim, and the one that shipped in the contract, was the weaker *"what this closes is
+the launch-time claim, which is the one the three events publish."* Both are refuted, but by
+different authors, and the test's header now says so.
+
+### C2.3 The natspec, corrected
+
+Two blocks in `src/ArgusV4Portal.sol`, comment-only:
+
+**The `_mintCurve` anchor comment.** The sentence *"What this closes is the launch-time claim, which
+is the one the three events publish"* is **gone**. What replaces it states the three things that are
+true:
+
+* **What it buys** — a **self-CONSISTENCY check**, not an honesty check: `totalSupply()` is a view on
+  the clone, so it is a self-report by the contract whose honesty is the question. It closes the
+  subclass that is *honest in its accounting and dishonest in its distribution* — the audit's
+  `test_S8` shape — and nothing more.
+* **What it does not buy** — honesty from a hostile implementation. A clone target that reports the
+  asked-for number while crediting ten times that to the creator satisfies the line exactly and
+  launches with **909 bps** of what circulates, with `test_V1` cited by name against *this* code.
+* **That "launch-time" is not transaction-time** — 99 bps in the same transaction that emitted
+  `TokenCreated`, `test_V3` cited by name.
+* And the guarantee that IS provable is stated instead: *the Portal received and locked exactly the
+  supply it was told to price, and the token agrees with that number at the end of the mint.*
+
+**The `SEAMS` requirement list**, which is the part a `tokenImpl` author reads. It said two things a
+`tokenImpl` must do; it now says **three**, because the residue-burn sentence was an assumption about
+the token presented as a property of the contract (V7): a token that treats `0x…dEaD` as a burn
+address fails the equality on **every** launch, since the residue is almost never zero.
+
+**No test was weakened.** `test_L7`'s `assertLe(am, 100)` and `test_L8`'s numbers are untouched; the
+only test edits are comments, and `test_L7`'s says explicitly that its assertion is deliberately the
+tighter of the two claims and stays. Gate re-run after: 366 unit / 25 / 30 / 3 / 25 / 18 / 7 / 8, all
+green, nothing skipped.
+
+---
+
+## C3. THE FDV BOUND — the region, and the scope error made once more
+
+### C3.1 🔴 THE INSTRUMENT BEHIND V3's HEADLINE WAS NEVER COMMITTED
+
+V3 published *"admitted points 1090 · sup |err| 5305.7346 · exceeding 101: 24 (2.20%)"* from a
+geometric sweep. **`verify-envelope.py` contains no geometric sweep** — its sections are the
+report's 1,786-point grid, two *uniform* random sweeps and the tie-break isolation — and no other
+committed tool has one. Only the numbers shipped.
+
+That is the defect the remediation convicted the audit of — *"the audit's own reproductions were not
+runnable for exactly that reason"* — one document further on, in the document that convicted it.
+`tools/v4-portal/close-envelope-region.py` is committed, loads the chain-anchored model rather than
+re-copying it (so it inherits the six live-launch anchors), and **checks both published corner points
+before it asserts anything**:
+
+```
+=== 1. THE TWO ANCHOR POINTS THE RECORD ALREADY CARRIES ===
+  verification V3 worst (1e38, fdv6 2, tokenIs0): tickStart -873400 unsnapped -873410
+                                                  |err| 5305.7346  q=2   REPRODUCED
+  audit E.5             (4.927e37, fdv6 1)      : tickStart -873400 unsnapped -873410
+                                                  |err| 5452.8975  q=2   REPRODUCED
+```
+
+**Both to the digit.** The 5,305.73 is exact.
+
+⚠️ **The 2.20% is not, and it is not reproducible in principle.** Every ladder the verification's own
+description of its grid admits was built and run: decades × decades (+`int128.max`) gives
+`n=1948, 0.72%`; decades × 1-2-5 gives `n=5692, 0.61%`; 1-2-5 × 1-2-5 gives `n=16496, 0.53%`. None is
+1,090 points and none is 2.20%. **A rate over a geometric ladder is a statistic about the LADDER** —
+the ladder decides for itself how much of the corner it visits — so publishing it as a property of
+the space `launch` admits is, once more, a number published outside its scope. The worst case is a
+fact; the rate is not one.
+
+### C3.2 🔴 THE REGION — and the defect is worse than V3 said, because 101 is not a bound anywhere
+
+**My first derivation of this was wrong and my own control caught it.** I bounded the `Math.sqrt`
+floor alone, concluded `q ≥ 20001 ⇒ |err| < 101`, and section 4's empirical check returned **8
+counterexamples** and refused to print a bound. **There are two floors on this path, not one:**
+
+| | |
+|---|---|
+| `t*` | the exact real tick of the ratio the caller asked for |
+| `q = Math.sqrt(ratioX128)` | **FLOOR ONE.** Realised price `q²/2¹²⁸` against a requested `(q+f)²/2¹²⁸`, `f ∈ [0,1)`, costing `c = 2·log₁.₀₀₀₁((q+f)/q)`, sup `c_max(q) = 2·log₁.₀₀₀₁((q+1)/q)` |
+| `un = getTickAtSqrtRatio(q<<32)` | **FLOOR TWO.** `un = floor(t* − c)`, so the moment `c` carries `t*` across an integer tick, `un` drops a **whole tick** — and that whole tick propagates through the snap |
+| `tickStart = _alignToSpacing(un)` | `\|tickStart − un\| ≤ spacing/2 = 100` |
+
+With `k = floor(t*)` and `un = k − j`, the error telescopes to `|tickStart − t*| ≤ 100 + 1 + j`, open,
+with `j ≤ ceil(c_max(q))`:
+
+> ### **THE BOUND IS `spacing/2 + 1 + ceil(c_max(q))` TICKS, OPEN.**
+>
+> * **`q ≥ 20001` → 102 ticks, open. ONE MORE THAN PUBLISHED.** That threshold is exact and integral:
+>   at `q = 20000` the flooring can still cost `1.0000250` ticks, at `q = 20001` at most `0.9999750`.
+> * **`101` is the `c = 0` idealisation, and `c` is never `0`.** It is an excellent *empirical*
+>   number and not a theorem. Measured breaches with `c_max < 1` tick exist: worst **101.725582** at
+>   `q = 20,296`.
+> * **Below `q = 20001` it grows without limit** — 121 at `q = 1e3`, 301 at `q = 100`, **8,211 at the
+>   floor `q = 2`**, which is where both published corner points sit.
+> * **`q ≥ 20001` ⟺ `ratio ≥ 1.175612e-30`**, `ratio = fdv6/supply` (currency0) or `supply/fdv6`
+>   (currency1).
+
+Checked, not asserted — 300,000 admitted launches with the corner deliberately over-sampled, because
+a uniform sample never lands there (which is exactly why it survived three documents):
+
+```
+  admitted launches sampled : 300000    sup |tickStart - t*| : 1636.4798
+    3 <= q < 10            n=      3  sup=   1562.4676  over 101 =      2
+    10 <= q < 1e3          n=  11203  sup=   1636.4798  over 101 =   1852
+    1e3 <= q < 20001       n=  14271  sup=    115.0373  over 101 =    183
+    q >= 20001             n= 274523  sup=    101.7256  over 101 =     14
+
+  exceeding R1's published 101      : 2051
+  exceeding 101 + ceil(c_max(q))    : 0      <- the control; must be zero, and is
+  worst breach of 101 with c_max < 1 tick : |err| 101.725582 at q = 20296
+    input: supply 5.245e34  fdv6 63501 (= $0.0635)  tokenIs0 True
+```
+
+⚠️ **The `q = 2` bucket is EMPTY IN THIS SAMPLE — n = 0 — and that is reported rather than passed
+over.** Random sampling of the admitted space does not reach the floor; the only `q = 2` points
+measured anywhere are the two named anchors in §C3.1, which is exactly why they had to be checked
+individually before this table was believed. The `q = 20,296` row above is likewise still a corner
+(a 5.2e34 supply at a 6.35-cent FDV) and is **not** offered as an ordinary launch. The structural
+claim is narrower and does not need one: a breach of 101 requires only the second floor to carry a
+tick, which costs no extreme input, only `c_max(q)` worth of luck.
+
+**And the band R1 is actually about is fine**, which is the other half of an honest scope statement —
+supply 1e18–1e33, FDV \$1–\$1e9, n = 400,000, the verification's own band and seed: sup
+**100.996444**, **zero** over 101, minimum `q` **7,156,431**, `c_max` there `2.8e-3` ticks and
+`~1e-23` at the median. So the per-launch chance of a 101 breach in that band is about `c_max(q)` —
+negligible, and not zero.
+
+### C3.3 R1 corrected in place, visibly, with its scope
+
+`V4_PORTAL_REPORT.md` §3: the sentence **"THE BOUND IS `spacing/2 + 1` = 101 TICKS, OPEN. THE SIBLING
+PAD ON 4663 IS RIGHT. CARRY ITS NUMBER BACK UNCHANGED."** is now struck through and kept visible,
+under a `🔴🔴 CORRECTION 2026-09-05 — R1 AGAIN` block carrying the two-floor derivation, the
+`101 + ceil(c_max(q))` bound, the `q ≥ 20001` region in both `q` and caller variables, the realistic
+band, and the cross-chain answer. `test_L7`'s natspec is corrected in the same terms, and its
+one-directional `|m| ≤ 100 ⟹ |e| < 101` (§C.1's *"is exactly" should be "implies"*) is fixed in both
+the header and at the assertion. **The assertions are untouched.**
+
+### C3.4 THE ONE-OPERATOR FINDING, NOW ON THE RECORD IN THE REPORT
+
+Neither the report nor the remediation stated it; V4 measured it and it lived only in the
+verification. It is now in R1 itself, where the instruction to another codebase lives:
+
+```solidity
+if (r >= spacing / 2) q += 1;
+else if (r <= -spacing / 2) q -= 1;      //  r == -100 rounds AWAY FROM ZERO
+```
+
+`<=` → `<` on the negative branch moves **exactly the five overrun points in the report's own
+1,786-point grid and nothing else** (worst 100.981110 → 99.821547; 200,000 realistic-band points, sup
+99.999842, zero over 100), and on chain `MV1` turns `test_L7`'s reachability control red because no
+launch in its sweep exceeds 100 any more. **No contract change was made**, per V4's own
+recommendation. What is corrected is the record: **101 is a design choice with a one-character
+alternative, not a law of the two pads' shared maths**, and a pad told to keep its 101 has to be told
+that too.
+
+### C3.5 🔴 THE CROSS-CHAIN ANSWER — what the 4663 pad is owed
+
+We told the client that launches on 4663 land within **+101.5 / −100.5 bps** and that the mechanism
+is `spacing/2 + 1`. That repository is not in hand, so this is reasoned from the mechanism and from
+arithmetic, and the parts that need one read of that repo are named as such.
+
+**First, those two numbers are not a different claim — they are this one in different units.**
+
+```
+  +100 ticks = +100.4966 bps      -100 ticks =  -99.4967 bps
+  +101 ticks = +101.5067 bps      -101 ticks = -100.4867 bps      <- "+101.5 / -100.5"
+  +102 ticks = +102.5168 bps      -102 ticks = -101.4765 bps
+```
+
+`+101.5 / −100.5 bps` is **exactly `|Δtick| ≤ 101`**. The asymmetry is only the asymmetry of
+exponentiation, not a second mechanism. So it inherits everything in §C3.2 — *if* that pad's path has
+the same two floors and the same tie-break, which is the conditional below.
+
+**Second, the corner does NOT travel — provided that pad's supply is fixed.** PotatoPad's curve holds
+the entire 1B supply, i.e. `supply = 1e27` base units at 18 decimals. At a fixed 1e27:
+
+```
+  minimum q over the ENTIRE admitted FDV range   583,337     = 29.2x the 20,001 floor
+    fdv6 = 1 ($0.000001, the smallest admitted)  q =           583,337   c_max 3.4e-2 ticks
+    fdv6 = 2.5e9 ($2,500)                        q =    29,166,863,343   c_max 6.9e-7 ticks
+  smallest supply that can reach q < 20001 at all (with fdv6 >= 1):
+    8.506e29 base units  =  850 BILLION whole tokens at 18 decimals
+```
+
+**`fdv6 ≥ 1` already clears the threshold by a factor of 29, so the thousands-of-ticks region is
+unreachable at a fixed 1e27 supply.** The corner is a supply-side phenomenon, and a pad that fixes
+supply does not have it. **That half of V3's finding does not cross the chain.**
+
+**Third, the `+1` DOES travel, and that is the correction we owe.** The second floor is present on
+any path that derives a tick from a floored `sqrtPriceX96`, and it carries a whole tick with
+probability about `c_max(q)`. So on 4663, if the mechanism is shared:
+
+> **`+101.5 / −100.5 bps` is an empirical fact about the band that pad launches in, NOT a theorem.
+> The theorem is one tick wider: `+102.5168 / −101.4765 bps`.** At a \$2,500 FDV on a 1e27 supply the
+> chance any one launch exceeds the published figure is about `6.9e-7`; at the smallest admitted FDV
+> it is about `3.4e-2`. **And "the mechanism is `spacing/2 + 1`" is the `c = 0` idealisation stated
+> as the mechanism — the mechanism is `spacing/2 + 1 + ceil(c_max(q))`.**
+
+**Fourth, the three things one read of that repo settles, and which change the answer:**
+
+1. **Is `sqrtPriceX96` computed as `Math.sqrt(ratioX128) << 32`, or from a floored integer sqrt at
+   all?** If it is derived some other way — a passed-in `sqrtPriceX96`, or a rounded rather than
+   floored root — floor one is absent and `c = 0` genuinely holds.
+2. **Is the tick derived with `getTickAtSqrtRatio`?** Floor two. Present on any v3 path that has to
+   place a range, so almost certainly yes.
+3. **Does its `_alignToSpacing` equivalent break negative ties AWAY FROM ZERO (`r <= -spacing/2`) or
+   toward `+∞` (`r < -spacing/2`)?** This is §C3.4's one operator, and it is directly load-bearing
+   here: **with `<` the `+1` is not there**, its bound is `spacing/2 + 1 + ceil(c_max)` = **101**, and
+   `+101.5 / −100.5 bps` would be exactly right as a theorem rather than as an approximation.
+
+**The recommendation, plainly.** The economic cost is one basis point on a launch price and nothing
+turns on it. The cost is again to the record, and this time the record is a statement made to a
+client about a live pad. **We owe them one sentence, not an alarm:** that the figure is the
+idealisation, that the guaranteed bound is one tick wider at `+102.5 / −101.5 bps`, and that whether
+the `+1` exists on their side is settled by a single comparison operator in their tick-snapping
+function — which is a two-minute read, and which we should do before sending anything, because if it
+is `<` then the number we gave them was right and only our stated *mechanism* was wrong.
+
+---
+
+## C3b. 🔴 THE REBASE MOVED THE BASE UNDER EVERY `ArgusTaxToken` CITATION — THIRD INSTANCE OF THE CLASS
+
+`remediate/v4-fee-locker-evidence` merged into `argus-rebrand` as PR #3, so this branch is rebased
+onto `origin/argus-rebrand`. That base carries real code changes to four contracts and two
+interfaces, and one of them is `ArgusTaxToken.sol` (**+53 lines**). **Every line citation the
+remediation and this verification made against that file is now stale by +21**, and each one resolves
+to a line that says something else entirely — `:215`, cited as the Portal self-exemption, is now a
+bare `}`.
+
+The facts all still hold; only the addresses moved. Re-resolved against the rebased tree:
+
+| cited | claim | resolves now to |
+|---|---|---|
+| `:174` | `ArgusTaxToken.initialize(InitParams)` — different selector, cannot be `tokenImpl` | **`:195`** |
+| `:215` | `isExempt[p.portal] = true` — the token self-exempts the Portal | **`:236`** |
+| `:224` | `_mint` appears exactly once | **`:245`** |
+| `:329` | the `isExempt` short-circuit, checked FIRST | **`:350`** |
+| `:338` | the venue rule `PreGraduationPoolTransfer()`, BEHIND it | **`:359`** |
+
+**The historical documents are deliberately NOT rewritten.** `AUDIT_V4_PORTAL.md`,
+`V4_PORTAL_REMEDIATION.md` and everything above this CLOSING PASS are records of what was measured at
+their own commits, and they were right at those commits — the remediation's own §5 table recording
+the audit's `:217`→`:215` drift is itself evidence of that. Editing them would destroy the evidence
+that they were correct when written. **This table is the mapping a reviewer of THIS diff needs**, and
+the standing rule the branch has now hit three times is worth stating once more plainly: **a line
+number is a fact about a commit, not about a file.** Cite the commit, or cite a symbol.
+
+⚠️ **And it changes the gate.** The base's own new suites (`ArgusCrankBomb.t.sol`, 5 tests;
+`ArgusStrandedValue.t.sol`, 23; plus growth in existing base suites) take the unit gate from
+**366 tests / 16 suites** — the number every document above quotes — to **404 tests / 18 suites**, all
+green. `test/unit/ArgusV4Portal.t.sol` is unchanged at 14. Nothing this pass added is in the delta.
+
+---
+
+## C4. WHAT THIS PASS DID NOT DO
+
+Three items were closed and nothing else was re-audited. Specifically **not** done: the attribution
+rule for the harness (§C1.3 — named, deliberately unlanded); an async rewrite of the sweep to make
+signal handling real (§C1.4); any change to `src/ArgusV4Portal.sol`'s **code** — the diff filtered for
+non-comment lines is empty; any change to `ArgusV4FeeLocker.sol`, which is frozen and whose hash is
+re-checked above; the `<=` → `<` tie-break, which V4 recommended against and this pass agrees with;
+and V5, V6 and the remaining §E.5 items, which stand as written.
+
+**Instruments in this pass that were wrong first, named so a later reader checks them rather than
+the conclusions:** my closed-form region missed the second floor and its own empirical control
+refused to print a bound (§C3.2); my `RED + subject GREEN` justification was measured false on a
+fork suite and rewritten (§C1.2); and my signal handler was a dead instrument that a `kill -TERM`
+test exposed and that was deleted rather than kept (§C1.4). **Positive controls relied on:**
+`verify-harness-probe.mjs control` on the live endpoint before and after the harness change,
+`trip-proxy.mjs` for the `ENV_FAULT` quadrant and exit 3, `test_V0` beside `test_V1`,
+`MV1`–`MV6` all red, the region instrument's `over 101 + ceil(c_max(q)) == 0` check, and
+`close-envelope-region.py`'s refusal to proceed if either published corner point stops reproducing.
+
+```
+$ forge test --no-match-path 'test/fork/*' --threads 1                        18 suites, 404 passed
+$ forge test --match-path 'test/fork/ArgusV4Portal.t.sol' --threads 1         10 suites,  25 passed
+$ forge test --match-path 'test/fork/AuditV4Portal*' --threads 1               5 suites,  30 passed
+$ forge test --match-path 'test/fork/V4PortalMutationCanary.t.sol' --threads 1             3 passed
+$ forge test --match-path 'test/fork/ArgusV4FeeLocker*' --threads 1            7 suites,  25 passed
+$ forge test --match-path 'test/fork/ArgusV4PadMeasure.t.sol' --threads 1      4 suites,  18 passed
+$ forge test --match-path 'test/fork/VerifyV4PortalAnchorClass.t.sol' --threads 1          7 passed
+$ forge test --match-path 'test/fork/VerifyV4PortalSeamGate.t.sol' --threads 1             8 passed
+$ node tools/v4-portal/mutate.mjs
+  24 mutants: 19 KILLED, 4 SURVIVED (M6 M7 M8 M10), 1 NOT_APPLIED, 0 unexpected, 0 ENV_FAULT
+  0 PATCH_DID_NOT_MATCH; 23 of 24 carry BOTH control samples, all GREEN
+$ node tools/v4-portal/verify-instrument-mutants.mjs        MV1..MV6 all RED as expected  exit 0
+$ python3 tools/v4-portal/close-envelope-region.py          both corner points REPRODUCED;
+                                                            over 101+ceil(c_max(q)) = 0
+
+$ shasum -a 256 src/ArgusV4Portal.sol src/ArgusV4FeeLocker.sol
+816cc636995f8fb7fc7be8c3332a42e927429bf37e3e29ccc3bbf3399056cef5  src/ArgusV4Portal.sol
+05a09afaa942d07653b1250af97dcaf3e1c04c3ade64fb348124d346b623b7ba  src/ArgusV4FeeLocker.sol   <- FROZEN, unchanged
+```
+
+**Nothing was deployed to any chain.**

@@ -499,9 +499,69 @@ worst |tick error| across a 728-point supply sweep        98
 > > the *input to the snap* by one, and rounding to nearest absorbs it. The sweep reaches 100 and
 > > never exceeds it.~~
 >
-> **THE BOUND IS `spacing/2 + 1` = 101 TICKS, OPEN. THE SIBLING PAD ON 4663 IS RIGHT. CARRY ITS
-> NUMBER BACK UNCHANGED.** Found by an independent adversarial audit
+> ~~**THE BOUND IS `spacing/2 + 1` = 101 TICKS, OPEN. THE SIBLING PAD ON 4663 IS RIGHT. CARRY ITS
+> NUMBER BACK UNCHANGED.**~~ Found by an independent adversarial audit
 > (`AUDIT_V4_PORTAL.md`, F2) and reproduced here before being accepted.
+>
+> ### 🔴🔴 CORRECTION 2026-09-05 — R1 AGAIN. THE SENTENCE ABOVE IS UNQUALIFIED AND IT IS THE SAME MISTAKE IT WAS WRITTEN TO FIX
+>
+> R1 published a bound with no scope **and instructed another codebase to carry it**, which is
+> precisely the error the struck paragraph above committed one generation earlier. A verification
+> (`V4_PORTAL_VERIFICATION.md`, V3) found the corner; the closing pass derived the region and found
+> that the defect is worse than V3 said, because **`101` is not a bound anywhere at all.** Instrument:
+> `tools/v4-portal/close-envelope-region.py`, which loads the chain-anchored model in
+> `verify-envelope.py` and reproduces both published corner points to the digit before asserting
+> anything.
+>
+> **THE CORRECTED SENTENCE, WITH ITS SCOPE:**
+>
+> > **THERE ARE TWO FLOORS ON THIS PATH, NOT ONE, AND THE BOUND IS**
+> > **`spacing/2 + 1 + ceil(c_max(q))` TICKS, OPEN**, where `q = Math.sqrt(ratioX128)` and
+> > `c_max(q) = 2·log₁.₀₀₀₁((q+1)/q)`.
+> >
+> > * **For `q ≥ 20001` the bound is `102` ticks, open** — ONE MORE THAN PUBLISHED. That covers
+> >   every launch anyone will make.
+> > * **`101` is the `c = 0` idealisation and `c` is never `0`.** It is an excellent EMPIRICAL
+> >   approximation, not a theorem: over the realistic band (supply 1e18–1e33, FDV $1–$1e9,
+> >   n = 400,000) the sup is **100.996444** and **zero** points exceed 101, and the per-launch
+> >   chance of a breach is about `c_max(q)` — `2.8e-3` at that band's very worst `q` and `~1e-23`
+> >   at its median. Measured breaches of 101 with `c_max < 1` tick exist: worst **101.725582** at
+> >   `q = 20,296`.
+> > * **Below `q = 20001` the bound grows without limit**: `121` at `q = 1e3`, `301` at `q = 100`,
+> >   **`8,211` at the floor `q = 2`**. Both published corner points sit at `q = 2` — V3's worst
+> >   (supply 1e38, fdv6 2) at **5,305.7346** and the audit's E.5 point at **5,452.8975**, each
+> >   reproduced to the digit here.
+> > * **`q ≥ 20001` ⟺ `ratio ≥ 1.175612e-30`**, where `ratio = fdv6/supply` for a currency0 token
+> >   and `supply/fdv6` for currency1. **At a fixed 1e27 supply the corner is UNREACHABLE**: the
+> >   minimum `q` over the entire admitted FDV range is **583,337**, twenty-nine times the floor,
+> >   because `fdv6 ≥ 1` already clears it. Reaching the corner at all needs a supply of
+> >   **≥ 8.506e29 base units — 850 billion whole tokens at 18 decimals.**
+>
+> **AND THE `+1` IS ONE COMPARISON OPERATOR, NOT A LAW OF THE MATHS.** Neither this report nor the
+> remediation said so. `_alignToSpacing` breaks ties **away from zero** on the negative branch:
+>
+> ```solidity
+> if (r >= spacing / 2) q += 1;
+> else if (r <= -spacing / 2) q -= 1;      //  r == -100 rounds AWAY FROM ZERO
+> ```
+>
+> Changing that single `<=` to `<` rounds both halves the same way, which is the direction the
+> floored input needs. Measured in the independent model on this report's own 1,786-point grid: it
+> moves **exactly the five overrun points and nothing else**, taking the worst from `100.981110` to
+> `99.821547`; over 200,000 realistic-band points the sup becomes `99.999842` with **zero** over 100.
+> Confirmed on chain — `MV1-align-ties-round-toward-plus-infinity` turns `test_L7`'s reachability
+> control red, because no launch in its sweep exceeds 100 any more. **NO CHANGE IS BEING MADE**: the
+> gain is one basis point on 0.28% of launches, against touching a contract that has just been
+> audited and remediated. What is corrected is the RECORD — **101 is a design choice with a
+> one-character alternative**, and any pad told to keep its 101 has to be told that too.
+>
+> **WHAT THIS MEANS FOR THE PAD ON 4663 — the cross-chain answer, reasoned from the mechanism
+> because that repository is not in hand.** See `V4_PORTAL_VERIFICATION.md` § CLOSING PASS for the
+> full derivation. In short: **`+101.5 / −100.5 bps` is arithmetically EXACTLY `|Δtick| ≤ 101`**
+> (`1.0001^101 − 1 = +101.5067 bps`; `1.0001^-101 − 1 = −100.4867 bps`) — the same claim in different
+> units, so it inherits everything above. **The corner does NOT travel** if that pad's supply is
+> fixed at 1e27; **the `+1` DOES**, and the theorem there is **`+102.5168 / −101.4765 bps`**. That is
+> a correction we owe the client, and it is one sentence, not an alarm.
 >
 > **Why the number above could never have been anything else.** The instrument was
 > `tickErr = _align(unsnapped) − unsnapped`, and `|align(t) − t| <= spacing/2` holds for **every

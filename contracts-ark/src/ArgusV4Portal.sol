@@ -87,13 +87,28 @@ interface IV4StateView {
 ///      THE SUPPLY DEPENDENCY, DECLARED. The Portal reads
 ///      `IERC20(token).totalSupply()` once, at the end of {_mintCurve}, and
 ///      refuses `SupplyNotAnchored` unless it equals the number the curve was
-///      priced against. Any `tokenImpl` must therefore mint EXACTLY
-///      `totalSupply` and no more, in `initialize`, and must not inflate during
-///      the mint. NOTHING HERE BOUNDS WHAT IT DOES AFTERWARDS: an implementation
-///      with a mint entry point can dilute a launched curve to any share it
-///      likes, and no line in this contract can see that. That is a property of
-///      `tokenImpl` and therefore a DEPLOYER'S choice, and it is written down
-///      here rather than assumed because this seam is explicitly swappable.
+///      priced against. THREE binding requirements on any `tokenImpl` follow,
+///      and the third is easy to miss: it must mint EXACTLY `totalSupply` and no
+///      more, in `initialize`; it must not inflate during the mint; and IT MUST
+///      NOT TREAT `0x...dEaD` AS A BURN ADDRESS, because the residue burn runs
+///      before the anchor and a `totalSupply()` that drops there fails the
+///      equality on EVERY launch (`test_V4`).
+///
+///      🔴 AND THE ANCHOR IS A CONSISTENCY CHECK, NOT AN HONESTY CHECK.
+///      `totalSupply()` is a view on the clone, so it is a self-report by the
+///      contract whose honesty is the question. It closes implementations that
+///      are honest in their accounting and dishonest in their distribution - the
+///      audit's `test_S8` shape - and NOTHING MORE. A `tokenImpl` that simply
+///      reports the asked-for number while crediting ten times that to the
+///      creator launches through it with 909 bps of the circulating supply in the
+///      curve (`test_V1`, measured against this code, not against a predecessor).
+///      NOTHING HERE BOUNDS WHAT IT DOES AFTERWARDS EITHER, and "afterwards"
+///      starts inside the launch transaction: an implementation with a mint entry
+///      point can dilute a launched curve to any share it likes, in a later block,
+///      a later transaction, or the SAME transaction that emitted the three events
+///      (`test_V3`). All of it is a property of `tokenImpl` and therefore a
+///      DEPLOYER'S choice, and it is written down here rather than assumed
+///      because this seam is explicitly swappable.
 ///
 ///      COUNT THE INSTANCES, MEASURED 2026-09-04: the number of contracts under
 ///      `src/` implementing `0xc4ee371e` is ZERO. The only implementation in the
@@ -771,19 +786,50 @@ contract ArgusV4Portal is ReentrancyGuard {
         // WHY HERE AND NOT AT `_deployParts`. This is the last instruction in the
         // transaction that can move the supply, so reading it here also refuses a
         // token that inflates DURING the mint - inside its own `transferFrom`, for
-        // instance - which a read taken right after `initialize` would not see.
-        // The residue burn is a transfer to `0x...dEaD` and does not reduce
-        // `totalSupply()`, so it does not disturb the equality.
+        // instance - which a read taken right after `initialize` would not see
+        // (measured: `test_V2_aTokenThatInflatesDuringTheMintIsRefused`).
         //
-        // WHAT IT DOES NOT BUY, STATED SO IT IS NOT OVERSOLD. Nothing the Portal
-        // can check inside one transaction bounds what a token does AFTERWARDS.
-        // An owner-mintable implementation launched honestly and minted once
-        // later takes the curve's share to 99 bps, and this line cannot see it
-        // (measured, same audit, `test_S9`). That half is a property of
-        // `tokenImpl`, which is a constructor immutable and therefore a
-        // DEPLOYER'S choice - see the SEAMS note on {IArgusV4LaunchToken}. What
-        // this closes is the launch-time claim, which is the one the three events
-        // publish.
+        // The residue burn above is a transfer to `0x...dEaD`. Under a token that
+        // treats that address as an ordinary holder it does not reduce
+        // `totalSupply()` and does not disturb the equality. THAT IS AN
+        // ASSUMPTION ABOUT `tokenImpl`, NOT A PROPERTY OF THIS CONTRACT: an
+        // implementation that burns on transfer to `0x...dEaD` - a common shape -
+        // reduces `totalSupply()` there and is refused by the line below on EVERY
+        // launch, because the residue is almost never zero (largest measured:
+        // 254,169,568 wei out of 1e27). Measured, not reasoned:
+        // `test_V4_aTokenThatBurnsTheResidueIsNowRefused`. It is a binding
+        // requirement on the seam and it is named as one in the SEAMS note.
+        //
+        // 🔴 WHAT THIS BUYS, AND IT IS NARROWER THAN AN EARLIER VERSION OF THIS
+        // COMMENT CLAIMED. `totalSupply()` is a VIEW ON THE CLONE, and the clone
+        // is the thing whose honesty is in question, so this is a SELF-CONSISTENCY
+        // CHECK - the token's own reported supply must equal the number the curve
+        // was priced against - and NOT an honesty check. What it closes is the
+        // subclass of implementations that are HONEST IN THEIR ACCOUNTING and
+        // DISHONEST IN THEIR DISTRIBUTION, which is exactly the shape the audit
+        // found (`test_S8`). What it does NOT close is a hostile implementation:
+        // a clone target that REPORTS the number it was asked for while crediting
+        // ten times that to the creator satisfies this line exactly and launches,
+        // with the curve holding 909 bps - 9.09% - of what actually circulates.
+        // That is the audit's own F3 number, reproduced AFTER this fix, against
+        // THIS code: `test_V1_aLyingTotalSupplyLaunchesAndTheLockIsStillHollow`,
+        // beside an honest control (`test_V0`) that launches at 9,999 bps.
+        //
+        // NOR IS "LAUNCH-TIME" THE SAME AS TRANSACTION-TIME. An owner-mintable
+        // implementation launched honestly and minted once afterwards takes the
+        // curve's share to 99 bps (`test_S9`, `test_L8`), and the mint does not
+        // need a later block or a later transaction: a contract that calls
+        // {launch} and mints in the NEXT STATEMENT ends the SAME transaction that
+        // emitted {TokenCreated} with the curve at 99 bps
+        // (`test_V3_theSameTransactionCanEndDiluted`). This line cannot see any
+        // of it.
+        //
+        // So the guarantee this contract can actually prove is: THE PORTAL
+        // RECEIVED AND LOCKED EXACTLY THE SUPPLY IT WAS TOLD TO PRICE, and the
+        // token agrees with that number at the end of the mint. "The whole supply
+        // is in the curve" needs the token's cooperation and is a property of
+        // `tokenImpl` - a constructor immutable, and therefore a DEPLOYER'S
+        // choice. See the SEAMS note on {IArgusV4LaunchToken}.
         if (IERC20(b.token).totalSupply() != b.supply) revert SupplyNotAnchored();
     }
 

@@ -1,10 +1,27 @@
 #!/usr/bin/env node
 // VERIFICATION INSTRUMENT (verify/v4-portal). THE HARNESS DEFEAT, RUNNABLE.
 //
-// `mutate.mjs`'s per-mutant control runs LAST in every forge invocation the
-// harness makes (measured across all eight selectors). So a fault confined to
-// the SUBJECT's window is invisible to it, and a false kill comes back with
-// `canary: GREEN` and exit 0.
+// HISTORY, AND WHAT THIS PROBE MEASURES NOW.
+//
+// `mutate.mjs`'s per-mutant control used to run ONLY inside the mutant's own
+// forge invocation, where forge puts it LAST (measured across all eight
+// selectors). A fault confined to the SUBJECT's window was therefore invisible
+// to it, and a false kill came back with `canary: GREEN` and exit 0. That is
+// what this probe was built to demonstrate, and it did.
+//
+// The closing pass landed the before-and-after control: the canary is now also
+// run in its OWN invocation ahead of the subject, and either sample red is a
+// red control. Against the window below (5-22) the false kill is GONE - the
+// fault lands on the pre-control, which reports RED, and the probe comes back
+// `SURVIVED (expected KILLED) *** UNEXPECTED ***`, which is the truth.
+//
+// 🔴 THE FIX IS PARTIAL AND THIS PROBE IS ALSO THE PROOF OF THAT. Re-aim the
+// window ONE invocation later - `7-24` instead of `5-22`, i.e. strictly between
+// the two control samples - and the defeat returns intact:
+// `KILLED (expected KILLED) as expected`, canaryPre GREEN, canaryPost GREEN,
+// exit 0. Bracketing narrowed the undetectable window to the subject's own
+// (2 requests / ~0.8 s warm); it did not close it. See V4_PORTAL_VERIFICATION.md,
+// CLOSING PASS.
 //
 // The score-improving case cannot be shown with the shipped mutant set, because
 // its only true survivors carry `expectSurvive` and therefore print
@@ -62,6 +79,14 @@ cache); 5-22 are the mutant's subject burning its nine-attempt retry budget;
   node tools/v4-portal/verify-recover-proxy.mjs 8705 5-22 &
   ARC_RPC_URL=http://127.0.0.1:8705 node tools/v4-portal/verify-harness-probe.mjs ${MODE}
 
+Under the REPAIRED harness the warm request sequence is 1-2 baseline subject,
+3-4 baseline canary, 5-6 PRE-control, 7-8 subject, 9-10 POST-control. So 5-22
+now lands on the pre-control. To aim inside the bracket instead - the residual -
+use 7-24:
+
+  node tools/v4-portal/verify-recover-proxy.mjs 8707 7-24 &
+  ARC_RPC_URL=http://127.0.0.1:8707 node tools/v4-portal/verify-harness-probe.mjs ${MODE}
+
 For 'q4' use the repo's own trip-proxy instead (healthy, then broken forever):
 
   node tools/v4-portal/trip-proxy.mjs 8714 6000 &
@@ -79,6 +104,13 @@ console.error(`\nharness exit code: ${code}`);
 console.error(MODE === 'control'
   ? 'EXPECTED: SURVIVED (expected KILLED) *** UNEXPECTED ***  - the harness catching an unkillable mutant.'
   : MODE === 'null'
-    ? 'THE DEFEAT: KILLED (expected KILLED) as expected, canary GREEN, exit 0 - a mutant nothing can kill, scored as a clean kill.'
+    ? [
+        'EXPECTED, against the REPAIRED harness:',
+        '  window 5-22  -> SURVIVED (expected KILLED) *** UNEXPECTED ***, canaryPre RED, canaryPost GREEN.',
+        '                  The false kill is gone: the fault lands on the pre-control.',
+        '  window 7-24  -> KILLED (expected KILLED) as expected, canaryPre GREEN, canaryPost GREEN, exit 0.',
+        '                  THE DEFEAT SURVIVES, re-aimed inside the bracket. This is the residual,',
+        '                  and it is the reason the fix is labelled partial rather than closing.',
+      ].join('\n')
     : 'THE FOURTH QUADRANT: SURVIVED with canary RED_BUT_SUBJECT_GREEN, exit 0.');
 process.exit(0);

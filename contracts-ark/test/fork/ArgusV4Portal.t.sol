@@ -1195,6 +1195,24 @@ contract V4PortalInheritedPoolTest is V4PortalBase {
     asked for, worst 100.981110. The bound is `spacing/2 + 1` = 101, open. The
     sibling pad on 4663 carries 101 and should keep it.
 
+    CORRECTED BY THE CLOSING PASS - THE SENTENCE ABOVE IS STILL UNQUALIFIED.
+    `101` is the idealisation in which the sqrt floor costs nothing, and it never
+    costs nothing. There are TWO floors on this path: `Math.sqrt(ratioX128)`
+    (call its result `q`) and `getTickAtSqrtRatio`. The first costs up to
+    `c_max(q) = 2*log_1.0001((q+1)/q)` ticks; the second turns any part of that
+    which crosses an integer tick into a WHOLE tick. The bound is therefore
+    `spacing/2 + 1 + ceil(c_max(q))`, OPEN - which is 102 for `q >= 20001` and
+    grows without limit below it, reaching 8,211 at the floor `q = 2`. `101` is
+    an excellent EMPIRICAL number over the band anyone launches in (400,000
+    points, sup 100.996444, zero over 101) and it is not a theorem. Derivation,
+    both corner points and the region: `tools/v4-portal/close-envelope-region.py`
+    and `V4_PORTAL_VERIFICATION.md` section CLOSING PASS.
+
+    THIS TEST IS NOT WEAKENED BY THAT. Its six launches are pinned inputs, all of
+    them at `q` far above 20,001, and `assertLe(am, 100)` below is the TIGHTER
+    claim - it stays. What changes is only what a reader should carry away from
+    it to another codebase.
+
     WHAT THIS MEASURES INSTEAD, and why it can go red.
 
     The quantity that matters is `tickStart - t*`, where `t*` is the exact
@@ -1210,7 +1228,12 @@ contract V4PortalInheritedPoolTest is V4PortalBase {
     Then `t*` is in `[k, k+1)`, so the reported margin `m = tickStart - k`
     certifies `e = tickStart - t*` in `(m-1, m]`. Therefore:
 
-      |m| <= 100   <=>   |e| < 101      -- the true bound, asserted below
+      |m| <= 100   ==>   |e| < 101      -- ONE-DIRECTIONAL, and asserted below.
+                                        The converse fails: `e` in (100, 101)
+                                        gives `m = 101`. The sound direction is
+                                        the one an assertion needs - this test
+                                        can raise a false alarm, never pass a
+                                        genuine violation.
       one comparison at `tickStart +/- 100` settles whether |e| > 100
 
     THE PRECISION, STATED RATHER THAN IMPLIED. `_priceLE` floors twice, each at
@@ -1348,9 +1371,13 @@ contract V4PortalOpenedPriceMarginTest is V4PortalBase {
             if (am > worst) worst = am;
             if (over) overs++;
 
-            // THE BOUND. `t*` is in `[k, k+1)`, so `|m| <= 100` is exactly
-            // `|tickStart - t*| < 101`. This is the sibling pad's number and it
-            // is the one that holds.
+            // THE BOUND. `t*` is in `[k, k+1)`, so `|m| <= 100` IMPLIES
+            // `|tickStart - t*| < 101` (not the converse - see the header).
+            // This is the sibling pad's number. It holds on these six pinned
+            // launches and over the band anyone launches in; it is NOT the
+            // theorem over everything `launch` admits, which is
+            // `spacing/2 + 1 + ceil(c_max(q))`. The assertion is deliberately
+            // the tighter of the two.
             assertLe(am, 100, "the opened tick is 101 or more ticks from the target: the envelope is wider than spacing/2 + 1");
         }
 

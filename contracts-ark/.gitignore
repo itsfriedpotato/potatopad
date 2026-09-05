@@ -38,3 +38,10 @@ arc-tokens.cursor.json
 # cluster.mjs scan cache: replayed Transfer logs and resolved first-funders.
 # Public chain data, regenerated on demand, megabytes per token.
 tools/.cache/
+
+# Python bytecode. `tools/v4-portal/close-envelope-region.py` loads
+# `verify-envelope.py` through importlib rather than re-copying the pricing
+# model, which makes CPython write one of these next to it on every run. It
+# was staged once by accident before this line existed.
+__pycache__/
+*.pyc
