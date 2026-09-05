@@ -600,8 +600,35 @@ export function PriceSeriesChart({
                   />
                 );
               }
+              // A STEP, NOT A DIAGONAL, and this is a correctness fix that
+              // happens to look better rather than a style choice.
+              //
+              // Each point is a price that PRINTED, taken from that swap's own
+              // sqrtPriceX96. Between two swaps the pool price does not drift:
+              // it is exactly the earlier price until the next trade moves it.
+              // Joining two points with a straight line drew a smooth ramp
+              // across that gap and claimed a run of prices that never existed
+              // - most visibly at 6h, where trades are sparse and the chart was
+              // mostly long diagonals between a handful of real trades.
+              //
+              // So: hold the last price to the next timestamp, then step. The
+              // shape is now flat runs and clean vertical moves, which is what
+              // the pool actually did. At 7d there are enough trades that the
+              // steps are subpixel and it reads as the same dense line as
+              // before; the difference only shows where the honesty matters.
+              //
+              // Rejected: curve interpolation. Monotone cubic or Catmull-Rom
+              // would look smoother than either and would invent intermediate
+              // prices with even more confidence than the diagonals did.
               const d = run
-                .map((q, j) => `${j ? "L" : "M"}${x(q.t).toFixed(1)} ${y(Number(q.p)).toFixed(1)}`)
+                .map((q, j) => {
+                  const px = x(q.t).toFixed(1);
+                  const py = y(Number(q.p)).toFixed(1);
+                  if (j === 0) return `M${px} ${py}`;
+                  // Horizontal at the PREVIOUS price to this point's time,
+                  // then vertical to this point's price.
+                  return `L${px} ${y(Number(run[j - 1].p)).toFixed(1)} L${px} ${py}`;
+                })
                 .join(" ");
               const area = `${d} L${x(run[run.length - 1].t).toFixed(1)} ${H} L${x(run[0].t).toFixed(
                 1
