@@ -193,16 +193,40 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
             whole card over its siblings so the OVERHANG would not be painted
             over. The row view keeps its "Graduated" pill: that one is a word
             where there is no other word, which is the opposite case. */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3.5">
           {/* The token's own art when it has any, and the two-letter monogram
               disc when it does not. TokenAvatar already owns that fallback,
               including the case where a URL resolves but the image 404s, so the
               board no longer hardcodes the monogram and no longer draws one for
-              tokens that DO have a logo. */}
-          <TokenAvatar src={logo} symbol={ticker} size={40} address={address} />
-          <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
-            <span className="sr-only">{name}, </span>${ticker}
-          </h3>
+              tokens that DO have a logo.
+
+              56, up from 40. The art is the only thing on a card that is the
+              creator's own, and at 40 it read as a bullet point in front of the
+              ticker rather than as the thing the card is about. It is now the
+              tallest element in the header, which is what lets a reader scan a
+              grid of these by picture instead of by reading every ticker.
+
+              It costs no layout: the header row was already taller than 40 once
+              the ticker's line-height and the pair beneath it are counted, so
+              the card's height is unchanged. */}
+          <TokenAvatar src={logo} symbol={ticker} size={56} address={address} />
+          <div className="min-w-0">
+            <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
+              <span className="sr-only">{name}, </span>${ticker}
+            </h3>
+            {/* THE PAIR, and it is always this pair. Every Argus launch opens
+                against USDC - the Portal checks it at `setMainPool` and the
+                token refuses any other pool before graduation - so this is a
+                fact about the pad rather than a per-token lookup, and it costs
+                no read.
+                Worth printing anyway: on Arc, USDC is also the gas token, so
+                "what am I paying with" and "what is this priced in" have the
+                same answer, and a reader arriving from another chain should not
+                have to infer that from the dollar signs. */}
+            <p className="mt-1.5 truncate text-[11px] leading-none tracking-[0.06em] text-muted">
+              {ticker} <span className="text-muted/60">/</span> USDC
+            </p>
+          </div>
         </div>
 
         {/* TWO LABEL-AND-VALUE PAIRS THAT WRAP AS UNITS, which is the whole
