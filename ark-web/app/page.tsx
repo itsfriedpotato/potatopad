@@ -536,22 +536,25 @@ export default async function BoardPage() {
             className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0"
             style={{textShadow: "0 2px 18px rgb(var(--page-rgb) / 0.95), 0 1px 3px rgb(var(--page-rgb) / 0.9)"}}
           >
-            {/* ONLY THE FLOOD WENT. "The launchpad that carries them through
-                the flood" is the ark's own sentence - the flood is the thing
-                the ark was built for, and it means nothing on a product named
-                after the giant who never shut all his eyes.
+            {/* ONE LINE, and the second one is gone rather than rewritten.
+                "The launchpad that carries them through the flood" was the
+                ark's own sentence - the flood is the thing the ark was built
+                for, and it means nothing on a product named after the giant
+                who never shut all his eyes. Its replacement described the
+                product accurately and still read as filler under a headline
+                that had already made the claim.
 
-                The headline stayed. "A seat" is faintly of the same boat, but
-                what it is actually claiming is PERMISSION - that there is no
-                gate and nobody to ask - and it says that in five words. The
-                line under it now describes the product instead of extending
-                the metaphor. */}
+                What survives says it in five words: a seat for every idea is
+                a promise about PERMISSION, that there is no gate and nobody to
+                ask. The hero is carrying artwork and a crown card as well, so
+                a second sentence was competing with both.
+
+                If a supporting line ever comes back, it belongs BELOW the
+                fold with the board, not stacked on the headline - the docs
+                lede and /create already carry the longer version. */}
             <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[36px] lg:text-[42px]">
               Every idea gets a seat.
             </h1>
-            <p className="mt-3 font-display text-[15px] text-bone sm:text-[18px] lg:text-[20px]">
-              A launchpad on Arc, with the whole mechanism in view.
-            </p>
           </div>
         </div>
       </section>
