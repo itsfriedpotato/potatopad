@@ -10,7 +10,7 @@ const sans = Inter({subsets: ["latin"], variable: "--font-sans", display: "swap"
 
 export const metadata: Metadata = {
   title: "Argus",
-  description: "Every idea gets a seat.",
+  description: "A launchpad on Arc. Anyone can launch, everyone can watch.",
 };
 
 /// Runs during HTML parsing, before the browser has painted anything and long

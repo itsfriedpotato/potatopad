@@ -806,9 +806,13 @@ export default function CreatePage() {
   return (
     <main className="mx-auto max-w-[720px] px-4 sm:px-10 pb-24 pt-14">
       <header className="mb-10">
-        <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold">Board the ark</p>
+        {/* The kicker was "Board the ark". The line under it says the same
+            thing the ark's seat did, in the terms a creator standing on this
+            page is actually weighing: not that they are welcome, but that
+            there is nobody to ask. */}
+        <p className="mb-3 text-[10px] uppercase tracking-[0.09em] text-gold">Open to anyone</p>
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>
-        <p className="mt-3 text-[15px] text-muted">Every idea gets a seat.</p>
+        <p className="mt-3 text-[15px] text-muted">No listing to apply for, and no vote to win.</p>
 
         {/* The LP fee split, stated where a creator decides whether to launch
             rather than left in the docs. It is a Portal IMMUTABLE with no

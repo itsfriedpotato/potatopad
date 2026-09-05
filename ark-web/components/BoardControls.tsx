@@ -367,7 +367,7 @@ export function BoardControls({
 
       {visible.length === 0 ? (
         <p className="mt-10 text-center text-[13px] text-muted">
-          Nothing here yet. Every idea gets a seat, but none has boarded on this filter.
+          Nothing matches this filter yet.
         </p>
       ) : (
           <>
