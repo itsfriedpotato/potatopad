@@ -5,6 +5,15 @@
 **Chain touched:** none. Read-only RPC (`https://rpc.arc-scan.org`) was used to re-verify the
 measurement's premise and for the fork suite. No transaction was sent, nothing was deployed.
 
+> 🔴 **CORRECTED 2026-09-05 ON `remediate/stranded-since`, AFTER AN INDEPENDENT ADVERSARIAL AUDIT**
+> ([`AUDIT_STRANDED_SINCE_FIX.md`](./AUDIT_STRANDED_SINCE_FIX.md), branch `audit/stranded-since-fix`).
+> The audit's verdict on the CODE was that it is correct and could not be broken. Its findings were
+> against this document's machinery and several of its numbers. **Eleven passages below are corrected
+> in place and marked `CORRECTED (F-n)`, plus the summary table and the corrections list in §9.
+> Nothing has been deleted; superseded sentences are struck through, not removed.** The full
+> finding-by-finding account, with the red-then-green proof for every test added and the route to
+> every corrected number, is in [`STRANDED_SINCE_REMEDIATION.md`](./STRANDED_SINCE_REMEDIATION.md).
+
 ---
 
 ## SUMMARY
@@ -27,8 +36,9 @@ carries its own history, and now names the test that proves it.
 | unit tests | 398 | **419** (+20 new, +1 gas probe) |
 | unit suite | green | **green** |
 | fork suite vs live Arc 5042 | 266 green | **266 green** |
-| `distributeDividend(200)` gas | 16,156,573 | **16,606,195** (+449,622, **+2.783%**) |
-| storage layout | 17 slots | **byte-identical** |
+| `distributeDividend(200)` gas, 200 cold EOAs | 16,156,573 | **16,606,195** (+449,622, **+2.783%**) |
+| the same, at the REACHABLE CEILING *(added F-4)* | 16,755,717 | **18,114,739** (+1,359,022, **+8.111%**) — **60.4% of a 30M block** |
+| storage layout | 17 entries in 14 slots *(corrected F-3/E.1: "17 slots" was a mislabel)* | **byte-identical** |
 
 **Nobody was harmed and nobody could have been.** That is unchanged from the measurement and was
 re-verified independently for this run — see §0. This is a pre-deployment fix, not an incident response.
@@ -183,9 +193,24 @@ holder as stranded forever. Since the entire point of this marker is that it is 
 measurement scanned the whole of Arc for exactly these topics — the clear is now as visible as the set.
 
 `reason` is emitted rather than inferred **because the three carry different evidence**, and an indexer
-that treated them alike would repeat this contract's own mistake. Measured cost of the whole clear
-(`SSTORE` non-zero→zero, refund-eligible, plus the event): **790 gas**, and only on holders that
-actually have a marker.
+that treated them alike would repeat this contract's own mistake.
+
+**CORRECTED (F-4).** The clear's cost was quoted here as **790 gas**. That figure is an artefact of
+the probe's shape: `test_measure_theClearItselfOnAMarkedHolder` stamps the marker with
+`reclaimStranded` and clears it in the **same** Foundry transaction, so under EIP-2200 the slot is
+*dirty* and writing it back to its transaction-original zero is priced at ~100 gas. In production the
+stamp and the clear are always in different transactions and the slot is clean, cold and non-zero.
+Re-measured on that shape in `test_ceiling_d_theClearOnACleanColdSlot`: **4,541 gas** — 5.75× the
+figure this paragraph carried. It cross-checks against the 200-holder derivation to eleven gas
+((18,114,739 − 17,204,382)/200 = 4,552). Still only on holders that actually have a marker.
+
+**CORRECTED (F-2).** This paragraph, and the twenty lines of natspec it summarises, argued that the
+three reasons must be distinguished — and **nothing tested any of it**. A mutant that swapped the
+reason codes (`claimTo` emitting `CLEAR_PAID_OWN_ADDRESS`, the fold emitting
+`CLEAR_CALLER_COULD_CALL`) survived all 419 tests, and deleting the `emit` outright was caught only
+by this section's own gas probe panicking on an arithmetic underflow. Six tests now assert the event
+and its reason at every site, in `ArgusStrandedSinceRemediationTest`; the reason-swap and
+emit-deletion mutants each go red on them by name.
 
 ### 2.3 The fold branch, and why it clears
 
@@ -258,6 +283,23 @@ the fix to exist** (`assertEq(strandedSince, 0, "premise: the caller's marker wa
 hold before there is a `claimTo` clear to observe). Their red run is **not** evidence about the defect.
 Their evidence is mutants M2 and M8 in §4, and this is flagged here rather than folded into a count of 12.
 
+**CORRECTED (F-8): the honest red count is 11, not the 10 this paragraph implies.** The claim that
+*both* are premise-only was asserted, not checked. Re-derived by deleting the two
+`assertEq(strandedSince, 0, "premise: the caller's marker was not cleared")` lines in a clean
+`f4fa945` worktree and re-running the pair:
+
+```
+[PASS]                              test_hazard41_claimToDoesNotTouchTheDestinationsMarker
+[FAIL: the marker did not restart]  test_hazard41_theClearMeansCouldCall_notCouldReceive
+```
+
+`claimToDoesNotTouchTheDestinationsMarker` is genuinely premise-only. **`theClearMeansCouldCall_notCouldReceive`
+is not**: its later `assertTrue(second > firstStamp, "the marker did not restart")` fails pre-fix on
+its own merits, because with the marker never cleared the second probe finds `since != 0`, takes the
+`block.timestamp < readyAt` branch and returns without re-stamping. That is a substantive statement
+about the defect. A document whose first line here is *"read that 12 carefully rather than as a
+headline"* should have carried the 11.
+
 The eight that pass are the hazard guards. They are supposed to pass here. That is what makes them guards.
 
 ### 3.2 GREEN — after the fix
@@ -304,8 +346,31 @@ control should.
 one constructs is now unreachable, so a test still named for it would be a false name — which is the same
 class of error this fix exists to remove, and it would be poor to introduce one while removing another. A
 name map is in the file header, because `STRANDED_SINCE_MEASUREMENT.md` is a pinned record that cites the
-old names in §§3.1, 3.2, 3.3 and 3.4; **that document was not edited**, and its citations resolve through
-the map. The sequences each test drives are byte-for-byte unchanged — only the expectations moved.
+old names in §§3.1, 3.2, 3.3 and 3.4; **that document was not edited** *(no longer true as of
+`remediate/stranded-since`: it has since gained a dated correction addendum for its §4.2 gas
+estimate — see F-4. Nothing in it was rewritten and every citation still resolves.)*
+
+~~The sequences each test drives are byte-for-byte unchanged — only the expectations moved.~~
+**CORRECTED (F-7).** That is true of four of the six and false of two, in opposite directions, and
+the difference was checked by diffing the bodies rather than by trusting the name map:
+
+| test | what changed in its driving sequence |
+|---|---|
+| `queryB` → `theWindowRestartsAtTheClaim` | **three steps ADDED** — `v.setDown(true)`, a fresh `_deposit(200 ether)`, and a fresh `reclaimStranded` probe |
+| `queryC` → `aPaidHolderIsNotFoldedByOneLaterFailure` | **one step REMOVED** — the trailing `_share(v, 100e18)` that fed the deleted `"exclusion was not permanent"` assertion |
+| the other four | unchanged |
+
+Both changes strengthen or neutrally trim the tests, so the error is in the description rather than
+in the work — but "byte-for-byte unchanged" is exactly the kind of sentence an audit is meant to
+check, and it does not hold. **Reporting the margin on the audit as well: its F-7 says both tests
+"gained new driving steps". `queryC` gained none — it lost one.** The audit's own §D.1 table records
+the removal correctly; only its summary sentence overreaches. `queryC`'s in-file comment made the
+same claim and has been corrected in place.
+
+**No orphaned coverage from the deletion.** Grepping the whole test tree, no test now makes
+`assertEq(shareOf, 0, "exclusion was not permanent")` in that form; it is still covered indirectly in
+the same file by `test_theMarkerNoLongerSurvivesRedistribution`, which pushes a fresh share after a
+fold and asserts `withdrawableDividendOf == 0` — non-zero if the share is restored.
 
 ### 3.4 The two tests the brief said not to delete
 
@@ -345,6 +410,16 @@ Three of those rows are worth reading rather than counting:
 - **M2 and M5 were each caught by exactly one test.** For the cross-address `claimTo` clear and for
   `claim`'s re-entrancy guard, the new test *is* the only thing standing there. Those two are the
   load-bearing ones.
+  **CORRECTED (F-5): that was true of those two MUTANTS and false of their CLASSES.** Five sibling
+  mutants in exactly those two classes survived all 419 tests — `claim` and `_withdrawFor` each *also*
+  clearing `msg.sender`'s marker (M2's cross-address class), `nonReentrant` dropped from `claimTo`
+  and from `reclaimStranded` (M5's class), and the reason-code swap. The reentrancy test cannot see
+  the last two by construction: both revert `NothingToClaim` with or without their guard, because
+  `pending` is zeroed before every send, so a rejection count reads them as rejected either way. All
+  five are now killed, four of them by tests that assert *which error* rejected the re-entry or
+  *whose* marker moved, in `ArgusStrandedSinceRemediationTest`. **The honest statement the original
+  bullet should have made: this contract's reentrancy safety rests on its effects ordering, and the
+  guard is a second line.**
 - **M6 killed the identical five tests as M1**, which is the measured confirmation of §1.5: with no partial
   withdrawal in this contract, the state-keyed and pre-call formulations are the same mistake.
 
@@ -373,8 +448,45 @@ push, ~148 gas per holder that opcode-price arithmetic does not see. Worth knowi
 hand-computed gas argument in this repo**: arithmetic over opcode prices systematically under-counts a
 helper call.
 
+**CORRECTED (F-4): "44.6% of it to spare" is the figure for the CHEAPEST recipient, not the reachable
+one.** The probe above pays **200 cold, code-less EOAs** — a recipient that consumes none of the
+30,000-gas stipend — and Foundry runs a whole test body in one transaction context, so the `_share`
+and `totalShares` slots its set-up loop wrote are still *warm* when it measures. Both effects push the
+same way. Re-measured in `test/unit/ArgusBatchGasCeiling.t.sol`, with every touched account and the
+tracker re-cooled by `vm.cool` immediately before each run, and against the same instrument in a
+`f4fa945` worktree:
+
+| batch of 200, first payout | pre-fix | post-fix | delta | post-fix share of a 30M Arc block |
+|---|---|---|---|---|
+| cold EOAs — **the probe above** | 16,156,573 | 16,606,195 | +449,622 (+2.783%) | 55.35% |
+| cold EOAs, re-cooled | 16,958,567 | 17,408,189 | +449,622 (+2.651%) | 58.03% |
+| contract recipients that burn the whole stipend | 16,754,760 | 17,204,382 | +449,622 (+2.683%) | 57.35% |
+| **the same, each carrying a live marker — the CEILING** | **16,755,717** | **18,114,739** | **+1,359,022 (+8.111%)** | **60.38%** |
+
+So the margin at the reachable ceiling is **39.6% of a block, not 44.6%**, and the fix's delta there
+is **+8.111%, not +2.783%**. The +449,622 delta reproduces to the gas across three independent
+recipient shapes, which is a clean cross-check of the headline; the marked case is the one the fix
+introduces and it was in neither document.
+
+**And the cliff moved, which neither document said.** Measured, not extrapolated, by transiently
+raising `MAX_BATCH` to 5,000 and sweeping the batch size in steps of five (transcript in the
+remediation report):
+
+| recipient shape | pre-fix: largest batch that fits 30M | post-fix | move |
+|---|---|---|---|
+| cold EOAs (typical) | **350** | **345** (first overflow 350, at 30,433,334) | −5, −1.4% |
+| stipend-burning contracts, marked (worst case) | **355** | **330** (first overflow 335, at 30,321,524) | −25, −7.0% |
+
+**`MAX_BATCH = 200` is what makes all of this non-binding**, and it is a hard revert, not a
+convention: `test_auditC3_theBatchIsBoundedAt200` and `test_ceiling_e_theBlockFitCliff` both confirm a
+201-entry array reverts `BatchTooLarge`, so `distributeDividend` cannot reach the cliff by any route.
+The margin at the measured worst case is 330/200 = **1.65×**. *(Reporting the margin against the
+audit too: it bounded the pre-fix worst case at "≥345, no overflow found up to 345" because its sweep
+capped at 345. Sweeping to 600 finds 355, so the fix moved that cliff by 25 rather than by "at least
+15".)*
+
 **The measurement's conclusion survives the correction.** A full 200-batch still fits in an Arc block
-with 44.6% of it to spare, so the docstring's objection was a cost and not a wall — but it is now argued
+with 39.6% of it to spare at the reachable ceiling, so the docstring's objection was a cost and not a wall — but it is now argued
 on a measured number that is asserted in a test, with a band tight enough to catch the failure that
 matters (a clear that costs an `SSTORE` per holder rather than an `SLOAD` would be 20,000 × 200 and blow
 straight through it), and loose enough to survive a solc patch release.
@@ -388,10 +500,25 @@ marker:
 | `distributeDividend(1)` paying an **unmarked** control | 35,638 |
 | **cost of the clear** (`SSTORE` non-zero→zero, refund-eligible, + event) | **790** |
 
-That case is measured separately and deliberately *not* multiplied by 200: a marker can only exist on a
+~~That case is measured separately and deliberately *not* multiplied by 200: a marker can only exist on a
 **contract** that has already failed a full-gas probe (`reclaimStranded` reverts `NotAContract` on an
 EOA), so a batch of 200 marked holders is not a state the chain can be in, and quoting 200 × the `SSTORE`
-price would be scaremongering.
+price would be scaremongering.~~
+
+**CORRECTED (F-4). The premise is false as written and the conclusion survives for a different
+reason.** 200 marked holders *is* a state the chain can be in: the marker requires only a contract
+that fails a full-gas probe, and this contract's own `_withdrawFor` comment describes deploying forty
+such contracts for the memory-expansion attack — deploying 200 costs well under a dollar. What
+actually stops the two costs stacking in practice is that a prior `reclaimStranded` — the only way a
+marker is ever set — *also* pre-writes `pending` and `_debtX128`, which makes the later batch
+**cheaper**. The 18,114,739 ceiling in the table above forces them to stack anyway, by writing the
+marker with `vm.store`, and is therefore an upper bound rather than a typical case. The number is
+55.9% → 60.4% of a block. It should have been in this document.
+
+**One thing in the favourable direction that neither document said:** every `_clearStranded` on a
+marked holder issues an EIP-3529 `SSTORE`-clear refund of 4,800 gas, capped at gasUsed/5. Every gas
+figure in both documents and in the audit is a `gasleft()` delta, which does not see refunds, so the
+*billed* cost of a marked batch is lower than any number quoted here.
 
 ---
 
@@ -408,6 +535,31 @@ LAYOUT IDENTICAL: True | TYPES IDENTICAL: True
 
 `strandedSince` stays at slot 10. The fix adds one internal function, one event and three `constant`s —
 none of which occupy storage.
+
+**CORRECTED (F-3/E.1): "17 slots" is 17 layout ENTRIES occupying 14 slots (0–13)** — slots 0 and 1 are
+packed (`token`+`minimumShareBalance`; `taxProcessor`+`_initialized`+`heldSince`). Harmless mislabel,
+repeated in the commit message. Re-verified on this branch against clean builds of both `f7af48e` and
+`f4fa945`, comparing `(slot, offset, type, label)` for all 17 entries **and** the full `types`
+dictionary: all three normalise to the same SHA-256, `bfc56c07134a76e4…`.
+
+**Three things a clone target should have on the record that this section did not carry:**
+
+- **Runtime size 7,392 → 7,616 bytes (+224).** EIP-170 headroom after: 16,960 bytes.
+- **The ABI gained three selectors** — `CLEAR_PAID_OWN_ADDRESS()`, `CLEAR_CALLER_COULD_CALL()`,
+  `CLEAR_REDISTRIBUTED()` — plus one event. **None removed, no existing selector changed.** That
+  surface is now pinned mechanically against the compiled artifact by
+  `test_fix_docstring_theExternalSurfaceIsCensused`, so the next addition cannot go unrecorded.
+- **The layout is stable only because OpenZeppelin 5.6.1's `ReentrancyGuard` uses an ERC-7201
+  namespaced slot.** If this repo ever pins an older OZ whose `_status` is a sequential `uint256`,
+  every variable here shifts by one slot and every existing clone is silently corrupted — and
+  `forge inspect` on *this* file would show nothing changed. On an EIP-1167 clone target with nothing
+  `immutable`, that is a larger layout hazard than anything in this diff. Named here so it is on the
+  record; not otherwise addressed.
+
+**On this remediation branch specifically:** `src/ArgusDividendTracker.sol` changed only in comments,
+and that is proven rather than asserted — its runtime **executable body is byte-identical** to
+`f7af48e`'s (7,563 bytes both sides; only the 32-byte CBOR/IPFS metadata hash differs, as it must
+when the source text changes). Every other file under `src/` is byte-identical by SHA-256.
 
 ---
 
@@ -437,6 +589,22 @@ discriminates.
 
 ### 7.1 The instrument that could not see the defect
 
+**CORRECTED (F-9): when this section was written, "the assignment-count scan" did not exist.** There
+was no such program on any branch in any language — the pattern table in
+`STRANDED_SINCE_MEASUREMENT.md` is a HAND inventory introduced with *"Every mutable state variable in
+`src/` was inventoried"*, and this section retro-named it an instrument and reported a defect in it as
+though a program had been run. That is the same "called measured, was inferred" error as F-3, one
+section away from a paragraph about that exact error. The audit found it and reproduced the
+transcript by writing the instrument itself.
+
+**The instrument now exists and ships:** `tools/measure/marker-assignment-scan.mjs`. The transcript
+below is its real output, reproduced character-for-character including the line numbers, so the claim
+can be re-run rather than quoted. **Its verdict was correct all along.**
+
+```
+$ node tools/measure/marker-assignment-scan.mjs src/ArgusDividendTracker.sol strandedSince
+```
+
 **The assignment-count scan reads identically on the broken and the fixed source**, and this was measured
 rather than assumed:
 
@@ -445,6 +613,10 @@ DEFECTIVE f4fa945: 2 assignment sites -> [(724, 'CLEAR'), (737, 'SET')]
 FIXED:             2 assignment sites -> [(508, 'CLEAR'), (897, 'SET')]
 ```
 
+Its positive controls fire, which is what makes the negative mean anything: on `heldSince` — a
+scalar, four slots away in the same file — it returns `2 SET / 2 CLEAR` at `:556`, `:571`, `:635`,
+`:943`, and on `_excluded` it returns `6 SET / 0 CLEAR`, both matching the hand table below exactly.
+
 One set, one clear, in both. A "set sites vs clear sites" table **cannot detect this defect class at
 all** — which means the measurement's own pattern table carried its `strandedSince` verdict in its prose
 ("5 paths end the condition without clearing"), not in its counts. Anyone re-running that scan on another
@@ -452,9 +624,27 @@ contract in this program and reading the columns would get a clean bill of healt
 is blind to the thing being looked for.
 
 **The count that carries the verdict is: how many paths can END the condition, versus how many clear.**
-For `strandedSince` that is now 6 of 6 plus the fold, and it is machine-checked by
-`test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker` rather than by a grep. Every other
-marker in the table above was re-checked by hand against that stronger question, not against the counts.
+For `strandedSince` that is now 6 of 6 plus the fold. ~~and it is machine-checked by
+`test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker` rather than by a grep.~~
+**CORRECTED (F-1): that test was NOT machine-checking it** — it is a hardcoded list of seven blocks,
+and an eighth path added without a clear left all 419 tests green. It is machine-checked now, by two
+further tests; see §8. Every other marker in the table above was re-checked by hand against that
+stronger question, not against the counts, and that is still a hand check.
+
+**What else in this program cited a verdict from that scan — the sweep, and its width.** Because the
+scan was prose, the answer is bounded and can be stated exactly. Searched, case-insensitively, for
+`assignment[- ]count`, `assignment site`, `pattern[- ]count`, `pattern table`, `set sites`,
+`clear sites`, `set vs clear`, `1 set, 1 clear`, `state-variable declarations` and `inventoried`,
+across **665 files of every type** in the working tree (`lib/`, `out/`, `cache/`, `.git/`,
+`node_modules/` and `__pycache__` excluded; 42 of them markdown) and separately with `git grep` over
+**all 41 local and remote refs** covering 502 reachable commits.
+
+**Hits: `STRANDED_SINCE_MEASUREMENT.md`, this document, and the audit report — and nothing else.**
+The only other match anywhere is `src/ArgusDividendTracker.sol:478`, prose about `_clearStranded`'s
+*call* sites, which is not a scan verdict. No other audit or spike in this program
+(`AUDIT_HOOK_PERMANENCE.md`, `AUDIT-MAINNET.md`, `V4_FEE_LOCKER_REPORT.md`,
+`V4_FEE_LOCKER_REMEDIATION.md`, `SPIKE_*.md`, `VERIFICATION.md`, `CHECKUP.md`) carries a verdict of
+this shape. **Nothing else is contaminated.**
 
 ---
 
@@ -481,9 +671,48 @@ The rewritten natspec does four things:
 4. **Retires the gas objection onto a measured number** rather than deleting it, and keeps the half of it
    that survived: `_withdrawFor`'s *failure* branch must still write nothing (§4.3).
 
-`test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker` is the machinery, not the decoration:
+~~`test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker` is the machinery, not the decoration:
 it walks all seven paths in one test and asserts each clears, so a seventh payout path added later
-without a clear fails it. Mutants M7–M10 each turn it red, so it is not passing by accident.
+without a clear fails it.~~
+
+🔴 **CORRECTED (F-1) — THIS WAS THE FOURTH INSTANCE, INSIDE THE COMMIT WRITTEN TO PREVENT ONE.** That
+test is a hardcoded list of seven `{ … }` blocks. It performs no ABI reflection, no selector
+enumeration, no bytecode or source scan and no invariant fuzz over entrypoints, so it has **no
+mechanism by which an eighth path could enter its field of view**. The audit added a `claimAll`
+shaped exactly like `claim` — full gas, holder's own address, `nonReentrant`, reverts on failure —
+with only the `_clearStranded` line omitted, which is precisely the shape the next author produces,
+and got **419 of 419 green with the original defect fully restored**. The sentence written to stop a
+fourth false natspec *was* the fourth: a property asserted about a test that nothing checked.
+
+**What it is now.** Two further tests, in the same file, that fail on an ADDITION rather than on a
+regression:
+
+| test | mechanism | catches |
+|---|---|---|
+| `test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker` | drives all seven paths | a LISTED path regressing |
+| `test_fix_docstring_theExternalSurfaceIsCensused` | reads `methodIdentifiers` from the **compiled artifact** and pins all 37 externally callable signatures against a table that classifies each as condition-ending or not | any external function ADDED or removed — value-bearing or not |
+| `test_fix_docstring_everyValueBearingCallSiteAlsoClears` | reads `src/ArgusDividendTracker.sol` and asserts every function containing an outbound value call (`.call{value:` **and** the two assembly `call(…)` sites) also calls `_clearStranded`; also asserts `.transfer(`, `.send(`, `delegatecall` and `selfdestruct` appear nowhere | a payout added inside an EXISTING function, which changes no selector and which the census is blind to by construction |
+
+Both were shown red before they were believed, against two different constructions, and the two
+mutants demonstrate that the pair is not one test wearing two names — the census alone misses the
+internal-helper payout, and the scan alone would miss a new external function that pays through an
+existing helper:
+
+```
+mutant: the audit's eighth path (`claimAll`, external, value call, no clear)
+  [FAIL: an EXTERNAL FUNCTION WAS ADDED and is not classified: claimAll(address) …]  theExternalSurfaceIsCensused
+  [FAIL: `claimAll` makes an outbound VALUE CALL and never calls _clearStranded]      everyValueBearingCallSiteAlsoClears
+  -> 419 passed, 2 failed
+
+mutant: a payout added as an INTERNAL helper reached from `syncPool()` (no new selector)
+  [PASS]                                                                              theExternalSurfaceIsCensused
+  [FAIL: `_sweepTo` makes an outbound VALUE CALL and never calls _clearStranded]       everyValueBearingCallSiteAlsoClears
+```
+
+**What none of the three catches, stated rather than papered over:** a SECOND value call added inside
+a function that *already* clears. That is the residual, and it is written into the natspec.
+
+Mutants M7–M10 each turn the first of the three red, so it is not passing by accident.
 
 ---
 
@@ -498,7 +727,33 @@ without a clear fails it. Mutants M7–M10 each turn it red, so it is not passin
 3. The measurement's pattern-count instrument **cannot detect this defect class**; its `strandedSince`
    verdict came from prose, not from its own columns (§7.1).
 4. Of the 12 tests red before the fix, **two are red for a premise reason and are not evidence about the
-   defect** (§3.1).
+   defect** (§3.1). ~~Two.~~ **ONE — see correction 5.**
+
+**Corrections made on `remediate/stranded-since` (2026-09-05), after the independent audit. Nothing
+in this document was deleted; each is marked in place.**
+
+5. **F-8** — the honest pre-fix red count is **11**, not the 10 implied by §3.1. Only one of the two
+   flagged tests is genuinely premise-only; re-derived against `f4fa945` rather than accepted.
+6. **F-1** — §8's completeness claim, and the natspec sentence it quotes, were **false**. Two
+   enumerating tests now make them true; both shown red against the audit's own eighth-path
+   construction (§8).
+7. **F-2** — the `StrandedCleared` event and its three reason codes had **zero** coverage. Six tests
+   added; the reason-swap and emit-deletion mutants now go red by name rather than via an unrelated
+   gas probe's subtraction underflowing (§2.2).
+8. **F-3** — the shipped source called the retracted 420,000 / +2.60% arithmetic estimate "measured",
+   twice, in the commit whose §5 exists to draw that distinction. Both sites now carry measured
+   figures.
+9. **F-4** — the gas headline understated the reachable ceiling: **18,114,739 (60.4% of a block)**,
+   delta **+8.111%**, clear cost **4,541** not 790, and the cliff moved 350→345 typical / 355→330
+   worst case (§5).
+10. **F-5** — five sibling mutants in the two classes called "load-bearing" survived all 419 tests.
+    All five are now killed (§4).
+11. **F-6** — the natspec's *"anything payable at 30k is payable at full gas"* was a false universal.
+    Narrowed at the site, counter-example constructed and run.
+12. **F-7** — *"the sequences each test drives are byte-for-byte unchanged"* was false of two of the
+    six (§3.3).
+13. **F-9** — the "assignment-count scan" did not exist as a program. It does now, and ships; the
+    sweep for other uses of its verdicts found none (§7.1).
 
 **Open, and none of it is in scope here:**
 
@@ -513,6 +768,23 @@ without a clear fails it. Mutants M7–M10 each turn it red, so it is not passin
   static-analysis measurement plus a green fork suite. `nextRoundId`-equivalent for this contract is zero:
   no `ArgusDividendTracker` clone has ever existed on Arc, so no path in this file has ever run against
   real value. That is unchanged by the fix and is the honest bound on all of it.
+- **F-10, pre-existing, out of scope, LOGGED HERE SO IT IS NOT LOST.** `claimTo` lets **anyone** drain
+  a holder that anyone can drive. A permissionless `execute(target, data)` helper, a relayer or an
+  aggregator holding a share can be made to call `claimTo(attacker)` by a stranger, and its dividends
+  leave. Demonstrated in `test_auditB2_aDrivableHolderIsDrainableByAnyone`, which sends the victim's
+  entire owed balance to an attacker-controlled sink. **This predates this change** — `claimTo` has
+  the property at `f4fa945` too — and the marker clear that follows is *correct* by the fix's own
+  argument, since the holder demonstrably can call. It is recorded, not fixed: it is a property of
+  `claimTo`'s design, not of the marker, and it is out of scope for a remediation whose only
+  production edit is comments. **Whoever ports this to v4 should decide it deliberately.**
+- **`deposit()` and `syncPool()` are re-enterable during every full-gas payout**, and neither the
+  fix's reentrancy fixture nor its §1.4 tries them. Constructed and run by the audit
+  (`test_auditA2_reentryIntoUnguardedDepositDuringAFullGasPayout`): both succeed, neither touches
+  `strandedSince`, the clear still runs, and the re-entrant depositor is simply credited its own
+  pro-rata slice back. **Harmless, measured** — but §1.4's "all six payout entry points rejected" is
+  not a statement about the whole external surface, and it read like one.
+- **`MAX_BATCH`'s own natspec says "Measured worst case is ~85k gas per holder".** Measured here:
+  **90,573**. Pre-existing, untouched by either commit, recorded because §5 now measures it.
 - **The v4 item stands.** `../ARC_V4_NOTES.md:110-114` records the tracker as `[BLOCKED]` for a
   holder-rewards token line on v4, on the grounds of this exact defect. That blocker's stated *reason* is
   now resolved; whether the tracker ports to v4 at all is a separate question (`mainPool()` expects a

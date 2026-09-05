@@ -132,7 +132,7 @@ contract ArgusBatchGasProbeTest is Test {
         vm.deal(processor, 200 ether);
         vm.prank(processor);
         tracker.deposit{value: 200 ether}();
-        assertEq(tracker.strandedSince(address(c)), 0, "premise: the control has a marker");
+        assertEq(tracker.strandedSince(address(c)), 0, "premise: the control must NOT have a marker");
 
         address[] memory two = new address[](1);
         two[0] = address(c);
@@ -142,7 +142,15 @@ contract ArgusBatchGasProbeTest is Test {
 
         emit log_named_uint("MEASURED distributeDividend(1), MARKED holder", used);
         emit log_named_uint("MEASURED distributeDividend(1), UNMARKED control", usedControl);
-        emit log_named_uint("  cost of the clear itself (SSTORE + event)", used - usedControl);
+        // ASSERT BEFORE SUBTRACTING. This line used to sit after the `used -
+        // usedControl` below, so a mutant that DELETED the `StrandedCleared`
+        // emit made the marked case cheaper than its control and this test died
+        // on `panic: arithmetic underflow` - which an independent audit
+        // correctly recorded as the only thing killing that mutant, and killing
+        // it for a reason unrelated to what the test is named for. The event is
+        // now asserted by name in ArgusStrandedSinceRemediation.t.sol; this line
+        // is here so that if it ever becomes the killer again it says why.
         assertGt(used, usedControl, "clearing a live marker was free - is the clear reached?");
+        emit log_named_uint("  cost of the clear itself (SSTORE + event)", used - usedControl);
     }
 }

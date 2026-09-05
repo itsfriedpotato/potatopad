@@ -245,11 +245,33 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///      reading under which measuring {STRANDED_GRACE} from it means anything.
     ///
     ///      PROVED BY: {ArgusStrandedSinceFixTest} in
-    ///      test/unit/ArgusStrandedSinceFix.t.sol, and specifically by
-    ///      `test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker`,
-    ///      which enumerates every path in this contract that can end the
-    ///      condition and asserts each one clears. A seventh payout path added
-    ///      later without a clear fails that test.
+    ///      test/unit/ArgusStrandedSinceFix.t.sol, in THREE tests, because one
+    ///      cannot do this job:
+    ///
+    ///        * `test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker`
+    ///          DRIVES all seven paths and asserts each one clears. It fails
+    ///          when a LISTED path regresses. It is a hardcoded list of seven
+    ///          blocks and it has no mechanism by which an EIGHTH path could
+    ///          enter its field of view - the earlier version of this sentence
+    ///          claimed it did, and an independent audit refuted that by adding
+    ///          a `claimAll` shaped exactly like {claim} with its clear omitted
+    ///          and getting 419 of 419 green with the original defect fully
+    ///          restored.
+    ///        * `test_fix_docstring_theExternalSurfaceIsCensused` pins every
+    ///          externally callable signature against the COMPILED ARTIFACT, so
+    ///          a function ADDED to this contract - value-bearing or not - fails
+    ///          until somebody classifies it.
+    ///        * `test_fix_docstring_everyValueBearingCallSiteAlsoClears` reads
+    ///          this file and asserts that every function containing an outbound
+    ///          value call also calls {_clearStranded}, so a payout added inside
+    ///          an EXISTING function fails too - which the census cannot see,
+    ///          because it changes no selector.
+    ///
+    ///      An eighth payout path added without a clear fails the second and the
+    ///      third; both were shown red against exactly that construction before
+    ///      they were believed. WHAT NONE OF THEM CATCHES, stated rather than
+    ///      papered over: a SECOND value call added inside a function that
+    ///      already clears.
     ///
     ///      THE CONVENTION THAT TEST EXISTS TO ESTABLISH, and the reason it is
     ///      named here rather than merely written: in this file an invariant
@@ -277,12 +299,27 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///      THE OLD DEV NOTE ALSO CARRIED A GAS ARGUMENT, and it is retired rather
     ///      than deleted because half of it survives. It said keeping the marker
     ///      off {_withdrawFor} avoided putting a constant on "the one loop whose
-    ///      gas ceiling is a live constraint". Measured, rather than asserted:
-    ///      a full 200-holder batch of cold addresses costs 16,156,573 gas, and
-    ///      the 200 cold `SLOAD`s a marker check adds cost 420,000 - **+2.60%**,
-    ///      taking a full batch from 53.9% to 55.3% of Arc's 30M block limit. It
-    ///      does not change whether a 200-batch fits, so it is a cost, not a
-    ///      wall, and it was not worth a wrong marker. What DOES survive is the
+    ///      gas ceiling is a live constraint". Measured, rather than asserted -
+    ///      and the word is now attached to numbers that were actually measured,
+    ///      which the first version of this paragraph got wrong: it quoted the
+    ///      420,000 / +2.60% ARITHMETIC ESTIMATE, the very figure the fix report
+    ///      records as 6.6% low, under the words "measured, rather than
+    ///      asserted". Two cases, both measured, both asserted in tests:
+    ///
+    ///        * 200 COLD EOAs - the cheapest recipient this function can have -
+    ///          16,156,573 -> 16,606,195 gas, +449,622, **+2.783%**, taking a
+    ///          full batch from 53.86% to 55.35% of Arc's 30M block limit.
+    ///          {ArgusBatchGasProbeTest}.
+    ///        * THE REACHABLE CEILING - 200 contract recipients that each burn
+    ///          the whole 30,000-gas stipend, each carrying a live marker, every
+    ///          account re-cooled - 16,755,717 -> 18,114,739 gas, +1,359,022,
+    ///          **+8.111%**, 55.85% -> **60.38%** of a block.
+    ///          {ArgusBatchGasCeilingTest}.
+    ///
+    ///      It does not change whether a 200-batch fits - `MAX_BATCH` is 200 and
+    ///      the measured cliff is 345 holders, so the margin at the ceiling is
+    ///      1.65x - so it is a cost, not a wall, and it was not worth a wrong
+    ///      marker. What DOES survive is the
     ///      other half: {_withdrawFor}'s FAILURE branch must still write nothing.
     ///      A stipend failure is routine for any contract with a non-trivial
     ///      `receive()` and is evidence of nothing at all - a permissionless
@@ -1062,17 +1099,29 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         }
 
         // A payout to the holder's OWN address succeeded at a 30,000-gas
-        // stipend. That is STRICTLY STRONGER evidence of payability than the
-        // full-gas probe the marker is set by: anything payable at 30k is
-        // payable at full gas. This path staying silent while
-        // {reclaimStranded}'s cleared was the least defensible part of the
-        // defect, since this is the only path that runs unattended.
+        // stipend. That is direct evidence against what the marker asserts -
+        // "could not be reached by ANY route" - because this WAS a route and it
+        // worked. This path staying silent while {reclaimStranded}'s cleared was
+        // the least defensible part of the defect, since this is the only path
+        // that runs unattended.
         //
-        // The cost is one cold `SLOAD` per paid holder, measured at +2.60% on a
-        // full 200-holder batch - see the `strandedSince` natspec. AFTER the
-        // send, never before: this function does not revert on failure, so a
-        // pre-call clear would survive one. {_clearStranded} carries that
-        // argument in full.
+        // IT IS NOT EVIDENCE THAT A FULL-GAS PAYOUT WOULD SUCCEED. This comment
+        // used to say "anything payable at 30k is payable at full gas", making
+        // the stipend STRICTLY STRONGER evidence than the full-gas probe. That
+        // is a false universal and an independent audit constructed the
+        // counter-example: a `receive()` that reverts above a gas threshold is
+        // payable at the stipend and unpayable at full gas, so for that holder
+        // the stipend is strictly WEAKER evidence. Reproduced and run in
+        // `test_f6_aHolderPayableAtTheStipendCanBeUnpayableAtFullGas`. The clear
+        // does not need the stronger claim, and it no longer makes it.
+        //
+        // The cost is one cold `SLOAD` per paid holder - +2.783% on a 200-holder
+        // batch of cold EOAs, measured, not projected - plus an `SSTORE` and a
+        // `LOG2` on the holders that actually carry a marker, measured at 4,541
+        // gas each on a clean cold slot, which at 200 of them is the +8.111%
+        // ceiling in the `strandedSince` natspec. AFTER the send, never before:
+        // this function does not revert on failure, so a pre-call clear would
+        // survive one. {_clearStranded} carries that argument in full.
         _clearStranded(user, CLEAR_PAID_OWN_ADDRESS);
 
         emit Claimed(user, msg.sender, amountNative18);

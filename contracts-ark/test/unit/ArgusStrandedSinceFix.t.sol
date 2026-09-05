@@ -726,4 +726,198 @@ contract ArgusStrandedSinceFixTest is Test {
         assertEq(tracker.strandedSince(address(r)), 0, "the marker survived a re-entrant claim");
         assertEq(tracker.withdrawableDividendOf(alice), 100 ether, "another holder was touched");
     }
+
+    /*//////////////////////////////////////////////////////////////////////
+        GROUP 1b - THE ENUMERATION.
+
+        The test above is a HARDCODED LIST. It fails when a listed path
+        regresses and it has no mechanism by which an EIGHTH path could enter
+        its field of view - an independent audit of this commit constructed a
+        `claimAll` shaped exactly like {claim} with its clear omitted and got
+        419/419 green with the original defect fully restored. The two tests
+        below are what make the completeness sentence in the `strandedSince`
+        natspec true rather than aspirational: they fail on an ADDITION.
+    //////////////////////////////////////////////////////////////////////*/
+
+    /// @dev THE PINNED EXTERNAL SURFACE. Every externally callable signature of
+    ///      {ArgusDividendTracker}, with `true` where the function can END the
+    ///      condition `strandedSince` asserts - i.e. it can move value to the
+    ///      holder's OWN address, or it can demonstrate the holder made an
+    ///      outbound call. The six `true` rows are exactly the six payout exits
+    ///      the behavioural test above drives (paths 1-6; path 7, the fold,
+    ///      shares `reclaimStranded`'s selector).
+    function _pinnedSurface() internal pure returns (string[] memory sigs, bool[] memory endsCondition) {
+        sigs = new string[](37);
+        endsCondition = new bool[](37);
+        uint256 i;
+        // -- can end the condition -------------------------------------------
+        sigs[i] = "claim(address)";                       endsCondition[i++] = true;
+        sigs[i] = "claimTo(address)";                     endsCondition[i++] = true;
+        sigs[i] = "withdrawDividends()";                  endsCondition[i++] = true;
+        sigs[i] = "withdrawDividendsFor(address)";        endsCondition[i++] = true;
+        sigs[i] = "distributeDividend(address[])";        endsCondition[i++] = true;
+        sigs[i] = "reclaimStranded(address)";             endsCondition[i++] = true;
+        // -- cannot: moves no value to a holder's own address ------------------
+        sigs[i] = "deposit()";                            endsCondition[i++] = false;
+        sigs[i] = "flushBank()";                          endsCondition[i++] = false;
+        sigs[i] = "initialize(address,address,uint96)";   endsCondition[i++] = false;
+        sigs[i] = "setShare(address,uint256)";            endsCondition[i++] = false;
+        sigs[i] = "syncPool()";                           endsCondition[i++] = false;
+        // -- views and constants ----------------------------------------------
+        sigs[i] = "CLEAR_CALLER_COULD_CALL()";            endsCondition[i++] = false;
+        sigs[i] = "CLEAR_PAID_OWN_ADDRESS()";             endsCondition[i++] = false;
+        sigs[i] = "CLEAR_REDISTRIBUTED()";                endsCondition[i++] = false;
+        sigs[i] = "HELD_FLUSH_MAX_WAIT()";                endsCondition[i++] = false;
+        sigs[i] = "HELD_FLUSH_MIN_SHARE_BPS()";           endsCondition[i++] = false;
+        sigs[i] = "MAX_BATCH()";                          endsCondition[i++] = false;
+        sigs[i] = "MAX_MINIMUM_SHARE_BPS()";              endsCondition[i++] = false;
+        sigs[i] = "STRANDED_GRACE()";                     endsCondition[i++] = false;
+        sigs[i] = "accPerShareX128()";                    endsCondition[i++] = false;
+        sigs[i] = "heldNative18()";                       endsCondition[i++] = false;
+        sigs[i] = "heldSince()";                          endsCondition[i++] = false;
+        sigs[i] = "isExcluded(address)";                  endsCondition[i++] = false;
+        sigs[i] = "mainPool()";                           endsCondition[i++] = false;
+        sigs[i] = "minimumShareBalance()";                endsCondition[i++] = false;
+        sigs[i] = "pending(address)";                     endsCondition[i++] = false;
+        sigs[i] = "rewardDebtX128Of(address)";            endsCondition[i++] = false;
+        sigs[i] = "shareOf(address)";                     endsCondition[i++] = false;
+        sigs[i] = "strandedSince(address)";               endsCondition[i++] = false;
+        sigs[i] = "taxProcessor()";                       endsCondition[i++] = false;
+        sigs[i] = "token()";                              endsCondition[i++] = false;
+        sigs[i] = "totalDepositedNative18()";             endsCondition[i++] = false;
+        sigs[i] = "totalPaidNative18()";                  endsCondition[i++] = false;
+        sigs[i] = "totalShares()";                        endsCondition[i++] = false;
+        sigs[i] = "totalSupplyCache()";                   endsCondition[i++] = false;
+        sigs[i] = "unfundedNative18()";                   endsCondition[i++] = false;
+        sigs[i] = "withdrawableDividendOf(address)";      endsCondition[i++] = false;
+        assertEqUint(i, 37);
+    }
+
+    function _eq(string memory a, string memory b) private pure returns (bool) {
+        return keccak256(bytes(a)) == keccak256(bytes(b));
+    }
+
+    function _has(string[] memory hay, string memory needle) private pure returns (bool) {
+        for (uint256 i; i < hay.length; ++i) if (_eq(hay[i], needle)) return true;
+        return false;
+    }
+
+    /// THE FIRST HALF OF THE COMPLETENESS CLAIM. Reads the COMPILED ARTIFACT -
+    /// not the source, not a name list maintained by hand alongside one - and
+    /// asserts the set of externally callable signatures is exactly the pinned
+    /// table above. A function ADDED to this contract fails here, whether or not
+    /// it pays anybody, until somebody classifies it. That is the point: the
+    /// question "can this new function end the stranded condition?" is asked
+    /// mechanically at the moment the function appears, rather than trusted to a
+    /// comment nobody re-reads.
+    ///
+    /// It fires on additions that are harmless (a new view). That noise is the
+    /// price of firing on the one that is not, and it is a one-line entry to
+    /// clear.
+    function test_fix_docstring_theExternalSurfaceIsCensused() public view {
+        string memory artifact = vm.readFile("out/ArgusDividendTracker.sol/ArgusDividendTracker.json");
+        string[] memory live = vm.parseJsonKeys(artifact, ".methodIdentifiers");
+        (string[] memory pinned, bool[] memory ends) = _pinnedSurface();
+
+        for (uint256 i; i < live.length; ++i) {
+            assertTrue(
+                _has(pinned, live[i]),
+                string.concat(
+                    "an EXTERNAL FUNCTION WAS ADDED and is not classified: ",
+                    live[i],
+                    " - add it to _pinnedSurface() and say whether it can end the stranded condition"
+                )
+            );
+        }
+        for (uint256 i; i < pinned.length; ++i) {
+            assertTrue(
+                _has(live, pinned[i]),
+                string.concat("a pinned external function has been removed or renamed: ", pinned[i])
+            );
+        }
+        assertEq(live.length, pinned.length, "external surface size changed");
+
+        // The `true` rows are exactly the six the behavioural test drives.
+        uint256 payoutExits;
+        for (uint256 i; i < ends.length; ++i) if (ends[i]) ++payoutExits;
+        assertEq(payoutExits, 6, "the payout-exit classification moved without the enumeration moving");
+    }
+
+    /// THE SECOND HALF. The census above is blind to a payout added INSIDE an
+    /// existing function, because that changes no selector. This reads
+    /// `src/ArgusDividendTracker.sol` and asserts a property of the file: every
+    /// function that makes an OUTBOUND VALUE CALL also calls {_clearStranded}.
+    /// Four call sites, in `claim`, `claimTo`, `reclaimStranded` and
+    /// `_withdrawFor` - two high-level, two in assembly, which is why this
+    /// matches both forms rather than only `.call{value:`.
+    ///
+    /// WHAT IT DOES NOT CATCH, stated rather than papered over: a SECOND value
+    /// call added inside a function that already clears, and a value transfer
+    /// written in a form that is neither `.call{value:` nor an assembly
+    /// `call(...)`. The second is closed below by asserting the alternatives
+    /// are absent from the file entirely; the first is the residual.
+    function test_fix_docstring_everyValueBearingCallSiteAlsoClears() public view {
+        string[] memory lines = vm.split(vm.readFile("src/ArgusDividendTracker.sol"), "\n");
+
+        string[] memory fnWithValueCall = new string[](16);
+        uint256 nValueFns;
+        uint256 nValueSites;
+        string[] memory fnWithClear = new string[](16);
+        uint256 nClearFns;
+        string memory current = "<file scope>";
+
+        for (uint256 i; i < lines.length; ++i) {
+            string memory line = lines[i];
+            if (_isCommentLine(line)) continue;
+            if (vm.contains(line, "function ")) current = _functionName(line);
+
+            // No other value-moving form may appear at all.
+            assertFalse(vm.contains(line, ".transfer("), "a `.transfer(` appeared - this scan does not model it");
+            assertFalse(vm.contains(line, ".send("), "a `.send(` appeared - this scan does not model it");
+            assertFalse(vm.contains(line, "delegatecall"), "a delegatecall appeared - this scan does not model it");
+            assertFalse(vm.contains(line, "selfdestruct"), "a selfdestruct appeared - this scan does not model it");
+
+            if (vm.contains(line, ".call{value:") || vm.contains(line, ":= call(")) {
+                ++nValueSites;
+                if (!_has(fnWithValueCall, current)) fnWithValueCall[nValueFns++] = current;
+            }
+            if (vm.contains(line, "_clearStranded(") && !vm.contains(line, "function _clearStranded")) {
+                if (!_has(fnWithClear, current)) fnWithClear[nClearFns++] = current;
+            }
+        }
+
+        // THE PROPERTY FIRST, the counts second: the counts are a tripwire, the
+        // property is the thing being asserted, and a failure should say which.
+        for (uint256 i; i < nValueFns; ++i) {
+            assertTrue(
+                _has(fnWithClear, fnWithValueCall[i]),
+                string.concat(
+                    "`", fnWithValueCall[i], "` makes an outbound VALUE CALL and never calls _clearStranded"
+                )
+            );
+        }
+        assertEq(nValueSites, 4, "the number of outbound value-call sites in this file changed");
+        assertEq(nValueFns, 4, "the number of functions making an outbound value call changed");
+    }
+
+    function _isCommentLine(string memory line) private pure returns (bool) {
+        bytes memory b = bytes(line);
+        uint256 i;
+        while (i < b.length && (b[i] == 0x20 || b[i] == 0x09)) ++i;
+        if (i + 1 >= b.length) return false;
+        if (b[i] == "/" && (b[i + 1] == "/" || b[i + 1] == "*")) return true;
+        if (b[i] == "*") return true;
+        return false;
+    }
+
+    /// @dev The identifier between `function ` and the following `(`.
+    function _functionName(string memory line) private pure returns (string memory) {
+        uint256 start = vm.indexOf(line, "function ") + 9;
+        bytes memory b = bytes(line);
+        uint256 end = start;
+        while (end < b.length && b[end] != "(") ++end;
+        bytes memory out = new bytes(end - start);
+        for (uint256 i; i < out.length; ++i) out[i] = b[start + i];
+        return string(out);
+    }
 }

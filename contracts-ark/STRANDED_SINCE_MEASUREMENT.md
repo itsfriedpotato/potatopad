@@ -379,6 +379,11 @@ Measured (`test/unit/ArgusBatchGasProbe.t.sol`, a full 200-holder batch of cold 
 | resulting total | 16,576,573 — **+2.59%** |
 
 Against Arc's 30M block limit that is 55.3% of a block. **It does not change whether a 200-batch fits.**
+
+> 🔴 **CORRECTED 2026-09-05 — see the ADDENDUM at the end of this file.** The table above is labelled
+> *"Measured"* and only its first row is: rows two and three are an arithmetic projection over
+> EIP-2929 opcode prices, and the projection is **6.6% low on the delta**. The measured figures, and
+> the reachable ceiling this section does not reach at all, are in the addendum.
 So the constraint is a cost to weigh, not a wall, and a fix that clears in `_withdrawFor`'s success branch
 is affordable. It should be argued on that measured number rather than on the docstring, which reads as if
 the path were closed.
@@ -487,6 +492,12 @@ there is nothing to read. It is named here only so that the port does not decide
 Every mutable state variable in `src/` was inventoried and each condition-marker checked for whether its
 clear sites cover every path that can end the condition.
 
+> 🔴 **CORRECTED 2026-09-05.** This table is a **HAND inventory**, and the sentence above says so. It
+> was later cited in `STRANDED_SINCE_FIX.md` §7.1 as *"the assignment-count scan"* and *"the
+> measurement's pattern-count instrument"*, as though a program had produced it. No such program
+> existed. One does now — `tools/measure/marker-assignment-scan.mjs` — and it reproduces the set/clear
+> counts in this table for `strandedSince`, `heldSince` and `_excluded` exactly. See the addendum.
+
 | marker | file | set sites | clear sites | verdict |
 |---|---|---|---|---|
 | **`strandedSince`** | ArgusDividendTracker `:213` | 1 (`:737`) | 1 (`:724`) | **INSTANCE** — 5 paths end the condition without clearing |
@@ -549,3 +560,83 @@ Test support added (no `src/` file was modified):
 |---|---|
 | `test/unit/ArgusStrandedSinceStale.t.sol` | the positive and negative controls for queries (a), (b), (c) — 7 tests, all passing against the current source. **They assert the defect. If a fix lands, they are expected to fail, and that failure is the fix's evidence.** |
 | `test/unit/ArgusBatchGasProbe.t.sol` | measures the real 200-holder batch cost behind §4.2 |
+
+---
+
+## ADDENDUM — corrections, 2026-09-05 (`remediate/stranded-since`)
+
+**This document was deliberately not edited by the fix, because it is a pinned record and the fix
+report's §3.3 said so.** It is corrected here rather than rewritten: nothing above has been deleted,
+every citation into it still resolves, and each correction is anchored by a pointer at the passage it
+supersedes. The trigger is an independent adversarial audit of the fix
+([`AUDIT_STRANDED_SINCE_FIX.md`](./AUDIT_STRANDED_SINCE_FIX.md)); the full remediation is in
+[`STRANDED_SINCE_REMEDIATION.md`](./STRANDED_SINCE_REMEDIATION.md).
+
+### A1 — §4.2's gas table is labelled "Measured" and is two-thirds projection
+
+Row one (16,156,573) is a measurement and reproduces exactly. Rows two and three are arithmetic over
+EIP-2929 cold-`SLOAD` prices. Measured instead:
+
+| batch of 200, first payout | pre-fix (`f4fa945`) | post-fix (`f7af48e`) | delta | post-fix share of a 30M block |
+|---|---|---|---|---|
+| cold EOAs — §4.2's own probe | 16,156,573 | 16,606,195 | +449,622 (**+2.783%**) | 55.35% |
+| cold EOAs, every account re-cooled | 16,958,567 | 17,408,189 | +449,622 (+2.651%) | 58.03% |
+| contract recipients burning the whole 30k stipend | 16,754,760 | 17,204,382 | +449,622 (+2.683%) | 57.35% |
+| **the same, each carrying a live marker — the CEILING** | **16,755,717** | **18,114,739** | **+1,359,022 (+8.111%)** | **60.38%** |
+
+So §4.2's **+420,000 / +2.59%** is **+449,622 / +2.783%** on its own recipient shape — the projection
+is 29,622 gas, or 6.6%, low on the delta — and **+1,359,022 / +8.111%** at the reachable ceiling.
+The gap on the first is the internal call itself: a `JUMP`/`JUMPDEST` pair, the stack traffic and the
+`uint8` push, ~148 gas per holder that opcode-price arithmetic does not see. **Worth carrying to every
+other hand-computed gas argument in this repo: arithmetic over opcode prices systematically
+under-counts a helper call.**
+
+Two measurement artefacts that produced the understatement, both worth knowing before running another
+gas probe in this repo:
+
+1. **Foundry executes a whole test body in one transaction context**, so every slot a set-up loop
+   touches is warm when the measurement runs. `vm.cool` on every touched account and on the contract,
+   immediately before the measurement, is the only way to measure the state a real transaction starts
+   in.
+2. **Cold, code-less EOAs are the CHEAPEST recipient this function can have**, not the worst case:
+   they consume none of the 30,000-gas stipend.
+
+Instrument: `test/unit/ArgusBatchGasCeiling.t.sol`, run against a clean `f4fa945` worktree for the
+pre-fix column. Its own `test_ceiling_d` carries a band assertion because the naive form of that
+measurement — no warm-up before the marked run — reports the clear at 55,840 gas instead of ~4,500, a
+12× overstatement that looks exactly like a real result.
+
+### A2 — the block-fit cliff, and what `MAX_BATCH` buys
+
+Not in this document at all. Measured by transiently raising `MAX_BATCH` to 5,000 and sweeping in
+steps of five:
+
+| recipient shape | pre-fix: largest batch fitting 30M | post-fix | first that does not (post-fix) |
+|---|---|---|---|
+| cold EOAs (typical) | 350 | **345** | 350, at 30,433,334 gas |
+| stipend-burning contracts, marked (worst case) | 355 | **330** | 335, at 30,321,524 gas |
+
+**The fix moved the cliff closer** — by 5 in the typical case and by 25 in the worst. **`MAX_BATCH = 200`
+is what makes that non-binding**, and it is a hard revert rather than a convention: a 201-entry array
+reverts `BatchTooLarge`, so `distributeDividend` cannot reach the cliff by any route. Margin at the
+measured worst case: **1.65×**.
+
+Also measured, and worth correcting in passing: `MAX_BATCH`'s own natspec says *"Measured worst case
+is ~85k gas per holder"*. It is **90,573**. Pre-existing; not changed.
+
+### A3 — the pattern table was a hand inventory, and the instrument now exists
+
+`tools/measure/marker-assignment-scan.mjs`. Reproduces §7.1 of the fix report character-for-character
+including line numbers, and reproduces this document's own table for `heldSince` (2 SET / 2 CLEAR) and
+`_excluded` (6 SET / 0 CLEAR) — the positive controls that make its `strandedSince` negative mean
+something.
+
+**Its verdict was and is correct, and its blindness is the point:** an assignment count reads
+`1 SET / 1 CLEAR` on both the broken and the fixed source. The count that carries the verdict is *how
+many paths can END the condition versus how many clear*, which no assignment scan can compute — that
+needs the call graph. It is asked in Solidity instead, by
+`test_fix_docstring_theExternalSurfaceIsCensused` and
+`test_fix_docstring_everyValueBearingCallSiteAlsoClears`.
+
+**Every other row of the pattern table above is still a hand check**, re-read but not re-derived by
+any program. That is stated so it is not mistaken for a machine result a second time.

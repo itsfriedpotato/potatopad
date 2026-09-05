@@ -266,8 +266,17 @@ contract ArgusStrandedSinceStaleTest is Test {
     /// `redistributed == 100 ether`, `isExcluded == true`, `shareOf == 0` and
     /// alice credited with the balance.
     ///
-    /// The driving sequence below is byte-for-byte the one that produced that,
-    /// down to the 31-day warp. Only the expectations changed.
+    /// The driving sequence below is the one that produced that, down to the
+    /// 31-day warp, with ONE difference: the original ended with a trailing
+    /// `_share(v, 100e18); assertEq(shareOf, 0, "exclusion was not permanent")`
+    /// pair, which is meaningless once the holder is not folded, and it was
+    /// removed. So "byte-for-byte unchanged" is not true of this test and the
+    /// fix report should not have said it of all five - see
+    /// contracts-ark/STRANDED_SINCE_REMEDIATION.md, F-7. The deleted assertion
+    /// is not orphaned coverage: `test_theMarkerNoLongerSurvivesRedistribution`
+    /// in this file pushes a fresh share after a fold and asserts
+    /// `withdrawableDividendOf == 0`, which is non-zero if the share is
+    /// restored.
     function test_queryC_afterTheFix_aPaidHolderIsNotFoldedByOneLaterFailure() public {
         Vault v = new Vault();
         _share(address(v), 100e18);
