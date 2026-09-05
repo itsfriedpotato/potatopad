@@ -148,6 +148,10 @@ export type PadStats = {
   burnedValueUsdc6: bigint | null;
   /// Null when the walk could not be completed. Never a partial.
   window: WindowTotals | null;
+  /// The same figures since PAD_GENESIS_BLOCK. Folded from the SAME swaps as
+  /// `window` above, so the two can never disagree about a trade they both saw,
+  /// and both go null together for the same reason.
+  allTime: WindowTotals | null;
   /// Hours the window covers, so a label states the window rather than
   /// hardcoding a number that could drift away from the constant below.
   windowHours: number;
@@ -177,6 +181,33 @@ const MAX_PAGES = Number(WINDOW_BLOCKS / PAGE_BLOCKS) + 4;
 /// candles route: rpc.arc-scan.org returns most of a fan-out bad at concurrency
 /// eight, and the tenths of a second above three are not tenths anyone waits on.
 const PAGE_CONCURRENCY = 3;
+
+/// The block the pad began at, and the floor for every ALL-TIME figure.
+///
+/// MEASURED, not assumed: a binary search on `eth_getCode` for the first
+/// Argus token, 0xeCe5...cb3c, puts its deployment at exactly this block. No
+/// launch pool can predate the first launch, so nothing this page counts exists
+/// below it.
+///
+/// A CONSTANT RATHER THAN A LOOKUP because the alternatives are worse. Deriving
+/// it per render is ~25 `eth_getCode` calls per pool to re-learn a number that
+/// cannot change, and walking back "until the logs stop" cannot tell a pool that
+/// has not been created yet from one that simply had a quiet week.
+///
+/// THE COST GROWS WITH THE PAD'S AGE, and that is the honest limit on these two
+/// figures. Arc mines ~170,000 blocks a day, so the all-time span lengthens by
+/// about 19 pages a day: 61 pages at the time of writing, ~570 after a month.
+/// The page cache carries most of it - a page below the reorg margin is SEALED
+/// and never re-fetched - so the growth is paid once per process rather than per
+/// render, and ALLTIME_MAX_PAGES below is the point at which this page stops
+/// claiming an all-time figure instead of quietly walking a shorter one.
+const PAD_GENESIS_BLOCK = 18_819_901n;
+
+/// Roughly 100 days of Arc at the measured cadence. Past this the all-time
+/// figures go null and say so, which is the same refusal the 24h window makes
+/// when its own ceiling is hit - a shorter walk under an "all-time" label is
+/// exactly the wrong-but-plausible number this file exists to avoid.
+const ALLTIME_MAX_PAGES = 2_000;
 
 /// Blocks behind head before a page is immutable and cacheable forever. The page
 /// containing head is still being written, so it is re-read on a short TTL.
@@ -439,13 +470,23 @@ async function readBalances(
   return {liquidityUsdc6, burnedValueUsdc6};
 }
 
-/// Walk every launch pool's Swap logs over the last WINDOW_HOURS.
+/// Walk every launch pool's Swap logs, and hand back the swaps rather than a
+/// total.
+///
+/// ONE WALK, TWO ANSWERS. The 24-hour pages are a strict subset of the all-time
+/// pages, so walking to `PAD_GENESIS_BLOCK` once and folding the result twice
+/// costs exactly what the all-time figure costs and makes the 24h figure free.
+/// Fetching them separately would re-request the last day's pages for the second
+/// answer, and `foldWindow` is pure and takes its own cutoff precisely so it can
+/// be run more than once over one set of swaps.
 ///
 /// Returns null on ANY page failure rather than partial totals. Figures missing
-/// one page of twenty are not "approximately right", they are smaller numbers
+/// one page of sixty are not "approximately right", they are smaller numbers
 /// rendered with exactly the confidence of correct ones, and nothing on screen
 /// could tell a reader which of the two they are looking at.
-async function readWindow(entries: BoardEntry[]): Promise<WindowTotals | null> {
+async function readSwaps(
+  entries: BoardEntry[]
+): Promise<{swaps: WindowSwap[]; head: {block: bigint; tsSec: number}} | null> {
   /// Orientation comes from the Portal's own launch record rather than from
   /// sorting the addresses ourselves. Both answers agree today - USDC's 0x3600
   /// view sorts below ARGUS, and the launch says tokenIsToken0 false - but one
@@ -459,7 +500,7 @@ async function readWindow(entries: BoardEntry[]): Promise<WindowTotals | null> {
     address.set(pool, e.pool);
   }
   const wanted = [...orientation.keys()];
-  if (wanted.length === 0) return {volumeUsdc6: 0n, swapCount: 0};
+  if (wanted.length === 0) return {swaps: [], head: {block: 0n, tsSec: 0}};
 
   let head: {block: bigint; tsSec: number};
   try {
@@ -472,8 +513,10 @@ async function readWindow(entries: BoardEntry[]): Promise<WindowTotals | null> {
     return null;
   }
 
-  const floorBlock = head.block > WINDOW_BLOCKS ? head.block - WINDOW_BLOCKS : 0n;
-  const cutoffSec = head.tsSec - WINDOW_HOURS * 3_600;
+  // THE FLOOR IS THE PAD'S GENESIS, not 24 hours back. See readSwaps' header:
+  // the day's pages are inside this span, so the shorter figure costs nothing
+  // extra once this walk has run.
+  const floorBlock = PAD_GENESIS_BLOCK;
 
   // The window's pages, on the absolute grid rather than relative to head, so
   // the span is one more than the window divides into.
@@ -486,7 +529,7 @@ async function readWindow(entries: BoardEntry[]): Promise<WindowTotals | null> {
   // "24h" - the one wrong-but-plausible answer this file refuses everywhere
   // else. MAX_PAGES is derived from the window, so this cannot fire at the
   // constants above; it is here so that a bug in that derivation fails loudly.
-  if (topPage - lowPage + 1n > BigInt(MAX_PAGES)) return null;
+  if (topPage - lowPage + 1n > BigInt(ALLTIME_MAX_PAGES)) return null;
 
   const pages: bigint[] = [];
   for (let p = topPage; p >= lowPage; p--) pages.push(p);
@@ -549,7 +592,7 @@ async function readWindow(entries: BoardEntry[]): Promise<WindowTotals | null> {
   );
   if (failed) return null;
 
-  return foldWindow(collected, cutoffSec, floorBlock);
+  return {swaps: collected, head};
 }
 
 /// Everything /stats renders, or null when the board itself is unreadable.
@@ -576,15 +619,32 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // answer, which would take every window figure down with it.
   const live = rows.filter((e) => !/^0x0{40}$/i.test(e.pool));
 
-  const [balances, window] = await Promise.all([
+  const [balances, walked] = await Promise.all([
     // Pools for the liquidity, every ROW for the burn, and the second of those
     // is the market cap's own list. See `readBalances`.
     readBalances(
       live.map((e) => e.pool),
       rows
     ),
-    readWindow(live),
+    readSwaps(live),
   ]);
+
+  // ONE WALK, FOLDED TWICE. `foldWindow` is pure and takes its own cutoff, so
+  // the day and the whole history come out of the same array of swaps rather
+  // than out of two requests for overlapping pages.
+  //
+  // A cutoff of 0 and a floor of 0 mean "keep everything", which is exactly
+  // right here: the walk's own floor already IS the pad's genesis, so nothing
+  // older than the pad can be in this array to let through.
+  const window =
+    walked === null
+      ? null
+      : foldWindow(
+          walked.swaps,
+          walked.head.tsSec - WINDOW_HOURS * 3_600,
+          walked.head.block > WINDOW_BLOCKS ? walked.head.block - WINDOW_BLOCKS : 0n
+        );
+  const allTime = walked === null ? null : foldWindow(walked.swaps, 0, 0n);
 
   return {
     tokensLaunched: rows.length,
@@ -593,6 +653,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     liquidityUsdc6: balances.liquidityUsdc6,
     burnedValueUsdc6: balances.burnedValueUsdc6,
     window,
+    allTime,
     windowHours: WINDOW_HOURS,
   };
 });
@@ -650,17 +711,16 @@ export function padFigures(stats: PadStats): Figure[] {
   const usd = (v: bigint | null) => (v === null ? null : formatCompactUsd(v));
   const count = (v: number | null) => (v === null ? null : v.toLocaleString("en-US"));
   const w = stats.window;
+  const a = stats.allTime;
 
   return [
-    {
-      // "Liquidity", not "liquidity locked". This is the pools' USDC balance,
-      // which includes any position a third party added and any fees not yet
-      // collected, while the Portal's locker holds only the launch position.
-      label: "Liquidity",
-      known: usd(stats.liquidityUsdc6),
-      hint: "USDC the launch pools hold. Not the same as locked.",
-      empty: !stats.liquidityUsdc6,
-    },
+    // LIQUIDITY IS GONE FROM THIS PAGE, deliberately. It was the pools' USDC
+    // balance, which is not the thing its label made people expect: it counts
+    // any position a third party minted and any uncollected fees, while the
+    // locked launch position is only part of it. The hint said "Not the same as
+    // locked", which is an admission that the figure answers a question nobody
+    // came to this page with. Per-pool liquidity is still on each token page,
+    // where it is about one pool and cannot be read as a pad-wide lock.
     {
       label: "Coins launched",
       known: count(stats.tokensLaunched),
@@ -723,6 +783,27 @@ export function padFigures(stats: PadStats): Figure[] {
       // which is why counting them would be counting contracts.
       hint: "Swap events, not people. On Arc the caller is usually a router.",
       empty: !w?.swapCount,
+    },
+    // THE ALL-TIME PAIR, and they sit last because they are the figures a
+    // reader checks second. Both are folded from the same swaps as the two
+    // windows above, so a trade counted in the day is counted here too and the
+    // pair can never contradict each other.
+    //
+    // "Since the first launch" rather than "all time" in the hint, because
+    // all-time is only true of the pad and a reader could take it for all-time
+    // on the token, which predates nothing. The floor is PAD_GENESIS_BLOCK,
+    // which is measured - see that constant.
+    {
+      label: "Volume, all time",
+      known: usd(a ? a.volumeUsdc6 : null),
+      hint: "Both sides of every swap, on the USDC leg, since the first launch.",
+      empty: !a?.volumeUsdc6,
+    },
+    {
+      label: "Swaps, all time",
+      known: count(a ? a.swapCount : null),
+      hint: "Every swap the launch pools have seen, on the same counting as above.",
+      empty: !a?.swapCount,
     },
   ];
 }

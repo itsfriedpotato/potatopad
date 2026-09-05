@@ -160,6 +160,7 @@ describe("what the page is willing to say", () => {
     liquidityUsdc6: 0n,
     burnedValueUsdc6: 0n,
     window: {volumeUsdc6: 0n, swapCount: 0},
+    allTime: {volumeUsdc6: 0n, swapCount: 0},
     windowHours: 24,
     ...over,
   });
@@ -192,10 +193,12 @@ describe("what the page is willing to say", () => {
     // The line this page was written to hold. `?? 0` here would print $0 and
     // claim the pad has never traded, which is a claim, and a failed walk is
     // not evidence for it.
-    const s = stats({tokensLaunched: 1, liquidityUsdc6: null, window: null});
-    assert.equal(find(s, "Liquidity")?.known, null);
+    const s = stats({tokensLaunched: 1, burnedValueUsdc6: null, window: null, allTime: null});
+    assert.equal(find(s, "Burned")?.known, null);
     assert.equal(find(s, "Volume, 24h")?.known, null);
     assert.equal(find(s, "Swaps, 24h")?.known, null);
+    assert.equal(find(s, "Volume, all time")?.known, null);
+    assert.equal(find(s, "Swaps, all time")?.known, null);
     assert.equal(find(s, "Coins launched")?.known, "1");
   });
 
@@ -209,16 +212,30 @@ describe("what the page is willing to say", () => {
     assert.deepEqual(windowed.map((x) => x.known), [null, null]);
   });
 
-  it("prints $0 for a liquidity that really IS zero", () => {
-    // An Argus launch opens single-sided, so a new pool holds no dollars at
-    // all. That zero is the truth about it and is not the same as an unread one.
-    assert.equal(find(stats({tokensLaunched: 1}), "Liquidity")?.known, "$0");
+  it("prints $0 for a figure that really IS zero", () => {
+    // An Argus launch that has never traded really has burned nothing, and that
+    // zero is the truth about it rather than an unread one. This used to assert
+    // it of Liquidity, which is no longer on the page - see padFigures.
+    assert.equal(find(stats({tokensLaunched: 1}), "Burned")?.known, "$0");
+  });
+
+  it("does not offer a pad-wide liquidity figure", () => {
+    // Removed on purpose rather than lost. It was the pools' USDC balance under
+    // a label readers took for locked liquidity, and its own hint had to say it
+    // was not that. If it ever comes back it needs a label that survives being
+    // read quickly.
+    assert.equal(find(stats({tokensLaunched: 1}), "Liquidity"), undefined);
   });
 
   it("puts the window in every windowed label, so none can read as all-time", () => {
     const labels = padFigures(stats()).map((f) => f.label);
     assert.ok(labels.includes("Volume, 24h"));
     assert.ok(labels.includes("Swaps, 24h"));
+    // The all-time pair must NOT carry the window, for the same reason: a label
+    // reading "Volume, 24h" beside "Volume, all time" is the only way a reader
+    // can tell which is which.
+    assert.ok(labels.includes("Volume, all time"));
+    assert.ok(labels.includes("Swaps, all time"));
     assert.ok(padFigures(stats({windowHours: 6})).map((f) => f.label).includes("Volume, 6h"));
   });
 

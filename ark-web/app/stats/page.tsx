@@ -4,7 +4,7 @@ import Link from "next/link";
 import {nothingToReport, padFigures, readPadStats, type Figure} from "@/lib/padStats";
 
 export const metadata: Metadata = {
-  title: "Stats | Argus",
+  title: "Stats",
   description: "Every figure Argus can read off the chain, and the ones it cannot.",
 };
 
@@ -77,7 +77,12 @@ function StatsBody({figures}: {figures: Figure[]}) {
 
   return (
     <>
-      <dl className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* FOUR ACROSS, because there are eight figures. At three the last row
+          held a single card next to two card-widths of nothing, which reads as
+          a figure that failed to load rather than as the end of the list.
+          Dropping Liquidity and adding the two all-time figures is what made
+          the count divide. */}
+      <dl className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {figures.map((f) => (
           <div key={f.label} className="rounded-card border border-line bg-card p-4">
             {/* text-gold, never gold-lo as ink. gold-lo is #7C3AED in both themes by
