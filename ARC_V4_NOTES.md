@@ -55,9 +55,11 @@ it rather than re-deriving the scale.
 | Live hook (dynamic-fee pool) | `0x9480F26F67329aF712F31C4DF4a5f9B6A92a4880` |
 | Unidentified V4 periphery, 4,135 b | `0xd53fd70ce3ed2f552e9e822d95a80fec15454044` |
 
-**Not found — and this blocks a pad, not just a hook:** **PositionManager**,
-**Permit2**, **StateView**. A launchpad has to mint the LP position, so locate these
-before estimating anything. Their absence is the biggest open risk on the Arc side.
+**PositionManager: `0x6049c9a0e26405C0985f9E3685C87d0aE917f82B`** — found by the v4 fee
+locker work, not by me; I had reported it missing and was wrong. Verified: 23,877 bytes,
+and its `poolManager()` returns the singleton above. **Permit2** and **StateView** are
+still unlocated, but neither blocks minting a position, so the Arc side is no longer
+gated on discovery.
 
 The canonical mainnet V4 addresses (`0x000000000004444c…`, `0x66a9893cC0…`) are **empty
 on Arc** — I wasted a round concluding V4 wasn't here because of it. Do not probe those.
