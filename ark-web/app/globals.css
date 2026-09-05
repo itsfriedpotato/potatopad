@@ -354,6 +354,57 @@ body {
 }
 
 /*
+  The chart draws itself.
+
+  ONE ANIMATION, THREE PARTS, in the order the shape is actually made: the line
+  is drawn left to right, the fill comes up under it, and only then does the
+  latest point announce itself. Played together they read as one gesture; played
+  as three independent fades they would read as a page still loading.
+
+  The dash trick needs a length, and a server-rendered chart has none to give -
+  the browser is the only thing that can measure a path. `pathLength="1"` on the
+  path solves it by DECLARING the length: every path then reports itself as one
+  unit long whatever its real geometry, so `stroke-dasharray: 1` and an offset
+  from 1 to 0 draw a flat line and a jagged one identically, with no JS.
+
+  `both` on every one of these, and it matters more than it looks. Without a
+  backwards fill the line paints complete for one frame before the animation's
+  first keyframe applies, which is a flash of the finished chart followed by it
+  redrawing - worse than no animation at all.
+
+  It plays ONCE, on load, and does not replay on a data update: `router.refresh`
+  patches attributes on the same elements rather than remounting them, and a CSS
+  animation does not restart when an attribute changes. That is the behaviour we
+  want - a chart that redrew itself every twenty seconds would be a toy.
+*/
+@keyframes argus-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes argus-fade-up {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.argus-line {
+  stroke-dasharray: 1;
+  animation: argus-draw 1100ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+.argus-area {
+  animation: argus-fade-up 650ms ease-out 450ms both;
+}
+
+/*
   The chart's live tip.
 
   TWO PARTS, and only the first is decoration. The halo is a second circle
@@ -387,10 +438,16 @@ body {
 .argus-tip-halo {
   transform-box: fill-box;
   transform-origin: center;
-  animation: argus-tip-pulse 2s ease-out infinite;
+  /* Delayed past the draw. A halo pulsing over a line that has not arrived yet
+     is pointing at nothing. */
+  animation: argus-tip-pulse 2s ease-out 1000ms infinite both;
 }
 
 .argus-tip {
+  /* Appears where the line ends, once it has ended. The transition below is a
+     separate concern and survives the animation: it is what makes a LATER
+     reading glide rather than teleport. */
+  animation: argus-fade-up 260ms ease-out 1000ms both;
   transition:
     cx 600ms cubic-bezier(0.22, 1, 0.36, 1),
     cy 600ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -415,7 +472,23 @@ body {
     opacity: 0;
   }
 
+  /* Every one of these has a `both` fill, so cancelling the animation without
+     also restoring the finished state would leave the chart stuck at its FIRST
+     keyframe - an undrawn line and an invisible fill. Asking for less motion
+     must not mean asking for no chart. */
+  .argus-line {
+    animation: none;
+    stroke-dasharray: none;
+  }
+
+  .argus-area {
+    animation: none;
+    opacity: 1;
+  }
+
   .argus-tip {
+    animation: none;
+    opacity: 1;
     transition: none;
   }
 }

@@ -8,6 +8,7 @@ import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
 import {ChartRange} from "./ChartRange";
+import {LiveRefresh} from "@/components/LiveRefresh";
 import {CopyAddress} from "./CopyAddress";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
@@ -733,6 +734,19 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
             own; these do. Delete either and it returns. */}
         <div className="grid min-w-0 gap-6">
           <Card className="min-w-0">
+            {/* Renders nothing, and it is what makes the chart LIVE rather
+                than a snapshot with an animation on it. Every figure on this
+                page - the cap, the price, the chart, the fee pots - is read on
+                the server at render, so without this the page a reader is
+                looking at is however old the tab is. Twenty seconds, paused
+                while the tab is hidden.
+
+                The draw-on animation does NOT replay on these refreshes.
+                `router.refresh` patches attributes on the same elements instead
+                of remounting them, and a CSS animation does not restart when an
+                attribute changes - so the line draws once, on arrival, and
+                afterwards the tip simply glides to each new reading. */}
+            <LiveRefresh seconds={20} />
             <PriceCard read={read} range={range} />
           </Card>
 

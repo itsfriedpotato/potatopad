@@ -608,12 +608,25 @@ export function PriceSeriesChart({
               )} ${H} Z`;
               return (
                 <g key={i}>
-                  <path d={area} fill={`url(#${id}-fill)`} />
+                  {/* The fill comes up UNDER the line rather than with it, so
+                      the shape reads as being drawn and then filled instead of
+                      sliding in as one block. */}
+                  <path d={area} fill={`url(#${id}-fill)`} className="argus-area" />
                   <path
                     d={d}
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="1.5"
+                    className="argus-line"
+                    // pathLength=1 is what makes the draw-on possible at all.
+                    // A dash animation needs the path's LENGTH, which is a
+                    // measurement only the browser can take - and this chart is
+                    // server-rendered, so there is no length to put in the
+                    // markup. Declaring the length as 1 makes every path report
+                    // itself as one unit long whatever its real geometry, so a
+                    // single `stroke-dasharray: 1` in CSS covers a flat line and
+                    // a jagged one identically, with no JS and no measuring.
+                    pathLength={1}
                     vectorEffect="non-scaling-stroke"
                     strokeLinejoin="round"
                     strokeLinecap="round"
