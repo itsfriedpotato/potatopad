@@ -15,7 +15,7 @@ import {strict as assert} from "node:assert";
 import {test} from "node:test";
 import {renderToStaticMarkup} from "react-dom/server";
 import {createElement} from "react";
-import {hasRenderableLogo} from "../components/TokenAvatar";
+import {hasRenderableLogo} from "./logo";
 import {TokenLogoZoom} from "../components/TokenLogoZoom";
 
 /// Deliberately a host that is NOT in TokenAvatar's OPTIMIZED_HOSTS, so the

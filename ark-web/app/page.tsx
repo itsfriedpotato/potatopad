@@ -4,8 +4,9 @@ import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
 import {KingOfTheHill, type KingToken} from "@/components/KingOfTheHill";
 import {launchStage, readBoard, type BoardEntry} from "@/lib/board";
 import {lastBuyLabel, readLastBuys, type LastBuys} from "@/lib/lastTrade";
-import {ProgressBar, boardingLabel} from "@/components/ProgressBar";
+import {boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
+import {hasRenderableLogo, logoMonogram, logoTint} from "@/lib/logo";
 import {pct} from "@/lib/fees";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
@@ -100,268 +101,206 @@ function ChangeValue({bps}: {bps: number}) {
   );
 }
 
-/// What replaces the BOARDING bar once a token has graduated. A full gold bar
-/// beside the seal would say the same thing twice and imply the curve is still
-/// the thing to watch, so the row states where the token trades now instead.
-///
-/// The metrics are ProgressBar's, to the pixel: same two text sizes, same
-/// mb-1.5, same 3px rule where the track was. A graduated card sits in the
-/// same grid row as eight boarding ones and its content has to end level.
-function LeftTheCurveRow() {
-  return (
-    <div>
-      {/* text-gold, never gold-lo as ink. gold-lo is #7C3AED in BOTH themes by
-          design, and on the dark card ground it measures 2.53:1, which fails AA
-          outright at 10px. This label sits in the same slot as ProgressBar's,
-          which was corrected at the same time, so the two card states cannot end
-          up wearing different label colours in the same row of the grid. */}
-      {/* NO "Uniswap v3" opposite. Every graduated launch on this pad is a
-          Uniswap v3 market - there is no other venue to distinguish it from -
-          so the label told a reader nothing they could act on and cost the row
-          its only free slot. justify-between goes with it: a flex container
-          distributing one item is a leftover, not a layout. */}
-      <div className="mb-1.5">
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">Left the curve</span>
-      </div>
-      <div className="h-[3px] rounded-[2px] bg-gold-lo/40" />
-    </div>
-  );
-}
+/// LeftTheCurveRow and ReadyToBondRow lived here and are gone with the card
+/// redesign: the state moved onto the art as a pill and the curve progress
+/// became the strip along its bottom edge, so a row under the money saying the
+/// same thing twice had nothing left to add.  survives them and
+/// is still the one place a percentage becomes words.
 
-/// THE STATE THE BOARD DID NOT HAVE. The price has crossed the bond tick and the
-/// Portal's flag has not been latched, so the curve is finished and the token
-/// has not left it.
-///
-/// It replaces a bar rather than filling one. A full ProgressBar under the word
-/// BOARDING says "nearly there" about a token that is already done, which is the
-/// bug this exists to fix; a solid rule says the travelling is over, and it
-/// borrows LeftTheCurveRow's metrics to the pixel - same two text sizes, same
-/// mb-1.5, same 3px rule - because a card in this state sits in the same grid row
-/// as boarding and graduated ones and its content has to end level with theirs.
-///
-/// The rule is SOLID where LeftTheCurveRow's is /40, which is the one deliberate
-/// difference. A graduated token's curve is history and its rule is a spent
-/// marker; this one is a live threshold that has just been reached, and the
-/// solid fill is the same weight ProgressBar's own fill would have had at 100%.
-///
-/// The right-hand note says anyone can do it because anyone can: `bond()` on the
-/// Portal is permissionless and latches a flag without moving funds. It is
-/// phrased as a fact about the token rather than as an instruction, because most
-/// readers cannot help and a call to action they cannot answer is worse than
-/// silence.
-function ReadyToBondRow() {
-  return (
-    <div>
-      <div className="mb-1.5 flex items-baseline justify-between">
-        <span className="text-[10px] uppercase tracking-[0.09em] text-gold">Ready to bond</span>
-        <span className="text-[11px] text-muted">Anyone can trigger it</span>
-      </div>
-      <div className="h-[3px] rounded-[2px] bg-gold" />
-    </div>
-  );
-}
 
 /// One card. Every value on it is a chain read: market cap and price from the
 /// pool, boarding from where the tick sits between launch and bond, graduated
 /// from the Portal's latched flag. There is no 24h change, because Arc has no
 /// price history to compute one from.
+/// The token's own art, as the card's hero.
+///
+/// THE PICTURE IS THE CARD, and that is the change from a disc beside the
+/// ticker. On a board of memecoins the art is the only thing a creator made and
+/// the fastest thing a reader recognises; as a bullet point in front of a word
+/// it was doing none of that work.
+///
+/// NOT `TokenAvatar`, and the reason is structural rather than stylistic: that
+/// component writes inline pixel width and height, which is exactly right for a
+/// fixed disc in a table row and cannot fill a card that is 269px wide on a
+/// phone and 356px on a desktop. It still owns the DECISIONS - which tint, which
+/// letters, whether a URL is drawable - and those are imported rather than
+/// re-derived, so the two drawings of a logoless token cannot drift apart.
+///
+/// A square, because launch art is square: the form asks for "square, 400px or
+/// larger", so `object-cover` is a safety net for the ones that ignore it rather
+/// than the normal path.
+function CardArt({
+  logo,
+  ticker,
+  address,
+  pill,
+  fillPct,
+}: {
+  logo: string | null;
+  ticker: string;
+  address: string;
+  pill: string;
+  /// How much of the strip along the art's bottom edge is filled, 0-100.
+  fillPct: number;
+}) {
+  const drawable = hasRenderableLogo(logo);
+  return (
+    <div className="relative aspect-square w-full overflow-hidden bg-nav">
+      {drawable ? (
+        // A plain img: the hosts are creator-chosen and mostly outside
+        // next/image's allowlist, and an unoptimized next/image is this with
+        // extra steps. Empty alt because the ticker is printed directly beneath.
+        <img
+          src={logo as string}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        // The monogram, at card scale. About a third of the tokens this board
+        // can show have no art and never will, so this is a steady state rather
+        // than an error - which is why it is a composed panel and not a broken
+        // image icon.
+        <div
+          aria-hidden
+          className="grid h-full w-full place-items-center"
+          style={{background: logoTint(address)}}
+        >
+          <span className="font-display text-[clamp(40px,20vw,72px)] leading-none text-[var(--tint-ink)]">
+            {logoMonogram(ticker)}
+          </span>
+        </div>
+      )}
+
+      {/* The state, over the art, where the eye already is. It replaces the row
+          that used to sit under the money: the same fact, in the place a reader
+          looks first, costing no vertical space.
+
+          LITERAL black and white, not palette tokens, and this is the one place
+          in the file where that is right. Every other surface is themed because
+          the page under it is themed; this one sits on ARTWORK A STRANGER
+          UPLOADED, which is the same pixels in both themes. A themed scrim would
+          take `--page` - near-black in dark, near-WHITE in light - and the
+          light theme would then paint pale text on a pale scrim over an unknown
+          image.
+
+          The first attempt was `bg-ink/75`, and there is no `ink` in this
+          config: the class resolved to nothing, so the pill rendered as grey
+          text directly on the art. Invisible over ARGUS's dark logo, unreadable
+          over ARCASH's white one - which is exactly how a missing Tailwind
+          colour fails, quietly and only on some data. */}
+      <span className="absolute left-2.5 top-2.5 rounded-[4px] bg-black/70 px-2 py-1 text-[10px] uppercase tracking-[0.08em] text-white backdrop-blur-[2px]">
+        {pill}
+      </span>
+
+      {/* Curve progress as a strip along the art's bottom edge, which is what
+          replaces the ProgressBar row. The bar was worth keeping - a percentage
+          says how far, a bar says how far AT A GLANCE - and this keeps the
+          glance while giving the row back. A graduated token fills it. */}
+      <div className="absolute inset-x-0 bottom-0 h-[3px] bg-black/45">
+        <div
+          className="h-full bg-gold"
+          style={{width: `${Math.max(0, Math.min(100, fillPct))}%`}}
+        />
+      </div>
+    </div>
+  );
+}
+
 function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}) {
   const {address, name, symbol: ticker, graduated, logo} = token;
   const stage = launchStage(token);
+  const bps = token.boardingBps ?? 0;
+
+  // ONE derivation for the pill and the strip, so they cannot disagree. The
+  // figure comes from boardingLabel rather than from rounding the percentage:
+  // 99.6 rounds to 100 and then reads as done on a token whose flag is still
+  // false, which is the state $ARCASH was in while the Portal's own bondable()
+  // said no.
+  const pill =
+    stage === "bonded"
+      ? "Left the curve"
+      : stage === "bondable"
+        ? "Ready to bond"
+        : `Boarding ${boardingLabel(bps).text}`;
+  const fillPct = stage === "bonded" || stage === "bondable" ? 100 : bps / 100;
 
   return (
     // The whole card is one link, per the design system: a board of cards that
     // cannot be opened is not a board. The link wraps rather than overlays, so
-    // there is a single tab stop and the accessible name is the card's own
-    // text. It sets no position of its own, so the article stays its own
-    // positioning context.
+    // there is a single tab stop and the accessible name is the card's own text.
     <Link
       href={`/token/${address}`}
       className="block rounded-card focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
     >
+      {/* overflow-hidden and no padding: the art bleeds to the card's own
+          corners, and the padding moves to the block beneath it. A padded card
+          with an inset picture reads as a photograph pinned to a page; a
+          full-bleed one reads as the thing itself. */}
       <article
         className={[
-          "relative rounded-card bg-card p-4 transition-colors duration-[120ms] lg:p-5",
-          graduated
-            ? // The gold border is now the whole of the graduated treatment.
-              "border border-gold"
-            : "border border-line hover:border-gold-lo",
+          "relative overflow-hidden rounded-card bg-card transition-colors duration-[120ms]",
+          graduated ? "border border-gold" : "border border-line hover:border-gold-lo",
         ].join(" ")}
       >
-        {/* NO SEAL. The card already says "Left the curve" in text, in gold, on
-            its own row, so the corner medallion said the same fact a second
-            time in the one spot on the card that had to reserve space for it.
-            Removing it takes three things with it: the sr-only line that
-            existed only because the seal was decorative, the pr-11 that kept
-            long tickers out from under it, and the z-10 above that lifted the
-            whole card over its siblings so the OVERHANG would not be painted
-            over. The row view keeps its "Graduated" pill: that one is a word
-            where there is no other word, which is the opposite case. */}
-        <div className="flex items-center gap-3.5">
-          {/* The token's own art when it has any, and the two-letter monogram
-              disc when it does not. TokenAvatar already owns that fallback,
-              including the case where a URL resolves but the image 404s, so the
-              board no longer hardcodes the monogram and no longer draws one for
-              tokens that DO have a logo.
+        <CardArt logo={logo} ticker={ticker} address={address} pill={pill} fillPct={fillPct} />
 
-              56, up from 40. The art is the only thing on a card that is the
-              creator's own, and at 40 it read as a bullet point in front of the
-              ticker rather than as the thing the card is about. It is now the
-              tallest element in the header, which is what lets a reader scan a
-              grid of these by picture instead of by reading every ticker.
+        <div className="p-4 lg:p-5">
+          <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
+            <span className="sr-only">{name}, </span>${ticker}
+          </h3>
+          {/* THE PAIR, and it is always this pair: every Argus launch opens
+              against USDC - the Portal checks it at setMainPool and the token
+              refuses any other pool before graduation - so this costs no read.
+              Worth printing because on Arc the quote asset is also the gas
+              token, so "what am I paying with" and "what is this priced in"
+              have one answer. */}
+          <p className="mt-1.5 truncate text-[11px] leading-none tracking-[0.06em] text-muted">
+            {ticker} <span className="text-muted/60">/</span> USDC
+          </p>
 
-              It costs no layout: the header row was already taller than 40 once
-              the ticker's line-height and the pair beneath it are counted, so
-              the card's height is unchanged. */}
-          <TokenAvatar src={logo} symbol={ticker} size={56} address={address} />
-          <div className="min-w-0">
-            <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
-              <span className="sr-only">{name}, </span>${ticker}
-            </h3>
-            {/* THE PAIR, and it is always this pair. Every Argus launch opens
-                against USDC - the Portal checks it at `setMainPool` and the
-                token refuses any other pool before graduation - so this is a
-                fact about the pad rather than a per-token lookup, and it costs
-                no read.
-                Worth printing anyway: on Arc, USDC is also the gas token, so
-                "what am I paying with" and "what is this priced in" have the
-                same answer, and a reader arriving from another chain should not
-                have to infer that from the dollar signs. */}
-            <p className="mt-1.5 truncate text-[11px] leading-none tracking-[0.06em] text-muted">
-              {ticker} <span className="text-muted/60">/</span> USDC
-            </p>
-          </div>
-        </div>
-
-        {/* TWO LABEL-AND-VALUE PAIRS THAT WRAP AS UNITS, which is the whole
-            point and the reason this is no longer one 2x2 grid.
-
-            It was a grid-cols-2 holding four cells - both labels, then both
-            values - so the two columns stayed locked to each other. What that
-            could not do is give a value more room than half the card: the tracks
-            are minmax(0,1fr), so a price wider than its half did not widen the
-            track, it OVERFLOWED it. At a 320px viewport that put "$0.0001303"
-            39px outside the card and ran the market cap 13px into the price
-            column, and the two figures painted as the single string
-            "$130.4K$0.0001303". Columns on the board could not fix it either:
-            the price only ever gets half a card however many cards are in a row,
-            so the narrow tiers floored the whole ladder at 13 characters.
-
-            Now each pair is one flex item, so the ROW breaks between them and
-            never inside either. On one line the two items grow into the slack
-            and land exactly where the grid put them - label and value left at
-            the left edge, label and value right at the right - so nothing moves
-            at any width where it already fit. When the pair widths plus the gap
-            exceed the card, the second pair wraps to its own line and takes the
-            full width instead of half.
-
-            CONTENT-DRIVEN, WITH NO BREAKPOINT AND NO MEASURED WIDTH, and that is
-            deliberate after two fixes on this page were numbers measured at one
-            viewport and broken at another. A flex item does not shrink below its
-            own min-content, and `whitespace-nowrap` below makes each value's
-            min-content its full width - so the row wraps exactly when the
-            content stops fitting, whatever the card is doing and whatever the
-            price turns out to be. Nothing here is keyed on a viewport, so
-            nothing changes above 1536 and there is no 2xl.
-
-            The nowrap on the values is what makes wrapping SAFE rather than
-            dangerous and it stays: it is why the break lands between the two
-            facts instead of inside a number. A price split across a line is
-            silently misread; a price on its own line is just a price. */}
-        <div className="mt-5 flex flex-wrap gap-x-3 gap-y-2">
-          {/* Market cap and PRICE. The second column was "24h Change" and is
-              gone: Arc has no price history, so the old value came from the
-              hardcoded array and nothing else could have produced it. Price is
-              a live read, so it can stand where an invented delta stood. */}
-          <div className="grow">
-            <div className="text-[10px] text-muted">Market Cap</div>
-            <div className="mt-1 whitespace-nowrap text-[14px] font-medium tabular-nums text-bone xl:text-[13px]">
-              {formatCompactUsd(BigInt(token.marketCapUsdc6))}
-            </div>
-          </div>
-          {/* 13px at xl. It was sized for a five-across tier that no longer
-              exists - see the ladder note in components/BoardControls.tsx - so
-              it is no longer load-bearing, and it is kept because a slightly
-              smaller figure on a wide card is free headroom against a long
-              price rather than a compromise. */}
-          <div className="grow text-right">
-            <div className="text-[10px] text-muted">Price</div>
-            <div className="mt-1 whitespace-nowrap text-[14px] font-medium tabular-nums xl:text-[13px]">
-              {formatTokenPrice(token.priceUsdc6X18)}
-            </div>
-          </div>
-          {/* TAX, and only when it was actually read. A token whose
-              `currentTaxes` could not be asked - an older build, another pad -
-              renders no column at all rather than "0%", because a board that
-              prints a rate it did not read is making a claim about somebody
-              else's token that it cannot support.
-              `basis-full` so it takes its own line: the row above it is a
-              money pair that reads together, and a third figure wedged beside
-              them at a narrow width breaks the pairing before it wraps. */}
-          {token.buyTaxBps !== null && token.sellTaxBps !== null && (
-            <div className="basis-full">
-              <div className="text-[10px] text-muted">Tax</div>
-              <div className="mt-1 whitespace-nowrap text-[13px] font-medium tabular-nums text-bone">
-                {pct(token.buyTaxBps)} buy
-                <span className="mx-1.5 text-muted">/</span>
-                {pct(token.sellTaxBps)} sell
+          <div className="mt-4 flex flex-wrap gap-x-3 gap-y-2">
+            <div className="grow">
+              <div className="text-[10px] text-muted">Market Cap</div>
+              <div className="mt-1 whitespace-nowrap text-[14px] font-medium tabular-nums text-bone xl:text-[13px]">
+                {formatCompactUsd(BigInt(token.marketCapUsdc6))}
               </div>
             </div>
-          )}
+            <div className="grow text-right">
+              <div className="text-[10px] text-muted">Price</div>
+              <div className="mt-1 whitespace-nowrap text-[14px] font-medium tabular-nums xl:text-[13px]">
+                {formatTokenPrice(token.priceUsdc6X18)}
+              </div>
+            </div>
+            {/* Only when it was actually read. A token whose currentTaxes could
+                not be asked - an older build, another pad - renders no column
+                rather than "0%", because a board that prints a rate it did not
+                read is making a claim it cannot support. */}
+            {token.buyTaxBps !== null && token.sellTaxBps !== null && (
+              <div className="basis-full">
+                <div className="text-[10px] text-muted">Tax</div>
+                <div className="mt-1 whitespace-nowrap text-[13px] font-medium tabular-nums text-bone">
+                  {pct(token.buyTaxBps)} buy
+                  <span className="mx-1.5 text-muted">/</span>
+                  {pct(token.sellTaxBps)} sell
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* WHY THIS IS ON THE CARD AT ALL. The board can be ordered by last
+              buy and opens that way; a sort whose value appears nowhere is a
+              claim the reader cannot check. So the figure the order is made of
+              is printed on the thing being ordered.
+
+              The age is measured against the head block's own timestamp at
+              render and does not tick; the page is a snapshot and this is that
+              snapshot's reading. Nothing here is finer than a minute, so it does
+              not pretend otherwise. */}
+          {lastBuy && <p className="mt-3 text-[11px] leading-none text-muted">{lastBuy}</p>}
         </div>
-
-        <div className="mt-4">
-          {/* FOUR STATES, NOT TWO. This was `graduated ? left : bar`, and the
-              missing branch is the bug: `boardingBps` clamps at 10,000, so a
-              token whose price has crossed the bond tick but whose flag is not
-              yet latched fell into the ELSE and rendered "BOARDING 100%" - a
-              token that has finished the curve, described as still on it. The
-              distinction is `lib/board.ts`'s `launchStage`, derived there so
-              this card, the row, the strip and the crown cannot answer it
-              differently. "unknown" keeps the bar, because a launch with no bond
-              tick has a real position on nothing and 0% is the honest reading of
-              a percentage that cannot be computed. */}
-          {stage === "bonded" ? (
-            <LeftTheCurveRow />
-          ) : stage === "bondable" ? (
-            <ReadyToBondRow />
-          ) : (
-            // The FIGURE comes from boardingLabel, not from rounding the
-            // percentage. 99.6 rounds to 100 and then reads as done on a token
-            // whose flag is still false - which is the state $ARCASH was in
-            // while the Portal's own bondable() said no. `stage` already routes
-            // a genuinely-crossed token to ReadyToBondRow above, so anything
-            // reaching here is short of the tick and must not print 100%.
-            <ProgressBar
-              label="Boarding"
-              pct={(token.boardingBps ?? 0) / 100}
-              text={boardingLabel(token.boardingBps ?? 0).text}
-              describe={`Boarding, ${boardingLabel(token.boardingBps ?? 0).spoken}`}
-            />
-          )}
-        </div>
-
-        {/* WHY THIS IS ON THE CARD AT ALL. The board can now be ordered by last
-            buy, and it opens that way; a sort whose value appears nowhere is a
-            claim the reader cannot check, which is the objection this file
-            already records against the sorts that were deleted. So the figure
-            the order is made of is printed on the thing being ordered.
-
-            BELOW the boarding row and never inside the money row above, which is
-            measured and stays measured: this adds a LINE, not a column, so it
-            costs vertical space at every width and cannot narrow the track the
-            price needs. Every card gets it or none does - the string is null for
-            all of them when the walk failed - so a graduated card and a boarding
-            one still end level, which is the invariant LeftTheCurveRow exists to
-            hold.
-
-            The age is measured against the head block's own timestamp at render
-            and does not tick; the page is a snapshot and this is that snapshot's
-            reading. Nothing here is finer than a minute, so it does not pretend
-            otherwise. */}
-        {lastBuy && (
-          <p className="mt-3 text-[11px] leading-none text-muted">{lastBuy}</p>
-        )}
       </article>
     </Link>
   );

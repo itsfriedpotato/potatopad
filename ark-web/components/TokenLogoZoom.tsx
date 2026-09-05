@@ -1,7 +1,8 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {TokenAvatar, hasRenderableLogo} from "@/components/TokenAvatar";
+import {TokenAvatar} from "@/components/TokenAvatar";
+import {hasRenderableLogo} from "@/lib/logo";
 
 /// The token's logo on the token page, enlargeable.
 ///
