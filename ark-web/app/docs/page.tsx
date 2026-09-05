@@ -47,6 +47,36 @@ function Section({
   );
 }
 
+/// A screenshot with a caption.
+///
+/// CAPTIONED, ALWAYS, and the caption is not a repeat of the alt text. The alt
+/// says what the picture IS for somebody who cannot see it; the caption says
+/// what to LOOK AT in it, which a sighted reader needs too - a docs screenshot
+/// with no caption is decoration, and a reader has to guess which part of it
+/// the surrounding paragraph was about.
+///
+/// A plain <img>, not next/image. These are local files of known size served
+/// from /public, so the loader would buy nothing, and its fixed width/height
+/// props would fight the responsive frame below.
+///
+/// Bordered and rounded like the cards the screenshots are OF, so a picture of
+/// the product sits on the page as an object rather than as a rectangle that
+/// bleeds into the prose.
+function Figure({src, alt, caption}: {src: string; alt: string; caption: string}) {
+  return (
+    <figure className="my-6">
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        className="w-full rounded-card border border-line bg-card"
+      />
+      <figcaption className="mt-2.5 text-[13px] leading-[1.6] text-muted">{caption}</figcaption>
+    </figure>
+  );
+}
+
 export default function DocsPage() {
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10 pt-12">
@@ -94,6 +124,11 @@ export default function DocsPage() {
               You pay gas in it, you buy in it, and you are paid dividends in it. There is no
               wrapped asset to think about and nothing to convert on arrival.
             </p>
+            <Figure
+              src="/docs/board.jpg"
+              alt="The Argus board, showing two launched tokens as cards with market cap, price and tax."
+              caption="The board. Each card carries the market cap, the price, and the buy and sell tax a trade actually pays right now - not the rate the creator set at launch, which can since have been lowered or expired."
+            />
           </Section>
 
           <Section id="boarding" kicker="Two" title="Boarding, then graduated">
@@ -122,6 +157,11 @@ export default function DocsPage() {
               reaches, so it is the case that matters, but this is narrower than a promise that no
               market at all can exist before graduation.
             </p>
+            <Figure
+              src="/docs/token-page.jpg"
+              alt="A token's page: market cap chart with 6H, 1D and 7D ranges, a trade panel, and cards for taxes and fees."
+              caption="A graduated token. The chart is not a feed from an indexer - it is replayed from the pool's own swap events, so every point is a price that really printed. The ranges stop at 7D because each day of window costs another walk over the chain's logs."
+            />
           </Section>
 
           <Section id="tax" kicker="Three" title="Tax tokens">
@@ -141,6 +181,16 @@ export default function DocsPage() {
               whoever sends it keeps a small share of the proceeds, so it happens with or without
               us. The destination is identical either way. It simply arrives in one more step.
             </p>
+            <Figure
+              src="/docs/create-basics.jpg"
+              alt="The launch form: name, ticker, optional website, X and Telegram, and a token image drop zone."
+              caption="Launching, step one. The image is written into the token itself at launch, which is why the form says it cannot be changed afterwards - there is no owner who could change it."
+            />
+            <Figure
+              src="/docs/create-tax.jpg"
+              alt="The launch form's tax section: buy and sell tax sliders, and an allocation split between creator funds, buyback and burn, and dividends."
+              caption="Step two, and the only screen where these numbers are ever decided. Buy and sell tax are set here and can afterwards only be lowered, never raised. The allocation splits whatever the tax collects, and it has to reach 100% before the launch will go."
+            />
           </Section>
 
           <Section id="split" kicker="Four" title="Where the tax goes">

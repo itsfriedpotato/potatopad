@@ -173,7 +173,7 @@ export function RiskGate() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
           Before you board
         </p>
-        {/* "How Argus works", not "Risk notice". Every fact below is unchanged -
+        {/* "A few things to know", not "Risk notice". Every fact below is unchanged -
             self-custody, irreversibility, volatility, no vetting, no advice -
             and none of it is softened, because a disclosure that stops
             disclosing is worse than a blunt one. What changed is the register:
@@ -181,7 +181,7 @@ export function RiskGate() {
             time reader met the word RISK before they met the product, and most
             of what follows is not a risk at all, it is how the thing works. */}
         <h2 id="risk-title" className="mt-2.5 font-display text-[27px] leading-[1.15] text-bone">
-          How Argus works
+          A few things to know
         </h2>
 
         <div id="risk-body" className="mt-4 space-y-3 text-[15px] leading-[1.65] text-bone">
