@@ -159,7 +159,7 @@ export default function DocsPage() {
             </p>
             <Figure
               src="/docs/token-page.jpg"
-              alt="A token's page: market cap chart with 6H, 1D and 7D ranges, a trade panel, and cards for taxes and fees."
+              alt="The ARGUS token page: a market cap chart with 6H, 1D and 7D ranges, price, liquidity and burned supply, and the trade panel."
               caption="A graduated token. The chart is not a feed from an indexer - it is replayed from the pool's own swap events, so every point is a price that really printed. The ranges stop at 7D because each day of window costs another walk over the chain's logs."
             />
           </Section>
