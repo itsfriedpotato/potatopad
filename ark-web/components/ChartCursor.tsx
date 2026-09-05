@@ -328,7 +328,22 @@ export function ChartCursor({
                 vectorEffect="non-scaling-stroke"
                 opacity={cursor ? 0.75 : 0.35}
               />
+              {/* The halo, and ONLY on the latest point. Under a crosshair the
+                  marker is answering "what was the price here", and a pulsing
+                  answer to a question about the past is noise. `cursor` is set
+                  exactly when the reader is pointing at something. */}
+              {!cursor && (
+                <circle
+                  className="argus-tip-halo"
+                  cx={mark.x}
+                  cy={mark.y}
+                  r="3"
+                  fill="currentColor"
+                  pointerEvents="none"
+                />
+              )}
               <circle
+                className="argus-tip"
                 cx={mark.x}
                 cy={mark.y}
                 r="3"

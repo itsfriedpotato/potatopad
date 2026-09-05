@@ -115,9 +115,13 @@ function LeftTheCurveRow() {
           outright at 10px. This label sits in the same slot as ProgressBar's,
           which was corrected at the same time, so the two card states cannot end
           up wearing different label colours in the same row of the grid. */}
-      <div className="mb-1.5 flex items-baseline justify-between">
+      {/* NO "Uniswap v3" opposite. Every graduated launch on this pad is a
+          Uniswap v3 market - there is no other venue to distinguish it from -
+          so the label told a reader nothing they could act on and cost the row
+          its only free slot. justify-between goes with it: a flex container
+          distributing one item is a leftover, not a layout. */}
+      <div className="mb-1.5">
         <span className="text-[10px] uppercase tracking-[0.09em] text-gold">Left the curve</span>
-        <span className="text-[11px] text-muted">Uniswap v3</span>
       </div>
       <div className="h-[3px] rounded-[2px] bg-gold-lo/40" />
     </div>
