@@ -6,6 +6,7 @@ import {launchStage, readBoard, type BoardEntry} from "@/lib/board";
 import {lastBuyLabel, readLastBuys, type LastBuys} from "@/lib/lastTrade";
 import {ProgressBar, boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
+import {pct} from "@/lib/fees";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
 /// The two rules the card/list switch hangs off, and the script that applies the
@@ -261,6 +262,24 @@ function TokenCard({token, lastBuy}: {token: BoardEntry; lastBuy: string | null}
               {formatTokenPrice(token.priceUsdc6X18)}
             </div>
           </div>
+          {/* TAX, and only when it was actually read. A token whose
+              `currentTaxes` could not be asked - an older build, another pad -
+              renders no column at all rather than "0%", because a board that
+              prints a rate it did not read is making a claim about somebody
+              else's token that it cannot support.
+              `basis-full` so it takes its own line: the row above it is a
+              money pair that reads together, and a third figure wedged beside
+              them at a narrow width breaks the pairing before it wraps. */}
+          {token.buyTaxBps !== null && token.sellTaxBps !== null && (
+            <div className="basis-full">
+              <div className="text-[10px] text-muted">Tax</div>
+              <div className="mt-1 whitespace-nowrap text-[13px] font-medium tabular-nums text-bone">
+                {pct(token.buyTaxBps)} buy
+                <span className="mx-1.5 text-muted">/</span>
+                {pct(token.sellTaxBps)} sell
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="mt-4">
@@ -375,6 +394,15 @@ function TokenListRow({
       </td>
       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-bone">
         {formatTokenPrice(token.priceUsdc6X18)}
+      </td>
+      {/* A DASH, not "0%", when the tax could not be read. The two mean
+          opposite things to somebody deciding whether to buy, and a table is
+          exactly where a reader scans a column expecting every cell to be the
+          same kind of claim. */}
+      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
+        {token.buyTaxBps !== null && token.sellTaxBps !== null
+          ? `${pct(token.buyTaxBps)} / ${pct(token.sellTaxBps)}`
+          : "-"}
       </td>
       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
         {/* The column holds three kinds of value, which is why its header says

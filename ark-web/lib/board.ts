@@ -50,6 +50,12 @@ export type BoardEntry = {
   /// A resolved https logo URL, or null. Null is the ordinary case: a creator
   /// may supply no art, and `logo()` is then the empty string.
   logo: string | null;
+  /// The tax a trade pays RIGHT NOW, in basis points, or null when the token
+  /// could not be asked. Null is not zero: a token from an older build has no
+  /// `currentTaxes`, and printing 0% for it would be a claim about somebody
+  /// else's token that this board cannot support.
+  buyTaxBps: number | null;
+  sellTaxBps: number | null;
 };
 
 /// `ipfs://CID` -> a gateway that a browser can actually fetch.
@@ -87,6 +93,14 @@ const erc20Abi = parseAbi([
 /// implement it reverts rather than answering, which is why the read below is
 /// allowed to fail on its own without taking the row with it.
 const logoAbi = parseAbi(["function logo() view returns (string)"]);
+
+/// The LIVE tax, not the configured one, and the distinction is the whole
+/// reason this reads `currentTaxes` rather than `config`. A launch can set an
+/// expiry, and `reduceTaxes` is down-only but reaches zero - so the number in
+/// the config is what the creator asked for at launch, and this is what a buyer
+/// will actually pay right now. A board printing the first would be quoting a
+/// rate that may have been retired months ago.
+const taxAbi = parseAbi(["function currentTaxes() view returns (uint16, uint16)"]);
 
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -220,7 +234,7 @@ async function readBoardWith(
         });
         const [, tickStart, tickBond, tokenIsToken0, bonded, pool] = launch;
 
-        const [name, symbol, decimals, totalSupply, slot0, logoUri] = await Promise.all([
+        const [name, symbol, decimals, totalSupply, slot0, logoUri, taxes] = await Promise.all([
           pc.readContract({address, abi: erc20Abi, functionName: "name"}),
           pc.readContract({address, abi: erc20Abi, functionName: "symbol"}),
           pc.readContract({address, abi: erc20Abi, functionName: "decimals"}),
@@ -230,6 +244,14 @@ async function readBoardWith(
           // Portal stored art, and any token from another pad, revert here.
           pc
             .readContract({address, abi: logoAbi, functionName: "logo"})
+            .catch(() => null),
+          // Soft-failing for the same reason `logo` is: this board shows every
+          // token its Portals launched, and a token from an older build - or
+          // from another pad entirely - has no `currentTaxes` to answer with.
+          // A row without a tax is a row that says nothing about tax, not a
+          // row that says zero.
+          pc
+            .readContract({address, abi: taxAbi, functionName: "currentTaxes"})
             .catch(() => null),
         ]);
 
@@ -275,6 +297,8 @@ async function readBoardWith(
           pool,
           tokenIsToken0,
           logo: resolveLogo(logoUri),
+          buyTaxBps: taxes ? Number(taxes[0]) : null,
+          sellTaxBps: taxes ? Number(taxes[1]) : null,
         };
       } catch {
         // One unreadable token must not blank the whole board. It is dropped and

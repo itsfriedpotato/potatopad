@@ -1,6 +1,7 @@
 "use client";
 
-import {useId, useLayoutEffect, useMemo, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useState} from "react";
+import {useRouter} from "next/navigation";
 
 import {byLastBuy} from "@/lib/lastTrade";
 
@@ -169,6 +170,50 @@ export function BoardControls({
   // null, and the notice says it fell back to market cap. Correcting it from a
   // useEffect instead would do it one paint too late, after a frame of the wrong
   // order.
+  // A market cap that only moves on a manual reload reads as a dead board, and
+  // this one moves whenever anybody trades. `router.refresh()` re-runs the
+  // server component and streams the new markup in - which is the only thing
+  // that CAN work here, because the cards are server-rendered React elements
+  // handed to this component as props. There is no client-side data to re-fetch
+  // and patch; the rows are already HTML by the time they arrive.
+  //
+  // Client state survives it. `filter`, `sort` and `page` are useState here and
+  // a refresh does not unmount, so a reader who has paged in and sorted stays
+  // where they were. That is also why `effectiveSort` below is a clamp rather
+  // than a setState: a refresh CAN flip `lastBuyKnown` under a live component,
+  // and the clamp is what makes that survivable - it was written for this.
+  //
+  // PAUSED WHILE HIDDEN, and resumed with an immediate refresh. A background
+  // tab polling the chain every 20 seconds forever is a cost with no reader,
+  // and the tab that has just been returned to is exactly the one showing the
+  // stalest numbers - waiting a further 20 seconds to correct it is the wrong
+  // moment to be patient.
+  const router = useRouter();
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      if (timer === undefined) timer = setInterval(() => router.refresh(), 20_000);
+    };
+    const stop = () => {
+      if (timer !== undefined) clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        router.refresh();
+        start();
+      } else {
+        stop();
+      }
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [router]);
+
   const effectiveSort: Sort = !lastBuyKnown && sort === "lastBuy" ? "marketCap" : sort;
   const [page, setPage] = useState(1);
   const sortId = useId();
@@ -489,6 +534,10 @@ export function BoardControls({
                     <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
                     <th scope="col" className="px-4 py-3 text-right font-medium">Market cap</th>
                     <th scope="col" className="px-4 py-3 text-right font-medium">Price</th>
+                    {/* "Tax", buy then sell, in that order everywhere - the
+                        card, this header and the cell all read buy first, so a
+                        reader never has to check which number is which. */}
+                    <th scope="col" className="px-4 py-3 text-right font-medium">Tax</th>
                     {/* "Curve", not "Boarding". The column holds a percentage
                         for a token still travelling and a STATE for one that is
                         not - "Ready to bond", "Left the curve" - and a header
