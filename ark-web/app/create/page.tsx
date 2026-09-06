@@ -850,7 +850,7 @@ export default function CreatePage() {
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         {/* 1 ---------------------------------------------------------- */}
-        <Section step="One" title="Token basics">
+        <Section title="Token basics">
           <div className="grid gap-5 sm:grid-cols-[1fr_180px]">
             <Field label="Name">
               <input
@@ -1039,7 +1039,7 @@ export default function CreatePage() {
         </Section>
 
         {/* 2 ---------------------------------------------------------- */}
-        <Section step="Two" title="Tax (Fees)">
+        <Section title="Tax (Fees)">
           {/* Rates and allocation are one decision, not two: the split is
               meaningless until there is a rate, and a rate with nowhere to go is
               not a configuration. They were two cards and read as two unrelated
@@ -1058,8 +1058,14 @@ export default function CreatePage() {
               onChange={(v) => set("buyTax", v)}
               min={MIN_TAX}
               max={MAX_TAX}
-              step={0.01}
-              decimals={2}
+              // WHOLE PERCENTS. The slider stepped by 0.01 and the box showed
+              // two decimals, so dragging it landed on 5.81% - a number nobody
+              // chooses and every holder then reads on the token forever. The
+              // contract stores basis points and 5% is 500 either way, so
+              // nothing downstream cares; the precision only ever existed to be
+              // hit by accident.
+              step={1}
+              decimals={0}
             />
             <SliderField
               label="Sell tax"
@@ -1067,8 +1073,14 @@ export default function CreatePage() {
               onChange={(v) => set("sellTax", v)}
               min={MIN_TAX}
               max={MAX_TAX}
-              step={0.01}
-              decimals={2}
+              // WHOLE PERCENTS. The slider stepped by 0.01 and the box showed
+              // two decimals, so dragging it landed on 5.81% - a number nobody
+              // chooses and every holder then reads on the token forever. The
+              // contract stores basis points and 5% is 500 either way, so
+              // nothing downstream cares; the precision only ever existed to be
+              // hit by accident.
+              step={1}
+              decimals={0}
             />
           </div>
           {taxError && <ErrorLine>Set a buy or sell tax above 0%.</ErrorLine>}
@@ -1183,7 +1195,7 @@ export default function CreatePage() {
         </Section>
 
         {/* 3 ---------------------------------------------------------- */}
-        <Section step="Three" title="Creator funds wallet">
+        <Section title="Creator funds wallet">
           <Field label="Address">
             <input
               type="text"
@@ -1370,13 +1382,22 @@ const ghostBtn =
   "rounded-[5px] border border-line bg-card px-3 py-1.5 text-[12px] text-bone " +
   "transition-colors hover:border-gold hover:text-gold disabled:opacity-40";
 
-function Section({step, title, children}: {step: string; title: string; children: React.ReactNode}) {
+/// A titled block of the form.
+///
+/// THE "ONE / TWO / THREE" MARKERS ARE GONE. They sat in each section's top
+/// right corner and looked like a stepper without being one: nothing showed
+/// which step you were on, nothing moved as you filled the form, and there was
+/// no order they were enforcing - the whole form is on one page and every field
+/// is reachable at any time. A number that names a position in a sequence, on a
+/// surface with no sequence, is a control that does not control anything.
+///
+/// A REAL stepper would have to track which section the reader is in and say so,
+/// which is worth building for a long multi-page flow and is not what this is.
+/// Three headings on one page do not need a map.
+function Section({title, children}: {title: string; children: React.ReactNode}) {
   return (
     <section className="rounded-card border border-line bg-card px-6 py-6">
-      <div className="mb-5 flex items-baseline gap-3">
-        <h2 className="font-display text-[21px] leading-none text-bone">{title}</h2>
-        <span className="ml-auto text-[10px] uppercase tracking-[0.09em] text-gold">{step}</span>
-      </div>
+      <h2 className="mb-5 font-display text-[21px] leading-none text-bone">{title}</h2>
       {children}
     </section>
   );
