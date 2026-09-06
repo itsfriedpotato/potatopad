@@ -295,19 +295,35 @@ contract ReworkSplitter2Test is HookedLineBase {
         if (liq != 0) return; // the state was not reached; nothing to assert
 
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+        uint256 pending = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
+        assertGt(pending, 0, "CONTROL: nothing to distribute, so liveness is not being measured");
+
         vm.roll(block.number + 8);
         vm.recordLogs();
-        sp.distribute(); // MUST NOT REVERT
+        (uint256 q, uint256 t) = sp.distribute(); // MUST NOT REVERT
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        bytes32 fSig = keccak256("NettingSwapFailed(bool,uint256)");
+        bool netted;
+        bool attemptedAndFailed;
         for (uint256 i; i < logs.length; ++i) {
-            assertFalse(
-                logs[i].emitter == L.splitter && logs[i].topics[0] == nSig,
-                "an UNCAPPED netting swap ran with no in-range liquidity to bound it"
-            );
+            if (logs[i].emitter != L.splitter) continue;
+            if (logs[i].topics[0] == nSig) netted = true;
+            if (logs[i].topics[0] == fSig) attemptedAndFailed = true;
         }
+        assertFalse(netted, "an UNCAPPED netting swap ran with no in-range liquidity to bound it");
         assertEq(sp.swapBudgetRemainingPpm(), 5_000, "budget spent on a swap that must not run");
+
+        // 🔴 THE OBSERVABLE THAT SEPARATES "REFUSED" FROM "ATTEMPTED AND
+        // FAILED", AND IT IS WHY F-6 MATTERS ONCE F-1 IS FIXED. A swap the cap
+        // cannot bound is not merely unbounded - if it is attempted it FAILS in
+        // this pool state, and a failed netting now processes NOTHING. So an
+        // uncapped attempt turns every crank into a permanent no-op here,
+        // which is a freeze rather than a bound. Refusing the swap up front
+        // lets the crank pay out at the un-netted ratio instead.
+        assertFalse(attemptedAndFailed, "the crank ATTEMPTED an unbounded swap and was frozen by its failure");
+        assertGt(q + t, 0, "the crank distributed nothing at all - the fee stream is frozen here");
     }
 
     /// @notice 🔴 F-8. THE LOCKER'S REPORTED RESIDUE IS NOT A RECEIPT.

@@ -393,4 +393,91 @@ contract ReworkMeasureTest is HookedLineBase {
             vm.revertToState(snap);
         }
     }
+
+    /// @notice 🔴 F-3, QUANTIFIED FOR THE CLIENT DECISION. A manipulated spot
+    ///         cannot move value BETWEEN buckets - that property holds and is
+    ///         asserted in `test_V4` - but it moves HOW MUCH each bucket gets,
+    ///         because the netting converts the whole token leg at a price the
+    ///         attacker chose. This sweeps the displacement in BOTH directions
+    ///         and reports the creator's absolute payout against the same crank
+    ///         run clean, so the exposure is a curve rather than one anecdote.
+    ///
+    ///         The harmful direction is a SELL before the crank: the token leg
+    ///         converts low and the creator is paid less. A buy before the crank
+    ///         pays them MORE, at the attacker's expense, which is why a single
+    ///         measurement of "35%" does not describe the risk on its own.
+    function test_M8_f3_theCreatorsAbsolutePayoutAgainstAChosenSpot() public {
+        // 🔴 taxBps = 0, AND A POT PLACED BY HAND. THE FIRST VERSION OF THIS
+        // MEASUREMENT WAS CONFOUNDED AND SAID THE OPPOSITE. At `taxBps = 500`
+        // the attacker's own displacing trade is TAXED, and that tax arrives at
+        // the splitter as fresh revenue before the crank - so every rung, in
+        // BOTH directions, showed the creator being paid MORE (a 120,000 ppm
+        // dump read as +142%). That is the pot growing, not the price moving.
+        // With no tax and a fixed pot, the only thing varying across the rungs
+        // below is the price the netting swap converts at, which is what F-3 is
+        // about.
+        Launched memory L = _launchWith(0, [uint16(3000), 2000, 1500, 3500], true);
+        bool z = _buyIsZeroForOne(L);
+        HookedSwapper p = _newSwapper(L, 400_000_000, 0);
+        p.swap(_key(L), z, -int256(300_000_000), _limit(z));
+
+        // An identical pot on every rung, so the only variable is the spot.
+        uint256 pot = _depthTokenSide(L) * 2_000 / 1_000_000;
+        deal(L.token, L.splitter, pot);
+        fundUsdc6(L.splitter, 2_000_000);
+        emit log_named_uint("fixed token pot (ppm of depth)", 2_000);
+
+        uint256 snap = vm.snapshotState();
+        uint256 clean = _crankCreator(L);
+        emit log_named_uint("clean creator quote6", clean);
+        vm.revertToState(snap);
+
+        uint256[4] memory sells = [uint256(2_000), 10_000, 40_000, 120_000];
+        for (uint256 i; i < sells.length; ++i) {
+            _f3Row(L, clean, sells[i], true);
+        }
+        uint256[3] memory buys = [uint256(50_000_000), 200_000_000, 400_000_000];
+        for (uint256 i; i < buys.length; ++i) {
+            _f3Row(L, clean, buys[i], false);
+        }
+        assertGt(clean, 0, "CONTROL: the clean crank paid the creator nothing");
+    }
+
+    function _crankCreator(Launched memory L) internal returns (uint256) {
+        uint256 c0 = creator.balance;
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        return (creator.balance - c0) / ArgusUnits.SCALE;
+    }
+
+    /// @dev One F-3 rung. Split out for the 0.8.24 stack limit; `via_ir` is off
+    ///      repo-wide and turning it on would move ten frozen contracts.
+    ///      `sell` picks the direction: a dump sized in ppm of token depth, or a
+    ///      buy sized in quote units.
+    function _f3Row(Launched memory L, uint256 clean, uint256 size, bool sell) internal {
+        uint256 snap = vm.snapshotState();
+        bool z = _buyIsZeroForOne(L);
+        if (sell) {
+            uint256 amt = _depthTokenSide(L) * size / 1_000_000;
+            HookedSwapper a = _newSwapper(L, 0, amt);
+            try a.swap(_key(L), !z, -int256(amt), _limit(!z)) {} catch {}
+        } else {
+            HookedSwapper a = _newSwapper(L, size + 50_000_000, 0);
+            try a.swap(_key(L), z, -int256(size), _limit(z)) {} catch {}
+        }
+        uint256 got = _crankCreator(L);
+        emit log_named_string(
+            sell ? "  attacker SELLS ppm of depth" : "  attacker BUYS quote6",
+            string.concat(
+                vm.toString(size),
+                "  creator quote6 ", vm.toString(got),
+                "  vs clean, ppm ",
+                vm.toString(
+                    got < clean
+                        ? -int256((clean - got) * 1_000_000 / clean)
+                        : int256((got - clean) * 1_000_000 / clean)
+                )
+            )
+        );
+        vm.revertToState(snap);
+    }
 }

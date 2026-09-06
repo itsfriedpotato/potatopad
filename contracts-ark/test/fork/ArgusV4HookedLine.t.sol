@@ -1312,14 +1312,23 @@ contract HookedNettingTest is HookedLineBase {
         // assertions above are being made about a crank nothing happened to.
         assertTrue(mCreator != cleanCreator, "CONTROL FAILED: the manipulation changed nothing at all");
 
-        // 🔴 AND THIS IS F-3, MEASURED RATHER THAN NAMED. The RATIO held and the
-        // ABSOLUTE amount did not: the whole token leg was converted at a price
-        // an attacker chose. Reported here so the number cannot drift out of the
-        // report - see `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` §F-3.
+        // 🔴 AND THIS IS F-3: THE RATIO HELD AND THE ABSOLUTE AMOUNT DID NOT.
+        //
+        // ⚠️ THE NUMBER BELOW IS CONFOUNDED AND MUST NOT BE QUOTED AS F-3's
+        // MAGNITUDE. This launch has `taxBps = 500`, so the attacker's own
+        // displacing buy is TAXED and that tax arrives at the splitter as fresh
+        // revenue before the crank - part of the shift is the pot growing, not
+        // the conversion price moving. It is kept because it is the control for
+        // the two ratio assertions above ("the manipulation changed something"),
+        // which is all this test needs it for. The de-confounded curve - no tax,
+        // a pot placed by hand, both directions - is `test_M8` in
+        // `ReworkV4Splitter2Measure.t.sol`, and it is the one
+        // `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` §F-3 quotes. The audit's own
+        // 35.0% figure is confounded the same way, for the same reason.
         emit log_named_uint("clean creator quote6      ", cleanCreator);
         emit log_named_uint("manipulated creator quote6", mCreator);
         emit log_named_uint(
-            "creator ABSOLUTE shift, ppm",
+            "creator shift, ppm (CONFOUNDED - see test_M8)",
             mCreator > cleanCreator
                 ? (mCreator - cleanCreator) * 1_000_000 / cleanCreator
                 : (cleanCreator - mCreator) * 1_000_000 / cleanCreator

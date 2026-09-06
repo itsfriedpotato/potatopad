@@ -7,6 +7,23 @@
 # building it. This one builds every side it compares, including this one.
 # Builds each baseline in its OWN worktree with its OWN out/, hashes creation
 # bytecode, and fires a positive control that MOVES the bytecode.
+#
+# 🔴 ADOPTED BY `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` AS THE ANSWER TO F-7, AND
+#    CORRECTED IN ONE PLACE. As shipped by the audit this script said, four
+#    lines up, "This one builds every side it compares, including this one" -
+#    and it built the three worktrees and NOT the current side. So it read the
+#    current `out/` without building it, which is precisely the second half of
+#    F-7 and precisely the poisoned-artifact exposure the audit's own §1.3
+#    measured: `out/` can hold a mutant artifact after a source restore with
+#    `git status` clean. The `forge build` below closes it. The header was true
+#    of the intent and false of the code, which is the class this engagement
+#    keeps finding.
+#
+#    `prove-frozen-bytecode.sh` is REPLACED BY THIS FILE rather than repaired:
+#    its hook half is structurally wrong (it compares against HEAD, so it can
+#    only work from a branch whose HEAD predates the rework - a check that has
+#    to be run from the wrong commit to pass is not a check), and its ten-frozen
+#    half is a subset of what this does.
 set -u
 cd "$(dirname "$0")/../.."          # contracts-ark
 ARK="$PWD"
@@ -29,6 +46,16 @@ mkbase() { # $1=name $2=ref
   ( cd "$WT/$1/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 ) || { echo "*** build $1 failed"; exit 1; }
   echo "built $1 @ $2 (own out/: $WT/$1/contracts-ark/out)"
 }
+
+# 🔴 BUILD THE CURRENT SIDE TOO. Every hash below that is not from a worktree is
+# read out of `$ARK/out`, and an artifact there can post-date its source: foundry
+# keys on content hash, so a restored source with a stale artifact compares
+# `git status` clean while `out/` still holds the mutant. Building first is the
+# whole of F-7's second half.
+echo "== building the CURRENT tree (F-7: never hash an out/ you did not build) =="
+( cd "$ARK" && forge build --skip 'test/**' >/dev/null 2>&1 ) || { echo "*** the current tree did not build"; exit 1; }
+echo "built current @ $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- "$ARK/src" || echo ' +dirty src/')"
+echo
 
 mkbase arcchain  origin/arc-chain
 mkbase taxhook   df5ddbb
