@@ -152,16 +152,20 @@ contract AuditP4 is AuditBase {
         tr.reclaimStranded(address(holder));
     }
 
-    /// @notice A-1. A FAILED payout - one that moved no value at all - erases the
-    ///     stranded marker, because `_payOrPark` clears BEFORE the transfer and
-    ///     its park branch restores `pending`, `totalPaid` and `accountedBalance`
-    ///     but NOT `strandedSince`.
+    /// @notice A-1, FLIPPED. The audit's A-1 asserted that a FAILED payout - one
+    ///     that moved no value at all - erased the stranded marker, because
+    ///     `_payOrPark` cleared BEFORE the transfer and its park branch restored
+    ///     `pending`, `totalPaid` and `accountedBalance` but NOT `strandedSince`.
     ///
-    ///     This is the exact ordering the sibling's remediation established: clear
-    ///     AFTER the send, because the send does not revert on failure.
-    ///     `claim`, `claimTo` and `reclaimStranded` all have it right. The batch
-    ///     path does not.
-    function test_A1_aFailedPayoutErasesTheStrandedMarker() public {
+    ///     The clear now sits INSIDE the success branch, after the send, so a
+    ///     payout that moves nothing writes nothing. The assertion is inverted;
+    ///     the two controls are the auditor's, unchanged, and they are what make
+    ///     this a statement about a payout that demonstrably did not happen.
+    ///
+    ///     Red on the pre-fix source: `node tools/remediate-v4-token/mutate.mjs`
+    ///     mutant `M1-payOrPark-clears-before-the-send` restores the shipped
+    ///     ordering and this test fails on the line naming the marker.
+    function test_A1_aFailedPayoutLeavesTheStrandedMarkerAlone() public {
         (ArgusV4RewardTracker tr, AuditStubHolder holder) = _stranded();
 
         uint64 mark = tr.strandedSince(address(holder));
@@ -181,47 +185,46 @@ contract AuditP4 is AuditBase {
 
         assertEq(
             tr.strandedSince(address(holder)),
-            0,
-            "AUDIT A-1 DID NOT REPRODUCE: the marker survived a failed payout"
+            mark,
+            "REGRESSION: a payout that moved nothing changed the marker"
         );
     }
 
-    /// @notice A-2. The consequence. Anyone can hold `reclaimStranded` off
-    ///     forever with one permissionless, always-failing call per grace window.
-    ///     The stranded value can never be reclaimed and the holder can never
-    ///     receive it: it is locked in the contract permanently.
-    function test_A2_theGraceWindowCanBeResetForever() public {
+    /// @notice A-2, FLIPPED. The audit's A-2 held `reclaimStranded` off forever
+    ///     with one permissionless, always-failing call per grace window: 122
+    ///     calls, ten simulated years, `redistributed == 0`.
+    ///
+    ///     The same 122 calls now change nothing. The grace window that started
+    ///     with the first probe runs to completion and the fold happens.
+    function test_A2_theGraceWindowCompletesDespiteTheSameGriefing() public {
         (ArgusV4RewardTracker tr, AuditStubHolder holder) = _stranded();
 
         uint256 grace = tr.STRANDED_GRACE();
+        uint64 mark = tr.strandedSince(address(holder));
 
-        // Ten years of griefing, one call per window, by an address with no role.
+        // The auditor's ten years of griefing, unchanged, by an address with no role.
         for (uint256 i; i < 122; ++i) {
             vm.warp(block.timestamp + grace - 1);
             vm.prank(keeper);
-            tr.withdrawFor(address(holder)); // fails, parks, and wipes the marker
-            assertEq(tr.strandedSince(address(holder)), 0, "the marker was not wiped in round");
+            tr.withdrawFor(address(holder)); // fails, parks, and now leaves the marker
+            assertEq(tr.strandedSince(address(holder)), mark, "the marker moved in round");
         }
 
-        // Now well past ten grace windows since the ORIGINAL probe.
         vm.warp(block.timestamp + grace + 1);
         (uint256 paid, uint256 redistributed) = tr.reclaimStranded(address(holder));
 
         console2.log("years of griefing            :", (122 * (grace - 1)) / 365 days);
         console2.log("redistributed after all that :", redistributed);
 
-        assertEq(paid, 0, "the blocked holder cannot be paid");
-        assertEq(
-            redistributed,
-            0,
-            "AUDIT A-2 DID NOT REPRODUCE: the fold happened despite the resets"
-        );
-        assertGt(tr.pending(address(holder)), 0, "the value is still parked and unreachable");
+        assertEq(paid, 0, "the blocked holder still cannot be paid");
+        assertGt(redistributed, 0, "REGRESSION: the griefing still blocks the fold");
+        assertEq(tr.pending(address(holder)), 0, "the parked value was not folded out");
     }
 
-    /// @notice A-3. POSITIVE CONTROL for A-2, in the same run. Identical setup and
-    ///     identical elapsed time, with the griefing calls REMOVED. If this also
-    ///     failed to redistribute, A-2 would be measuring something else.
+    /// @notice A-3. POSITIVE CONTROL, the auditor's, UNCHANGED. Identical setup
+    ///     and identical elapsed time with the griefing calls REMOVED. It passed
+    ///     before the fix and passes after it, which is what makes A-2's flip a
+    ///     statement about the griefing rather than about the harness.
     function test_A3_control_withoutTheGriefingCallsItDoesRedistribute() public {
         (ArgusV4RewardTracker tr, AuditStubHolder holder) = _stranded();
 
@@ -235,13 +238,15 @@ contract AuditP4 is AuditBase {
         assertGt(redistributed, 0, "CONTROL FAILED: the instrument cannot see a redistribution at all");
     }
 
-    /// @notice A-4. The griefer does not even need to be a third party, and the
-    ///     cheapest form is `distribute` with the victim in a batch a keeper
-    ///     would run anyway. An HONEST keeper doing its job resets the window.
-    function test_A4_anHonestKeeperResetsTheWindowByAccident() public {
+    /// @notice A-4, FLIPPED. The audit's A-4 showed the cheapest griefer is an
+    ///     HONEST KEEPER: `distribute([blockedHolder, alice])`, a batch it would
+    ///     run anyway, reset the window as a side effect. It no longer does, and
+    ///     `paidCount == 1` still holds - the batch does the job it was for.
+    function test_A4_anHonestKeeperNoLongerResetsTheWindow() public {
         (ArgusV4RewardTracker tr, AuditStubHolder holder) = _stranded();
 
-        assertGt(tr.strandedSince(address(holder)), 0, "precondition");
+        uint64 mark = tr.strandedSince(address(holder));
+        assertGt(mark, 0, "precondition");
 
         address[] memory batch = new address[](2);
         batch[0] = address(holder);
@@ -253,9 +258,58 @@ contract AuditP4 is AuditBase {
         assertEq(paidCount, 1, "control: alice was paid, the holder was not");
         assertEq(
             tr.strandedSince(address(holder)),
-            0,
-            "AUDIT A-4 DID NOT REPRODUCE: a routine batch left the marker alone"
+            mark,
+            "REGRESSION: a routine batch still wiped the marker"
         );
+    }
+
+    /// @notice A-6. 🔴 THE SECOND-ORDER HARM, WHICH IS LARGER THAN THE PARKED
+    ///     VALUE. `_exclude` is reachable from `reclaimStranded` and NOWHERE
+    ///     ELSE (measured: one call site, `ArgusV4RewardTracker.sol:765`), so
+    ///     while the fold can be held off the unpayable holder stays in
+    ///     `totalShares` forever and takes a slice of EVERY future deposit that
+    ///     nobody can ever claim.
+    ///
+    ///     This drives the whole chain on the fixed code: grief for ten years,
+    ///     fold, and then show that a NEW deposit lands entirely on the honest
+    ///     holder. The premise - that before the fold the holder really was
+    ///     diluting alice - is asserted first, so the "after" number is a
+    ///     change and not a constant.
+    function test_A6_afterTheFoldTheUnpayableHolderStopsDilutingEveryoneElse() public {
+        (ArgusV4RewardTracker tr, AuditStubHolder holder) = _stranded();
+
+        // PREMISE: the unpayable holder is in the denominator and takes a real
+        // slice of a deposit. Without this the "after" measurement is vacuous.
+        assertFalse(tr.isExcluded(address(holder)), "premise: holder already excluded");
+        assertGt(tr.shareOf(address(holder)), 0, "premise: holder holds no share");
+
+        uint256 aliceBefore = tr.withdrawableOf(alice);
+        _fund(tr, 100e6);
+        uint256 aliceGotWhileDiluted = tr.withdrawableOf(alice) - aliceBefore;
+        console2.log("alice's cut of 100e6 WHILE the holder dilutes :", aliceGotWhileDiluted);
+        assertLt(aliceGotWhileDiluted, 100e6, "premise: the holder was not actually diluting alice");
+
+        // The auditor's griefing, then the fold.
+        uint256 grace = tr.STRANDED_GRACE();
+        for (uint256 i; i < 122; ++i) {
+            vm.warp(block.timestamp + grace - 1);
+            vm.prank(keeper);
+            tr.withdrawFor(address(holder));
+        }
+        vm.warp(block.timestamp + grace + 1);
+        tr.reclaimStranded(address(holder));
+
+        assertTrue(tr.isExcluded(address(holder)), "the only post-launch exclusion path still cannot complete");
+        assertEq(tr.shareOf(address(holder)), 0, "the excluded holder is still in the denominator");
+
+        // AND THE POINT: a deposit AFTER the fold is not diluted at all.
+        uint256 aliceMid = tr.withdrawableOf(alice);
+        _fund(tr, 100e6);
+        uint256 aliceGotAfter = tr.withdrawableOf(alice) - aliceMid;
+        console2.log("alice's cut of 100e6 AFTER  the fold          :", aliceGotAfter);
+
+        assertGt(aliceGotAfter, aliceGotWhileDiluted, "the dilution did not end");
+        assertApproxEqAbs(aliceGotAfter, 100e6, 1, "alice should now take the whole deposit");
     }
 }
 
@@ -322,27 +376,35 @@ contract AuditP4Instrument is Test {
         return false;
     }
 
-    /// @notice A-5. 🔴 A SOURCE-READING P-4 CENSUS CANNOT EXIST ON THIS BRANCH.
-    ///     `foundry.toml:29` is `fs_permissions = [{access="read", path="./out"}]`.
-    ///     The sibling's census is `vm.readFile("src/ArgusDividendTracker.sol")`,
-    ///     and `arc-chain` widened the permission to include `./src` as part of
-    ///     the very merge that shipped it. So the instrument built to close the
-    ///     fifth instance could not RUN here even if somebody pointed it at this
-    ///     file. Asserted, with a positive control on a path that IS permitted.
+    /// @notice A-5, REPAIRED BY THE arc-chain MERGE. The auditor asserted the
+    ///     OPPOSITE of this: on the subject branch `foundry.toml:29` was
+    ///     `fs_permissions = [{access="read", path="./out"}]`, so a
+    ///     source-reading P-4 census could not RUN here even if somebody pointed
+    ///     it at this file. `arc-chain` widened that permission to include
+    ///     `./src` as part of the very merge (`9e803d8`) that shipped the
+    ///     sibling's scan, and this branch has now taken that merge - so the
+    ///     auditor's assertion went red the moment it landed. That is the merge
+    ///     doing its job, not a regression.
     ///
-    ///     The census itself is therefore run in Node:
-    ///       node tools/audit-v4-token/ported-census.mjs
-    ///     which shows the repaired port going GREEN on the defective source.
-    function test_A5_aSourceReadingCensusIsRefusedOnThisBranch() public {
-        // POSITIVE CONTROL: a permitted path reads fine, so the refusal below is
-        // about the PERMISSION and not about a missing file or a broken cheatcode.
+    ///     What is pinned now is the PRECONDITION the ordering instrument needs:
+    ///     `src/` is readable from inside a test, so
+    ///     `tools/remediate-v4-token/ordering-census.mjs` has a Solidity-side
+    ///     counterpart that runs in the same `forge test` CI everything else
+    ///     runs in. If a future `foundry.toml` narrows the permission back, this
+    ///     goes red rather than the census silently measuring nothing.
+    function test_A5_theSourceIsReadableSoTheOrderingCensusCanRunInCI() public view {
+        // CONTROL: a path that was permitted before the merge too. If this were
+        // the thing that broke, the assertion below would be about the cheatcode
+        // rather than about the permission.
         string memory allowed = vm.readFile("out/ArgusV4RewardTracker.sol/ArgusV4RewardTracker.json");
         assertGt(bytes(allowed).length, 0, "control: the permitted read returned nothing");
 
-        (bool ok,) = address(vm).call(
-            abi.encodeWithSignature("readFile(string)", "src/ArgusV4RewardTracker.sol")
+        string memory src = vm.readFile(SUBJECT);
+        assertGt(bytes(src).length, 0, "src/ is not readable - foundry.toml narrowed fs_permissions");
+        assertTrue(
+            vm.indexOf(src, "function _payOrPark") != type(uint256).max,
+            "read the wrong file: _payOrPark is not in it"
         );
-        assertFalse(ok, "src/ is readable after all - re-check foundry.toml and this finding");
     }
 }
 

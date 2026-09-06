@@ -576,9 +576,9 @@ contract ArgusV4RewardTracker is ReentrancyGuard {
         pending[msg.sender] = 0;
         totalPaid += amount;
         accountedBalance -= amount;
-        _clearStranded(msg.sender);
 
         if (!_transfer(payoutAsset, msg.sender, amount)) revert PayoutFailed();
+        _clearStranded(msg.sender);
         emit Paid(msg.sender, msg.sender, amount);
     }
 
@@ -596,9 +596,9 @@ contract ArgusV4RewardTracker is ReentrancyGuard {
         pending[msg.sender] = 0;
         totalPaid += amount;
         accountedBalance -= amount;
-        _clearStranded(msg.sender);
 
         if (!_transfer(payoutAsset, destination, amount)) revert PayoutFailed();
+        _clearStranded(msg.sender);
         emit Paid(msg.sender, destination, amount);
     }
 
@@ -623,9 +623,9 @@ contract ArgusV4RewardTracker is ReentrancyGuard {
         pending[user] = 0;
         totalPaid += amount;
         accountedBalance -= amount;
-        _clearStranded(user);
 
         if (_transfer(payoutAsset, destination, amount)) {
+            _clearStranded(user);
             emit Paid(user, destination, amount);
             return amount;
         }
