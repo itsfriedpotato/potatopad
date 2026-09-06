@@ -114,6 +114,74 @@ output, because a script printing its inputs proves nothing about what landed.
 upgrade path. Correcting one means deploying a second Portal, and tokens
 launched by this one keep pointing at this one.
 
+## Argus v4 - NOT DEPLOYED
+
+**Nothing of the v4 line is on chain, on any network, as of 2026-09-06.** This
+section exists so the absence is recorded rather than inferred from a missing
+table, and so whoever deploys has the shape to fill in.
+
+The v4 line is a DIFFERENT PRODUCT from the tax line above, not a newer version
+of it: no transfer tax, a Uniswap **v4** pool inside the PoolManager singleton
+rather than a pool contract of its own, no bonding milestone, and holder rewards
+funded from outside the token instead of by a tax. The two pads share no
+contract, no ABI and no environment variable.
+
+The deploy path is `script/DeployArgusV4.s.sol` and the runbook is
+`DEPLOY_V4.md`. Do not deploy from anything else, and do not deploy without
+running the fork rehearsal and the live rehearsal launch that runbook requires -
+**three of the launch token's four permanent immutables are SILENT when
+miswired, and none of the four is repairable.**
+
+Fill this in AFTER the deploy, by reading each value back off chain per
+`DEPLOY_V4.md` §6. A value copied from the broadcast log is a value nobody
+read.
+
+| what | address | runtime extcodehash |
+|---|---|---|
+| **ArgusV4Portal** | `0x` | `0x` |
+| ArgusV4LaunchToken impl | `0x` | `0x` |
+| ArgusV4RewardTracker impl | `0x` | `0x` |
+| ArgusV4FeeLocker impl | `0x` | `0x` |
+| ArgusV4LaunchConfig | `0x` | `0x` |
+
+Deployed at block `______` on chain **5042** by `0x______`.
+
+**The token implementation's four permanent immutables**, read back off chain:
+
+| immutable | value | must equal |
+|---|---|---|
+| `trackerImpl` | `0x` | the ArgusV4RewardTracker above |
+| `poolManager` | `0x` | `0x8366a39CC670B4001A1121B8F6A443A643e40951` |
+| `quoteAsset` | `0x` | `0x3600000000000000000000000000000000000000` |
+| `launchConfig` | `0x` | the ArgusV4LaunchConfig above |
+
+**The Portal's seven**, read back off chain:
+
+| immutable | value |
+|---|---|
+| `poolManager` | `0x` |
+| `positionManager` | `0x` |
+| `stateView` | `0x` |
+| `tokenImpl` | `0x` |
+| `feeLockerImpl` | `0x` |
+| `treasury` | `0x` |
+| `lockerTreasuryBps` | |
+
+**The rehearsal launch** (`DEPLOY_V4.md` §7), which is the only evidence that
+covers all three silent failures at once:
+
+```
+throwaway token                     0x
+its reward tracker                  0x
+isExcluded(portal.poolManager())         <- must be true
+payoutAsset()                            <- must be 0x3600000000000000000000000000000000000000
+payoutDecimals()                         <- must be 6
+```
+
+🔴 **There is no setter for any of the eleven immutables above.** Correcting one
+means deploying a new set of five and abandoning every token launched from the
+old Portal.
+
 ## Still outstanding
 
 1. **The treasury has never been used** (nonce 0, zero balance at deploy time).
