@@ -18,8 +18,9 @@ import fs from "node:fs";
 
 const TRACKER = "src/ArgusV4RewardTracker.sol";
 const TOML = "foundry.toml";
+const TOKEN = "src/ArgusV4LaunchToken.sol";
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex").slice(0, 16);
-const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)]]);
+const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)], [TOKEN, sha(TOKEN)]]);
 
 // Fail FAST and LOUD on a stale backup rather than once per case. A leaked
 // `.mutbak` used to make every remaining case report "REFUSING", which reads
@@ -148,6 +149,50 @@ const CASES = [
     mustFail: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
     mustPass: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive"],
     mustSay: ["a line-number citation reappeared"],
+  },
+  {
+    id: "MF1", contract: "RemediateF2Timing",
+    why: "deposit() stops distributing in the same call, so it no longer snapshots at arrival",
+    edits: [[TRACKER,
+      "        accountedBalance += received;\n        _deposit(received);",
+      "        accountedBalance += received;"]],
+    mustFail: ["test_F2c_depositSnapshotsAtArrivalAndAPlainTransferCannot"],
+    mustPass: [],
+    mustSay: ["the honest holder did not take it all"],
+  },
+  {
+    id: "MF2", contract: "RemediateF2Timing",
+    why: "the settle credits double, so the raider's take stops equalling its share fraction",
+    // NOT `_settle`: `withdrawableOf` re-implements that arithmetic on its own
+    // line, so mutating `_settle` alone is INVISIBLE to any test that reads the
+    // view. That is finding F-4, and MF4 below is the mutant for it.
+    edits: [[TRACKER,
+      "        accPerShareX128 += (total << 128) / shares;",
+      "        accPerShareX128 += (total << 127) / shares;"]],
+    mustFail: ["test_F2a_theRaidersTakeIsExactlyItsShareFractionOfTheDeposit",
+      "test_F2b_theProfitabilityThresholdIsIndependentOfPositionSize"],
+    mustPass: [],
+    mustSay: ["the take is not proportional to the share fraction"],
+  },
+  {
+    id: "MF4", contract: "RemediateF3Unfunded",
+    why: "the settle credits double while the view does not - the divergence F-4 closes",
+    edits: [[TRACKER,
+      "pending[account] += (shares * (perShare - debt)) >> 128;",
+      "pending[account] += (shares * (perShare - debt)) >> 127;"]],
+    mustFail: ["test_F4_theAdvertisedAmountEqualsTheAmountActuallyPaid"],
+    mustPass: ["test_F3b_aShareExistsOnlyBecauseATransferCreatedIt"],
+    mustSay: ["the view and the settle disagree"],
+  },
+  {
+    id: "MF3", contract: "RemediateF3Unfunded",
+    why: "the token stops syncing shares, which is the 'inert until funded' design F-3b argues against",
+    edits: [[TOKEN,
+      "        if (from != address(0)) _trySetShare(tracker, from);\n        if (to != address(0)) _trySetShare(tracker, to);",
+      "        if (from != address(0) && false) _trySetShare(tracker, from);\n        if (to != address(0) && false) _trySetShare(tracker, to);"]],
+    mustFail: ["test_F3a_theSurchargeReproduces", "test_F3b_aShareExistsOnlyBecauseATransferCreatedIt"],
+    mustPass: [],
+    mustSay: ["CONTROL: a transfer DOES create a share"],
   },
   {
     id: "M6", contract: "AuditP4Instrument",
