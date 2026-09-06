@@ -26,8 +26,7 @@ adversarial audit of it, a remediation, a verification, and this closing pass. *
 | this close | `close/stranded-since` | head of this PR |
 
 Reports in `contracts-ark/`: `STRANDED_SINCE_MEASUREMENT.md`, `STRANDED_SINCE_FIX.md`,
-`AUDIT_STRANDED_SINCE_FIX.md`, `STRANDED_SINCE_REMEDIATION.md`, `VERIFY_STRANDED_SINCE.md` (on
-`verify/stranded-since`, which merges alongside as the verification record), `STRANDED_SINCE_CLOSE.md`.
+`AUDIT_STRANDED_SINCE_FIX.md`, `STRANDED_SINCE_REMEDIATION.md`, `VERIFY_STRANDED_SINCE.md`, `STRANDED_SINCE_CLOSE.md`.
 The audit report is byte-identical across branches (`ea1ab5de…67da75`).
 
 ### Gates
