@@ -127,15 +127,17 @@ const MUTANTS = [
     file: 'tracker',
     why: '🔴 EXPECTED SURVIVOR, AND THE REASON IS DEPTH RATHER THAN A HOLE. Zeroing `pending` after the transfer would matter if the reentrant `_settle` could still credit - but the `_settle` at the top of `_payOrPark` has already advanced `_debtX128`, so it returns on its first line. Measured: this SURVIVES the whole suite. The ordering is the layer that would hold if the settle were removed, and the compound R1b is what measures the stack. Do NOT read this survivor as a hole; read it as depth a single-line mutation cannot see through, exactly as ArgusV4Portal D-5 reads its own M6/M7.',
     expectSurvive: true,
+    // RE-ANCHORED by the strandedSince remediation: `_clearStranded(user)` now
+    // sits INSIDE the success branch, so the old anchor - which had it above the
+    // `if` - stopped matching and this mutant silently became NOT_APPLIED. The
+    // mutation itself is unchanged; only the surrounding lines moved.
     from: `        pending[user] = 0;
         totalPaid += amount;
         accountedBalance -= amount;
-        _clearStranded(user);
 
         if (_transfer(payoutAsset, destination, amount)) {`,
     to: `        totalPaid += amount;
         accountedBalance -= amount;
-        _clearStranded(user);
 
         if (_transfer(payoutAsset, destination, amount)) {
             pending[user] = 0;`,
@@ -233,13 +235,12 @@ const MUTANTS = [
     id: 'R9-accounted-balance-not-debited',
     file: 'tracker',
     why: 'The contract believes it still holds what it has already paid out, so syncDeposit under-counts every later donation.',
+    // RE-ANCHORED by the strandedSince remediation - see R1.
     from: `        totalPaid += amount;
         accountedBalance -= amount;
-        _clearStranded(user);
 
         if (_transfer(payoutAsset, destination, amount)) {`,
     to: `        totalPaid += amount;
-        _clearStranded(user);
 
         if (_transfer(payoutAsset, destination, amount)) {`,
     tests: UNIT,
