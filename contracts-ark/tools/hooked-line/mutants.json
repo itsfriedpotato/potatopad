@@ -7,8 +7,8 @@
   "edits": [
    [
     "src/ArgusV4TaxHook.sol",
-    "        if (msg.sender != poolManager) revert NotPoolManager();\n\n        // \ud83d\udd34 C-8's CLOSURE",
-    "        if (false) revert NotPoolManager();\n\n        // \ud83d\udd34 C-8's CLOSURE"
+    "        if (msg.sender != poolManager) revert NotPoolManager();\n\n        // 🔴 C-8's CLOSURE",
+    "        if (false) revert NotPoolManager();\n\n        // 🔴 C-8's CLOSURE"
    ]
   ],
   "mustFail": [
@@ -258,7 +258,7 @@
  {
   "id": "ML5",
   "contract": "HookedDistributionTest",
-  "matchTest": "test_D6|test_D5",
+  "matchTest": "test_D7|test_D6",
   "why": "the locker keeps the harvest instead of forwarding it - the LP-fee stream never reaches the split",
   "edits": [
    [
@@ -268,10 +268,10 @@
    ]
   ],
   "mustFail": [
-   "test_D6_theLpFeeStreamTravelsTheSameSplit"
+   "test_D7_theLpFeeStreamTravelsTheSameSplit"
   ],
   "mustPass": [
-   "test_D5_anIdleCrankSucceedsAndMovesNothing"
+   "test_D6_anIdleCrankSucceedsAndMovesNothing"
   ],
   "mustSay": [
    "the locker did not forward",
@@ -322,44 +322,44 @@
   "id": "MS3",
   "contract": "HookedSplitTest",
   "matchTest": "",
-  "why": "the liquidity bucket computed by multiplication instead of as the remainder - the split stops conserving",
+  "why": "the remainder bucket computed by multiplication instead of by subtraction - the shares stop conserving",
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "        forLiquidity = rest - forCreator - forBurn - forDividend;",
-    "        forLiquidity = (rest * liquidityBps) / ArgusConstants.BPS;"
+    "        rest = pot - named - dividend;",
+    "        rest = (pot * (wTotal - wNamed - wDividend)) / wTotal;"
    ]
   ],
   "mustFail": [
-   "testFuzz_R1_theFivePartsAlwaysSumToTheInputEXACTLY"
+   "testFuzz_R2_theThreeSharesAlwaysSumToThePotEXACTLY"
   ],
   "mustPass": [
-   "test_R3_theTreasuryCutComesOffTheTopAndTheCreatorSplitsTheREST"
+   "test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants"
   ],
   "mustSay": [
-   "the split lost or created value"
+   "the shares lost or created value"
   ]
  },
  {
   "id": "MS4",
-  "contract": "HookedSplitTest",
-  "matchTest": "",
-  "why": "the treasury cut deleted - and CONSERVATION STILL HOLDS, which is why R1 alone is not enough",
+  "contract": "HookedDistributionTest",
+  "matchTest": "test_D1|test_D6",
+  "why": "the treasury cut deleted from the netting - and CONSERVATION STILL HOLDS everywhere else, which is why the share fuzz alone is not enough",
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "        forTreasury = (amount * treasuryBps) / ArgusConstants.BPS;",
-    "        forTreasury = 0;"
+    "        uint256 qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;\n        uint256 tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;\n\n        bool selling;",
+    "        uint256 qn = c.quote6;\n        uint256 tn = c.token18;\n        t;\n\n        bool selling;"
    ]
   ],
   "mustFail": [
-   "test_R3_theTreasuryCutComesOffTheTopAndTheCreatorSplitsTheREST"
+   "test_D1_theTreasuryTakesTenPercentInKindAndTheCreatorIsPaidInQuote"
   ],
   "mustPass": [
-   "testFuzz_R1_theFivePartsAlwaysSumToTheInputEXACTLY"
+   "test_D6_anIdleCrankSucceedsAndMovesNothing"
   ],
   "mustSay": [
-   "treasury is not 10% of the gross"
+   "the treasury did not take exactly 10%"
   ]
  },
  {
@@ -370,8 +370,8 @@
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "        quoteUsdc6 = IERC20(quote).balanceOf(address(this)) - accountedQuote6;\n        tokenAmount18 = IERC20(token_).balanceOf(address(this)) - accountedToken18;",
-    "        quoteUsdc6 = IERC20(quote).balanceOf(address(this));\n        tokenAmount18 = IERC20(token_).balanceOf(address(this));"
+    "        c.quote6 = IERC20(quoteAsset).balanceOf(address(this)) - accountedQuote6;\n        c.token18 = IERC20(token).balanceOf(address(this)) - accountedToken18;",
+    "        c.quote6 = IERC20(quoteAsset).balanceOf(address(this));\n        c.token18 = IERC20(token).balanceOf(address(this));"
    ]
   ],
   "mustFail": [
@@ -387,46 +387,46 @@
  },
  {
   "id": "MS6",
-  "contract": "HookedLiquidityBucketTest",
-  "matchTest": "test_Q2|test_Q1",
-  "why": "the quote-leg burn reroute deleted - the share is silently stranded and nothing discloses it",
+  "contract": "HookedDistributionTest",
+  "matchTest": "test_D4|test_D6",
+  "why": "the no-tracker fold deleted - a RewardMode.NONE launch keeps a dividend weight nothing can pay, so the netting is sized against a claimant that does not exist",
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "        if (forBurn != 0) {\n            toLiquidity6 += forBurn;\n            emit ReroutedToLiquidity(quoteAsset, forBurn, REASON_BURN_HAS_NO_QUOTE_LEG);\n        }",
-    "        forBurn;"
+    "            if (rewardTracker == address(0)) {\n                reason = REASON_NO_REWARD_TRACKER;\n                liq += div;",
+    "            if (false) {\n                reason = REASON_NO_REWARD_TRACKER;\n                liq += div;"
    ]
   ],
   "mustFail": [
-   "test_Q2_theQuoteLegOfTheBurnBucketReroutesToLiquidityAndSaysSo"
+   "test_D4_underRewardModeNoneTheDividendAllocationFoldsAndSaysSo"
   ],
   "mustPass": [
-   "test_Q1_theLiquidityBucketDonatesAndTheLockedPositionEarnsIt"
+   "test_D6_anIdleCrankSucceedsAndMovesNothing"
   ],
   "mustSay": [
-   "rerouted without disclosing it"
+   "folded without disclosing it"
   ]
  },
  {
   "id": "MS7",
-  "contract": "HookedLiquidityBucketTest",
-  "matchTest": "test_Q3|test_Q4",
-  "why": "the tracker's payout-asset check deleted - the wrong currency is pushed at the tracker and stranded there",
+  "contract": "HookedSplitTest",
+  "matchTest": "testFuzz_R1|test_R4",
+  "why": "the liquidity bucket's currency split computed by a SECOND truncating multiplication instead of by subtraction - the two weights stop summing to BPS, so every netting swap is sized against less than 100% of the value",
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "            if (trackerPayoutAsset == token_) {",
-    "            if (true) {"
+    "        wToken = burnBps + divTokenBps + (liq - liqQuote);",
+    "        wToken = burnBps + divTokenBps + uint16((uint256(liq) * (ArgusConstants.BPS - qs)) / ArgusConstants.BPS);"
    ]
   ],
   "mustFail": [
-   "test_Q3_theWrongCurrencyDividendShareReroutesAndSaysSo"
+   "testFuzz_R1_theTwoWeightsAlwaysSumToBPS"
   ],
   "mustPass": [
-   "test_Q4_underInKindItIsTheQUOTELegThatReroutes"
+   "test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants"
   ],
   "mustSay": [
-   "rerouted without disclosing it"
+   "do not sum to BPS"
   ]
  },
  {
@@ -514,6 +514,166 @@
   ],
   "mustSay": [
    "the fee is not floor"
+  ]
+ },
+ {
+  "id": "ML6",
+  "contract": "HookedLiquidityBucketTest",
+  "matchTest": "test_Q1|test_Q4",
+  "why": "🔴 THE ADD-ONLY ASSERTION. The locker's action byte flipped from INCREASE_LIQUIDITY to DECREASE_LIQUIDITY - the exact thing the client's ruling has to be safe against. The position must not shrink, and the run-time check is what catches it rather than a reading of the constant.",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "                ACTION_INCREASE_LIQUIDITY, ACTION_CLOSE_CURRENCY, ACTION_CLOSE_CURRENCY",
+    "                ACTION_DECREASE_LIQUIDITY, ACTION_CLOSE_CURRENCY, ACTION_CLOSE_CURRENCY"
+   ]
+  ],
+  "mustFail": [
+   "test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition"
+  ],
+  "mustPass": [
+   "test_Q4_anUnusedPrincipalResidueIsParkedAndRetried"
+  ],
+  "mustSay": [
+   "the liquidity bucket did not become principal"
+  ]
+ },
+ {
+  "id": "ML7",
+  "contract": "HookedCustodyTest",
+  "matchTest": "test_W1|test_W7",
+  "why": "the locker's splitter-only check on addLiquidity removed - ANY address could push principal into the locked position and be told what it consumed",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "        if (msg.sender != splitter) revert NotSplitter();",
+    "        if (false) revert NotSplitter();"
+   ]
+  ],
+  "mustFail": [
+   "test_W7_theAddOnlyEntryPointIsSplitterOnly"
+  ],
+  "mustPass": [
+   "test_W1_theLockersExternalSurfaceIsExactlyThirteenFunctions"
+  ],
+  "mustSay": [
+   "refused for the wrong reason",
+   "a stranger added principal"
+  ]
+ },
+ {
+  "id": "MS9",
+  "contract": "HookedNettingTest",
+  "matchTest": "test_V7|test_V3",
+  "why": "🔴 THE SANDWICH CAP REMOVED. The netting swap becomes unbounded relative to pool depth, which is the F-1 class the client named: a protocol swap of a size an observer can compute, triggered by a permissionless entry point.",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (wantPpm <= remaining) {",
+    "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (true) {"
+   ]
+  ],
+  "mustFail": [
+   "test_V7_theSwapCapBindsCarriesAndIsSharedAcrossOneBlock"
+  ],
+  "mustPass": [
+   "test_V3_oneCrankMakesAtMostOneNettingSwap"
+  ],
+  "mustSay": [
+   "the cap did not bind"
+  ]
+ },
+ {
+  "id": "MS10",
+  "contract": "HookedNettingTest",
+  "matchTest": "test_V8|test_V3",
+  "why": "the cap scales ONE leg instead of both - the two pots are skewed against each other by an amount nothing bounds, and every bucket's proportion silently moves",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        uint256 keepToken = Math.mulDiv(c.token18, allowed, amountIn);",
+    "        uint256 keepToken = c.token18;"
+   ]
+  ],
+  "mustFail": [
+   "test_V8_aCappedCrankScalesBothLegsByTheSameFactor"
+  ],
+  "mustPass": [
+   "test_V3_oneCrankMakesAtMostOneNettingSwap"
+  ],
+  "mustSay": [
+   "scaled the two legs by different factors"
+  ]
+ },
+ {
+  "id": "MS11",
+  "contract": "HookedNettingTest",
+  "matchTest": "test_V1|test_V5",
+  "why": "the netting swap's DIRECTION inverted in the unlock callback - the crank tries to spend a currency it does not hold, so the swap reverts and the crank pays out un-netted",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        bool zeroForOne = sellingToken ? !quoteIsToken0 : quoteIsToken0;",
+    "        bool zeroForOne = sellingToken ? quoteIsToken0 : !quoteIsToken0;"
+   ]
+  ],
+  "mustFail": [
+   "test_V1_aCreatorHeavyLaunchSellsAndThePayoutIsAllQuote"
+  ],
+  "mustPass": [
+   "test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber"
+  ],
+  "mustSay": [
+   "no netting swap happened on a 100% creator launch"
+  ]
+ },
+ {
+  "id": "MS12",
+  "contract": "HookedNettingTest",
+  "matchTest": "test_V6|test_V5",
+  "why": "🔴 THE SWAP'S OUTPUT READ FROM THE DELTA INSTEAD OF FROM THE BALANCE. v4 returns a delta already reduced by this launch's own hook, so the netting would silently lose taxBps of itself every crank - and at taxBps = 0 it would look perfect.",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "            abi.encode(sellingToken, amountIn, sqrtPriceX96)\n        ) {",
+    "            abi.encode(sellingToken, amountIn, sqrtPriceX96)\n        ) returns (bytes memory mret) {"
+   ],
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "            got = outAfter >= outBefore ? outAfter - outBefore : 0;",
+    "            outAfter; outBefore;\n            int256 md = abi.decode(mret, (int256));\n            got = uint256(uint128(_amount0(md) > 0 ? _amount0(md) : _amount1(md)));"
+   ]
+  ],
+  "mustFail": [
+   "test_V6_theNettingSwapIsTaxNeutralAtThisAddress"
+  ],
+  "mustPass": [
+   "test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber"
+  ],
+  "mustSay": [
+   "lost the tax instead of receiving it back"
+  ]
+ },
+ {
+  "id": "MS13",
+  "contract": "HookedLiquidityBucketTest",
+  "matchTest": "test_Q4|test_Q1",
+  "why": "🔴 THE PRINCIPAL RESIDUE RE-SPLIT INSTEAD OF PARKED. This is the defect the whole rework removes, reintroduced: value that entered the liquidity bucket re-enters the revenue stream, is taxed a second time, and the effective treasury cut drifts with the allocation.",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "    function _park(uint256 quote6, uint256 token18) private {\n        if (quote6 == 0 && token18 == 0) return;",
+    "    function _park(uint256 quote6, uint256 token18) private {\n        if (true) return;"
+   ]
+  ],
+  "mustFail": [
+   "test_Q4_anUnusedPrincipalResidueIsParkedAndRetried"
+  ],
+  "mustPass": [
+   "test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition"
+  ],
+  "mustSay": [
+   "the residue was not parked"
   ]
  }
 ]

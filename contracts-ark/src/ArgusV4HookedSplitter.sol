@@ -2,43 +2,47 @@
 pragma solidity 0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 import {V4PoolKey} from "./ArgusV4FeeLocker.sol";
+import {V4SwapParams} from "./ArgusV4TaxHook.sol";
 import {ArgusUnits} from "./libraries/ArgusUnits.sol";
+import {ArgusV4Liquidity} from "./libraries/ArgusV4Liquidity.sol";
+import {TickMath} from "./libraries/TickMath.sol";
 import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 
-/// @notice The three PoolManager functions the LIQUIDITY bucket needs, and
-///         nothing else.
+/// @notice The four PoolManager functions the NETTING SWAP needs, and nothing
+///         else.
 ///
 /// @dev 🔴 THIS INTERFACE IS THE REASON THIS CONTRACT IS NOT THE HOOK.
-///      `donate` is `onlyWhenUnlocked`, so paying the liquidity bucket means
-///      holding `PoolManager.unlock`. `V4_DESIGN_CONSTRAINTS.md` C-7's violation
-///      list for a HOOK is exactly `unlock`, `swap`, `modifyLiquidity` and
-///      `donate` - because `Hooks.beforeSwap`, `afterSwap` and
-///      `afterModifyLiquidity` short-circuit on `msg.sender == address(self)`,
-///      so a hook that can reach the PoolManager on its own behalf is one
-///      obliging code path away from a permanent public fee exemption.
+///      `swap` is `onlyWhenUnlocked`, so netting the two legs means holding
+///      `PoolManager.unlock`. `V4_DESIGN_CONSTRAINTS.md` C-7's violation list
+///      for a HOOK is exactly `unlock`, `swap`, `modifyLiquidity` and `donate` -
+///      because `Hooks.beforeSwap`, `afterSwap` and `afterModifyLiquidity`
+///      short-circuit on `msg.sender == address(self)`, so a hook that can reach
+///      the PoolManager on its own behalf is one obliging code path away from a
+///      permanent public fee exemption.
 ///
-///      Merging the splitter into the hook was the default plan and this is what
-///      killed it: the merged contract would have had to carry `unlock` and
-///      `donate` on a contract that can never be fixed. Splitting them means the
-///      hook's entire PoolManager surface is one `take` - which C-7 names as
-///      legitimate settlement - and the unlock lives on a contract that is not a
-///      hook and to which C-7 does not apply at all. §3 of the report records
-///      that this was a reversal on measurement rather than a preference.
-interface IV4PoolManagerLiquidity {
+///      Splitting them means the hook's entire PoolManager surface is one `take`
+///      - which C-7 names as legitimate settlement - and the unlock lives on a
+///      contract that is not a hook and to which C-7 does not apply at all.
+///
+///      🔴 AND IT MATTERS MORE UNDER THE VALUE MODEL THAN IT DID UNDER THE
+///      PER-LEG ONE. The previous design's only PoolManager verb was `donate`;
+///      this one holds `swap`. If this contract were the hook, `swap` here would
+///      be a self-call the hook short-circuits - a fee exemption for the
+///      protocol's own netting, permanent and public. It is not, so the netting
+///      swap is taxed exactly like anyone else's, which is what
+///      `HookedNettingTest.test_V6` measures.
+interface IV4PoolManagerSwap {
     /// @dev `0x48c89491`. Calls `msg.sender.unlockCallback(data)` and requires
     ///      every currency delta to be zero by the time that returns.
     function unlock(bytes calldata data) external returns (bytes memory);
 
-    /// @dev Pays INTO the pool, crediting fee growth to in-range liquidity.
-    ///      C-9 measured it carries NO hook-delta accounting anywhere in
-    ///      `PoolManager.donate` and that `Hooks.sol` declares no
-    ///      `DONATE_RETURNS_DELTA` flag, so a donation cannot be taxed by this
-    ///      launch's own hook at any address with any permission set. That is
-    ///      what stops the liquidity bucket paying a fee on itself.
-    function donate(V4PoolKey memory key, uint256 amount0, uint256 amount1, bytes calldata hookData)
+    /// @dev `0xf3cd914c`. The netting swap. Runs this launch's own hook, which
+    ///      is deliberate - see the note above.
+    function swap(V4PoolKey memory key, V4SwapParams memory params, bytes calldata hookData)
         external
         returns (int256 delta);
 
@@ -50,6 +54,23 @@ interface IV4PoolManagerLiquidity {
     ///      both legs settle through the `0x3600` ERC-20 view rather than as v4
     ///      native currency.
     function settle() external payable returns (uint256 paid);
+
+    /// @dev `0x0b0d9c09`. Collects the swap's output leg.
+    function take(address currency, address to, uint256 amount) external;
+}
+
+/// @notice The two pool reads the sizing needs. READ-ONLY, and everything it
+///         returns is used to SIZE and never to ALLOCATE.
+interface IV4StateViewMin {
+    /// @dev `0xc815641c`.
+    function getSlot0(bytes32 poolId)
+        external
+        view
+        returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee);
+
+    /// @dev `0x9ec538c9`. The pool's IN-RANGE liquidity, which is the
+    ///      denominator of the sandwich cap.
+    function getLiquidity(bytes32 poolId) external view returns (uint128 liquidity);
 }
 
 /// @notice The two things this contract reads off a launch's reward tracker.
@@ -74,21 +95,35 @@ interface IArgusV4HookedTokenMin {
     function rewardTracker() external view returns (address);
 }
 
+/// @notice The ONE function this contract calls on its launch's locker.
+interface IArgusV4HookedLockerMin {
+    /// @dev Add-only, splitter-only, and it PULLS rather than being pushed - so
+    ///      a revert anywhere inside it leaves this contract's money where it
+    ///      was. Returns what it could not use, already sent back.
+    function addLiquidity(uint256 quote6, uint256 token18, uint256 liquidity)
+        external
+        returns (uint128 added, uint256 residueQuote6, uint256 residueToken18);
+}
+
 /// @notice Everything one launch's splitter is configured with, in one struct.
 ///
-/// @dev A STRUCT RATHER THAN TWELVE ARGUMENTS, and the reason is mechanical
+/// @dev A STRUCT RATHER THAN THIRTEEN ARGUMENTS, and the reason is mechanical
 ///      rather than stylistic: `ArgusV4HookedPortal._deployParts` deploys five
 ///      contracts in one function and passing these flat put it over the
 ///      0.8.24 non-via-IR stack limit. `via_ir` is OFF repo-wide and turning it
-///      on would change the compiled bytecode of the five frozen contracts whose
+///      on would change the compiled bytecode of the ten frozen contracts whose
 ///      deploy PR is open, so the calldata shape moves instead of the compiler
-///      settings. A memory struct is one stack slot for the pointer where twelve
-///      arguments are twelve.
+///      settings. A memory struct is one stack slot for the pointer where
+///      thirteen arguments are thirteen.
 struct SplitterConfig {
     address token;
     address hook;
     address locker;
     address poolManager;
+    /// @dev Uniswap's read-only mirror of PoolManager state. Used for
+    ///      `sqrtPriceX96` and in-range liquidity, both of which SIZE and never
+    ///      ALLOCATE.
+    address stateView;
     address quoteAsset;
     address treasury;
     address creator;
@@ -102,8 +137,8 @@ struct SplitterConfig {
 }
 
 /// @title ArgusV4HookedSplitter
-/// @notice ONE launch's fee router: takes BOTH revenue streams, applies ONE
-///         creator-chosen allocation to both, and pays four buckets.
+/// @notice ONE launch's fee router: takes BOTH revenue streams, nets them into
+///         the currencies the four buckets require, and pays them.
 ///
 /// @dev ------------------------------------------------------------------
 ///      TWO STREAMS, ONE SLIDER, AND THAT IS THE SPECIFICATION
@@ -117,60 +152,99 @@ struct SplitterConfig {
 ///        2. THE LP FEE. {ArgusV4HookedLocker-collect} harvests the locked
 ///           position's accrued 1% and forwards both legs here.
 ///
-///      The creator sets ONE allocation and it governs both. A 60% dividend
-///      allocation means 60% of everything the launch earns, not 60% of one pot.
-///      Because the split is identical for the two streams, this contract never
-///      has to attribute its balance between them - it splits what has arrived.
-///      Per-stream reporting is reconstructed off chain from
-///      {ArgusV4TaxHook-TaxTaken} and {ArgusV4HookedLocker-FeesCollected}, which
-///      is why neither contract pays for a running total in storage.
+///      The creator sets ONE allocation and it governs both.
 ///
 ///      ------------------------------------------------------------------
-///      🔴 TWO CURRENCIES, AND TWO CELLS OF THE GRID HAVE NO NATIVE MEANING
+///      🔴 THE SLIDER ALLOCATES VALUE, AND EACH BUCKET IS PAID IN THE CURRENCY
+///      IT REQUIRES
 ///      ------------------------------------------------------------------
 ///      C-10: with `afterSwap` alone the trade DIRECTION chooses the fee
-///      currency, so revenue arrives in both the launched TOKEN (18dp) and the
-///      `0x3600` QUOTE view (6dp). The LP-fee stream is two-currency for the
-///      same reason. The allocation is therefore applied to EACH CURRENCY
-///      INDEPENDENTLY - there is no swap anywhere in this contract, and that is
-///      the point: the v3 line's `swapBack()` crank leaked ~1.5% of gross and
-///      turned every sweep into a market sell into the token's own pool.
+///      currency, so revenue arrives in BOTH the launched token (18dp) and the
+///      `0x3600` quote view (6dp), roughly half the value in each.
 ///
-///      Four buckets against two currencies is eight cells. Six are native:
+///      The previous design applied the allocation to EACH LEG independently.
+///      That made "60% creator" mean 60% of the USDC PLUS a pile of tokens the
+///      creator had to sell themselves - which relocates onto the creator
+///      exactly the sell pressure `ArgusV4FeeLocker._burnTokenSide` exists to
+///      avoid, and it left two cells of the grid (burn on the quote leg,
+///      dividend in the currency the tracker cannot pay) with no native meaning
+///      at all. It is replaced. What a creator sets is a share of TOTAL VALUE:
 ///
-///        | bucket    | token leg (18dp)      | quote leg (6dp)        |
-///        | treasury  | transfer              | native push            |
-///        | creator   | transfer              | native push            |
-///        | burn      | transfer to 0x…dEaD   | 🔴 NO NATIVE MEANING   |
-///        | dividend  | tracker, if IN_KIND   | tracker, if QUOTE      |
-///        | liquidity | donate                | donate                 |
+///        | bucket    | paid in                                             |
+///        | treasury  | BOTH legs, in kind, off the top                     |
+///        | creator   | the QUOTE asset. Always. Never tokens.               |
+///        | burn      | the launched TOKEN. Always.                          |
+///        | dividend  | whatever the tracker's `payoutAsset` is              |
+///        | liquidity | BOTH legs, in the ratio the pool will accept         |
 ///
-///      The two that are not:
+///      Fees arrive as two legs of roughly half the value each, so any
+///      allocation skewed past that mix has to be reconciled. The requirements
+///      are summed, NETTED, and settled with ONE swap in whichever direction is
+///      short - never two. The design is self-balancing across creators: a
+///      creator-heavy launch sells the token leg, a burn-heavy launch buys the
+///      token back with the quote leg.
 ///
-///        - BURN, QUOTE LEG. Burning the quote asset would mean sending USDC to
-///          `0x…dEaD`. On Arc the quote asset IS the gas token, so that is
-///          incinerating money for nobody's benefit - a creator who allocates to
-///          "burn" is buying deflation of THEIR token, not the destruction of a
-///          stablecoin. Refused.
-///        - DIVIDEND, IN THE CURRENCY THE TRACKER CANNOT PAY. A tracker has ONE
-///          `payoutAsset` and one accumulator, chosen by the creator as `QUOTE`
-///          or `IN_KIND`. The other currency cannot reach holders through it and
-///          would be stranded.
+///      ------------------------------------------------------------------
+///      🔴 SPOT SIZES THE SWAP. IT NEVER ALLOCATES ANYTHING.
+///      ------------------------------------------------------------------
+///      Turning "60% of value" into "swap this many tokens" needs a price, and
+///      the price here is `sqrtPriceX96` read straight off the pool - no oracle,
+///      no TWAP, no observation written anywhere. That is safe for exactly one
+///      reason and it is a reason about ORDER OF OPERATIONS:
 ///
-///      🔴 BOTH ARE ROUTED TO THE LIQUIDITY BUCKET, AND THE RULE IS CONSTANT
-///      RATHER THAN PROPORTIONAL. `donate` is the only destination that is
-///      unconditionally valid in BOTH currencies with no configuration, no
-///      tracker and no mode - which is the property a fallback sink needs. The
-///      alternative considered and rejected was renormalising the remaining
-///      buckets over each currency: that has a variable denominator, a
-///      zero-denominator edge (100% burn), and it makes "60% means 60%" false in
-///      a way that changes with the creator's own other choices. A constant rule
-///      is one sentence in the creator guide.
+///        the quoted price decides HOW BIG the swap is, and then every bucket is
+///        paid a PROPORTION OF THE REALISED POST-SWAP BALANCE.
 ///
-///      🔴 AND IT IS THE ONE PLACE THE MODEL IS NOT LITERALLY
-///      "60%-OF-EVERYTHING". §6.3 of the report MEASURES the deviation over a
-///      real mixed buy/sell flow on a fork and states it as a number rather than
-///      leaving a reader to discover it. It is disclosed, not designed away.
+///      So a manipulated spot can only make the swap slightly the wrong size. It
+///      cannot move value into an attacker's pocket, because no attacker-movable
+///      number ever reaches a payout amount. {_allocate} takes no price argument
+///      at all - that is the property, expressed as a function signature.
+///      `HookedNettingTest.test_V4` moves the pool price hard immediately before
+///      a crank and asserts every bucket still receives its exact proportion of
+///      what was realised, and `test_V5` is the control that fires.
+///
+///      🔴 IF A FUTURE EDIT ROUTES A SIZED-FROM-SPOT NUMBER INTO AN ALLOCATION,
+///      THAT IS THE DEFECT THIS MODEL EXISTS TO EXCLUDE. Report it; do not route
+///      around it.
+///
+///      ------------------------------------------------------------------
+///      🔴 WHAT "60% MEANS 60%" GUARANTEES, AND WHERE IT STOPS
+///      ------------------------------------------------------------------
+///      EXACT, ALWAYS, INDEPENDENT OF PRICE:
+///        - the treasury's cut, in both currencies and in value, because it is
+///          taken in kind BEFORE the swap;
+///        - each bucket's share of the pot it is paid out of - the divisions are
+///          truncating and the last bucket takes the REMAINDER, so the parts sum
+///          to the pot exactly, to the wei;
+///        - conservation: nothing arrives that is not paid, parked, or carried.
+///
+///      EXACT ONLY UP TO THE SWAP'S SLIPPAGE:
+///        - the split of value BETWEEN the quote-paid buckets and the token-paid
+///          ones. The netting swap pays the pool's own 1% fee and moves the price
+///          against itself, so a 60% creator allocation delivers 60% of value
+///          less that cost.
+///
+///      That is the reverse of the previous design's guarantee, which was exact
+///      per leg and wrong per bucket. It belongs in the creator-facing copy, and
+///      §5 of `ARGUS_V4_HOOKED_SPLITTER_REWORK.md` measures the deviation on a
+///      fork rather than leaving a reader to discover it.
+///
+///      ------------------------------------------------------------------
+///      🔴 THE LIQUIDITY BUCKET IS PRINCIPAL, NOT A DONATION
+///      ------------------------------------------------------------------
+///      It used to be paid by `PoolManager.donate`, which credits FEE GROWTH -
+///      so the locked position harvested it back, a `(1-t)*L` fraction returned
+///      here, and the treasury's EFFECTIVE cut became `t / (1 - (1-t)L)`,
+///      reaching 100% at a 100% liquidity allocation. Measured at 0.900 per pass
+///      to six figures, reported, and ruled on by the client: the bucket's share
+///      is added to the locked position AS PRINCIPAL, through
+///      {ArgusV4HookedLocker-addLiquidity}. Principal is not fee growth and is
+///      never harvested, so the series does not exist and the treasury's
+///      effective cut is 10.00% at EVERY liquidity allocation including 100%.
+///
+///      What that costs is stated where the locker's entry point is defined: the
+///      locker's property weakens from "nothing can change the position" to
+///      "nothing can REDUCE it".
 ///
 ///      ------------------------------------------------------------------
 ///      NOTHING HERE MAY REVERT BECAUSE ONE DESTINATION FAILED
@@ -179,18 +253,28 @@ struct SplitterConfig {
 ///      emits, exactly as {ArgusV4FeeLocker-_push} and
 ///      {ArgusTaxProcessor-dispatch} do. A single recipient that cannot accept a
 ///      transfer must not be able to jam the other three buckets, and on this
-///      line there is no owner to unstick anything afterwards.
+///      line there is no owner to unstick anything afterwards. The netting swap
+///      is held to the same rule: a swap that reverts is disclosed and the crank
+///      continues at the un-netted ratio, because a permanently failing swap
+///      must not freeze every payout forever.
 ///
 ///      ------------------------------------------------------------------
 ///      A DELTA, NEVER A BALANCE - AND HERE THAT NEEDS TWO COUNTERS
 ///      ------------------------------------------------------------------
-///      This contract's quote holding contains parked claims and undonated
-///      liquidity as well as new revenue, and on Arc the quote asset IS the
+///      This contract's quote holding contains parked claims and undelivered
+///      principal as well as new revenue, and on Arc the quote asset IS the
 ///      native balance, so distributing what it HOLDS would re-pay other
 ///      people's parked money to whoever cranks next. {accountedQuote6} and
 ///      {accountedToken18} are the sum of everything already owed to somebody,
 ///      and {distribute} only ever splits `balance - accounted`. Do not
 ///      "simplify" either of them into a balance read.
+///
+///      The same rule governs the swap: `modifyLiquidities`-style return values
+///      are instructions, so the swap's output is MEASURED as a balance delta.
+///      That is also what makes the netting swap TAX-NEUTRAL at this address -
+///      the hook takes its cut of our own swap and delivers it right back here,
+///      so the measured delta is the gross output. Reasoned, then measured:
+///      `HookedNettingTest.test_V6`.
 ///
 ///      ------------------------------------------------------------------
 ///      NO OWNER, NO SETTERS, NO UPGRADE
@@ -210,10 +294,63 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      splitter contract be paid on the spot instead of routinely parking.
     uint256 private constant PUSH_GAS_STIPEND = 100_000;
 
+    /// @notice The netting swap's size cap, in parts per million of the pool's
+    ///         depth, PER BLOCK.
+    ///
+    /// @dev 🔴 DERIVED HERE, ON ARC, AND NOT IMPORTED FROM ANYWHERE.
+    ///      `HookedSandwichLadderTest` sweeps a real sandwich against a real
+    ///      launched pool - attacker front-run, our swap, attacker unwind - over
+    ///      a grid of front-run sizes, and reports the BEST attack at each rung.
+    ///      Everything is measured at `taxBps = 0`, which is a legal launch and
+    ///      the worst case: a launch's tax is paid by the attacker on both legs
+    ///      of the sandwich and is the single largest deterrent, so measuring
+    ///      with one would produce a flattering number that does not bound the
+    ///      shipped range.
+    ///
+    ///      MEASURED BREAK-EVEN: between 10,000 and 11,000 ppm of depth. At
+    ///      10,000 ppm the best sandwich loses 5 ppm of depth; at 11,000 it wins
+    ///      28 buying and 27 selling. The two directions agree to a ppm, and so
+    ///      does a pool ELEVEN TIMES DEEPER - the whole ladder returns the same
+    ///      ppm figures at both depths, which is what makes one number
+    ///      transferable across pool sizes.
+    ///
+    ///      AT THIS CAP THE BEST SANDWICH LOSES 50 ppm OF DEPTH, in both
+    ///      directions and at both depths. 5,000 ppm is not merely below
+    ///      break-even; it is the TROUGH of the attacker's loss curve, which
+    ///      turns back up on either side. Margin to break-even is 5,000-6,000
+    ///      ppm on an axis where the measured profit swings from -50 ppm to
+    ///      +4,674 ppm, so the choice is not a coin-flip between two adjacent
+    ///      rungs.
+    ///
+    ///      🔴 PER BLOCK, NOT PER CALL, AND THE DIFFERENCE IS THE WHOLE POINT.
+    ///      A per-call cap is drained by calling repeatedly inside ONE
+    ///      transaction while the price is still displaced. This budget is
+    ///      shared by every call in a block, so one displacement buys one
+    ///      capped swap. What it does NOT bound is a campaign spanning many
+    ///      blocks, and that is accepted rather than overlooked: at this cap
+    ///      each individual sandwich LOSES money, so repeating it multiplies the
+    ///      attacker's loss rather than their profit. §6 states it as a limit.
+    uint256 internal constant SWAP_CAP_PPM = 5_000;
+
+    /// @dev A belt on top of the size cap, in ppm of `sqrtPriceX96`. The size
+    ///      cap is computed from the pool's CURRENT in-range liquidity, so it
+    ///      cannot see liquidity thinning beyond the active tick; this bounds
+    ///      the execution when it does. Set at 4x the intended move so it never
+    ///      binds on a normal crank.
+    ///
+    ///      🔴 IT IS ANCHORED ON A PRICE AN ATTACKER MAY HAVE JUST MOVED, SO IT
+    ///      BOUNDS EXECUTION QUALITY AND NOT MANIPULATION. The manipulation
+    ///      bound is {SWAP_CAP_PPM} and nothing else. A limit relative to spot is
+    ///      exactly the vacuous control this design is required not to rely on,
+    ///      and it is kept only for the failure it CAN see.
+    uint256 internal constant SWAP_LIMIT_PPM = 20_000;
+
+    uint256 private constant PPM = 1_000_000;
+
     // -------------------------------------------------------------- storage --
 
     /// @notice The Portal that deployed this splitter. The only address that may
-    ///         {initialize} it.
+    ///         {initialize} or {bindRange} it.
     address public portal;
 
     address public token;
@@ -222,6 +359,7 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     address public treasury;
     address public creator;
     address public poolManager;
+    address public stateView;
     address public quoteAsset;
 
     /// @notice This launch's reward tracker, or `address(0)` under
@@ -241,11 +379,31 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     int24 public tickSpacing;
     bool public quoteIsToken0;
 
+    /// @notice The locked position's range, bound one-shot by the Portal after
+    ///         the curve is minted.
+    /// @dev A SECOND ONE-SHOT CALL RATHER THAN A CONSTRUCTOR ARGUMENT, and the
+    ///      reason is ordering: `ArgusV4HookedPortal.launch` initializes this
+    ///      contract BEFORE it opens the pool, because the token must be told to
+    ///      exempt this address and the token must exist before the pool can be
+    ///      priced - so the tick range does not exist yet at {initialize}. This
+    ///      mirrors {ArgusV4HookedLocker-bindPosition}, which is a second
+    ///      one-shot call for the same reason.
+    int24 public tickLower;
+    int24 public tickUpper;
+    bool public rangeBound;
+
+    uint160 public sqrtLowerX96;
+    uint160 public sqrtUpperX96;
+
     /// @notice The protocol's cut, taken off the top of BOTH streams and BOTH
     ///         currencies before the creator's allocation is applied.
     /// @dev 1000 = 10%, matching the hookless v4 line's `lockerTreasuryBps` and
     ///      the v3 line's `argusFeeBps` ceiling. Permanent at Portal deploy;
     ///      there is no setter here and none there.
+    ///
+    ///      🔴 TAKEN IN KIND, ON BOTH LEGS, BEFORE THE SWAP - which is what
+    ///      makes it the one bucket whose "10% means 10%" is exact in both
+    ///      currencies AND in value, under every allocation and at every price.
     uint16 public treasuryBps;
 
     /// @notice The creator's allocation of what is left. Sums to exactly 10000.
@@ -255,17 +413,24 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     uint16 public liquidityBps;
 
     /// @notice Everything this contract holds that is already owed to somebody:
-    ///         parked claims plus undonated liquidity.
+    ///         parked claims plus undelivered principal.
     uint256 public accountedQuote6;
     uint256 public accountedToken18;
 
-    /// @notice Liquidity-bucket money whose `donate` has not succeeded yet.
-    /// @dev `donate` reverts when the pool has no IN-RANGE liquidity to receive
-    ///      the fees, which a single-sided launch reaches the moment spot leaves
-    ///      the curve's range. Parking and retrying on the next crank is the
-    ///      whole answer; there is no owner to rescue it and none is wanted.
-    uint256 public pendingLiquidityQuote6;
-    uint256 public pendingLiquidityToken18;
+    /// @notice Liquidity-bucket money whose principal add has not landed yet.
+    /// @dev The add fails or under-consumes for ordinary reasons - a pool state
+    ///      that cannot take the ratio offered, a rounding residue on whichever
+    ///      side {ArgusV4Liquidity-liquidityForAmounts} did not bind on. Parking
+    ///      and retrying on the next crank is the whole answer; there is no owner
+    ///      to rescue it and none is wanted.
+    ///
+    ///      🔴 PARKED, NOT RE-SPLIT, AND THAT IS WHAT KEEPS THE TREASURY'S CUT
+    ///      AT EXACTLY 10.00%. Value that has entered the liquidity bucket never
+    ///      re-enters the revenue stream; if it did, the residue would be taxed a
+    ///      second time and the effective cut would drift with the allocation -
+    ///      which is the defect this rework was commissioned to remove.
+    uint256 public pendingPrincipalQuote6;
+    uint256 public pendingPrincipalToken18;
 
     mapping(address account => uint256 amountUsdc6) public claimableQuote6;
     mapping(address account => uint256 amountToken18) public claimableToken18;
@@ -281,12 +446,20 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      unlock on a contract that can never be patched.
     bool private _unlocking;
 
+    /// @notice The netting swap's per-block budget. See {SWAP_CAP_PPM}.
+    uint64 private _swapBlock;
+    uint32 private _swapPpmUsed;
+
     // --------------------------------------------------------------- events --
 
     event Initialized(address indexed token, address indexed hook, address indexed locker);
+    event RangeBound(int24 tickLower, int24 tickUpper);
 
-    /// @dev What ARRIVED and was split, per currency, on this crank.
-    event Distributed(uint256 quoteUsdc6, uint256 tokenAmount18);
+    /// @dev What was PROCESSED this crank, per currency, and what was left for
+    ///      the next one because the swap cap bound.
+    event Distributed(
+        uint256 quoteUsdc6, uint256 tokenAmount18, uint256 carriedQuote6, uint256 carriedToken18
+    );
 
     event Paid(address indexed to, address indexed currency, uint256 amount);
     event PayFailed(address indexed to, address indexed currency, uint256 amount);
@@ -298,23 +471,39 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     event DividendFunded(address indexed asset, uint256 amount);
     event DividendFundFailed(address indexed asset, uint256 amount);
 
-    event LiquidityDonated(uint256 quoteUsdc6, uint256 tokenAmount18);
-    event LiquidityDonateFailed(uint256 quoteUsdc6, uint256 tokenAmount18);
+    /// @notice The netting swap, with the price it was SIZED at and the amount
+    ///         actually realised - so the two are auditable from logs and a
+    ///         reader can see that the second is what was allocated.
+    event Netted(
+        bool sellingToken,
+        uint256 amountIn,
+        uint256 amountOut,
+        uint160 sqrtPriceX96,
+        bool capped
+    );
+    event NettingSwapFailed(bool sellingToken, uint256 amountIn);
 
-    /// @notice Emitted when a bucket's share in a currency it cannot be paid in
-    ///         is routed to the liquidity bucket.
-    /// @dev The disclosure the contract note describes, on chain, per crank, so
-    ///      the deviation from "60% means 60%" is auditable from logs rather than
-    ///      only from a report.
-    event ReroutedToLiquidity(address indexed currency, uint256 amount, bytes32 indexed reason);
+    event PrincipalDelivered(uint256 quoteUsdc6, uint256 tokenAmount18, uint128 liquidityAdded);
+    event PrincipalParked(uint256 quoteUsdc6, uint256 tokenAmount18);
 
-    bytes32 internal constant REASON_BURN_HAS_NO_QUOTE_LEG = "BURN_NOT_PAYABLE_IN_QUOTE";
-    bytes32 internal constant REASON_TRACKER_ASSET_MISMATCH = "DIVIDEND_ASSET_MISMATCH";
+    /// @notice Emitted when the dividend allocation has no tracker to reach and
+    ///         is folded into the liquidity bucket for the crank.
+    /// @dev The one reroute the value model still has. Under `RewardMode.NONE`
+    ///      there is no tracker and no accumulator, so a dividend share has
+    ///      nowhere to go; folding it into liquidity is the only destination that
+    ///      is unconditionally valid with no configuration. Disclosed on chain,
+    ///      per crank, rather than only in a report.
+    event DividendRerouted(uint16 bps, bytes32 indexed reason);
+
+    bytes32 internal constant REASON_NO_REWARD_TRACKER = "NO_REWARD_TRACKER";
+    bytes32 internal constant REASON_TRACKER_ASSET_UNKNOWN = "TRACKER_ASSET_UNKNOWN";
 
     // --------------------------------------------------------------- errors --
 
     error InvalidAllocation();
     error InvalidTreasuryShare();
+    error InvalidRange();
+    error RangeAlreadyBound();
     error NothingToClaim();
     error TransferFailed();
     error NotPoolManager();
@@ -348,8 +537,9 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
 
         if (
             cfg.token == address(0) || cfg.hook == address(0) || cfg.locker == address(0)
-                || cfg.poolManager == address(0) || cfg.quoteAsset == address(0)
-                || cfg.treasury == address(0) || cfg.creator == address(0)
+                || cfg.poolManager == address(0) || cfg.stateView == address(0)
+                || cfg.quoteAsset == address(0) || cfg.treasury == address(0)
+                || cfg.creator == address(0)
         ) revert ArgusErrors.ZeroAddress();
 
         // Bounded here as well as at the Portal. The Portal is the only caller,
@@ -367,6 +557,7 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         hook = cfg.hook;
         locker = cfg.locker;
         poolManager = cfg.poolManager;
+        stateView = cfg.stateView;
         quoteAsset = cfg.quoteAsset;
         treasury = cfg.treasury;
         creator = cfg.creator;
@@ -383,7 +574,8 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         // {ArgusV4LaunchToken-_wireRewards}'s verbatim: losing rewards is
         // recoverable by launching again, a launch that reverts after the Portal
         // has already deployed a locker and a hook is not. A token that cannot
-        // answer yields no tracker and the dividend bucket reroutes.
+        // answer yields no tracker and the dividend allocation folds into
+        // liquidity.
         try IArgusV4HookedTokenMin(token_).rewardTracker() returns (address t) {
             if (t != address(0)) {
                 try IArgusV4RewardTrackerMin(t).payoutAsset() returns (address a) {
@@ -398,197 +590,365 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         emit Initialized(token_, cfg.hook, cfg.locker);
     }
 
+    /// @notice Record the locked position's tick range. One-shot, Portal only.
+    ///
+    /// @dev THE RANGE IS WHAT THE LIQUIDITY BUCKET IS SIZED AGAINST. Its two
+    ///      sqrt prices decide, at any spot, what fraction of a principal add the
+    ///      pool will take in each currency - and that fraction is a weight in
+    ///      the netting, so a wrong range would mis-size every swap. It is
+    ///      therefore written once, by the Portal, in the launch transaction, and
+    ///      never again.
+    ///
+    ///      UNTIL IT IS SET, {distribute} DOES NOTHING AND RETURNS ZERO. That is
+    ///      unreachable in production - the Portal binds it inside `launch`,
+    ///      before the pool has traded and therefore before any revenue can
+    ///      exist - and it is a fail-closed guard rather than a behaviour.
+    ///      Distributing without it would mean guessing the liquidity bucket's
+    ///      currency mix, which is the one thing this function exists to know.
+    function bindRange(int24 lower, int24 upper) external {
+        if (msg.sender != portal) revert ArgusErrors.OnlyPortal();
+        if (rangeBound) revert RangeAlreadyBound();
+        if (lower >= upper) revert InvalidRange();
+
+        tickLower = lower;
+        tickUpper = upper;
+        sqrtLowerX96 = TickMath.getSqrtRatioAtTick(lower);
+        sqrtUpperX96 = TickMath.getSqrtRatioAtTick(upper);
+        rangeBound = true;
+
+        emit RangeBound(lower, upper);
+    }
+
     // ----------------------------------------------------------- distribute --
+
+    /// @dev One crank's working state. A memory struct rather than locals
+    ///      because the netting is at the 0.8.24 stack limit and `via_ir` is off
+    ///      repo-wide - turning it on would move the compiled bytecode of ten
+    ///      frozen contracts whose deploy PR is open.
+    struct Crank {
+        uint256 quote6;
+        uint256 token18;
+        uint256 carriedQuote6;
+        uint256 carriedToken18;
+        uint160 sqrtPriceX96;
+        uint128 liquidity;
+        uint256 potQuote6;
+        uint256 potToken18;
+        uint16 wQuote;
+        uint16 wToken;
+        uint16 divQuoteBps;
+        uint16 divTokenBps;
+    }
 
     /// @notice Split and pay out everything that has arrived since the last
     ///         crank. Permissionless; the caller earns nothing for it.
+    ///
+    /// @return quoteUsdc6 quote units PROCESSED (not necessarily what arrived)
+    /// @return tokenAmount18 token units PROCESSED
     ///
     /// @dev SUCCEEDS ON NOTHING rather than reverting, like
     ///      {ArgusV4FeeLocker-collect} and for the same reason: it is called
     ///      speculatively by keepers and folded into other flows, and a revert
     ///      on "nothing to do" turns that into a failed transaction.
     ///
-    ///      It also RETRIES a parked donation even when no new revenue has
-    ///      arrived, which is the only way undonated liquidity ever moves.
+    ///      It also RETRIES a parked principal add even when no new revenue has
+    ///      arrived, which is the only way undelivered principal ever moves.
     function distribute() external nonReentrant returns (uint256 quoteUsdc6, uint256 tokenAmount18) {
-        address quote = quoteAsset;
-        address token_ = token;
+        if (!rangeBound) return (0, 0);
 
-        quoteUsdc6 = IERC20(quote).balanceOf(address(this)) - accountedQuote6;
-        tokenAmount18 = IERC20(token_).balanceOf(address(this)) - accountedToken18;
+        Crank memory c;
+        c.quote6 = IERC20(quoteAsset).balanceOf(address(this)) - accountedQuote6;
+        c.token18 = IERC20(token).balanceOf(address(this)) - accountedToken18;
 
-        uint256 liqQuote6 = pendingLiquidityQuote6;
-        uint256 liqToken18 = pendingLiquidityToken18;
+        uint256 pq = pendingPrincipalQuote6;
+        uint256 pt = pendingPrincipalToken18;
 
-        if (quoteUsdc6 == 0 && tokenAmount18 == 0 && liqQuote6 == 0 && liqToken18 == 0) {
-            return (0, 0);
+        if (c.quote6 == 0 && c.token18 == 0 && pq == 0 && pt == 0) return (0, 0);
+
+        // The parked principal is being spent by this call, so it leaves the
+        // owed set before anything moves. If the add fails again it is put back,
+        // together with whatever this crank added.
+        if (pq != 0 || pt != 0) {
+            pendingPrincipalQuote6 = 0;
+            pendingPrincipalToken18 = 0;
+            accountedQuote6 -= pq;
+            accountedToken18 -= pt;
         }
 
-        // The parked amounts are being spent by this call, so they leave the
-        // owed set before anything is paid. If the donate fails they are put
-        // back, together with whatever this crank added.
-        if (liqQuote6 != 0 || liqToken18 != 0) {
-            pendingLiquidityQuote6 = 0;
-            pendingLiquidityToken18 = 0;
-            accountedQuote6 -= liqQuote6;
-            accountedToken18 -= liqToken18;
-        }
+        _readPool(c);
+        _net(c);
 
-        liqQuote6 += _routeQuote(quoteUsdc6);
-        liqToken18 += _routeToken(tokenAmount18);
+        emit Distributed(c.quote6, c.token18, c.carriedQuote6, c.carriedToken18);
 
-        emit Distributed(quoteUsdc6, tokenAmount18);
+        (uint256 liqQuote6, uint256 liqToken18) = _allocate(c);
+        _deliverPrincipal(liqQuote6 + pq, liqToken18 + pt, c.sqrtPriceX96);
 
-        _payLiquidity(liqQuote6, liqToken18);
+        return (c.quote6, c.token18);
     }
 
-    /// @dev The quote leg. 6dp throughout; only the two native pushes convert.
-    function _routeQuote(uint256 amountUsdc6) private returns (uint256 toLiquidity6) {
-        if (amountUsdc6 == 0) return 0;
+    // -------------------------------------------------------------- netting --
 
-        (uint256 forTreasury, uint256 forCreator, uint256 forBurn, uint256 forDividend, uint256 forLiquidity)
-        = _split(amountUsdc6);
+    /// @dev Read spot and depth, and turn the four allocations into two
+    ///      per-currency weights that sum to exactly `BPS`.
+    ///
+    ///      THE DIVIDEND BUCKET'S CURRENCY IS THE TRACKER'S, not a choice made
+    ///      here: a tracker has ONE `payoutAsset` and one accumulator, fixed by
+    ///      the creator as `QUOTE` or `IN_KIND` at launch. With no tracker at all
+    ///      (`RewardMode.NONE`) the allocation has nowhere to go and folds into
+    ///      liquidity, disclosed by {DividendRerouted}.
+    ///
+    ///      THE LIQUIDITY BUCKET'S CURRENCY MIX IS THE POOL'S. See
+    ///      {ArgusV4Liquidity-quoteShareBps}: it is a function of three sqrt
+    ///      prices, and below the range it is 100% token - which is exactly the
+    ///      state in which the old `donate` used to fail outright.
+    function _readPool(Crank memory c) private {
+        bytes32 id = keccak256(abi.encode(poolKey()));
+        (c.sqrtPriceX96,,,) = IV4StateViewMin(stateView).getSlot0(id);
+        c.liquidity = IV4StateViewMin(stateView).getLiquidity(id);
 
-        _pushQuote(treasury, forTreasury);
-        _pushQuote(creator, forCreator);
-
-        toLiquidity6 = forLiquidity;
-
-        // BURN HAS NO QUOTE LEG. See the contract note.
-        if (forBurn != 0) {
-            toLiquidity6 += forBurn;
-            emit ReroutedToLiquidity(quoteAsset, forBurn, REASON_BURN_HAS_NO_QUOTE_LEG);
-        }
-
-        if (forDividend != 0) {
-            if (trackerPayoutAsset == quoteAsset) {
-                if (!_fundTracker(quoteAsset, forDividend)) toLiquidity6 += forDividend;
-            } else {
-                toLiquidity6 += forDividend;
-                emit ReroutedToLiquidity(quoteAsset, forDividend, REASON_TRACKER_ASSET_MISMATCH);
-            }
-        }
+        bytes32 reason;
+        (c.wQuote, c.wToken, c.divQuoteBps, c.divTokenBps, reason) = _weights(c.sqrtPriceX96);
+        if (reason != bytes32(0)) emit DividendRerouted(dividendBps, reason);
     }
 
-    /// @dev The token leg. 18dp throughout.
-    function _routeToken(uint256 amount18) private returns (uint256 toLiquidity18) {
-        if (amount18 == 0) return 0;
-
-        address token_ = token;
-        (uint256 forTreasury, uint256 forCreator, uint256 forBurn, uint256 forDividend, uint256 forLiquidity)
-        = _split(amount18);
-
-        _pushToken(treasury, forTreasury);
-        _pushToken(creator, forCreator);
-
-        toLiquidity18 = forLiquidity;
-
-        // A REAL BURN, and it is the one cell of the grid that only the token
-        // leg can serve. To `0x…dEaD` rather than `address(0)` because OZ's
-        // ERC20 reverts on transfers to the zero address.
-        if (forBurn != 0) {
-            if (_transfer(token_, ArgusConstants.DEAD, forBurn)) {
-                emit Burned(forBurn);
-            } else {
-                emit BurnFailed(forBurn);
-                toLiquidity18 += forBurn;
-            }
-        }
-
-        if (forDividend != 0) {
-            if (trackerPayoutAsset == token_) {
-                if (!_fundTracker(token_, forDividend)) toLiquidity18 += forDividend;
-            } else {
-                toLiquidity18 += forDividend;
-                emit ReroutedToLiquidity(token_, forDividend, REASON_TRACKER_ASSET_MISMATCH);
-            }
-        }
-    }
-
-    /// @notice The allocation, applied to one currency.
+    /// @notice The two per-currency weights, derived from the allocation, the
+    ///         tracker's payout asset and the pool's own add ratio at `sqrtP`.
     ///
-    /// @dev THE PROTOCOL CUT COMES OFF THE TOP AND THE CREATOR SPLITS THE REST,
-    ///      which is `ArgusTaxProcessor._intake`'s shape and is what makes "the
-    ///      treasury takes 10%" mean the same thing on all three Argus lines.
+    /// @return wQuote total weight of the buckets paid in the quote asset, bps
+    /// @return wToken total weight of the buckets paid in the launched token, bps
+    /// @return divQuoteBps the dividend bucket's weight, if it is quote-paid
+    /// @return divTokenBps the dividend bucket's weight, if it is token-paid
+    /// @return reason non-zero when the dividend allocation was folded into
+    ///         liquidity, naming why
     ///
-    ///      FOUR TRUNCATING DIVISIONS LOSE UP TO 3 WEI BETWEEN THEM AND THE
-    ///      REMAINDER IS COMPUTED, NOT MULTIPLIED. The liquidity bucket takes
-    ///      `rest` minus the other three, so the five outputs sum to the input
-    ///      EXACTLY, always, and a creator who set a bucket to zero really does
-    ///      get exactly zero there. The v3 processor pushes its dust to the
-    ///      protocol fee for the same reason; here it goes to liquidity, which
-    ///      is the bucket that cannot be a named address and therefore cannot be
-    ///      quietly enriched.
-    ///
-    ///      `HookedFeeCalcTest` fuzzes the conservation identity rather than
-    ///      spot-checking it.
-    function _split(uint256 amount)
+    /// @dev A `view` and separate from {_readPool} so `HookedWeightsTest` can
+    ///      fuzz the identity `wQuote + wToken == BPS` over every allocation and
+    ///      every price WITHOUT a pool, a swap or a fork - and so that the thing
+    ///      fuzzed is this function's own body rather than a copy of it.
+    function _weights(uint160 sqrtPriceX96)
         internal
         view
-        returns (
-            uint256 forTreasury,
-            uint256 forCreator,
-            uint256 forBurn,
-            uint256 forDividend,
-            uint256 forLiquidity
-        )
+        returns (uint16 wQuote, uint16 wToken, uint16 divQuoteBps, uint16 divTokenBps, bytes32 reason)
     {
-        forTreasury = (amount * treasuryBps) / ArgusConstants.BPS;
-        uint256 rest = amount - forTreasury;
+        uint16 div = dividendBps;
+        uint16 liq = liquidityBps;
 
-        forCreator = (rest * creatorBps) / ArgusConstants.BPS;
-        forBurn = (rest * burnBps) / ArgusConstants.BPS;
-        forDividend = (rest * dividendBps) / ArgusConstants.BPS;
-        forLiquidity = rest - forCreator - forBurn - forDividend;
-    }
-
-    // ------------------------------------------------------------ liquidity --
-
-    /// @dev One `unlock`, one `donate`, two settles. Both amounts in one call so
-    ///      a two-sided donation is one unlock rather than two.
-    ///
-    ///      C-9 is what makes this safe against itself: `donate` has no
-    ///      hook-delta accounting, so this launch's own hook cannot tax the
-    ///      liquidity bucket on its way into the pool.
-    ///
-    ///      🔴 IT DOES RECURSE, AND THE RECURSION IS BOUNDED AND MEASURED.
-    ///      Donated value credits the pool's in-range liquidity, which at launch
-    ///      is the permanently locked curve position, so the locker harvests it
-    ///      on the next `collect()` and a `(1 - treasuryBps) * liquidityBps`
-    ///      fraction of it comes back here to be donated again. That is a
-    ///      convergent geometric series, not a loop: §6.4 of the report measures
-    ///      the multiplier on a real fork. It is disclosed because a creator
-    ///      reading "20% to liquidity" should know the money passes the split
-    ///      more than once.
-    function _payLiquidity(uint256 quoteUsdc6, uint256 tokenAmount18) private {
-        if (quoteUsdc6 == 0 && tokenAmount18 == 0) return;
-
-        bool quoteIs0 = quoteIsToken0;
-        (uint256 amount0, uint256 amount1) =
-            quoteIs0 ? (quoteUsdc6, tokenAmount18) : (tokenAmount18, quoteUsdc6);
-
-        _unlocking = true;
-        try IV4PoolManagerLiquidity(poolManager).unlock(abi.encode(amount0, amount1)) {
-            _unlocking = false;
-            emit LiquidityDonated(quoteUsdc6, tokenAmount18);
-            return;
-        } catch {
-            _unlocking = false;
+        if (div != 0) {
+            if (rewardTracker == address(0)) {
+                reason = REASON_NO_REWARD_TRACKER;
+                liq += div;
+            } else if (trackerPayoutAsset == quoteAsset) {
+                divQuoteBps = div;
+            } else if (trackerPayoutAsset == token) {
+                divTokenBps = div;
+            } else {
+                // A tracker that pays neither of this pool's currencies cannot
+                // be reached by anything here. Unreachable through the Portal -
+                // the token wires its own tracker to one of the two - and folded
+                // rather than reverted because a launch's whole fee stream must
+                // not depend on it.
+                reason = REASON_TRACKER_ASSET_UNKNOWN;
+                liq += div;
+            }
         }
 
-        // PARK AND RETRY. The commonest cause is the pool having no in-range
-        // liquidity to receive the donation, which a single-sided launch reaches
-        // whenever spot sits outside the curve's range. Nothing is lost; the
-        // next crank tries again.
-        pendingLiquidityQuote6 = quoteUsdc6;
-        pendingLiquidityToken18 = tokenAmount18;
-        accountedQuote6 += quoteUsdc6;
-        accountedToken18 += tokenAmount18;
-        emit LiquidityDonateFailed(quoteUsdc6, tokenAmount18);
+        uint256 qs =
+            ArgusV4Liquidity.quoteShareBps(sqrtPriceX96, sqrtLowerX96, sqrtUpperX96, quoteIsToken0);
+        uint16 liqQuote = uint16((uint256(liq) * qs) / ArgusConstants.BPS);
+
+        // The two sum to exactly BPS: `creator + burn + div + liq` is the
+        // allocation, which {initialize} refused unless it summed to BPS, and
+        // `liqQuote` is split off `liq` by SUBTRACTION rather than by a second
+        // truncating multiplication.
+        wQuote = creatorBps + divQuoteBps + liqQuote;
+        wToken = burnBps + divTokenBps + (liq - liqQuote);
+    }
+
+    /// @dev THE NETTING. Value both legs at spot, work out how much of the total
+    ///      each currency's claimants need, and close the gap with ONE swap.
+    ///
+    ///      THE TREASURY COMES OFF THE TOP, IN KIND, BEFORE ANY OF IT - which is
+    ///      `ArgusTaxProcessor._intake`'s shape and is what makes "the treasury
+    ///      takes 10%" mean the same thing on all three Argus lines. Here it also
+    ///      makes that 10% immune to the swap: it is paid in the currencies it
+    ///      arrived in, at the ratio it arrived in, before a price is ever used
+    ///      for anything but sizing.
+    ///
+    ///      ONE SWAP, NEVER TWO. The requirements are summed per currency and
+    ///      netted, so a crank either sells the token leg or buys with the quote
+    ///      leg. A design that paid each bucket by swapping for it would cross
+    ///      the spread once per bucket.
+    function _net(Crank memory c) private {
+        uint16 t = treasuryBps;
+
+        // The notional post-treasury legs, used ONLY to size. Nothing is paid
+        // from these numbers.
+        uint256 qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;
+        uint256 tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;
+
+        bool selling;
+        uint256 amountIn;
+        {
+            uint256 value = qn + _quoteValueOf(tn, c.sqrtPriceX96);
+            uint256 needQuote = (value * c.wQuote) / ArgusConstants.BPS;
+            if (needQuote > qn) {
+                selling = true;
+                amountIn = _tokenValueOf(needQuote - qn, c.sqrtPriceX96);
+            } else {
+                amountIn = qn - needQuote;
+            }
+        }
+
+        (bool capped, uint256 allowed) = _applyCap(c, selling, amountIn);
+        if (capped) {
+            // Every quantity above is linear in the arrivals, so re-deriving the
+            // two legs from the scaled arrivals is the whole of the adjustment.
+            qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;
+            tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;
+            amountIn = allowed;
+        }
+
+        // A CLAMP, NOT A CORRECTION. `needQuote <= value` holds by construction
+        // (`wQuote <= BPS`), so `amountIn <= tn` follows - to within the rounding
+        // of two `mulDiv`s. This bounds that rounding rather than any modelling
+        // error, and a swap of more than is held would revert in settlement.
+        if (selling) {
+            if (amountIn > tn) amountIn = tn;
+        } else if (amountIn > qn) {
+            amountIn = qn;
+        }
+
+        // THE TREASURY, IN KIND, ON THE SCALED ARRIVALS.
+        _pushQuote(treasury, c.quote6 - qn);
+        _pushToken(treasury, c.token18 - tn);
+
+        c.potQuote6 = qn;
+        c.potToken18 = tn;
+
+        if (amountIn == 0) return;
+
+        (bool ok, uint256 spent, uint256 got) = _swap(selling, amountIn, c.sqrtPriceX96);
+        if (!ok) {
+            // DISCLOSED AND CONTINUED, not reverted. A pool state that refuses
+            // the netting swap must not freeze every payout this launch will ever
+            // make; the crank pays out at the un-netted ratio and says so.
+            emit NettingSwapFailed(selling, amountIn);
+            return;
+        }
+        if (selling) {
+            c.potToken18 -= spent;
+            c.potQuote6 += got;
+        } else {
+            c.potQuote6 -= spent;
+            c.potToken18 += got;
+        }
+        emit Netted(selling, spent, got, c.sqrtPriceX96, capped);
+    }
+
+    /// @dev The per-block sandwich cap. Returns whether it bound and, if it did,
+    ///      the swap size that is allowed - having scaled the crank's arrivals by
+    ///      the same factor so every proportion downstream stays exact.
+    ///
+    ///      🔴 THE BUDGET IS SPENT IN PPM OF DEPTH, NOT IN TOKENS. That is what
+    ///      makes it survive a pool whose depth changes between two calls in the
+    ///      same block: two swaps of 2,500 ppm spend the same budget whether the
+    ///      pool grew or shrank in between, where a budget denominated in tokens
+    ///      would be refilled by anyone who moved the price.
+    ///
+    ///      WHAT IS NOT PROCESSED IS NOT PARKED. It stays in this contract's
+    ///      balance, unaccounted, which is by definition the next crank's
+    ///      revenue. No storage, no second counter, no path by which it can be
+    ///      counted twice.
+    function _applyCap(Crank memory c, bool selling, uint256 amountIn)
+        private
+        returns (bool capped, uint256 allowed)
+    {
+        if (amountIn == 0 || c.liquidity == 0) return (false, amountIn);
+
+        // The depth of the currency going IN. `quoteIsToken0` decides which of
+        // the two the input is; `selling` decides whether the input is the token.
+        bool inputIsCurrency0 = selling ? !quoteIsToken0 : quoteIsToken0;
+        uint256 depth = inputIsCurrency0
+            ? ArgusV4Liquidity.depth0(c.liquidity, c.sqrtPriceX96)
+            : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);
+        if (depth == 0) return (false, amountIn);
+
+        if (block.number != _swapBlock) {
+            _swapBlock = uint64(block.number);
+            _swapPpmUsed = 0;
+        }
+        uint32 used = _swapPpmUsed;
+        uint256 remaining = used >= SWAP_CAP_PPM ? 0 : SWAP_CAP_PPM - used;
+
+        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);
+        if (wantPpm <= remaining) {
+            _swapPpmUsed = uint32(used + wantPpm);
+            return (false, amountIn);
+        }
+
+        _swapPpmUsed = uint32(SWAP_CAP_PPM);
+        allowed = Math.mulDiv(depth, remaining, PPM);
+        capped = true;
+
+        uint256 keepQuote = Math.mulDiv(c.quote6, allowed, amountIn);
+        uint256 keepToken = Math.mulDiv(c.token18, allowed, amountIn);
+        c.carriedQuote6 = c.quote6 - keepQuote;
+        c.carriedToken18 = c.token18 - keepToken;
+        c.quote6 = keepQuote;
+        c.token18 = keepToken;
+    }
+
+    /// @dev The swap itself. ONE `unlock`, one `swap`, and both legs settled.
+    ///
+    /// @return ok     false when the pool refused the swap
+    /// @return spent  input actually consumed, MEASURED
+    /// @return got    output actually received, MEASURED
+    ///
+    /// @dev 🔴 MEASURED, NEVER REPORTED, AND THAT IS ALSO WHAT MAKES IT
+    ///      TAX-NEUTRAL. `PoolManager.swap` returns a delta ALREADY REDUCED by
+    ///      this launch's own hook - `Hooks.afterSwap` does
+    ///      `swapDelta = swapDelta - hookDelta` - and the hook `take`s that same
+    ///      amount straight to THIS ADDRESS. So the delta says we received
+    ///      `output - tax` and the balance says we received `output`. Reading the
+    ///      balance is both the repo's standing rule (C-2: a delta is an
+    ///      instruction, only a balance is a receipt) and the only reading under
+    ///      which the netting does not silently lose `taxBps` of itself every
+    ///      crank. `HookedNettingTest.test_V6` measures the two against each
+    ///      other rather than taking this paragraph's word for it.
+    ///
+    ///      EXACT-INPUT, ALWAYS. `amountSpecified < 0` names what we GIVE, so the
+    ///      input is bounded by what is held and the output is whatever the pool
+    ///      pays - which is the only shape under which "size from spot, allocate
+    ///      from realised" is even expressible. Exact-output would name a number
+    ///      the price could make unaffordable.
+    function _swap(bool sellingToken, uint256 amountIn, uint160 sqrtPriceX96)
+        private
+        returns (bool ok, uint256 spent, uint256 got)
+    {
+        address inAsset = sellingToken ? token : quoteAsset;
+        address outAsset = sellingToken ? quoteAsset : token;
+
+        uint256 inBefore = IERC20(inAsset).balanceOf(address(this));
+        uint256 outBefore = IERC20(outAsset).balanceOf(address(this));
+
+        _unlocking = true;
+        try IV4PoolManagerSwap(poolManager).unlock(
+            abi.encode(sellingToken, amountIn, sqrtPriceX96)
+        ) {
+            _unlocking = false;
+            uint256 inAfter = IERC20(inAsset).balanceOf(address(this));
+            uint256 outAfter = IERC20(outAsset).balanceOf(address(this));
+            spent = inAfter >= inBefore ? 0 : inBefore - inAfter;
+            got = outAfter >= outBefore ? outAfter - outBefore : 0;
+            return (true, spent, got);
+        } catch {
+            _unlocking = false;
+            return (false, 0, 0);
+        }
     }
 
     /// @notice v4's unlock callback. Reachable only from this contract's own
-    ///         {_payLiquidity}.
+    ///         {_swap}.
     ///
     /// @dev TWO LOCKS, AND THE SECOND IS THE ONE THAT WOULD STILL HOLD IF THE
     ///      FIRST WERE WRONG. `msg.sender == poolManager` is already sufficient -
@@ -599,32 +959,240 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///
     ///      It is deliberately NOT `nonReentrant`: this IS a reentrant call, made
     ///      by the PoolManager from inside {distribute}, and OZ's guard would
-    ///      refuse it and turn every donation into a parked failure.
+    ///      refuse it and turn every netting swap into a disclosed failure.
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         if (msg.sender != poolManager) revert NotPoolManager();
         if (!_unlocking) revert NotUnlocking();
 
-        (uint256 amount0, uint256 amount1) = abi.decode(data, (uint256, uint256));
+        (bool sellingToken, uint256 amountIn, uint160 sqrtPriceX96) =
+            abi.decode(data, (bool, uint256, uint160));
 
         V4PoolKey memory key = poolKey();
-        int256 delta = IV4PoolManagerLiquidity(poolManager).donate(key, amount0, amount1, "");
 
-        _settle(key.currency0, _amount0(delta));
-        _settle(key.currency1, _amount1(delta));
+        // `zeroForOne` is about the POOL's ordering, so it flips with the
+        // launch's orientation and nothing here may assume one.
+        bool zeroForOne = sellingToken ? !quoteIsToken0 : quoteIsToken0;
+
+        int256 delta = IV4PoolManagerSwap(poolManager).swap(
+            key,
+            V4SwapParams({
+                zeroForOne: zeroForOne,
+                amountSpecified: -int256(amountIn),
+                sqrtPriceLimitX96: _limit(zeroForOne, sqrtPriceX96)
+            }),
+            ""
+        );
+
+        _resolve(key.currency0, _amount0(delta));
+        _resolve(key.currency1, _amount1(delta));
 
         return abi.encode(delta);
     }
 
-    /// @dev Pay what this contract owes on one leg. A donation only ever creates
-    ///      debts, so the positive branch does not exist - if v4 ever handed a
-    ///      credit back here it would be unspent and the unlock would refuse to
-    ///      close, which is a loud failure rather than a silent loss.
-    function _settle(address currency, int128 delta) private {
-        if (delta >= 0) return;
-        uint256 owed = uint256(uint128(-delta));
-        IV4PoolManagerLiquidity(poolManager).sync(currency);
-        if (!_transfer(currency, poolManager, owed)) revert TransferFailed();
-        IV4PoolManagerLiquidity(poolManager).settle();
+    /// @dev Settle a debt or take a credit. A swap produces exactly one of each,
+    ///      so both branches exist here where the old donate path needed only the
+    ///      debit side.
+    function _resolve(address currency, int128 delta) private {
+        if (delta < 0) {
+            uint256 owed = uint256(uint128(-delta));
+            IV4PoolManagerSwap(poolManager).sync(currency);
+            if (!_transfer(currency, poolManager, owed)) revert TransferFailed();
+            IV4PoolManagerSwap(poolManager).settle();
+        } else if (delta > 0) {
+            IV4PoolManagerSwap(poolManager).take(currency, address(this), uint256(uint128(delta)));
+        }
+    }
+
+    /// @dev The price limit. See {SWAP_LIMIT_PPM} for what it does and does not
+    ///      bound. `zeroForOne` always means the price FALLS, in either
+    ///      orientation, so the two branches are about direction and not about
+    ///      which currency the token is.
+    function _limit(bool zeroForOne, uint160 sqrtPriceX96) private pure returns (uint160) {
+        uint256 limit = zeroForOne
+            ? (uint256(sqrtPriceX96) * (PPM - SWAP_LIMIT_PPM)) / PPM
+            : (uint256(sqrtPriceX96) * (PPM + SWAP_LIMIT_PPM)) / PPM;
+
+        if (limit <= TickMath.MIN_SQRT_RATIO) return uint160(TickMath.MIN_SQRT_RATIO) + 1;
+        if (limit >= TickMath.MAX_SQRT_RATIO) return uint160(TickMath.MAX_SQRT_RATIO) - 1;
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint160(limit);
+    }
+
+    /// @dev Value a token amount in quote units, at spot. SIZING ONLY.
+    function _quoteValueOf(uint256 amount18, uint160 sqrtPriceX96) private view returns (uint256) {
+        if (amount18 == 0) return 0;
+        return quoteIsToken0
+            ? ArgusV4Liquidity.valueIn0(amount18, sqrtPriceX96)
+            : ArgusV4Liquidity.valueIn1(amount18, sqrtPriceX96);
+    }
+
+    /// @dev Value a quote amount in token units, at spot. SIZING ONLY.
+    function _tokenValueOf(uint256 amount6, uint160 sqrtPriceX96) private view returns (uint256) {
+        if (amount6 == 0) return 0;
+        return quoteIsToken0
+            ? ArgusV4Liquidity.valueIn1(amount6, sqrtPriceX96)
+            : ArgusV4Liquidity.valueIn0(amount6, sqrtPriceX96);
+    }
+
+    // ----------------------------------------------------------- allocation --
+
+    /// @notice Pay the three named buckets out of the two REALISED pots, and
+    ///         return what is left for the liquidity bucket.
+    ///
+    /// @dev 🔴 THIS FUNCTION TAKES NO PRICE, AND THAT IS THE SECURITY PROPERTY
+    ///      EXPRESSED AS A SIGNATURE. Everything here is a proportion of a
+    ///      balance that already exists. A manipulated spot cannot reach it,
+    ///      because the only thing spot ever touched was how big the swap was.
+    ///
+    ///      EACH POT IS DIVIDED BY THE WEIGHTS OF THE BUCKETS PAID OUT OF IT, not
+    ///      by their share of the whole allocation. A creator with 40% of a
+    ///      launch whose only other quote-side claimant is a 20% dividend gets
+    ///      40/60 of the quote pot - because the swap was sized to make that pot
+    ///      60% of value in the first place. The two halves are the same
+    ///      calculation seen from opposite ends, which is why neither is allowed
+    ///      to use a number the other did not.
+    ///
+    ///      THE DIVISIONS TRUNCATE AND THE LIQUIDITY BUCKET TAKES THE REMAINDER,
+    ///      so the parts sum to the pot EXACTLY, always, and a creator who set a
+    ///      bucket to zero really does get exactly zero there. The v3 processor
+    ///      pushes its dust to the protocol fee for the same reason; here it goes
+    ///      to liquidity, which is the bucket that cannot be a named address and
+    ///      therefore cannot be quietly enriched - the dust becomes LP principal
+    ///      in the launch's own locked position.
+    ///
+    ///      A POT WITH NO CLAIMANTS IS NOT DISTRIBUTED. `wQuote == 0` means
+    ///      literally nothing wants the quote currency (100% burn, no dividend,
+    ///      no liquidity), in which case the netting sold all of it and what is
+    ///      left is rounding. It stays in this contract's balance, unaccounted,
+    ///      and the next crank swaps it too. Paying it to somebody would be
+    ///      inventing a claimant.
+    function _allocate(Crank memory c) private returns (uint256 liqQuote6, uint256 liqToken18) {
+        uint256 forNamed;
+        uint256 forDividend;
+
+        (forNamed, forDividend, liqQuote6) =
+            _shares(c.potQuote6, creatorBps, c.divQuoteBps, c.wQuote);
+
+        // 🔴 THE DIVIDEND BEFORE THE CREATOR, AND THE ORDER IS LOAD-BEARING.
+        // `_pushQuote` PARKS on failure - it writes `claimableQuote6` and
+        // `accountedQuote6` - and `_fundTracker` is a send whose failure path
+        // CONTINUES. Paying the creator first therefore commits state before a
+        // non-reverting send, which is the exact shape RULE 1 of
+        // `ordering-census.mjs` exists to refuse, and the census flagged it here
+        // the first time this function was written. The two buckets are
+        // independent, so the ordering costs nothing and the shape disappears
+        // rather than being argued away. Do not swap these two lines back.
+        if (forDividend != 0 && !_fundTracker(quoteAsset, forDividend)) liqQuote6 += forDividend;
+        _pushQuote(creator, forNamed);
+
+        (forNamed, forDividend, liqToken18) =
+            _shares(c.potToken18, burnBps, c.divTokenBps, c.wToken);
+        // A REAL BURN. To `0x…dEaD` rather than `address(0)` because OZ's ERC20
+        // reverts on transfers to the zero address.
+        if (forNamed != 0) {
+            if (_transfer(token, ArgusConstants.DEAD, forNamed)) {
+                emit Burned(forNamed);
+            } else {
+                emit BurnFailed(forNamed);
+                liqToken18 += forNamed;
+            }
+        }
+        if (forDividend != 0 && !_fundTracker(token, forDividend)) liqToken18 += forDividend;
+    }
+
+    /// @notice Divide ONE realised pot between its claimants.
+    ///
+    /// @dev PURE, AND IT TAKES NO PRICE. `HookedSharesTest` fuzzes the
+    ///      conservation identity `named + dividend + rest == pot` over the whole
+    ///      input space rather than spot-checking it.
+    ///
+    ///      `rest` is the REMAINDER, computed by subtraction. Two truncating
+    ///      divisions lose up to 2 wei between them and the third bucket absorbs
+    ///      exactly that, so the three outputs sum to the pot EXACTLY and a
+    ///      creator who set a bucket to zero really does get exactly zero there.
+    ///
+    ///      A POT WITH NO CLAIMANTS IS NOT DISTRIBUTED. `wTotal == 0` means
+    ///      literally nothing wants that currency (100% burn, no dividend, no
+    ///      liquidity), in which case the netting sold all of it and what is left
+    ///      is rounding. It stays in this contract's balance, unaccounted, and
+    ///      the next crank swaps it too. Paying it to somebody would be inventing
+    ///      a claimant.
+    function _shares(uint256 pot, uint16 wNamed, uint16 wDividend, uint16 wTotal)
+        internal
+        pure
+        returns (uint256 named, uint256 dividend, uint256 rest)
+    {
+        if (pot == 0 || wTotal == 0) return (0, 0, 0);
+        named = (pot * wNamed) / wTotal;
+        dividend = (pot * wDividend) / wTotal;
+        rest = pot - named - dividend;
+    }
+
+    // ------------------------------------------------------------ principal --
+
+    /// @notice Hand the liquidity bucket's share to the locker as PRINCIPAL.
+    ///
+    /// @dev SIZED AT SPOT AND BOUNDED BY THE BALANCE. The liquidity number is
+    ///      what {ArgusV4Liquidity-liquidityForAmounts} says the two amounts can
+    ///      support at the current price, which takes the MINIMUM of the two
+    ///      sides - so one side is consumed and the other leaves a residue equal
+    ///      to the ratio error. The residue comes straight back and is PARKED,
+    ///      never re-split; see {pendingPrincipalQuote6}.
+    ///
+    ///      AN ALLOWANCE THAT LIVES FOR ONE CALL. The locker PULLS rather than
+    ///      being pushed, so a revert anywhere inside it leaves this contract's
+    ///      money where it was - and the approval is granted immediately before
+    ///      and revoked immediately after, so there is no standing spend
+    ///      authority on a contract with no owner.
+    ///
+    ///      THE RESIDUE IS CLAMPED TO WHAT WAS OFFERED. The locker reports what
+    ///      it could not use; a residue larger than the offer would be the locker
+    ///      handing back money that came from somewhere else - its own harvest,
+    ///      which it forwards separately and which is REVENUE. The clamp bounds
+    ///      how much this contract will treat as principal on the strength of
+    ///      another contract's report.
+    function _deliverPrincipal(uint256 quote6, uint256 token18, uint160 sqrtPriceX96) private {
+        if (quote6 == 0 && token18 == 0) return;
+
+        uint128 liquidity;
+        {
+            (uint256 amount0, uint256 amount1) =
+                quoteIsToken0 ? (quote6, token18) : (token18, quote6);
+            liquidity = ArgusV4Liquidity.liquidityForAmounts(
+                sqrtPriceX96, sqrtLowerX96, sqrtUpperX96, amount0, amount1
+            );
+        }
+        if (liquidity == 0) {
+            _park(quote6, token18);
+            return;
+        }
+
+        address to = locker;
+        _approve(quoteAsset, to, quote6);
+        _approve(token, to, token18);
+
+        try IArgusV4HookedLockerMin(to).addLiquidity(quote6, token18, liquidity) returns (
+            uint128 added, uint256 residueQuote6, uint256 residueToken18
+        ) {
+            if (residueQuote6 > quote6) residueQuote6 = quote6;
+            if (residueToken18 > token18) residueToken18 = token18;
+            emit PrincipalDelivered(quote6 - residueQuote6, token18 - residueToken18, added);
+            _park(residueQuote6, residueToken18);
+        } catch {
+            _park(quote6, token18);
+        }
+
+        _approve(quoteAsset, to, 0);
+        _approve(token, to, 0);
+    }
+
+    function _park(uint256 quote6, uint256 token18) private {
+        if (quote6 == 0 && token18 == 0) return;
+        pendingPrincipalQuote6 += quote6;
+        pendingPrincipalToken18 += token18;
+        accountedQuote6 += quote6;
+        accountedToken18 += token18;
+        emit PrincipalParked(quote6, token18);
     }
 
     // -------------------------------------------------------------- payouts --
@@ -732,6 +1300,13 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         return keccak256(abi.encode(poolKey()));
     }
 
+    /// @notice The netting swap budget still available in THIS block, in ppm of
+    ///         depth. A keeper reads it to know whether a crank will be capped.
+    function swapBudgetRemainingPpm() external view returns (uint256) {
+        if (block.number != _swapBlock) return SWAP_CAP_PPM;
+        return _swapPpmUsed >= SWAP_CAP_PPM ? 0 : SWAP_CAP_PPM - _swapPpmUsed;
+    }
+
     // ------------------------------------------------------------- internal --
 
     /// @dev A token that returns NOTHING is still a valid ERC-20; one that
@@ -742,6 +1317,16 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         (bool ok, bytes memory ret) =
             asset.call(abi.encodeWithSelector(IERC20.transfer.selector, to, amount));
         return ok && (ret.length == 0 || abi.decode(ret, (bool)));
+    }
+
+    /// @dev Same tolerance as {_transfer}, and it REVERTS on failure rather than
+    ///      returning false: an approval that silently did not happen would send
+    ///      the principal add into a pull that cannot succeed, and the whole
+    ///      crank should fail loudly rather than park every time.
+    function _approve(address asset, address spender, uint256 amount) private {
+        (bool ok, bytes memory ret) =
+            asset.call(abi.encodeWithSelector(IERC20.approve.selector, spender, amount));
+        if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TransferFailed();
     }
 
     function _amount0(int256 delta) private pure returns (int128 a0) {
@@ -762,8 +1347,7 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      That contract only ever receives the quote leg through
     ///      `PoolManager.take`, which C-19 measured does NOT invoke `receive()`
     ///      for `0x3600`. This one is additionally paid by
-    ///      {ArgusV4HookedLocker-_forward}, which sends the quote leg on as a
-    ///      native transfer - and a splitter that could not accept it would send
-    ///      every LP fee back as a failed push.
+    ///      {ArgusV4HookedLocker-_forward}, which sends the quote leg on as an
+    ///      ERC-20 transfer - and by any keeper or creator who sends it native.
     receive() external payable {}
 }

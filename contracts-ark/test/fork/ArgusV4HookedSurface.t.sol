@@ -670,20 +670,31 @@ contract HookedCustodyTest is HookedLineBase {
     /// @dev THE COMPARISON IS AGAINST THE v4 LOCKER, WHICH HAS THIRTEEN, AND NOT
     ///      AGAINST C-18's FIFTEEN - that figure is the **v3** `ArgusFeeLocker`
     ///      (15 plus a `receive()`), and an earlier version of this comment
-    ///      quoted it at the v4 contract. Read off the artifacts:
-    ///      `ArgusV4FeeLocker` 13 functions and no `receive()`, this one TWELVE
-    ///      and no `receive()`.
+    ///      quoted it at the v4 contract. Read off the artifacts in THIS run:
+    ///      `ArgusV4FeeLocker` 13 functions and no `receive()`, `ArgusFeeLocker`
+    ///      15, this one THIRTEEN and no `receive()`.
     ///
-    ///      The count is the weaker half of the point. The VALUE-MOVING surface
-    ///      goes from `collect` + `claim` to `collect` alone, because the
-    ///      four-bucket allocation lives on the splitter - the one place the
-    ///      hooked line is SIMPLER than the hookless one. Adding a function here
-    ///      fails this test.
-    function test_W1_theLockersExternalSurfaceIsExactlyTwelveFunctions() public view {
+    ///      🔴 TWELVE UNTIL THE VALUE-MODEL REWORK, THIRTEEN NOW. The one
+    ///      addition is `addLiquidity`, the ADD-ONLY principal entry point the
+    ///      client ruled for after the liquidity bucket's donate recursion was
+    ///      measured. The count moving is the POINT of this test - it is what
+    ///      forces the addition to be argued rather than noticed - so the number
+    ///      is raised deliberately here and the reasoning lives on the function.
+    ///
+    ///      The count is the weaker half. The VALUE-MOVING surface goes from
+    ///      `collect` alone to `collect` plus a function that can only INCREASE
+    ///      the position and that only the splitter can call. Adding anything
+    ///      else here fails this test.
+    function test_W1_theLockersExternalSurfaceIsExactlyThirteenFunctions() public view {
         string[] memory sigs = vm.parseJsonKeys(
             vm.readFile("out/ArgusV4HookedLocker.sol/ArgusV4HookedLocker.json"), ".methodIdentifiers"
         );
-        assertEq(sigs.length, 12, "the locker's external surface CHANGED");
+        assertEq(sigs.length, 13, "the locker's external surface CHANGED");
+
+        // AND THE ONE ADDITION IS NAMED. A count alone would pass if a function
+        // were removed and a different one added in the same change.
+        assertTrue(_contains(sigs, "addLiquidity"), "the add-only entry point is missing");
+        assertTrue(_contains(sigs, "collect"), "the harvest is missing");
 
         // THE ABSENCE SET, inherited verbatim from the frozen locker.
         string[9] memory forbidden =
@@ -702,6 +713,67 @@ contract HookedCustodyTest is HookedLineBase {
         );
         assertTrue(_contains(sp, "claim"), "CONTROL FAILED: the matcher sees nothing");
         assertTrue(_contains(sp, "distribute"), "CONTROL FAILED: the matcher sees nothing");
+    }
+
+    /// @notice 🔴 THE ADD-ONLY ENTRY POINT IS THE SPLITTER'S AND NOBODY ELSE'S.
+    ///
+    /// @dev The client's ruling turns on an entry point that is "callable only by
+    ///      that launch's splitter, never decreases, and cannot be reached by
+    ///      anyone else". This is the third clause, driven rather than read: a
+    ///      stranger with the money and the approvals in hand is refused, and the
+    ///      position does not move.
+    ///
+    ///      The `splitter` address is written once at `initialize` by the Portal
+    ///      and has no setter, so "only that launch's splitter" is a property of
+    ///      deployment rather than of a role somebody could be granted.
+    function test_W7_theAddOnlyEntryPointIsSplitterOnly() public {
+        Launched memory L = _launch(500);
+        uint128 before =
+            ArgusV4HookedLocker(L.locker).positionManager().getPositionLiquidity(L.positionId);
+
+        fundUsdc6(stranger, 10_000_000);
+        deal(L.token, stranger, 1e24);
+
+        vm.prank(stranger);
+        (bool ok, bytes memory why) = L.locker.call(
+            abi.encodeWithSignature(
+                "addLiquidity(uint256,uint256,uint256)", uint256(1_000_000), uint256(1e21), uint256(1)
+            )
+        );
+        assertFalse(ok, "a stranger added principal to the locked position");
+
+        // 🔴 REFUSED BY THE CALLER CHECK, AND THE SELECTOR IS ASSERTED. A bare
+        // `assertFalse` would pass if the caller check were DELETED, because the
+        // pull would then fail for want of an allowance and the call would still
+        // revert. The selector is what distinguishes "a stranger is not allowed"
+        // from "a stranger happened not to have the money"; the mutation harness
+        // caught the weaker version.
+        assertEq(
+            bytes4(why),
+            ArgusV4HookedLocker.NotSplitter.selector,
+            "a stranger added principal, or was refused for the wrong reason"
+        );
+        assertEq(
+            ArgusV4HookedLocker(L.locker).positionManager().getPositionLiquidity(L.positionId),
+            before,
+            "the position moved on a refused add"
+        );
+
+        // THE CONTROL. The same call from the SPLITTER's address is refused for a
+        // DIFFERENT reason - it has no allowance to pull against - which is what
+        // shows the refusal above was the caller check and not a universal no.
+        vm.prank(L.splitter);
+        (bool ok2, bytes memory ret) = L.locker.call(
+            abi.encodeWithSignature(
+                "addLiquidity(uint256,uint256,uint256)", uint256(1_000_000), uint256(1e21), uint256(1)
+            )
+        );
+        assertFalse(ok2, "the control call unexpectedly succeeded");
+        assertEq(
+            bytes4(ret),
+            ArgusV4HookedLocker.PullFailed.selector,
+            "CONTROL FAILED: the splitter was refused for the same reason a stranger was"
+        );
     }
 
     /// @notice NOTHING can change where a launch's fees go.
@@ -791,6 +863,7 @@ contract HookedCustodyTest is HookedLineBase {
             hook: L.hook,
             locker: L.locker,
             poolManager: ArcV4.POOL_MANAGER,
+            stateView: ArcV4.STATE_VIEW,
             quoteAsset: ArgusUnits.USDC,
             treasury: stranger,
             creator: stranger,
@@ -811,7 +884,15 @@ contract HookedCustodyTest is HookedLineBase {
         bytes32 s = _saltFor(address(bad), true);
         (bytes32 hs,,) = _mineHook(address(bad), s, 500);
         vm.prank(address(bad));
-        address token = portal.launch(_params(500, [uint16(5000), 2000, 2000, 1000]), _meta(), s, hs);
+        // 🔴 NO LIQUIDITY AND NO DIVIDEND BUCKET, DELIBERATELY. Under the value
+        // model the principal add HARVESTS the locked position first - so a
+        // launch with a liquidity allocation legitimately receives new LP-fee
+        // revenue during its own crank, and a second crank then has something
+        // real to process. That is correct behaviour and it would make this
+        // test's assertion measure the harvest instead of the accounting. Under
+        // `RewardMode.NONE` the dividend allocation folds into liquidity, so it
+        // has to be zero here too.
+        address token = portal.launch(_params(500, [uint16(5000), 5000, 0, 0]), _meta(), s, hs);
 
         Launched memory L = _readLaunch(portal, token);
         _tradeBothWays(L);
@@ -851,7 +932,15 @@ contract HookedCustodyTest is HookedLineBase {
         bytes32 s = _saltFor(address(bad), true);
         (bytes32 hs,,) = _mineHook(address(bad), s, 500);
         vm.prank(address(bad));
-        address token = portal.launch(_params(500, [uint16(5000), 2000, 2000, 1000]), _meta(), s, hs);
+        // 🔴 NO LIQUIDITY AND NO DIVIDEND BUCKET, DELIBERATELY. Under the value
+        // model the principal add HARVESTS the locked position first - so a
+        // launch with a liquidity allocation legitimately receives new LP-fee
+        // revenue during its own crank, and a second crank then has something
+        // real to process. That is correct behaviour and it would make this
+        // test's assertion measure the harvest instead of the accounting. Under
+        // `RewardMode.NONE` the dividend allocation folds into liquidity, so it
+        // has to be zero here too.
+        address token = portal.launch(_params(500, [uint16(5000), 5000, 0, 0]), _meta(), s, hs);
 
         Launched memory L = _readLaunch(portal, token);
         _tradeBothWays(L);
@@ -919,7 +1008,9 @@ contract HookedReentrancyTest is HookedLineBase {
         Launched memory L = _launch(500);
         vm.prank(stranger);
         vm.expectRevert(ArgusV4HookedSplitter.NotPoolManager.selector);
-        ArgusV4HookedSplitter(payable(L.splitter)).unlockCallback(abi.encode(uint256(1), uint256(1)));
+        ArgusV4HookedSplitter(payable(L.splitter)).unlockCallback(
+            abi.encode(false, uint256(1), uint160(1))
+        );
     }
 
     /// @notice THE SECOND LOCK, and it is the one that would still hold if the
@@ -930,17 +1021,20 @@ contract HookedReentrancyTest is HookedLineBase {
         Launched memory L = _launch(500);
         vm.prank(ArcV4.POOL_MANAGER);
         vm.expectRevert(ArgusV4HookedSplitter.NotUnlocking.selector);
-        ArgusV4HookedSplitter(payable(L.splitter)).unlockCallback(abi.encode(uint256(1), uint256(1)));
+        ArgusV4HookedSplitter(payable(L.splitter)).unlockCallback(
+            abi.encode(false, uint256(1), uint160(1))
+        );
     }
 
-    /// @notice A donate attempted while somebody else holds the unlock PARKS
-    ///         rather than reverting the whole crank.
+    /// @notice A netting swap attempted while somebody else holds the unlock is
+    ///         DISCLOSED rather than reverting the whole crank.
     /// @dev This is the nested-unlock case, driven for real: an attacker unlocks
     ///      the PoolManager and calls `distribute()` from inside their own
-    ///      callback. The splitter's `unlock` cannot nest, so the liquidity
-    ///      bucket fails - and every other bucket is still paid, which is the
-    ///      property that matters.
-    function test_X3_aNestedUnlockParksTheLiquidityBucketAndPaysTheRest() public {
+    ///      callback. The splitter's `unlock` cannot nest, so the netting swap
+    ///      fails - and every bucket is still paid, at the un-netted ratio, which
+    ///      is the property that matters. A crank that reverted here would let
+    ///      anyone holding the unlock freeze every payout.
+    function test_X3_aNestedUnlockDisclosesTheFailedSwapAndPaysEveryBucket() public {
         Launched memory L = _launchWith(500, [uint16(2500), 2500, 2500, 2500], true);
         PoolKey memory k = _key(L);
         bool z = _buyIsZeroForOne(L);
@@ -951,19 +1045,48 @@ contract HookedReentrancyTest is HookedLineBase {
 
         NestedCranker n = new NestedCranker();
         uint256 treasuryBefore = treasury.balance;
+        uint256 creatorBefore = creator.balance;
+
+        vm.recordLogs();
         n.crankInsideAnUnlock(L.splitter);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
 
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
         assertGt(treasury.balance, treasuryBefore, "the nested unlock jammed the treasury's payout");
-        assertTrue(
-            sp.pendingLiquidityQuote6() > 0 || sp.pendingLiquidityToken18() > 0,
-            "the liquidity bucket neither donated nor parked"
-        );
+        assertGt(creator.balance, creatorBefore, "the nested unlock jammed the creator's payout");
 
-        // AND IT RETRIES. A later crank from outside any unlock clears it.
-        uint256 pendingQ = sp.pendingLiquidityQuote6();
-        sp.distribute();
-        assertLt(sp.pendingLiquidityQuote6(), pendingQ + 1, "the parked donation was never retried");
+        bytes32 sig = keccak256("NettingSwapFailed(bool,uint256)");
+        bool disclosed;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == L.splitter && logs[i].topics[0] == sig) disclosed = true;
+        }
+        assertTrue(disclosed, "the netting swap failed silently inside a nested unlock");
+
+        // AND THE NEXT CRANK, FROM OUTSIDE ANY UNLOCK, NETS NORMALLY.
+        //
+        // 🔴 NEW REVENUE IS TRADED FIRST, AND THAT IS NOT A CONVENIENCE. A crank
+        // whose swap failed still PAYS EVERY BUCKET, at the un-netted ratio - so
+        // there is nothing left over to retry, and a "the next crank nets"
+        // assertion with no new revenue asserts that a correct contract does
+        // something it must not. The first version of this test did exactly that
+        // and failed for that reason.
+        assertTrue(_netsAgainAfterNewRevenue(L), "the netting never recovered once the unlock was free");
+    }
+
+    /// @dev Split out for the 0.8.24 stack limit.
+    function _netsAgainAfterNewRevenue(Launched memory L) internal returns (bool netted) {
+        bool z = _buyIsZeroForOne(L);
+        HookedSwapper s2 = _newSwapper(L, 60_000_000, 0);
+        s2.swap(_key(L), z, -int256(50_000_000), _limit(z));
+
+        vm.roll(block.number + 1);
+        vm.recordLogs();
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == L.splitter && logs[i].topics[0] == nSig) netted = true;
+        }
     }
 
     function test_X4_collectAndDistributeAreBothGuarded() public {

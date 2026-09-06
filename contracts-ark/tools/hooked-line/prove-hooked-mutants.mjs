@@ -98,13 +98,23 @@ process.on("uncaughtException", (e) => {
 });
 process.on("exit", () => emergencyRestore("TRAP=exit EXITING"));
 
+// ONE BACKUP PER FILE, NOT ONE PER EDIT. A case with two edits to the SAME
+// source used to refuse itself: the second edit found the first edit's own
+// `.mutbak` on disk and treated it as a leak from an earlier run. The refusal
+// is right - a stale backup IS a leak - and the bug was counting edits where
+// files were meant. Found by MS12, which is the first two-edit-one-file case in
+// the set; the guard it proves was reported as an anchor failure until this was
+// fixed, which is an instrument defect wearing a code defect's error message.
 function apply(edits) {
   const backups = [];
+  const seen = new Set();
   for (const [p] of edits) {
     const bak = p + ".mutbak";
+    if (seen.has(p)) continue;
     if (fs.existsSync(bak)) throw new Error(`REFUSING: ${bak} exists`);
     fs.copyFileSync(p, bak);
     backups.push([p, bak]);
+    seen.add(p);
   }
   // -- 3. undo defined BEFORE the first edit ----------------------------------
   const undo = () => {

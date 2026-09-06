@@ -451,6 +451,19 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
         ArgusV4HookedLocker(b.locker).bindPosition(b.positionId, b.token);
 
+        // 🔴 AND THE SPLITTER LEARNS THE RANGE IT WILL SIZE THE LIQUIDITY BUCKET
+        // AGAINST. A second one-shot call rather than a field on
+        // {SplitterConfig}, because the splitter is initialized in
+        // `_deployParts` - BEFORE `_openPool` computes a tick at all. The order
+        // is forced: the token must be told to exempt the splitter, and the token
+        // has to exist before the pool can be priced. {bindPosition} above is a
+        // second one-shot call for exactly the same reason.
+        //
+        // The ticks passed are the ones `_mintCurve` actually minted against and
+        // `_verifyPosition` has just re-read off the PositionManager, so this is
+        // not a third independent copy of the range.
+        ArgusV4HookedSplitter(payable(b.splitter)).bindRange(b.tickLower, b.tickUpper);
+
         _record(b, p);
         _emitCreated(b, p, meta);
 
@@ -514,8 +527,9 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     }
 
     /// @dev Its own function purely for the stack: five deployments and a
-    ///      twelve-field configuration do not fit in one frame on 0.8.24 without
-    ///      via-IR, which is not this branch's to turn on. See {SplitterConfig}.
+    ///      thirteen-field configuration do not fit in one frame on 0.8.24
+    ///      without via-IR, which is not this branch's to turn on. See
+    ///      {SplitterConfig}.
     function _initSplitter(Built memory b, V4HookedLaunchParams calldata p) private {
         ArgusV4HookedSplitter(payable(b.splitter))
             .initialize(
@@ -524,6 +538,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
                 hook: b.hook,
                 locker: b.locker,
                 poolManager: address(poolManager),
+                stateView: address(stateView),
                 quoteAsset: quoteAsset,
                 treasury: treasury,
                 creator: msg.sender,

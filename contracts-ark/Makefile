@@ -46,9 +46,19 @@ test-fork:
 # payout paths, which is the same class the original 16 covers, and UNTESTED is a
 # limit of this instrument rather than a verdict on the code. TOTAL VIOLATIONS
 # stayed 0 across the change.
+#
+# 27 -> 41 with the VALUE-MODEL REWORK. 18 paths added, 4 removed
+# (`_routeQuote` and `_routeToken` no longer exist), diffed against HEAD rather
+# than inferred from the totals, and enumerated in
+# `ARGUS_V4_HOOKED_SPLITTER_REWORK.md` §9. They are the netting swap
+# (`_net`, `distribute`), the principal delivery (`_deliverPrincipal`,
+# `addLiquidity`, `_increase`, `_arm`, `_disarm`, `_pull`) and the reordered
+# `_allocate`. TOTAL VIOLATIONS stayed 0, and one violation WAS raised on the
+# first draft of `_allocate` and fixed by reordering rather than by moving the
+# pin - §9 records it.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-untested 27
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-untested 41
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. Seven cases against the census (six
 # transient mutations plus the committed tree as a green baseline) and TWELVE

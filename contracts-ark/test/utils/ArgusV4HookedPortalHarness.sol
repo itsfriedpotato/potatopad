@@ -52,15 +52,35 @@ contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
     }
 }
 
-/// @notice Exposes {ArgusV4HookedSplitter-_split} so the allocation arithmetic
-///         can be fuzzed without a fork, a pool or a swap.
-/// @dev Same reasoning as above: the test drives the contract's own body.
+/// @notice Exposes {ArgusV4HookedSplitter-_shares} and {-_weights} so the
+///         allocation arithmetic can be fuzzed without a fork, a pool or a swap.
+/// @dev Same reasoning as above: the test drives the contract's OWN body. A test
+///      that reimplemented either one would share its blind spot and measure
+///      nothing.
 contract ArgusV4HookedSplitterHarness is ArgusV4HookedSplitter {
-    function splitOf(uint256 amount)
+    function sharesOf(uint256 pot, uint16 wNamed, uint16 wDividend, uint16 wTotal)
+        external
+        pure
+        returns (uint256 named, uint256 dividend, uint256 rest)
+    {
+        return _shares(pot, wNamed, wDividend, wTotal);
+    }
+
+    function weightsOf(uint160 sqrtPriceX96)
         external
         view
-        returns (uint256 t, uint256 c, uint256 b, uint256 d, uint256 l)
+        returns (uint16 wQuote, uint16 wToken, uint16 divQuote, uint16 divToken, bytes32 reason)
     {
-        return _split(amount);
+        return _weights(sqrtPriceX96);
+    }
+
+    /// @dev The two constants the ladder in `HookedSandwichLadderTest` chose, so
+    ///      a test can assert the shipped number rather than restate it.
+    function swapCapPpm() external pure returns (uint256) {
+        return SWAP_CAP_PPM;
+    }
+
+    function swapLimitPpm() external pure returns (uint256) {
+        return SWAP_LIMIT_PPM;
     }
 }

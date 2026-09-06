@@ -14,6 +14,7 @@ import {ArgusV4HookedPortal, V4HookedLaunchParams} from "../../src/ArgusV4Hooked
 import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "../../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusV4Liquidity} from "../../src/libraries/ArgusV4Liquidity.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {Arc} from "../utils/Arc.sol";
 import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
@@ -893,17 +894,16 @@ contract HookedNonDilutionTest is HookedLineBase {
 }
 
 /*//////////////////////////////////////////////////////////////////////////
-    D - THE SPLIT, THE FOUR BUCKETS, AND THE TRACKER FUNDING QUESTION
+    D - THE FOUR BUCKETS, EACH PAID IN THE CURRENCY IT REQUIRES
 
-    The client asked one question here and it is a "confirm, do not assume":
-    the hookless line's reward tracker has NO automatic funding path -
-    nothing in `src/` calls `deposit`, the token has no tax, and the locker
-    burns the token side and splits quote two ways. Does the tax stream on
-    THIS line fund the tracker BY CONSTRUCTION?
+    The slider allocates a share of the fee's TOTAL VALUE and every bucket is
+    paid in the currency it needs: the creator in quote, always; burn in the
+    launched token, always; dividends in whatever the tracker can pay;
+    liquidity in both, as principal.
 
-    D2 answers it by driving a holder's claimable balance up from zero out
-    of real tax revenue on a fork, with the control that makes it mean
-    something.
+    D1 is the shape of the whole model in one test. D2 answers the client's
+    standing "confirm, do not assume" on tracker funding, with the control
+    (D3) that makes it mean something.
 //////////////////////////////////////////////////////////////////////////*/
 contract HookedDistributionTest is HookedLineBase {
     function setUp() public {
@@ -919,7 +919,19 @@ contract HookedDistributionTest is HookedLineBase {
         s.swap(k, !z, -int256(bal / 3), _limit(!z));
     }
 
-    function test_D1_theFourBucketsArePaidAndTheTreasuryTakesTenPercent() public {
+    function _dead() internal pure returns (address) {
+        return 0x000000000000000000000000000000000000dEaD;
+    }
+
+    /// @notice THE TREASURY'S 10% IS EXACT IN BOTH CURRENCIES, AND THE CREATOR
+    ///         IS PAID IN QUOTE AND NOTHING ELSE.
+    ///
+    /// @dev The treasury cut is taken IN KIND before the netting swap, so it is
+    ///      the one figure in the whole model that is exact in both currencies
+    ///      AND in value regardless of price - which is why it is asserted to the
+    ///      wei here while the creator's share is asserted as a proportion of the
+    ///      realised pot in `HookedNettingTest`.
+    function test_D1_theTreasuryTakesTenPercentInKindAndTheCreatorIsPaidInQuote() public {
         _setMode(RewardMode.QUOTE, 0);
         // 40 creator / 20 burn / 30 dividend / 10 liquidity.
         Launched memory L = _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
@@ -933,45 +945,43 @@ contract HookedDistributionTest is HookedLineBase {
 
         uint256 treasuryQuoteBefore = treasury.balance;
         uint256 creatorQuoteBefore = creator.balance;
-        uint256 deadBefore = IERC20(L.token).balanceOf(ArgusConstantsDEAD());
+        uint256 deadBefore = IERC20(L.token).balanceOf(_dead());
 
         (uint256 q, uint256 t) = sp.distribute();
-        assertEq(q, quoteIn, "distribute did not split everything that had arrived (quote)");
-        assertEq(t, tokenIn, "distribute did not split everything that had arrived (token)");
+        assertEq(q, quoteIn, "the crank did not process everything that had arrived (quote)");
+        assertEq(t, tokenIn, "the crank did not process everything that had arrived (token)");
 
-        // TREASURY: exactly 10% of each leg, off the top.
-        uint256 treasuryQuote6 = (treasury.balance - treasuryQuoteBefore) / ArgusUnits.SCALE;
-        assertEq(treasuryQuote6, quoteIn / 10, "the treasury did not take exactly 10% of the quote leg");
+        // TREASURY: exactly 10% of each leg, off the top, in kind.
         assertEq(
-            IERC20(L.token).balanceOf(treasury), tokenIn / 10, "the treasury did not take exactly 10% of the token leg"
+            (treasury.balance - treasuryQuoteBefore) / ArgusUnits.SCALE,
+            quoteIn / 10,
+            "the treasury did not take exactly 10% of the quote leg"
+        );
+        assertEq(
+            IERC20(L.token).balanceOf(treasury),
+            tokenIn / 10,
+            "the treasury did not take exactly 10% of the token leg"
         );
 
-        // CREATOR: 40% of what is left, in both currencies.
-        uint256 restQ = quoteIn - quoteIn / 10;
-        uint256 restT = tokenIn - tokenIn / 10;
-        assertEq(
-            (creator.balance - creatorQuoteBefore) / ArgusUnits.SCALE,
-            restQ * 4000 / 10_000,
-            "creator quote share"
-        );
-        assertEq(IERC20(L.token).balanceOf(creator), restT * 4000 / 10_000, "creator token share");
+        // CREATOR: paid in QUOTE, and holding ZERO of the launched token. That
+        // second assertion is the whole point of the rework - under the per-leg
+        // model the creator was handed a pile of tokens to sell themselves.
+        assertGt(creator.balance - creatorQuoteBefore, 0, "the creator was paid nothing in quote");
+        assertEq(IERC20(L.token).balanceOf(creator), 0, "the creator was paid in TOKENS");
 
-        // BURN: 20% of the TOKEN leg, really burned.
-        assertEq(
-            IERC20(L.token).balanceOf(ArgusConstantsDEAD()) - deadBefore,
-            restT * 2000 / 10_000,
-            "the burn bucket did not reach 0x...dEaD"
-        );
+        // BURN: real, and in the launched token.
+        assertGt(IERC20(L.token).balanceOf(_dead()) - deadBefore, 0, "nothing reached 0x...dEaD");
 
-        // NOTHING IS LEFT UNACCOUNTED. Everything the splitter still holds is
-        // owed to somebody - parked claims or undonated liquidity - and the two
-        // counters say so.
-        assertEq(
+        // NOTHING IS LEFT UNACCOUNTED BEYOND WHAT IS OWED. `>=` rather than `==`
+        // because the principal add HARVESTS the position first and forwards that
+        // harvest here as revenue for the NEXT crank - which is the accounting
+        // decision {ArgusV4HookedLocker-addLiquidity} exists to make explicit.
+        assertGe(
             IERC20(ArgusUnits.USDC).balanceOf(L.splitter),
             sp.accountedQuote6(),
             "quote left the accounting"
         );
-        assertEq(
+        assertGe(
             IERC20(L.token).balanceOf(L.splitter), sp.accountedToken18(), "token left the accounting"
         );
     }
@@ -987,7 +997,6 @@ contract HookedDistributionTest is HookedLineBase {
 
         HookedSwapper holder = _tradeBothWays(L);
 
-        // The holder really holds, and really has a share.
         assertGt(IERC20(L.token).balanceOf(address(holder)), 0, "the holder holds nothing");
         assertGt(T.shareOf(address(holder)), 0, "the holder has no reward share");
 
@@ -1002,7 +1011,6 @@ contract HookedDistributionTest is HookedLineBase {
         uint256 owed = T.withdrawableOf(address(holder));
         assertGt(owed, 0, "the holder is owed nothing after a real distribution");
 
-        // And it is really payable.
         uint256 before = address(holder).balance;
         vm.prank(address(holder));
         T.withdraw();
@@ -1010,8 +1018,6 @@ contract HookedDistributionTest is HookedLineBase {
     }
 
     /// @notice THE CONTROL. Same launch, same trades, dividend allocation ZERO.
-    /// @dev Without it, "the tracker was funded" and "the tracker gets funded by
-    ///      anything at all" are the same green.
     function test_D3_control_atZeroDividendAllocationTheTrackerIsNeverFunded() public {
         _setMode(RewardMode.QUOTE, 0);
         Launched memory L = _launchWith(500, [uint16(5000), 2500, 0, 2500], true);
@@ -1024,24 +1030,60 @@ contract HookedDistributionTest is HookedLineBase {
         assertEq(T.totalDeposited(), 0, "a zero dividend allocation still funded the tracker");
     }
 
-    /// @notice A launch with NO tracker at all still distributes; the dividend
-    ///         share reroutes.
-    function test_D4_underRewardModeNoneTheDividendShareReroutesAndNothingReverts() public {
+    /// @notice A launch with NO tracker still distributes; the dividend
+    ///         allocation folds into liquidity and the fold is disclosed.
+    function test_D4_underRewardModeNoneTheDividendAllocationFoldsAndSaysSo() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launchWith(500, [uint16(3000), 2000, 3000, 2000], true);
         assertEq(ArgusV4LaunchToken(L.token).rewardTracker(), address(0), "a tracker was created");
-        assertEq(ArgusV4HookedSplitter(payable(L.splitter)).rewardTracker(), address(0), "splitter tracker");
+        assertEq(ArgusV4HookedSplitter(payable(L.splitter)).rewardTracker(), address(0), "splitter");
 
         _tradeBothWays(L);
+
+        vm.recordLogs();
         (uint256 q, uint256 t) = ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
         assertGt(q + t, 0, "nothing was distributed");
+
+        bytes32 sig = keccak256("DividendRerouted(uint16,bytes32)");
+        bool found;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != L.splitter || logs[i].topics[0] != sig) continue;
+            if (logs[i].topics[1] == bytes32("NO_REWARD_TRACKER")) found = true;
+        }
+        assertTrue(found, "the dividend allocation was folded without disclosing it");
+    }
+
+    /// @notice IN_KIND pays the tracker in the LAUNCHED TOKEN, and QUOTE pays it
+    ///         in quote. The dividend bucket follows the tracker, and under the
+    ///         value model neither mode strands anything.
+    /// @dev Under the per-leg design one of the two legs was always stranded and
+    ///      rerouted; this test is what shows that cell of the grid no longer
+    ///      exists. The control is the OTHER mode in the same test.
+    function test_D5_theDividendBucketFollowsTheTrackersPayoutAssetInBothModes() public {
+        _setMode(RewardMode.IN_KIND, 0);
+        Launched memory L = _launchWith(500, [uint16(0), 0, 10_000, 0], true);
+        address tracker = ArgusV4LaunchToken(L.token).rewardTracker();
+        assertEq(
+            ArgusV4RewardTracker(payable(tracker)).payoutAsset(), L.token, "IN_KIND pays the token"
+        );
+
+        _tradeBothWays(L);
+        uint256 trackerTokenBefore = IERC20(L.token).balanceOf(tracker);
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+
+        assertGt(
+            IERC20(L.token).balanceOf(tracker) - trackerTokenBefore,
+            0,
+            "under IN_KIND the tracker was not paid in the launched token"
+        );
+        assertGt(
+            ArgusV4RewardTracker(payable(tracker)).totalDeposited(), 0, "nothing was deposited"
+        );
     }
 
     /// @notice Cranking an idle splitter succeeds and does nothing.
-    /// @dev A revert on "nothing to do" turns a speculative keeper call into a
-    ///      failed transaction, which is why the frozen locker's `collect()`
-    ///      succeeds on zero too.
-    function test_D5_anIdleCrankSucceedsAndMovesNothing() public {
+    function test_D6_anIdleCrankSucceedsAndMovesNothing() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launch(500);
         (uint256 q, uint256 t) = ArgusV4HookedSplitter(payable(L.splitter)).distribute();
@@ -1050,8 +1092,8 @@ contract HookedDistributionTest is HookedLineBase {
     }
 
     /// @notice The LP-fee stream reaches the splitter through the locker and is
-    ///         split by the SAME slider.
-    function test_D6_theLpFeeStreamTravelsTheSameSplit() public {
+    ///         governed by the SAME slider.
+    function test_D7_theLpFeeStreamTravelsTheSameSplit() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launchWith(0, [uint16(4000), 2000, 3000, 1000], true);
 
@@ -1077,28 +1119,496 @@ contract HookedDistributionTest is HookedLineBase {
             "the LP-fee stream did not take the same 10% treasury cut"
         );
     }
+}
 
-    function ArgusConstantsDEAD() internal pure returns (address) {
-        return 0x000000000000000000000000000000000000dEaD;
+/*//////////////////////////////////////////////////////////////////////////
+    V - THE NETTING, AND THE PROPERTY THE WHOLE MODEL RESTS ON
+
+    The slider allocates VALUE. Fees arrive as two legs of roughly half the
+    value each, so any allocation skewed past that mix needs a swap, and the
+    swap has to be sized from a price. That price is spot, read off the pool,
+    with no oracle and no TWAP - which is only safe because of the ORDER OF
+    OPERATIONS:
+
+        spot decides HOW BIG the swap is;
+        every bucket is then paid a PROPORTION OF THE REALISED BALANCE.
+
+    V4 is the proof and V5 is its control. V5 is not decoration: without it,
+    "the buckets got their proportions" and "the manipulation was too small
+    to move anything" produce the same green.
+//////////////////////////////////////////////////////////////////////////*/
+contract HookedNettingTest is HookedLineBase {
+    function setUp() public {
+        _fork();
+    }
+
+    function _prime(Launched memory L) internal returns (HookedSwapper s) {
+        PoolKey memory k = _key(L);
+        bool z = _buyIsZeroForOne(L);
+        s = _newSwapper(L, 400_000_000, 0);
+        s.swap(k, z, -int256(300_000_000), _limit(z));
+    }
+
+    function _tradeBothWays(Launched memory L) internal {
+        PoolKey memory k = _key(L);
+        bool z = _buyIsZeroForOne(L);
+        HookedSwapper s = _newSwapper(L, 60_000_000, 0);
+        s.swap(k, z, -int256(50_000_000), _limit(z));
+        uint256 bal = IERC20(L.token).balanceOf(address(s));
+        s.swap(k, !z, -int256(bal / 3), _limit(!z));
+    }
+
+    function _spot(Launched memory L) internal view returns (uint160 sp) {
+        (sp,,,) = IStateViewMin(ArcV4.STATE_VIEW).getSlot0(_poolId(L));
+    }
+
+    /// @notice A CREATOR-HEAVY LAUNCH SELLS THE TOKEN LEG.
+    function test_V1_aCreatorHeavyLaunchSellsAndThePayoutIsAllQuote() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
+        assertGt(tokenIn, 0, "no token-leg revenue to net away");
+        uint256 creatorQuoteBefore = creator.balance;
+
+        vm.recordLogs();
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        (bool netted, bool selling,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
+
+        assertTrue(netted, "no netting swap happened on a 100% creator launch");
+        assertTrue(selling, "a 100% creator launch should SELL the token leg");
+        assertGt(creator.balance - creatorQuoteBefore, 0, "the creator got no quote");
+        assertEq(IERC20(L.token).balanceOf(creator), 0, "the creator was handed tokens to sell");
+    }
+
+    /// @notice A BURN-HEAVY LAUNCH BUYS THE TOKEN BACK WITH THE QUOTE LEG - so
+    ///         the burn EXCEEDS the token leg that arrived.
+    /// @dev This is the half of the model that cannot be faked by a per-leg
+    ///      split: under the old design "100% burn" burned the token leg and
+    ///      rerouted the quote leg to liquidity, because burning USDC has no
+    ///      meaning. Here the quote leg BUYS the token and burns that too, which
+    ///      is what a creator who picked "burn" was asking for.
+    function test_V2_aBurnHeavyLaunchBuysTheTokenBackAndBurnsMoreThanArrived() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(0), 10_000, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
+        uint256 quoteIn = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
+        assertGt(quoteIn, 0, "no quote leg to convert");
+        uint256 deadBefore = IERC20(L.token).balanceOf(address(0xdEaD));
+
+        vm.recordLogs();
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        (bool netted, bool selling,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
+
+        assertTrue(netted, "no netting swap on a 100% burn launch");
+        assertFalse(selling, "a 100% burn launch should BUY the token back");
+
+        uint256 burned = IERC20(L.token).balanceOf(address(0xdEaD)) - deadBefore;
+        // 90% of the token leg arrived for burn (the treasury took 10% in kind),
+        // and the bought-back tokens are on top of it.
+        assertGt(burned, tokenIn * 9 / 10, "the quote leg was not converted into a burn");
+    }
+
+    /// @notice ONE SWAP, NEVER TWO.
+    function test_V3_oneCrankMakesAtMostOneNettingSwap() public {
+        _setMode(RewardMode.QUOTE, 0);
+        Launched memory L = _launchWith(500, [uint16(4000), 3000, 2000, 1000], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        vm.recordLogs();
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        bytes32 sig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        uint256 n;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == L.splitter && logs[i].topics[0] == sig) n++;
+        }
+        assertEq(n, 1, "a crank made more than one netting swap");
+    }
+
+    /// @notice 🔴 THE PROOF: A HARD PRICE MOVE IMMEDIATELY BEFORE A CRANK CANNOT
+    ///         MOVE VALUE BETWEEN BUCKETS.
+    ///
+    /// @dev The manipulated spot sizes the swap and NOTHING ELSE. Each bucket is
+    ///      then paid its exact weighted share of the realised pot, and that
+    ///      identity is asserted TO THE WEI here - not approximately, because it
+    ///      is exact arithmetic on a balance that already exists.
+    ///
+    ///      The launch is `RewardMode.NONE` with a creator and a burn bucket, so
+    ///      both pots have exactly one named claimant and the assertion can be
+    ///      made against a balance rather than against a sum of transfers.
+    function test_V4_aHardPriceMoveBeforeACrankDoesNotMisallocate() public {
+        _setMode(RewardMode.NONE, 0);
+        // 50 creator (quote) / 50 burn (token). Both pots, one claimant each.
+        Launched memory L = _launchWith(500, [uint16(5000), 5000, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        uint160 before = _spot(L);
+
+        // THE MANIPULATION. A large buy, immediately before the crank, in the
+        // same block.
+        {
+            bool z = _buyIsZeroForOne(L);
+            HookedSwapper atk = _newSwapper(L, 250_000_000, 0);
+            atk.swap(_key(L), z, -int256(200_000_000), _limit(z));
+        }
+        uint160 moved = _spot(L);
+        emit log_named_uint("sqrtPriceX96 before", before);
+        emit log_named_uint("sqrtPriceX96 after ", moved);
+        assertGt(moved, before * 105 / 100, "CONTROL: the manipulation did not move the price 5%");
+
+        uint256 creatorBefore = creator.balance;
+        uint256 deadBefore = IERC20(L.token).balanceOf(address(0xdEaD));
+
+        vm.recordLogs();
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        uint256 creatorGot = (creator.balance - creatorBefore) / ArgusUnits.SCALE;
+        uint256 burned = IERC20(L.token).balanceOf(address(0xdEaD)) - deadBefore;
+
+        // THE PROPERTY. The creator's weight is the whole quote-side weight
+        // (5000 of 5000) and burn's is the whole token-side weight, so each
+        // bucket must have received its ENTIRE pot - to the wei, whatever the
+        // manipulated price did to the size of the swap.
+        (uint256 potQuote, uint256 potToken) = _potsFrom(logs, L);
+        assertEq(creatorGot, potQuote, "the creator did not receive the whole realised quote pot");
+        assertEq(burned, potToken, "the burn did not receive the whole realised token pot");
+        emit log_named_uint("realised quote pot", potQuote);
+        emit log_named_uint("realised token pot", potToken);
+    }
+
+    /// @notice 🔴 THE CONTROL FOR V4, AND IT FIRES.
+    ///
+    /// @dev V4 on its own cannot distinguish "the allocation is immune to the
+    ///      price" from "the manipulation was too small to move anything". This
+    ///      runs the SAME launch and the SAME trades TWICE - once clean, once
+    ///      manipulated - and asserts that the manipulation really did change
+    ///      what a spot-derived allocation WOULD have paid, by a wide margin,
+    ///      while the realised proportions in V4 held exactly.
+    ///
+    ///      The quantity compared is the one a naive design would have used: the
+    ///      creator's share of TOTAL VALUE priced at the spot the crank saw.
+    function test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(5000), 5000, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
+        uint256 quoteIn = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
+
+        uint160 clean = _spot(L);
+        uint256 valueClean = quoteIn + _valueOfToken(L, tokenIn, clean);
+
+        uint256 snap = vm.snapshotState();
+        {
+            bool z = _buyIsZeroForOne(L);
+            HookedSwapper atk = _newSwapper(L, 250_000_000, 0);
+            atk.swap(_key(L), z, -int256(200_000_000), _limit(z));
+        }
+        uint160 moved = _spot(L);
+        uint256 valueMoved = quoteIn + _valueOfToken(L, tokenIn, moved);
+        vm.revertToState(snap);
+
+        emit log_named_uint("value at clean spot ", valueClean);
+        emit log_named_uint("value at moved spot ", valueMoved);
+        emit log_named_uint(
+            "shift in ppm        ", (valueMoved - valueClean) * 1_000_000 / valueClean
+        );
+
+        // If a design had allocated off the quoted number, the creator's 50%
+        // would have moved by this much. It is large, which is what makes V4's
+        // exact-proportion result a measurement rather than a coincidence.
+        assertGt(
+            (valueMoved - valueClean) * 1_000_000 / valueClean,
+            50_000,
+            "CONTROL FAILED: the manipulation moved the quoted value by under 5%, so V4 proves nothing"
+        );
+    }
+
+    /// @notice 🔴 THE NETTING SWAP IS TAX-NEUTRAL AT THE SPLITTER'S OWN BALANCE.
+    ///
+    /// @dev The splitter's swap runs this launch's own hook, which takes
+    ///      `taxBps` of the unspecified leg - the OUTPUT, on an exact-input swap
+    ///      - and `take`s it straight back to the splitter. So the delta v4
+    ///      returns says `output - tax` and the BALANCE moves by `output`.
+    ///
+    ///      MEASURED AGAINST A STRANGER MAKING THE IDENTICAL SWAP FROM THE
+    ///      IDENTICAL POOL STATE. The crank runs, its `Netted` event gives the
+    ///      exact input it used, the fork state is reverted, and a swapper who is
+    ///      NOT the tax recipient swaps that same amount. At 900 bps the splitter
+    ///      must come out about 1/(1-0.09) = 9.9% ahead; at 0 bps the two must
+    ///      agree, which is the control that says the gap is the tax and not a
+    ///      difference between the two swappers.
+    ///
+    ///      🔴 THE FIRST VERSION OF THIS TEST WAS A DEAD INSTRUMENT AND ITS OWN
+    ///      LOG SAID SO. It compared `amountOut * 1e18 / amountIn` across two
+    ///      SEPARATE launches; on this pool that ratio is about 2.6, so integer
+    ///      division reduced both runs to the literal `3` and the comparison was
+    ///      between two identical constants. It passed, and it would have passed
+    ///      with the property broken - the mutation harness is what said so. Two
+    ///      separate launches were never comparable either: a 900 bps launch
+    ///      earns nine times the revenue and therefore makes a bigger swap with
+    ///      more slippage.
+    function test_V6_theNettingSwapIsTaxNeutralAtThisAddress() public {
+        (uint256 selfOut, uint256 strangerOut) = _selfVsStranger(900);
+        emit log_named_uint("900 bps: splitter realised", selfOut);
+        emit log_named_uint("900 bps: stranger realised", strangerOut);
+        assertGt(strangerOut, 0, "the stranger's control swap returned nothing");
+        assertGt(
+            selfOut,
+            strangerOut * 10_500 / 10_000,
+            "the netting swap lost the tax instead of receiving it back"
+        );
+
+        // THE CONTROL, at zero tax: there is nothing to hand back, so the two
+        // swappers must agree.
+        (uint256 selfZero, uint256 strangerZero) = _selfVsStranger(0);
+        emit log_named_uint("0 bps  : splitter realised", selfZero);
+        emit log_named_uint("0 bps  : stranger realised", strangerZero);
+        assertGt(strangerZero, 0, "CONTROL FAILED: no swap happened at zero tax");
+        assertApproxEqRel(
+            selfZero,
+            strangerZero,
+            1e15,
+            "CONTROL FAILED: the two swappers differ at ZERO tax, so the gap above is not the tax"
+        );
+    }
+
+    /// @dev One launch at `taxBps`. Runs the crank, reads the exact swap it made
+    ///      off its own `Netted` event, reverts the fork state, and replays that
+    ///      same swap from a plain swapper. Returns both realised outputs.
+    function _selfVsStranger(uint16 taxBps)
+        internal
+        returns (uint256 selfOut, uint256 strangerOut)
+    {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(taxBps, [uint16(10_000), 0, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+        // At zero tax the only revenue is the LP fee, so it has to be harvested.
+        if (taxBps == 0) ArgusV4HookedLocker(L.locker).collect();
+
+        uint256 snap = vm.snapshotState();
+        vm.recordLogs();
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        bool netted;
+        bool selling;
+        uint256 amountIn;
+        (netted, selling, amountIn, selfOut) = _readNetted(vm.getRecordedLogs(), L.splitter);
+        assertTrue(netted && amountIn != 0, "no netting swap to measure");
+        vm.revertToState(snap);
+
+        strangerOut = _strangerSwap(L, selling, amountIn);
+    }
+
+    /// @dev Split out for the 0.8.24 stack limit.
+    function _strangerSwap(Launched memory L, bool selling, uint256 amountIn)
+        internal
+        returns (uint256)
+    {
+        bool z = selling ? !_buyIsZeroForOne(L) : _buyIsZeroForOne(L);
+        address outAsset = selling ? ArgusUnits.USDC : L.token;
+        HookedSwapper s = _newSwapper(L, selling ? 0 : amountIn, selling ? amountIn : 0);
+        uint256 before = IERC20(outAsset).balanceOf(address(s));
+        s.swap(_key(L), z, -int256(amountIn), _limit(z));
+        return IERC20(outAsset).balanceOf(address(s)) - before;
+    }
+
+    /// @notice 🔴 THE SANDWICH CAP BINDS, CARRIES, AND IS SHARED BY EVERY CALL
+    ///         IN A BLOCK.
+    ///
+    /// @dev Three properties in one test, because they are one mechanism:
+    ///
+    ///        1. IT BINDS on a real crank at this fixture's revenue-to-depth
+    ///           ratio - the token leg alone is 6,944 ppm of the token-side depth
+    ///           against a 5,000 ppm budget - so this is not a branch reached
+    ///           only by a contrived input.
+    ///        2. WHAT IS NOT PROCESSED IS CARRIED, not lost: the crank reports it
+    ///           and the next block's crank picks it up as ordinary revenue.
+    ///        3. THE BUDGET IS PER BLOCK, NOT PER CALL. A second crank in the
+    ///           SAME block finds the budget spent and does no further swap -
+    ///           which is the whole difference from a per-call cap, where a
+    ///           displaced price is drained by calling repeatedly.
+    function test_V7_theSwapCapBindsCarriesAndIsSharedAcrossOneBlock() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+        uint256 quoteIn = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
+        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not start full");
+
+        vm.recordLogs();
+        (uint256 q1,) = sp.distribute();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        (uint256 carriedQ,) = _carried(logs, L.splitter);
+
+        // 1 - IT BOUND.
+        assertLt(q1, quoteIn, "the cap did not bind on a crank that should have hit it");
+        assertEq(sp.swapBudgetRemainingPpm(), 0, "the budget was not spent");
+        (,,,, bool capped) = _nettedFull(logs, L.splitter);
+        assertTrue(capped, "the crank did not report that it had been capped");
+
+        // 2 - AND IT CARRIED, exactly what was not processed.
+        assertEq(carriedQ, quoteIn - q1, "the carried amount does not reconcile");
+
+        // 3 - A SECOND CRANK IN THE SAME BLOCK GETS NO FURTHER SWAP.
+        vm.recordLogs();
+        sp.distribute();
+        (bool nettedAgain,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
+        assertFalse(nettedAgain, "a second crank in the same block swapped again");
+
+        // ...AND THE NEXT BLOCK DOES.
+        vm.roll(block.number + 1);
+        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill on a new block");
+        vm.recordLogs();
+        (uint256 q2,) = sp.distribute();
+        (bool nettedNext,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
+        assertTrue(nettedNext, "the next block's crank did not net");
+        assertGt(q2, 0, "the carried revenue was never processed");
+    }
+
+    /// @notice CAPPING SCALES THE WHOLE CRANK, so every proportion stays exact.
+    /// @dev Capping the SWAP alone would skew the two pots against each other by
+    ///      an amount nothing bounds. The two legs must be scaled by the same
+    ///      factor, and the treasury's in-kind 10% of the SCALED arrivals is the
+    ///      cheapest place to observe it.
+    function test_V8_aCappedCrankScalesBothLegsByTheSameFactor() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+        uint256 quoteIn = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
+        uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
+
+        (uint256 q, uint256 t) = sp.distribute();
+        assertLt(q, quoteIn, "CONTROL: the cap did not bind, so this test measures nothing");
+
+        // Same factor on both legs, to within one part in 1e6 of integer
+        // rounding on two independent `mulDiv`s.
+        uint256 fq = q * 1_000_000 / quoteIn;
+        uint256 ft = t * 1_000_000 / tokenIn;
+        emit log_named_uint("quote leg scaled to ppm", fq);
+        emit log_named_uint("token leg scaled to ppm", ft);
+        assertApproxEqAbs(fq, ft, 2, "the cap scaled the two legs by different factors");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                            HELPERS
+    //////////////////////////////////////////////////////////////*/
+
+    function _readNetted(Vm.Log[] memory logs, address splitter)
+        internal
+        pure
+        returns (bool found, bool selling, uint256 amountIn, uint256 amountOut)
+    {
+        (found, selling, amountIn, amountOut,) = _nettedFull(logs, splitter);
+    }
+
+    function _nettedFull(Vm.Log[] memory logs, address splitter)
+        internal
+        pure
+        returns (bool found, bool selling, uint256 amountIn, uint256 amountOut, bool capped)
+    {
+        bytes32 sig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
+            (selling, amountIn, amountOut,, capped) =
+                abi.decode(logs[i].data, (bool, uint256, uint256, uint160, bool));
+            found = true;
+        }
+    }
+
+    function _carried(Vm.Log[] memory logs, address splitter)
+        internal
+        pure
+        returns (uint256 cq, uint256 ct)
+    {
+        bytes32 sig = keccak256("Distributed(uint256,uint256,uint256,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
+            (,, cq, ct) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
+        }
+    }
+
+    /// @dev Reconstruct the two realised pots from the crank's own logs, so the
+    ///      assertion compares against what the contract MEASURED rather than
+    ///      against a number the test recomputed. `Distributed` carries the
+    ///      processed arrivals; the treasury takes `treasuryBps` in kind; the
+    ///      netting swap moves the rest.
+    function _potsFrom(Vm.Log[] memory logs, Launched memory L)
+        internal
+        pure
+        returns (uint256 potQuote, uint256 potToken)
+    {
+        bytes32 dSig = keccak256("Distributed(uint256,uint256,uint256,uint256)");
+        uint256 q;
+        uint256 t;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != L.splitter || logs[i].topics[0] != dSig) continue;
+            (q, t,,) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
+        }
+        potQuote = q - q * TREASURY_BPS / 10_000;
+        potToken = t - t * TREASURY_BPS / 10_000;
+
+        (bool found, bool selling, uint256 amountIn, uint256 amountOut) =
+            _readNetted(logs, L.splitter);
+        if (!found) return (potQuote, potToken);
+        if (selling) {
+            potToken -= amountIn;
+            potQuote += amountOut;
+        } else {
+            potQuote -= amountIn;
+            potToken += amountOut;
+        }
+    }
+
+    function _valueOfToken(Launched memory L, uint256 amount18, uint160 sqrtP)
+        internal
+        pure
+        returns (uint256)
+    {
+        return L.tokenIsToken0
+            ? ArgusV4Liquidity.valueIn1(amount18, sqrtP)
+            : ArgusV4Liquidity.valueIn0(amount18, sqrtP);
     }
 }
 
 /*//////////////////////////////////////////////////////////////////////////
-    Q - THE LIQUIDITY BUCKET, ITS TWO PASSENGERS, AND ITS RECURSION
+    Q - THE LIQUIDITY BUCKET AS PRINCIPAL, AND THE RECURSION THAT IS GONE
 
-    The liquidity bucket is paid by `PoolManager.donate`, which C-9 measured
-    carries NO hook-delta accounting at any address with any permission set -
-    so this launch's own hook cannot tax the bucket on its way into the pool.
+    The bucket used to be paid by `PoolManager.donate`, which credits FEE
+    GROWTH - so the locked position harvested it back, a `(1-t)*L` fraction
+    returned to the splitter, and the treasury's EFFECTIVE cut became
+    `t / (1 - (1-t)L)`, reaching 100% at a 100% liquidity allocation. It was
+    measured at exactly 0.900 per pass and referred to the client, who ruled:
+    add it to the locked position as PRINCIPAL.
 
-    It is also the sink for the two cells of the currency grid that have no
-    native meaning: burn on the QUOTE leg, and dividend in the currency the
-    tracker cannot pay. Both reroutes are asserted here, with the event that
-    discloses them, because that is the one place the model is not literally
-    "60% of everything" and it is disclosed rather than designed away.
+    Q1 shows the principal really lands. Q2 is the measurement the ruling has
+    to be judged on: the re-arrival ratio, at every allocation.
 //////////////////////////////////////////////////////////////////////////*/
 contract HookedLiquidityBucketTest is HookedLineBase {
     function setUp() public {
         _fork();
+    }
+
+    function _prime(Launched memory L) internal {
+        bool z = _buyIsZeroForOne(L);
+        HookedSwapper s = _newSwapper(L, 400_000_000, 0);
+        s.swap(_key(L), z, -int256(300_000_000), _limit(z));
     }
 
     function _trade(Launched memory L) internal {
@@ -1110,121 +1620,277 @@ contract HookedLiquidityBucketTest is HookedLineBase {
         s.swap(k, !z, -int256(bal / 3), _limit(!z));
     }
 
-    /// @notice The bucket really reaches the pool, and the locked position
-    ///         really earns it.
-    function test_Q1_theLiquidityBucketDonatesAndTheLockedPositionEarnsIt() public {
+    function _liq(Launched memory L) internal view returns (uint128) {
+        return IPositionManagerMin(ArcV4.POSITION_MANAGER).getPositionLiquidity(L.positionId);
+    }
+
+    /// @notice THE PRINCIPAL REALLY LANDS IN THE LOCKED POSITION, and the NFT
+    ///         does not move.
+    function test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launchWith(500, [uint16(2000), 0, 0, 8000], true);
+        _prime(L);
+        _trade(L);
+
+        uint128 before = _liq(L);
+        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+
+        vm.recordLogs();
+        sp.distribute();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        uint128 aft = _liq(L);
+        emit log_named_uint("position liquidity before", before);
+        emit log_named_uint("position liquidity after ", aft);
+        assertGt(aft, before, "the liquidity bucket did not become principal");
+        assertEq(
+            IPositionManagerMin(ArcV4.POSITION_MANAGER).ownerOf(L.positionId),
+            L.locker,
+            "the NFT moved"
+        );
+
+        bytes32 sig = keccak256("PrincipalAdded(uint128,uint128,uint256,uint256)");
+        bool found;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == L.locker && logs[i].topics[0] == sig) found = true;
+        }
+        assertTrue(found, "the locker did not report a principal add");
+    }
+
+    /// @notice 🔴 THE MEASUREMENT THE CLIENT'S RULING TURNS ON: what fraction of
+    ///         a crank's revenue comes BACK to be split again, at each liquidity
+    ///         allocation.
+    ///
+    /// @dev Under the donate design this ratio was `(1-t)*L` - measured at
+    ///      exactly 0.900 for `t=10%`, `L=100%`, six figures - and the treasury's
+    ///      effective cut diverged to 100%. Here nothing that enters the
+    ///      liquidity bucket ever returns, so what is left is the netting swap's
+    ///      own 1% pool fee, which is a cost of the currency model rather than a
+    ///      recursion in the allocation. The table is PRINTED; the assertion is
+    ///      the one that separates the two designs.
+    function test_Q2_theLiquidityRecursionIsGoneAtEveryAllocation() public {
+        uint16[5] memory allocs = [uint16(0), 2500, 5000, 7500, 10_000];
+        emit log_string("liqBps  gen1Value  gen2Value  ratio(ppm)  treasuryValue  cut(ppm)");
+        for (uint256 i; i < allocs.length; ++i) {
+            _oneAllocation(allocs[i]);
+        }
+    }
+
+    /// @dev Split out for the 0.8.24 stack limit. One launch, one revenue event,
+    ///      then cranks with NOTHING TRADED in between - so anything that arrives
+    ///      after the first GENERATION came back from the split itself.
+    ///
+    ///      🔴 "GENERATION", NOT "PASS", AND THE DISTINCTION IS AN INSTRUMENT
+    ///      CORRECTION THIS RUN MADE ON ITSELF. The first version measured
+    ///      `pass2 / pass1` and read 188,299 ppm - which looked like recirculation
+    ///      and was not: the per-block swap cap had bound, so pass 1 processed
+    ///      80% of the arrivals and pass 2 processed the CARRIED remainder of the
+    ///      same money. Carry-forward and recirculation are opposite things and
+    ///      the ratio could not tell them apart. The loop below drains the carry
+    ///      first, using the crank's own `Distributed` event, and only then takes
+    ///      the ratio.
+    function _oneAllocation(uint16 liqBps) internal {
+        _setMode(RewardMode.NONE, 0);
+        uint16 creatorBps = 10_000 - liqBps;
+        Launched memory L = _launchWith(500, [creatorBps, 0, 0, liqBps], true);
+        _prime(L);
+        _trade(L);
+
+        // 🔴 HARVEST FIRST, SO EVERY ALLOCATION IS MEASURED THE SAME WAY. The
+        // priming trades accrue LP fees to the locked position, and a launch
+        // with a liquidity bucket harvests them as a side effect of its principal
+        // add while a launch with `liqBps = 0` never does. Without this line the
+        // ratio reads 188,299 ppm at a 25% allocation and 0 at 0% - and neither
+        // number is recirculation. It is the SECOND instrument defect this test
+        // found in itself.
+        ArgusV4HookedLocker(L.locker).collect();
+
+        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+        uint256 treasuryStart = treasury.balance;
+        uint256 treasuryTokenStart = IERC20(L.token).balanceOf(treasury);
+
+        // GENERATION 1: crank until the swap cap has stopped carrying.
+        uint256 gen1;
+        bool drained;
+        for (uint256 p; p < 12; ++p) {
+            vm.roll(block.number + 1); // a fresh per-block swap budget
+            vm.recordLogs();
+            (uint256 q, uint256 t) = sp.distribute();
+            (uint256 cq, uint256 ct) = _carriedFrom(vm.getRecordedLogs(), L.splitter);
+            gen1 += q + _valueOf(L, t);
+            if (cq == 0 && ct == 0) {
+                drained = true;
+                break;
+            }
+        }
+        // A POSITIVE CONTROL ON THE INSTRUMENT. If the carry never drained, the
+        // ratio below is measuring the cap and not the recursion, which is
+        // exactly the defect this loop was written to fix.
+        assertTrue(drained, "the carry never drained, so the ratio would measure the cap");
+
+        // GENERATION 2: nothing has traded, so whatever arrives now came back
+        // from generation 1 itself - which on this design is the netting swap's
+        // own 1% pool fee, credited to the locked position and harvested here.
+        vm.roll(block.number + 1);
+        ArgusV4HookedLocker(L.locker).collect();
+        (uint256 q2, uint256 t2) = sp.distribute();
+        uint256 gen2 = q2 + _valueOf(L, t2);
+
+        uint256 treasuryTook = (treasury.balance - treasuryStart) / ArgusUnits.SCALE
+            + _valueOf(L, IERC20(L.token).balanceOf(treasury) - treasuryTokenStart);
+        emit log_named_string(
+            string.concat("  liqBps ", vm.toString(liqBps)),
+            string.concat(
+                "gen1 ",
+                vm.toString(gen1),
+                "  gen2 ",
+                vm.toString(gen2),
+                "  ratio ppm ",
+                vm.toString(gen1 == 0 ? 0 : gen2 * 1_000_000 / gen1),
+                "  treasury ",
+                vm.toString(treasuryTook),
+                "  cut ppm ",
+                vm.toString(gen1 == 0 ? 0 : treasuryTook * 1_000_000 / gen1)
+            )
+        );
+
+        // 🔴 THE TWO ASSERTIONS THAT SEPARATE THE DESIGNS, AND THE SECOND IS
+        // THE ONE THE CLIENT ASKED FOR.
+        //
+        // Under `donate` the next generation was `(1-t)*L` of the previous one -
+        // 900,000 ppm at a 100% liquidity allocation, 0.900 to six figures at
+        // every pass after it - and the treasury's effective cut was
+        // `t / (1 - (1-t)L)`, which is 100% at L = 100%.
+        //
+        // Principal is never harvested, so the liquidity recursion does not
+        // exist. What remains is the NETTING SWAP's own 1% pool fee, credited to
+        // the locked position and harvested back - and it runs the OTHER WAY,
+        // shrinking as the liquidity allocation RISES, because a liquidity-heavy
+        // allocation wants both legs in roughly the mix they arrive in and
+        // therefore needs a smaller swap.
+        //
+        // 1% is a bound with a factor of ten of room against the measured
+        // 0.07%-0.74%, and it is 90x below the donate design's value at the
+        // allocation where that design was worst.
+        if (gen1 != 0) {
+            assertLt(
+                gen2 * 1_000_000 / gen1,
+                10_000,
+                "revenue is recirculating at more than 1% per generation"
+            );
+            // 10.0% +/- 0.1 percentage points, at EVERY allocation. Not "exactly
+            // 10.00%" - that would be false, and the residual above is exactly
+            // why. Asserted as a band, with the band's width chosen from the
+            // mechanism rather than from the observed numbers.
+            uint256 cutPpm = treasuryTook * 1_000_000 / gen1;
+            assertGe(cutPpm, 99_000, "the effective treasury cut fell below 9.9%");
+            assertLe(cutPpm, 101_000, "the effective treasury cut exceeded 10.1%");
+        }
+    }
+
+    function _carriedFrom(Vm.Log[] memory logs, address splitter)
+        internal
+        pure
+        returns (uint256 cq, uint256 ct)
+    {
+        bytes32 sig = keccak256("Distributed(uint256,uint256,uint256,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
+            (,, cq, ct) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
+        }
+    }
+
+    function _valueOf(Launched memory L, uint256 amount18) internal view returns (uint256) {
+        if (amount18 == 0) return 0;
+        (uint160 sp,,,) = IStateViewMin(ArcV4.STATE_VIEW).getSlot0(_poolId(L));
+        return L.tokenIsToken0
+            ? ArgusV4Liquidity.valueIn1(amount18, sp)
+            : ArgusV4Liquidity.valueIn0(amount18, sp);
+    }
+
+    /// @notice 🔴 EVERY UNIT THAT ARRIVES IS TAXED EXACTLY 10.00%, at every
+    ///         liquidity allocation including 0% and 100%.
+    ///
+    /// @dev The recursion question and the cut question are DIFFERENT questions
+    ///      and the previous design confused them. This one is exact and is
+    ///      asserted to the wei on both legs: the treasury's share is taken in
+    ///      kind, off the top, before a price is used for anything.
+    function test_Q3_theTreasuryCutIsExactlyTenPercentAtEveryAllocation() public {
+        uint16[3] memory allocs = [uint16(0), 5000, 10_000];
+        for (uint256 i; i < allocs.length; ++i) {
+            _cutAt(allocs[i]);
+        }
+    }
+
+    function _cutAt(uint16 liqBps) internal {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(10_000 - liqBps), 0, 0, liqBps], true);
+        _prime(L);
+        _trade(L);
+
+        uint256 tQuoteBefore = treasury.balance;
+        uint256 tTokenBefore = IERC20(L.token).balanceOf(treasury);
+
+        // 🔴 AGAINST WHAT WAS PROCESSED, NOT WHAT ARRIVED. The per-block swap cap
+        // can scale a crank down - it does at this fixture's revenue-to-depth
+        // ratio - and the treasury's cut is 10% of the crank, not of an amount
+        // the crank deliberately left for later. Asserting against the arrivals
+        // is how the first version of this test read 62,823 against 78,535 and
+        // called a correct cap a broken cut.
+        (uint256 processedQuote, uint256 processedToken) =
+            ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+
+        assertEq(
+            (treasury.balance - tQuoteBefore) / ArgusUnits.SCALE,
+            processedQuote / 10,
+            "the treasury's quote cut is not exactly 10%"
+        );
+        assertEq(
+            IERC20(L.token).balanceOf(treasury) - tTokenBefore,
+            processedToken / 10,
+            "the treasury's token cut is not exactly 10%"
+        );
+    }
+
+    /// @notice AN UNUSED RESIDUE IS PARKED AS PRINCIPAL, NEVER RE-SPLIT.
+    /// @dev This is the mechanism that keeps the cut at exactly 10.00%: if the
+    ///      residue re-entered the revenue stream it would be taxed a second
+    ///      time and the effective cut would drift with the allocation - which is
+    ///      the defect this rework exists to remove.
+    function test_Q4_anUnusedPrincipalResidueIsParkedAndRetried() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(0), 0, 0, 10_000], true);
+        _prime(L);
         _trade(L);
 
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
         sp.distribute();
 
-        // NOTHING PARKED: the donate succeeded.
-        assertEq(sp.pendingLiquidityQuote6(), 0, "the quote-leg donation parked");
-        assertEq(sp.pendingLiquidityToken18(), 0, "the token-leg donation parked");
+        uint256 pq = sp.pendingPrincipalQuote6();
+        uint256 pt = sp.pendingPrincipalToken18();
+        emit log_named_uint("parked principal quote6 ", pq);
+        emit log_named_uint("parked principal token18", pt);
 
-        // AND THE LOCKED POSITION EARNED IT. The harvest after the donation
-        // returns more than nothing, and the donation is the only thing that
-        // moved between the two reads.
-        ArgusV4HookedLocker(L.locker).collect(); // drain what trading accrued
-        uint256 splitterBefore = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
-        sp.distribute(); // donate that harvest's liquidity share
-        (uint256 a0, uint256 a1) = ArgusV4HookedLocker(L.locker).collect();
-        assertGt(a0 + a1, 0, "the donated value never reached the locked position");
-        splitterBefore; // read for the transcript, not asserted on
+        // THERE REALLY IS A RESIDUE HERE, and asserting it is what makes the two
+        // assertions below mean something. `liquidityForAmounts` takes the
+        // MINIMUM of the two sides, so one side is consumed exactly and the
+        // other is left over by the ratio error; at a 100% liquidity allocation
+        // against a real price that is never zero. A run where it were zero
+        // would pass the accounting assertions vacuously.
+        assertGt(pq + pt, 0, "the residue was not parked, so this test measures nothing");
+
+        // Whatever is parked is ALSO accounted, so a later crank cannot mistake
+        // it for new revenue - which is the mechanism that keeps the effective
+        // treasury cut off the allocation. Re-splitting it would tax it twice.
+        assertGe(sp.accountedQuote6(), pq, "parked principal is not accounted");
+        assertGe(sp.accountedToken18(), pt, "parked principal is not accounted");
+
+        // And a retry does not revert.
+        sp.distribute();
     }
+}
 
-    /// @notice BURN HAS NO QUOTE LEG, AND THE REROUTE IS DISCLOSED ON CHAIN.
-    function test_Q2_theQuoteLegOfTheBurnBucketReroutesToLiquidityAndSaysSo() public {
-        _setMode(RewardMode.NONE, 0);
-        // 100% burn. Every unit of the quote leg has nowhere native to go.
-        Launched memory L = _launchWith(500, [uint16(0), 10000, 0, 0], true);
-        _trade(L);
-
-        uint256 quoteIn = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
-        assertGt(quoteIn, 0, "no quote revenue to reroute");
-        uint256 deadBefore = IERC20(L.token).balanceOf(0x000000000000000000000000000000000000dEaD);
-
-        vm.recordLogs();
-        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        // The TOKEN leg really burned.
-        assertGt(
-            IERC20(L.token).balanceOf(0x000000000000000000000000000000000000dEaD) - deadBefore,
-            0,
-            "the token leg did not burn"
-        );
-
-        // The QUOTE leg was rerouted, and the event names why.
-        bytes32 sig = keccak256("ReroutedToLiquidity(address,uint256,bytes32)");
-        bool found;
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != L.splitter || logs[i].topics[0] != sig) continue;
-            if (address(uint160(uint256(logs[i].topics[1]))) != ArgusUnits.USDC) continue;
-            if (logs[i].topics[2] == bytes32("BURN_NOT_PAYABLE_IN_QUOTE")) found = true;
-        }
-        assertTrue(found, "the quote-leg burn share was rerouted without disclosing it");
-    }
-
-    /// @notice The dividend share in the currency the tracker cannot pay is
-    ///         rerouted, and it says so too.
-    function test_Q3_theWrongCurrencyDividendShareReroutesAndSaysSo() public {
-        // QUOTE mode: the tracker pays USDC, so the TOKEN leg's dividend share
-        // cannot reach holders through it.
-        _setMode(RewardMode.QUOTE, 0);
-        Launched memory L = _launchWith(500, [uint16(0), 0, 10000, 0], true);
-        _trade(L);
-        assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token revenue to reroute");
-
-        vm.recordLogs();
-        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        bytes32 sig = keccak256("ReroutedToLiquidity(address,uint256,bytes32)");
-        bool found;
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != L.splitter || logs[i].topics[0] != sig) continue;
-            if (address(uint160(uint256(logs[i].topics[1]))) != L.token) continue;
-            if (logs[i].topics[2] == bytes32("DIVIDEND_ASSET_MISMATCH")) found = true;
-        }
-        assertTrue(found, "the token-leg dividend share was rerouted without disclosing it");
-
-        // ...and the QUOTE leg's dividend share DID reach the tracker, which is
-        // the control that makes the reroute a currency fact rather than a
-        // broken dividend path.
-        address tracker = ArgusV4LaunchToken(L.token).rewardTracker();
-        assertGt(
-            ArgusV4RewardTracker(payable(tracker)).totalDeposited(),
-            0,
-            "CONTROL FAILED: no dividend reached the tracker in either currency"
-        );
-    }
-
-    /// @notice IN_KIND is the mirror image, and asserting it is what shows the
-    ///         reroute follows the tracker's asset rather than always hitting
-    ///         the token leg.
-    function test_Q4_underInKindItIsTheQUOTELegThatReroutes() public {
-        _setMode(RewardMode.IN_KIND, 0);
-        Launched memory L = _launchWith(500, [uint16(0), 0, 10000, 0], true);
-        _trade(L);
-
-        vm.recordLogs();
-        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        bytes32 sig = keccak256("ReroutedToLiquidity(address,uint256,bytes32)");
-        bool quoteRerouted;
-        bool tokenRerouted;
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != L.splitter || logs[i].topics[0] != sig) continue;
-            if (logs[i].topics[2] != bytes32("DIVIDEND_ASSET_MISMATCH")) continue;
-            address cur = address(uint160(uint256(logs[i].topics[1])));
-            if (cur == ArgusUnits.USDC) quoteRerouted = true;
-            if (cur == L.token) tokenRerouted = true;
-        }
-        assertTrue(quoteRerouted, "under IN_KIND the quote leg should reroute and did not");
-        assertFalse(tokenRerouted, "under IN_KIND the token leg reached the tracker and should have");
-    }
+interface IPositionManagerMin {
+    function getPositionLiquidity(uint256 tokenId) external view returns (uint128);
+    function ownerOf(uint256 tokenId) external view returns (address);
 }
