@@ -214,6 +214,63 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 type Alloc = {creator: number; buyback: number; dividends: number};
 
+/// Ready-made tax configurations, and the one thing they must not do is lie.
+///
+/// NO DEFAULT. None of these is selected when the form loads: the form's own
+/// defaults stay what they were, and the row reads as "Custom" until somebody
+/// picks something. A preset selected for you is a recommendation you did not
+/// ask for, on a decision that is permanent once the token launches.
+///
+/// EACH ONE SETS EVERY FIELD IT NAMES. Picking a preset writes both rates and
+/// all three allocation shares, so there is no half-applied state where the
+/// rates came from a preset and the split from whatever was there before.
+const TAX_PRESETS = [
+  {
+    id: "creator",
+    label: "Creator-Backed",
+    blurb: "1/1 to the creator",
+    buyTax: 1,
+    sellTax: 1,
+    alloc: {creator: 100, buyback: 0, dividends: 0},
+  },
+  {
+    id: "diamond",
+    label: "Diamond Hands",
+    blurb: "3/3 to dividends",
+    buyTax: 3,
+    sellTax: 3,
+    alloc: {creator: 0, buyback: 0, dividends: 100},
+  },
+  {
+    id: "deflationary",
+    label: "Deflationary",
+    blurb: "3/3 to buyback",
+    buyTax: 3,
+    sellTax: 3,
+    alloc: {creator: 0, buyback: 100, dividends: 0},
+  },
+] as const;
+
+/// Which preset the form currently matches, or null for none.
+///
+/// DERIVED, NEVER STORED, and that is the whole design. A remembered selection
+/// goes stale the instant somebody nudges a slider: the chip would keep
+/// claiming "Diamond Hands" over a split that is no longer it. Reading the
+/// selection back out of the values means the row cannot disagree with the form
+/// underneath it, and "Custom" needs no bookkeeping at all - it is simply what
+/// no match looks like.
+function activePreset(buyTax: number, sellTax: number, alloc: Alloc): string | null {
+  const hit = TAX_PRESETS.find(
+    (p) =>
+      p.buyTax === buyTax &&
+      p.sellTax === sellTax &&
+      p.alloc.creator === alloc.creator &&
+      p.alloc.buyback === alloc.buyback &&
+      p.alloc.dividends === alloc.dividends
+  );
+  return hit ? hit.id : null;
+}
+
 type FormState = {
   name: string;
   ticker: string;
@@ -587,6 +644,8 @@ export default function CreatePage() {
   const taxError = buyTaxBps + sellTaxBps === 0;
   // ArgusTaxToken.initialize, AllocationMustSumTo10000: exact equality, not <=.
   const allocTotal = form.alloc.creator + form.alloc.buyback + form.alloc.dividends;
+  // Read back out of the form rather than remembered - see `activePreset`.
+  const active = activePreset(form.buyTax, form.sellTax, form.alloc);
   const allocError = creatorBps + burnBps + dividendBps !== 10_000;
   // ArgusTaxToken.initialize, CreatorWalletRequired: a creator share needs
   // somewhere to send it.
@@ -1045,6 +1104,64 @@ export default function CreatePage() {
               not a configuration. They were two cards and read as two unrelated
               steps. Order is rates then allocation, which is the order the
               creator actually decides in. */}
+          {/* THE PRESETS, ABOVE THE CONTROLS THEY FILL. A creator who knows what
+              shape of token they want should not have to derive it from five
+              sliders; a creator who does not can ignore the row and set them
+              directly, and either way the sliders below are the truth.
+
+              SELECTION IS DERIVED, NOT STORED - see `activePreset`. Nudge any
+              slider after picking one and the row falls back to Custom on its
+              own, because there is no remembered choice to go stale. That is
+              also why Custom is not a button: it is not something you pick, it
+              is what the form looks like when it matches nothing. */}
+          <div className="mb-6">
+            <h3 className="mb-3 text-[11px] uppercase tracking-[0.09em] text-gold">Preset</h3>
+            <div role="group" aria-label="Tax presets" className="flex flex-wrap gap-2">
+              {TAX_PRESETS.map((preset) => {
+                const on = active === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      set("buyTax", preset.buyTax);
+                      set("sellTax", preset.sellTax);
+                      set("alloc", {...preset.alloc});
+                    }}
+                    className={`rounded-[6px] border px-3 py-2 text-left transition-colors ${FOCUS} ${
+                      on
+                        ? "border-gold bg-gold/10"
+                        : "border-line hover:border-gold-lo"
+                    }`}
+                  >
+                    <span className={`block text-[12px] ${on ? "text-gold-hi" : "text-bone"}`}>
+                      {preset.label}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] tabular-nums text-muted">
+                      {preset.blurb}
+                    </span>
+                  </button>
+                );
+              })}
+              {/* Not interactive. There is nothing for a click to do - every
+                  value it would set is already the one on screen - and a button
+                  that does nothing when pressed is worse than a label. */}
+              <span
+                aria-current={active === null ? "true" : undefined}
+                title="What the form reads as once you change anything yourself"
+                className={`rounded-[6px] border px-3 py-2 text-left ${
+                  active === null ? "border-gold bg-gold/10" : "border-line/60"
+                }`}
+              >
+                <span className={`block text-[12px] ${active === null ? "text-gold-hi" : "text-muted"}`}>
+                  Custom
+                </span>
+                <span className="mt-0.5 block text-[10px] text-muted">your own split</span>
+              </span>
+            </div>
+          </div>
+
           <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold">Rates</h3>
           {/* SIDE BY SIDE, not stacked. Two sliders each taking a full row with
               a 24px gap made a two-field group the tallest thing on the page,
@@ -1151,7 +1268,20 @@ export default function CreatePage() {
               almost everyone and an open numeric field invites a number that
               did not need choosing. A rule and a smaller heading rather than a
               second bordered card: nested cards read as a different kind of
-              thing, and this is the same thing, further in. */}
+              thing, and this is the same thing, further in.
+
+              GONE ENTIRELY AT ZERO DIVIDENDS, which follows from what it holds.
+              `minimumShareBalance` is the dust filter on the DIVIDEND TRACKER,
+              and the Portal only clones a tracker when `dividendBps > 0` - so
+              at a zero allocation the field configures a contract that will not
+              exist. Showing it there offers a decision that has no effect, which
+              is worse than offering none.
+
+              It reappears the moment the dividend slider leaves zero, and it
+              reappears CLOSED: `showAdvanced` is reset with the rest of the form
+              rather than persisted, so nobody comes back to a section they did
+              not open. */}
+          {form.alloc.dividends > 0 && (
           <div className="mt-7 border-t border-line pt-5">
             <button
               type="button"
@@ -1196,6 +1326,7 @@ export default function CreatePage() {
               </div>
             )}
           </div>
+          )}
         </Section>
 
         {/* 3 ---------------------------------------------------------- */}
@@ -1467,7 +1598,20 @@ function SliderField({label, value, onChange, min = 0, max, step, decimals, hint
   /// a stale "7" in the input with the thumb parked at 10.
   const [draft, setDraft] = useState<{raw: string; pushed: number} | null>(null);
 
-  const commit = (raw: string) => {
+  const commit = (rawIn: string) => {
+    // DECIMALS ARE REFUSED, NOT ROUNDED, when the field is a whole-number one.
+    //
+    // `decimals={0}` used to control only the DISPLAY and the rounding, so the
+    // slider stepped in whole percents while the box beside it still accepted
+    // "1.53" - typed, held while focused, and only snapped on blur. A field that
+    // takes a value and silently changes it later is worse than one that never
+    // took it.
+    //
+    // Stripping the separator rather than rejecting the keystroke: typing "1.5"
+    // leaves "15" mid-edit, which is visible and correctable, where swallowing
+    // the character makes the keyboard feel broken. `,` as well as `.`, because
+    // a decimal comma is what a large part of the world types.
+    const raw = decimals === 0 ? rawIn.replace(/[.,]/g, "") : rawIn;
     const n = Number(raw);
     if (raw.trim() !== "" && Number.isFinite(n)) {
       const next = round(clamp(n, min, max), decimals);
@@ -1497,7 +1641,9 @@ function SliderField({label, value, onChange, min = 0, max, step, decimals, hint
         <div className="relative ml-auto w-[86px]">
           <input
             type="text"
-            inputMode="decimal"
+            // "numeric" when the field takes no decimals, so a phone keypad
+            // does not offer a separator this input will not keep.
+            inputMode={decimals === 0 ? "numeric" : "decimal"}
             value={shown}
             onChange={(e) => commit(e.target.value)}
             onBlur={() => setDraft(null)}
