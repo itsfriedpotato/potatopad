@@ -472,7 +472,12 @@ is carried.)*
    and it stays failed: 420 of 421 blacklisted addresses had nonce 0 at their own
    blacklist block**, so "none transacted afterwards" cannot distinguish "blacklisting
    blocks gas" from "this population was never going to transact". **Deliberately NOT
-   upgraded.** §6.11.
+   upgraded here.** §6.11. 🔴 **SUPERSEDED by the correction pass (2026-09-06): the
+   on-chain route stays dead — and is worse than stated, since all 419 still-frozen
+   addresses hold a zero balance — but a different instrument answered it. A
+   simulated transaction from a frozen sender is refused, 25/25 against 0/25
+   controls, block-precisely at the freeze boundary. See `ARC_OFF_SWITCH.md` §6.11a
+   and `ARC_OFF_SWITCH_CORRECTION.md`.**
 2. 🔴 **Whether Arc will sequence a transaction addressed to these contracts at all.**
    Everything in both documents is contract-scoped. Never measured by anyone. §6.12.
 3. **Whether the six third-party pads can be stopped.** Their launch paths were not
@@ -494,8 +499,17 @@ is carried.)*
 
 My first pass computed the realised treasury share as `Number(t*10000n/tot)/100`,
 which floors the integer division and printed **9.99% / 90.01%**. Recomputed in
-floating point the realised split is **10.00000% / 90.00000%** — exactly
-`treasuryBps = 1000`, as the contract says it should be. The truncated figure had
+floating point the realised split is **10.00000% / 90.00000%** — ~~exactly
+`treasuryBps = 1000`, as the contract says it should be.~~ 🔴 **"Exactly" is
+withdrawn (correction pass, 2026-09-06).** Re-derived from the nine on-chain
+amounts: the quote side totals **583,777,201**, the treasury received
+**58,377,717** and exact 10% is **58,377,720.1**, so `treasury × 10000 == total ×
+1000` is **FALSE** and the realised aggregate is **9.9999994690% / 90.0000005310%**
+— `_splitQuote` floors the treasury half per collection and hands the remainder to
+the creator on purpose (`ArgusFeeLocker.sol:353-354`), and only 2 of the 9 amounts
+are exact tenths. **The figure is correct at every precision it is printed at
+(10.00%, 10.00000%) and the client's contract is not off by a basis point — but it
+is a rounding, not an identity.** The truncated figure had
 been written into both documents before it was caught, and would have told the
 client his own contract was off by a basis point when it is not. Corrected in both.
 The pending-fee swing was likewise 42.7×, not 43×.

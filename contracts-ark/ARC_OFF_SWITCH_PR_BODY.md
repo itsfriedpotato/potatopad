@@ -1,19 +1,28 @@
-## Arc has no off-switch, he has three pads — and the instrument that said the repo diverges was the thing that diverged
+## Arc has no off-switch, he has three pads — and the one power we could not bound turned out to be measurable
 
-Closes a three-stage chain on the question *"is there an off-switch on Arc?"*: a live-state
-measurement, an independent adversarial audit of it, a remediation, and this verification.
+Closes a chain on the question *"is there an off-switch on Arc?"*: a live-state measurement, an
+independent adversarial audit of it, a remediation, a verification, and a correction pass that
+applies the four defects the verification found and deliberately did not fix.
 **Base is `arc-chain`.**
+
+🔴 **The headline finding of the last stage: the verification's V-1 was closed by MEASURING it,
+not by hedging it.** §5 used to end *"none of those keys can stop launches on your pads either"*,
+sweeping in the blacklister — the one quote-asset role the override test does not model. It is
+now measured: **a blacklisted address cannot get a transaction executed on Arc at all**, 25 of 25
+refused against 0 of 25 controls, block-precisely at the freeze boundary. **That is still not an
+off-switch on a pad** — it stops a *person*, not a contract — and §5 now says exactly that.
 
 ### What changed in production: nothing
 
 **Zero executable lines.** The whole chain is documents. Against `arc-chain` (`4776699`) this
-branch adds **four files, all new, all under `contracts-ark/`, and modifies and deletes
+branch adds **five files, all new, all under `contracts-ark/`, and modifies and deletes
 nothing**:
 
 ```
 A  contracts-ark/ARC_OFF_SWITCH.md              the measurement, as corrected
 A  contracts-ark/ARC_OFF_SWITCH_REMEDIATION.md  the disposition of eleven audit findings
 A  contracts-ark/ARC_OFF_SWITCH_VERIFICATION.md the independent re-measurement of that
+A  contracts-ark/ARC_OFF_SWITCH_CORRECTION.md   the four verification findings, applied
 A  contracts-ark/ARC_OFF_SWITCH_PR_BODY.md      this file
 ```
 
@@ -27,30 +36,53 @@ No transaction was ever sent, no key was ever used, nothing was deployed, and no
 | the measurement | `measure/arc-off-switch` | `3cd47cf` |
 | the audit — 11 findings | `audit/arc-off-switch` | `e39496f` |
 | the remediation | `remediate/arc-off-switch` | **`1b0d804`**, tree `f409215c4b24f76d738aa335b76185a043d971bd` |
-| this close | `close/arc-off-switch` | head of this PR, parent `1b0d804` |
+| the verification | `close/arc-off-switch` | `2bd65c5`, parent `1b0d804` |
+| the correction — V-1…V-4 applied | `close/arc-off-switch` | head of this PR, parent `2bd65c5` |
 
-**Integrity — verify this names the right tree before merging.** The three content files, by
-content hash. This PR body is excluded from its own list because a file cannot contain its own
-hash; everything else is here:
+**Integrity — verify this names the right tree before merging. RE-DERIVED AT THE CORRECTION
+COMMIT.** 🔴 *The previous block hashed three files at `1b0d804`. The correction pass changes the
+file set (four → five) and the contents of two of the files below, so that block was stale by
+construction the moment it landed — this is the 26-vs-29 hazard, and it is the fourth time it has
+come up in this engagement.* The four content files, by content hash. This PR body is excluded
+from its own list because a file cannot contain its own hash; everything else is here:
 
 | file | sha256 | git blob |
 |---|---|---|
-| `ARC_OFF_SWITCH.md` | `f011e92c48663c7360d7b1a6e3396e7c85dc4bf36d153ae97ba1d6af7a3bb2ec` | `9b30f3bdc66e18eeb72d0e8644915970d009053d` |
-| `ARC_OFF_SWITCH_REMEDIATION.md` | `ccc4e9af0ba0688383f6e9cf8cc1342149f57f46d56b37ab671db844d087d8f2` | `8f7ab287923e9c7e87613b62a58306c3094dcefb` |
+| `ARC_OFF_SWITCH.md` | `7ae8471e69cccbe932550a3d6b24e98bae0d027fd24a7f5327e22f8073850a18` | `fb5f5f4230e400a261d1b3ad0d9fca5e097d7059` |
+| `ARC_OFF_SWITCH_REMEDIATION.md` | `2a15ac79894dad261d8830815dbc4431e5a7a9b98a752de0a9bf377af135201a` | `766789b3785148a9e618c9cd267f8ecefceb7481` |
 | `ARC_OFF_SWITCH_VERIFICATION.md` | `8df25e8e5596db882bdae96f5e23a774a733c2d76b69f66b0123af061c7dff78` | `0656446b8644751636581a04c88c8e14fe720aed` |
+| `ARC_OFF_SWITCH_CORRECTION.md` | `4b55a9a679e2be02a65caa91cab04e6c67a8ad72c8cf1e60c087b686a714ff3a` | `a3d77240466f3b0e73e6850c0e375316386d3d9f` |
 
-Reproduce in one line — it must print exactly four files and the three hashes above:
+🟢 **`ARC_OFF_SWITCH_VERIFICATION.md`'s sha256 is byte-identical to the one the verification
+itself published (`8df25e8e…`), and the other three moved.** That is the check that the
+correction pass did not edit the record it was correcting *against*, and it is the reason the
+verification's row is worth reading twice.
+
+Reproduce in one line — it must print exactly **five** files and the four hashes above:
 
 ```
 git diff --name-status origin/arc-chain close/arc-off-switch \
   && git diff --name-only origin/arc-chain close/arc-off-switch | xargs shasum -a 256
 ```
 
-*The control on that check fires:* appending a single space to `ARC_OFF_SWITCH.md` moves its
-sha256 to `cf90776e…04dad0` and its blob to `ea83b531…358239`; and the sibling branches this
-could be confused with have visibly different trees — `measure/arc-off-switch` is
-`e62a536a…`, `close/stranded-since` is `68a552af…` with **511** changed files against the same
-base. A PR body naming the wrong tree is detectable by the command above.
+*Both controls on that check fire, re-run at this commit.* **(1) A planted wrong hash is
+caught:** appending a single space to `ARC_OFF_SWITCH.md` moves its sha256
+`7ae8471e…850a18` → `3554ed01…f53354` and its blob `fb5f5f42…d7059` → `bc0ea69f…28e7bd0`, so
+neither column survives a one-byte edit. **(2) A planted wrong count is caught:** the command
+prints five rows against this branch, and the sibling branches this could be confused with print
+visibly different sets — `measure/arc-off-switch` is tree `e62a536a…` with a different
+`ARC_OFF_SWITCH.md` blob, `remediate/arc-off-switch` is tree `f409215c…` with **four** rows and
+no `…_CORRECTION.md` at all, and `close/stranded-since` prints **511**. A PR body naming the
+wrong tree, or the wrong number of files, is detectable by the command above.
+
+🟢 **Re-verified mechanically at the correction commit, not by re-reading the table** — a checker
+that parses the claimed count and the claimed hashes out of *this file* and compares them against
+`git diff --name-only origin/arc-chain HEAD`. **REAL: ✓ matches, 5 files / 4 hashed. CTRL A (one
+hash digit flipped): ✗ fires. CTRL B (count changed to "four"): ✗ fires.** Transcript in
+`ARC_OFF_SWITCH_CORRECTION.md`. Control A's planted and real hashes differ in the **last digit
+only**, so the comparison is over all 64 characters and both are printed in full — a truncated
+display of that pair is indistinguishable, and a verifier that cannot show its own failure is
+worth nothing.
 
 ### Gates
 
@@ -60,7 +92,7 @@ base. A PR body naming the wrong tree is detectable by the command above.
 | `ark-web` — `npm test` | **513 tests, 492 pass, 21 skipped**, 0 failed, 86 suites | **513 tests, 492 pass, 21 skipped**, 0 failed, 86 suites |
 
 Identical both sides, which is the correct result for a change that touches nothing
-executable. "Before" was measured with the four documents removed and
+executable. "Before" was measured with the five documents removed and
 `git diff --stat origin/arc-chain` verified empty in the same run. Fork suites were not run —
 they need `ARC_RPC_URL` and nothing here can affect them.
 
@@ -158,29 +190,54 @@ controls, the full dispatch and selector surface on all three pads, the 24-obser
 replay **digit for digit including `predictToken`**, the opcode scan with all four unit controls
 and the live proxy control, 15 proxy-slot reads with the ZeppelinOS control firing, the nine
 collections, the six-pin volatility table, the five quote-asset roles, the factory and position
-manager, the nine-file enumeration recomputed from the tree, and an **independent genesis→pin
+manager, the pad-list enumeration recomputed from the tree, and an **independent genesis→pin
 census — 1,940 ranges, 0 uncovered, 235 logs, 8 emitters, per-emitter counts identical**.
 
-It also raised four of its own. Full text in `ARC_OFF_SWITCH_VERIFICATION.md` §5. **One of them
-should be fixed before §5 is forwarded to the client, and it is one clause:**
+It also raised four of its own, and applied none of them, because editing the document under
+verification would have ended the verification's independence. **The correction pass
+(`ARC_OFF_SWITCH_CORRECTION.md`) applies all four, and found two more.**
 
-> 🔴 **V-1 — §5's closing sentence, *"So none of those keys can stop launches on your pads
-> either"*, sweeps the blacklister into a conclusion §6.11 explicitly holds open.** The override
-> test replaces the quote-asset **contract**, which models the admin, owner, pauser and minter.
-> It does not model the **blacklister**, whose power acts on an **account** — and on Arc the gas
-> token *is* USDC, so a frozen address cannot pay gas for anything, a launch included. §6.11 says
-> so and marks it UNMEASURED because its control failed. §5.1 discloses the omission, but §5.1 is
-> not the part that gets forwarded. **This is the pattern this engagement has now recorded three
-> times — a body that carries a condition and a headline that drops it — sitting in the sentence
-> the client actually reads.** It survived the audit because the audit was assessing a narrower
-> sentence about one key; the remediation broadened "that key" to "none of those keys" and the
-> argument behind it did not broaden with it. The fix is in §5 of the verification, verbatim.
+> 🟢 **V-1 — CLOSED BY MEASUREMENT, not by the hedge the verification offered.** §5's closing
+> sentence, *"So none of those keys can stop launches on your pads either"*, swept the
+> blacklister into a conclusion §6.11 held open: the override test replaces the quote-asset
+> **contract**, modelling the admin, owner, pauser and minter, and does not model the
+> **blacklister**, whose power acts on an **account**. §6.11's own control had failed, so it read
+> UNMEASURED. **A different instrument answers it.** `eth_call` carrying a `from` executes
+> against that block's state, and where the sender is blacklisted the node refuses to execute at
+> all: **25 of 25 currently-blacklisted senders refused, 0 of 25 random controls**, with four
+> firing controls — the refusal is target-independent (it fires on an empty call to an address
+> with no code), it is the blacklist and not the balance (a broke unblacklisted sender is
+> answered, a broke blacklisted one is not), it tracks the freeze **block by block rather than
+> current state** (the only two addresses ever released are unblacklisted today and are still
+> refused inside their old freeze windows and answered one block outside them, 13.8M blocks
+> apart), and pure reads about the same address answer normally. The gas-token premise was
+> measured too rather than carried: across six live transactions the sender's native balance
+> falls by exactly `value + gasUsed × effectiveGasPrice` and the `0x3600…0000` view tracks it.
+> **§6.11 is struck and rewritten, a new §6.11a carries the instrument and its limits, and §5
+> now separates the four contract-scoped roles from the blacklister and states the distinction
+> the finding turns on: it stops a *person* from doing anything on Arc, and leaves the pads
+> running for everyone else.** Limits stated in the forwardable text: nothing was broadcast, so
+> this is a refusal to execute a simulation and not an inclusion observed to fail; and Arc has
+> one RPC endpoint answering today, which reports the refusal without saying why.
 
-The other three are smaller and are recorded rather than urgent: §5 gives the client **one** of
-the **four** environment-variable names he has to clear (V-2); "exactly `treasuryBps = 1000`" is
-exact only to seven significant figures (V-3); and three reproducibility notes, including that
-§5's *"no file in your repo lists all three pads"* is falsified by this very PR, since
-`ARC_OFF_SWITCH.md` is now that file (V-4).
+The other three are applied too. **V-2:** §5 now names all four `NEXT_PUBLIC_*` names in
+precedence order off `arc.ts:190-193`, says the first non-empty one wins outright, and tells him
+to clear every one that is set. **V-3:** the 10/90 split was re-derived from the nine on-chain
+collections (`treasury × 10000 == total × 1000` is **FALSE**; realised
+9.9999994690% / 90.0000005310%) and **confirmed not to reach §5**, which states the configured
+rule and reports realised amounts in USDC that round correctly — so §5 was left alone and the
+false "exactly" was struck where it actually lives, in the remediation. **V-4:** the tense fixed
+on *"no file in your repo lists all three pads"*, §0's topic-OR set named and reproduced at block
+18,819,901, and §6.13's paraphrase-in-quotation-marks replaced with the source line verbatim.
+
+🔴 **Two further defects of the same class, found by the correction pass's sentence-by-sentence
+sweep of §5** — 26 sentences read, 6 changed, 20 left as they stand. **(1) §4.1 said the §4.2
+override is "strictly worse for the client than pause, blacklist or a hostile upgrade."** That is
+V-1's own error one layer down in the body, and it is false: an override of a contract cannot
+stand in for the freezing of an account. **(2) §5 and §2.4 both said "nine files name exactly two
+pads each"; the count is TEN**, on `arc-chain` and on this branch, recomputed with `git ls-tree
+-r` rather than by transcribing a table — `contracts-ark/STRANDED_SINCE_MEASUREMENT.md` was
+already on `arc-chain` and was missed. The four *tools* named in the remedy are unaffected.
 
 **Named as closed by argument rather than by measurement**, because that is the class that has
 cost this engagement most: F5's *"the factory owner cannot pause, cannot remove a pool, cannot
@@ -196,17 +253,25 @@ Stated so "verified" is not read as wider than it is. The **count** of three pad
 here by CREATE derivation with a firing control and by an independent log census. The evidence
 for its **exhaustiveness** — the deployer key's closed nonce range 0–354, all 355 transactions
 classified, the CREATE closure to level 2, the pad test over all 1,048 addresses that key has
-ever touched — is the audit's, and has now been carried twice without re-measurement. So is
-§6.11's failed blacklist control (420 of 421 blacklisted addresses had nonce 0 at their own
-blacklist block), which is the evidence for a *non-result* and is what V-1 turns on.
+ever touched — is the audit's, and has now been carried twice without re-measurement.
+~~So is §6.11's failed blacklist control.~~ **No longer carried: the correction pass re-swept the
+blacklist population from genesis (421 `Blacklisted`, 2 `UnBlacklisted`, 1,946 windows; the
+`blacklister()` EOA's nonce is 423, exactly those events) and re-ran the nonce comparison. The
+on-chain control fails harder than reported — all 419 accounts still frozen hold a native balance
+of exactly zero, so that population could not have paid for a transaction whether or not it was
+forbidden one. The verdict comes from the simulation instrument instead.**
 
 ### Still not measured by anyone
 
-Whether Arc will sequence a transaction addressed to these contracts at all (§6.12). Whether the
-quote asset's blacklister can stop an address transacting at all (§6.11) — attempted, control
-failed, deliberately not upgraded. Who holds any of the five quote-asset keys, or whether anyone
-does. The Safe's master copy, signer set and threshold. Which `NEXT_PUBLIC_*` name is in force on
-the deployed service. The six third-party pads' launch paths.
+Whether Arc will sequence a transaction addressed to these contracts at all (§6.12) — and the
+correction pass does **not** touch this: a refusal to execute a simulation says nothing about
+inclusion. Who holds any of the five quote-asset keys, or whether anyone does. The Safe's master
+copy, signer set and threshold. Which `NEXT_PUBLIC_*` name is in force on the deployed service —
+all four are now named for the client, but which is set lives on his service and not in this
+repo. The six third-party pads' launch paths. ~~Whether the quote asset's blacklister can stop an
+address transacting at all.~~ **MEASURED — moved off this list; see §6.11a and the correction
+document, including what remains unestablished about it (the refusal's own error text, and a
+second endpoint to reproduce it on).**
 
 ### Two defects reported and deliberately not fixed
 

@@ -55,9 +55,15 @@ that note is wrong and every number in this document is reproducible at the pin.
 
 **Two prompt assumptions were falsified and are recorded rather than inherited.**
 JSON-RPC batching is **not** refused — a two-call batch returned both results.
-Topic0 OR-arrays **work and are additive** — over the ARGUS launch block,
-`[TokenCreated_deployed]` returned 1 log, `[CurveOpened]` returned 1, and the
-OR of three topics returned exactly 2 across 2 distinct topic0 values.
+Topic0 OR-arrays **work and are additive** — over the ARGUS launch block
+**18,819,901**, filtered to the pad `0x0F1C7Cb2…`, `[0x875522b0…]` (the deployed
+`TokenCreated`) returned 1 log, `[0x21cef7e4…]` (`CurveOpened`) returned 1, and the
+OR of the three-element set **`{0x875522b0…, 0x3db8d3d2…, 0x21cef7e4…}`** returned
+exactly 2 logs across 2 distinct topic0 values — additive, with the absent
+`0x3db8d3d2…` contributing nothing. ⚠️ **The set has to be named or the sentence is
+not reproducible**: that block carries four logs, so the equally plausible set
+`{0x875522b0…, CurveOpened, PartsDeployed}` returns 3 across 3 and demonstrates the
+same property with different numbers.
 
 **What did bite: rate limiting.** The endpoint returns `-32005
 edge_rate_limited` under concurrency. The first version of the sweep in this run
@@ -406,18 +412,24 @@ not tested.
 
 ### 2.4 Chain first, then the tree, then reconcile — and the three disagree
 
-🔴 **It is NINE files, not two, and three of them are live tools.** An earlier
+🔴 **It is TEN files, not two, and three of them are live tools.** An earlier
 version of this section named `DEPLOYED.md` and the web config and stopped there.
-The full count, from a case-insensitive search of the whole repo for all three
-addresses:
+⚠️ **A later version said NINE and was itself one short** — it missed
+`contracts-ark/STRANDED_SINCE_MEASUREMENT.md`, which was already on `arc-chain` when
+the count was taken. Recounted here mechanically over `git ls-tree -r` rather than by
+transcribing a table, case-insensitively, on both trees:
 
 | pairing | files naming exactly those two |
 |---|---|
 | **`{0x31198FF0…, 0x0F1C7Cb2…}`** — the STALE pair; does not know the current pad exists | `contracts-ark/DEPLOYED.md` · **`contracts-ark/tools/checkup.mjs`** · **`contracts-ark/tools/measure/creation.mjs`** · **`contracts-ark/tools/measure/tokens.mjs`** |
-| **`{0x0F1C7Cb2…, 0xBed9880A…}`** — current, but omits the pre-rebrand pad | `ark-web/lib/arc.ts` · `ARGUS_INTEGRATION.md` · `argus-abi.json` · `contracts-ark/tools/launch.mjs` · `contracts-ark/tools/measure/aggregate.json` |
+| **`{0x0F1C7Cb2…, 0xBed9880A…}`** — current, but omits the pre-rebrand pad | `ark-web/lib/arc.ts` · `ARGUS_INTEGRATION.md` · `argus-abi.json` · `contracts-ark/STRANDED_SINCE_MEASUREMENT.md` · `contracts-ark/tools/launch.mjs` · `contracts-ark/tools/measure/aggregate.json` |
 
-A further **eight** files name exactly *one* pad. **The only file in this repo that
-names all three is this one.**
+Four in the stale pairing, six in the current one. A further **ten** files name
+exactly *one* pad on this branch (**nine** on `origin/arc-chain`; the tenth is this
+PR's own `ARC_OFF_SWITCH_PR_BODY.md`). **On `origin/arc-chain` NO file names all
+three. On this branch three do — this report, its remediation and its verification —
+and not one of them is a file any code reads**, which is why the remedy below is
+still owed.
 
 **The stale group is the expensive one, because three of its four members are
 instruments rather than documents.** `tools/measure/tokens.mjs` and
@@ -664,11 +676,17 @@ surface — `pause`/`unpause`/`paused`, `blacklist`/`unBlacklist`/`isBlacklisted
 
 The blacklister is the one that is demonstrably *operated* rather than merely
 configured: its nonce is 423, and the contract's blacklist-event history over the
-same range is the same order of magnitude (§6.11). **None of this changes §4.2's
-conclusion, and that is the point of stating it**: the §4.2 override replaces the
-entire contract with `0xfe`, which is strictly worse for the client than pause,
-blacklist or a hostile upgrade, and a bare launch survives it. Enumerating the
-roles cannot weaken the answer; it only makes the answer honest about what was
+same range is the same order of magnitude (§6.11). **This changes §4.2's
+conclusion for four of the five roles and not for the fifth**, and that is the point
+of stating it: the §4.2 override replaces the entire contract with `0xfe`, which is
+strictly worse for the client than pause, a hostile upgrade or a minter, and a bare
+launch survives it. 🔴 **It is NOT worse than a blacklisting, and it does not model
+one.** Disabling the contract removes a callee from the launch path; blacklisting
+disables an *account*, and on Arc that account's balance is the balance it pays gas
+from. An override of the contract cannot reach that, so it cannot stand in for it —
+the four contract-scoped roles are answered by §4.2 and the blacklister is answered
+in §6.11, by a different instrument, and not by this one. Enumerating the roles
+cannot weaken the §4.2 answer; it only makes the answer honest about what was
 tested against what.
 
 ### 4.2 Does the launch path depend on it? Half yes, half no — both halves measured
@@ -874,9 +892,11 @@ meaningless.
 
 ## 5. For the client
 
-*Forwardable as written. Every sentence is supported by §1–§4 above at the strength
-it is stated, on all three pads rather than on two — see §1.2, §1.3, §3.1 and §4.2b,
-which were extended for exactly that reason.*
+*Forwardable as written. Every sentence is supported above at the strength it is
+stated, on all three pads rather than on two — see §1.2, §1.3, §3.1 and §4.2b, which
+were extended for exactly that reason. The closing paragraphs on the quote asset rest
+on §4.1 and §4.2 for the four contract-scoped roles and on **§6.11a** for the
+blacklister, which is measured by a different instrument and carries its own limits.*
 
 > **If you want Arc launches to stop, there is no transaction you can send that
 > stops them.** You have three launchpads live on Arc, not two — `0x0F1C7Cb2…587A`
@@ -884,8 +904,12 @@ which were extended for exactly that reason.*
 > at block 19,056,397), and the older `0x31198FF0…5756` from before the Ark→Argus
 > rename — and we confirmed all three were deployed from your key by deriving the
 > addresses from it directly, rather than inferring it from the fact that they share
-> your treasury. None of the three has an owner, a pause, an admin function, or any
-> upgrade path: `owner()` and `paused()` revert on all three, neither selector
+> your treasury. Three is what a *complete* walk of that key turns up — every address
+> it has ever created, followed out two levels — so treat it as a floor we can stand
+> behind rather than a census of every pad in existence: a pad you deployed from some
+> **other** key, one this key has never touched, is the one thing we could not close
+> from here, and you are the only person who can. None of the three has an owner, a
+> pause, an admin function, or any upgrade path: `owner()` and `paused()` revert on all three, neither selector
 > appears anywhere in their deployed code, and none of them contains a DELEGATECALL
 > or SELFDESTRUCT instruction, which means none can be upgraded or destroyed. We
 > then took the calldata from your real ARGUS launch, changed the salt and removed
@@ -899,12 +923,21 @@ which were extended for exactly that reason.*
 > switch *additional* fee tiers on. It cannot pause, cannot remove a pool, and cannot
 > turn off the 1% tier your pads use. **So the only lever you have
 > is the front end**, and it is narrower than it sounds. Your site takes its pad list
-> from the environment variable `NEXT_PUBLIC_ARGUS_PORTALS` when that is set on the
-> deployed service, and only falls back to the addresses written into
-> `ark-web/lib/arc.ts` when it is not — so deleting those addresses does nothing at
-> all if the variable is set, and you have to clear whichever one is actually in
-> force. And if you empty the list entirely, `arc.ts` throws at module load and the
-> **whole site refuses to start**, rather than merely hiding the launch screen.
+> from an environment variable when one is set on the deployed service, and only falls
+> back to the addresses written into `ark-web/lib/arc.ts` when none is — so deleting
+> those addresses does nothing at all if a variable is set. **And it is not one
+> variable, it is four.** `ark-web/lib/arc.ts:190-193` reads them in this order, and
+> the first one holding a non-empty value wins outright with the rest ignored:
+> **`NEXT_PUBLIC_ARGUS_PORTALS`**, then **`NEXT_PUBLIC_ARGUS_PORTAL`**, then
+> **`NEXT_PUBLIC_ARK_PORTALS`**, then **`NEXT_PUBLIC_ARK_PORTAL`** — the two `ARK_`
+> spellings are the pre-rebrand names and are still read deliberately. None of the
+> four is set anywhere in this repo and there is no `ark-web/.env.local`, so which one
+> is in force is a property of your deployed service and is not visible from here:
+> **check all four on the service and clear every one that is set.** Clearing only the
+> first while a later one still holds addresses leaves the pads listed, and looks
+> exactly like the change not working. And if you empty the list entirely, `arc.ts`
+> throws at module load and the **whole site refuses to start**, rather than merely
+> hiding the launch screen.
 > Removing the launch route is a code change, not a deletion. Either way it stops
 > your site from offering launches and stops nothing else: anyone holding the
 > contract address and the ABI can keep launching on all three pads indefinitely,
@@ -914,13 +947,16 @@ which were extended for exactly that reason.*
 > launch is at block 19,124,882, 4 September 13:28:08 UTC — nine hours and
 > thirty-eight minutes later.
 >
-> **Separately, and worth fixing today: no file in your repo lists all three pads,
-> and your own tools are pointed at the wrong ones.** Nine files name exactly two
-> pads each, in two different pairings. Four of them — `contracts-ark/DEPLOYED.md`,
+> **Separately, and worth fixing today: no file in your repo listed all three pads
+> until this report, and your own tools are pointed at the wrong ones.** Before this
+> report landed, not one file in the repo named all three; the only files that do now
+> are this report and the two that were written alongside it, and none of them is
+> something your code reads. **Ten files name exactly two pads each**, in two
+> different pairings. Four of them — `contracts-ark/DEPLOYED.md`,
 > `contracts-ark/tools/checkup.mjs`, `contracts-ark/tools/measure/creation.mjs` and
 > `contracts-ark/tools/measure/tokens.mjs` — still name the pre-rebrand
-> `0x31198FF0…` alongside `0x0F1C7Cb2…` and **do not know `0xBed9880A…` exists**. Three of those
-> four are live tools, not documents, and the consequence is concrete: `tokens.mjs`
+> `0x31198FF0…` alongside `0x0F1C7Cb2…` and **do not know `0xBed9880A…` exists**.
+> Three of those four are live tools, not documents, and the consequence is concrete: `tokens.mjs`
 > and `creation.mjs` enumerate launches and creation history from a pad list that
 > omits your current pad, so the third-party launch on it is invisible to them; and
 > `checkup.mjs` — the report card you would hand somebody deciding whether to buy a
@@ -968,10 +1004,37 @@ which were extended for exactly that reason.*
 > control set — an upgrade admin, an owner, a pauser, a blacklister and a minter
 > role, all held by addresses that are not yours, and the blacklister is not
 > dormant. **We could not establish who holds any of those keys, or whether anyone
-> does, only that they exist and are not you** — and we tested what the strongest of
-> them could reach: with that entire contract disabled, a plain launch on your pad
-> still goes through, and only a launch with a dev buy fails. **So none of those keys
-> can stop launches on your pads either.**
+> does, only that they exist and are not you.** Four of the five act on the
+> *contract*, and we tested those together at their worst: with that entire contract
+> disabled, a plain launch on your pad still goes through, and only a launch with a
+> dev buy fails. **So the admin, the owner, the pauser and the minter cannot disable
+> your pads.**
+>
+> **The blacklister is the exception, and it is the one power on that list that can
+> reach a launch.** It acts on an *account*, not on a contract, and on Arc the gas
+> token **is** USDC — one balance, read two ways, and we checked that rather than
+> taking it on trust: across six live transactions the sender's balance falls by
+> exactly the value sent plus the gas paid, and the `0x3600…0000` token view moves
+> with it every time. So an address that contract freezes cannot pay for anything.
+> **We measured whether a frozen address can still transact, and it cannot**: every
+> transaction we simulated from a frozen address was refused — to any destination,
+> including an empty call to an address that does not even exist — while the
+> identical call from an unfrozen address in the same block went straight through.
+> Twenty-five frozen addresses, twenty-five refusals; twenty-five unfrozen ones, zero
+> refusals. And the refusal starts and stops at the exact blocks the freeze does: the
+> two addresses that were frozen and later released answer one block before, refuse
+> from the freeze block on, and answer again the block they are released. Freezing is
+> what does it, not an empty wallet — a broke address that has never been frozen is
+> answered normally.
+>
+> **That is still not an off-switch on your pads, and the difference matters.** It
+> stops one *person* from doing anything at all on Arc — launching, trading, moving
+> their own money — and it leaves your pads running for everybody else. Nobody can
+> use it to turn a pad off. **Two limits on what we just told you:** we simulated
+> these transactions and broadcast none, so this is the chain refusing to execute
+> rather than an inclusion we watched fail; and Arc has exactly one RPC endpoint that
+> answers today, which reports the refusal without saying why, so we are reporting a
+> result we reproduced from every angle we could reach and not a reason we read.
 
 ### 5.1 What this paragraph deliberately does not say
 
@@ -986,9 +1049,16 @@ reader does not "improve" the paragraph by adding them back:
   and on chain, and the paragraph keeps the two apart.
 - **It does not claim the third-party pads can or cannot be stopped** (§6.1).
 - **It does not claim anything about whether Arc will sequence a transaction at
-  all**, or about whether the quote asset's blacklister could stop a specific
-  person from transacting. Both are real questions, neither is measured, and both
-  are in §6 instead (§6.11, §6.12).
+  all.** That is a real question, it is not measured by anyone, and it is in §6.12.
+- ⚠️ **It DOES now claim that the quote asset's blacklister can stop a specific
+  person from transacting** — a previous version of this list named that as an
+  omission, and the omission is closed. The claim is stated at the strength §6.11
+  now supports it and no further: a refusal to *execute*, reproduced across a
+  population and across the block boundaries of the freeze, not an inclusion
+  observed to fail and not a reason read off the wire. **Do not tighten it into
+  "the blacklister can turn off a pad."** It cannot; that distinction is the whole
+  point of the paragraph and it is the specific error this section exists to
+  prevent.
 
 ## 6. What is NOT measured
 
@@ -1079,21 +1149,15 @@ Named rather than left implicit.
     `test/` or `tools/` was modified to produce this document, and this file is the
     client's to change.
 
-11. **Whether Arc's quote-asset blacklister can stop a specific address from
-    transacting at all.** This is a real question here in a way it would not be on
-    another chain, because **Arc's gas token *is* USDC** (§4.1): the contract that
-    can freeze an account is the same contract that holds the balance that account
-    pays gas from. 🔴 **The test was attempted and its control failed, so this is a
-    non-result and not a zero.** Of the addresses blacklisted on `0x3600…0000`
-    before the pin, **420 of 421 had nonce 0 at their own blacklist block** — they
-    had never transacted *before* being blacklisted either. So "none of them
-    transacted afterwards" cannot distinguish "blacklisting blocks gas" from "this
-    population was never going to transact", and under the rule this document
-    applies elsewhere, a measurement that could not have detected a presence does
-    not get to report an absence. **UNMEASURED.** It is also the only mechanism
-    found anywhere in this work that could stop a *particular person* from
-    launching — and it would stop that person doing anything on Arc, which is not
-    the same thing as a pad-level off-switch.
+11. ~~**Whether Arc's quote-asset blacklister can stop a specific address from
+    transacting at all.** UNMEASURED.~~ 🔴 **STRUCK — MEASURED. A blacklisted
+    address cannot get a transaction executed on Arc.** This is a real question here
+    in a way it would not be on another chain, because **Arc's gas token *is* USDC**
+    (§4.1); see §6.11a below for the instrument, the controls and what is still not
+    established. It remains the only mechanism found anywhere in this work that can
+    stop a *particular person* from launching — and it stops that person doing
+    anything at all on Arc, which is **not** the same thing as a pad-level
+    off-switch and must never be reported as one.
 
 12. **Whether Arc will sequence the transaction at all.** Every result in this
     document is contract-scoped. "There is no transaction you can send that stops
@@ -1106,8 +1170,14 @@ Named rather than left implicit.
 13. **One state, creatable by anyone, that makes a SPECIFIC launch revert — and it
     is not an off-switch.** `_openPool` reads the pool back after initializing it
     and reverts `PoolMispriced()` (`0x4d4dfe27`, `ArgusPortal.sol:614`) if the price
-    or tick is not exactly what it set; the source comment at `:603` names the case
-    — *"a griefer who pre-creates a pool at the predicted address"*. It is reachable:
+    or tick is not exactly what it set; the source comment at `:603-604` names the
+    case, verbatim — *"and it catches a griefer who / created and priced this pool
+    between {_grindSalt} and here"*. ⚠️ **An earlier version of this line put a
+    paraphrase — "a griefer who pre-creates a pool at the predicted address" — inside
+    quotation marks and attributed it to that source line. The gloss was accurate and
+    the finding is unchanged, but a hand-typed string attributed to a file is the
+    exact shape of the §1.4 defect, in a document whose subject is that defect.** It
+    is reachable:
     `predictToken(address,bytes32)` is a public view, so anyone can compute the pool
     key for any (creator, salt) in advance and pre-initialize it at a wrong price.
     It is **per-(creator, salt), not per-pad**: the launcher routes around it by
@@ -1122,3 +1192,66 @@ Named rather than left implicit.
     no launch selector and are not pads, so they do not change the count of three,
     but they are live contracts of his on Arc that **no file in this repo names**.
 
+---
+
+### 6.11a How the blacklister question was measured, and the on-chain route that stays dead
+
+🔴 **The on-chain route was re-run and it fails harder than §6.11 first said.**
+Of the 421 addresses blacklisted on `0x3600…0000` (421 `Blacklisted`, 2
+`UnBlacklisted`, over a full-chain sweep of 1,946 windows to block 19,455,960 —
+and the blacklister EOA's nonce is **423**, exactly those 423 events, so every
+transaction it has ever sent is a blacklist action), **not one increased its
+nonce while blacklisted** — and that is worth nothing, because **all 419 still
+frozen hold a native balance of exactly zero**, and the single account that ever
+held one was frozen at nonce 3 and released at nonce 3. A population that could
+not pay for a transaction anyway cannot tell you whether it was *forbidden* one.
+The absence stands, and it is still not a finding.
+
+🟢 **The instrument that does work is the one already used throughout §1.3 and
+§4.2 — a simulated transaction — pointed at the sender instead of the callee.**
+`eth_call` carrying a `from` is executed against that block's state; where the
+sender is blacklisted at that block, the node refuses to execute it at all.
+Measured on `rpc.arc-scan.org` at head 19,458,xxx:
+
+| cell | result |
+|---|---|
+| 25 currently-blacklisted senders, identical call, `latest` | **25 / 25 refused** |
+| 25 random never-blacklisted senders, identical call, `latest` | **0 / 25 refused** |
+| `isBlacklisted()` on those same 25 subjects / 10 controls | **25 true / 0 true** |
+
+**Four controls, all firing.** *(1) It is the sender, not the target*: the same
+refusal occurs with `to` set to an address with no code and `data` empty, so no
+contract of the quote asset's is being entered. *(2) It is the blacklist, not the
+balance*: a never-blacklisted address with a zero balance is answered; a
+blacklisted address with a zero balance is refused; a funded, unblacklisted
+address is answered. *(3) It tracks the freeze block by block, not the current
+state*: the two addresses ever released — `0xdc8f5a22…` (frozen 13,901,582,
+released 14,047,909) and `0xfa357659…` (frozen 59,595, released 66,100) — are
+**not blacklisted today**, and are nonetheless answered at the block before their
+freeze, refused at the freeze block and throughout, and answered again at the
+block of their release. 8 of 8 trials per cell, interleaved. A screen applied to
+an address list rather than to block state cannot produce that, and the two
+subjects sit 13.8M blocks apart. *(4) Reads about the address are unaffected*:
+`eth_getBalance`, `eth_getTransactionCount` and `eth_getCode` on a blacklisted
+address all answer normally — only *execution* is refused.
+
+⚠️ **What is NOT established, and it is not nothing.** The gateway returns the
+refusal as HTTP 503 with `{"reason":"unreachable"}`, so **the refusal's own text
+was never read** — the discriminator is measured, the mechanism's error is not.
+Arc has exactly one RPC endpoint answering today (`arc-mainnet-rpc.baracat.meme`
+is 502, `rpc.labsapis.com/mainnet/arc` returns a non-JSON table, `arc.drpc.org`
+does not carry the chain, Infura needs a key), so this could not be reproduced on
+a second instrument. And **nothing was broadcast**: this is a refusal to execute
+a simulated transaction, not an inclusion observed to fail. Read it as measured to
+the strength of a state-transition refusal reproduced across a population, across
+targets, against balance as a confounder, and across the block boundaries of the
+freeze itself — and no further.
+
+🟢 **Independently confirmed here, and not carried from §4.1: Arc's gas is paid
+in this token.** Across six real transactions each sent by an address with no
+other transaction in its block, the sender's native balance falls by exactly
+`value + gasUsed × effectiveGasPrice` (**6 / 6**), and the `0x3600…0000` ERC-20
+view equals `floor(native / 1e12)` on both sides of every one (**6 / 6**); across
+20 unrelated live senders at one pin the two views agree (**20 / 20**);
+`symbol()` is `USDC` and `decimals()` is 6. One balance, two views, and gas comes
+out of it.
