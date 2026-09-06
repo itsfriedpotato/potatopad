@@ -62,12 +62,12 @@ export default function NotFound() {
             >
               Back to the board
             </Link>
-            <Link
-              href="/launches"
-              className="rounded-[6px] border border-gold-lo px-[22px] py-[11px] text-[14px] text-bone transition-colors hover:border-gold hover:text-cream"
-            >
-              See what did board
-            </Link>
+            {/* "See what did board" pointed at /launches, which served
+                invented market caps and percentage changes - so a reader who
+                had just hit a dead end was offered a button to fabricated
+                figures. The page is deleted; this button had nowhere honest to
+                go, and "Back to the board" above it already says the same
+                thing about a page that reads the Portal. */}
           </div>
         </div>
       </div>

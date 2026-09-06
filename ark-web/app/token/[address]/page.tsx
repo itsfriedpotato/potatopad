@@ -427,9 +427,13 @@ function NotAnAddress() {
         That is not a contract address. An Arc address is 0x followed by 40 hexadecimal characters.
       </p>
       <p className="mt-10">
-        <Link href="/launches"
+        {/* The board, not /launches. That route printed placeholder market
+            caps and has been deleted; sending someone here off a malformed
+            address to a page of invented figures was the worst version of this
+            link. */}
+        <Link href="/"
               className={`inline-block rounded-[6px] bg-gold px-[22px] py-[11px] text-[14px] font-medium text-gold-on transition-colors hover:bg-gold-hi ${FOCUS}`}>
-          Browse the launches
+          Browse the board
         </Link>
       </p>
     </Shell>

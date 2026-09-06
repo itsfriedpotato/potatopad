@@ -101,10 +101,13 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
                                flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted">
               <span>Argus. Nothing here is financial advice.</span>
               {/* flex-wrap, because Terms and Privacy take this row to six links
-                  and the unwrapped version overflowed a phone-width viewport. */}
+                  and the unwrapped version overflowed a phone-width viewport.
+
+                  "Launches" is gone with the route it pointed at - see
+                  app/not-found.tsx for why that page was removed rather than
+                  wired up. */}
               <span className="ml-auto flex flex-wrap gap-x-6 gap-y-2">
                 <a href="/" className="hover:text-bone">Board</a>
-                <a href="/launches" className="hover:text-bone">Launches</a>
                 <a href="/tokens" className="hover:text-bone">Arc tokens</a>
                 <a href="/stats" className="hover:text-bone">Stats</a>
                 <a href="/docs" className="hover:text-bone">Docs</a>

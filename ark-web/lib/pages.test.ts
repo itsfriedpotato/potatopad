@@ -310,7 +310,6 @@ const NOWHERE = "0x1111111111111111111111111111111111111111";
 const ROUTES: {path: string; status: number; what: string}[] = [
   {path: "/", status: 200, what: "the board"},
   {path: "/tokens", status: 200, what: "the Arc token index"},
-  {path: "/launches", status: 200, what: "the launch manifest"},
   {path: "/create", status: 200, what: "the launch form"},
   {path: "/docs", status: 200, what: "the docs"},
   {path: "/stats", status: 200, what: "the pad-wide stats"},
@@ -614,20 +613,26 @@ test("a market cap that cannot be checked says on the page that it is invented",
   // real Argus launch, or it admits in the served HTML that they are made up.
   // What it may not do is print confident dollar figures that are neither.
   //
-  // /launches admits it: "Placeholder manifest. No contracts are wired to this
-  // page yet, so every number below is made up." / does not, and the source
-  // comment on app/page.tsx saying PLACEHOLDER DATA is worth exactly nothing
-  // to a visitor.
+  // /launches used to be the page this caught: it printed invented market caps
+  // and admitted so in the served HTML. THE ROUTE IS DELETED NOW - it never read
+  // a contract - so the only page left that prints money figures is the board,
+  // which reads the Portal.
   const DISCLOSED = /placeholder|made up|not wired|no contracts are wired|example data/i;
 
   // Counted, because both `continue`s below are exits that assert nothing, and
   // a rule that quietly stops applying to every page it names is the same
-  // defect as a rule that never held. `/` already takes the first exit now
-  // that the board reads the Portal and prints no figures, so /launches is the
-  // only page still holding this test up.
+  // defect as a rule that never held.
+  //
+  // WHAT THAT COUNT NOW MEANS HAS INVERTED, and the assertion at the bottom
+  // inverted with it. While /launches existed, `held` had to be non-zero or the
+  // test was measuring nothing. With it gone, the board is the only page here
+  // and it is expected to take the second exit - real figures, every token link
+  // resolving to a real launch - so `held` SHOULD be zero. A non-zero count now
+  // means the board is printing caps that lead nowhere, which is the actual
+  // defect this was written for.
   let held = 0;
 
-  for (const path of ["/", "/launches"]) {
+  for (const path of ["/"]) {
     const {html} = await get(path);
     const v = visible(html);
 
@@ -653,11 +658,12 @@ test("a market cap that cannot be checked says on the page that it is invented",
     );
   }
 
-  assert.ok(
-    held > 0,
-    "neither / nor /launches printed a market cap, so this test asserted nothing at " +
-      "all. That is either both pages being honestly empty or both having lost their " +
-      "figures to a render failure, and this test can no longer tell those apart.",
+  assert.equal(
+    held,
+    0,
+    "the board printed market caps whose token links do not resolve to real Argus " +
+      "launches, and did not disclose it. That is the exact shape /launches used to " +
+      "have before it was deleted.",
   );
 });
 
