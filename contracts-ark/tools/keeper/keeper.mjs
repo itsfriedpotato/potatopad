@@ -56,13 +56,14 @@ import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 
-import {SEL, describeRevert, selfTest} from "./lib/abi.mjs";
+import {selfTest} from "./lib/abi.mjs";
 import {Rpc} from "./lib/rpc.mjs";
 import {discover} from "./lib/discover.mjs";
-import {ARC_GAS_PRICE_WEI, gwei, usdc} from "./lib/economics.mjs";
+import {gwei, usdc} from "./lib/economics.mjs";
 import {birthBlock, readOwed, scanHolderCandidates, updateSkipLedger} from "./lib/holders.mjs";
-import {planCollect, planDistribute, planSync} from "./lib/plan.mjs";
-import {armed, castSend} from "./lib/send.mjs";
+import {inspectCreatorRoute, planCollect, planDistribute, planSync} from "./lib/plan.mjs";
+import {broadcast} from "./lib/broadcast.mjs";
+import {armed} from "./lib/send.mjs";
 import {TOPIC} from "./lib/abi.mjs";
 
 // 🔴 `fileURLToPath`, NEVER `new URL(import.meta.url).pathname`. This repository
@@ -169,10 +170,14 @@ async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n}
     from < 0n ? 0n : from,
     head
   );
-  if (logs.length === 0) return {block: cached, known: cached !== null, searchedFrom: from};
+  // The logs come back as well as the block, because they carry the amounts and
+  // those are what turn `maxIdle` from an admitted product decision into a
+  // measured one - see `maxIdleBand`. `planCollect` computes the rate, because
+  // it is the only place that knows which of the two legs is the quote leg.
+  if (logs.length === 0) return {block: cached, known: cached !== null, searchedFrom: from, logs: []};
   const last = BigInt(logs[logs.length - 1].blockNumber);
   state[key] = String(last);
-  return {block: last, known: true, searchedFrom: from};
+  return {block: last, known: true, searchedFrom: from, logs};
 }
 
 async function main() {
@@ -228,6 +233,7 @@ async function main() {
     blockGasLimit: block.gasLimit.toString(),
     armed: arm.armed,
     seed: {deployers: seed.deployers, pads: seed.pads},
+    discoveredPads: {},
     pads: [],
     launches: [],
     actions: [],
@@ -248,9 +254,15 @@ async function main() {
     return 1;
   }
   for (const p of disc.problems) problems.push(p);
-  // Remember how far each deployer has been walked, so the next run is cheap.
+  // 🔴 REMEMBER BOTH, OR NEITHER. Advancing the high-water mark without
+  // persisting the pads is what made the deployer walk amnesiac: the next run
+  // started past the nonce that found the pad, found nothing, and reported a
+  // clean board. The two writes belong together and are kept adjacent for that
+  // reason - `discover()` returns the pad set precisely so this line exists.
   state.deployerHighWater = state.deployerHighWater ?? {};
   for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nonce;
+  state.discoveredPads = disc.discoveredPads;
+  out.discoveredPads = disc.discoveredPads;
 
   out.pads = disc.pads.map((p) => ({
     address: p.address,
@@ -299,12 +311,30 @@ async function main() {
         L.secondsSinceLastCollect = lc.known && lc.block !== null
           ? Math.max(0, Number(head - lc.block) * 0.506) | 0
           : null;
+        L.collectLogs = lc.logs ?? [];
         row.lastCollectBlock = lc.block ? lc.block.toString() : null;
         row.secondsSinceLastCollect = L.secondsSinceLastCollect;
       }
 
+      // 🔴 BEFORE ANY ECONOMIC QUESTION: DOES THE CREATOR SHARE ARRIVE AT ALL?
+      // `inspectCreatorRoute` is the instrument for the IN_KIND stranding trap -
+      // a locker whose creator is an IN_KIND reward tracker parks the creator's
+      // half of every harvest where nothing can ever claim it. It is a
+      // deployment constraint on frozen contracts, so all a keeper can do is
+      // refuse to be the thing that springs it, loudly.
+      let route = null;
       try {
-        const c = await planCollect(rpc, L, ctx);
+        route = await inspectCreatorRoute(rpc, L);
+        if (!route.ok) problems.push(`${L.symbol ?? L.token} creator route: ${route.why}`);
+        if (route.route && route.route !== "eoa") out.actions.push(route);
+        row.creatorRoute = route.route;
+        row.creator = route.creator ?? null;
+      } catch (e) {
+        problems.push(`${L.symbol ?? L.token} creator route COULD NOT BE MEASURED: ${e.message}`);
+      }
+
+      try {
+        const c = await planCollect(rpc, L, {...ctx, creatorRoute: route});
         if (!c.ok) problems.push(`${L.symbol ?? L.token} collect: ${c.why}`);
         out.actions.push(c);
       } catch (e) {
@@ -357,38 +387,22 @@ async function main() {
   const toSend = out.actions.filter((a) => a.ok && a.act);
   out.wouldSend = toSend.length;
   if (arm.armed) {
-    for (const a of toSend) {
-      const target = a.action === "collect" ? a.locker : a.tracker;
-      const datas = Array.isArray(a.calldata) ? a.calldata : [a.calldata];
-      a.receipts = [];
-      for (const data of datas) {
-        // RE-SIMULATE IMMEDIATELY BEFORE SENDING. Between the plan and this line
-        // another keeper may have done the work - two are demonstrably running on
-        // this pad today - and a `collect()` that now harvests nothing still
-        // succeeds and still costs its gas. This is the whole of the race
-        // handling, and it is enough because every crank here is idempotent by
-        // construction.
-        const recheck = await rpc.call(target, data, "0x1111111111111111111111111111111111111111");
-        if (!recheck.ok) {
-          problems.push(`${a.action} on ${target}: state moved under the plan (${recheck.err}); not sent`);
-          continue;
-        }
-        try {
-          const r = castSend({
-            to: target,
-            calldata: data,
-            rpcUrl: url,
-            rpcUrlEnvName: RPC_ENV,
-            flags: arm.flags,
-            label: `${a.action} ${target}`,
-            quiet: opts.json,
-          });
-          a.receipts.push({hash: r.transactionHash, gasUsed: r.gasUsed});
-        } catch (e) {
-          problems.push(`${a.action} on ${target}: ${e.message}`);
-        }
-      }
-    }
+    // F-15: THE CACHE IS WRITTEN BEFORE ANYTHING IS BROADCAST, AS WELL AS AFTER.
+    // Everything learned this run - the discovered pads, the collect blocks, the
+    // holder candidates - is already known and is worth keeping even if the
+    // endpoint dies halfway through the sends. Writing only at the end meant a
+    // transport death inside the loop threw away a cold walk AND the record of
+    // what had already gone out.
+    saveJson(opts.state, state);
+    await broadcast({
+      actions: toSend,
+      rpc,
+      url,
+      rpcEnvName: RPC_ENV,
+      flags: arm.flags,
+      quiet: opts.json,
+      problems,
+    });
   }
 
   out.rpcCalls = rpc.calls;
@@ -454,6 +468,17 @@ function printReport(o) {
   for (const p of o.pads) {
     line(`    ${p.address}  ${p.kind}  ${p.brand} feeBps=${p.feeBps}  [${p.source}]`);
   }
+  // The pads this keeper found itself and has REMEMBERED across runs. Before the
+  // fix there was no such set: a pad found by the deployer walk was reported once
+  // and then silently forgotten, because the high-water mark advanced past it.
+  const remembered = Object.keys(o.discoveredPads ?? {});
+  if (remembered.length) {
+    line(`  remembered from earlier runs (NOT in pads.json): ${remembered.length}`);
+    for (const k of remembered) {
+      const d = o.discoveredPads[k];
+      line(`    ${d.address}  ${d.kind}  ${d.brand}  first seen by ${d.firstSeenBy ?? d.source}`);
+    }
+  }
   line();
   line(`  launches: ${o.launches.length}`);
   for (const L of o.launches) {
@@ -482,14 +507,53 @@ function printReport(o) {
       );
     }
     if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);
+    if (a.accrualPerHourNative18) {
+      line(`               this locker earns ${usdc(a.accrualPerHourNative18)} USDC/hour, from its own harvest history`);
+    }
+    // WHERE `--max-idle` COULD DECIDE ANYTHING. Printed on every locker whether
+    // or not it fired, because "this is a product decision" is only an honest
+    // sentence with the band beside it. See `maxIdleBand`.
+    if (a.maxIdle) {
+      const m = a.maxIdle;
+      line(
+        `               --max-idle decides ONLY while the pending harvest is in ` +
+          `[${usdc(m.lo)}, ${usdc(m.hi)}) USDC` +
+          ` = ${usdc(m.accrualLo)}-${usdc(m.accrualHi)} USDC/hour of accrual`
+      );
+      if (m.decides === true) {
+        line(`               THIS LAUNCH IS INSIDE THAT BAND: --max-idle is deciding this row.`);
+      } else if (m.multipleAboveBand !== null) {
+        line(`               this launch is ${m.multipleAboveBand}x ABOVE the band, so --max-idle is inert here`);
+      } else if (m.decides === false) {
+        line(`               this launch is BELOW the band, so --max-idle cannot rescue it either`);
+      }
+      line(
+        `               worst case if that choice is wrong: ${m.maxStaleCranksPerDay} stale crank(s)/day ` +
+          `= ${usdc(m.maxStaleCostPerDay)} USDC/day, each spending at most ${m.worstGasShareOfHarvestPct}% of its harvest`
+      );
+    }
     if (a.batch) {
       line(
         `               ${a.pay?.length ?? 0} payable / ${a.skip?.length ?? 0} skipped, ` +
           `batch ${a.batch.size} (${a.batch.binding})`
       );
+      // A batch sized on a BOUND rather than on the observed cost is a different
+      // fact from one sized on MAX_BATCH, and it is the IN_KIND case F-9 is about.
+      if (a.batch.sizedOnABound) {
+        line(
+          `               sized on the STRUCTURAL BOUND ${a.batch.sizingGas} gas/holder, not the observed ` +
+            `${a.batch.perHolderGas}: 200 would need ${a.batch.maxBatchGas} gas and does not fit a block`
+        );
+      }
     }
     line(`               ${a.why}`);
-    for (const r of a.receipts ?? []) line(`               SENT ${r.hash} gasUsed=${r.gasUsed}`);
+    for (const sk of a.skipped ?? []) line(`               NOT SENT: ${sk}`);
+    for (const r of a.receipts ?? []) {
+      line(
+        `               SENT ${r.hash} gasUsed=${r.gasUsed}` +
+          (r.why ? ` - ${r.why}` : "")
+      );
+    }
   }
   line();
   if (o.problems.length === 0) {

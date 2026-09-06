@@ -40,6 +40,7 @@ const F = {
   holders: path.join(HERE, "lib", "holders.mjs"),
   plan: path.join(HERE, "lib", "plan.mjs"),
   send: path.join(HERE, "lib", "send.mjs"),
+  broadcast: path.join(HERE, "lib", "broadcast.mjs"),
 };
 
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
@@ -262,6 +263,88 @@ const MUTANTS = [
     kills: "refuses to arm without a key source rather than failing later",
     control: "is not armed without --send",
     note: "an armed run with no key prints exactly what a dry run prints",
+  },
+  // ---------------------------------------------------------------------
+  // M18-M25: THE AUDIT'S FINDINGS, EACH RESTORED AS A MUTANT.
+  //
+  // 🔴 EVERY ONE OF THESE MUTATIONS IS THE LITERAL PRE-FIX SOURCE. That is the
+  // point: a remediation whose test passes against the ORIGINAL defect has
+  // fixed nothing, and this engagement has already caught two such tests
+  // (S120's A3 and A9, which passed with the footgun restored because they
+  // probed from the wrong address). So the mutants below are not invented
+  // sabotage - they are `git show 4b87bc5` for the exact lines that were wrong.
+  // ---------------------------------------------------------------------
+  {
+    id: "M18-a-failed-read-is-address-zero",
+    file: F.discover,
+    from: "    const a = readAddr(rt, \"rewardTracker()\");\n    out.tracker = a.ok ? a.value : null;\n    out.trackerUnreadable = a.ok ? null : fail(a.why);",
+    to: "    const tracker = rt.ok && rt.ret.length >= 66 ? addrWord(rt.ret, 0) : null;\n    out.tracker = tracker && tracker !== ZERO ? tracker : null;\n    out.trackerUnreadable = null;",
+    kills: "refuses to call a failed rewardTracker() read an address(0)",
+    control: "still reports a genuine address(0) tracker as an ordinary absence",
+    note: "the pre-fix line, verbatim. A reverted read becomes 'this launch has no reward tracker', ok:true, exit 0",
+  },
+  {
+    id: "M19-every-revert-is-nothing-deposited",
+    file: F.plan,
+    from: "    if (sim.data && sim.data.startsWith(NOTHING_DEPOSITED)) {",
+    to: "    if (true) {",
+    kills: "tells NothingDeposited() apart from every other revert",
+    control: "refuses to call a failed rewardTracker() read an address(0)",
+    note: "the pre-fix behaviour: four structurally different reverts print one sentence",
+  },
+  {
+    id: "M20-the-walk-forgets-what-it-finds",
+    file: F.discover,
+    from: "  const remembered = {...(state.discoveredPads ?? {})};",
+    to: "  const remembered = {};",
+    kills: "still reports a discovered pad on the SECOND run, with nothing changed on chain",
+    control: "refuses a launch struct whose word count does not match the line",
+    note: "THE SEVERE ONE. The high-water mark advances, nothing remembers the pad, run 2 is silently clean",
+  },
+  {
+    id: "M21-in-kind-creator-does-not-strand",
+    file: F.plan,
+    from: "  if (mode === 2) {",
+    to: "  if (false) {",
+    kills: "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+    control: "does NOT refuse a QUOTE tracker in the same slot",
+    note: "the trap sensor blinded: every creator share of every harvest parks unreachably and nothing says so",
+  },
+  {
+    id: "M22-recheck-reads-only-ok",
+    file: F.broadcast,
+    from: "  if (action.action === \"collect\") {",
+    to: "  if (false) {",
+    kills: "sees a lost collect race, which an ok-only recheck cannot",
+    control: "treats a lost syncDeposit race as ordinary and any other revert as a problem",
+    note: "the pre-fix race handling. collect() on a harvested position succeeds, so ok is always true",
+  },
+  {
+    id: "M23-a-receipt-is-proof-of-payment",
+    file: F.broadcast,
+    from: "  if (action.action !== \"distribute\") return {paid, payFailed, why: null};",
+    to: "  return {paid, payFailed, why: null};",
+    kills: "reads Paid/PayFailed off the receipt instead of trusting status 1",
+    control: "survives an RPC death mid-loop and keeps the record of what it already sent",
+    note: "a status-1 receipt counted as N holders paid, which is what it was before TOPIC.paid was ever read",
+  },
+  {
+    id: "M24-in-kind-sizes-on-the-observation",
+    file: F.economics,
+    from: "  if (mode === \"IN_KIND\") return GAS.v4.distributePerHolderInKindBound;",
+    to: "  if (mode === \"IN_KIND\") return GAS.v4.distributePerHolderInKind;",
+    kills: "sizes an IN_KIND batch on the bound and a QUOTE batch on MAX_BATCH",
+    control: "names which constraint binds the batch size, and MAX_BATCH binds today",
+    note: "sizing on the observation again: a 200-holder in-kind batch that needs 58.2M gas in a 30M block",
+  },
+  {
+    id: "M25-max-idle-band-ignores-the-multiple",
+    file: F.economics,
+    from: "  out.multipleAboveBand = accrualHi > 0n && r >= accrualHi ? Number((r * 100n) / accrualHi) / 100 : null;",
+    to: "  out.multipleAboveBand = null;",
+    kills: "computes the band, and says a live launch sits above it",
+    control: "says a near-dead pad is inside the band",
+    note: "the band without the multiple is the shrug the report already gave: true, and it decides nothing",
   },
 ];
 

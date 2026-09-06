@@ -37,13 +37,45 @@
  * by `keeper.mjs --report`, which prints the seed and its provenance every run.
  */
 
-import {SEL, ZERO, addrWord, contractAddress, encAddr, encUint, word} from "./abi.mjs";
+import {SEL, ZERO, addrWord, contractAddress, decodeString, encAddr, encUint, word} from "./abi.mjs";
 
 /** How many words each line's `launches(address)` getter returns. */
 export const LAUNCH_WORDS = {v3: 10, v4: 5};
 
 /** Where the locker sits in each line's `launches` tuple. */
 export const LOCKER_WORD = {v3: 8, v4: 3};
+
+/**
+ * 🔴 A READ THAT DID NOT ANSWER IS NOT AN ANSWER OF ZERO.
+ *
+ * This is the third instance in this tool of the defect class the tool was
+ * written to close, and it was found by an audit rather than by the build. The
+ * shape every time: a value that could not be obtained is written into the same
+ * field, with the same type, as a value that was obtained and happened to be
+ * empty. Downstream, `null` reads as `address(0)`, `address(0)` reads as "this
+ * launch has no reward tracker", and the keeper prints a literal false statement
+ * about chain state with `ok: true` and exit 0.
+ *
+ * The rule these two helpers enforce is that the CALLER cannot express the
+ * collapse: they return `{ok:false, why}` for a revert and for a short return,
+ * and a value only when the EVM ran and answered a full word. `rpc.call` has
+ * already separated a transport failure (which THROWS) from a revert (which
+ * returns `{ok:false}`), so the only two things reachable here are a contract
+ * that refused and a contract that answered - and those must not merge either.
+ */
+function readWord(r, what) {
+  if (!r.ok) return {ok: false, why: `${what} reverted: ${r.err}`};
+  if (r.ret.length < 66) return {ok: false, why: `${what} returned ${(r.ret.length - 2) / 2} bytes, not a 32-byte word`};
+  return {ok: true, value: word(r.ret, 0)};
+}
+
+/** {readWord} for an address-shaped return. `address(0)` is an ANSWER, and says so. */
+function readAddr(r, what) {
+  if (!r.ok) return {ok: false, why: `${what} reverted: ${r.err}`};
+  if (r.ret.length < 66) return {ok: false, why: `${what} returned ${(r.ret.length - 2) / 2} bytes, not a 32-byte word`};
+  const a = addrWord(r.ret, 0);
+  return {ok: true, value: a === ZERO ? null : a, isZero: a === ZERO};
+}
 
 /**
  * What kind of pad, if any, lives at `address`.
@@ -238,33 +270,78 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
   return {pad, kind, ok: true, tokenCount: n, launches};
 }
 
-/** The token's own view of its parts. Read from the token, never guessed. */
+/**
+ * The token's own view of its parts. Read from the token, never guessed.
+ *
+ * 🔴 EVERY FIELD HERE CARRIES ITS READ'S OUTCOME, NOT JUST ITS VALUE. Before the
+ * audit that found it, this function collapsed a reverted or short read into
+ * `null` for all five fields, so `rewardTracker()` failing and `rewardTracker()`
+ * answering `address(0)` produced the identical row. `planDistribute` then
+ * printed "this launch has no reward tracker (tracker == address(0))" for a
+ * launch whose tracker it had simply failed to read - `ok: true`, no problem
+ * recorded, exit 0 - and that sentence is a literal false statement about chain
+ * state on the exact field this engagement's central finding rests on.
+ *
+ * So each read now produces either a value or a `why`, the `why` goes into
+ * `readProblems`, and every consumer of a field must decide what to do about the
+ * corresponding `*Unreadable`. A consumer that ignores it is a consumer that has
+ * re-introduced the defect, which is why `planDistribute` and `planSync` refuse
+ * rather than continuing.
+ */
 export async function readTokenParts(rpc, kind, token) {
-  const out = {};
+  const out = {readProblems: []};
+  const fail = (why) => {
+    out.readProblems.push(`${token}: ${why}`);
+    return why;
+  };
+
   const [sym, dec, sup] = await Promise.all([
     rpc.call(token, SEL.symbol),
     rpc.call(token, SEL.decimals),
     rpc.call(token, SEL.totalSupply),
   ]);
-  out.symbol = sym.ok ? (await import("./abi.mjs")).decodeString(sym.ret) : null;
-  out.decimals = dec.ok && dec.ret.length >= 66 ? Number(word(dec.ret, 0)) : null;
-  out.totalSupply = sup.ok && sup.ret.length >= 66 ? word(sup.ret, 0) : null;
+
+  // `symbol()` is a string, not a word, so it gets its own two-step check: the
+  // call must have answered AND the answer must have decoded. A symbol that will
+  // not decode is a label problem and never a money problem, so it is recorded
+  // and does not stop anything - but it is still not silently `null`.
+  if (!sym.ok) {
+    out.symbol = null;
+    out.symbolUnreadable = fail(`symbol() reverted: ${sym.err}`);
+  } else {
+    const decoded = decodeString(sym.ret);
+    out.symbol = decoded;
+    out.symbolUnreadable = decoded === null ? fail("symbol() returned bytes that do not decode as a string") : null;
+  }
+
+  const d = readWord(dec, "decimals()");
+  out.decimals = d.ok ? Number(d.value) : null;
+  out.decimalsUnreadable = d.ok ? null : fail(d.why);
+
+  const t = readWord(sup, "totalSupply()");
+  out.totalSupply = t.ok ? t.value : null;
+  out.totalSupplyUnreadable = t.ok ? null : fail(t.why);
 
   if (kind === "v4") {
     const [rt, rm] = await Promise.all([
       rpc.call(token, SEL.rewardTracker),
       rpc.call(token, SEL.rewardMode),
     ]);
-    const tracker = rt.ok && rt.ret.length >= 66 ? addrWord(rt.ret, 0) : null;
-    out.tracker = tracker && tracker !== ZERO ? tracker : null;
-    out.rewardMode = rm.ok && rm.ret.length >= 66 ? Number(word(rm.ret, 0)) : null;
+    const a = readAddr(rt, "rewardTracker()");
+    out.tracker = a.ok ? a.value : null;
+    out.trackerUnreadable = a.ok ? null : fail(a.why);
+
+    const m = readWord(rm, "rewardMode()");
+    out.rewardMode = m.ok ? Number(m.value) : null;
+    out.rewardModeUnreadable = m.ok ? null : fail(m.why);
   } else {
     const dt = await rpc.call(token, SEL.dividendTracker);
-    const tracker = dt.ok && dt.ret.length >= 66 ? addrWord(dt.ret, 0) : null;
+    const a = readAddr(dt, "dividendTracker()");
     // The pad's struct is authoritative when it has one; the token is the
     // fallback for a launch made before the pad recorded it. They are read
     // separately and DISAGREEMENT IS REPORTED rather than resolved silently.
-    out.tokenTracker = tracker && tracker !== ZERO ? tracker : null;
+    out.tokenTracker = a.ok ? a.value : null;
+    out.tokenTrackerUnreadable = a.ok ? null : fail(a.why);
   }
   return out;
 }
@@ -272,13 +349,43 @@ export async function readTokenParts(rpc, kind, token) {
 /**
  * Discovery, end to end.
  *
+ * 🔴 THE WALK REMEMBERS WHAT IT FINDS. It did not, and that was the severest of
+ * the three silent-failure defects the audit found in this layer.
+ *
+ * The mechanism, stated exactly: `keeper.mjs` advances
+ * `state.deployerHighWater[deployer]` to the deployer's current nonce after every
+ * run, and `walkDeployer` starts from that mark next time. Nothing persisted the
+ * PADS the walk found. So a pad discovered at nonce N was reported once, loudly,
+ * with exit 1 - and on every subsequent run the walk started past it, found
+ * nothing, and the keeper printed a clean report with zero problems and exit 0.
+ * The pad was still live. The keeper had simply forgotten it.
+ *
+ * That inverts the file's own design. The header says the deployer is the root
+ * of trust and `pads.json` is "a CACHE that saves a cold walk"; with the walk
+ * amnesiac, the cache was the only thing holding the pad list up and the root of
+ * trust contributed nothing after its first run.
+ *
+ * THE FIX IS BOTH HALVES, AND ONE WITHOUT THE OTHER IS WORSE THAN NEITHER:
+ *
+ *   1. Pads found by a walk are written to `state.discoveredPads` and RE-VERIFIED
+ *      against chain state on every later run, exactly as a seeded pad is.
+ *   2. A discovered pad that is not in the seed file is REPORTED EVERY RUN, not
+ *      only on the run that found it. It is a live pad this repository's own seed
+ *      does not name; that stays true, and stays a problem, until somebody edits
+ *      `pads.json`. A one-shot notice is a notice that will be missed by whoever
+ *      reads the report on any day but one.
+ *
  * @param {object} rpc
  * @param {{pads: string[], deployers: string[]}} seed
- * @param {{deployerHighWater?: Record<string, number>}} [state]
+ * @param {{deployerHighWater?: Record<string, number>, discoveredPads?: Record<string, object>}} [state]
+ * @returns {{pads, padLaunches, walks, problems, discoveredPads}} `discoveredPads`
+ *          is the NEXT value of that state field. This function does no IO;
+ *          `keeper.mjs` owns writing it.
  */
 export async function discover(rpc, seed, state = {}) {
   const seenPads = new Map();
   const problems = [];
+  const seedSet = new Set((seed.pads ?? []).map((p) => p.toLowerCase()));
 
   for (const p of seed.pads ?? []) {
     const row = await verifySeedPad(rpc, p);
@@ -287,6 +394,26 @@ export async function discover(rpc, seed, state = {}) {
       continue;
     }
     seenPads.set(row.address.toLowerCase(), row);
+  }
+
+  // --- pads remembered from earlier runs ------------------------------------
+  // Verified against chain state exactly as a seeded pad is, because "the pad I
+  // remembered is not a pad any more" and "there is nothing to do" are opposite
+  // facts. A remembered pad that has gone is a PROBLEM and is kept in the
+  // carried-forward set, so the next run re-checks it rather than forgetting it
+  // a second time.
+  const remembered = {...(state.discoveredPads ?? {})};
+  for (const [key, rec] of Object.entries(remembered)) {
+    if (seenPads.has(key)) continue;
+    const row = await verifySeedPad(rpc, rec.address ?? key);
+    if (!row.ok) {
+      problems.push(
+        `pad ${rec.address ?? key}, discovered on an earlier run by ${rec.source ?? "a deployer walk"}, ` +
+          `does not verify now: ${row.why}`
+      );
+      continue;
+    }
+    seenPads.set(key, {...row, ...rec, address: row.address, source: rec.source, remembered: true});
   }
 
   const walks = [];
@@ -302,23 +429,52 @@ export async function discover(rpc, seed, state = {}) {
     }
     for (const pad of walk.pads) {
       const key = pad.address.toLowerCase();
-      if (seenPads.has(key)) {
+      if (seedSet.has(key)) {
         // Already seeded. Keep the seed row but record that the walk agrees.
-        seenPads.get(key).alsoFoundBy = pad.source;
+        if (seenPads.has(key)) seenPads.get(key).alsoFoundBy = pad.source;
       } else {
-        problems.push(
-          `pad ${pad.address} (${pad.kind}, ${pad.brand}) is LIVE and was NOT in the seed list - found by ${pad.source}`
-        );
-        seenPads.set(key, pad);
+        seenPads.set(key, {...pad, remembered: false});
       }
     }
+  }
+
+  // --- the carried-forward set, and the standing problem it raises ----------
+  // Built from what is on the board NOW rather than from the walk alone, so a
+  // pad remembered from three runs ago survives a run in which the walk found
+  // nothing new. This is the field whose absence was the defect.
+  const discoveredPads = {};
+  for (const [key, pad] of seenPads) {
+    if (seedSet.has(key)) continue;
+    discoveredPads[key] = {
+      address: pad.address,
+      kind: pad.kind,
+      brand: pad.brand,
+      source: pad.source,
+      firstSeenBy: remembered[key]?.firstSeenBy ?? pad.source,
+    };
+    problems.push(
+      `pad ${pad.address} (${pad.kind}, ${pad.brand}) is LIVE and is NOT in the seed list - ` +
+        `found by ${discoveredPads[key].firstSeenBy}. Add it to tools/keeper/pads.json and to ` +
+        `DEPLOYED.md; until then this line repeats on EVERY run, by design.`
+    );
+  }
+  // A remembered pad that failed verification above is still carried, so the
+  // next run re-checks it instead of dropping it silently.
+  for (const [key, rec] of Object.entries(remembered)) {
+    if (!discoveredPads[key] && !seedSet.has(key)) discoveredPads[key] = rec;
   }
 
   const pads = [...seenPads.values()];
   const withLaunches = [];
   for (const pad of pads) {
-    withLaunches.push(await readPadLaunches(rpc, pad.address, pad.kind));
+    const r = await readPadLaunches(rpc, pad.address, pad.kind);
+    withLaunches.push(r);
+    // Reads that did not answer, surfaced here rather than left on the row for a
+    // consumer to notice. See {readTokenParts}.
+    for (const L of r.launches ?? []) {
+      for (const rp of L.readProblems ?? []) problems.push(`pad ${pad.address}: ${rp}`);
+    }
   }
 
-  return {pads, padLaunches: withLaunches, walks, problems};
+  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads};
 }

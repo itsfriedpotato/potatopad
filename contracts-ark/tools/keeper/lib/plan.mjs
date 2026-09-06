@@ -29,8 +29,8 @@
  * immediately before broadcasting rather than to hold a lock.
  */
 
-import {SEL, addrWord, encAddrArray, word} from "./abi.mjs";
-import {ARC_GAS_PRICE_WEI, GAS, batchPlan, collectDecision, perHolderGasV4, selectPayable, usdc} from "./economics.mjs";
+import {SEL, addrWord, describeRevert, encAddr, encAddrArray, sig4, word} from "./abi.mjs";
+import {ARC_BLOCK_TIME_S, GAS, batchPlan, collectDecision, maxIdleBand, perHolderGasV4, perHolderSizingGasV4, selectPayable, usdc} from "./economics.mjs";
 import {toNative18} from "./holders.mjs";
 
 const USDC = "0x3600000000000000000000000000000000000000";
@@ -38,11 +38,30 @@ const USDC = "0x3600000000000000000000000000000000000000";
 export const SIM_FROM = "0x1111111111111111111111111111111111111111";
 
 /**
+ * `ArgusV4RewardTracker.NothingDeposited()`, the ONE revert that means "there is
+ * nothing to do" rather than "something is wrong".
+ *
+ * COMPUTED, NOT PASTED, like every other selector in this tool. `cast sig
+ * "NothingDeposited()"` gives `0x69b95dc9` and `abi.mjs`'s `selfTest` refuses the
+ * run if the hash function that produced it is wrong.
+ */
+export const NOTHING_DEPOSITED = sig4("NothingDeposited()");
+
+/**
  * Which leg of a locker's `(amount0, amount1)` is the quote asset.
  *
- * READ, NEVER ASSUMED. Roughly one launched token in five sorts BELOW `0x3600`
- * and the pair comes out reversed - both live launches on Arc demonstrate it, in
- * opposite directions: `ARGUS` has USDC as `currency0` and `ARCASH` does not. A
+ * READ, NEVER ASSUMED. 🔴 **TWO IN FIVE** launched tokens sort BELOW `0x3600` and
+ * the pair comes out reversed - **40.2%, MEASURED**, not the 21.09%
+ * uniform-random prior this comment used to quote. The measurement is in this
+ * repository and predates this tool: `ArgusV4Portal`'s D-2 enumerated the full
+ * history of v4 on Arc to block 19,167,553, 270 `Initialize` events with no
+ * sampling, and found the token below the quote asset in 39 of the 97 pools
+ * whose pair includes it - and says in terms, "this is not the rare branch".
+ * Quoting the prior in a tool whose whole thesis is that measurements beat
+ * priors was off by roughly 2x in the direction of complacency.
+ *
+ * Both live launches on Arc demonstrate it, in opposite directions: `ARGUS` has
+ * USDC as `currency0` and `ARCASH` does not. A
  * keeper that picked a side would be off by a factor of 1e12 on half the pad,
  * because the two legs carry different SCALES (6dp quote, 18dp token) and the
  * wrong pick reads a token amount as a quote amount.
@@ -54,6 +73,19 @@ export async function quoteSide(rpc, kind, locker) {
     return {ok: true, quoteIsToken0: word(r.ret, 0) === 1n, from: "locker.quoteIsToken0()"};
   }
   // v3: the locker names its pool; the pool names its token0.
+  //
+  // ⚠️ TWO CALLS WHERE ONE WOULD DO, KEPT DELIBERATELY AND WITH THE REASON
+  // STATED. The v3 locker DOES publish `quoteIsToken0()` - the claim that it is
+  // v4-only was false, and both live v3 lockers answer it - so `sweep.mjs`'s
+  // one-call path is available here and would be cheaper on a rate-limited
+  // endpoint. It is not adopted because the two derivations are not equivalent
+  // in their failure mode: the getter is a stored flag set at `initialize`,
+  // while `pool()` -> `token0()` reads the pair's ACTUAL ordering from the pool
+  // itself. Against a locker whose stored flag disagreed with its pool, the
+  // one-call path would be confidently wrong and this one would be right. That
+  // is worth one extra call. THE HONEST PART: this reasoning was constructed
+  // after the audit pointed out the premise was false, and `M15` and its test
+  // pin the two-call route either way. Correctness is unaffected.
   const p = await rpc.call(locker, SEL.lockerPool);
   if (!p.ok || p.ret.length < 66) return {ok: false, why: `pool() unreadable: ${p.err}`};
   const pool = addrWord(p.ret, 0);
@@ -64,6 +96,148 @@ export async function quoteSide(rpc, kind, locker) {
     quoteIsToken0: addrWord(t0.ret, 0) === USDC,
     from: `pool ${pool} token0()`,
   };
+}
+
+/**
+ * WHO IS ON THE OTHER END OF THIS LOCKER'S CREATOR SHARE - AND WHETHER SENDING
+ * IT THERE DESTROYS IT.
+ *
+ * 🔴 THE TRAP THIS EXISTS TO SEE. `ARC_KEEPER_REPORT.md` §10.5 records, without
+ * proposing it, that a launch whose locker `creator` is its own reward tracker
+ * would route the creator's half of every LP-fee harvest into holder rewards.
+ * In `RewardMode.QUOTE` that works and is proven on a fork. In
+ * `RewardMode.IN_KIND` IT DESTROYS THE MONEY, PERMANENTLY:
+ *
+ *   - the tracker's `receive()` reverts unless `mode == QUOTE`
+ *     (`ArgusV4RewardTracker.sol:767`, `NativeNotThePayoutAsset`) - correctly, as
+ *     native is not its payout asset;
+ *   - `ArgusV4FeeLocker._push` never reverts, so the whole creator share parks in
+ *     `claimableNative18[tracker]`;
+ *   - `ArgusV4FeeLocker.claim()` pays `msg.sender` and nobody else, and the
+ *     tracker has NO call path that can reach it - its only external calls are
+ *     `transfer`/`transferFrom` against a `payoutAsset` fixed at `initialize`,
+ *     plus a `totalSupply` staticcall;
+ *   - `creator` is written once at `ArgusV4FeeLocker.sol:388` and there is no
+ *     setter anywhere in the contract.
+ *
+ * Both contracts are frozen, so this cannot be fixed in code. What CAN be built
+ * is an instrument that SEES it, which is what this is. A keeper that can refuse
+ * a trap is worth more than a paragraph in a runbook that nobody reads at 3am.
+ *
+ * THE PROBE IS TWO-SIDED, for the reason `padKind` gives about the pad
+ * discriminator. An address with no code is an ordinary EOA creator and the
+ * common case; an address WITH code is only called a reward tracker if it answers
+ * BOTH `rewardMode()` and `payoutAsset()`. A one-sided test would classify any
+ * contract that happens to answer one getter, and the consequence of a false
+ * positive here is refusing to crank a healthy locker.
+ */
+export async function inspectCreatorRoute(rpc, launch) {
+  const {locker, kind} = launch;
+  const row = {action: "creator-route", kind, symbol: launch.symbol, locker};
+  if (!locker) return {...row, ok: true, route: "no-locker", strands: false, why: "this launch has no fee locker"};
+
+  const c = await rpc.call(locker, SEL.creator);
+  if (!c.ok || c.ret.length < 66) {
+    return {...row, ok: false, strands: null, why: `creator() unreadable: ${c.err ?? "short return"}`};
+  }
+  const creator = addrWord(c.ret, 0);
+  row.creator = creator;
+
+  const code = await rpc.code(creator);
+  if (code === "0x") {
+    return {...row, ok: true, route: "eoa", strands: false, why: `creator ${creator} is an EOA; the creator share is paid to it directly`};
+  }
+  row.creatorCodeBytes = (code.length - 2) / 2;
+
+  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.rewardMode), rpc.call(creator, SEL.payoutAsset)]);
+  const answersMode = rm.ok && rm.ret.length >= 66;
+  const answersAsset = pa.ok && pa.ret.length >= 66;
+  if (!answersMode || !answersAsset) {
+    return {
+      ...row,
+      ok: true,
+      route: "contract",
+      strands: false,
+      why:
+        `creator ${creator} is a contract (${row.creatorCodeBytes} bytes) but is not a reward tracker ` +
+        `(rewardMode() ${answersMode ? "answers" : "does not answer"}, payoutAsset() ` +
+        `${answersAsset ? "answers" : "does not answer"}). Whether it can receive native is NOT checked here.`,
+    };
+  }
+
+  const mode = Number(word(rm.ret, 0));
+  row.creatorIsRewardTracker = true;
+  row.creatorRewardMode = mode;
+  row.creatorPayoutAsset = addrWord(pa.ret, 0);
+
+  // How much is ALREADY parked at that address on this locker. A number, not an
+  // adjective: "permanently unreachable" is easier to act on with a figure beside it.
+  const p = await rpc.call(locker, SEL.claimableNative18 + encAddr(creator));
+  row.parkedNative18 = p.ok && p.ret.length >= 66 ? word(p.ret, 0) : null;
+  row.parkedUnreadable = p.ok && p.ret.length >= 66 ? null : `claimableNative18(creator) unreadable: ${p.err ?? "short return"}`;
+
+  if (mode === 2) {
+    return {
+      ...row,
+      ok: false,
+      route: "tracker-in-kind",
+      strands: true,
+      why:
+        `🔴 THE CREATOR OF THIS LOCKER IS AN IN_KIND REWARD TRACKER (${creator}, rewardMode=2). Its ` +
+        `receive() REVERTS on native, the locker's _push never reverts, so every creator share of every ` +
+        `harvest parks in claimableNative18 and NOTHING CAN EVER CLAIM IT - claim() pays msg.sender and ` +
+        `the tracker cannot call it. Already parked: ${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
+        `The keeper will NOT crank collect() on this locker. Cranking is permissionless, so anybody can ` +
+        `still do it by hand; each crank delivers the treasury share and destroys the creator share.`,
+    };
+  }
+  if (mode === 1) {
+    return {
+      ...row,
+      ok: true,
+      route: "tracker-quote",
+      strands: false,
+      why:
+        `the creator of this locker is a QUOTE reward tracker (${creator}); the creator share of each ` +
+        `harvest funds holder rewards, and becomes payable once syncDeposit() accounts it. ` +
+        `Already parked at this locker: ${usdc(row.parkedNative18 ?? 0n)} USDC (should be 0).`,
+    };
+  }
+  return {
+    ...row,
+    ok: false,
+    route: "tracker-none",
+    strands: true,
+    why:
+      `the creator of this locker is a reward tracker in RewardMode.NONE (${creator}, rewardMode=${mode}). ` +
+      `Its receive() reverts on anything but QUOTE, so the creator share parks unreachably, as for IN_KIND.`,
+  };
+}
+
+/**
+ * The quote fees this locker earned per hour, from its own harvest history.
+ *
+ * A harvest takes everything accrued since the PREVIOUS harvest, so the fees
+ * attributable to the window `[t0, tn]` are the amounts of logs 1..n and not
+ * log 0's - that one belongs to a span whose start is outside the window. Two
+ * logs are the minimum; one log spans nothing and returns null rather than
+ * dividing by zero, and null propagates as "not measured" rather than as a rate
+ * of zero.
+ */
+export function accrualPerHour(logs, quoteIsToken0, blockTimeS = ARC_BLOCK_TIME_S) {
+  if (!Array.isArray(logs) || logs.length < 2) return null;
+  let total = 0n;
+  for (let i = 1; i < logs.length; i++) {
+    const d = logs[i].data;
+    if (!d || d.length < 2 + 128) return null;
+    total += toNative18(quoteIsToken0 ? word(d, 0) : word(d, 1), 6);
+  }
+  const spanBlocks = Number(BigInt(logs[logs.length - 1].blockNumber) - BigInt(logs[0].blockNumber));
+  const hours = (spanBlocks * blockTimeS) / 3600;
+  if (!(hours > 0)) return null;
+  // Scaled before the division: these are 18dp bigints and a float round-trip
+  // loses the bottom of the range, which is exactly the range `maxIdleBand` asks about.
+  return (total * 1_000_000n) / BigInt(Math.round(hours * 1_000_000));
 }
 
 /**
@@ -100,6 +274,35 @@ export async function planCollect(rpc, launch, ctx) {
   if (!est.ok) return {...row, ok: false, why: `collect() estimateGas failed: ${est.err}`};
   row.gas = est.gas;
 
+  // 🔴 A ROUTE THAT DESTROYS THE CREATOR SHARE OVERRIDES EVERY ECONOMIC REASON
+  // TO CRANK. The value test below asks whether the harvest is worth its gas; it
+  // cannot ask whether the harvest ARRIVES. See {inspectCreatorRoute}: a locker
+  // whose creator is an IN_KIND reward tracker parks the creator's half of every
+  // harvest where nothing can ever claim it. Both contracts are frozen, so this
+  // is a deployment constraint the keeper can only refuse to participate in.
+  //
+  // THE REFUSAL IS NOT COSTLESS AND IT SAYS SO. A collect also delivers the
+  // treasury's share, and declining withholds that too. That trade is an
+  // OPERATOR'S to make, not a keeper's, so this exits non-zero and names it
+  // rather than quietly choosing either way.
+  if (ctx.creatorRoute && ctx.creatorRoute.strands) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      gas: est.gas,
+      creatorRoute: ctx.creatorRoute.route,
+      why: ctx.creatorRoute.why,
+    };
+  }
+  if (ctx.creatorRoute) row.creatorRoute = ctx.creatorRoute.route;
+
+  // How fast this locker actually earns, from its own `FeesCollected` history.
+  // The FIRST log's amount is deliberately excluded: it was accrued before the
+  // window opened, so counting it would attribute an unknown span's fees to a
+  // known one and overstate the rate.
+  row.accrualPerHourNative18 = accrualPerHour(launch.collectLogs ?? [], side.quoteIsToken0);
+
   const d = collectDecision({
     quoteValueNative18: row.quoteNative18,
     gasEstimate: est.gas,
@@ -107,6 +310,17 @@ export async function planCollect(rpc, launch, ctx) {
     secondsSinceLastCollect: launch.secondsSinceLastCollect ?? null,
     maxIdleSeconds: ctx.maxIdleSeconds,
     gasBudgetMultiple: ctx.gasBudgetMultiple,
+  });
+  // WHERE `--max-idle` COULD HAVE CHANGED THIS ANSWER, printed whether or not it
+  // did. It is the one number in this tool that is a product decision, and the
+  // honest form of that sentence is the band in which it decides anything plus
+  // where this launch sits relative to it.
+  row.maxIdle = maxIdleBand({
+    gasEstimate: est.gas,
+    gasPriceWei: ctx.gasPriceWei,
+    maxIdleSeconds: ctx.maxIdleSeconds,
+    gasBudgetMultiple: ctx.gasBudgetMultiple,
+    accrualPerHourNative18: row.accrualPerHourNative18,
   });
   return {...row, ok: true, act: d.act, why: d.reason, cost: d.cost, calldata: SEL.collect};
 }
@@ -136,6 +350,32 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     tracker: launch.tracker ?? launch.tokenTracker ?? null,
     action: "distribute",
   };
+  // 🔴 REFUSE BEFORE REPORTING A FACT ABOUT CHAIN STATE THAT WAS NEVER READ.
+  // `readTokenParts` now carries the outcome of every read beside its value, and
+  // this is the consumer that made the collapse dangerous: with a failed
+  // `rewardTracker()` arriving as `null`, the sentence below - a literal claim
+  // that the chain says `address(0)` - printed with `ok: true`, no problem, and
+  // exit 0. It is the same sentence as this report's own central finding, so
+  // nobody reading the report could have caught it.
+  const unread = launch.trackerUnreadable ?? launch.tokenTrackerUnreadable ?? null;
+  if (unread) {
+    return {
+      ...row,
+      ok: false,
+      why:
+        `the tracker address COULD NOT BE READ (${unread}), so whether this launch has a reward ` +
+        `tracker is UNKNOWN. This is not "no tracker".`,
+    };
+  }
+  if (launch.kind === "v4" && launch.rewardModeUnreadable) {
+    return {
+      ...row,
+      ok: false,
+      why:
+        `rewardMode() COULD NOT BE READ (${launch.rewardModeUnreadable}), and the payout units, the ` +
+        `per-holder gas and the batch size all depend on it.`,
+    };
+  }
   if (!row.tracker) {
     return {...row, ok: true, act: false, why: "this launch has no reward tracker (tracker == address(0))"};
   }
@@ -152,14 +392,35 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   row.holderCount = holders.holders.length;
 
   if (!holders.comparableToGas) {
+    // 🔴 IT WILL NOT DECIDE, BUT IT WILL STILL HAND OVER THE BATCH SIZE - SIZED
+    // ON THE BOUND. Whoever pays these batches by hand needs a number, and the
+    // number is NOT `MAX_BATCH`. An IN_KIND payout transfers the launch token,
+    // which runs two `SHARE_SYNC_GAS`-capped share updates, so the structural
+    // ceiling is 290,609 gas a holder and 200 of them need 58.2M against a 30M
+    // block. Telling an operator "pay in-kind batches on a schedule you choose"
+    // and leaving them to read `MAX_BATCH` off the contract is how they send a
+    // batch that cannot fit and burns its whole gas failing.
+    const owedAny = holders.holders.filter((h) => h.owedRaw !== null && h.owedRaw > 0n).length;
+    const inKindPlan = batchPlan({
+      holderCount: owedAny,
+      perHolderGas: perHolderGasV4("IN_KIND"),
+      sizingGas: perHolderSizingGasV4("IN_KIND"),
+      fixedGas: GAS.v4.distributeFixedFork,
+      maxBatch: 200,
+    });
     return {
       ...row,
       ok: true,
       act: false,
+      batch: inKindPlan,
+      perHolderGas: perHolderGasV4("IN_KIND"),
       why:
         "RewardMode.IN_KIND: what holders are owed is denominated in the launched token, " +
         "and this tool has no price for it, so it will not decide a payout is worth its gas. " +
-        "Pay in-kind batches on a schedule you choose, or fund the tracker in QUOTE mode.",
+        `Pay in-kind batches on a schedule you choose - AT MOST ${inKindPlan.size} PER BATCH, not ` +
+        `MAX_BATCH's 200: an in-kind payout runs two gas-capped setShare calls, so its structural ` +
+        `ceiling is ${perHolderSizingGasV4("IN_KIND")} gas a holder and 200 of them need ` +
+        `${inKindPlan.maxBatchGas} against a 30,000,000 block. Or fund the tracker in QUOTE mode.`,
       holders: holders.holders,
     };
   }
@@ -168,10 +429,14 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     .filter((h) => h.owedRaw !== null && h.owedRaw > 0n)
     .map((h) => ({...h, owedNative18: toNative18(h.owedRaw, holders.scale)}));
 
+  // Reached only when the payout is comparable to gas, i.e. v3 or v4 QUOTE.
   const perHolder =
     launch.kind === "v4"
       ? perHolderGasV4("QUOTE", true)
       : GAS.v3.distributePerHolder;
+  // For these two the sizing figure and the price coincide, and that is a
+  // measured property rather than a convenience - see `perHolderSizingGasV4`.
+  const sizingGas = launch.kind === "v4" ? perHolderSizingGasV4("QUOTE", true) : GAS.v3.distributePerHolder;
 
   const {pay, skip, costPerHolder} = selectPayable(withNative, {
     perHolderGas: perHolder,
@@ -182,6 +447,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   const plan = batchPlan({
     holderCount: pay.length,
     perHolderGas: perHolder,
+    sizingGas,
     fixedGas: launch.kind === "v4" ? GAS.v4.distributeFixedFork : 21_000n,
     maxBatch: 200,
   });
@@ -242,12 +508,53 @@ export async function planSync(rpc, launch, ctx) {
   const tracker = launch.tracker ?? launch.tokenTracker ?? null;
   const row = {kind: launch.kind, symbol: launch.symbol, tracker, action: "syncDeposit"};
   if (launch.kind !== "v4") return {...row, ok: true, act: false, why: "v3 trackers have no syncDeposit()"};
+  // Same refusal as `planDistribute`, for the same reason: an unread tracker is
+  // not an absent tracker.
+  if (launch.trackerUnreadable) {
+    return {
+      ...row,
+      ok: false,
+      why: `the tracker address COULD NOT BE READ (${launch.trackerUnreadable}); this is not "no tracker".`,
+    };
+  }
   if (!tracker) return {...row, ok: true, act: false, why: "this launch has no reward tracker"};
 
   const sim = await rpc.call(tracker, SEL.syncDeposit, SIM_FROM);
   if (!sim.ok) {
-    // `NothingDeposited` is the ordinary answer, not a fault.
-    return {...row, ok: true, act: false, why: `nothing unaccounted (${sim.err})`, revert: sim.data};
+    // 🔴 ONE REVERT IS THE ORDINARY ANSWER. EVERY OTHER REVERT IS A PROBLEM.
+    //
+    // This line used to report ALL of them as "nothing unaccounted", `ok: true`,
+    // exit 0 - so `NothingDeposited()`, a reentrancy guard tripping, a custom
+    // error nobody has ever seen and a bare revert with no data at all produced
+    // four identical rows. The discriminator existed in three forms and none was
+    // used: the tracker declares `NothingDeposited()`, the revert bytes were
+    // already being stored in `row.revert`, and `describeRevert` was imported
+    // into `keeper.mjs` and never called.
+    //
+    // MATCHED ON THE SELECTOR, NEVER ON MESSAGE TEXT - `sweep.mjs`'s rule and
+    // `lib/rpc.mjs`'s, and the selector is COMPUTED from the signature rather
+    // than pasted, so a renamed error breaks the match loudly instead of
+    // silently widening it.
+    if (sim.data && sim.data.startsWith(NOTHING_DEPOSITED)) {
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        why: "nothing unaccounted (the tracker answered NothingDeposited())",
+        revert: sim.data,
+        revertKind: "NothingDeposited",
+      };
+    }
+    const d = describeRevert(sim.data);
+    return {
+      ...row,
+      ok: false,
+      why:
+        `syncDeposit() reverted with ${d.text}, which is NOT NothingDeposited() ` +
+        `(${NOTHING_DEPOSITED}). Whether anything is unaccounted at this tracker is UNKNOWN.`,
+      revert: sim.data,
+      revertKind: d.kind,
+    };
   }
   const amount = word(sim.ret, 0);
   const est = await rpc.estimateGas(tracker, SEL.syncDeposit, SIM_FROM);

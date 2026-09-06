@@ -88,6 +88,38 @@ export const GAS = {
     distributePerHolderFork: 56_821n,
     /** FORK, IN_KIND. No shim on this path - the payout asset is the launch token. */
     distributePerHolderInKind: 60_058n,
+    /**
+     * 🔴 THE IN_KIND *BOUND*, WHICH IS NOT THE IN_KIND *OBSERVATION*, AND THE
+     * DISTINCTION IS THE WHOLE OF F-9.
+     *
+     * FORK `test/fork/KeeperInKindBound.t.sol`, `test_F9_3`. An IN_KIND payout
+     * transfers the LAUNCH TOKEN, so `ArgusV4LaunchToken._update` runs
+     * `_trySetShare` twice, each forwarding at most `SHARE_SYNC_GAS` (120,000,
+     * `src/ArgusV4LaunchToken.sol:110`). The observed cost of those two calls is
+     * small; the cost they are ALLOWED to reach is not.
+     *
+     *     P_observed  60,055   measured, distribute(200) IN_KIND
+     *     S_observed   9,519   the two real share syncs, by differencing the same
+     *                          payout-shaped transfer against a RewardMode.NONE
+     *                          token that clones no tracker at all
+     *     S_max      240,073   THE SAME MEASUREMENT against a tracker whose
+     *                          setShare burns every drop it is given. Proven, not
+     *                          read: 2 x SHARE_SYNC_GAS is 240,000 and the
+     *                          measured ceiling lands 73 gas above it, which is
+     *                          the two CALLs and the two catches.
+     *     P_max      290,609 = P_observed - S_observed + S_max
+     *
+     * At 200 that is 58,151,360 gas against a 30,000,000 block: IT DOES NOT FIT,
+     * by 1.94x. 200 remains safe IN PRACTICE, because `setShare`'s work is fixed
+     * and no holder can inflate it - but it is OBSERVED-safe, not BOUND-safe, and
+     * `ARC_KEEPER_REPORT.md` §3 claimed the second. Batches are therefore SIZED on
+     * this number and PRICED on the observation above.
+     */
+    distributePerHolderInKindBound: 290_609n,
+    /** The QUOTE control from the same file (`test_F9_4`): `payoutAsset` is
+     *  `0x3600`, a precompile, so a payout runs no launch-token code and the
+     *  observed cost IS the bound. The report's §3 argument holds here. */
+    distributePerHolderForkBound: null,
     /** FORK `test_B5`: a batch where every holder is owed nothing. The race cost. */
     distributeNoopPerHolder: 3_375n,
     /** FORK `test_B4`: paying one holder, and re-paying an already-paid one. */
@@ -145,6 +177,26 @@ export function shimCorrection(recipientHoldsQuote) {
  *        balance. On Arc that is true of anyone who has ever paid for a
  *        transaction, so `true` is the realistic case and `false` the bound.
  */
+/**
+ * The per-holder gas a batch must be SIZED against, as opposed to priced with.
+ *
+ * 🔴 SIZING AND PRICING ARE DIFFERENT QUESTIONS AND THIS TOOL USED ONE NUMBER FOR
+ * BOTH. Pricing asks "is paying this holder worth it", and the honest input is
+ * what it actually costs. Sizing asks "will this batch fit in a block", and the
+ * honest input is the most it could cost - because a batch that does not fit
+ * reverts and burns its whole gas.
+ *
+ *   QUOTE    the two are the same number, and that is a MEASURED property rather
+ *            than an assumption: `payoutAsset` is `0x3600`, a node precompile
+ *            fixed at `initialize`, so the payout runs no launch-token code and
+ *            no attacker-supplied code. `test_F9_4` pins it.
+ *   IN_KIND  they are 60,058 and 290,609. See `GAS.v4.distributePerHolderInKindBound`.
+ */
+export function perHolderSizingGasV4(mode, recipientHoldsQuote = true) {
+  if (mode === "IN_KIND") return GAS.v4.distributePerHolderInKindBound;
+  return perHolderGasV4(mode, recipientHoldsQuote);
+}
+
 export function perHolderGasV4(mode, recipientHoldsQuote = true) {
   if (mode === "IN_KIND") {
     // No shim on this path: the payout asset is the launch token, an ordinary
@@ -174,18 +226,26 @@ export function perHolderGasV4(mode, recipientHoldsQuote = true) {
 export function batchPlan({
   holderCount,
   perHolderGas,
+  sizingGas,
   fixedGas,
   maxBatch = 200,
   blockGasLimit = ARC_BLOCK_GAS_LIMIT,
   blockShareBps = 6_000,
 }) {
   const per = BigInt(perHolderGas);
+  // 🔴 WHAT THE BATCH IS SIZED ON. Defaults to the price, which is correct
+  // wherever the two coincide (QUOTE, v3) and WRONG for IN_KIND, where the
+  // structural ceiling is 4.8x the observation. A caller that knows the mode
+  // passes `sizingGas`; one that does not gets the old behaviour, so this
+  // parameter cannot silently make an existing caller less safe.
+  const size_per = BigInt(sizingGas ?? perHolderGas);
   const fixed = BigInt(fixedGas);
   if (per <= 0n) throw new Error("perHolderGas must be positive");
+  if (size_per <= 0n) throw new Error("sizingGas must be positive");
 
   const gasBudget = (blockGasLimit * BigInt(blockShareBps)) / 10_000n;
-  const byGas = gasBudget > fixed ? (gasBudget - fixed) / per : 0n;
-  const byChain = blockGasLimit > fixed ? (blockGasLimit - fixed) / per : 0n;
+  const byGas = gasBudget > fixed ? (gasBudget - fixed) / size_per : 0n;
+  const byChain = blockGasLimit > fixed ? (blockGasLimit - fixed) / size_per : 0n;
 
   let size = BigInt(maxBatch);
   let binding = "contract MAX_BATCH";
@@ -217,9 +277,15 @@ export function batchPlan({
     byChain: Number(byChain),
     /** The largest batch the courtesy budget allows. */
     byGas: Number(byGas),
-    /** Whether a full MAX_BATCH would fit in a block at all. */
-    maxBatchFits: fixed + BigInt(maxBatch) * per < blockGasLimit,
-    maxBatchGas: fixed + BigInt(maxBatch) * per,
+    /** Whether a full MAX_BATCH would fit in a block at all, AT THE SIZING COST. */
+    maxBatchFits: fixed + BigInt(maxBatch) * size_per < blockGasLimit,
+    maxBatchGas: fixed + BigInt(maxBatch) * size_per,
+    /** What the batch is expected to cost, at the PRICING figure. */
+    expectedGasPerBatch: fixed + size_ * per,
+    /** Both inputs, so a report can show why a batch is smaller than MAX_BATCH. */
+    perHolderGas: per,
+    sizingGas: size_per,
+    sizedOnABound: size_per !== per,
   };
 }
 
@@ -262,6 +328,7 @@ export function minimumShareGuidance({
   totalSupply,
   margin = 10,
   maxMinimumShareBps = 10,
+  decimals = 18,
 }) {
   const R = BigInt(potPerCrankUnits);
   const C = BigInt(payoutCostUnits);
@@ -298,7 +365,21 @@ export function minimumShareGuidance({
     floorTokens,
     capTokens,
     potNeededForCap,
+    // ⚠️ INTEGER bps, and it TRUNCATES. A floor of 0.43 bps reports as `0`,
+    // which to a creator reads as "there is no floor" - the opposite of the
+    // truth. Found while re-deriving §4.4 for the remediation, not by the audit.
+    // Kept because callers exist, and paired below with a unit fine enough to
+    // carry the answer: every reachable floor is under the 10 bps cap by
+    // definition, so sub-bps is the NORMAL case here rather than an edge one.
     shareFractionBps: Number((floorTokens * 10_000n) / supply),
+    /** Parts per million of supply. Three more digits than bps, same quantity. */
+    shareFractionPpm: Number((floorTokens * 1_000_000n) / supply),
+    /** The floor in WHOLE tokens, which is the unit a creator reads in a UI.
+     *  `floorTokens` is BASE UNITS despite its name - the field is named that
+     *  way in the shipped API and renaming it would break callers, so the whole
+     *  -token reading is added beside it instead. Confusing the two is exactly
+     *  the 1,000x error the report shipped in §4.4. */
+    floorWholeTokens: Number(floorTokens / 10n ** BigInt(decimals)),
     why: `at ${margin}x margin the smallest qualifying holder earns ${margin}x what paying them costs`,
   };
 }
@@ -401,6 +482,94 @@ export function collectDecision({
     value,
     cost,
   };
+}
+
+/**
+ * WHERE `maxIdle` ACTUALLY DECIDES ANYTHING - which is the derivation the report
+ * said it could not do and then did not attempt.
+ *
+ * 🔴 THE HONEST FORM OF "THIS IS A PRODUCT DECISION" IS A NUMBER, NOT A SHRUG.
+ * `collectDecision`'s own shape bounds where `maxIdleSeconds` can matter at all:
+ *
+ *     value == 0                      NEVER      (the quote-only refusal)
+ *     value <  1 x cost               NEVER      (never crank at a loss)
+ *     value >= 100 x cost             CRANK      (the value test fires first)
+ *     2 x cost <= value < 100 x cost  maxIdle IS THE ONLY THING THAT DECIDES
+ *
+ * So `maxIdle` changes an outcome only while the pending harvest sits in
+ * `[staleMultiple x C, gasBudgetMultiple x C)`. Divide that band by the idle
+ * window and it becomes a statement about the launch's ACCRUAL RATE, which is a
+ * thing that can be measured off the chain:
+ *
+ *     the branch can fire only if   2C/maxIdle  <=  r  <  100C/maxIdle
+ *
+ * At the measured live v3 collect cost (209,103 gas) and `maxIdle` = 6h:
+ *
+ *     40 gwei   band $0.016728 - $0.836412   =>  r in $0.002788/h - $0.139402/h
+ *     25 gwei   band $0.010455 - $0.522758   =>  r in $0.001743/h - $0.087126/h
+ *
+ * MEASURED THIS RUN over the full life of both live lockers: ARGUS accrues
+ * **8.06 USDC/hour** and ARCASH **26.66 USDC/hour**. Both are 58x and 191x ABOVE
+ * the top of the 40-gwei band, so `maxIdle` is INERT on every launch on Arc
+ * today and would remain inert if it were set to six minutes or six days.
+ *
+ * AND THE CHOICE HAS A PRICE CEILING, WHICH IS THE OTHER HALF OF THE DERIVATION.
+ * When the branch does fire it fires at >= `staleMultiple` x cost, so a stale
+ * crank spends at most `1/staleMultiple` = 50% of what it harvests, and at most
+ * `86400/maxIdle` of them happen per locker per day: at 6h and 40 gwei that is 4
+ * cranks x $0.008364 = **$0.0335 per locker per day**, absolutely bounded. That
+ * is what the product decision costs if it is wrong in the expensive direction.
+ *
+ * `keeper.mjs` prints this band beside every locker, with the launch's own
+ * measured accrual rate and the multiple it sits above the band. The answer to
+ * an admitted gap is to close it, not to keep admitting it.
+ */
+export function maxIdleBand({
+  gasEstimate,
+  gasPriceWei,
+  maxIdleSeconds,
+  gasBudgetMultiple = 100n,
+  staleMultiple = 2n,
+  accrualPerHourNative18 = null,
+}) {
+  const cost = BigInt(gasEstimate) * BigInt(gasPriceWei);
+  const lo = BigInt(staleMultiple) * cost;
+  const hi = BigInt(gasBudgetMultiple) * cost;
+  const idleHours = Number(maxIdleSeconds) / 3600;
+  if (!(idleHours > 0)) throw new Error("maxIdleSeconds must be positive");
+
+  // Rates are held in native 18dp per hour, in bigint, by scaling before the
+  // division - a float here would lose the low end of the band entirely.
+  const scale = 1_000_000n;
+  const perHour = (v) => (v * scale) / BigInt(Math.round(idleHours * Number(scale)));
+  const accrualLo = perHour(lo);
+  const accrualHi = perHour(hi);
+
+  const cranksPerDay = Math.floor(86_400 / Number(maxIdleSeconds));
+  const out = {
+    cost,
+    lo,
+    hi,
+    accrualLo,
+    accrualHi,
+    maxStaleCranksPerDay: cranksPerDay,
+    maxStaleCostPerDay: BigInt(cranksPerDay) * cost,
+    /** The worst share of a harvest a stale crank can spend, as a percentage. */
+    worstGasShareOfHarvestPct: Number(100n / BigInt(staleMultiple)),
+  };
+  if (accrualPerHourNative18 === null || accrualPerHourNative18 === undefined) {
+    out.decides = null;
+    out.multipleAboveBand = null;
+    return out;
+  }
+  const r = BigInt(accrualPerHourNative18);
+  out.accrualPerHour = r;
+  out.decides = r >= accrualLo && r < accrualHi;
+  // How far above the top of the band this launch sits. Below the band the
+  // answer is not a multiple, so it is reported as null rather than as 0 - the
+  // two mean opposite things and this file is the wrong place to conflate them.
+  out.multipleAboveBand = accrualHi > 0n && r >= accrualHi ? Number((r * 100n) / accrualHi) / 100 : null;
+  return out;
 }
 
 /**

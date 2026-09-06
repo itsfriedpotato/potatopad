@@ -212,7 +212,14 @@ export const SEL = {
   creator: sig4("creator()"),
   treasuryBps: sig4("treasuryBps()"),
   claimableNative18: sig4("claimableNative18(address)"),
-  // ONLY on the v4 locker.
+  // 🔴 NOT v4-ONLY. This comment used to say "ONLY on the v4 locker" and that is
+  // false: `ArgusFeeLocker` (v3) declares `bool public quoteIsToken0` at `:138`
+  // and BOTH live v3 lockers answer it - measured 2026-09-06 at head 19,498,866,
+  // ARGUS `true` and ARCASH `false`, which agree with what `quoteSide()` derives
+  // the long way through `pool()` -> `token0()`. `tools/sweep.mjs:1273` already
+  // uses this getter as its single authority. The v3 path in `plan.mjs` is left
+  // on its two-call derivation deliberately - see the note there - but the
+  // premise recorded here was simply wrong.
   quoteIsToken0: sig4("quoteIsToken0()"),
   // ONLY on the v3 locker.
   lockerPool: sig4("pool()"),

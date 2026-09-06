@@ -37,13 +37,38 @@ somebody wrote down.
 
 `0x337ae649…` is a running bot, not a person: 74 cranks on a fixed ~4,140-block
 (~35 minute) interval, nonce 74, holding 1.45 USDC. It is cranking a launch on a
-pad this repository does not know exists (0.2 below).
+pad **that is missing from this repository's deployment record and checkup
+tooling** (0.2 below).
+
+> 🔴 **CORRECTED 2026-09-06. That clause originally read "a pad this repository
+> does not know exists", and it is FALSE.** The pad is named in nine files,
+> including two that matter: `tools/launch.mjs:101` declares it as `const PORTAL`
+> with a dated comment — so it is named inside `tools/`, which §0.2 also denied —
+> and `ark-web/lib/arc.ts:159` lists it **first**, as the current launch portal,
+> with its deploy block and the six audit fixes it carries.
+>
+> **The narrow claim underneath was true and is re-verified**, each with a
+> positive control: the pad is absent from `tools/checkup.mjs`,
+> `tools/measure/tokens.mjs`, `tools/measure/creation.mjs` and `DEPLOYED.md`,
+> and `0x0F1C7Cb2…` is present in all four.
+>
+> **This is a headline that outran its own body, and it is the third instance of
+> that shape in this engagement.** The body enumerated four specific absences;
+> the headline generalised them into "this repository does not know". A
+> generalisation is a different claim from the measurement that motivated it, and
+> the headline is the part that travels.
 
 **0.2 — The stale pad register is worse than the brief says: the missing pad has
 a live launch.** `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C`, deployed
 2026-09-04 at block 19,056,397, appears in none of `tools/checkup.mjs`,
-`tools/measure/tokens.mjs`, `tools/measure/creation.mjs` or `DEPLOYED.md` — only
-in `ARGUS_INTEGRATION.md`, `argus-abi.json` and `tools/LAUNCH.md`. It has
+`tools/measure/tokens.mjs`, `tools/measure/creation.mjs` or `DEPLOYED.md`. **It
+does appear in nine other files** — re-enumerated 2026-09-06 with a positive
+control on `0x0F1C7Cb2…`: `ARGUS_INTEGRATION.md`, `argus-abi.json`,
+`tools/LAUNCH.md`, **`tools/launch.mjs`** (as `const PORTAL`),
+**`ark-web/lib/arc.ts`** (listed first, as the current launch portal),
+`tools/measure/aggregate.json`, and the keeper's own three. The original
+sentence said "only in" the first three and was wrong about `tools/` in
+particular — see the correction in 0.1. It has
 `tokenCount() == 1`: **ARCASH** `0x0bffa97f…`, bonded, with its own fee locker at
 `0x0cdd2ef3…` holding position 7193, which has earned **1,375.45 USDC** in quote
 fees. A keeper built from the files in `tools/` would have been blind to the
@@ -166,18 +191,54 @@ contract says 200 and 200 fits" and "the chain would only take 140" can never
 print the same way. `test_B3_theFullBatchFitsInABlock` asserts the fit directly
 on the fork.
 
-**And the per-holder cost is genuinely bounded, which is why 200 is safe rather
-than merely observed-safe.** The v4 tracker's departure P-5 deleted the payout
-gas stipend on the grounds that an ERC-20 `transfer` runs no recipient hook —
-there is no `receive()`, no fallback, nothing attacker-controlled on the payout
-path — so no hostile holder can make a batch cost more than the arithmetic above.
-That is not true of the v3 line, whose payout is a native `call{value:}`: its own
+**And the per-holder cost is genuinely bounded IN `QUOTE`, which is why 200 is
+safe there rather than merely observed-safe.** The v4 tracker's departure P-5
+deleted the payout gas stipend on the grounds that an ERC-20 `transfer` runs no
+recipient hook — there is no `receive()`, no fallback, nothing attacker-controlled
+on the payout path — so no hostile holder can make a batch cost more than the
+arithmetic above. `ArgusV4LaunchToken:324` settles the "attacker-controlled"
+half: `payoutAsset = m == IN_KIND ? address(this) : quoteAsset`, and `quoteAsset`
+is a constructor immutable, so **the hostile payout asset the brief hypothesised
+is not expressible through the launch path at all.** That is also not true of the
+v3 line, whose payout is a native `call{value:}`: its own
 `ArgusBatchGasCeilingTest` measures a worst case of 90,573 gas/holder against
 stipend-burning contract recipients, a cliff at 330 holders, and a **1.65×**
 margin at 200.
 
-**What the keeper actually sends.** 200, with a default courtesy budget of 60% of
-a block that does not bind at any measured per-holder cost. There is no case for
+> 🔴 **CORRECTED 2026-09-06 — THE SENTENCE ABOVE ORIGINALLY SAID "genuinely
+> bounded" WITHOUT THE `QUOTE` QUALIFIER, AND IT IS FALSE FOR `IN_KIND`.** There
+> the payout asset **is the launch token**, so every payout is a transfer of it
+> and `ArgusV4LaunchToken._update` runs `_trySetShare` **twice**, each forwarding
+> up to `SHARE_SYNC_GAS` = 120,000 (`src/ArgusV4LaunchToken.sol:110`). **The
+> payout runs code.** The tracker's own P-5 natspec is honest about this — it is
+> the reason the stipend was deleted — and this section was the place that
+> overstated it.
+>
+> **Measured, not estimated** (`test/fork/KeeperInKindBound.t.sol`, 4 tests):
+>
+> ```
+> P_observed  60,055   distribute(200) IN_KIND, per holder
+> S_observed   9,519   the two real share syncs, by differencing the same
+>                      payout-shaped transfer against a RewardMode.NONE token
+> S_max      240,073   the SAME measurement against a tracker whose setShare
+>                      burns every drop it is given.  2 × SHARE_SYNC_GAS is
+>                      240,000, so the cap binds with 73 gas of CALL overhead
+> P_max      290,609 = P_observed − S_observed + S_max
+> ```
+>
+> At 200 that is **58,151,360 gas against a 30,000,000 block — it does not fit,
+> by 1.94×.** The chain would take **103**; the 60% courtesy budget allows **61**.
+>
+> **200 remains safe in practice**, because `setShare`'s work is fixed and no
+> holder can inflate it. It is **observed-safe, not bound-safe** — precisely the
+> distinction this report insists on everywhere else. `perHolderSizingGasV4`
+> now separates the number a batch is SIZED on from the number it is PRICED with,
+> and `M24` in `prove-guards.mjs` restores the old behaviour and goes red.
+
+**What the keeper actually sends.** In `QUOTE` and on v3, 200, with a default
+courtesy budget of 60% of a block that does not bind at any measured per-holder
+cost. **In `IN_KIND`, 61** — the courtesy budget binding against the structural
+bound above, and the report prints `sized on the STRUCTURAL BOUND` when it does. There is no case for
 smaller batches: the fixed overhead is 29,560 gas (measured by linear fit over
 N = 1…200), so batching amortises it from 29,560/holder at N=1 to 148/holder at
 N=200, and the cost of *losing* a full-batch race to another keeper is 200 ×
@@ -247,8 +308,27 @@ At bare break-even (`k = 1`) the threshold is **$2.49 per crank**; at 25 gwei an
 
 > **Set `minimumShareBalance` to `10 · C · supply / R`, where `R` is the pot you
 > expect to distribute per crank and `C` is $0.0025.** For a 1e27 supply
-> distributing $100 a crank that is **2.49 × 10²³ base units — 249 million tokens,
-> 0.025% of supply.**
+> distributing $100 a crank that is **2.49 × 10²³ base units — 248,568 tokens,
+> 0.0249% of supply.**
+
+> 🔴 **CORRECTED 2026-09-06. This sentence previously read "249 million tokens",
+> and it was wrong by 1,000×.** The formula was right; the gloss was not. A
+> 1e27-base-unit supply at 18 decimals is **one billion whole tokens**, so
+> 0.0249% of it is a quarter of a *million*, not a quarter of a *billion*. It
+> also contradicted this report's own table three paragraphs above, which gives
+> `2.49e5` for the $100 row.
+>
+> **Why it mattered more than a typo.** This is the sentence explicitly labelled
+> "the guidance to give a creator", and `minimumShareBalance` is denominated in
+> **base units** (`ArgusV4LaunchConfig.sol:20`). A creator converting "249
+> million tokens" to base units would set `2.49e26` — **24.9% of supply** — and
+> `MAX_MINIMUM_SHARE_BPS` would silently clamp them back to 10 bps. The error
+> corrects itself invisibly, which is exactly why it could survive.
+>
+> **THE UNIT DISCIPLINE THAT PREVENTS IT, STATED ONCE:** the formula's output is
+> BASE UNITS. Divide by `10^decimals` to speak to a human. `minimumShareGuidance`
+> now returns `floorWholeTokens` and `shareFractionPpm` beside `floorTokens` for
+> that reason, and `keeper.test.mjs` pins all three against this worked example.
 >
 > **If you expect less than about $25 per crank, do not turn rewards on.** The
 > cap means you cannot set a floor high enough for the smallest qualifying holder
@@ -258,10 +338,50 @@ At bare break-even (`k = 1`) the threshold is **$2.49 per crank**; at 25 gwei an
 > spread across an unbounded holder count, and it is better known before launch
 > than discovered afterwards.
 
-For scale: the two live launches accrue **9.14 USDC/hour** (ARGUS) and **29.91
-USDC/hour** (ARCASH) in LP fees. If a comparable v4 launch routed even a tenth of
-that into a tracker and cranked daily, `R` would be $22–72 and the cap would be
-adequate at 10× — but only just, at the low end.
+### 4.5 THE SAME GUIDANCE WORKED END TO END, AT A REAL SUPPLY AND A REAL REVENUE RATE
+
+Added in remediation, because the arithmetic above is only trustworthy if it
+survives being carried all the way to a number a creator would type. **Every
+input is measured on Arc, not assumed.**
+
+| input | value | how it was obtained |
+|---|---|---|
+| supply | **1e27 base units** = 1,000,000,000 whole tokens at 18 dp | `totalSupply()` on ARGUS *and* ARCASH — both are exactly this |
+| LP fee accrual | **26.66 USDC/hour** | ARCASH's full `FeesCollected` history: 78 collects, 1,394.76 USDC over a 52.3 h span, head 19,498,866 |
+| locker `treasuryBps` | **1000 = 10%**, so the creator keeps 90% | `treasuryBps()` on the live ARCASH locker |
+| `C` | **$0.00248568** | 62,142 gas × 40 gwei; 40 gwei is the live `eth_gasPrice` reading |
+| `k` | 10 | the margin this report uses throughout |
+
+Carried through:
+
+```
+creator's share of fees   = 26.66 × 0.90            = 23.994 USDC/hour
+R, cranked once a day     = 23.994 × 24             = $575.856 per crank
+floor = 10·C·supply/R     = 10 × 0.00248568 × 1e27 / 575.856
+                          = 43,164,957,906,143,202,467,284 base units
+                          = 43,165 whole tokens
+                          = 0.004316% of supply = 43 ppm = 0.43 bps
+cap is 10 bps             ⟹ REACHABLE, with 23× headroom
+```
+
+**The check that closes it:** the smallest qualifying holder — one holding exactly
+that floor — receives `R × floor / supply` = **$0.024856** per crank, against
+**$0.002485** to pay them. That is **10.0×**, which is the `k` we asked for. The
+formula returns what it claims to return.
+
+⚠️ **Note the unit that nearly repeated the §4.4 error.** `shareFractionBps`
+truncates to an integer, so this floor reported as **`0` bps** — which to a
+creator reads as "there is no floor", the opposite of the truth. Every *reachable*
+floor is below the 10 bps cap by definition, so sub-bps is the normal case here,
+not an edge one. Found in remediation while re-deriving §4.4; not in the audit.
+`shareFractionPpm` and `floorWholeTokens` were added and both are pinned by tests.
+
+For scale: re-measured this run, the two live launches accrue **8.06 USDC/hour**
+(ARGUS) and **26.66 USDC/hour** (ARCASH) in LP fees — down from the 9.14 and 29.91
+recorded at the build's head, because both are lifetime averages over a lengthening
+span. If a comparable v4 launch routed even a tenth of that into a tracker and
+cranked daily, `R` would be $19–64 and the cap would be adequate at 10× — but only
+just, at the low end.
 
 `minimumShareGuidance()` implements exactly this, returns `reachable: false` with
 the pot that *would* be needed rather than a floor the tracker would silently
@@ -278,22 +398,50 @@ decision.**
 
 ### 5.1 What was measured
 
+🔴 **RE-MEASURED 2026-09-06 AT HEAD 19,498,866. Three of these five rows were
+wrong or stale; the corrected values are given first and the originals beside
+them.**
+
 | quantity | ARGUS | ARCASH |
 |---|---:|---:|
-| quote fees accrued | 9.14 USDC/hour | 29.91 USDC/hour |
-| observed crank interval (p50) | 9.7 hours | **35.0 minutes** |
-| quote harvested per crank (p50) | $43.70 | $7.53 |
-| cranks that harvested **nothing** | 0 / 10 | **2 / 74** |
-| gas as a share of fees harvested | — | **0.046%** |
+| quote fees accrued | **8.06 USDC/hour** *(was 9.14)* | **26.66 USDC/hour** *(was 29.91)* |
+| observed crank interval (p50) | 68,882 blocks (9.7 h) | **4,148 blocks (35.0 min)** |
+| total collects | **10** | **78** *(was 74)* |
+| cranks that harvested **zero QUOTE** | 0 / 10 | 🔴 **5 / 78** *(was "2 / 74")* |
+| — of which harvested nothing on **either** leg | 0 | **2 / 78** |
+| gas spent | 0.0865 USDC | **0.5832 USDC** *(was ~$0.63)* |
+| gas as a share of fees harvested | **0.0117%** | 🔴 **0.0418%** *(was 0.046%)* |
+| distinct gas prices actually paid | 24, 30, 48 gwei | 20, 21.5, 25, 40 gwei |
 
-The last row is the one that reframes the question. `0x337ae649…` spent roughly
-**$0.63 of gas to harvest $1,375 of fees**. On this pad, gas is not a meaningful
-cost and the "don't pay fixed costs to move dust" concern is nearly vacuous *for
-a launch that is trading*.
+**The accrual rates fell because they are lifetime averages over a lengthening
+span, not because trading changed direction.** The crank count rose because that
+keeper is still running — 74 at this build's head, 76 at the audit's, 78 here.
+🔴 **Any figure of the form "N cranks" in this report is a reading at a head, not
+a property, and should be quoted with its head.**
+
+🔴 **"Real cranks in the wild paid 25, 40 and 48 gwei" was wrong: SEVEN distinct
+gas prices appear across the two lockers** — 20, 21.5, 24, 25, 30, 40 and 48.
+Both errors were conservative and both were measurable.
+
+🔴 **AND THE ZERO-HARVEST ROW WAS COUNTING THE WRONG THING.** It reported cranks
+that harvested nothing on *either* leg (2). The keeper's `value === 0` refusal is
+**quote-only** — it has no price for the token leg and says so — so the number
+that characterises its own refusal branch is **5**. The three in the gap are the
+most interesting rows on the chain for this tool: they harvested zero quote while
+burning **36,031**, **12,416** and **33,935** real tokens. **That is exactly the
+M10 case — "no QUOTE accrued is not nothing accrued" — occurring in the wild, and
+the row that was supposed to demonstrate the guard was quoting the figure that
+does not.**
+
+`0x337ae649…` spent **$0.5832 of gas to harvest $1,394.76 of fees**. On this pad,
+gas is not a meaningful cost and the "don't pay fixed costs to move dust" concern
+is nearly vacuous *for a launch that is trading*.
 
 The case the value floor actually protects is the other one: **a launch that has
 stopped trading**, where a clock-driven keeper burns gas forever on nothing. The
-two zero-harvest cranks among ARCASH's 74 are that failure in miniature.
+two both-legs-zero cranks among ARCASH's 78 are that failure in miniature — and
+both cost exactly **115,622 gas**, which is the genuinely-empty v3 collect
+receipt (see the §7.5 correction).
 
 ### 5.2 The rule
 
@@ -475,6 +623,16 @@ simulated - is **436 calls, zero rate-limited**, and takes about two minutes. A
 warm run, with the nonce high-water marks and last-collect blocks cached, is
 **46 calls, zero rate-limited**.
 
+> ⚠️ **CORRECTED 2026-09-06 — THIS IS A ONE-MOMENT READING, NOT A PROPERTY, AND
+> IT DID NOT REPRODUCE.** The audit measured **444 calls / 8 rate-limited** on a
+> cold run; this remediation measured **440 calls / 0 rate-limited** cold and
+> **51 calls / 0** warm. Three runs, three call counts, two different rate-limit
+> outcomes. `rpc.arc-scan.org` is a shared public endpoint and its limiter
+> responds to everybody's traffic, not ours. **The retry layer absorbed every
+> limit in every run and all three exited 0**, which is the property that
+> matters; the call count is not one. Quote it with its head and its date or do
+> not quote it.
+
 ### 7.4 Never stranding a holder
 
 A parked payout is by design. A holder the keeper skips forever, silently, is
@@ -494,7 +652,27 @@ unaffected by that choice.
 
 **Idempotence is a property of the contracts, which is the stronger place for
 it.** `collect()` on an already-harvested position succeeds and moves nothing
-(measured: 116,399 gas on v4, 179,016 on v3's cheapest real receipt).
+(measured: 116,399 gas on v4, and **115,622 on v3's two genuinely empty live
+receipts**).
+
+> 🔴 **CORRECTED 2026-09-06. This read "179,016 on v3's cheapest real receipt",
+> and 179,016 is neither empty nor cheapest.** Re-measured across the full
+> `FeesCollected` history of both lockers: **179,016 gas appears at blocks
+> 19,223,507 AND 19,451,522, and both harvested real quote** — $1.4266 and
+> $4.6367 respectively, with a zero token leg. So the constant's own comment in
+> `lib/economics.mjs` (`LIVE receipt at block 19,451,522, token leg zero`) is
+> **accurate**, and `collectQuoteOnly` is correctly named; it is this sentence
+> that misused it, by citing a quote-only collect as evidence about an EMPTY one.
+>
+> **The two genuinely empty v3 collects are 115,622 gas, at blocks 19,153,346 and
+> 19,206,915** — both ARCASH, both zero on both legs.
+>
+> ⚠️ **A correction to the audit here, by measurement.** `AUDIT_ARC_KEEPER.md`
+> F-11 states 179,016 is at block 19,223,507 "not 19,451,522 as cited". Both
+> blocks carry 179,016; the citation was right and the audit's parenthetical is
+> wrong. Its §12 discloses that it did not chase which figure block 19,451,522
+> carries — this run chased it. **The substance of F-11 stands in full**; only its
+> aside does not.
 `distribute()` on already-paid holders pays zero at **3,375 gas each** (measured)
 — and no double payment is expressible, because `_payOrPark` zeroes `pending`
 before it sends. `syncDeposit()` reverts `NothingDeposited` when there is nothing
@@ -667,6 +845,18 @@ excluded at `initialize`.** If that ever changes, the surcharge changes with it.
 - **Gas price behaviour under load.** Arc's base fee is pinned at the 20 gwei
   floor and blocks are p50 **0.000%** full. Every cost here assumes that
   continues. A congested Arc changes all of section 4 and none of section 3.
+- 🔴 **ADDED IN REMEDIATION — THE DECISION LAYER HAD NO TESTS AT ALL, AND THIS
+  SECTION DID NOT SAY SO.** §10.3 disclosed `castSend` and `--holders`. It did
+  not disclose that **all three planners** (`planCollect`, `planDistribute`,
+  `planSync`) and **the whole of discovery orchestration** (`discover`,
+  `walkDeployer`, `verifySeedPad`, `readPadLaunches`, `readTokenParts`,
+  `padBranding`) were bound by no test whatever — 24 of 46 exported symbols,
+  52%. **All three of the silent-failure defects an audit then found live in
+  that untested half**, which is not a coincidence: an admitted gap in a
+  disclosure list is still a gap, and this one was not even admitted. The
+  remediation added 20 tests and 8 mutants covering the three planners, the
+  discovery walk's memory, the creator-route probe and the broadcast loop. The
+  honest remaining statement is below, not here.
 
 ### 10.4 What could go wrong in production, ranked
 
@@ -680,12 +870,55 @@ excluded at `initialize`.** If that ever changes, the surcharge changes with it.
 3. **A fourth pad is deployed from a new address.** Invisible until the seed is
    updated. The report prints the seed every run so the limit is at least
    visible; there is no way to make it impossible without scanning the chain.
+
+   > 🔴 **AND THE CASE THIS RANKING DID NOT CONSIDER WAS THE WORSE ONE: a fourth
+   > pad from the KNOWN deployer.** That is the case the whole design exists to
+   > catch, and it was caught **once and then lost silently on every run after**.
+   > `keeper.mjs` advanced `state.deployerHighWater[deployer]` after every run
+   > and nothing persisted the pads the walk had found, so the next walk started
+   > past the nonce that found it, found nothing, and printed a clean board with
+   > **zero problems and exit 0**. The pad was still live the whole time.
+   >
+   > That inverted the design: `discover.mjs`'s own header calls the deployer
+   > "the root of trust" and `pads.json` "a CACHE that saves a cold walk", but
+   > with the walk amnesiac the cache was the only thing holding the pad list up.
+   > The three live pads appeared in every report **only** because they are
+   > hand-written into `pads.json` — the exact hand-maintained list the tool was
+   > built to stop depending on.
+   >
+   > **Fixed in both halves**, because either alone is worse than neither:
+   > discovered pads are persisted to `state.discoveredPads` and re-verified
+   > against chain state every run, **and** a discovered pad absent from the seed
+   > is reported on **every** run rather than only the first — a one-shot notice
+   > is a notice missed by everyone who reads the report on any day but one.
+   > `M20` restores the amnesia and the two-run test goes red.
 4. **Two keeper instances of ours race each other.** Wasteful, not dangerous, and
    the wasted amount is measured: 675,000 gas ($0.027) for a fully-lost 200
    batch. Run one.
+
+   > 🔴 **The pre-send re-simulation that was supposed to reduce this was INERT
+   > for the one action that actually races.** §7.5 called it "the whole of the
+   > race handling, and it is enough"; it checked `recheck.ok` and nothing else.
+   > But `collect()` on an already-harvested position **succeeds and returns
+   > `(0,0)`** — that is the idempotence property this report leans on — so `ok`
+   > is always true and the guard could never fire. Two other keepers race this
+   > pad today. The recheck now compares the **return value**, and the three
+   > cranks are treated as the three different things they are: `collect()`
+   > returns `(0,0)`, `syncDeposit()` reverts `NothingDeposited()`, and
+   > `distribute()` returns a paid count of 0. Proven by two instances driven
+   > against one shared locker fixture, with the send injected so nothing is
+   > broadcast; `M22` restores the `ok`-only check and it goes red.
 5. **A holder accumulates dust below the payout bar forever.** By design, escalated
    after 14 days, and always self-serviceable by the holder. Section 4.4 is the
-   real fix and it is a *creator* decision made before launch.
+   real fix and it is a *creator* decision made before launch — **and §4.4's
+   guidance sentence was wrong by 1,000× until it was corrected in remediation,
+   so anyone who acted on it before then should re-read it.**
+7. 🔴 **A launch is configured with its locker's `creator` pointed at an IN_KIND
+   reward tracker.** Not ranked here originally because it was not known. It
+   destroys the creator's share of every harvest, permanently, and no contract in
+   this system can undo it. Not reachable through today's v4 Portal; reachable the
+   moment the Portal takes a creator address. **`KEEPER.md` §9** is the write-up
+   and the keeper now refuses to crank such a locker.
 6. **The keeper wallet runs dry.** $50 is months at the current workload; alert
    at $10. Nothing breaks — cranks just stop, and §0 of `KEEPER.md` is the
    paragraph that keeps that from becoming a panic.
@@ -697,7 +930,38 @@ excluded at `initialize`.** If that ever changes, the surcharge changes with it.
 `creator` was the reward tracker would route the creator's share of LP fees
 straight into holder rewards, and `syncDeposit()` would account it** — closing
 §1's missing funding path with no new contract and no change to either frozen
-file. The Portal sets `creator = msg.sender`, so it is not reachable today.
+file. `ArgusV4Portal._deployParts:622` sets `creator = msg.sender` and
+`V4LaunchParams` has no creator field, so it is not reachable on the v4 line today.
+
+> ⚠️ **A correction to the sentence above.** It originally said "**The Portal**
+> sets `creator = msg.sender`". That is true of `ArgusV4Portal` and **false of
+> `ArgusPortal`**, the v3 Portal that is live and taking launches right now:
+> `src/ArgusPortal.sol:517` passes `p.tax.creatorWallet`, a caller-supplied
+> parameter, and its own comment says so. The claim was right about the line it
+> was about and wrong as a statement about "the Portal".
+
+🔴 **AND IT MUST NEVER BE APPLIED WITHOUT A MODE GATE. In `RewardMode.IN_KIND`
+THE SAME ROUTE DESTROYS THE MONEY, PERMANENTLY.** The tracker's `receive()`
+reverts unless the mode is `QUOTE` (`ArgusV4RewardTracker.sol:767`); the locker's
+`_push` never reverts, so the entire creator share parks in
+`claimableNative18[tracker]`; `claim()` pays `msg.sender` and the tracker has no
+call path that can reach it; and `creator` is written once at
+`ArgusV4FeeLocker.sol:388` with no setter. Every creator share of every harvest,
+for the life of the launch, unreachable by anyone — including us.
+
+**Proven on a fork in both directions** (`test/fork/AuditArcKeeperFunding.t.sol`,
+in the audit branch): QUOTE works end to end and the money arrives; IN_KIND
+strands it.
+
+**Because the contracts are frozen, this is a DEPLOYMENT CONSTRAINT rather than a
+defect to fix**, and it is written up in full — mechanism, what "permanently"
+means, and what a creator or operator must never do — as **`KEEPER.md` §9**. The
+keeper itself now detects the trap: it reads every locker's `creator()`, probes a
+contract creator for `rewardMode()` **and** `payoutAsset()`, and **refuses to
+crank a locker whose creator is an IN_KIND tracker**, reporting how much is
+already parked. If §10.5's route is ever adopted, **the QUOTE-only gate belongs in
+the Portal, in the same edit** — a constraint that depends on somebody having read
+a markdown file is not a constraint.
 
 **Recorded, not proposed as a change.** The contracts are frozen and going out on
 the 8th, and this is a design conversation for after that, not a patch.

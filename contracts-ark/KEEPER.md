@@ -2,9 +2,11 @@
 
 **Subject:** `contracts-ark/tools/keeper/`
 **Chain:** Arc mainnet, chain id 5042
-**Written:** 2026-09-06, against head ~19,486,000. Every number below was measured
-in the run that wrote it; the measurements and their provenance are in
-`ARC_KEEPER_REPORT.md`.
+**Written:** 2026-09-06, against head ~19,486,000. **Revised 2026-09-06** after an
+independent audit (`AUDIT_ARC_KEEPER.md`) and the remediation that answered it
+(`ARC_KEEPER_REMEDIATION.md`), re-measured at head 19,498,866-19,500,590. Every
+number below was measured in one of those two runs, and where a figure moved
+between them the later one is used and the movement is stated.
 
 This file is written so it works whether the client runs the keeper or we do.
 Where the two differ, both are stated.
@@ -30,6 +32,14 @@ That is worth being precise about because the failure it prevents is a phone cal
 that starts "the keeper has been down for two days, where is the money". The
 answer is: in the position, where it has been the whole time, and one transaction
 from anybody will move it.
+
+🔴 **One exception to all of that, and it is a DEPLOYMENT decision rather than a
+keeper one: [§9, the IN_KIND stranding](#9--the-in_kind-stranding-a-deployment-constraint-on-frozen-contracts).**
+If a launch is ever configured with its fee locker's `creator` pointed at its own
+reward tracker, that choice is safe in `RewardMode.QUOTE` and **destroys the
+creator's half of every fee harvest, permanently, in `RewardMode.IN_KIND`.** The
+contracts cannot be fixed - they are frozen and deploying - so the keeper refuses
+to crank such a locker and says why. Read §9 before any launch is configured.
 
 ---
 
@@ -58,7 +68,8 @@ everything on a timer burns gas achieving nothing and looks healthy doing it.
 ## 2. RUNNING IT
 
 ```sh
-cd ~/Desktop/"Agent Mac"/potatopad-argus-ingest/contracts-ark
+# from the repository root, whatever it is called in your checkout
+cd contracts-ark
 export ARC_RPC_URL=https://rpc.arc-scan.org
 
 # the default. Reports what it WOULD do. Sends nothing, on any network.
@@ -153,20 +164,47 @@ estimates):
 **Burn rate.** With the two launches live on Arc today and nothing but `collect()`
 to do:
 
-- hourly cadence, both lockers: **~$0.41/day** at 40 gwei
+- hourly cadence, both lockers: **$0.4063/day** at 40 gwei (2 x 24 x $0.008464)
 - the cadence actually observed in the wild (a third party cranks the `ARCASH`
-  locker every ~35 minutes): **~$0.33/day**, measured across its 74 real
-  transactions
+  locker every ~35 minutes): **$0.2676/day** - its **78** real transactions cost
+  **0.5832 USDC** across a 2.18-day span, re-measured at head 19,498,866
 
-For context, that third-party keeper spent **0.046% of the fees it harvested**.
-Gas is not a meaningful cost on this pad.
+For context, that third-party keeper spent **0.0418% of the fees it harvested**
+(0.5832 USDC of gas against 1,394.76 USDC harvested). The `ARGUS` keeper spent
+**0.0117%**. Gas is not a meaningful cost on this pad.
 
-**Fund it with $50 and alert below $10.** Fifty is roughly four months of
+⚠️ **These are moving numbers and should be quoted with their head.** The same
+figure has been measured three times at three heads - 74 cranks, then 76, then 78
+- because that keeper is still running. Anything here of the form "N cranks" is a
+reading, not a property.
+
+**Fund it with $50 and alert below $10.** Fifty is **123 days** - four months - of
 `collect()`-only operation at an hourly cadence with headroom for a gas-price
 spike, and it is small enough that losing the whole balance to a stolen key is an
-annoyance rather than an incident. Raise it only when reward distribution
-actually starts: a tracker with a thousand holders paid daily is 5 batches of 200
-a day, about **$2.50/day** at 40 gwei, and then $50 is under three weeks.
+annoyance rather than an incident. Raise it only when reward distribution actually
+starts: a tracker with a thousand holders paid daily is
+
+| mode | batches | batch size | cost/day at 40 gwei |
+|---|---:|---:|---:|
+| `QUOTE` | 5 | 200 | **$2.49** |
+| `IN_KIND` | **17** | **61** | **$2.51** |
+
+and then $50 is under three weeks either way.
+
+🔴 **THE IN_KIND BATCH SIZE IS 61, NOT 200, AND THE CONTRACT CONSTANT WILL TELL
+YOU 200.** `MAX_BATCH` is 200 on both trackers and that is a safe size in `QUOTE`.
+It is **not** a safe size in `IN_KIND`: an in-kind payout transfers the launch
+token, so `ArgusV4LaunchToken._update` runs two `SHARE_SYNC_GAS`-capped share
+updates inside every single payout, and the **structural ceiling is 290,609 gas a
+holder** - measured in `test/fork/KeeperInKindBound.t.sol` against a tracker built
+to burn every drop of gas it is handed. Two hundred of those need **58,151,360
+gas against a 30,000,000 block: they do not fit.** The largest batch the chain
+would take is **103**; the keeper sizes at **61**, which is the 60% courtesy
+budget. It prints `sized on the STRUCTURAL BOUND` when it does.
+
+200 is safe in practice today, because `setShare`'s work is fixed and no holder
+can inflate it. It is **observed-safe, not bound-safe**, and the difference is the
+whole of finding F-9.
 
 Top it up from any address. There is nothing to configure — the keeper's wallet
 is an ordinary EOA.
@@ -253,8 +291,20 @@ has one.
   quote and a real token amount, which `collect()` burns — value that accrues to
   every holder. The keeper does not price the token leg and will not pretend to;
   it prints the amount beside the refusal so a human can override.
-- **`--max-idle` is a product decision.** Every other number in the tool is a
-  measurement.
+- **`--max-idle` is a product decision — and the keeper now prints the band in
+  which it decides anything, which is the honest form of that sentence.** The
+  trigger's own shape bounds it: `--max-idle` can only change an outcome while
+  the pending harvest sits in `[2C, 100C)`, which divided by the idle window is a
+  statement about the launch's accrual rate. At the measured live v3 collect cost
+  and the default 6 h, that band is **$0.0028–$0.1394 of accrual per hour** at 40
+  gwei. **Both live launches on Arc are 58x and 191x above it, so `--max-idle` is
+  inert on everything currently deployed** and would stay inert if it were set to
+  six minutes or six days. It binds only on a launch earning under about
+  $0.14/hour — a near-dead pad. And the cost of getting it wrong is bounded: a
+  stale crank fires only at ≥2x its cost, at most 4 per locker per day at 6 h,
+  so **at most $0.0335 per locker per day** at 40 gwei. The keeper prints the
+  band, the launch's own measured accrual rate, and the multiple it sits above
+  the band, on every locker, every run.
 - **The last-collect search is bounded to 100,000 blocks (~14 hours).** Outside
   that window the keeper reports the time as unknown, and unknown *disables* the
   staleness branch rather than defaulting it to "very stale" — a default there
@@ -269,13 +319,25 @@ has one.
 
 ## 8. TWO KEEPERS ARE ALREADY RUNNING ON THIS PAD
 
-Measured, not assumed. At head 19,481,023 the full `FeesCollected` history of
-both live lockers shows:
+Measured, not assumed. Re-measured at head **19,498,866** across the full
+`FeesCollected` history of both live lockers, from each locker's birth block:
 
-- `0x337ae649…` has cranked the **ARCASH** locker **74 times** on a fixed ~4,140
-  block (~35 minute) interval, most recently minutes before this was written.
-- `0x54baabad…` has cranked the **ARGUS** locker **3 times**. Its nonce is 3, so
-  those cranks are its entire history on this chain.
+| locker | collects | callers | last |
+|---|---:|---|---:|
+| ARGUS `0x52aecd78…` | **10** | 6 x `0x7d613c63…` (deployer), 3 x `0x54baabad…`, 1 x `0x934dea9a…` (treasury) | 19,473,469 |
+| ARCASH `0x0cdd2ef3…` | **78** | **all 78 by `0x337ae649…`**, p50 interval 4,148 blocks (35.0 min) | 19,497,072 |
+
+- `0x54baabad…` has nonce 3, so its three ARGUS cranks are its entire history on
+  this chain.
+- `0x337ae649…` is a running bot and **it is still running**: 74 at the build's
+  head, 76 at the audit's, 78 at this one. Quote the head with the count.
+
+⚠️ **Five of those 78 ARCASH cranks harvested ZERO quote, not two.** Two harvested
+nothing on either leg (115,622 gas each, blocks 19,153,346 and 19,206,915); three
+more harvested zero quote while burning **36,031 / 12,416 / 33,935 real tokens**.
+Five is the number that characterises the keeper's own `value === 0` refusal,
+because that refusal is **quote-only** - and those three are exactly the case it
+names precisely rather than conflating: *no QUOTE accrued is not nothing accrued.*
 
 **Running ours alongside them is safe and the contracts are why.** Every crank is
 idempotent: `collect()` on an already-harvested position succeeds and moves
@@ -286,3 +348,103 @@ re-simulates immediately before broadcasting to lose as few of them as possible.
 
 If you would rather not pay for the races, raise `--gas-budget` so ours only
 fires on harvests the other keepers have left alone.
+
+---
+
+## 9. 🔴 THE `IN_KIND` STRANDING — A DEPLOYMENT CONSTRAINT ON FROZEN CONTRACTS
+
+**This is not a keeper setting, a runbook step, or something an operator can fix
+after the fact. It is a choice made once, at launch configuration, that cannot be
+undone by anybody, ever.** It is written here rather than only in a report because
+this is the file somebody reads before they configure a launch.
+
+### 9.1 The one-sentence version
+
+> **A fee locker whose `creator` is a reward tracker funds holder rewards in
+> `RewardMode.QUOTE` and permanently destroys the creator's share of every fee
+> harvest in `RewardMode.IN_KIND`.**
+
+### 9.2 Where the idea comes from, so it is clear this is a live risk
+
+`ARC_KEEPER_REPORT.md` §10.5 observed — correctly, and without proposing it —
+that a launch whose locker `creator` was its own reward tracker would route the
+creator's half of every LP-fee harvest into holder rewards. On the v4 line
+nothing else funds a tracker at all, so **this is the obvious fix somebody will
+reach for**, and it is the reason this section exists. Driven on a fork against
+the real contracts, it works exactly as described **in QUOTE mode**: the push
+lands rather than parking, `syncDeposit()` returns exactly the creator's share,
+the accumulator advances, and a holder calling `withdraw()` is paid.
+
+### 9.3 What happens in `IN_KIND`, mechanism by mechanism
+
+| step | contract | what happens |
+|---|---|---|
+| 1 | `ArgusV4FeeLocker.collect()` | splits the quote side; pushes the creator's share to `creator` with a 100,000-gas stipend |
+| 2 | `ArgusV4RewardTracker.receive()` | **REVERTS** — `if (mode != RewardMode.QUOTE) revert NativeNotThePayoutAsset();` (`:767`). Correctly: native is not its payout asset |
+| 3 | `ArgusV4FeeLocker._push` | never reverts, by design. The whole creator share parks in `claimableNative18[tracker]` |
+| 4 | `ArgusV4FeeLocker.claim()` | pays **`msg.sender`** and nobody else |
+| 5 | the tracker | has **no call path that can ever reach `claim()`**. Its only external calls are `transfer`/`transferFrom` against a `payoutAsset` fixed at `initialize`, plus one `totalSupply` staticcall |
+| 6 | `ArgusV4FeeLocker.creator` | written once at `:388`. **There is no setter anywhere in the contract** |
+
+### 9.4 What "permanently" means concretely
+
+It does not mean "hard to recover", "needs governance", or "needs an upgrade".
+There is **no owner, no pause, no upgrade path, no rescue and no sweep** on any
+contract in this system. The money sits in a mapping on the locker, addressed to
+a contract that cannot call the only function that would release it.
+
+**Every creator share of every harvest, for the life of the launch, unreachable
+by anyone including the creator, the treasury, the deployer and us.** The
+treasury's share is unaffected and arrives normally, which is what makes this
+quiet: the locker keeps working, the token keeps trading, the treasury keeps
+being paid, and one of the two recipients silently receives nothing.
+
+### 9.5 What a creator or operator must never do
+
+- ❌ **Never point a fee locker's `creator` at a reward tracker whose mode is
+  `IN_KIND`.** Not at launch, not through a helper contract, not by accident.
+- ❌ **Never assume the mode can be changed afterwards to rescue it.** `mode` is
+  set at `initialize` and there is no setter. Changing the config registry
+  afterwards affects the NEXT launch, not this one.
+- ❌ **Never treat a rising `claimableNative18[tracker]` as "rewards waiting to be
+  cranked".** On an IN_KIND tracker that number is the running total of what has
+  already been destroyed.
+- ✅ **If holder rewards are wanted from LP fees, use `RewardMode.QUOTE`.** That
+  is the mode the funding route works in, and it is proven on a fork.
+- ✅ **If `IN_KIND` is wanted, fund the tracker with the launch token** — a plain
+  `transfer` to the tracker followed by `syncDeposit()` — and leave the locker's
+  `creator` as an ordinary wallet.
+
+### 9.6 What the keeper does about it
+
+**It refuses, loudly, and it names the amount.** On every locker it reads
+`creator()`; if that address has code it probes it for `rewardMode()` **and**
+`payoutAsset()` (two-sided, so an ordinary contract is not misread as a tracker).
+Then:
+
+| what it finds | what the keeper does |
+|---|---|
+| an EOA | nothing. The common case, and silent |
+| a contract that is not a tracker | reports the route, does not refuse |
+| a tracker in `QUOTE` | reports the route as a funding path, cranks normally |
+| **a tracker in `IN_KIND` or `NONE`** | **refuses to crank `collect()`, records a problem, exits 1, and prints how much is already parked** |
+
+🔴 **The refusal is not free and the keeper says so.** A `collect()` also delivers
+the treasury's share, so declining withholds that too. Cranking is permissionless,
+so anyone can still do it by hand — each crank pays the treasury and destroys the
+creator share. **That trade belongs to an operator, not to a keeper**, so the
+keeper stops and names it rather than quietly choosing either way.
+
+### 9.7 The client decision this leaves open
+
+**Nothing in this repository can fix this, and nothing needs to be fixed for the
+8 September deploy** — the trap is only reachable if somebody configures a launch
+into it, and today's v4 Portal cannot: `ArgusV4Portal._deployParts:622` sets the
+locker's `creator = msg.sender` and `V4LaunchParams` has no creator field at all.
+
+**It becomes reachable the moment the Portal takes a creator address** — which is
+finding **F-2** in the audit, is the fix the v3 line already shipped on
+2026-09-03, and is a change worth making for unrelated reasons. If that change is
+made, **the QUOTE-only gate belongs in the Portal, in the same edit, not in this
+runbook.** A constraint that depends on somebody having read a markdown file is
+not a constraint.

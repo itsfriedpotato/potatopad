@@ -21,22 +21,25 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
-import {SEL, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
+import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
-import {LAUNCH_WORDS, LOCKER_WORD, padKind, readLaunch} from "./lib/discover.mjs";
+import {LAUNCH_WORDS, LOCKER_WORD, discover, padKind, readLaunch, readTokenParts} from "./lib/discover.mjs";
 import {
   GAS,
   batchPlan,
   collectDecision,
+  maxIdleBand,
   minimumShareGuidance,
   payoutCostWei,
   perHolderGasV4,
+  perHolderSizingGasV4,
   selectPayable,
   shimCorrection,
   usdc,
 } from "./lib/economics.mjs";
 import {scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
-import {quoteSide} from "./lib/plan.mjs";
+import {NOTHING_DEPOSITED, accrualPerHour, inspectCreatorRoute, planCollect, planDistribute, planSync, quoteSide} from "./lib/plan.mjs";
+import {broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
 import {armed, walletFlags} from "./lib/send.mjs";
 
 // ------------------------------------------------------------- test doubles --
@@ -70,6 +73,11 @@ function fakeRpc(script, opts = {}) {
 }
 
 const w = (v) => BigInt(v).toString(16).padStart(64, "0");
+/** `TOPIC` is imported lazily by the one test that needs it, to keep the module
+ *  import list matching what the suite actually exercises. */
+function require_topics() {
+  return {TOPIC: TOPIC_};
+}
 const aWord = (a) => a.slice(2).toLowerCase().padStart(64, "0");
 const ret = (...words) => "0x" + words.join("");
 
@@ -564,6 +572,540 @@ describe("send", () => {
 });
 
 // ------------------------------------------------------------------- entry --
+
+
+// ------------------------------------------- the silent-failure class, closed --
+
+/**
+ * THE THREE DEFECTS THE AUDIT FOUND, AND THE CONTROL FOR EACH.
+ *
+ * 🔴 THIS IS THE SAME DEFECT CLASS FIVE TIMES IN ONE TOOL: a value that could
+ * not be obtained written into the same field, with the same type, as a value
+ * that was obtained and happened to be empty. Twice the build found it itself
+ * (the RPC layer reading `-32005` as a contract's answer; an unanchored `lib/`
+ * in `.gitignore` staging 4 of 11 files). Three more times an audit found it.
+ * Every test below asserts the REFUSAL, and every one is paired with a positive
+ * control asserting that the genuinely-empty case still reads as empty - because
+ * a fix that turns every zero into a problem has not distinguished them either,
+ * it has only moved which of the two facts is unreachable.
+ */
+describe("silent failure - the discovery layer", () => {
+  const TRACKER = "0x4444444444444444444444444444444444444444";
+  const ZEROW = "0x" + "0".repeat(64);
+
+  /**
+   * F-3. A `rewardTracker()` that REVERTS used to be indistinguishable from one
+   * that answered `address(0)`, so `planDistribute` printed a literal false
+   * statement about chain state - "this launch has no reward tracker (tracker ==
+   * address(0))" - with `ok: true` and exit 0, on the exact field this
+   * engagement's central finding rests on.
+   *
+   * KILLED BY: `M18-a-failed-read-is-address-zero`.
+   */
+  it("refuses to call a failed rewardTracker() read an address(0)", async () => {
+    // symbol, decimals, totalSupply answer; rewardTracker() REVERTS; rewardMode answers.
+    const rpc = fakeRpc((method, params, i) => {
+      const data = params?.[0]?.data ?? "";
+      if (data.startsWith(SEL.rewardTracker)) return {error: {code: 3, message: "execution reverted", data: "0x"}};
+      if (data.startsWith(SEL.symbol)) return {result: ret(w(32), w(4), Buffer.from("KEEP").toString("hex").padEnd(64, "0"))};
+      if (data.startsWith(SEL.decimals)) return {result: ret(w(18))};
+      if (data.startsWith(SEL.totalSupply)) return {result: ret(w(10n ** 27n))};
+      if (data.startsWith(SEL.rewardMode)) return {result: ret(w(1))};
+      return {result: ret(ZEROW.slice(2))};
+    });
+    const parts = await readTokenParts(rpc, "v4", "0xtoken");
+    assert.equal(parts.tracker, null, "the value is still null");
+    assert.ok(parts.trackerUnreadable, "but the row must carry WHY it is null");
+    assert.equal(parts.readProblems.length, 1);
+
+    const plan = await planDistribute(fakeRpc([]), {kind: "v4", token: "0xtoken", ...parts}, {}, async () => {
+      throw new Error("planDistribute must refuse before it reads holders");
+    });
+    assert.equal(plan.ok, false, "an unread tracker must be a PROBLEM, not a clean 'no tracker'");
+    assert.match(plan.why, /COULD NOT BE READ/);
+    assert.doesNotMatch(plan.why, /this launch has no reward tracker/);
+  });
+
+  /** THE POSITIVE CONTROL for the test above. A real `address(0)` must still read
+   *  as "no tracker" and must still be `ok: true` - otherwise the fix has merely
+   *  swapped which of the two facts is unreachable. */
+  it("still reports a genuine address(0) tracker as an ordinary absence", async () => {
+    const rpc = fakeRpc((method, params) => {
+      const data = params?.[0]?.data ?? "";
+      if (data.startsWith(SEL.symbol)) return {result: ret(w(32), w(4), Buffer.from("KEEP").toString("hex").padEnd(64, "0"))};
+      if (data.startsWith(SEL.decimals)) return {result: ret(w(18))};
+      if (data.startsWith(SEL.totalSupply)) return {result: ret(w(10n ** 27n))};
+      if (data.startsWith(SEL.rewardMode)) return {result: ret(w(1))};
+      return {result: ret(ZEROW.slice(2))}; // rewardTracker() -> address(0)
+    });
+    const parts = await readTokenParts(rpc, "v4", "0xtoken");
+    assert.equal(parts.tracker, null);
+    assert.equal(parts.trackerUnreadable, null, "address(0) is an ANSWER and must not carry a why");
+    assert.equal(parts.readProblems.length, 0);
+
+    const plan = await planDistribute(fakeRpc([]), {kind: "v4", token: "0xtoken", ...parts}, {}, async () => {
+      throw new Error("must not read holders when there is no tracker");
+    });
+    assert.equal(plan.ok, true);
+    assert.equal(plan.act, false);
+    assert.match(plan.why, /no reward tracker \(tracker == address\(0\)\)/);
+  });
+
+  /**
+   * F-6. `planSync` reported EVERY revert as "nothing unaccounted", `ok: true`.
+   * Four structurally different reverts produced identical output, and the
+   * discriminator existed in three forms and was used in none.
+   *
+   * KILLED BY: `M19-every-revert-is-nothing-deposited`.
+   */
+  it("tells NothingDeposited() apart from every other revert", async () => {
+    const launch = {kind: "v4", symbol: "KEEP", tracker: TRACKER};
+    const rev = (data) => fakeRpc([{error: {code: 3, message: "execution reverted", data}}]);
+
+    const ok = await planSync(rev(NOTHING_DEPOSITED), launch, {});
+    assert.equal(ok.ok, true, "the ordinary answer must stay ordinary");
+    assert.equal(ok.act, false);
+    assert.equal(ok.revertKind, "NothingDeposited");
+
+    // Three reverts that are NOT the ordinary answer. Each must be a problem.
+    const others = [
+      ["a reentrancy guard", sig4("ReentrancyGuardReentrantCall()")],
+      ["an error nobody has ever seen", "0xdeadbeef"],
+      ["a bare revert with no data at all", "0x"],
+    ];
+    for (const [label, data] of others) {
+      const r = await planSync(rev(data), launch, {});
+      assert.equal(r.ok, false, `${label} must NOT read as "nothing unaccounted"`);
+      assert.match(r.why, /NOT NothingDeposited/);
+    }
+  });
+
+  /**
+   * F-1, THE SEVERE ONE. `keeper.mjs` advanced `deployerHighWater` after every
+   * run and nothing persisted the pads the walk found, so a pad discovered at
+   * nonce N was reported once with exit 1 and then absent from every run after,
+   * with ZERO problems and exit 0. The cache was load-bearing and the root of
+   * trust was not.
+   *
+   * TWO RUNS, ONE CHAIN STATE, NOTHING CHANGING BETWEEN THEM. Run 2 starts from
+   * the high-water mark run 1 wrote, exactly as the real keeper does.
+   *
+   * KILLED BY: `M20-the-walk-forgets-what-it-finds`.
+   */
+  it("still reports a discovered pad on the SECOND run, with nothing changed on chain", async () => {
+    const DEPLOYER = "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4";
+    const PAD = contractAddress(DEPLOYER, 2);
+    // A chain with exactly one pad, at nonce 2 of a deployer whose nonce is 3.
+    const chain = (method, params) => {
+      if (method === "eth_getTransactionCount") return {result: "0x3"};
+      if (method === "eth_getCode") return {result: params[0].toLowerCase() === PAD ? "0x60006000" : "0x"};
+      const to = (params?.[0]?.to ?? "").toLowerCase();
+      const data = params?.[0]?.data ?? "";
+      if (to !== PAD) return {result: "0x"};
+      if (data.startsWith(SEL.tokenCount)) return {result: ret(w(0))};
+      if (data.startsWith(SEL.poolManager)) return {error: {code: 3, message: "execution reverted", data: "0x"}};
+      if (data.startsWith(SEL.lockerTreasuryBps)) return {result: ret(w(100))};
+      if (data.startsWith(SEL.argusFeeBps)) return {result: ret(w(100))};
+      return {result: "0x"};
+    };
+    const seed = {pads: [], deployers: [DEPLOYER]};
+
+    const state = {};
+    const run1 = await discover(fakeRpc(chain), seed, state);
+    assert.equal(run1.pads.length, 1, "run 1 did not find the pad");
+    assert.equal(run1.problems.filter((p) => p.includes(PAD)).length, 1, "run 1 did not report it");
+
+    // Exactly what `keeper.mjs` writes between runs.
+    state.deployerHighWater = {};
+    for (const wk of run1.walks) state.deployerHighWater[wk.deployer.toLowerCase()] = wk.nonce;
+    state.discoveredPads = run1.discoveredPads;
+    assert.deepEqual(state.deployerHighWater, {[DEPLOYER.toLowerCase()]: 3}, "the high-water mark must advance");
+
+    const run2 = await discover(fakeRpc(chain), seed, state);
+    assert.equal(run2.pads.length, 1, "RUN 2 FORGOT THE PAD: the walk started past it and nothing remembered it");
+    assert.equal(
+      run2.problems.filter((p) => p.includes(PAD)).length,
+      1,
+      "run 2 found the pad but stopped reporting it: a live pad absent from the seed is a STANDING problem"
+    );
+    assert.ok(run2.discoveredPads[PAD.toLowerCase()], "run 2 must carry the pad forward for run 3");
+  });
+});
+
+// ------------------------------------------------- the IN_KIND stranding trap --
+
+/**
+ * §10.5's proposed funding fix works in QUOTE and DESTROYS THE MONEY in IN_KIND.
+ * Both contracts are frozen, so the keeper's only available move is to see the
+ * trap and refuse to spring it.
+ */
+describe("the IN_KIND stranding trap", () => {
+  const LOCKER = "0x1cc0000000000000000000000000000000000001";
+  const TRACKER = "0x4444444444444444444444444444444444444444";
+  const EOA = "0xeeee000000000000000000000000000000000001";
+
+  const routeChain = (creator, mode, code = "0x60006000") => (method, params) => {
+    if (method === "eth_getCode") return {result: params[0].toLowerCase() === creator.toLowerCase() ? code : "0x"};
+    const to = (params?.[0]?.to ?? "").toLowerCase();
+    const data = params?.[0]?.data ?? "";
+    if (to === LOCKER && data.startsWith(SEL.creator)) return {result: ret(aWord(creator))};
+    if (to === LOCKER && data.startsWith(SEL.claimableNative18)) return {result: ret(w(7n * 10n ** 18n))};
+    if (to === creator.toLowerCase() && data.startsWith(SEL.rewardMode)) return {result: ret(w(mode))};
+    if (to === creator.toLowerCase() && data.startsWith(SEL.payoutAsset)) return {result: ret(aWord(TRACKER))};
+    return {result: "0x"};
+  };
+
+  /** KILLED BY: `M21-in-kind-creator-does-not-strand`. */
+  it("sees an IN_KIND reward tracker sitting in a locker's creator slot", async () => {
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 2)), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    assert.equal(r.strands, true, "an IN_KIND tracker as creator MUST be flagged as stranding");
+    assert.equal(r.ok, false, "and it must be a problem, so the run exits non-zero");
+    assert.equal(r.route, "tracker-in-kind");
+    assert.match(r.why, /NOTHING CAN EVER CLAIM IT/);
+    assert.equal(r.parkedNative18, 7n * 10n ** 18n, "the amount already stranded must be reported, not just the risk");
+  });
+
+  /** THE POSITIVE CONTROL. A QUOTE tracker in the same slot is the fix WORKING,
+   *  and must not be refused - otherwise the guard has only learned to say no. */
+  it("does NOT refuse a QUOTE tracker in the same slot", async () => {
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 1)), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    assert.equal(r.strands, false);
+    assert.equal(r.ok, true);
+    assert.equal(r.route, "tracker-quote");
+  });
+
+  /** THE SECOND CONTROL. The common case - an EOA creator - must be cheap and silent. */
+  it("calls an ordinary EOA creator an ordinary EOA creator", async () => {
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(EOA, 0, "0x")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    assert.equal(r.route, "eoa");
+    assert.equal(r.strands, false);
+    assert.equal(r.ok, true);
+  });
+
+  /** The refusal must reach the DECISION, not merely the report. */
+  it("refuses to plan a collect against a stranding route", async () => {
+    const rpc = fakeRpc((method, params) => {
+      const data = params?.[0]?.data ?? "";
+      if (data.startsWith(SEL.quoteIsToken0)) return {result: ret(w(1))};
+      if (data.startsWith(SEL.collect)) return {result: ret(w(500n * 10n ** 6n), w(0))};
+      return {result: ret(w(0))};
+    });
+    rpc.estimateGas = async () => ({ok: true, gas: 200_000n});
+    const launch = {locker: LOCKER, kind: "v4", symbol: "KEEP", token: "0xtoken"};
+    const ctx = {gasPriceWei: 40n * 10n ** 9n, maxIdleSeconds: 21600, gasBudgetMultiple: 100n};
+
+    const refused = await planCollect(rpc, launch, {...ctx, creatorRoute: {strands: true, route: "tracker-in-kind", why: "stranded"}});
+    assert.equal(refused.act, false, "a harvest 2500x its gas cost must STILL be refused when it strands");
+    assert.equal(refused.ok, false);
+
+    // The control: identical harvest, non-stranding route, and it cranks.
+    const rpc2 = fakeRpc((method, params) => {
+      const data = params?.[0]?.data ?? "";
+      if (data.startsWith(SEL.quoteIsToken0)) return {result: ret(w(1))};
+      if (data.startsWith(SEL.collect)) return {result: ret(w(500n * 10n ** 6n), w(0))};
+      return {result: ret(w(0))};
+    });
+    rpc2.estimateGas = async () => ({ok: true, gas: 200_000n});
+    const allowed = await planCollect(rpc2, launch, {...ctx, creatorRoute: {strands: false, route: "eoa", why: "eoa"}});
+    assert.equal(allowed.ok, true);
+    assert.equal(allowed.act, true, "the identical harvest on a safe route must still crank");
+  });
+});
+
+// --------------------------------------------------- the race, made not-inert --
+
+/**
+ * F-7. The pre-send re-simulation checked `recheck.ok` and nothing else. But a
+ * `collect()` on an already-harvested position SUCCEEDS and returns `(0,0)`, so
+ * for the one crank that genuinely races - and two other keepers race it on this
+ * pad today - the guard could never fire.
+ */
+describe("the race", () => {
+  const LOCKER = "0x1cc0000000000000000000000000000000000001";
+  const COST = 200_000n * 40n * 10n ** 9n;
+
+  /** KILLED BY: `M22-recheck-reads-only-ok`. */
+  it("sees a lost collect race, which an ok-only recheck cannot", () => {
+    const action = {action: "collect", quoteIsToken0: true, cost: COST, locker: LOCKER};
+    // A harvested position: succeeds, returns (0,0). `ok` is TRUE here.
+    const lost = recheckVerdict(action, {ok: true, ret: ret(w(0), w(0))});
+    assert.equal(lost.send, false, "an ok-only recheck sends this; that is the defect");
+    assert.match(lost.why, /another keeper harvested/);
+
+    // The control: still worth taking, and it goes.
+    const won = recheckVerdict(action, {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))});
+    assert.equal(won.send, true);
+  });
+
+  /**
+   * TWO INSTANCES, ONE LOCKER, ONE SHARED CHAIN. Instance A's send flips the
+   * position to harvested; instance B then re-simulates and must decline. This
+   * is the shape the fix exists for and it is driven end to end - the send is
+   * injected, so NOTHING is broadcast on any network.
+   */
+  it("two keepers against the same locker: the loser declines instead of burning gas", async () => {
+    let harvested = false;
+    const shared = {
+      calls: 0,
+      async call() {
+        return harvested
+          ? {ok: true, ret: ret(w(0), w(0))}
+          : {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))};
+      },
+    };
+    const plannedByBoth = () => ({
+      action: "collect",
+      ok: true,
+      act: true,
+      locker: LOCKER,
+      quoteIsToken0: true,
+      cost: COST,
+      calldata: SEL.collect,
+    });
+    const sends = [];
+    const fakeSend = ({to}) => {
+      harvested = true; // the winner's transaction lands
+      sends.push(to);
+      return {transactionHash: "0xwinner", gasUsed: "266263", logs: []};
+    };
+
+    const problemsA = [];
+    const a = plannedByBoth();
+    await broadcast({actions: [a], rpc: shared, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems: problemsA, send: fakeSend});
+
+    const problemsB = [];
+    const b = plannedByBoth();
+    await broadcast({actions: [b], rpc: shared, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems: problemsB, send: fakeSend});
+
+    assert.equal(a.receipts.length, 1, "instance A should have sent");
+    assert.equal(b.receipts.length, 0, "INSTANCE B BROADCAST A CRANK THAT WOULD HARVEST NOTHING");
+    assert.equal(sends.length, 1, "exactly one transaction between two instances");
+    assert.match(b.skipped[0], /another keeper harvested/);
+  });
+
+  /** `syncDeposit()` is the ONLY one of the three that reverts on a lost race,
+   *  and that revert is ordinary rather than a fault. */
+  it("treats a lost syncDeposit race as ordinary and any other revert as a problem", () => {
+    const action = {action: "syncDeposit", tracker: "0x44"};
+    const raced = recheckVerdict(action, {ok: false, data: NOTHING_DEPOSITED, err: "execution reverted"});
+    assert.equal(raced.send, false);
+    assert.equal(raced.problem, undefined, "losing this race is not a fault");
+
+    const broken = recheckVerdict(action, {ok: false, data: "0xdeadbeef", err: "execution reverted"});
+    assert.equal(broken.send, false);
+    assert.ok(broken.problem, "an unexpected revert here MUST be a problem");
+  });
+
+  /**
+   * F-14. A `distribute` that pays nobody used to be indistinguishable from one
+   * that paid everybody: `paidCount` is a return value, a receipt does not carry
+   * one, and `TOPIC.paid`/`TOPIC.payFailed` were declared and referenced nowhere.
+   *
+   * KILLED BY: `M23-a-receipt-is-proof-of-payment`.
+   */
+  it("reads Paid/PayFailed off the receipt instead of trusting status 1", () => {
+    const {TOPIC} = require_topics();
+    const action = {action: "distribute"};
+    const paidNobody = receiptOutcome(action, {logs: []});
+    assert.equal(paidNobody.problem, true, "a batch that emitted nothing must be a problem");
+    assert.match(paidNobody.why, /paid NOBODY/);
+
+    const allParked = receiptOutcome(action, {logs: [{topics: [TOPIC.payFailed]}, {topics: [TOPIC.payFailed]}]});
+    assert.equal(allParked.problem, true);
+    assert.match(allParked.why, /PARKED/);
+
+    const paid = receiptOutcome(action, {logs: [{topics: [TOPIC.paid]}, {topics: [TOPIC.paid]}]});
+    assert.equal(paid.problem, undefined);
+    assert.equal(paid.paid, 2);
+
+    // A receipt with NO logs array at all: unknown, and it says so rather than 0.
+    const unknown = receiptOutcome(action, {});
+    assert.equal(unknown.paid, null);
+    assert.match(unknown.why, /UNKNOWN/);
+  });
+
+  /**
+   * F-15. The recheck sat outside any try/catch and `saveJson`/`printReport` are
+   * downstream of the loop, so a transport death there unwound the run and lost
+   * the receipts of everything already broadcast.
+   */
+  it("survives an RPC death mid-loop and keeps the record of what it already sent", async () => {
+    let n = 0;
+    const dying = {
+      async call() {
+        n++;
+        if (n === 1) return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))};
+        throw new Error("transport failed after 5 attempts");
+      },
+    };
+    const actions = [
+      {action: "collect", ok: true, act: true, locker: "0xa", quoteIsToken0: true, cost: 0n, calldata: SEL.collect},
+      {action: "collect", ok: true, act: true, locker: "0xb", quoteIsToken0: true, cost: 0n, calldata: SEL.collect},
+    ];
+    const problems = [];
+    await broadcast({
+      actions, rpc: dying, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems,
+      send: () => ({transactionHash: "0xsent", gasUsed: "1", logs: []}),
+    });
+    assert.equal(actions[0].receipts.length, 1, "the first send's receipt was lost");
+    assert.equal(actions[1].receipts.length, 0);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /1 transaction\(s\) earlier in this run WERE sent/);
+  });
+});
+
+// ------------------------------------------------- F-9: the IN_KIND bound --
+
+describe("the IN_KIND batch bound", () => {
+  /**
+   * 🔴 SIZING AND PRICING ARE DIFFERENT QUESTIONS. `ARC_KEEPER_REPORT.md` §3
+   * claimed the per-holder cost is "genuinely bounded, which is why 200 is safe
+   * rather than merely observed-safe". True for QUOTE, whose payout asset is a
+   * precompile. FALSE for IN_KIND, whose payout asset is the launch token: its
+   * `_update` runs two `SHARE_SYNC_GAS`-capped share updates, so the structural
+   * ceiling is 290,609 gas a holder - MEASURED in
+   * `test/fork/KeeperInKindBound.t.sol` against a tracker that burns everything
+   * it is given - and 200 of those need 58,151,360 against a 30,000,000 block.
+   *
+   * KILLED BY: `M24-in-kind-sizes-on-the-observation`.
+   */
+  it("sizes an IN_KIND batch on the bound and a QUOTE batch on MAX_BATCH", () => {
+    const quote = batchPlan({
+      holderCount: 1000,
+      perHolderGas: perHolderGasV4("QUOTE", true),
+      sizingGas: perHolderSizingGasV4("QUOTE", true),
+      fixedGas: GAS.v4.distributeFixedFork,
+    });
+    assert.equal(quote.size, 200, "QUOTE is bound-safe at MAX_BATCH and must stay there");
+    assert.equal(quote.binding, "contract MAX_BATCH");
+    assert.equal(quote.sizedOnABound, false);
+
+    const inKind = batchPlan({
+      holderCount: 1000,
+      perHolderGas: perHolderGasV4("IN_KIND"),
+      sizingGas: perHolderSizingGasV4("IN_KIND"),
+      fixedGas: GAS.v4.distributeFixedFork,
+    });
+    assert.equal(inKind.sizedOnABound, true);
+    assert.ok(inKind.size < 200, "IN_KIND MUST NOT be batched at 200");
+    assert.equal(inKind.size, 61, "the 60% courtesy budget binds first for IN_KIND");
+    assert.equal(inKind.byChain, 103, "and even the chain would take only 103");
+    assert.equal(inKind.maxBatchFits, false, "200 IN_KIND payouts do not fit an Arc block under the bound");
+    assert.ok(inKind.maxBatchGas > 30_000_000n);
+  });
+
+  /** The bound must be ABOVE the observation, or it is not a bound. */
+  it("keeps the observed cost as the price and the ceiling as the size", () => {
+    assert.ok(perHolderSizingGasV4("IN_KIND") > perHolderGasV4("IN_KIND"));
+    assert.equal(perHolderSizingGasV4("QUOTE", true), perHolderGasV4("QUOTE", true));
+  });
+});
+
+// ----------------------------------------------------- maxIdle, derived --
+
+describe("the creator-facing floor, in units a creator can act on", () => {
+  /**
+   * 🔴 THE 1,000x ERROR, AND THE UNIT CONFUSION THAT PRODUCED IT.
+   * `ARC_KEEPER_REPORT.md` §4.4 glossed `10*C*supply/R` = 2.49e23 base units as
+   * "249 million tokens". It is 248,568 tokens: a 1e27-base-unit supply at 18
+   * decimals is ONE BILLION whole tokens, and 0.0249% of a billion is a quarter
+   * of a million, not a quarter of a billion. The sentence also contradicted the
+   * report's own table three paragraphs above it, which gives 2.49e5.
+   *
+   * A creator following it literally would set 2.49e26 base units - 24.9% OF
+   * SUPPLY - and `MAX_MINIMUM_SHARE_BPS` would silently clamp them back to 10
+   * bps, which is exactly why nobody would notice.
+   */
+  it("reports the floor in base units AND in whole tokens, which are 1e18 apart", () => {
+    const C = 62_142n * 40n * 10n ** 9n; // v4 QUOTE, warm recipient, 40 gwei
+    const g = minimumShareGuidance({
+      potPerCrankUnits: 100n * 10n ** 18n,
+      payoutCostUnits: C,
+      totalSupply: 10n ** 27n,
+      margin: 10,
+    });
+    assert.equal(g.reachable, true);
+    assert.equal(g.floorTokens, 248_568_000_000_000_000_000_000n, "the formula's output is BASE UNITS");
+    assert.equal(g.floorWholeTokens, 248_568, "and it is 248,568 whole tokens, not 249 million");
+    assert.equal(g.shareFractionPpm, 248, "248 ppm = 0.0249% of supply");
+  });
+
+  /** A floor under 1 bps reported as `0` bps reads to a creator as "no floor at
+   *  all" - the opposite of the truth. Every REACHABLE floor is under the 10 bps
+   *  cap by definition, so sub-bps is the normal case, not an edge one. */
+  it("does not truncate a sub-bps floor to zero", () => {
+    const C = 62_142n * 40n * 10n ** 9n;
+    const g = minimumShareGuidance({
+      potPerCrankUnits: 575_856_000_000_000_000_000n, // the worked example: $575.86/crank
+      payoutCostUnits: C,
+      totalSupply: 10n ** 27n,
+      margin: 10,
+    });
+    assert.equal(g.reachable, true);
+    assert.equal(g.shareFractionBps, 0, "bps truncates, which is why it cannot be the only unit offered");
+    assert.equal(g.shareFractionPpm, 43, "43 ppm = 0.0043% of supply, and it is NOT zero");
+    assert.equal(g.floorWholeTokens, 43_164);
+  });
+});
+
+describe("maxIdle, derived rather than admitted", () => {
+  /**
+   * The band in which `--max-idle` decides anything: `[2C, 100C)`, which divided
+   * by the idle window is a statement about the launch's ACCRUAL RATE. At the
+   * measured live v3 collect cost and 6h, that is $0.002788-$0.139402/hour at 40
+   * gwei. Both live Arc launches are 58x and 191x above it.
+   *
+   * KILLED BY: `M25-max-idle-band-ignores-the-multiple`.
+   */
+  it("computes the band, and says a live launch sits above it", () => {
+    const b = maxIdleBand({
+      gasEstimate: 209_103n,
+      gasPriceWei: 40n * 10n ** 9n,
+      maxIdleSeconds: 21_600,
+      accrualPerHourNative18: 8_060_000_000_000_000_000n, // 8.06 USDC/h, measured on ARGUS
+    });
+    assert.equal(usdc(b.lo), "0.016728");
+    assert.equal(usdc(b.hi), "0.836412");
+    assert.equal(usdc(b.accrualLo), "0.002788");
+    assert.equal(usdc(b.accrualHi), "0.139402");
+    assert.equal(b.decides, false, "maxIdle is inert on a launch this productive");
+    assert.ok(b.multipleAboveBand > 50);
+    // The cost of the product decision, bounded.
+    assert.equal(b.maxStaleCranksPerDay, 4);
+    assert.equal(usdc(b.maxStaleCostPerDay), "0.033456");
+  });
+
+  /** THE CONTROL: a near-dead pad IS inside the band, so the band is not vacuous. */
+  it("says a near-dead pad is inside the band", () => {
+    const b = maxIdleBand({
+      gasEstimate: 209_103n,
+      gasPriceWei: 40n * 10n ** 9n,
+      maxIdleSeconds: 21_600,
+      accrualPerHourNative18: 50_000_000_000_000_000n, // $0.05/h
+    });
+    assert.equal(b.decides, true, "the band must be reachable, or it explains nothing");
+    assert.equal(b.multipleAboveBand, null, "a launch inside the band is not 'above' it by 0");
+  });
+
+  /** The accrual rate is measured off the locker's own history, and it refuses
+   *  to invent one from a single log. */
+  it("refuses to derive an accrual rate from one harvest", () => {
+    assert.equal(accrualPerHour([], true), null);
+    assert.equal(accrualPerHour([{blockNumber: "0x1", data: ret(w(1), w(0))}], true), null);
+    const two = accrualPerHour(
+      [
+        {blockNumber: "0x0", data: ret(w(999n * 10n ** 6n), w(0))}, // EXCLUDED: accrued before the window
+        {blockNumber: "0x" + (7_115n).toString(16), data: ret(w(10n ** 6n), w(0))},
+      ],
+      true
+    );
+    // 7,115 blocks x 0.506s = 3,600.19s = 1.0000528 h, so 1 USDC of harvest is
+    // 0.999947 USDC/hour. The 999 USDC in the FIRST log is excluded: it accrued
+    // over a span whose start is outside the window, and counting it would
+    // attribute an unknown period's fees to a known one.
+    assert.equal(usdc(two), "0.999947");
+  });
+});
 
 describe("keeper entry point", () => {
   /**
