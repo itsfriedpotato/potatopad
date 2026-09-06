@@ -78,6 +78,7 @@ describe("pickKing", () => {
       logo: null,
       buyTaxBps: 300,
       sellTaxBps: 300,
+      taxSplitBps: null,
       ...over,
     }) as BoardEntry;
 

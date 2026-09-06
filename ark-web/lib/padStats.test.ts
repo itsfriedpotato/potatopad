@@ -359,6 +359,7 @@ describe("pricing a burn against the market cap it sits inside", () => {
     logo: null,
     buyTaxBps: null,
     sellTaxBps: null,
+    taxSplitBps: null,
   };
   const SUPPLY = 1_000_000_000n * 10n ** 18n;
   const BURNED = 6_234_262_444_247_798_064_110_556n;

@@ -58,6 +58,13 @@ export type BoardEntry = {
   /// else's token that this board cannot support.
   buyTaxBps: number | null;
   sellTaxBps: number | null;
+  /// Where the tax GOES, as shares of the trade rather than of the tax.
+  ///
+  /// Null when the processor could not be read, which is the same rule the two
+  /// rates above follow: a split this board did not read is not printed as
+  /// zeros. The four add up to `buyTaxBps` (and to `sellTaxBps`) up to integer
+  /// division, which is why they are carried as bps rather than as percentages.
+  taxSplitBps: {creator: number; dividends: number; burn: number; argus: number} | null;
 };
 
 /// `ipfs://CID` -> a gateway that a browser can actually fetch.
@@ -103,6 +110,18 @@ const logoAbi = parseAbi(["function logo() view returns (string)"]);
 /// will actually pay right now. A board printing the first would be quoting a
 /// rate that may have been retired months ago.
 const taxAbi = parseAbi(["function currentTaxes() view returns (uint16, uint16)"]);
+
+/// The processor's allocation, which is fixed at launch and cannot be changed.
+///
+/// `creatorBps + burnBps + dividendBps == 10000` is enforced in the processor's
+/// initializer, and they divide what is left AFTER the Argus fee - see
+/// `taxSplit` below, which is where that order of operations is honoured.
+const splitAbi = parseAbi([
+  "function creatorBps() view returns (uint16)",
+  "function dividendBps() view returns (uint16)",
+  "function burnBps() view returns (uint16)",
+  "function argusFeeBps() view returns (uint16)",
+]);
 
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -286,22 +305,32 @@ async function readBoardWith(
     tokenIsToken0: boolean;
     bonded: boolean;
     pool: Address;
+    /// Index 6 of the launch tuple. Carried so the tax SPLIT can be read in the
+    /// same call as everything else - it was being destructured past and thrown
+    /// away, and re-reading the launch record to get it would be a second round
+    /// trip for a field this one already returned.
+    processor: Address;
   };
   const pending: Pending[] = [];
   resolved.forEach(({address}, i) => {
     const r = launches[i];
     if (r?.status !== "success") return;
-    const [, tickStart, tickBond, tokenIsToken0, bonded, pool] = r.result as readonly [
-      Address, number, number, boolean, boolean, Address, ...unknown[],
+    const [, tickStart, tickBond, tokenIsToken0, bonded, pool, processor] = r.result as readonly [
+      Address, number, number, boolean, boolean, Address, Address, ...unknown[],
     ];
-    pending.push({address, tickStart, tickBond, tokenIsToken0, bonded, pool});
+    pending.push({address, tickStart, tickBond, tokenIsToken0, bonded, pool, processor});
   });
 
-  /// Seven reads per token, all of them independent, in ONE call.
-  const READS_PER_TOKEN = 7;
+  /// Eleven reads per token, all of them independent, in ONE call.
+  ///
+  /// The last four are the tax SPLIT, and they cost no extra round trip: the
+  /// processor's address came back with the launch record above, so these ride
+  /// in the multicall that was already being made. They are what lets the card
+  /// answer "3% to whom" on hover instead of only "3%".
+  const READS_PER_TOKEN = 11;
   const details = pending.length === 0 ? [] : await pc.multicall({
     allowFailure: true,
-    contracts: pending.flatMap(({address, pool}) => [
+    contracts: pending.flatMap(({address, pool, processor}) => [
       {address, abi: erc20Abi, functionName: "name" as const},
       {address, abi: erc20Abi, functionName: "symbol" as const},
       {address, abi: erc20Abi, functionName: "decimals" as const},
@@ -309,6 +338,10 @@ async function readBoardWith(
       {address: pool, abi: poolAbi, functionName: "slot0" as const},
       {address, abi: logoAbi, functionName: "logo" as const},
       {address, abi: taxAbi, functionName: "currentTaxes" as const},
+      {address: processor, abi: splitAbi, functionName: "creatorBps" as const},
+      {address: processor, abi: splitAbi, functionName: "dividendBps" as const},
+      {address: processor, abi: splitAbi, functionName: "burnBps" as const},
+      {address: processor, abi: splitAbi, functionName: "argusFeeBps" as const},
     ]),
   });
 
@@ -326,6 +359,10 @@ async function readBoardWith(
     // Ordinary absences, not failures. See the note above.
     const logoUri = ok<string>(5);
     const taxes = ok<readonly [number, number]>(6);
+    const creatorBps = ok<number>(7);
+    const dividendBps = ok<number>(8);
+    const burnBps = ok<number>(9);
+    const argusFeeBps = ok<number>(10);
 
     // A row that cannot be priced is dropped rather than shown wrong, and the
     // caller is told the count it asked for against the count it got.
@@ -376,6 +413,13 @@ async function readBoardWith(
       logo: resolveLogo(logoUri),
       buyTaxBps: taxes ? Number(taxes[0]) : null,
       sellTaxBps: taxes ? Number(taxes[1]) : null,
+      taxSplitBps: taxSplit(
+        taxes ? Number(taxes[0]) : null,
+        creatorBps,
+        dividendBps,
+        burnBps,
+        argusFeeBps
+      ),
     };
   });
 
@@ -538,5 +582,42 @@ export function pickKing(entries: BoardEntry[]): KingToken | null {
     // 0 that `?? 0` would give it once boardingBps stops being tracked.
     boardingBps: best.boardingBps ?? (best.graduated ? 10_000 : 0),
     reason,
+  };
+}
+
+/// The buy tax, divided the way the processor actually divides it.
+///
+/// ORDER OF OPERATIONS IS THE WHOLE OF IT, and getting it backwards is a
+/// plausible-looking wrong answer rather than an obvious one.
+/// `ArgusTaxProcessor._accrue` takes the Argus fee off the TOP - `fee = amount *
+/// argusFeeBps / 10000` - and only then splits what remains three ways by
+/// `creatorBps`, `burnBps` and `dividendBps`, which are themselves enforced to
+/// sum to 10,000. So creator's share of the TRADE is
+/// `tax x (1 - argusFee) x creatorBps`, not `tax x creatorBps`. With a 1% Argus
+/// fee the difference is only a hundredth of the tax, which is exactly why an
+/// error here would survive being eyeballed.
+///
+/// Returns null unless every part was read. A partial split would render as a
+/// breakdown that does not add up to the rate printed beside it.
+export function taxSplit(
+  taxBps: number | null,
+  creatorBps: number | null,
+  dividendBps: number | null,
+  burnBps: number | null,
+  argusFeeBps: number | null
+): {creator: number; dividends: number; burn: number; argus: number} | null {
+  if (
+    taxBps === null || creatorBps === null || dividendBps === null ||
+    burnBps === null || argusFeeBps === null
+  ) {
+    return null;
+  }
+  const argus = (taxBps * argusFeeBps) / 10_000;
+  const rest = taxBps - argus;
+  return {
+    creator: (rest * creatorBps) / 10_000,
+    dividends: (rest * dividendBps) / 10_000,
+    burn: (rest * burnBps) / 10_000,
+    argus,
   };
 }

@@ -240,64 +240,37 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
           stacked them as label-left / value-right instead; the width buys the
           real thing back, and puts the percentage directly above the end of the
           bar it belongs to. */}
-      <div className="mt-4 flex items-baseline justify-between text-[10px] uppercase tracking-[0.1em]">
-        <span className="text-muted">Market cap</span>
-        {/* The label changes with the state, because the number under it means
-            something different in each. Boarding 84% is progress; 100% under
-            "Ready to bond" is a finished curve waiting on a call; 100% under
-            "Left the curve" is a curve that is history. Only the first of the
-            three is boarding, and the word is reserved for it. The board card
-            uses these same two phrases in the same slot, so the hero and the
-            grid describe one token the same way. */}
-        <span className="text-gold">
-          {token.reason === "bondable"
-            ? "Ready to bond"
-            : token.reason === "bonded"
-              ? "Left the curve"
-              : "Boarding"}
-        </span>
-      </div>
-      <div className="mt-1 flex items-baseline justify-between text-[14px] tabular-nums text-bone">
-        <span>{formatCompactUsd(BigInt(token.marketCapUsdc6))}</span>
-        <span>{boarded}</span>
+      {/* THE LABELS ARE GONE, and with them the percentage and the bar.
+          A dollar figure under a crown is a market cap without being told, and
+          "LEFT THE CURVE" next to a bar pinned at 100% was three ways of saying
+          one thing about a token that had already finished - on the single
+          smallest card on the page.
+
+          What is left is what pump.fun's own version carries: the art, the
+          ticker, the name, the number. The bar survives only where it still
+          means something, which is a king that is actually CLIMBING - there it
+          is the race, not a decoration.
+
+          The reason line stayed. It is the only thing separating "biggest above
+          the bar" from "largest on a board where nothing is on the curve", and
+          without it the crown is an assertion. */}
+      <div className="mt-4 text-[22px] leading-none tabular-nums text-bone">
+        {formatCompactUsd(BigInt(token.marketCapUsdc6))}
       </div>
 
-      {/* The shared .ark-bar, which is what design system 4.5 asks for: literally
-          one component in all three places. Its track is opaque, where the
-          bespoke bar this replaced tinted the track 25% gold over whatever the
-          card happened to be sitting on, so the fill-against-track ratio slid
-          with the painting: 5.81:1 over flat page, 4.53:1 over the hull's lit
-          passages. Opaque, it is fixed wherever the card lands - 6.13:1 in
-          dark, and 5.61:1 in light, where the track takes the hairline value
-          and the fill takes the light accent. The dark figure read 6.39:1 here
-          before; both were re-measured for the light theme and the recheck put
-          it at 6.13, so the number moved and the claim did not. The track is
-          `--bar-track` now rather than a literal, which is what makes the second
-          of those two figures exist at all.
+      {token.reason === "climbing" && (
+        <div className="mt-3">
+          <div className="flex items-baseline justify-between text-[10px] tabular-nums text-muted">
+            <span>Boarding</span>
+            <span>{boarded}</span>
+          </div>
+          <div aria-hidden="true" className="ark-bar mt-1.5">
+            <i style={{width: `${fill}%`}} />
+          </div>
+        </div>
+      )}
 
-          Still aria-hidden. It is decoration over a number written beside it,
-          inside a link whose own label already carries that number, so it has no
-          role of its own to announce twice. */}
-      <div aria-hidden="true" className="ark-bar mt-2">
-        <i style={{width: `${fill}%`}} />
-      </div>
-
-      {/* The card's claim, stated once. Everything above says which token holds
-          the crown and nothing says why it does, and a reader arriving from
-          pump.fun will assume the answer is "it is the biggest one still
-          climbing" - which, since the rule became a market-cap floor, is now
-          exactly what it is.
-
-          It used to read "Closest to graduating", and that line had to go with
-          the rule it described: under a floor the crown goes to the biggest
-          token above the bar, which is frequently NOT the one nearest the line.
-          The phrase survives as the Board's sort option, where it is still true
-          of what that sort does.
-
-          It CHANGES with the reason, because on a board where everything has
-          graduated the crown really is held by the biggest outright, and there
-          is no curve left for it to be on. */}
-      <p className="mt-2 text-[11px] leading-none text-muted">
+      <p className="mt-3 text-[11px] leading-none text-muted">
         {token.reason === "climbing"
           ? "Biggest on the curve"
           : token.reason === "bondable"

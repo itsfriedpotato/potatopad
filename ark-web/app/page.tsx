@@ -8,6 +8,7 @@ import {boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {hasRenderableLogo, logoMonogram, logoTint} from "@/lib/logo";
 import {pct} from "@/lib/fees";
+import {launchAge, readLaunchDates} from "@/lib/launchDates";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
 /// The two rules the card/list switch hangs off, and the script that applies the
@@ -197,7 +198,115 @@ function CardArt({
   );
 }
 
-function TokenCard({token}: {token: BoardEntry}) {
+/// Every Argus launch quotes in USDC. Named rather than inlined so the card's
+/// corner badge and anything else that states the quote asset cannot drift
+/// apart, and so the day a second quote exists there is one place that is
+/// obviously wrong rather than a string to hunt for.
+const QUOTE_SYMBOL = "USDC";
+
+/// The tax breakdown, as rows, ordered by size so the biggest destination is
+/// read first.
+///
+/// A destination that gets NOTHING is dropped rather than shown as 0%. Most
+/// launches allocate everything to the creator, so the honest panel for those
+/// is two lines, and four lines of which two say 0% would suggest the token has
+/// dividends and a burn that simply happen to be empty today - they are fixed at
+/// launch and cannot become non-empty.
+///
+/// The Argus fee is last and stays even when small, because it is the one line
+/// a reader might otherwise suspect we had left out.
+function taxSplitRows(split: NonNullable<BoardEntry["taxSplitBps"]>) {
+  const share = (bps: number) => `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
+  return [
+    {label: "Creator", bps: split.creator},
+    {label: "Dividends", bps: split.dividends},
+    {label: "Burn", bps: split.burn},
+  ]
+    .filter((r) => r.bps > 0)
+    .sort((a, b) => b.bps - a.bps)
+    .concat(split.argus > 0 ? [{label: "Argus", bps: split.argus}] : [])
+    .map((r) => ({label: r.label, value: share(r.bps)}));
+}
+
+/// The same breakdown as a sentence, for a screen reader.
+///
+/// A hover panel is invisible to anyone not using a pointer, so without this the
+/// split would be sighted-mouse-users-only. Empty string when unread, so the
+/// sentence beside it just ends.
+function taxSplitSpoken(split: BoardEntry["taxSplitBps"]): string {
+  if (!split) return "";
+  const rows = taxSplitRows(split);
+  if (rows.length === 0) return "";
+  return `Split: ${rows.map((r) => `${r.value} ${r.label.toLowerCase()}`).join(", ")}.`;
+}
+
+/// The tax rates, with where they go on hover.
+///
+/// ONE COMPONENT FOR THE CARD AND THE LIST, because they had already drifted:
+/// the card read "1% buy / 1% sell" and the row read "1% / 1%", for the same two
+/// numbers off the same read. Now they cannot.
+///
+/// "1%/1%" without the words. Two rates in a fixed order under a Tax label are
+/// buy then sell wherever they appear, and the long form was wide enough to be
+/// the only figure on a card that could not sit beside another.
+///
+/// The panel is CSS-only and opens on hover of this element alone - `group/tax`
+/// rather than the card's own group, which covers the whole card and would open
+/// it from anywhere on the tile. It opens UPWARD: on the card this is the last
+/// row and the article clips its overflow, so downward would be cut off at the
+/// border.
+///
+/// Hover is not the only way to get it. The rates carry an sr-only sentence
+/// with the same split, because a hover panel is invisible to anyone not using
+/// a pointer, and that includes every touch device.
+function TaxWithSplit({
+  buyBps,
+  sellBps,
+  split,
+  className = "",
+  align = "left",
+}: {
+  buyBps: number | null;
+  sellBps: number | null;
+  split: BoardEntry["taxSplitBps"];
+  className?: string;
+  align?: "left" | "right";
+}) {
+  // Not read is not zero. A board printing a rate it could not ask for is
+  // making a claim it cannot support, so the cell says nothing instead.
+  if (buyBps === null || sellBps === null) return <span className="text-muted">-</span>;
+
+  return (
+    <span className={`group/tax relative inline-block ${split ? "cursor-help" : ""} ${className}`}>
+      <span className="whitespace-nowrap tabular-nums">
+        {pct(buyBps)}
+        <span className="text-muted">/</span>
+        {pct(sellBps)}
+      </span>
+      <span className="sr-only"> buy and sell tax. {taxSplitSpoken(split)}</span>
+      {split && (
+        <span
+          role="presentation"
+          className={[
+            "pointer-events-none absolute bottom-full z-20 mb-1.5 block w-max min-w-[132px]",
+            "rounded border border-line bg-page/95 p-2 text-left opacity-0 shadow-lg",
+            "backdrop-blur-[2px] transition-opacity duration-100 group-hover/tax:opacity-100",
+            align === "right" ? "right-0" : "left-0",
+          ].join(" ")}
+        >
+          {taxSplitRows(split).map((r) => (
+            <span key={r.label} className="flex justify-between gap-3 text-[10px] leading-[1.7]">
+              <span className="font-normal text-muted">{r.label}</span>
+              <span className="tabular-nums text-bone">{r.value}</span>
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
   const {address, name, symbol: ticker, graduated, logo} = token;
   const stage = launchStage(token);
   const bps = token.boardingBps ?? 0;
@@ -241,18 +350,32 @@ function TokenCard({token}: {token: BoardEntry}) {
         <CardArt logo={logo} ticker={ticker} address={address} fillPct={fillPct} spoken={spoken} />
 
         <div className="p-4 lg:p-5">
-          <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
-            <span className="sr-only">{name}, </span>${ticker}
-          </h3>
-          {/* THE PAIR, and it is always this pair: every Argus launch opens
-              against USDC - the Portal checks it at setMainPool and the token
-              refuses any other pool before graduation - so this costs no read.
-              Worth printing because on Arc the quote asset is also the gas
-              token, so "what am I paying with" and "what is this priced in"
-              have one answer. */}
-          <p className="mt-1.5 truncate text-[11px] leading-none tracking-[0.06em] text-muted">
-            {ticker} <span className="text-muted/60">/</span> USDC
-          </p>
+          {/* TICKER LEFT, QUOTE RIGHT. The pair used to be spelled out under
+              the ticker as "ARCASH / USDC", which spent a whole line repeating
+              the ticker directly beneath itself and left the token's actual
+              NAME nowhere on the card - it was in an sr-only span, so only a
+              screen reader ever got it.
+
+              Splitting them fixes both. The quote asset becomes a badge in the
+              corner, which is also what makes a DIFFERENT quote legible: every
+              Argus launch opens against USDC today, so a card whose corner says
+              anything else is the one worth noticing, and a reader scanning a
+              grid sees that in the same place on every card. */}
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
+              ${ticker}
+            </h3>
+            <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[9px] uppercase leading-none tracking-[0.08em] text-muted">
+              {QUOTE_SYMBOL}
+            </span>
+          </div>
+          {/* THE NAME. Not the pair - see above. Hidden when it is the same
+              word as the ticker, which is common enough that printing it would
+              put "ARCASH" directly under "$ARCASH" on a good share of the
+              board. */}
+          {name && name !== ticker ? (
+            <p className="mt-1.5 truncate text-[11px] leading-none text-muted">{name}</p>
+          ) : null}
 
           <div className="mt-4 flex flex-wrap gap-x-3 gap-y-2">
             <div className="grow">
@@ -272,13 +395,20 @@ function TokenCard({token}: {token: BoardEntry}) {
                 rather than "0%", because a board that prints a rate it did not
                 read is making a claim it cannot support. */}
             {token.buyTaxBps !== null && token.sellTaxBps !== null && (
-              <div className="basis-full">
-                <div className="text-[10px] text-muted">Tax</div>
-                <div className="mt-1 whitespace-nowrap text-[13px] font-medium tabular-nums text-bone">
-                  {pct(token.buyTaxBps)} buy
-                  <span className="mx-1.5 text-muted">/</span>
-                  {pct(token.sellTaxBps)} sell
+              <div className="relative basis-full">
+                {/* The age sits on this row rather than getting one of its own:
+                    it is the least important thing on the card and the Tax label
+                    left the whole right half of its line empty. */}
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[10px] text-muted">Tax</span>
+                  {age && <span className="text-[10px] tabular-nums text-muted/70">{age}</span>}
                 </div>
+                <TaxWithSplit
+                  buyBps={token.buyTaxBps}
+                  sellBps={token.sellTaxBps}
+                  split={token.taxSplitBps}
+                  className="mt-1 text-[13px] font-medium text-bone"
+                />
               </div>
             )}
           </div>
@@ -358,10 +488,17 @@ function TokenListRow({
           opposite things to somebody deciding whether to buy, and a table is
           exactly where a reader scans a column expecting every cell to be the
           same kind of claim. */}
-      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
-        {token.buyTaxBps !== null && token.sellTaxBps !== null
-          ? `${pct(token.buyTaxBps)} / ${pct(token.sellTaxBps)}`
-          : "-"}
+      {/* SAME COMPONENT AS THE CARD. The two used to format this cell
+          separately and had already drifted once - the card said "1% buy / 1%
+          sell" while this said "1% / 1%" - and only one of them was ever going
+          to gain the breakdown. */}
+      <td className="relative whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
+        <TaxWithSplit
+          buyBps={token.buyTaxBps}
+          sellBps={token.sellTaxBps}
+          split={token.taxSplitBps}
+          align="right"
+        />
       </td>
       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
         {/* The column holds three kinds of value, which is why its header says
@@ -405,7 +542,13 @@ const toRow = (t: BoardEntry, i: number, buys: LastTrades | null): BoardRow => (
 
 /// The board had no metadata of its own, so its tab read plainly "Argus" while
 /// every other page named itself. It is the page people keep open.
-export const metadata = {title: "Board"};
+///
+/// ABSOLUTE, and it has to be. The root layout's `%s - Argus` template does not
+/// apply to metadata declared in its OWN route segment, and app/page.tsx is that
+/// segment - so `title: "Board"` here rendered a tab reading exactly "Board",
+/// while /docs and /stats picked the template up correctly as child segments.
+/// Caught on the deployed page, not in the build: nothing type-checks a title.
+export const metadata = {title: {absolute: "Board - Argus"}};
 
 export default async function BoardPage() {
   // Read the Portal, do not invent. This page used to serve ten hardcoded
@@ -431,6 +574,14 @@ export default async function BoardPage() {
   const buys = entries.length > 0 ? await readLastTrades(entries) : null;
   const tradeText = (t: BoardEntry): string | null =>
     buys === null ? null : lastTradeLabel(buys.byPool.get(t.pool.toLowerCase()), buys);
+
+  // Creation dates, for the age in each card's corner. Beside the last-trade
+  // walk rather than inside it: different event, different contract, and this
+  // one is answered from a process-level cache after the first render. A token
+  // it could not date renders no age at all - see lib/launchDates.ts.
+  const created = entries.length > 0 ? await readLaunchDates() : new Map();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ageOf = (t: BoardEntry) => launchAge(created.get(t.address.toLowerCase()), nowSec);
 
   const live = entries.map((t, i) => toRow(t, i, buys));
   const king = pickKing(entries);
@@ -633,7 +784,7 @@ export default async function BoardPage() {
             cards={Object.fromEntries(
               entries.map((t) => [
                 t.address,
-                <TokenCard key={t.address} token={t} />,
+                <TokenCard key={t.address} token={t} age={ageOf(t)} />,
               ])
             )}
             listRows={Object.fromEntries(
