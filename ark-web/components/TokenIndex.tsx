@@ -423,6 +423,55 @@ function LivePrice({value, quote}: {value: string; quote: LiveQuote | undefined}
   );
 }
 
+/// Copy a row's contract address.
+///
+/// A BUTTON, NOT PART OF THE ROW LINK. The whole token cell is an anchor to the
+/// token's page, and an anchor inside an anchor is invalid markup that browsers
+/// resolve by guessing. So this sits outside it in the same cell, and stops the
+/// click from reaching the row.
+///
+/// It says what happened. A copy control that looks identical before and after
+/// leaves the reader to test it by pasting somewhere, so the icon swaps to a
+/// tick for a second and the accessible name changes with it.
+function CopyCell({address}: {address: string}) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(false), 1_200);
+    return () => clearTimeout(t);
+  }, [done]);
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void navigator.clipboard.writeText(address).then(
+          () => setDone(true),
+          () => setDone(false)
+        );
+      }}
+      aria-label={done ? "Contract address copied" : `Copy contract address ${address}`}
+      title={address}
+      className="shrink-0 rounded p-1 text-muted/40 opacity-0 transition
+        hover:text-gold-hi focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2
+        focus-visible:outline-offset-1 focus-visible:outline-gold-hi group-hover/row:opacity-100"
+    >
+      {done ? (
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 8.5l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : (
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M10.5 3.5A1.5 1.5 0 009 2H3.5A1.5 1.5 0 002 3.5V9a1.5 1.5 0 001.5 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
 export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("marketCap");
@@ -534,6 +583,22 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
   // an out-of-range page impossible to render at all. Never write this back
   // into state; `page` stays the raw intent.
   const current = Math.min(page, pageCount);
+  /// Symbols claimed by more than one token in the WHOLE index, not just this
+  /// page. Computed over `rows` deliberately: a second $USDC three pages away is
+  /// exactly the case the address is there to expose, and scoping this to the
+  /// visible page would hide the collision on both of them whenever they did not
+  /// happen to be shown together.
+  ///
+  /// Case-folded, because "usdc" and "USDC" are the same claim to a reader.
+  const duplicateSymbols = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const r of rows) {
+      const k = (r.symbol || "?").toLowerCase();
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+    return new Set([...seen].filter(([, n]) => n > 1).map(([k]) => k));
+  }, [rows]);
+
   const start = (current - 1) * PAGE_SIZE;
   const pageRows = visible.slice(start, start + PAGE_SIZE);
 
@@ -702,7 +767,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
         // page 201px of document overflow at a 320px viewport. Anything
         // absolutely positioned that is added to a right-hand column of this
         // table would do the same. Measured on both pages.
-        <div className="relative mt-6 overflow-x-auto rounded-[8px] border border-line">
+        <div className="relative mt-6 overflow-x-auto rounded-[8px] border border-line bg-card">
           {/* 800: the long-standing 720 floor plus an allowance for the seventh
               column, 24h volume, at roughly the width of the numeric columns
               beside it. An allowance, not a measurement.
@@ -722,6 +787,17 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
               {sortLabel.toLowerCase()}, page {current} of {pageCount}
             </caption>
             <thead>
+              {/* THE TABLE HAS A GROUND NOW. It used to sit directly on --page with only
+                a hairline border, so the whole block read as unbounded text and the
+                border was doing all the work of saying "this is one object" - which
+                a 1px line at this contrast cannot.
+
+                bg-card is the same surface every card on the board stands on, so
+                the table now belongs to the same set rather than being the one
+                region of the site drawn straight onto the page. The header keeps
+                --surface-2, which is DARKER than card in dark and lighter in light:
+                either way it recedes from the rows, which is what a header should
+                do when the rows are the content. */}
               <tr className="border-b border-line bg-[var(--surface-2)] text-[11px] uppercase tracking-[0.08em] text-muted">
                 <th scope="col" className="px-4 py-3 text-right font-medium w-[56px]">#</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
@@ -735,7 +811,6 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                     is empty for most rows, so it must not push itself between
                     the two numbers people actually came to read. */}
                 <th scope="col" className="px-4 py-3 text-right font-medium">24h volume</th>
-                <th scope="col" className="px-4 py-3 text-left font-medium">DEX</th>
               </tr>
             </thead>
             {/* The row hover was `bg-[#1B1E24]/60`, and the Tailwind opacity
@@ -750,12 +825,13 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                 a stuck row. */}
             <tbody>
               {pageRows.map((r, i) => (
-                <tr key={r.address} className="border-b border-line/60 last:border-0 hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)]">
+                <tr key={r.address} className="group/row border-b border-line/60 last:border-0 hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)]">
                   {/* Rank across the whole sorted list, not within the page. A
                       second page restarting at 1 would make the column
                       meaningless and the sort look broken. */}
                   <td className="px-4 py-3 text-right tabular-nums text-muted/70">{start + i + 1}</td>
                   <td className="px-4 py-3">
+                    <div className="flex items-center gap-1">
                     {/* Internal route, so no target/rel: those would open a new tab on
                         every row click. The explorer link the table used to carry now
                         lives in the detail page header. */}
@@ -779,31 +855,67 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                           disc and hand the impostors a matching set. The
                           `|| "?"` only matches the label beside it; TokenAvatar
                           already falls back to "?" on an empty symbol. */}
-                      <TokenAvatar
-                        src={r.image ?? null}
-                        symbol={r.symbol || "?"}
-                        address={r.address}
-                        size={28}
-                      />
+                      {/* THE VENUE RIDES ON THE AVATAR NOW. It had a column of
+                          its own reading "Uniswap v3" on every single row - a
+                          full column width to say the same four characters 534
+                          times. As a corner badge it costs nothing and still
+                          distinguishes the row that is NOT Uniswap v3 on the day
+                          one exists, which is the only day the field matters.
+                          The pool link and the exact fee tier survive in the
+                          title, and on the token's own page. */}
+                      <span className="relative shrink-0">
+                        <TokenAvatar
+                          src={r.image ?? null}
+                          symbol={r.symbol || "?"}
+                          address={r.address}
+                          size={28}
+                        />
+                        <span
+                          title={`Uniswap v3 pool ${r.pool}, ${(r.fee / 10_000).toFixed(r.fee % 10_000 === 0 ? 0 : 2)}% fee`}
+                          className="absolute -bottom-0.5 -right-0.5 rounded-[3px] border border-line bg-page px-1 text-[7px] font-medium uppercase leading-[1.5] tracking-[0.04em] text-muted"
+                        >
+                          V3
+                        </span>
+                      </span>
                       <span className="flex min-w-0 items-baseline gap-2">
                         <span className="font-medium text-bone group-hover:text-gold-hi">{r.symbol || "?"}</span>
                         <span className="truncate max-w-[180px] text-[12px] text-muted">{r.name}</span>
                       </span>
-                      {/* The address is the only thing on this row that cannot
-                          be faked, and without it the table is a symbol-spoofing
-                          surface. Twenty rows call themselves USDC, two of them
-                          in the visible top ten on the 2026-08-29 index, and by
-                          construction NONE of them can be the real one, however
-                          many there are on the day you read this: 0x3600 is the
-                          quote side of every pool here, so it is never itself
-                          an indexed token. A token calling
-                          itself USDC with the name "USD Coin" would otherwise be
-                          indistinguishable from the chain's own gas token on a
-                          page titled "Arc tokens". */}
-                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted/45">
-                        {r.address.slice(0, 6)}...{r.address.slice(-4)}
-                      </span>
+                      {/* THE ADDRESS MOVED TO HOVER, AND NOT ENTIRELY.
+                          It used to sit on every row, and it was not decoration:
+                          it is the only thing here that cannot be faked. Twenty
+                          rows call themselves USDC, two of them in the visible
+                          top ten on the 2026-08-29 index, and by construction
+                          none of them is the chain's own USDC - 0x3600 is the
+                          quote side of every pool here, so it is never itself an
+                          indexed token.
+
+                          Hiding it behind a pointer would have given that
+                          defence away exactly when it is needed, which is while
+                          someone is SCANNING. So it is hidden only where the
+                          symbol is unambiguous: a symbol that appears more than
+                          once in this index keeps its address visible on every
+                          one of its rows, permanently. The clean 500-odd rows
+                          get the room back; the dozen that are actually
+                          confusable keep the thing that tells them apart. */}
+                      {duplicateSymbols.has((r.symbol || "?").toLowerCase()) ? (
+                        <span
+                          title={r.address}
+                          className="ml-auto shrink-0 text-[11px] tabular-nums text-gold/70"
+                        >
+                          {r.address.slice(0, 6)}...{r.address.slice(-4)}
+                        </span>
+                      ) : (
+                        <span
+                          title={r.address}
+                          className="ml-auto shrink-0 text-[11px] tabular-nums text-muted/0 transition-colors group-hover/row:text-muted/60"
+                        >
+                          {r.address.slice(0, 6)}...{r.address.slice(-4)}
+                        </span>
+                      )}
                     </a>
+                    <CopyCell address={r.address} />
+                    </div>
                   </td>
                   {/* The live cell. The value itself is already merged into
                       `r` above; this only decides whether it arrived recently
@@ -874,18 +986,6 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                       The cell also carries the pool link, which is what keeps
                       it from being the dead weight fee was: fee told you
                       nothing and went nowhere. */}
-                  <td className="px-4 py-3">
-                    <a
-                      href={`https://arc-scan.org/address/${r.pool}`}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      title={`Uniswap v3 pool ${r.pool}, ${(r.fee / 10_000).toFixed(r.fee % 10_000 === 0 ? 0 : 2)}% fee`}
-                      className="whitespace-nowrap text-[12px] text-muted hover:text-gold-hi
-                        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
-                    >
-                      Uniswap v3
-                    </a>
-                  </td>
                 </tr>
               ))}
             </tbody>
