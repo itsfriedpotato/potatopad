@@ -348,8 +348,8 @@
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "        uint256 qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;\n        uint256 tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;\n\n        bool selling;",
-    "        uint256 qn = c.quote6;\n        uint256 tn = c.token18;\n        t;\n\n        bool selling;"
+    "        qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;\n        tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;\n    }",
+    "        qn = c.quote6;\n        tn = c.token18;\n        t;\n    }"
    ]
   ],
   "mustFail": [
@@ -564,7 +564,7 @@
  {
   "id": "MS9",
   "contract": "HookedNettingTest",
-  "matchTest": "test_V7|test_V3",
+  "matchTest": "test_V7_theSwapCapBinds|test_V3",
   "why": "🔴 THE SANDWICH CAP REMOVED. The netting swap becomes unbounded relative to pool depth, which is the F-1 class the client named: a protocol swap of a size an observer can compute, triggered by a permissionless entry point.",
   "edits": [
    [
@@ -574,7 +574,7 @@
    ]
   ],
   "mustFail": [
-   "test_V7_theSwapCapBindsCarriesAndIsSharedAcrossOneBlock"
+   "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
   ],
   "mustPass": [
    "test_V3_oneCrankMakesAtMostOneNettingSwap"

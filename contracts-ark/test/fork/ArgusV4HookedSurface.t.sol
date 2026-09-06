@@ -1026,15 +1026,28 @@ contract HookedReentrancyTest is HookedLineBase {
         );
     }
 
-    /// @notice A netting swap attempted while somebody else holds the unlock is
-    ///         DISCLOSED rather than reverting the whole crank.
-    /// @dev This is the nested-unlock case, driven for real: an attacker unlocks
-    ///      the PoolManager and calls `distribute()` from inside their own
-    ///      callback. The splitter's `unlock` cannot nest, so the netting swap
-    ///      fails - and every bucket is still paid, at the un-netted ratio, which
-    ///      is the property that matters. A crank that reverted here would let
-    ///      anyone holding the unlock freeze every payout.
-    function test_X3_aNestedUnlockDisclosesTheFailedSwapAndPaysEveryBucket() public {
+    /// @notice 🔴 A NETTING SWAP ATTEMPTED WHILE SOMEBODY ELSE HOLDS THE UNLOCK
+    ///         IS DISCLOSED, TAKES NOTHING, AND DOES NOT DENY THE BLOCK.
+    ///
+    /// @dev THIS TEST ASSERTED THE OPPOSITE UNTIL THE F-1 FIX, AND THE OLD
+    ///      ASSERTION WAS THE DEFECT WRITTEN DOWN AS A VIRTUE. It used to read:
+    ///
+    ///          assertGt(treasury.balance, treasuryBefore, "the nested unlock jammed the treasury's payout");
+    ///          assertGt(creator.balance,  creatorBefore,  "the nested unlock jammed the creator's payout");
+    ///
+    ///      i.e. it required a jammed crank to pay out at the un-netted ratio,
+    ///      and it passed. `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-1 then measured
+    ///      what that payout actually was: the treasury's in-kind 10% taken off
+    ///      a token leg that has no claimant, re-taken every crank, 91.99% of
+    ///      the leg in 24 blocks. The liveness property this test was written
+    ///      for was the right property; it was not the only one, and asserting
+    ///      it this way pinned the leak in place.
+    ///
+    ///      WHAT IT ASSERTS NOW IS STRICTLY MORE: the crank still does not
+    ///      revert, the failure is still disclosed, AND nothing moves - no
+    ///      treasury cut, no creator payout, no budget spent - and the block is
+    ///      still available to an honest cranker standing behind the jammer.
+    function test_X3_aNestedUnlockDisclosesTheFailedSwapAndTakesNOTHING() public {
         Launched memory L = _launchWith(500, [uint16(2500), 2500, 2500, 2500], true);
         PoolKey memory k = _key(L);
         bool z = _buyIsZeroForOne(L);
@@ -1052,8 +1065,13 @@ contract HookedReentrancyTest is HookedLineBase {
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
-        assertGt(treasury.balance, treasuryBefore, "the nested unlock jammed the treasury's payout");
-        assertGt(creator.balance, creatorBefore, "the nested unlock jammed the creator's payout");
+
+        // 🔴 THE F-1 INVARIANT: NOTHING IS TAKEN FROM A DISTRIBUTION THAT DID
+        // NOT COMPLETE. Equality, not an inequality - a jammed crank moves no
+        // value at all, in either direction, to either named address.
+        assertEq(treasury.balance, treasuryBefore, "a jammed crank still paid the treasury");
+        assertEq(creator.balance, creatorBefore, "a jammed crank still paid the creator");
+        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "a jammed crank spent the block's swap budget");
 
         bytes32 sig = keccak256("NettingSwapFailed(bool,uint256)");
         bool disclosed;
@@ -1062,24 +1080,25 @@ contract HookedReentrancyTest is HookedLineBase {
         }
         assertTrue(disclosed, "the netting swap failed silently inside a nested unlock");
 
-        // AND THE NEXT CRANK, FROM OUTSIDE ANY UNLOCK, NETS NORMALLY.
-        //
-        // 🔴 NEW REVENUE IS TRADED FIRST, AND THAT IS NOT A CONVENIENCE. A crank
-        // whose swap failed still PAYS EVERY BUCKET, at the un-netted ratio - so
-        // there is nothing left over to retry, and a "the next crank nets"
-        // assertion with no new revenue asserts that a correct contract does
-        // something it must not. The first version of this test did exactly that
-        // and failed for that reason.
-        assertTrue(_netsAgainAfterNewRevenue(L), "the netting never recovered once the unlock was free");
+        // 🔴 AND THE JAMMER DOES NOT GET THE BLOCK. An honest crank standing
+        // behind them, in the SAME block and outside any unlock, nets in full -
+        // which is the property `AuditV4SplitLocker.test_A3` showed was absent
+        // when `_applyCap` spent the budget before the swap it was about to
+        // fail. Without this, the jam is a complete denial rather than a
+        // no-op.
+        assertTrue(_netsInTheSameBlock(L), "the jammer denied the block to an honest crank");
     }
 
-    /// @dev Split out for the 0.8.24 stack limit.
-    function _netsAgainAfterNewRevenue(Launched memory L) internal returns (bool netted) {
-        bool z = _buyIsZeroForOne(L);
-        HookedSwapper s2 = _newSwapper(L, 60_000_000, 0);
-        s2.swap(_key(L), z, -int256(50_000_000), _limit(z));
-
-        vm.roll(block.number + 1);
+    /// @dev Cranks in the SAME block as the jam, with NO new revenue, and reports
+    ///      whether the netting swap ran.
+    ///
+    ///      🔴 NO NEW REVENUE, AND THAT IS THE POINT. This helper's predecessor
+    ///      traded fresh revenue in first, because a jammed crank used to pay
+    ///      every bucket out at the un-netted ratio and leave nothing behind to
+    ///      retry. Post-fix the arrivals are all still there, unaccounted, so a
+    ///      crank with no new revenue MUST net - and if it does not, the jam
+    ///      stranded the money rather than carrying it.
+    function _netsInTheSameBlock(Launched memory L) internal returns (bool netted) {
         vm.recordLogs();
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -1088,6 +1107,7 @@ contract HookedReentrancyTest is HookedLineBase {
             if (logs[i].emitter == L.splitter && logs[i].topics[0] == nSig) netted = true;
         }
     }
+
 
     function test_X4_collectAndDistributeAreBothGuarded() public {
         Launched memory L = _launch(500);

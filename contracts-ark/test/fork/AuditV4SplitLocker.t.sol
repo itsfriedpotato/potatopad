@@ -120,22 +120,46 @@ contract AuditNettingSuppressionTest is HookedLineBase {
         assertGt(honest.nettedCranks, 0, "CONTROL: the honest run never netted, so this proves nothing");
         assertEq(jam.nettedCranks, 0, "the jam did not suppress the netting swap");
 
-        // THE DEFECT: the treasury keeps taking 10% of a leg nobody is paid out
-        // of, so the token leg is consumed without ever reaching the creator.
-        assertGt(
-            jam.treasuryToken18,
-            honest.treasuryToken18,
-            "the jam did not move more of the token leg to the treasury"
-        );
-        assertLt(jam.creatorQuote6, honest.creatorQuote6, "the jam did not cost the creator");
-        emit log_named_uint(
-            "creator loss, ppm of honest ",
-            (honest.creatorQuote6 - jam.creatorQuote6) * 1_000_000 / honest.creatorQuote6
-        );
+        // 🔴🔴 THIS ASSERTION IS INVERTED FROM THE ONE THE AUDIT SHIPPED, AND
+        // THE INVERSION IS THE ACCEPTANCE TEST. The audit wrote, verbatim:
+        //
+        //     // THE DEFECT: the treasury keeps taking 10% of a leg nobody is paid out
+        //     // of, so the token leg is consumed without ever reaching the creator.
+        //     assertGt(
+        //         jam.treasuryToken18,
+        //         honest.treasuryToken18,
+        //         "the jam did not move more of the token leg to the treasury"
+        //     );
+        //
+        // That is a correct measurement of the DEFECTIVE contract and it can
+        // only ever pass on one. A reproduction test asserts the defect is
+        // PRESENT; the fix makes it ABSENT; so it must go red, and it does -
+        // `jam.treasuryToken18` measured 4,917,870,836,598,758,435,878,441
+        // (91.99% of the leg) before the fix and 0 after it. Nothing here is
+        // weakened: `assertEq(_, 0)` is strictly stronger than the `assertGt`
+        // it replaces, the two rows below are new, and
+        // `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` §2 records both instruments
+        // run against the PRE-FIX source, where all three go red.
+        assertEq(jam.treasuryToken18, 0, "a jammed crank still moved token to the treasury");
+        assertEq(jam.treasuryQuote6, 0, "a jammed crank still moved quote to the treasury");
+        assertEq(jam.creatorQuote6, 0, "a jammed crank paid the creator at the un-netted ratio");
+
+        // AND NOTHING WAS CONSUMED. The whole token leg is still at the
+        // splitter, to the wei, after 24 jammed blocks - so the jam is a denial
+        // of the jammer's OWN call and not a transfer.
+        assertEq(jam.splitterTokenLeft18, arrived, "the jam consumed part of the token leg");
         emit log_named_uint(
             "token leg consumed by jam, ppm of arrived",
             (arrived - jam.splitterTokenLeft18) * 1_000_000 / arrived
         );
+
+        // AND IT IS ALL STILL PAYABLE. One honest crank after the jam stops
+        // distributes what 24 jammed blocks could not touch, which is the
+        // property that makes "carried" mean carried rather than stranded.
+        vm.roll(block.number + 8);
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        assertGt(creator.balance, 0, "the carried leg never reached the creator afterwards");
+        assertGt(IERC20(L.token).balanceOf(treasury), 0, "the treasury was never paid afterwards");
     }
 
     /// @notice The same suppression on a FOUR-WAY launch, where the token leg
@@ -176,30 +200,42 @@ contract AuditNettingSuppressionTest is HookedLineBase {
         uint256 g = gasleft();
         j.jam(L.splitter);
         emit log_named_uint("gas for one jam", g - gasleft());
-        assertEq(sp.swapBudgetRemainingPpm(), 0, "the jammed crank did not spend the budget");
 
-        // AND THE DEFENDER, CRANKING SECOND IN THE SAME BLOCK, GETS NO SWAP.
+        // 🔴🔴 BOTH ASSERTIONS BELOW ARE INVERTED FROM THE ONES THE AUDIT
+        // SHIPPED, FOR THE SAME REASON AS `test_A1`. The audit wrote, verbatim:
+        //
+        //     assertEq(sp.swapBudgetRemainingPpm(), 0, "the jammed crank did not spend the budget");
+        //
+        //     // AND THE DEFENDER, CRANKING SECOND IN THE SAME BLOCK, GETS NO SWAP.
+        //     ...
+        //         assertFalse(
+        //             logs[i].emitter == L.splitter && logs[i].topics[0] == nSig,
+        //             "the honest crank recovered the block - the denial is only a race"
+        //         );
+        //
+        // and both passed, correctly, on the defective contract. `_applyCap`
+        // spent the block's whole budget BEFORE the swap it was about to fail,
+        // which is what made the denial complete rather than a race. The budget
+        // is now committed by `_commitCap`, reached only after a swap returns,
+        // so a jam costs the block nothing and the defender behind it wins.
+        // Measured: budget 0 -> 5,000, gas per jam 165,066 -> 64,437.
+        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the jammed crank spent the block's budget");
+
+        // AND THE DEFENDER, CRANKING SECOND IN THE SAME BLOCK, GETS THE SWAP.
         vm.recordLogs();
         sp.distribute();
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        bool recovered;
         for (uint256 i; i < logs.length; ++i) {
-            assertFalse(
-                logs[i].emitter == L.splitter && logs[i].topics[0] == nSig,
-                "the honest crank recovered the block - the denial is only a race"
-            );
+            if (logs[i].emitter == L.splitter && logs[i].topics[0] == nSig) recovered = true;
         }
+        assertTrue(recovered, "the jam denied the block to the honest crank behind it");
 
-        // CONTROL: with no jam, a crank in a fresh block DOES net.
-        vm.roll(block.number + 1);
-        vm.recordLogs();
-        sp.distribute();
-        Vm.Log[] memory l2 = vm.getRecordedLogs();
-        bool netted;
-        for (uint256 i; i < l2.length; ++i) {
-            if (l2[i].emitter == L.splitter && l2[i].topics[0] == nSig) netted = true;
-        }
-        assertTrue(netted, "CONTROL FAILED: an unjammed crank did not net either");
+        // CONTROL: the swap that just ran is what spent the budget, so the
+        // zero-cost jam above is a measurement of the jam and not of an
+        // already-empty budget.
+        assertEq(sp.swapBudgetRemainingPpm(), 0, "CONTROL: the honest crank did not spend the budget either");
     }
 }
 
