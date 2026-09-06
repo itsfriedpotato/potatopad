@@ -849,7 +849,7 @@ export function AdvancedChart({
       {/* Explicit height. autosize:true measures this box, and a box with no
           height of its own measures zero. */}
       <div ref={containerRef} className="h-[420px] w-full sm:h-[480px]" />
-      <p className="mt-3 text-[11px] leading-relaxed text-muted/70">
+      <p className="mt-3 text-[11px] leading-relaxed text-muted">
         Candles are built from Uniswap v3 Swap events on Arc. Every price is one the pool actually
         printed. Buckets with no trades are left as gaps rather than filled, so a flat stretch
         means quiet rather than steady.

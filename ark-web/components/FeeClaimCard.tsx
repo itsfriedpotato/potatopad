@@ -770,14 +770,14 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         {/* Only when it says something. pendingNote is empty in the healthy
             state now, and an empty <p> still occupies its own margin. */}
         {pendingNote(v) && (
-          <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">{pendingNote(v)}</p>
+          <p className="mt-2.5 text-[10px] leading-relaxed text-muted">{pendingNote(v)}</p>
         )}
         {v.pendingKnown && v.pendingTokenRaw18 > 0n && (
           // The token leg, in one line. "Burned" carries what the paragraph here
           // used to spell out - a burn pays nobody, and the supply it removes is
           // worth the same to every holder - and "rather than paid out" keeps
           // the part a reader cannot infer from the verb.
-          <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
+          <p className="mt-2 text-[10px] leading-relaxed text-muted">
             Plus{" "}
             {Number(formatUnits(v.pendingTokenRaw18, 18)).toLocaleString("en-US", {
               maximumFractionDigits: 2,
@@ -803,7 +803,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             <Row label="Creator" value={figures.parkedCreator} />
             <Row label="Treasury" value={figures.parkedTreasury} />
           </div>
-          <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">
+          <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
             A collect could not pay these directly, so they wait here. Only the wallet they belong
             to can withdraw them.
           </p>
@@ -859,7 +859,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             that case. The healthy zero says nothing, because it no longer
             renders. */}
         {yoursNote({yoursNative18, isCreator, who: short(account)}) && (
-          <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
+          <p className="mt-2 text-[10px] leading-relaxed text-muted">
             {yoursNote({yoursNative18, isCreator, who: short(account)})}
           </p>
         )}
@@ -906,7 +906,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         // The permissionless crank, labelled so a visitor understands what they
         // are doing. Nothing here pays them; they are pushing somebody else's
         // fees out of the pool and paying the gas to do it.
-        <p className="mt-3 text-[10px] leading-relaxed text-muted/60">
+        <p className="mt-3 text-[10px] leading-relaxed text-muted">
           Anyone can run this. It pays the creator and the treasury, not you, and you cover the gas.
         </p>
       )}

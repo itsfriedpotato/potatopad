@@ -139,7 +139,7 @@ export default function TokensPage() {
               them is dropped - but four stacked grey paragraphs pushed the
               table itself below the fold, and a caveat nobody scrolls past is
               not doing its job either. */}
-          <p className="mt-3 text-[12px] text-muted/70">
+          <p className="mt-3 text-[12px] text-muted">
             {all.length.toLocaleString("en-US")}
             {index.totalPriced ? ` of ${index.totalPriced.toLocaleString("en-US")}` : ""} priced
             tokens{" · "}
@@ -150,12 +150,12 @@ export default function TokensPage() {
           </p>
 
           <details className="group mt-2">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12px] text-muted/60 hover:text-bone
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12px] text-muted hover:text-bone
                                 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi">
               <span className="transition-transform group-open:rotate-90">›</span>
               Why a token might be missing
             </summary>
-            <ul className="mt-2 max-w-[78ch] list-disc space-y-1.5 pl-5 text-[12px] leading-relaxed text-muted/60">
+            <ul className="mt-2 max-w-[78ch] list-disc space-y-1.5 pl-5 text-[12px] leading-relaxed text-muted">
               <li>
                 Pools holding under {floorLabel} of USDC are left out. A cap priced off an empty
                 pool is fabricated, and sorted by size those land at the top: the unfiltered run led

@@ -133,7 +133,7 @@ function Stat({
       {/* A SECOND line rather than a longer first one. The two qualify the
           figure in different currencies - a share of supply and a price - and
           run together with a separator they read as one compound fact. */}
-      {note2 ? <p className="mt-0.5 break-words text-[12px] tabular-nums text-muted/70">{note2}</p> : null}
+      {note2 ? <p className="mt-0.5 break-words text-[12px] tabular-nums text-muted">{note2}</p> : null}
     </div>
   );
 }
@@ -818,7 +818,7 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
               }`}
             >
               {stats.map((s) => (
-                <Stat key={s.label} label={s.label} value={s.value} note={s.note} />
+                <Stat key={s.label} label={s.label} value={s.value} note={s.note} note2={s.note2} />
               ))}
             </div>
 

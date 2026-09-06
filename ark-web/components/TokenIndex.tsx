@@ -442,7 +442,7 @@ function LivePrice({value, quote}: {value: string; quote: LiveQuote | undefined}
 /// A dash, never a zero, when the series could not support the claim. "0.00%"
 /// says the price did not move; a dash says nobody looked.
 function Change24h({pct}: {pct: number | null}) {
-  if (pct === null) return <span className="text-muted/40">-</span>;
+  if (pct === null) return <span className="text-muted">-</span>;
   const up = pct >= 0;
   return (
     <span className={up ? "text-gain" : "text-loss"}>
@@ -700,7 +700,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
             }}
             placeholder="Symbol, name, or address"
             className="w-[240px] rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
-              placeholder:text-muted/50
+              placeholder:text-muted
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
           />
         </label>
@@ -742,7 +742,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
           since the index pass has no live quote at all, and its row is still the
           index's figure. Saying the table is live as of a block would claim
           every row had been checked at it. */}
-      <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[12px] text-muted/70">
+      <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[12px] text-muted">
         <span
           aria-hidden
           className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -806,7 +806,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
           the exact kind of confident prose this codebase keeps getting wrong.
           "Show any volume" is true whatever the window turns out to be. */}
       {sort === "volume24h" && (
-        <p className="mt-3 text-[12px] text-muted/70">
+        <p className="mt-3 text-[12px] text-muted">
           {volumeStats.measured
             ? `${volumeStats.traded.toLocaleString("en-US")} of ${rows.length.toLocaleString(
                 "en-US"
@@ -906,7 +906,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                   {/* Rank across the whole sorted list, not within the page. A
                       second page restarting at 1 would make the column
                       meaningless and the sort look broken. */}
-                  <td className="px-4 py-3 text-right tabular-nums text-muted/70">{start + i + 1}</td>
+                  <td className="px-4 py-3 text-right tabular-nums text-muted">{start + i + 1}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
                     {/* Internal route, so no target/rel: those would open a new tab on
@@ -978,14 +978,14 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                       {duplicateSymbols.has((r.symbol || "?").toLowerCase()) ? (
                         <span
                           title={r.address}
-                          className="ml-auto shrink-0 text-[11px] tabular-nums text-gold/70"
+                          className="ml-auto shrink-0 text-[11px] tabular-nums text-gold"
                         >
                           {r.address.slice(0, 6)}...{r.address.slice(-4)}
                         </span>
                       ) : (
                         <span
                           title={r.address}
-                          className="ml-auto shrink-0 text-[11px] tabular-nums text-muted/0 transition-colors group-hover/row:text-muted/60"
+                          className="ml-auto shrink-0 text-[11px] tabular-nums text-muted/0 transition-colors group-hover/row:text-muted"
                         >
                           {r.address.slice(0, 6)}...{r.address.slice(-4)}
                         </span>
@@ -1051,7 +1051,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                         n/a
                       </span>
                     ) : BigInt(r.volume24hUsdc6) === 0n ? (
-                      <span className="text-muted/40">$0</span>
+                      <span className="text-muted">$0</span>
                     ) : (
                       <span className="text-muted">{formatCompactUsd(BigInt(r.volume24hUsdc6))}</span>
                     )}
@@ -1085,7 +1085,7 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
           {/* The true total is stated, never implied by the last page number.
               A pager over a silently truncated list is the worst of both: "page
               6 of 6" reads as the end of the chain when it is the end of a cap. */}
-          <p className="text-[12px] text-muted/70">
+          <p className="text-[12px] text-muted">
             {rows.length.toLocaleString("en-US")} tokens
             {visible.length !== rows.length
               ? `, ${visible.length.toLocaleString("en-US")} matching`

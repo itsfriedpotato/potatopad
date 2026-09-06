@@ -532,7 +532,7 @@ export function TradePanel({
               <span className="text-bone">{outSymbol}</span>
             </p>
           ) : (
-            <p className="text-[13px] text-muted/70">
+            <p className="text-[13px] text-muted">
               {state === undefined
                 ? "Reading the pool..."
                 : state === null
@@ -602,12 +602,12 @@ export function TradePanel({
             Balance {showHeld(spendable, inDecimals)} {buying ? "USDC" : symbol}
             {/* "on Arc", always. A wallet holding USDC on four other chains
                 reads this line as a contradiction otherwise. */}
-            <span className="text-muted/70"> on Arc</span>
+            <span className="text-muted"> on Arc</span>
             {buying && spendable > 0n ? (
               // Stated because it is surprising and specific to this chain:
               // USDC is what gas is paid in, so "max" cannot mean the whole
               // balance or the swap cannot pay for itself.
-              <span className="text-muted/70">
+              <span className="text-muted">
                 {" "}
                 &middot; {formatUnits(GAS_BUFFER_USDC6, 6)} held for gas
               </span>

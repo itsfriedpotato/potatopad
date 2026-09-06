@@ -91,7 +91,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
           <WalletProvider>
             <Nav />
             {children}
-            {/* `text-muted`, not `text-muted/70`. At 70% over the page ground
+            {/* `text-muted`, not `text-muted`. At 70% over the page ground
                 this composites to about (113,113,111) and measures 3.80:1, under
                 the 4.5:1 floor - and a footer is the one place on a site where
                 the text is most often the thing somebody is squinting to read.

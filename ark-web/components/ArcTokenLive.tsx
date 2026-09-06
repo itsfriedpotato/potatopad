@@ -241,7 +241,7 @@ export function LiveTokenPrice({
       <p className="mt-1.5 text-[30px] leading-none tabular-nums text-bone">
         {formatTokenPrice(price)}
       </p>
-      <p className="mt-2 flex items-center justify-end gap-1.5 text-[11px] text-muted/70">
+      <p className="mt-2 flex items-center justify-end gap-1.5 text-[11px] text-muted">
         <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[f.kind]}`} />
         <span title={FRESHNESS_SENTENCE[f.kind]}>
           block {block.toLocaleString("en-US")}

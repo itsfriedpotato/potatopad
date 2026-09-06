@@ -251,9 +251,9 @@ export function ChartCursor({
         aria-live="polite"
         className="mb-2 flex min-h-[18px] items-baseline justify-between gap-3 text-[11px] tabular-nums"
       >
-        <span className={`min-w-0 flex-1 truncate ${inHole ? "text-muted" : "text-muted/80"}`}>
+        <span className={`min-w-0 flex-1 truncate ${inHole ? "text-muted" : "text-muted"}`}>
           {inHole ? "No trade here" : mark.at}
-          <span className="ml-2 text-muted/60">{state}</span>
+          <span className="ml-2 text-muted">{state}</span>
         </span>
         {/* Words, not a dash. A dash in the money slot reads as a value that
             failed to load; the words say the thing that is true, which is that

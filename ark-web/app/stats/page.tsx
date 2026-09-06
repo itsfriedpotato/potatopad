@@ -141,7 +141,7 @@ function DailyChart({
 
       {/* Ends only. A label under every bar is unreadable at this width, and the
           two that matter are where the window starts and where it stops. */}
-      <div className="mt-2 flex justify-between text-[10px] tabular-nums text-muted/70">
+      <div className="mt-2 flex justify-between text-[10px] tabular-nums text-muted">
         <span>{day(daily[0].dayStartSec)}</span>
         <span>{day(daily[daily.length - 1].dayStartSec)}</span>
       </div>

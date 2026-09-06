@@ -526,7 +526,7 @@ export function BoardControls({
               <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
                 {/* The true total, stated. A reader should never have to infer how
                     many tokens exist from the number on the last page button. */}
-                <p className="text-[12px] text-muted/70">
+                <p className="text-[12px] text-muted">
                   {visible.length.toLocaleString("en-US")} tokens
                   {" · "}showing {(start + 1).toLocaleString("en-US")}-
                   {(start + pageRows.length).toLocaleString("en-US")}
@@ -538,7 +538,7 @@ export function BoardControls({
                   </PagerButton>
                   {pageWindow(current, pageCount).map((n, i) =>
                     n === null ? (
-                      <span key={`gap-${i}`} aria-hidden="true" className="px-1 text-[12px] text-muted/50">
+                      <span key={`gap-${i}`} aria-hidden="true" className="px-1 text-[12px] text-muted">
                         ...
                       </span>
                     ) : (

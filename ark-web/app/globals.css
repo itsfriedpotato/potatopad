@@ -67,10 +67,43 @@
   --gold-rgb:    167 139 250;
   --gold-hi-rgb: 221 214 254;
   --gold-lo-rgb: 124 58 237;
-  --gold-on-rgb: 46 16 101;
-  --bone-rgb:    177 177 169;
+  /* INK ON THE VIOLET BUTTON, and it is near-black rather than a dark violet
+     for a reason that is not aesthetic.
+
+     It was #2E1065 on #A78BFA: 5.60:1, which passes AA and was reported as
+     genuinely hard to read. Both are violets, so they separate almost entirely
+     by LIGHTNESS - there is no hue difference doing any work - and that is the
+     pair that collapses first for anyone whose colour vision compresses the
+     blue-violet end. A ratio can pass while the thing it is measuring is the
+     only cue available.
+
+     #0D0D12 on the same ground measures 7.12:1, and it is achromatic ink on a
+     chromatic ground, so nothing about it depends on telling two violets apart.
+
+     It also makes the two themes symmetric: light already runs white on
+     #6D28D9 at 7.10:1, which is the same shape of pair at the same contrast.
+     Dark was the outlier, not the rule. */
+  --gold-on-rgb: 13 13 18;
+  /* LIFTED, and the dark theme was the one that needed it.
+     Measured on `card`, which is where most text on this site actually sits and
+     is the tighter of the two grounds in dark:
+
+       bone   177,177,169  ->  211,210,205    6.67:1  ->  9.51:1
+       muted  154,153,148  ->  182,181,176    5.04:1  ->  7.01:1
+
+     Both passed AA before and both read as dim, which is the gap between a
+     ratio clearing 4.5 and text being comfortable at 10-12px. The report was
+     that light mode looked fine and dark did not, and the numbers agree rather
+     than contradict: light `bone` was already 14.07:1 on card while dark's was
+     6.67:1. The two themes were never actually matched on these two tokens, so
+     this is dark catching up rather than a new direction.
+
+     cream is untouched at 12.06:1. The ladder is now 12.06 / 9.51 / 7.01 with
+     real space between the rungs, and none of it is white on black - these are
+     warm greys and the accent stays violet. */
+  --bone-rgb:    211 210 205;
   --cream-rgb:   237 235 227;
-  --muted-rgb:   154 153 148;
+  --muted-rgb:   182 181 176;
   --gain-rgb:    127 176 105;
   --loss-rgb:    229 139 114;
 
@@ -168,9 +201,12 @@
      future edit to the dark set cannot drag light along silently. */
   --gold-lo-rgb: 124 58 237;
   --gold-on-rgb: 255 255 255;
+  /* Light needed almost nothing: `bone` was already 14.07:1 on card, which is
+     why this theme did not read as dim. Only `muted` moves, 6.73 -> 7.74, so
+     the two themes land on the same rung for the same token. */
   --bone-rgb:    43 43 49;
   --cream-rgb:   22 22 26;
-  --muted-rgb:   91 91 99;
+  --muted-rgb:   82 82 90;
   --gain-rgb:    47 125 50;
   --loss-rgb:    179 64 42;
 

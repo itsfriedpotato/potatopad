@@ -337,7 +337,7 @@ function NotIndexed({address, index}: {address: string; index: Index | null}) {
             token: the index is a periodic scan of Uniswap v3 pools quoted in USDC, and a real
             token can sit outside it for several ordinary reasons.
           </p>
-          <ul className="mt-4 max-w-[78ch] list-disc space-y-1.5 pl-5 text-[13px] leading-relaxed text-muted/70">
+          <ul className="mt-4 max-w-[78ch] list-disc space-y-1.5 pl-5 text-[13px] leading-relaxed text-muted">
             <li>
               Its pool holds less than {floor}, which is the floor. A cap priced off an empty pool
               is fabricated, so those are left out.
@@ -630,7 +630,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
                     collapses whitespace but cannot invent a break point, so 400
                     characters of solid text arrives intact and would otherwise
                     set the width of the card. */}
-                <p className="mt-4 break-words text-[13px] leading-relaxed text-bone/90">
+                <p className="mt-4 break-words text-[13px] leading-relaxed text-bone">
                   {description}
                 </p>
                 <p className="mt-4 text-[12px] text-muted">
@@ -655,7 +655,7 @@ export default async function ArcTokenPage({params}: {params: Promise<{address: 
               stamp in the header carries the same claim in two words; this is
               where it is spelled out, next to the only control that looks like
               it might act on the reader's money. */}
-          <p className="mt-4 text-[12px] leading-relaxed text-muted/70">
+          <p className="mt-4 text-[12px] leading-relaxed text-muted">
             Indexed from the chain. Argus did not launch this token, does not hold its keys and
             has not reviewed it.
           </p>

@@ -445,7 +445,7 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
               the last thing on the card, which is the right weight for the
               least important thing on it. */}
           {age && (
-            <p className="mt-3 text-right text-[10px] tabular-nums leading-none text-muted/70">
+            <p className="mt-3 text-right text-[10px] tabular-nums leading-none text-muted">
               {age}
             </p>
           )}

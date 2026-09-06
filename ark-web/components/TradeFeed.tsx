@@ -152,7 +152,7 @@ export function TradeFeed({token, symbol}: {token: string; symbol: string}) {
                       {short(t.trader)}
                     </a>
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums text-muted/70">
+                  <td className="px-2 py-2 text-right tabular-nums text-muted">
                     <a
                       href={`https://arc-scan.org/tx/${t.txHash}`}
                       target="_blank"
@@ -169,7 +169,7 @@ export function TradeFeed({token, symbol}: {token: string; symbol: string}) {
         </div>
       )}
 
-      <p className="mt-4 text-[10px] leading-relaxed text-muted/60">
+      <p className="mt-4 text-[10px] leading-relaxed text-muted">
         {/* The trader is the swap's RECIPIENT. For anything routed through
             SwapRouter02 the sender is the router, so showing that would print
             one identical address on every row. */}

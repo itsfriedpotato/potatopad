@@ -105,7 +105,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
           {/* Named, because the wait is real and unexplained waiting reads as a
               hang. Arc has no indexer, so this walks Transfer logs and then asks
               the chain for every balance rather than trusting a replay. */}
-          <p className="mt-1.5 max-w-[52ch] text-[11px] leading-relaxed text-muted/60">
+          <p className="mt-1.5 max-w-[52ch] text-[11px] leading-relaxed text-muted">
             Arc has no indexer, so this reads every holder&apos;s balance directly. It
             usually takes about ten seconds.
           </p>
@@ -162,7 +162,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
               <tbody>
                 {state.holders.map((h, i) => (
                   <tr key={h.address} className="border-t border-line/60">
-                    <td className="px-2 py-2 tabular-nums text-muted/60">{i + 1}</td>
+                    <td className="px-2 py-2 tabular-nums text-muted">{i + 1}</td>
                     <td className="px-2 py-2">
                       <a
                         href={`https://arc-scan.org/address/${h.address}`}
@@ -176,7 +176,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
                           every percentage below stop adding up to anything a
                           reader could check. */}
                       {h.isPool && (
-                        <span className="ml-2 rounded-[3px] border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-[0.08em] text-muted/70">
+                        <span className="ml-2 rounded-[3px] border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-[0.08em] text-muted">
                           Pool
                         </span>
                       )}
@@ -190,7 +190,7 @@ export function HolderTable({token, symbol}: {token: string; symbol: string}) {
             </table>
           </div>
 
-          <p className="mt-4 text-[10px] leading-relaxed text-muted/60">
+          <p className="mt-4 text-[10px] leading-relaxed text-muted">
             Balances are read live from the chain, so each figure is exact. The list is
             built from recent transfers, so it accounts for{" "}
             <span className="text-muted">{(state.accountedBps / 100).toFixed(1)}%</span> of

@@ -824,7 +824,7 @@ export default function CreatePage() {
             <span className="text-muted/40">/</span>
             <span className="text-gold">{(10_000 - terms.lockerTreasuryBps) / 100}%</span> to
             creators
-            <span className="text-[11px] text-muted/60">
+            <span className="text-[11px] text-muted">
               on locked LP fees, fixed at launch
               {terms.confirmed ? "" : " (recorded, not reachable right now)"}
             </span>
@@ -974,7 +974,7 @@ export default function CreatePage() {
                     irreversible thing on this screen. At the tail of a three-line
                     paragraph it read as filler, which is the one way a permanence
                     warning must not read. */}
-                <p className="mt-1.5 text-[11px] leading-relaxed text-muted/60">
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
                   Written into the token at launch and{" "}
                   <span className="text-muted">cannot be changed afterwards.</span>
                 </p>
@@ -1376,7 +1376,7 @@ const FOCUS =
 
 const inputClass =
   "w-full rounded-[6px] border border-line bg-page px-3 py-2.5 text-[15px] text-bone " +
-  "placeholder:text-muted/50 focus:border-gold focus:outline-none transition-colors";
+  "placeholder:text-muted focus:border-gold focus:outline-none transition-colors";
 
 const ghostBtn =
   "rounded-[5px] border border-line bg-card px-3 py-1.5 text-[12px] text-bone " +
