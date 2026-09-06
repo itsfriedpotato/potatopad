@@ -10,25 +10,36 @@ so no hand reconciliation with `feat/v4-hooked-line` is owed.
 
 ---
 
-## 0. WHAT THIS IS
+## 0. WHAT THIS IS — AND THE TWO WORDS THAT ARE NOT THE SAME
 
-F-1 and F-2 are closed. Both were design-level and both changed the shape of `_net` and of the cap,
-which is why the audit said merging first would mean merging code that has to be rewritten.
+| finding | status | honest one-line |
+|---|---|---|
+| **F-1** 🔴 Critical | **CLOSED** | The jam takes nothing, spends no budget, denies no block. Measured: 91.99% → **0**, token leg intact to the wei. |
+| **F-2** 🔴 High | **BOUNDED, NOT CLOSED** | Break-even moves k=2 → k=12 and the arbitrage the market must supply drops ~9×. **It bounds the attacker's RATE, not their TOTAL** — §3 has the measurement that proves no time-based bound can do more. |
+| F-3 🟠 | **QUANTIFIED, NOT FIXED** | Client decision in §4, with the curve — and a correction to the audit's 35%. |
+| F-4, F-5 🟠 | closed | Both instruments replaced with ones that go red first. |
+| F-6, F-8, F-9 🟡/⚪ | closed | F-6 is **worse than the audit could show**: the uncapped swap really does run. |
+| F-7 🟡 | closed | The audit's replacement adopted — and corrected, because it carried the same defect. |
 
-F-1 took **three attempts**, and the two failed ones are the most useful thing in this document,
-because in both cases the fix *looked* complete and a pre-existing test proved it was not. F-2 is
-closed on the axis the audit named — cumulative volume against one displacement — and the report
-says plainly what that bound does **not** buy, because this branch measured that too.
+🔴 **F-2 IS THE ONE TO READ CAREFULLY, AND I AM NOT CALLING IT CLOSED.** The fix bounds exactly the
+axis the audit named — cumulative volume against one displacement — and materially raises the cost.
+But `test_M4` on this branch spaces the campaign's cranks up to 1,024 blocks apart and the attacker's
+P&L is **byte-identical**, because a fork has no arbitrage. Against an attacker who can hold a
+displacement indefinitely at zero cost, no time-based bound helps and this one does not either. Its
+value is measured in how much arbitrage the market must supply to kill the campaign (~43 bps of quote
+depth per block → under 5), not in an absolute ceiling. **Whether that clears the deploy gate is the
+client's call, and §3 gives the numbers to make it with.** An absolute bound needs an oracle, and the
+hook that could observe one is frozen and audited.
 
-Four other findings are fixed (F-6, F-8, F-9, and F-7's script), two instruments that could not fail
-are replaced (F-4, F-5), and F-3 is quantified for a client decision — with a correction to the
-audit's own number.
+F-1 took **three attempts**, and the two failed ones are the most useful thing in this document:
+in both cases the fix *looked* complete, its own headline test went green, and a different test
+proved it was not.
 
 | | audit baseline | here |
 |---|---|---|
 | unit | 576 | **576** |
-| fork | 481 (462 + the audit's 19) | **496** (481 + 8 acceptance + 8 measurement, −1 renamed) |
-| mutants | 31/31 | **41 cases**, 10 new |
+| fork | 481 (462 + the audit's 19) | **496** (481 + 7 acceptance + 8 measurement) |
+| mutants | 31/31 | **41/41**, 10 new, restore clean |
 | census | 0 violations | **0 violations**, pins unchanged (14 contracts / 41 untested) |
 | `make verify` | exit 0 | **exit 0** |
 
@@ -341,13 +352,23 @@ left unmodified — they are good measurements — and `test_R3`/`test_R4` are t
 
 ## 6. F-6, F-7, F-8, F-9
 
-**F-6 — closed, not disclosed.** `_capPlan`'s two early returns disabled the cap *and* spent no
-budget, so "the manipulation bound is `SWAP_CAP_PPM` and nothing else" carried an unstated
-precondition. The cap's denominator is depth; with no denominator there is no bound to enforce, so
-the swap is now **refused** rather than run unbounded. `test_R5` asserts it, and asserts the thing
-that makes F-6 matter *once F-1 is fixed*: an unbounded swap in that state does not merely go
-unbounded, it **fails** — and a failed netting now processes nothing, so attempting it would turn
-every crank into a permanent no-op there. Refusing it up front keeps the crank paying out.
+**F-6 — closed, and it is worse than the audit could show.** `_capPlan`'s two early returns disabled
+the cap *and* spent no budget, so "the manipulation bound is `SWAP_CAP_PPM` and nothing else" carried
+an unstated precondition. The cap's denominator is depth; with no denominator there is no bound to
+enforce, so the swap is now **refused** rather than run unbounded.
+
+🔴 **The audit reported "I could not make it move value". It can.** The audit probed the branch in
+its `test_G1` state — the price run down to `MIN_TICK` — where the token leg's quote value truncates
+to zero, so `amountIn` comes out 0 with or without the cap and the branch is unobservable. In the
+`test_G2` state instead (price parked *below* the single-sided range with the pool still alive) and
+with a **burn-heavy allocation** so the crank BUYS with a real quote leg, mutant `MR7` makes
+`test_R5` fail with *"an UNCAPPED netting swap ran with no in-range liquidity to bound it"* — an
+actual unbounded protocol swap, executed. The precondition was not academic.
+
+`test_R5` also asserts the thing that makes F-6 matter *once F-1 is fixed*: an unbounded swap in that
+state does not merely go unbounded, it **fails** — and a failed netting now processes nothing, so
+attempting it would turn every crank there into a permanent no-op. Refusing it up front keeps the fee
+stream alive.
 
 **F-7 — the audit's replacement adopted, and corrected.** `prove-frozen-bytecode.sh` now forwards to
 `audit-frozen-bytecode.sh` (kept as a file because the reports cite it by name). Its hook half was
@@ -361,9 +382,16 @@ written to fix F-7, and precisely the poisoned-artifact window the audit's own �
 `forge build` of the current tree is now the first thing it does.
 
 **F-8 — measured, not reported.** `_deliverPrincipal` parked the locker's *returned* residue. It now
-measures consumption as a balance delta. `test_R6` reaches it with `vm.mockCall` — the audit could
-not — by making the locker claim it returned `type(uint128).max` on both legs, and asserts the
-splitter stays solvent on both and that the next crank still runs.
+measures consumption as a balance delta, `before − after`, with the residue derived. `test_R6`
+reaches it — the audit could not — with a `LyingLocker` that **takes the principal** and then reports
+it returned `type(uint128).max` of both legs, installed by repointing the splitter's `locker` storage
+slot (located by scanning, and the scan asserted to have found it). Under mutant `MR8` it reads
+`INSOLVENT on the quote leg: 0 < 1258344` — the permanent freeze the audit predicted.
+
+⚠️ **Its first version used `vm.mockCall` and could not fail.** A mock *replaces* the call, so the
+locker never consumed anything, parking the whole offer was the correct answer, and the measured and
+reported paths agreed — `MR8` survived. A mock cannot express "takes the money and says it gave it
+back"; only a contract that actually pulls can.
 
 🔴 **My first version of this fix was wrong in the expensive direction and a pre-existing test caught
 it.** I measured `after − before`, which is ~zero because the locker *pulls* — so nothing was ever
@@ -433,6 +461,34 @@ so the two branches need no hand reconciliation.
   it is the number the window's honest margin rests on and it deserves a second pool before deploy.
 - **C-24 applies to every quote figure here**, unchanged: the `0x3600` native-move primitive is a
   shim under fork.
+
+---
+
+## 8b. THE INSTRUMENTS THIS REWORK BROKE, AND WHAT CAUGHT THEM
+
+Recorded because it is the pattern, not a confession: **every defect in this rework's own work was
+caught by a test, never by review**, and four of the six were caught by tests that already existed.
+
+| # | the defect | in | caught by |
+|---|---|---|---|
+| 1 | taxed the unclaimed leg *before* shrinking it — the whole partial-fill bleed survived | the F-1 fix | `test_Q3`, pre-existing |
+| 2 | keyed the unclaimed-leg carry on swap DIRECTION — the dust regime survived, decaying 0.9/crank | the F-1 fix | `test_R2`, new |
+| 3 | measured `after − before` for the locker residue — **89.9% of revenue recirculating** | the F-8 fix | `test_Q2`, pre-existing |
+| 4 | the arb actor divided by `SCALE` and never traded — a byte-identical P&L read as "a market changes nothing" | `test_M5`, new | its own "did the price move" control |
+| 5 | measured F-3 at `taxBps = 500`, so the attacker's own tax inflated the pot and a **dump** read as +142% | `test_M8`, new | the sign of the result being incoherent |
+| 6 | reached F-8 with `vm.mockCall`, which replaces the call so nothing is consumed | `test_R6`, new | mutant `MR8` |
+| 7 | reached F-6 in a state where `amountIn` is 0 either way | `test_R5`, new | mutant `MR7` |
+
+Two more were latent in the *existing* suite and only surfaced because the fix moved the code:
+`MS4` went weak on a second tax-computation site, and `MS10` went weak because `test_V8`'s allocation
+made the property unobservable once the unclaimed-leg fix repaired the token leg.
+
+⚠️ **The mutation harness is not deterministic against a live RPC.** Run 4 reported `MH9` and `MR10`
+weak; run 5, on identical code, reported **41/41**. Both of run 4's reports said the *mustPass* test
+also went non-green, which is the signature of a run that did not complete rather than a test that
+did not fire — and `MR10` was then verified by hand to kill `test_V4` (`real delta: 180642`) with
+`test_V3` green. `MH9` was green in run 3 on identical code. **A single red from this harness against
+a live endpoint should be re-run before it is believed; a single green should not.**
 
 ---
 
