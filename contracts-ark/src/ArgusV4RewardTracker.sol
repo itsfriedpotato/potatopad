@@ -19,11 +19,19 @@ interface IERC20Decimals {
 /// @notice Pro-rata holder rewards for ONE `ArgusV4LaunchToken`, in either the
 ///         quote asset or the token itself.
 ///
-/// @dev PORTED FROM {ArgusDividendTracker}, WHICH IS LIVE AND AUDITED, WITH FOUR
+/// @dev PORTED FROM {ArgusDividendTracker}, WHICH IS LIVE AND AUDITED, WITH FIVE
 ///      DELIBERATE DEPARTURES. Each is a place the v3 contract cannot be copied
 ///      verbatim without being wrong on a v4 venue, and each is named so a
 ///      reviewer can check the list against the code instead of diffing 900
 ///      lines.
+///
+///      THE COUNT WAS FOUR AND THE CODE ALWAYS HAD FIVE. P-5 is declared forty
+///      lines below the block that holds P-1..P-4, on {PAYOUT_GAS_STIPEND}'s
+///      absence, and cross-referenced three more times. A reviewer who trusted
+///      the number stopped at P-4 and never reached the departure that DELETED
+///      A GUARD. Pinned by `test_R1_theDeparturesAreFiveAndTheHeaderSaysFive`,
+///      which counts `P-N` declarations in this file and fails if the header's
+///      number and the code's disagree - in either direction.
 ///
 ///      ------------------------------------------------------------------
 ///      P-1  THE PAYOUT IS AN ERC-20 TRANSFER, NEVER A NATIVE SEND, AND THAT
@@ -89,21 +97,45 @@ interface IERC20Decimals {
 ///      not be one; see {isExcluded}.
 ///
 ///      ------------------------------------------------------------------
-///      P-4  `strandedSince` IS CLEARED ON EVERY SUCCESSFUL PAYOUT.
+///      P-4  `strandedSince` IS CLEARED AFTER A PAYOUT SUCCEEDS, AND ONLY THEN.
 ///      ------------------------------------------------------------------
 ///      `ARC_V4_NOTES.md` §4 blocked this port on a finding against the v3
-///      tracker: `strandedSince` is written only inside `reclaimStranded` and
+///      tracker: `strandedSince` was written only inside `reclaimStranded` and
 ///      cleared only inside its success branch, so a holder that failed one
-///      probe and was then paid in full by any other route keeps a live marker
-///      and loses its whole {STRANDED_GRACE} window - the NEXT failure
-///      redistributes immediately instead of starting a fresh month. Verified
-///      still live in `src/ArgusDividendTracker.sol` at this commit: the only
-///      writes are `:724` (clear, inside `reclaimStranded`) and `:737` (set), and
-///      `_withdrawFor`, `claim` and `claimTo` never touch it.
-///      Here every path that actually moves value calls {_clearStranded}.
-///      Pinned by `test_P4_aPaidHolderGetsAFreshGraceWindow`, whose mutant
-///      (delete the clear in {_pay}) goes red.
-///      The v3 contract is NOT changed by this file and still carries the defect.
+///      probe and was then paid in full by any other route kept a live marker
+///      and lost its whole {STRANDED_GRACE} window.
+///
+///      🔴 THIS SENTENCE USED TO CITE TWO LINE NUMBERS IN
+///      `ArgusDividendTracker.sol` AND SAY THAT CONTRACT "STILL CARRIES THE
+///      DEFECT". BOTH HALVES ARE NOW FALSE. `iRedFox/ArgusPad#6` (merge `9e803d8`) remediated that contract
+///      and moved the lines. NO LINE NUMBER INTO THAT FILE IS CITED HERE ANY
+///      MORE, deliberately: this file does not own it, a merge silently takes
+///      its version, and a citation into a file you do not own is a claim with
+///      an expiry date nobody is watching. The property, which is checkable
+///      without a line number: `ArgusDividendTracker._clearStranded` is now
+///      called from FIVE sites covering `claim`, `claimTo`, `_withdrawFor` and
+///      `reclaimStranded`.
+///
+///      THE STATEMENT THIS FILE MAKES ABOUT ITSELF, AND WHAT ENFORCES IT.
+///      The clear is ordered AFTER the external send in every one of the four
+///      paths that can perform one, so a payout that moves nothing writes
+///      nothing. That is stronger than "cleared on every successful payout",
+///      and it is the half the original wording did not promise: the original
+///      was satisfied by clearing BEFORE a send that does not revert, which is
+///      what {_payOrPark} did, and it silently erased the marker on a failure.
+///
+///      Two enforcement layers, both of which have been shown to fail on the
+///      defective code and pass on this one:
+///        - BEHAVIOURAL: `AuditP4.test_A1`/`test_A2`/`test_A4`/`test_A6`, with
+///          `test_A3` as the in-run control. All four go red when the clear is
+///          moved back before the send.
+///        - MECHANICAL: `tools/remediate-v4-token/ordering-census.mjs`, which
+///          decides from the AST whether each clear precedes or follows its
+///          send and whether every field committed before a non-reverting send
+///          is restored on the failure path. It is proven by
+///          `prove-ordering-census.mjs` on seven cases, including the real
+///          pre-remediation v3 tracker.
+///      Neither is a comment. `make census` runs the second one.
 contract ArgusV4RewardTracker is ReentrancyGuard {
     /// @notice Largest batch {distribute} will attempt.
     /// @dev A ceiling, not a target - same reasoning as
@@ -224,7 +256,13 @@ contract ArgusV4RewardTracker is ReentrancyGuard {
     mapping(address => uint256) public pending;
 
     /// @notice When {reclaimStranded} first proved `user` unpayable at full gas.
-    /// @dev Cleared by {_clearStranded} on every path that moves value - see P-4.
+    /// @dev Cleared by {_clearStranded} AFTER a send that actually succeeded, on
+    ///      every path that can send - see P-4. The ordering is the claim, not
+    ///      merely the presence of a clear: a clear placed before a send that
+    ///      parks on failure erases this marker on a payout that moved nothing,
+    ///      and that is what shipped. Enforced by `AuditP4` and by
+    ///      `ordering-census.mjs` RULE 1; NOT enforced by any set-equality scan,
+    ///      which is green in both directions.
     mapping(address => uint64) public strandedSince;
 
     mapping(address => uint256) private _share;
@@ -612,6 +650,16 @@ contract ArgusV4RewardTracker is ReentrancyGuard {
 
     /// @dev Settle, snapshot, ZERO, then move - and the order is load-bearing in
     ///      `IN_KIND` mode. See the note on {setShare}.
+    ///
+    ///      🔴 THE PARK BRANCH IS A HAND-WRITTEN ROLLBACK, AND IT MUST STAY
+    ///      COMPLETE. It restores `pending`, `totalPaid` and `accountedBalance`
+    ///      - exactly the three fields committed above the send. It once had to
+    ///      restore a fourth, `strandedSince`, and did not; the fix was to stop
+    ///      committing that field early rather than to lengthen this list.
+    ///      ANY NEW FIELD WRITTEN BETWEEN `pending[user] = 0` AND THE SEND MUST
+    ///      EITHER BE RESTORED HERE OR BE MOVED INSIDE THE SUCCESS BRANCH.
+    ///      `ordering-census.mjs` RULE 1 fails the build if it is neither, and
+    ///      its M3 case is precisely that mistake made on purpose.
     function _payOrPark(address user, address destination) internal returns (uint256 amount) {
         if (user == address(0)) return 0;
 
@@ -641,10 +689,19 @@ contract ArgusV4RewardTracker is ReentrancyGuard {
         return 0;
     }
 
-    /// @dev P-4. Every path that actually moves value clears the marker, so a
-    ///      holder that was once unpayable and has since been paid starts a fresh
-    ///      {STRANDED_GRACE} window on its next failure rather than being
-    ///      redistributed on the first one.
+    /// @dev P-4. CALL THIS AFTER THE SEND, NEVER BEFORE IT. Every caller does,
+    ///      and that is the property: a holder that was once unpayable and has
+    ///      since been paid starts a fresh {STRANDED_GRACE} window on its next
+    ///      failure, while a holder whose payout FAILED keeps the window it
+    ///      already had.
+    ///
+    ///      The two callers that revert on failure ({claim}, {claimTo}) would be
+    ///      safe either way, because the revert rolls the write back. They still
+    ///      clear after the send, and that uniformity is deliberate: {_payOrPark}
+    ///      IS {claim} with the revert replaced by a park, and that single edit
+    ///      is what turned a safe ordering into a money defect. Leaving the
+    ///      exception in place leaves the trap loaded for whoever makes that
+    ///      edit next.
     function _clearStranded(address user) internal {
         if (strandedSince[user] != 0) strandedSince[user] = 0;
     }

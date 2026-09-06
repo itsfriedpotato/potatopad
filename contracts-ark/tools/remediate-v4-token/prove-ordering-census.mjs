@@ -59,6 +59,17 @@ function census() {
 }
 
 // `edits` is [path, from, to][]; `from` === null means "replace whole file".
+// Fail FAST and LOUD on a stale backup rather than once per case. A leaked
+// `.mutbak` used to make every remaining case report "REFUSING", which reads
+// like five defects and is one stale file.
+for (const f of fs.readdirSync("src")) {
+  if (f.endsWith(".mutbak")) {
+    console.error(`\n*** STALE BACKUP src/${f} - a previous run did not restore.`);
+    console.error(`*** Compare it against the working file, then delete it. Refusing to run.\n`);
+    process.exit(3);
+  }
+}
+
 function apply(edits) {
   const backups = [];
   for (const [p] of edits) {
@@ -67,16 +78,25 @@ function apply(edits) {
     fs.copyFileSync(p, bak);
     backups.push([p, bak]);
   }
-  for (const [p, from, to] of edits) {
-    if (from === null) { fs.writeFileSync(p, to); continue; }
-    const s = fs.readFileSync(p, "utf8");
-    const n = s.split(from).length - 1;
-    if (n !== 1) throw new Error(`MUTANT NOT APPLIED to ${p}: anchor matched ${n} times, expected 1`);
-    fs.writeFileSync(p, s.replace(from, to));
-  }
-  return () => {
-    for (const [p, bak] of backups) { fs.copyFileSync(bak, p); fs.unlinkSync(bak); }
+  // Undo is defined BEFORE the first edit, and a failure to apply runs it.
+  // Without this an anchor that stops matching leaves a `.mutbak` behind, and
+  // every later case then refuses to start - one stale anchor took four cases
+  // down with it, which reads like four defects and is one.
+  const undo = () => {
+    for (const [p, bak] of backups) {
+      if (fs.existsSync(bak)) { fs.copyFileSync(bak, p); fs.unlinkSync(bak); }
+    }
   };
+  try {
+    for (const [p, from, to] of edits) {
+      if (from === null) { fs.writeFileSync(p, to); continue; }
+      const s = fs.readFileSync(p, "utf8");
+      const n = s.split(from).length - 1;
+      if (n !== 1) throw new Error(`MUTANT NOT APPLIED to ${p}: anchor matched ${n} times, expected 1`);
+      fs.writeFileSync(p, s.replace(from, to));
+    }
+  } catch (e) { undo(); throw e; }
+  return undo;
 }
 
 const v3PreRemediation = execFileSync("git",
@@ -110,7 +130,7 @@ const CASES = [
     id: "M3", expect: "RED", rule: 1, mustSay: "totalPaid is NOT restored",
     why: "A NEW payout function that commits a field before the send and forgets it on the park branch",
     edits: [[TRACKER,
-      `    /// @dev P-4. Every path that actually moves value clears the marker`,
+      `    function _clearStranded(address user) internal {`,
       `    /// @notice MUTANT M3 - a new payout surface with an incomplete park branch.
     function sweepTo(address user, address to) external nonReentrant returns (uint256 amount) {
         _settle(user);
@@ -130,7 +150,7 @@ const CASES = [
         return 0;
     }
 
-    /// @dev P-4. Every path that actually moves value clears the marker`]],
+    function _clearStranded(address user) internal {`]],
   },
   {
     id: "M4", expect: "GREEN",
@@ -150,7 +170,14 @@ const CASES = [
   },
 ];
 
-console.log("\nPROVING THE ORDERING CENSUS\n");
+// A PLAIN `forge build` STRIPS THE AST OUT OF EVERY ARTIFACT IT REWRITES, and
+// an incremental `--ast` build will not put it back for a source that has not
+// changed. The census would then silently see fewer contracts than exist -
+// which its `--expect-contracts` guard turns into a hard error rather than a
+// green run. One forced build here removes the ambiguity.
+console.log("\nPROVING THE ORDERING CENSUS");
+console.log("  (forcing a full --ast build first; a plain `forge build` strips ASTs)\n");
+execFileSync("forge", ["build", "--ast", "--force", "--skip", "test/**"], {stdio: "pipe"});
 let failures = 0;
 for (const c of CASES) {
   let restore = () => {};

@@ -21,6 +21,17 @@ const TOML = "foundry.toml";
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex").slice(0, 16);
 const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)]]);
 
+// Fail FAST and LOUD on a stale backup rather than once per case. A leaked
+// `.mutbak` used to make every remaining case report "REFUSING", which reads
+// like five defects and is one stale file.
+for (const f of fs.readdirSync("src")) {
+  if (f.endsWith(".mutbak")) {
+    console.error(`\n*** STALE BACKUP src/${f} - a previous run did not restore.`);
+    console.error(`*** Compare it against the working file, then delete it. Refusing to run.\n`);
+    process.exit(3);
+  }
+}
+
 function apply(edits) {
   const backups = [];
   for (const [p] of edits) {
@@ -28,13 +39,25 @@ function apply(edits) {
     if (fs.existsSync(bak)) throw new Error(`REFUSING: ${bak} exists`);
     fs.copyFileSync(p, bak); backups.push([p, bak]);
   }
-  for (const [p, from, to] of edits) {
-    const s = fs.readFileSync(p, "utf8");
-    const n = s.split(from).length - 1;
-    if (n !== 1) throw new Error(`MUTANT NOT APPLIED to ${p}: anchor matched ${n} times`);
-    fs.writeFileSync(p, s.replace(from, to));
-  }
-  return () => { for (const [p, bak] of backups) { fs.copyFileSync(bak, p); fs.unlinkSync(bak); } };
+  // Undo is defined BEFORE the first edit, and a failure to apply runs it.
+  // Without this an anchor that stops matching leaves a `.mutbak` behind, and
+  // every later case then refuses to start - one stale anchor took four cases
+  // down with it, which reads like four defects and is one.
+  const undo = () => {
+    for (const [p, bak] of backups) {
+      if (fs.existsSync(bak)) { fs.copyFileSync(bak, p); fs.unlinkSync(bak); }
+    }
+  };
+  try {
+    for (const [p, from, to] of edits) {
+      if (from === null) { fs.writeFileSync(p, to); continue; }
+      const s = fs.readFileSync(p, "utf8");
+      const n = s.split(from).length - 1;
+      if (n !== 1) throw new Error(`MUTANT NOT APPLIED to ${p}: anchor matched ${n} times, expected 1`);
+      fs.writeFileSync(p, s.replace(from, to));
+    }
+  } catch (e) { undo(); throw e; }
+  return undo;
 }
 
 function runTests(matchContract) {
@@ -73,7 +96,7 @@ const CASES = [
     id: "M3", contract: "RemediateExternalSurface",
     why: "EV5's shape: a NEW external payout function is added to the tracker",
     edits: [[TRACKER,
-      `    /// @dev P-4. Every path that actually moves value clears the marker`,
+      `    function _clearStranded(address user) internal {`,
       `    function sweepTo(address user, address to) external nonReentrant returns (uint256 amount) {
         _settle(user);
         amount = pending[user];
@@ -90,11 +113,41 @@ const CASES = [
         return 0;
     }
 
-    /// @dev P-4. Every path that actually moves value clears the marker`]],
+    function _clearStranded(address user) internal {`]],
     mustFail: ["test_S1_rewardTrackerSurfaceIsPinned", "test_S2_theValueMovingSurfaceIsSixFunctions"],
     mustPass: ["test_S0_control_theComparatorDetectsBothDirections",
       "test_S3_launchTokenSurfaceIsPinned", "test_S4_launchConfigSurfaceIsPinned"],
     mustSay: ["the external surface WIDENED", "a new payout surface appeared"],
+  },
+  {
+    id: "M7", contract: "RemediateNatspec",
+    why: "the header's departure count put back to FOUR while the code declares five",
+    edits: [["src/ArgusV4RewardTracker.sol", "WITH FIVE\n///      DELIBERATE DEPARTURES", "WITH FOUR\n///      DELIBERATE DEPARTURES"]],
+    mustFail: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive",
+      "test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence"],
+    mustPass: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
+    mustSay: ["the header's spelled count does not match", "the header still says FOUR"],
+  },
+  {
+    id: "M8", contract: "RemediateNatspec",
+    why: "a SIXTH departure declared without touching the header sentence",
+    edits: [["src/ArgusV4RewardTracker.sol",
+      "///      ------------------------------------------------------------------\n///      P-4",
+      "///      ------------------------------------------------------------------\n///      P-6  AN UNDECLARED SIXTH DEPARTURE.\n///      ------------------------------------------------------------------\n///      P-4"]],
+    mustFail: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive",
+      "test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence"],
+    mustPass: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
+    mustSay: ["the departure count changed", "CONTROL FAILED: P-6 found"],
+  },
+  {
+    id: "M9", contract: "RemediateNatspec",
+    why: "a line-number citation into the v3 tracker reintroduced",
+    edits: [["src/ArgusV4RewardTracker.sol",
+      "///      `reclaimStranded`.",
+      "///      `reclaimStranded`, at `:724`."]],
+    mustFail: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
+    mustPass: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive"],
+    mustSay: ["a line-number citation reappeared"],
   },
   {
     id: "M6", contract: "AuditP4Instrument",
@@ -137,7 +190,9 @@ for (const c of CASES) {
   if (c.mustPass.length) console.log(`         green: ${c.mustPass.join(", ")}`);
   for (const n of notes) console.log(`         !! ${n}`);
 }
-execFileSync("forge", ["build"], {stdio: "pipe"});
+// `--ast`, not a plain build: a plain `forge build` strips the AST out of the
+// artifacts and would leave the ordering census unable to run afterwards.
+execFileSync("forge", ["build", "--ast"], {stdio: "pipe"});
 console.log(`\n  src/ and foundry.toml verified byte-identical after every case`);
 console.log(`  ${CASES.length - failures}/${CASES.length} cases behaved as required\n`);
 process.exit(failures === 0 ? 0 : 1);
