@@ -894,10 +894,18 @@ export default function CreatePage() {
             <span className="text-muted/40">/</span>
             <span className="text-gold">{(10_000 - terms.lockerTreasuryBps) / 100}%</span> to
             creators
-            <span className="text-[11px] text-muted">
-              on locked LP fees, fixed at launch
-              {terms.confirmed ? "" : " (recorded, not reachable right now)"}
-            </span>
+            {/* The qualifier "on locked LP fees, fixed at launch" is gone. It
+                was four-fifths of the line's width restating what the two
+                figures beside it already are, on a page where the LP split is
+                the only split being shown.
+
+                What survives is the case where the figures were NOT read back
+                off the Portal - those are recorded values rather than confirmed
+                ones, and a reader is entitled to know which they are looking
+                at. Nothing renders when the read succeeded. */}
+            {!terms.confirmed && (
+              <span className="text-[11px] text-muted">(recorded, not reachable right now)</span>
+            )}
           </p>
         )}
 
