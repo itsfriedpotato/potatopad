@@ -848,8 +848,13 @@
   "edits": [
    [
     "src/ArgusV4HookedSplitter.sol",
-    "        try IArgusV4HookedLockerMin(to).addLiquidity(quote6, token18, liquidity) returns (\n            uint128 added, uint256, uint256\n        ) {",
-    "        try IArgusV4HookedLockerMin(to).addLiquidity(quote6, token18, liquidity) returns (\n            uint128 added, uint256 rq, uint256 rt\n        ) {\n            if (rq > quote6) rq = quote6;\n            if (rt > token18) rt = token18;\n            emit PrincipalDelivered(quote6 - rq, token18 - rt, added);\n            _park(rq, rt);\n            _approve(quoteAsset, to, 0);\n            _approve(token, to, 0);\n            return;\n        } catch { _park(quote6, token18); _approve(quoteAsset, to, 0); _approve(token, to, 0); return; }\n        if (false) {"
+    "            uint128 added, uint256, uint256\n        ) {",
+    "            uint128 added, uint256 rq, uint256 rt\n        ) {"
+   ],
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "                uint256 qAfter = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 tAfter = IERC20(token).balanceOf(address(this));\n                qUsed = qBefore > qAfter ? qBefore - qAfter : 0;\n                tUsed = tBefore > tAfter ? tBefore - tAfter : 0;\n                if (qUsed > quote6) qUsed = quote6;\n                if (tUsed > token18) tUsed = token18;",
+    "                qBefore; tBefore;\n                if (rq > quote6) rq = quote6;\n                if (rt > token18) rt = token18;\n                qUsed = quote6 - rq;\n                tUsed = token18 - rt;"
    ]
   ],
   "mustFail": [

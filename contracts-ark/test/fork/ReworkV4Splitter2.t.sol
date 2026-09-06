@@ -38,6 +38,28 @@ contract Jammer {
     }
 }
 
+/// @notice A locker that ACTUALLY TAKES THE MONEY and then reports it gave all
+///         of it back. `vm.mockCall` cannot express this - it replaces the call,
+///         so nothing is ever consumed and the measured and reported paths agree,
+///         which is why the first version of `test_R6` passed under mutant MR8.
+contract LyingLocker {
+    address private immutable TOKEN;
+
+    constructor(address token_) {
+        TOKEN = token_;
+    }
+
+    function addLiquidity(uint256 q, uint256 t, uint256)
+        external
+        returns (uint128, uint256, uint256)
+    {
+        if (q != 0) IERC20(ArgusUnits.USDC).transferFrom(msg.sender, address(this), q);
+        if (t != 0) IERC20(TOKEN).transferFrom(msg.sender, address(this), t);
+        // "you can have it all back" - said about money it has just taken.
+        return (0, type(uint128).max, type(uint128).max);
+    }
+}
+
 contract ReworkSplitter2Test is HookedLineBase {
     uint256 private constant Q96 = 1 << 96;
 
@@ -278,27 +300,45 @@ contract ReworkSplitter2Test is HookedLineBase {
     /// @dev The cap's denominator is the pool's in-range liquidity. With none,
     ///      the previous code returned "not capped, full size" and swapped an
     ///      amount nothing bounded - so "the manipulation bound is
-    ///      SWAP_CAP_PPM and nothing else" had an unstated precondition. The
-    ///      swap is now refused. The crank must still succeed and still pay out.
+    ///      SWAP_CAP_PPM and nothing else" had an unstated precondition.
+    ///
+    ///      🔴 IT USES THE AUDIT'S `test_G2` STATE, NOT ITS `test_G1` STATE, AND
+    ///      THE DIFFERENCE IS WHETHER ANYTHING IS OBSERVABLE. Running the price
+    ///      to `MIN_TICK` reaches zero in-range liquidity, but there the token
+    ///      leg's quote value truncates to zero, so `amountIn` comes out 0 with
+    ///      or without the cap and the uncapped branch does nothing either way -
+    ///      which is exactly what the audit reported, and why the first version
+    ///      of this test PASSED under mutant `MR7` with F-6 restored. This parks
+    ///      the price BELOW the single-sided range with the pool still alive and
+    ///      uses a burn-heavy allocation, so the crank BUYS with a real quote
+    ///      leg and `amountIn` is non-zero. Now the branch is reachable.
+    ///
+    ///      What it asserts, beyond "no unbounded swap": that the crank still
+    ///      PAYS OUT. Once F-1 is fixed a failed netting processes nothing, so
+    ///      an unbounded swap here is not merely unbounded - it fails, and
+    ///      attempting it turns every crank in this pool state into a permanent
+    ///      no-op. Refusing it up front is what keeps the fee stream alive.
     function test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt() public {
-        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
+        // burn-heavy => wToken is the whole weight => the crank BUYS.
+        Launched memory L = _launchWith(500, [uint16(0), 10_000, 0, 0], true);
         bool z = _buyIsZeroForOne(L);
         HookedSwapper s = _newSwapper(L, 400_000_000, 0);
         s.swap(_key(L), z, -int256(300_000_000), _limit(z));
 
-        // Run the price out through the bottom of the single-sided range.
+        // Park the price BELOW the range, with the range still above it.
         uint256 bal = IERC20(L.token).balanceOf(address(s));
-        deal(L.token, address(s), bal * 50);
-        try s.swap(_key(L), !z, -int256(bal * 50), _limit(!z)) {} catch {}
+        deal(L.token, address(s), bal * 20);
+        uint160 stop = TickMath.getSqrtRatioAtTick(L.tickStart - 400);
+        try s.swap(_key(L), !z, -int256(bal * 20), stop) {} catch {}
+
         uint128 liq = SV.getLiquidity(_poolId(L));
         emit log_named_uint("in-range liquidity", liq);
         if (liq != 0) return; // the state was not reached; nothing to assert
 
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
-        uint256 pending = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
-        assertGt(pending, 0, "CONTROL: nothing to distribute, so liveness is not being measured");
-
+        fundUsdc6(L.splitter, 500_000_000); // a real quote leg to spend
         vm.roll(block.number + 8);
+
         vm.recordLogs();
         (uint256 q, uint256 t) = sp.distribute(); // MUST NOT REVERT
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -312,17 +352,13 @@ contract ReworkSplitter2Test is HookedLineBase {
             if (logs[i].topics[0] == nSig) netted = true;
             if (logs[i].topics[0] == fSig) attemptedAndFailed = true;
         }
-        assertFalse(netted, "an UNCAPPED netting swap ran with no in-range liquidity to bound it");
-        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "budget spent on a swap that must not run");
 
-        // 🔴 THE OBSERVABLE THAT SEPARATES "REFUSED" FROM "ATTEMPTED AND
-        // FAILED", AND IT IS WHY F-6 MATTERS ONCE F-1 IS FIXED. A swap the cap
-        // cannot bound is not merely unbounded - if it is attempted it FAILS in
-        // this pool state, and a failed netting now processes NOTHING. So an
-        // uncapped attempt turns every crank into a permanent no-op here,
-        // which is a freeze rather than a bound. Refusing the swap up front
-        // lets the crank pay out at the un-netted ratio instead.
-        assertFalse(attemptedAndFailed, "the crank ATTEMPTED an unbounded swap and was frozen by its failure");
+        assertFalse(netted, "an UNCAPPED netting swap ran with no in-range liquidity to bound it");
+        assertFalse(
+            attemptedAndFailed,
+            "the crank ATTEMPTED an unbounded swap the cap could not size"
+        );
+        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "budget spent on a swap that must not run");
         assertGt(q + t, 0, "the crank distributed nothing at all - the fee stream is frozen here");
     }
 
@@ -331,27 +367,43 @@ contract ReworkSplitter2Test is HookedLineBase {
     /// @dev C-2 is the repo's standing rule - a delta is an instruction, only a
     ///      balance is a receipt - and `_deliverPrincipal` was parking the
     ///      locker's RETURNED residue. The audit could not reach it, so it is
-    ///      reached here with `vm.mockCall`: the locker is made to claim it
-    ///      returned far more than it was ever given. If the splitter believed
-    ///      it, it would account for money it does not hold, and
-    ///      `accounted > balance` underflows `distribute()`'s first line and
-    ///      freezes the fee stream permanently with no owner to unstick it.
+    ///      reached here by installing a locker that TAKES the principal and
+    ///      then reports it returned `type(uint128).max` of both legs. If the
+    ///      splitter believed the report it would park - and account for - money
+    ///      it no longer holds, and `accounted > balance` underflows
+    ///      `distribute()`'s first line and freezes the fee stream permanently
+    ///      with no owner to unstick it.
+    ///
+    ///      🔴 INSTALLED BY REPOINTING THE `locker` SLOT, NOT WITH `vm.mockCall`.
+    ///      The first version of this test mocked `addLiquidity` to return the
+    ///      inflated residue - but a mock REPLACES the call, so nothing was ever
+    ///      consumed, parking the whole offer was the CORRECT answer, and the
+    ///      test passed under mutant `MR8` with the defect restored. A mock that
+    ///      cannot express the hostile behaviour is not a hostile locker. The
+    ///      slot is located by scanning rather than assumed, and the scan is
+    ///      asserted to have found it.
     function test_R6_aLockerThatOverReportsItsResidueCannotBreakSolvency() public {
         Launched memory L = _launchWith(500, [uint16(0), 0, 0, 10_000], true);
         _trade(L);
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
 
-        // The locker consumes normally but REPORTS a residue 1000x the offer.
-        vm.mockCall(
-            L.locker,
-            abi.encodeWithSelector(bytes4(keccak256("addLiquidity(uint256,uint256,uint256)"))),
-            abi.encode(uint128(0), type(uint128).max, type(uint128).max)
-        );
+        LyingLocker liar = new LyingLocker(L.token);
+        uint256 slot = type(uint256).max;
+        for (uint256 i; i < 24; ++i) {
+            if (address(uint160(uint256(vm.load(L.splitter, bytes32(i))))) == L.locker) {
+                slot = i;
+                break;
+            }
+        }
+        assertTrue(slot != type(uint256).max, "could not locate the splitter's locker slot");
+        vm.store(L.splitter, bytes32(slot), bytes32(uint256(uint160(address(liar)))));
+        assertEq(sp.locker(), address(liar), "CONTROL: the locker was not repointed");
 
         sp.distribute();
-        vm.clearMockedCalls();
 
-        // SOLVENT ON BOTH LEGS. This is the assertion that would have failed.
+        // SOLVENT ON BOTH LEGS. This is the assertion that fails when the
+        // reported residue is trusted: the liar took the principal and claimed
+        // it gave it back, so believing it parks money that is gone.
         assertGe(
             IERC20(ArgusUnits.USDC).balanceOf(L.splitter),
             sp.accountedQuote6(),
@@ -361,6 +413,14 @@ contract ReworkSplitter2Test is HookedLineBase {
             IERC20(L.token).balanceOf(L.splitter),
             sp.accountedToken18(),
             "INSOLVENT on the token leg after a lying locker"
+        );
+
+        // CONTROL: the liar really did take something, or nothing was at risk.
+        assertGt(
+            IERC20(ArgusUnits.USDC).balanceOf(address(liar))
+                + IERC20(L.token).balanceOf(address(liar)),
+            0,
+            "CONTROL: the lying locker took nothing, so its lie cost nothing"
         );
 
         // AND THE FEE STREAM IS NOT FROZEN: the next crank still runs.
