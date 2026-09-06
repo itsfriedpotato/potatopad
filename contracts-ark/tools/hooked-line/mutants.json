@@ -1,0 +1,519 @@
+[
+ {
+  "id": "MH1",
+  "contract": "HookedPoolIdTest",
+  "matchTest": "test_K4|test_K5",
+  "why": "the hook's afterSwap caller check removed - any address may drive the callback",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        if (msg.sender != poolManager) revert NotPoolManager();\n\n        // \ud83d\udd34 C-8's CLOSURE",
+    "        if (false) revert NotPoolManager();\n\n        // \ud83d\udd34 C-8's CLOSURE"
+   ]
+  ],
+  "mustFail": [
+   "test_K4_bothCallbacksRefuseANonPoolManagerCaller"
+  ],
+  "mustPass": [
+   "test_K5_theHookCannotBeBoundTwice"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MH2",
+  "contract": "HookedPoolIdTest",
+  "matchTest": "test_K3|test_K5",
+  "why": "the pool-id check removed - C-8's hostile pool would be served",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        if (got != want) revert WrongPool(got, want);",
+    "        got; want;"
+   ]
+  ],
+  "mustFail": [
+   "test_K3_afterSwapRefusesAKeyThatIsNotTheBoundPool"
+  ],
+  "mustPass": [
+   "test_K5_theHookCannotBeBoundTwice"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MH3",
+  "contract": "HookedPoolIdTest",
+  "matchTest": "test_K2|test_K5",
+  "why": "beforeInitialize no longer requires the sender to be the Portal - a stranger squats the one-shot bind",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        if (sender != portal) revert NotPortal();",
+    "        sender;"
+   ]
+  ],
+  "mustFail": [
+   "test_K2_aStrangerCannotBindAFRESHHookEitherBecauseTheSenderMustBeThePortal"
+  ],
+  "mustPass": [
+   "test_K5_theHookCannotBeBoundTwice"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MH4",
+  "contract": "HookedPoolIdTest",
+  "matchTest": "test_K1|test_K5|test_K4",
+  "why": "the one-shot bind removed - the hook would re-bind to any later pool. NOTE: K1 is NOT in mustFail, because a stranger's pool is refused by the sender check (MH3's guard) before it ever reaches this one.",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        if (poolId != bytes32(0)) revert AlreadyBound();",
+    "        // one-shot removed"
+   ]
+  ],
+  "mustFail": [
+   "test_K5_theHookCannotBeBoundTwice"
+  ],
+  "mustPass": [
+   "test_K4_bothCallbacksRefuseANonPoolManagerCaller"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MH5",
+  "contract": "HookedPermissionsTest",
+  "matchTest": "test_P1|test_P2",
+  "why": "COMPOUND: the hook's own address assertion AND the Portal's mask re-check both removed",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        if ((uint160(address(this)) & ArgusV4HookFlags.ALL_MASK) != ArgusV4HookFlags.REQUIRED) {\n            revert HookAddressNotValid(address(this));\n        }",
+    "        // address assertion removed"
+   ],
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        uint160 mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;\n        if (mask != ArgusV4HookFlags.REQUIRED) revert HookSaltInvalid(hook, mask);",
+    "        // mask re-check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_P1_theHookRefusesToExistAtAnUnminedAddress"
+  ],
+  "mustPass": [
+   "test_P2_bothPermittedCallbacksAreREALLYCALLEDByThePoolManager"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MH6",
+  "contract": "HookedFeeCurrencyTest",
+  "matchTest": "test_F1|test_F3|test_F5",
+  "why": "the unspecified-leg selection INVERTED. Killed by v4's OWN settlement (CurrencyNotSettled 0x5212cba1), not by the currency assertion - recorded as such rather than claimed as a test win.",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        bool specifiedIsCurrency0 = (params.amountSpecified < 0) == params.zeroForOne;",
+    "        bool specifiedIsCurrency0 = (params.amountSpecified < 0) != params.zeroForOne;"
+   ]
+  ],
+  "mustFail": [
+   "test_F1_exactIn_buy_feeLandsInTheTOKEN",
+   "test_F3_exactOut_buy_feeLandsInTheQUOTE"
+  ],
+  "mustPass": [
+   "test_F5_control_atZeroTaxNothingLandsInEitherLeg"
+  ],
+  "mustSay": [
+   "custom error 0x5212cba1"
+  ]
+ },
+ {
+  "id": "MH7",
+  "contract": "HookedFeeMathTest",
+  "matchTest": "test_G3|test_G2",
+  "why": "the fee rounds UP instead of down - against the trader",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        fee = (magnitude * uint256(taxBps)) / BPS;",
+    "        fee = (magnitude * uint256(taxBps) + BPS - 1) / BPS;"
+   ]
+  ],
+  "mustFail": [
+   "test_G3_theFeeIsTruncatedDownNotUp"
+  ],
+  "mustPass": [
+   "test_G2_theMaximumTotalIsTenPercent"
+  ],
+  "mustSay": [
+   "the fee is not floor",
+   "the fee rounded UP"
+  ]
+ },
+ {
+  "id": "MH8",
+  "contract": "HookedLaunchTest",
+  "matchTest": "test_L2|test_L1_launch_tokenIsCurrency0",
+  "why": "the take is sent to the hook instead of the splitter - the fee never reaches the buckets",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, fee);",
+    "        IV4PoolManagerTake(poolManager).take(unspecCurrency, address(this), fee);"
+   ]
+  ],
+  "mustFail": [
+   "test_L2_aRealSwapPaysTheTaxToTheSplitter"
+  ],
+  "mustPass": [
+   "test_L1_launch_tokenIsCurrency0"
+  ],
+  "mustSay": [
+   "no tax reached the splitter"
+  ]
+ },
+ {
+  "id": "ML1",
+  "contract": "HookedLockerBindTest",
+  "matchTest": "",
+  "why": "the locker's hook-permission mask check removed - a liquidity-permissioned hook could be bound and would brick the harvest",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "        if (mask != ArgusV4HookFlags.REQUIRED) revert HookPermissionsRejected(mask);",
+    "        mask;"
+   ]
+  ],
+  "mustFail": [
+   "test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead"
+  ],
+  "mustPass": [
+   "test_B1_theHappyPathBinds",
+   "test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "ML2",
+  "contract": "HookedLockerBindTest",
+  "matchTest": "",
+  "why": "the WrongHook check removed - the locker would bind a position behind any hook, or none",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "        if (key.hooks != want) revert WrongHook(key.hooks, want);",
+    "        // hook identity check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused",
+   "test_B5_anUNHOOKEDPositionIsRefused"
+  ],
+  "mustPass": [
+   "test_B1_theHappyPathBinds",
+   "test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "ML3",
+  "contract": "HookedLockerBindTest",
+  "matchTest": "",
+  "why": "the empty-position check removed - a lock over nothing would be publishable",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "        if (posm.getPositionLiquidity(tokenId) == 0) revert PositionHasNoLiquidity();",
+    "        // empty check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_B8_anEMPTYPositionIsRefused"
+  ],
+  "mustPass": [
+   "test_B1_theHappyPathBinds"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "ML4",
+  "contract": "HookedLockerBindTest",
+  "matchTest": "",
+  "why": "the pair check removed - the locker would bind a pool of two unrelated assets",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "        bool quoteIs0 = key.currency0 == quote;\n        if (quoteIs0) {\n            if (key.currency1 != token_) revert PairMismatch();\n        } else if (key.currency0 != token_ || key.currency1 != quote) {\n            revert PairMismatch();\n        }",
+    "        bool quoteIs0 = key.currency0 == quote;"
+   ]
+  ],
+  "mustFail": [
+   "test_B7_aPairThatIsNotTokenAndQuoteIsRefused_bothOrders"
+  ],
+  "mustPass": [
+   "test_B1_theHappyPathBinds"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "ML5",
+  "contract": "HookedDistributionTest",
+  "matchTest": "test_D6|test_D5",
+  "why": "the locker keeps the harvest instead of forwarding it - the LP-fee stream never reaches the split",
+  "edits": [
+   [
+    "src/ArgusV4HookedLocker.sol",
+    "        emit FeesCollected(msg.sender, amount0, amount1);\n\n        _forward();",
+    "        emit FeesCollected(msg.sender, amount0, amount1);"
+   ]
+  ],
+  "mustFail": [
+   "test_D6_theLpFeeStreamTravelsTheSameSplit"
+  ],
+  "mustPass": [
+   "test_D5_anIdleCrankSucceedsAndMovesNothing"
+  ],
+  "mustSay": [
+   "the locker did not forward",
+   "the locker kept"
+  ]
+ },
+ {
+  "id": "MS1",
+  "contract": "HookedReentrancyTest",
+  "matchTest": "test_X1|test_X4",
+  "why": "the splitter's unlockCallback caller check removed",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        if (msg.sender != poolManager) revert NotPoolManager();\n        if (!_unlocking) revert NotUnlocking();",
+    "        if (!_unlocking) revert NotUnlocking();"
+   ]
+  ],
+  "mustFail": [
+   "test_X1_theSplittersUnlockCallbackRefusesAStranger"
+  ],
+  "mustPass": [
+   "test_X4_collectAndDistributeAreBothGuarded"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MS2",
+  "contract": "HookedReentrancyTest",
+  "matchTest": "test_X2|test_X1",
+  "why": "the second lock removed - the callback is reachable outside the splitter's own unlock",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        if (!_unlocking) revert NotUnlocking();",
+    "        // second lock removed"
+   ]
+  ],
+  "mustFail": [
+   "test_X2_theSplittersUnlockCallbackRefusesEvenThePoolManagerOutsideItsOwnUnlock"
+  ],
+  "mustPass": [
+   "test_X1_theSplittersUnlockCallbackRefusesAStranger"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MS3",
+  "contract": "HookedSplitTest",
+  "matchTest": "",
+  "why": "the liquidity bucket computed by multiplication instead of as the remainder - the split stops conserving",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        forLiquidity = rest - forCreator - forBurn - forDividend;",
+    "        forLiquidity = (rest * liquidityBps) / ArgusConstants.BPS;"
+   ]
+  ],
+  "mustFail": [
+   "testFuzz_R1_theFivePartsAlwaysSumToTheInputEXACTLY"
+  ],
+  "mustPass": [
+   "test_R3_theTreasuryCutComesOffTheTopAndTheCreatorSplitsTheREST"
+  ],
+  "mustSay": [
+   "the split lost or created value"
+  ]
+ },
+ {
+  "id": "MS4",
+  "contract": "HookedSplitTest",
+  "matchTest": "",
+  "why": "the treasury cut deleted - and CONSERVATION STILL HOLDS, which is why R1 alone is not enough",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        forTreasury = (amount * treasuryBps) / ArgusConstants.BPS;",
+    "        forTreasury = 0;"
+   ]
+  ],
+  "mustFail": [
+   "test_R3_theTreasuryCutComesOffTheTopAndTheCreatorSplitsTheREST"
+  ],
+  "mustPass": [
+   "testFuzz_R1_theFivePartsAlwaysSumToTheInputEXACTLY"
+  ],
+  "mustSay": [
+   "treasury is not 10% of the gross"
+  ]
+ },
+ {
+  "id": "MS5",
+  "contract": "HookedCustodyTest",
+  "matchTest": "test_W6|test_W5",
+  "why": "distribute splits the BALANCE instead of the balance minus what is already owed - a second crank re-pays parked money",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        quoteUsdc6 = IERC20(quote).balanceOf(address(this)) - accountedQuote6;\n        tokenAmount18 = IERC20(token_).balanceOf(address(this)) - accountedToken18;",
+    "        quoteUsdc6 = IERC20(quote).balanceOf(address(this));\n        tokenAmount18 = IERC20(token_).balanceOf(address(this));"
+   ]
+  ],
+  "mustFail": [
+   "test_W6_aSecondCrankDoesNotRepaySomebodyElsesParkedMoney"
+  ],
+  "mustPass": [
+   "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+  ],
+  "mustSay": [
+   "re-split money that was already owed",
+   "paid twice out of one revenue"
+  ]
+ },
+ {
+  "id": "MS6",
+  "contract": "HookedLiquidityBucketTest",
+  "matchTest": "test_Q2|test_Q1",
+  "why": "the quote-leg burn reroute deleted - the share is silently stranded and nothing discloses it",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        if (forBurn != 0) {\n            toLiquidity6 += forBurn;\n            emit ReroutedToLiquidity(quoteAsset, forBurn, REASON_BURN_HAS_NO_QUOTE_LEG);\n        }",
+    "        forBurn;"
+   ]
+  ],
+  "mustFail": [
+   "test_Q2_theQuoteLegOfTheBurnBucketReroutesToLiquidityAndSaysSo"
+  ],
+  "mustPass": [
+   "test_Q1_theLiquidityBucketDonatesAndTheLockedPositionEarnsIt"
+  ],
+  "mustSay": [
+   "rerouted without disclosing it"
+  ]
+ },
+ {
+  "id": "MS7",
+  "contract": "HookedLiquidityBucketTest",
+  "matchTest": "test_Q3|test_Q4",
+  "why": "the tracker's payout-asset check deleted - the wrong currency is pushed at the tracker and stranded there",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "            if (trackerPayoutAsset == token_) {",
+    "            if (true) {"
+   ]
+  ],
+  "mustFail": [
+   "test_Q3_theWrongCurrencyDividendShareReroutesAndSaysSo"
+  ],
+  "mustPass": [
+   "test_Q4_underInKindItIsTheQUOTELegThatReroutes"
+  ],
+  "mustSay": [
+   "rerouted without disclosing it"
+  ]
+ },
+ {
+  "id": "MS8",
+  "contract": "HookedCustodyTest",
+  "matchTest": "test_W5|test_W4",
+  "why": "claim reads the CREATOR's parked balance rather than the caller's - a stranger drains it",
+  "edits": [
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        amountUsdc6 = claimableQuote6[msg.sender];\n        amount18 = claimableToken18[msg.sender];",
+    "        amountUsdc6 = claimableQuote6[creator];\n        amount18 = claimableToken18[creator];"
+   ]
+  ],
+  "mustFail": [
+   "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+  ],
+  "mustPass": [
+   "test_W4_onlyThePortalMayBindOrInitialize"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP1",
+  "contract": "HookedDoSTest",
+  "matchTest": "test_Z1|test_Z2",
+  "why": "the Portal's tax ceiling removed - the hook's own ceiling then fails the CREATE2 with a different error",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (p.taxBps > MAX_TAX_BPS) revert TaxTooHigh();",
+    "        // ceiling removed"
+   ]
+  ],
+  "mustFail": [
+   "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
+  ],
+  "mustPass": [
+   "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP2",
+  "contract": "HookedDoSTest",
+  "matchTest": "test_Z2|test_Z1",
+  "why": "COMPOUND: the allocation-sum check removed at BOTH the Portal and the splitter - a single removal is invisible because the two errors share a selector",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (\n            uint256(p.creatorBps) + p.burnBps + p.dividendBps + p.liquidityBps != ArgusConstants.BPS\n        ) revert InvalidAllocation();",
+    "        // allocation check removed"
+   ],
+   [
+    "src/ArgusV4HookedSplitter.sol",
+    "        if (\n            uint256(cfg.allocation[0]) + cfg.allocation[1] + cfg.allocation[2] + cfg.allocation[3]\n                != ArgusConstants.BPS\n        ) revert InvalidAllocation();",
+    "        // allocation check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
+  ],
+  "mustPass": [
+   "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MH9",
+  "contract": "HookedFeeMathTest",
+  "matchTest": "test_G3|test_G2",
+  "why": "the fee sized off the SPECIFIED leg instead of the unspecified one - a settleable wrong AMOUNT, which is the defect class the currency tests cannot see",
+  "edits": [
+   [
+    "src/ArgusV4TaxHook.sol",
+    "        int128 unspecAmount = specifiedIsCurrency0 ? _amount1(delta) : _amount0(delta);",
+    "        int128 unspecAmount = specifiedIsCurrency0 ? _amount0(delta) : _amount1(delta);"
+   ]
+  ],
+  "mustFail": [
+   "test_G3_theFeeIsTruncatedDownNotUp"
+  ],
+  "mustPass": [
+   "test_G2_theMaximumTotalIsTenPercent"
+  ],
+  "mustSay": [
+   "the fee is not floor"
+  ]
+ }
+]
