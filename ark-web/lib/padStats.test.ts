@@ -16,7 +16,8 @@ import {describe, it} from "node:test";
 
 import {fullyDilutedUsdc6, pricedUsdc6, type BoardEntry} from "./board";
 import {
-  burnedSharePct,
+  foldDaily,
+  supplySharePct,
   decodePage,
   foldWindow,
   nothingToReport,
@@ -159,6 +160,8 @@ describe("what the page is willing to say", () => {
     marketCapUsdc6: 0n,
     liquidityUsdc6: 0n,
     burnedValueUsdc6: 0n,
+    burnedByToken: [],
+    daily: [],
     window: {volumeUsdc6: 0n, swapCount: 0},
     allTime: {volumeUsdc6: 0n, swapCount: 0},
     windowHours: 24,
@@ -177,7 +180,9 @@ describe("what the page is willing to say", () => {
     // Including the newest figure on its own. `nothingToReport` is an AND over
     // every figure, so each one added has to be able to carry the page alone or
     // it is invisible on a pad where it is the only thing that happened.
-    assert.equal(nothingToReport(padFigures(stats({burnedValueUsdc6: 5n}))), false);
+    // Burn is no longer among them - it is a section below the grid now, and a
+    // section that renders or does not on its own rows.
+    assert.equal(nothingToReport(padFigures(stats({allTime: {volumeUsdc6: 5n, swapCount: 1}}))), false);
   });
 
   it("treats an unreadable figure as nothing to report, not as a zero", () => {
@@ -193,8 +198,7 @@ describe("what the page is willing to say", () => {
     // The line this page was written to hold. `?? 0` here would print $0 and
     // claim the pad has never traded, which is a claim, and a failed walk is
     // not evidence for it.
-    const s = stats({tokensLaunched: 1, burnedValueUsdc6: null, window: null, allTime: null});
-    assert.equal(find(s, "Burned")?.known, null);
+    const s = stats({tokensLaunched: 1, window: null, allTime: null});
     assert.equal(find(s, "Volume, 24h")?.known, null);
     assert.equal(find(s, "Swaps, 24h")?.known, null);
     assert.equal(find(s, "Volume, all time")?.known, null);
@@ -213,10 +217,12 @@ describe("what the page is willing to say", () => {
   });
 
   it("prints $0 for a figure that really IS zero", () => {
-    // An Argus launch that has never traded really has burned nothing, and that
-    // zero is the truth about it rather than an unread one. This used to assert
-    // it of Liquidity, which is no longer on the page - see padFigures.
-    assert.equal(find(stats({tokensLaunched: 1}), "Burned")?.known, "$0");
+    // An Argus launch that has never traded really has moved no volume, and
+    // that zero is the truth about it rather than an unread one. It used to
+    // assert this of Liquidity and then of Burned; both have since left the
+    // grid, and the rule they were demonstrating has not.
+    const s = stats({tokensLaunched: 1, allTime: {volumeUsdc6: 0n, swapCount: 0}});
+    assert.equal(find(s, "Volume, all time")?.known, "$0");
   });
 
   it("does not offer a pad-wide liquidity figure", () => {
@@ -266,62 +272,74 @@ describe("what the page is willing to say", () => {
     assert.ok(!/%/.test(g?.hint ?? ""));
   });
 
-  it("prints a DASH for a burn total that could not be read, never $0", () => {
-    // Same rule as liquidity and volume, and the same reason: a failed
-    // balanceOf is not evidence that nothing has been burned.
-    const s = stats({tokensLaunched: 1, burnedValueUsdc6: null});
-    assert.equal(find(s, "Burned")?.known, null);
-    assert.equal(burnedSharePct(s), null);
+  // THE BURN MOVED FROM A CARD TO A SECTION, and these moved with it rather
+  // than being deleted. What they were guarding is still true and still worth
+  // failing over; only where it is stated has changed. `burnedSharePct` and
+  // `burnedHint` went with the card - the first had no caller left and the
+  // second was the card's own line.
+  //
+  // THE TRAP THEY EXISTED FOR, restated: a pad-wide burn share could only ever
+  // be a share of VALUE, because token counts across two launches are in
+  // different units and cannot be added. At one launch the value share and the
+  // supply share are the same number, so a pad-wide label reading "of supply"
+  // would have looked right that day and been a different claim at two.
+  //
+  // The section is per token, and that is exactly what makes "of supply" safe
+  // there: burned value over that token's own market cap is
+  // (price x burned) / (price x supply), so the price cancels and the ratio IS
+  // the supply share. The tests below pin that identity rather than the old
+  // sentence.
+  it("a per-token share is a SUPPLY share, because the price cancels", () => {
+    const price = 3_000_000n;
+    const supply = 1_000_000_000n;
+    const burned = 25_000_000n; // 2.5% of supply
+    const e = {marketCapUsdc6: (price * supply).toString()} as unknown as Parameters<
+      typeof supplySharePct
+    >[0];
+    assert.equal(supplySharePct(e, price * burned), "2.5");
   });
 
-  it("prints $0 for a pad that really has burned nothing", () => {
-    assert.equal(find(stats({tokensLaunched: 1}), "Burned")?.known, "$0");
-  });
-
-  it("states the burn share against the MARKET CAP and never against a supply", () => {
-    // The trap this figure exists inside. At one launch the value share and the
-    // supply share are the same number, so a label saying "of supply" would
-    // look right today and be a different claim entirely at two launches. The
-    // denominator is named on the page.
-    const s = stats({tokensLaunched: 1, marketCapUsdc6: 127_150_458_594n, burnedValueUsdc6: 792_689_328n});
-    assert.equal(burnedSharePct(s), "0.62");
-    const hint = find(s, "Burned")?.hint ?? "";
-    assert.match(hint, /0\.62% of the market cap above/);
-    assert.ok(!/of supply/i.test(hint), hint);
-  });
-
-  it("says the market cap still counts these tokens, burn or no burn", () => {
-    // The sentence a reader needs before they subtract one figure from the
-    // other. It has to survive the empty pad, where it is the only thing the
-    // hint has left to say.
-    assert.match(find(stats({tokensLaunched: 1}), "Burned")?.hint ?? "", /still count in the market cap/);
-    const burning = stats({tokensLaunched: 1, marketCapUsdc6: 1_000_000n, burnedValueUsdc6: 250_000n});
-    assert.match(find(burning, "Burned")?.hint ?? "", /which still counts them/);
+  it("the same burn at a different price reports the same share", () => {
+    // The whole point of the cancellation. A token whose price has doubled has
+    // not burned any more of itself.
+    const supply = 1_000_000_000n;
+    const burned = 25_000_000n;
+    const at = (price: bigint) =>
+      supplySharePct(
+        {marketCapUsdc6: (price * supply).toString()} as unknown as Parameters<
+          typeof supplySharePct
+        >[0],
+        price * burned
+      );
+    assert.equal(at(3_000_000n), at(6_000_000n));
   });
 
   it("does not divide by a zero market cap, which in bigint throws", () => {
-    // A burn total with no cap to measure it against is not 100% and not 0%.
-    // It is a figure with no denominator, and the hint drops the share.
-    const s = stats({tokensLaunched: 1, marketCapUsdc6: 0n, burnedValueUsdc6: 5n});
-    assert.equal(burnedSharePct(s), null);
-    assert.ok(!/%/.test(find(s, "Burned")?.hint ?? ""));
+    // A burn with no cap to measure it against is not 100% and not 0%. It is a
+    // figure with no denominator, and the row drops the share rather than
+    // inventing one.
+    const e = {marketCapUsdc6: "0"} as unknown as Parameters<typeof supplySharePct>[0];
+    assert.equal(supplySharePct(e, 5n), null);
   });
 
   it("cannot report a share above 100%", () => {
-    // The property that keeps this figure from contradicting the one above it:
-    // both sides are priced by `pricedUsdc6`, so the burned value is a floor of
+    // Both sides are priced by `pricedUsdc6`, so the burned value is a floor of
     // a subset of the same product and can at most equal the whole.
-    const all = stats({tokensLaunched: 1, marketCapUsdc6: 5_000_000n, burnedValueUsdc6: 5_000_000n});
-    assert.equal(burnedSharePct(all), "100.00");
+    const e = {marketCapUsdc6: "5000000"} as unknown as Parameters<typeof supplySharePct>[0];
+    assert.equal(supplySharePct(e, 5_000_000n), "100.0");
   });
 
-  it("keeps the burn figure out of the window group, which fails as a unit", () => {
-    // The three windowed figures go down together because they come from one
-    // walk. The burn total comes from a different read and must not be dragged
-    // down with them, nor survive when they do.
-    const f = padFigures(stats({tokensLaunched: 1, burnedValueUsdc6: 7n, window: null}));
-    assert.equal(f.find((x) => x.label === "Burned")?.known, "<$1");
-    assert.equal(f.filter((x) => x.label.endsWith("24h")).length, 2);
+  it("says nothing at all for a token that has burned nothing", () => {
+    // No row, rather than a row reading 0%. An absence is not a fact about a
+    // token.
+    const e = {marketCapUsdc6: "5000000"} as unknown as Parameters<typeof supplySharePct>[0];
+    assert.equal(supplySharePct(e, 0n), null);
+  });
+
+  it("no longer offers Burned as a card", () => {
+    // Removed deliberately: one pad-wide dollar total could not say which token
+    // the burn came off, which is the first thing anyone asks of it.
+    assert.equal(find(stats({tokensLaunched: 1}), "Burned"), undefined);
   });
 
   it("points at nothing that is not on the page", () => {
@@ -391,5 +409,69 @@ describe("pricing a burn against the market cap it sits inside", () => {
     const valueShare =
       Number((pricedUsdc6(ARGUS, BURNED) * 1_000_000n) / fullyDilutedUsdc6(ARGUS)) / 10_000;
     assert.ok(Math.abs(supplyShare - valueShare) < 0.0001, `${supplyShare} vs ${valueShare}`);
+  });
+});
+
+/// The daily series behind the bars on /stats.
+///
+/// It comes out of the SAME array as the 24h and all-time windows, so the tests
+/// that matter are about bucketing and about what it refuses to draw, not about
+/// addition.
+describe("folding swaps into days", () => {
+  const DAY = 86_400;
+  // A Thursday midnight UTC, so the arithmetic is easy to check by hand.
+  const D0 = 1_788_480_000;
+  const at = (dayOffset: number, hour: number) => D0 + dayOffset * DAY + hour * 3_600;
+  const sw = (tsSec: number, usdc6: bigint) => ({pool: "0xp", block: 1, tsSec, usdc6});
+  // "Now" is mid-morning three days after D0, so D0, D0+1 and D0+2 are complete.
+  const now = at(3, 10);
+
+  it("buckets by UTC day and counts both sides as magnitude", () => {
+    const d = foldDaily(
+      [sw(at(0, 1), 100n), sw(at(0, 23), -50n), sw(at(1, 5), 7n)],
+      now
+    );
+    assert.equal(d.length, 3);
+    assert.deepEqual(
+      d.map((b) => [b.dayStartSec, b.volumeUsdc6, b.swapCount]),
+      [
+        [D0, 150n, 2],
+        [D0 + DAY, 7n, 1],
+        [D0 + 2 * DAY, 0n, 0],
+      ]
+    );
+  });
+
+  // THE ONE THIS EXISTS FOR. Today is a few hours old whenever the page loads,
+  // so drawn beside yesterday it is a short bar that reads as a collapse.
+  it("never draws the day in progress", () => {
+    const d = foldDaily([sw(at(0, 1), 100n), sw(at(3, 9), 999n)], now);
+    assert.equal(d.at(-1)?.dayStartSec, D0 + 2 * DAY);
+    assert.ok(d.every((b) => b.volumeUsdc6 !== 999n));
+  });
+
+  // A quiet day is a fact. Bucketing only the days that traded would close the
+  // gap and draw a continuous rise across a week the pad was silent.
+  it("fills a silent day with a zero rather than closing the gap", () => {
+    const d = foldDaily([sw(at(0, 1), 5n), sw(at(2, 1), 5n)], now);
+    assert.deepEqual(d.map((b) => b.swapCount), [1, 0, 1]);
+  });
+
+  it("drops a swap with no timestamp rather than guessing its day", () => {
+    const d = foldDaily([sw(at(0, 1), 5n), {pool: "0xp", block: 1, tsSec: null, usdc6: 999n}], now);
+    assert.equal(d.reduce((a, b) => a + b.swapCount, 0), 1);
+  });
+
+  it("caps the window and keeps the newest days", () => {
+    const many = Array.from({length: 30}, (_, i) => sw(D0 + i * DAY + 3_600, 1n));
+    const d = foldDaily(many, D0 + 30 * DAY + 10 * 3_600, 7);
+    assert.equal(d.length, 7);
+    assert.equal(d.at(-1)?.dayStartSec, D0 + 29 * DAY);
+  });
+
+  it("says nothing at all when there is nothing complete to say", () => {
+    assert.deepEqual(foldDaily([], now), []);
+    // Only today has traded, and today is not drawable.
+    assert.deepEqual(foldDaily([sw(at(3, 9), 5n)], now), []);
   });
 });

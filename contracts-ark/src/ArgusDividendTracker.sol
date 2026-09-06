@@ -39,11 +39,20 @@ import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 ///      reads as not-entered rather than permanently locked.)
 contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     /// @notice Largest batch {distributeDividend} will attempt.
-    /// @dev A ceiling, not a target. Measured worst case is ~85k gas per holder
-    ///      (cold slots, a first payout to an address that does not exist yet),
-    ///      so a full 200 costs ~17M against Arc's 30M block limit. That fits,
-    ///      but only just: the trigger bot should size batches on the measured
-    ///      cost rather than assume 200 is always safe.
+    /// @dev A ceiling, not a target. The worst case measured by
+    ///      {ArgusBatchGasCeilingTest} is 90,573 gas per holder - 200 contract
+    ///      recipients that each burn the whole 30,000-gas stipend, each carrying
+    ///      a live {strandedSince} marker, every account re-cooled - so a full 200
+    ///      costs 18,114,739 against Arc's 30M block limit, 60.38% of a block.
+    ///      That fits, but only just: the trigger bot should size batches on the
+    ///      measured cost rather than assume 200 is always safe.
+    ///
+    ///      This paragraph said "~85k" and "~17M" from the marker's introduction
+    ///      until `close/stranded-since`, under the word "Measured", and both
+    ///      figures were below the measured worst case - the same shape as the
+    ///      three false natspec sentences this contract has already carried. The
+    ///      cheap-recipient end of the range is 16,606,195 for 200 cold EOAs,
+    ///      {ArgusBatchGasProbeTest}; the ~85k was closer to that.
     uint256 public constant MAX_BATCH = 200;
 
     /// @notice Ceiling on the dust filter's EFFECT, as a share of total supply.
@@ -123,6 +132,23 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///      shorter than "forever", which is what the alternative was.
     uint256 public constant STRANDED_GRACE = 30 days;
 
+    /// @notice {StrandedCleared} reason: a payout to the holder's OWN address
+    ///         succeeded, so it is demonstrably payable. {claim},
+    ///         {withdrawDividends}, {withdrawDividendsFor}, {distributeDividend}
+    ///         and {reclaimStranded}'s payout branch.
+    uint8 public constant CLEAR_PAID_OWN_ADDRESS = 1;
+
+    /// @notice {StrandedCleared} reason: the holder itself made an outbound
+    ///         call, so it is not in the class {reclaimStranded} serves. It says
+    ///         NOTHING about whether the holder can receive - {claimTo} pays a
+    ///         destination the holder nominated, precisely because the holder
+    ///         cannot. Read the `strandedSince` natspec before acting on this.
+    uint8 public constant CLEAR_CALLER_COULD_CALL = 2;
+
+    /// @notice {StrandedCleared} reason: the marker was retired along with the
+    ///         balance it guarded, inside {reclaimStranded}'s fold.
+    uint8 public constant CLEAR_REDISTRIBUTED = 3;
+
     error BatchTooLarge();
     error NothingToClaim();
     error PayoutFailed();
@@ -157,6 +183,23 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///         its settled dividends folded back to the remaining shareholders,
     ///         and was removed from the denominator so it cannot strand more.
     event StrandedRedistributed(address indexed user, uint256 amountNative18, uint256 totalShares);
+
+    /// @notice A live stranded marker was cleared, and why.
+    /// @dev The state machine {StrandedProbed} opens had no closing event: the
+    ///      only clear in the contract was a silent SSTORE inside
+    ///      {reclaimStranded}, so an indexer that credited a marker from
+    ///      {StrandedProbed} could never see it go away and would keep showing a
+    ///      holder as stranded forever. Since the whole point of this marker is
+    ///      that it is watched off chain - the 2026-09-05 measurement scanned
+    ///      the chain for exactly these two topics - the clear is now as visible
+    ///      as the set.
+    ///
+    ///      `reason` is one of {CLEAR_PAID_OWN_ADDRESS}, {CLEAR_CALLER_COULD_CALL}
+    ///      or {CLEAR_REDISTRIBUTED}. It is emitted rather than inferred because
+    ///      the three carry DIFFERENT evidence and an indexer that treats them
+    ///      alike would repeat this contract's own mistake - see the
+    ///      `strandedSince` natspec.
+    event StrandedCleared(address indexed user, uint8 reason);
 
     /// @dev Slot 0: 20 + 12 bytes.
     address public token;
@@ -198,18 +241,149 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     /// @notice Settled-but-unpaid dividends. Also where a failed payout lands.
     mapping(address => uint256) public pending;
 
-    /// @notice When {reclaimStranded} first proved `user` could not be paid even
-    ///         at full gas. Zero until that happens, and cleared the moment a
-    ///         later full-gas attempt succeeds.
-    /// @dev Written ONLY by {reclaimStranded}, never by {_withdrawFor}. Keeping
-    ///      it off the batch path is not a micro-optimisation: {_withdrawFor}'s
-    ///      failure branch runs for every stipend-capped payout to any contract
-    ///      with a non-trivial `receive()`, which is a routine event and not
-    ///      evidence of anything, and adding a warm SLOAD plus a conditional
-    ///      SSTORE there would put a constant on the one loop whose gas ceiling
-    ///      is a live constraint (see {_withdrawFor} and the H-2 regression
-    ///      tests). The marker means what {reclaimStranded} needs it to mean and
-    ///      nothing else: one full-gas failure, at this timestamp.
+    /// @notice When {reclaimStranded} first proved `user` could not be reached by
+    ///         ANY route, and no route has worked since. Zero otherwise.
+    ///
+    /// @dev THE INVARIANT, stated so it can be falsified:
+    ///      `strandedSince[u] != 0` if and only if a full-gas payout to `u`'s own
+    ///      address has failed, and since that instant NONE of the following has
+    ///      happened - a payout to `u`'s own address succeeding at any gas, `u`
+    ///      itself making an outbound call into {claimTo}, or `u`'s balance being
+    ///      folded away by {reclaimStranded}. So the timestamp is the start of an
+    ///      UNBROKEN interval of demonstrated unreachability, which is the only
+    ///      reading under which measuring {STRANDED_GRACE} from it means anything.
+    ///
+    ///      PROVED BY: {ArgusStrandedSinceFixTest} in
+    ///      test/unit/ArgusStrandedSinceFix.t.sol, in THREE tests, because one
+    ///      cannot do this job:
+    ///
+    ///        * `test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker`
+    ///          DRIVES all seven paths and asserts each one clears. It fails
+    ///          when a LISTED path regresses. It is a hardcoded list of seven
+    ///          blocks and it has no mechanism by which an EIGHTH path could
+    ///          enter its field of view - the earlier version of this sentence
+    ///          claimed it did, and an independent audit refuted that by adding
+    ///          a `claimAll` shaped exactly like {claim} with its clear omitted
+    ///          and getting 419 of 419 green with the original defect fully
+    ///          restored.
+    ///        * `test_fix_docstring_theExternalSurfaceIsCensused` pins every
+    ///          externally callable signature against the COMPILED ARTIFACT, so
+    ///          a function ADDED to this contract - value-bearing or not - fails
+    ///          until somebody classifies it.
+    ///        * `test_fix_docstring_everyValueBearingCallSiteAlsoClears` reads
+    ///          this file and asserts that every function containing an outbound
+    ///          value call also calls {_clearStranded}, so a payout added inside
+    ///          an EXISTING function fails too - which the census cannot see,
+    ///          because it changes no selector.
+    ///
+    ///      WHAT THE THREE CATCH AND WHAT THEY DO NOT. This is the THIRD version
+    ///      of this paragraph. The first two were both completeness claims and
+    ///      both were false, and both were caught by an audit rather than by a
+    ///      test - the second one within a single round of the first. So the
+    ///      rule this file already states is applied to the paragraph itself:
+    ///      every line below names a RUNNABLE mutant, and a reader who wants to
+    ///      know what is covered should run it rather than read this.
+    ///
+    ///        * AN EIGHTH PAYOUT PATH with no clear fails the third, in all EIGHT
+    ///          spellings of an outbound native call: `.call{value:` and
+    ///          `.call{gas:, value:` at high level, and the assembly `call` and
+    ///          `callcode` opcodes however the result is consumed - assigned,
+    ///          `iszero`, `pop`, bare. The two spellings a line-based scan cannot
+    ///          model - options split across lines, a space before the opcode's
+    ///          paren - are REFUSED by name rather than missed.
+    ///          `tools/mutate/mutants/payout_shape.py`, eight of eight red.
+    ///          The previous sentence here claimed this when the scan matched
+    ///          exactly TWO of those eight; the other six took 455 of 455 green
+    ///          with the marker never cleared, and two of the six contained no
+    ///          assembly at all.
+    ///        * A NEW EXTERNAL FUNCTION, value-bearing or not, fails the second.
+    ///        * A SECOND VALUE CALL inside a function that already clears fails
+    ///          the third's site count, 4 -> 5. The previous sentence here named
+    ///          this as the one thing NOTHING caught; it was wrong in that
+    ///          direction too.
+    ///        * A PAYOUT IN A BASE CONTRACT is refused: the scan reads this file
+    ///          only, so the inheritance line is pinned and a new base fails
+    ///          until somebody scans it.
+    ///
+    ///      AND WHAT IS STILL NOT CAUGHT - a LIVE GAP, not a closed one, and the
+    ///      reason this paragraph no longer ends in a complete-sounding list. The
+    ///      scan is a string scan over one file. It asks whether a function that
+    ///      pays also CONTAINS a clear; it cannot ask whether that clear is ON
+    ///      THE PATH THE VALUE TOOK, because that is dataflow. A helper whose
+    ///      clear sits behind a `bool` parameter - passed `true` from {claim} so
+    ///      every driven path still clears, and `false` from a hidden internal
+    ///      path - holds every count and every set equality this file asserts and
+    ///      takes 455 of 455 GREEN with value leaving and the marker never
+    ///      cleared. That is measured, not feared, and it is committed so it goes
+    ///      stale loudly: `MUT_SHAPE=parameterised_clear` against
+    ///      `tools/mutate/mutants/path_insensitive_clear.py`. A porter adding a
+    ///      payout helper has to check this by READING it. Nothing here does it
+    ///      for them.
+    ///
+    ///      THE CONVENTION THAT TEST EXISTS TO ESTABLISH, and the reason it is
+    ///      named here rather than merely written: in this file an invariant
+    ///      sentence NAMES THE TEST THAT PROVES IT. A sentence with no named test
+    ///      is a claim, not an invariant, and should be read as one. This is the
+    ///      third false natspec sentence found in this program's contracts, and
+    ///      all three were false in the same way - a property asserted about code
+    ///      that no test ever checked, in a comment nobody re-read when the code
+    ///      around it grew.
+    ///
+    ///      HISTORY. From commit `71599e8` (2026-09-03), where this marker was
+    ///      introduced, until this change, the sentence above read *"cleared the
+    ///      moment a later full-gas attempt succeeds"* and that was FALSE of the
+    ///      code: the marker was written only by {reclaimStranded}, so a holder
+    ///      paid in full through {claim}, {claimTo} or {_withdrawFor} kept a live
+    ///      marker, lost the remainder of its grace window, and could then have
+    ///      its entire settled balance folded to the other holders by a single
+    ///      later failure - with no second probe and no window. The defect never
+    ///      reached a live holder: the deployed implementation predates the
+    ///      feature and contains none of it, and the only Argus-family token on
+    ///      Arc launched at `dividendBps = 0` so no tracker was ever cloned. Full
+    ///      measurement, with the on-chain evidence, in
+    ///      contracts-ark/STRANDED_SINCE_MEASUREMENT.md.
+    ///
+    ///      THE OLD DEV NOTE ALSO CARRIED A GAS ARGUMENT, and it is retired rather
+    ///      than deleted because half of it survives. It said keeping the marker
+    ///      off {_withdrawFor} avoided putting a constant on "the one loop whose
+    ///      gas ceiling is a live constraint". Measured, rather than asserted -
+    ///      and the word is now attached to numbers that were actually measured,
+    ///      which the first version of this paragraph got wrong: it quoted the
+    ///      420,000 / +2.60% ARITHMETIC ESTIMATE, the very figure the fix report
+    ///      records as 6.6% low, under the words "measured, rather than
+    ///      asserted". Two cases, both measured, both asserted in tests:
+    ///
+    ///        * 200 COLD EOAs - the cheapest recipient this function can have -
+    ///          16,156,573 -> 16,606,195 gas, +449,622, **+2.783%**, taking a
+    ///          full batch from 53.86% to 55.35% of Arc's 30M block limit.
+    ///          {ArgusBatchGasProbeTest}.
+    ///        * THE REACHABLE CEILING - 200 contract recipients that each burn
+    ///          the whole 30,000-gas stipend, each carrying a live marker, every
+    ///          account re-cooled - 16,755,717 -> 18,114,739 gas, +1,359,022,
+    ///          **+8.111%**, 55.85% -> **60.38%** of a block.
+    ///          {ArgusBatchGasCeilingTest}.
+    ///
+    ///      It does not change whether a 200-batch fits, and the two cliffs must
+    ///      be quoted with the route that produced them, because the previous
+    ///      version of this clause joined one to the other with a "so". On the
+    ///      SAME worst case as the ceiling figure above - stipend-burning
+    ///      contracts, all marked, all re-cooled - the cliff is 330 holders, so
+    ///      the margin at `MAX_BATCH` = 200 is 1.65x. On typical cold-EOA
+    ///      recipients it is 345, a different route and a different 1.725x. Both
+    ///      {ArgusBatchGasCeilingTest}, and both are properties of a transiently
+    ///      raised `MAX_BATCH` rather than of this contract, which reverts
+    ///      `BatchTooLarge` above 200. So it is a cost, not a wall, and it was not
+    ///      worth a wrong marker. What DOES survive is the other half:
+    ///      {_withdrawFor}'s FAILURE branch must still write nothing.
+    ///      A stipend failure is routine for any contract with a non-trivial
+    ///      `receive()` and is evidence of nothing at all - a permissionless
+    ///      batch run twice, a month apart, would otherwise fold the balance of a
+    ///      holder {claim} pays without complaint. See
+    ///      `test_hazard43_aFailedBatchPayoutDoesNotStampAMarkerEither`, and
+    ///      {ArgusBatchGasProbeTest} for the two gas figures.
+    ///
+    ///      WRITE SITES, complete: set at one place in {reclaimStranded}; cleared
+    ///      through {_clearStranded} and nowhere else.
     mapping(address => uint64) public strandedSince;
 
     mapping(address => uint256) private _share;
@@ -389,6 +563,41 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         if (shares == 0) return; // held no share over that window
 
         pending[account] += (shares * (perShare - debt)) >> 128;
+    }
+
+    /// @dev The ONLY place `strandedSince` is cleared. Every clear in this
+    ///      contract routes through here so that the set of clear sites is a
+    ///      list of CALL SITES rather than a list of assignments scattered
+    ///      through five functions, which is the shape the defect grew in.
+    ///
+    ///      ORDERING, and it is load-bearing: every caller invokes this AFTER
+    ///      its external call, never before. {claim} and {claimTo} revert on a
+    ///      failed payout so the two are equivalent there, but {_withdrawFor}
+    ///      does NOT revert - it restores `pending` and returns 0 - so a clear
+    ///      placed before the send would survive a failed payout. A keeper
+    ///      batching daily would then clear a genuinely unpayable holder's
+    ///      marker every day, {reclaimStranded} could re-stamp but never reach
+    ///      its window, and finding M-2 would be fully re-opened by a patch whose
+    ///      stated purpose was to make this marker more accurate. One rule for
+    ///      all three sites is what keeps that from being re-introduced by
+    ///      someone editing only one of them. See
+    ///      `test_hazard45_aDailyKeeperCannotHoldTheWindowOpenForever`.
+    ///
+    ///      KEYED ON THE EVENT, NOT ON THE STATE. The trigger is "a payout to
+    ///      `user`'s own address succeeded", never "`pending[user]` reached
+    ///      zero". They are the same rule today only because there is no partial
+    ///      withdrawal in this contract; the state-shaped version already
+    ///      mis-fires inside {_withdrawFor}, where `pending` is zeroed before the
+    ///      send and restored after a failure, and it would mis-fire far worse
+    ///      the day a partial payout exists. See
+    ///      `test_hazard44_theZeroedPendingInsideAFailedPayoutIsNotAClearingEvent`.
+    ///
+    ///      Reads before it writes: for the overwhelming majority of holders,
+    ///      which never had a marker, this is one `SLOAD` and no `SSTORE`.
+    function _clearStranded(address user, uint8 reason) internal {
+        if (strandedSince[user] == 0) return;
+        strandedSince[user] = 0;
+        emit StrandedCleared(user, reason);
     }
 
     // -------------------------------------------------------------- deposits --
@@ -587,6 +796,12 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         (bool ok,) = user.call{value: amountNative18}("");
         if (!ok) revert PayoutFailed();
 
+        // A full-gas payout to the holder's OWN address just succeeded. That is
+        // the identical probe {reclaimStranded} clears on - same gas, same
+        // address - so it must clear here too, and its silence here was the
+        // defect. After the call, per {_clearStranded}.
+        _clearStranded(user, CLEAR_PAID_OWN_ADDRESS);
+
         emit Claimed(user, msg.sender, amountNative18);
     }
 
@@ -619,6 +834,39 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
 
         (bool ok,) = destination.call{value: amountNative18}("");
         if (!ok) revert PayoutFailed();
+
+        // THE EVIDENCE HERE IS DIFFERENT, AND THE DIFFERENCE IS THE WHOLE POINT.
+        //
+        // This payout went to `destination`, not to `msg.sender`, and the reason
+        // this function exists is that `msg.sender` CANNOT receive. So "the
+        // payout succeeded" proves nothing about the holder, and clearing on
+        // that reading would clear the marker on exactly the population the
+        // marker's literal sentence is true for.
+        //
+        // What the clear rests on instead: `msg.sender` demonstrably MADE AN
+        // OUTBOUND CALL - it is executing one right now - and the class
+        // {reclaimStranded} serves is a contract that can neither call nor
+        // receive. A holder that can call was never stranded; {claimTo} is its
+        // exit and it has just used it. The marker is therefore false of it, and
+        // leaving it set would let a later single failure fold a holder that has
+        // a working exit.
+        //
+        // WHAT WOULD BREAK THIS. A relayed or signature-authorised {claimTo} - a
+        // holder authorising an operator to route its dividends - makes
+        // `msg.sender` somebody other than the holder, at which point the
+        // "it could call" evidence evaporates while this line stays, and a
+        // blocklisted holder becomes permanently un-reclaimable: it stays in the
+        // denominator and diverts a fixed fraction of every future deposit into
+        // a hole, which is finding M-2's compounding half re-opened. If that
+        // feature is ever added, this clear must be gated on the holder itself
+        // being the caller, or removed. `test_hazard41_theClearMeansCouldCall_notCouldReceive`
+        // is positioned on exactly that seam.
+        //
+        // `destination`'s own marker, if it has one, is deliberately untouched:
+        // it did not call anything, it was named by somebody else, and no
+        // conclusion about it follows from this transaction. See
+        // `test_hazard41_claimToDoesNotTouchTheDestinationsMarker`.
+        _clearStranded(msg.sender, CLEAR_CALLER_COULD_CALL);
 
         emit ClaimedTo(msg.sender, destination, amountNative18);
     }
@@ -721,7 +969,10 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
 
         if (ok) {
             totalPaidNative18 += amountNative18;
-            if (strandedSince[user] != 0) strandedSince[user] = 0;
+            // Was an inline `if (strandedSince[user] != 0) strandedSince[user] = 0;`
+            // and was the ONLY clear in the contract. Routed through the shared
+            // helper so this site cannot drift away from the other four.
+            _clearStranded(user, CLEAR_PAID_OWN_ADDRESS);
             emit Claimed(user, msg.sender, amountNative18);
             return (amountNative18, 0);
         }
@@ -755,6 +1006,25 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         // denominator would earn back a slice of its own reclaimed dividends and
         // strand that slice too.
         _exclude(user);
+
+        // The marker is retired with the balance it guarded. State the reason
+        // explicitly, because the tempting one is wrong: this is NOT "the clear
+        // fires because `pending` reached zero" - that rule would be keyed on
+        // state, and this is the one branch where the holder has been PROVEN
+        // unpayable, so a balance-keyed clear would be backwards here. The
+        // reason is that a marker outliving the condition it names is what this
+        // audit item is about, and this one outlives it too.
+        //
+        // Measured INERT today, and reported that way rather than dressed up as
+        // a live finding: {_exclude} pins the share at zero, {setShare}
+        // short-circuits on `_excluded`, so nothing can accrue to `pending`
+        // again and this function can never get past its {NothingToClaim} guard
+        // for this address. It matters for one future: the day anybody makes
+        // exclusion reversible, a STALE marker arms an immediate re-fold with no
+        // grace at all, while a cleared one gives the re-included holder the
+        // full {STRANDED_GRACE} it is owed. Clearing is the safe direction and
+        // costs one warm `SSTORE` on a slot this branch has already read.
+        _clearStranded(user, CLEAR_REDISTRIBUTED);
 
         uint256 remaining = totalShares;
         if (remaining == 0) {
@@ -869,11 +1139,44 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
             // Nothing on a fork reproduces the node-level rule, so the tests
             // stand this in with a `receive()` that reverts. That exercises this
             // branch faithfully; it is not evidence about the blocklist itself.
+            // WRITES NOTHING TO `strandedSince`, deliberately, and this is the
+            // half of the old gas comment that survives being measured. A
+            // stipend failure is routine for any contract with a non-trivial
+            // `receive()` and is evidence of nothing; stamping here would let an
+            // attacker call this permissionless batch twice, a month apart, and
+            // fold the balance of a holder {claim} pays without complaint. The
+            // gate is not a count of failures - see {reclaimStranded}.
             pending[user] = amountNative18;
             totalPaidNative18 -= amountNative18;
             emit ClaimFailed(user, amountNative18);
             return 0;
         }
+
+        // A payout to the holder's OWN address succeeded at a 30,000-gas
+        // stipend. That is direct evidence against what the marker asserts -
+        // "could not be reached by ANY route" - because this WAS a route and it
+        // worked. This path staying silent while {reclaimStranded}'s cleared was
+        // the least defensible part of the defect, since this is the only path
+        // that runs unattended.
+        //
+        // IT IS NOT EVIDENCE THAT A FULL-GAS PAYOUT WOULD SUCCEED. This comment
+        // used to say "anything payable at 30k is payable at full gas", making
+        // the stipend STRICTLY STRONGER evidence than the full-gas probe. That
+        // is a false universal and an independent audit constructed the
+        // counter-example: a `receive()` that reverts above a gas threshold is
+        // payable at the stipend and unpayable at full gas, so for that holder
+        // the stipend is strictly WEAKER evidence. Reproduced and run in
+        // `test_f6_aHolderPayableAtTheStipendCanBeUnpayableAtFullGas`. The clear
+        // does not need the stronger claim, and it no longer makes it.
+        //
+        // The cost is one cold `SLOAD` per paid holder - +2.783% on a 200-holder
+        // batch of cold EOAs, measured, not projected - plus an `SSTORE` and a
+        // `LOG2` on the holders that actually carry a marker, measured at 4,541
+        // gas each on a clean cold slot, which at 200 of them is the +8.111%
+        // ceiling in the `strandedSince` natspec. AFTER the send, never before:
+        // this function does not revert on failure, so a pre-call clear would
+        // survive one. {_clearStranded} carries that argument in full.
+        _clearStranded(user, CLEAR_PAID_OWN_ADDRESS);
 
         emit Claimed(user, msg.sender, amountNative18);
     }

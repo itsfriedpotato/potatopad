@@ -58,13 +58,15 @@ export type BoardEntry = {
   /// else's token that this board cannot support.
   buyTaxBps: number | null;
   sellTaxBps: number | null;
-  /// Where the tax GOES, as shares of the trade rather than of the tax.
+  /// Where the tax GOES, as shares of the trade rather than of the tax, using
+  /// the allocation the creator set at launch.
   ///
   /// Null when the processor could not be read, which is the same rule the two
   /// rates above follow: a split this board did not read is not printed as
-  /// zeros. The four add up to `buyTaxBps` (and to `sellTaxBps`) up to integer
-  /// division, which is why they are carried as bps rather than as percentages.
-  taxSplitBps: {creator: number; dividends: number; burn: number; argus: number} | null;
+  /// zeros. The three add up to `buyTaxBps` exactly - the create form enforces
+  /// creator + dividends + burn == 10,000 - which is why they are carried as
+  /// bps rather than as percentages.
+  taxSplitBps: {creator: number; dividends: number; burn: number} | null;
 };
 
 /// `ipfs://CID` -> a gateway that a browser can actually fetch.
@@ -114,13 +116,14 @@ const taxAbi = parseAbi(["function currentTaxes() view returns (uint16, uint16)"
 /// The processor's allocation, which is fixed at launch and cannot be changed.
 ///
 /// `creatorBps + burnBps + dividendBps == 10000` is enforced in the processor's
-/// initializer, and they divide what is left AFTER the Argus fee - see
-/// `taxSplit` below, which is where that order of operations is honoured.
+/// initializer, so these three ARE the allocation the create form collects, and
+/// `taxSplit` below applies them to the whole tax. The processor's own arithmetic
+/// takes the Argus fee off the top first; `taxSplit`'s header says why the card
+/// reports the creator's split rather than that one.
 const splitAbi = parseAbi([
   "function creatorBps() view returns (uint16)",
   "function dividendBps() view returns (uint16)",
   "function burnBps() view returns (uint16)",
-  "function argusFeeBps() view returns (uint16)",
 ]);
 
 const poolAbi = parseAbi([
@@ -321,13 +324,13 @@ async function readBoardWith(
     pending.push({address, tickStart, tickBond, tokenIsToken0, bonded, pool, processor});
   });
 
-  /// Eleven reads per token, all of them independent, in ONE call.
+  /// Ten reads per token, all of them independent, in ONE call.
   ///
   /// The last four are the tax SPLIT, and they cost no extra round trip: the
   /// processor's address came back with the launch record above, so these ride
   /// in the multicall that was already being made. They are what lets the card
   /// answer "3% to whom" on hover instead of only "3%".
-  const READS_PER_TOKEN = 11;
+  const READS_PER_TOKEN = 10;
   const details = pending.length === 0 ? [] : await pc.multicall({
     allowFailure: true,
     contracts: pending.flatMap(({address, pool, processor}) => [
@@ -341,7 +344,6 @@ async function readBoardWith(
       {address: processor, abi: splitAbi, functionName: "creatorBps" as const},
       {address: processor, abi: splitAbi, functionName: "dividendBps" as const},
       {address: processor, abi: splitAbi, functionName: "burnBps" as const},
-      {address: processor, abi: splitAbi, functionName: "argusFeeBps" as const},
     ]),
   });
 
@@ -362,7 +364,6 @@ async function readBoardWith(
     const creatorBps = ok<number>(7);
     const dividendBps = ok<number>(8);
     const burnBps = ok<number>(9);
-    const argusFeeBps = ok<number>(10);
 
     // A row that cannot be priced is dropped rather than shown wrong, and the
     // caller is told the count it asked for against the count it got.
@@ -413,13 +414,7 @@ async function readBoardWith(
       logo: resolveLogo(logoUri),
       buyTaxBps: taxes ? Number(taxes[0]) : null,
       sellTaxBps: taxes ? Number(taxes[1]) : null,
-      taxSplitBps: taxSplit(
-        taxes ? Number(taxes[0]) : null,
-        creatorBps,
-        dividendBps,
-        burnBps,
-        argusFeeBps
-      ),
+      taxSplitBps: taxSplit(taxes ? Number(taxes[0]) : null, creatorBps, dividendBps, burnBps),
     };
   });
 
@@ -585,17 +580,23 @@ export function pickKing(entries: BoardEntry[]): KingToken | null {
   };
 }
 
-/// The buy tax, divided the way the processor actually divides it.
+/// The buy tax, split the way the CREATOR set it up.
 ///
-/// ORDER OF OPERATIONS IS THE WHOLE OF IT, and getting it backwards is a
-/// plausible-looking wrong answer rather than an obvious one.
-/// `ArgusTaxProcessor._accrue` takes the Argus fee off the TOP - `fee = amount *
-/// argusFeeBps / 10000` - and only then splits what remains three ways by
-/// `creatorBps`, `burnBps` and `dividendBps`, which are themselves enforced to
-/// sum to 10,000. So creator's share of the TRADE is
-/// `tax x (1 - argusFee) x creatorBps`, not `tax x creatorBps`. With a 1% Argus
-/// fee the difference is only a hundredth of the tax, which is exactly why an
-/// error here would survive being eyeballed.
+/// THIS IS THE ALLOCATION FROM /create, NOT THE PROCESSOR'S INTERNAL ARITHMETIC,
+/// and the difference is deliberate. `ArgusTaxProcessor._accrue` takes the Argus
+/// fee off the top and splits the remainder three ways, so a 3% tax on a
+/// creator-only token really does move 2.97% to the creator and 0.03% to Argus.
+/// Reporting it that way is arithmetically true and answers a question nobody
+/// asked: a creator who typed 3% into the create form, and a trader deciding
+/// whether to buy, both want to know that the 3% is a CREATOR fee rather than a
+/// dividend or a burn. "Creator 2.97%, Argus 0.03%" spends the card's smallest
+/// surface on a platform fee two orders of magnitude below everything near it.
+///
+/// So the shares here are `creatorBps`, `dividendBps` and `burnBps` applied to
+/// the whole tax - which is exactly the split the create form collects and
+/// enforces to sum to 10,000 - and the Argus fee is not a row. It is not hidden
+/// either: it is a Portal immutable, stated on /create where the decision is
+/// made and in the docs.
 ///
 /// Returns null unless every part was read. A partial split would render as a
 /// breakdown that does not add up to the rate printed beside it.
@@ -603,21 +604,14 @@ export function taxSplit(
   taxBps: number | null,
   creatorBps: number | null,
   dividendBps: number | null,
-  burnBps: number | null,
-  argusFeeBps: number | null
-): {creator: number; dividends: number; burn: number; argus: number} | null {
-  if (
-    taxBps === null || creatorBps === null || dividendBps === null ||
-    burnBps === null || argusFeeBps === null
-  ) {
+  burnBps: number | null
+): {creator: number; dividends: number; burn: number} | null {
+  if (taxBps === null || creatorBps === null || dividendBps === null || burnBps === null) {
     return null;
   }
-  const argus = (taxBps * argusFeeBps) / 10_000;
-  const rest = taxBps - argus;
   return {
-    creator: (rest * creatorBps) / 10_000,
-    dividends: (rest * dividendBps) / 10_000,
-    burn: (rest * burnBps) / 10_000,
-    argus,
+    creator: (taxBps * creatorBps) / 10_000,
+    dividends: (taxBps * dividendBps) / 10_000,
+    burn: (taxBps * burnBps) / 10_000,
   };
 }

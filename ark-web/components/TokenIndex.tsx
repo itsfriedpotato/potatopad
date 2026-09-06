@@ -56,6 +56,15 @@ export type ArcTokenRow = {
   /// Absent is not a gap to be filled later: only about two thirds of tokens on
   /// Arc expose either selector, so for the rest there is no image and never
   /// will be. Every consumer has to render correctly without them.
+  /// The 24-hour move as a percentage, and the shape of it, both computed on
+  /// the SERVER from the index's price series - see lib/change24h.ts. The
+  /// series itself is 60 points per token and never crosses; these two do.
+  ///
+  /// Null is the ordinary case rather than an error: it means the series cannot
+  /// support a 24-hour claim, most often because the index pass is older than
+  /// the window it would be describing. The column renders a dash.
+  change24hPct?: number | null;
+  spark24h?: number[] | null;
   image?: string | null;
   description?: string | null;
   links?: {x?: string; telegram?: string; website?: string};
@@ -420,6 +429,72 @@ function LivePrice({value, quote}: {value: string; quote: LiveQuote | undefined}
     <span key={quote.seq} className={`ark-tick ${dir}`}>
       {formatTokenPrice(value)}
     </span>
+  );
+}
+
+/// The 24-hour move.
+///
+/// GREEN AND RED, and the sign as well. Colour alone is not a reading for the
+/// eight percent of men who cannot separate those two hues, and this is a
+/// column of numbers where the direction is the whole point - so the arithmetic
+/// sign carries it and the colour reinforces it.
+///
+/// A dash, never a zero, when the series could not support the claim. "0.00%"
+/// says the price did not move; a dash says nobody looked.
+function Change24h({pct}: {pct: number | null}) {
+  if (pct === null) return <span className="text-muted/40">-</span>;
+  const up = pct >= 0;
+  return (
+    <span className={up ? "text-gain" : "text-loss"}>
+      {up ? "+" : ""}
+      {pct.toFixed(2)}%
+    </span>
+  );
+}
+
+/// Twenty-four hours of price as a 64x20 line.
+///
+/// NO AXES AND NO SCALE, deliberately. The points arrive normalised to their own
+/// min and max, so this draws a SHAPE - the question it answers is "what did the
+/// last day look like", and the figure beside it answers "by how much". Giving
+/// it a scale it cannot label would invite reading a height off it.
+///
+/// `preserveAspectRatio="none"` because the box is fixed and the line should
+/// fill it rather than letter-box inside it, and `vectorEffect` so the stroke
+/// stays 1.25px after that stretch rather than being scaled with the geometry.
+function Spark({points, up}: {points: number[] | null; up: boolean}) {
+  if (!points || points.length < 2) return null;
+  const W = 64;
+  const H = 20;
+  const PAD = 2;
+  const d = points
+    .map((v, i) => {
+      const x = (i / (points.length - 1)) * W;
+      // 1 - v because SVG y grows downward and these are normalised with 1 as
+      // the high price.
+      const y = PAD + (1 - v) * (H - PAD * 2);
+      return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      width={W}
+      height={H}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      className={`block ${up ? "text-gain" : "text-loss"}`}
+    >
+      <path
+        d={d}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
   );
 }
 
@@ -802,6 +877,8 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                 <th scope="col" className="px-4 py-3 text-right font-medium w-[56px]">#</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Price</th>
+                <th scope="col" className="px-4 py-3 text-right font-medium">24h</th>
+                <th scope="col" className="px-4 py-3 text-right font-medium w-[76px]">Last 24h</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Market cap</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Liquidity</th>
                 {/* Volume sits after liquidity, not between price and market
@@ -925,6 +1002,16 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
                       value={r.priceUsdc6X18}
                       quote={live.quotes.get(r.address.toLowerCase())}
                     />
+                  </td>
+                  {/* THE MOVE AND ITS SHAPE, side by side. Both come from the
+                      same guard, so a row can never carry a line without a
+                      figure or a figure without a line - see lib/change24h.ts
+                      for why either can be absent. */}
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <Change24h pct={r.change24hPct ?? null} />
+                  </td>
+                  <td className="px-4 py-2">
+                    <Spark points={r.spark24h ?? null} up={(r.change24hPct ?? 0) >= 0} />
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-bone">
                     {formatCompactUsd(BigInt(r.marketCapUsdc6))}

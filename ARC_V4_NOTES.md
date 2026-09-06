@@ -108,10 +108,42 @@ the only authoritative answer there. Whatever the V4 equivalent is, it needs the
 property — a decoy lock that looks identical is the attack.
 
 **`[BLOCKED] Holder-rewards token line on v4`** — if this ports Argus's dividend
-tracker, note an audit finding from this week: `strandedSince` is cleared **only** inside
+tracker, note an audit finding from this week: `strandedSince` was cleared **only** inside
 `reclaimStranded`, so a holder paid in full through `claim` / `claimTo` / `_withdrawFor`
-keeps a live stranded marker and loses its whole grace window. Fix or consciously
+kept a live stranded marker and lost its whole grace window. Fix or consciously
 exclude it before porting.
+
+**THAT DEFECT IS FIXED — this entry's stated reason no longer holds, and the entry is
+kept `[BLOCKED]` on a DIFFERENT reason.** The fix, an independent adversarial audit of it,
+a remediation, a verification and a closing pass are on branch `close/stranded-since`
+(chain of custody `f7af48e` → `9bdb48c` → `09c0b82` → verification → close); the four
+reports are `contracts-ark/STRANDED_SINCE_{MEASUREMENT,FIX,REMEDIATION}.md`,
+`VERIFY_STRANDED_SINCE.md` and `STRANDED_SINCE_CLOSE.md`. All five clear sites are now
+covered. **A porter needs three things from that work and will not find them anywhere
+else:**
+
+1. **F-10, WHICH IS UNFIXED AND IS NOT ABOUT THE MARKER AT ALL.** `claimTo` lets
+   **anyone** drain a holder that anyone can drive: a relayer, an aggregator, or any
+   share-holding contract exposing a permissionless `execute(target, data)` can be made
+   by a stranger to call `claimTo(attacker)`, and its dividends leave. Demonstrated,
+   green and committed, in `test_auditB2_aDrivableHolderIsDrainableByAnyone`. It predates
+   the marker work, it was deliberately out of scope, and **it is a property of
+   `claimTo`'s design that a v4 port inherits silently unless it is decided on purpose.**
+2. **The marker's enumeration is enforced by three tests, and their residual is
+   PATH-INSENSITIVITY.** The value-site scan is a string scan over one file: it checks
+   that a function which pays also *contains* a `_clearStranded(` call, and cannot check
+   that the clear is on the path the value took. A payout helper whose clear sits behind
+   a `bool` parameter takes the full suite green with the marker never cleared —
+   committed as `MUT_SHAPE=parameterised_clear` against
+   `contracts-ark/tools/mutate/mutants/path_insensitive_clear.py`. **Run both mutant
+   batteries in that directory against any port; they are the instrument, the comments
+   are not.**
+3. **The whole thing is bounded by n = 0.** No `ArgusDividendTracker` clone has ever
+   existed on Arc — the only Argus-family token launched at `dividendBps = 0` — so no
+   path in that file has ever run against real value, before or after the fix.
+
+Whether the tracker ports to v4 at all is a separate and still-open question: `mainPool()`
+expects a v3 pool, and the dividend line was ruled to stay on v3 for now.
 
 **`[BLOCKED] v3 pad decommission plan`** — data for the decision, and it argues for
 patience: in 13 hours, **all of V4 on Arc did 200 swaps across 13 pools**, while **two

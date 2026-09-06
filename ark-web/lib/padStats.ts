@@ -89,7 +89,7 @@ import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
-import {DEAD, formatCompactUsd} from "@/lib/arc";
+import {ARGUS_TOKEN, DEAD, formatCompactUsd} from "@/lib/arc";
 import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
@@ -106,6 +106,33 @@ export type WindowTotals = {
   /// Both sides of every swap, summed on the USDC leg, as a magnitude.
   volumeUsdc6: bigint;
   /// Swap EVENTS. Not traders, not transactions, not people. See the header.
+  swapCount: number;
+};
+
+/// One launch's burn, for the Burned section on /stats.
+export type BurnedRow = {
+  address: string;
+  symbol: string;
+  /// Raw base units at the token's own decimals.
+  raw: bigint;
+  decimals: number;
+  /// The token's own logo(), already resolved by the board read. It was being
+  /// dropped here and the section drew a monogram for a token that has art.
+  logo: string | null;
+  valueUsdc6: bigint;
+  /// Share of THIS token's own supply, as a string with one decimal, or null
+  /// when the supply is unreadable. Per token rather than pad-wide, because a
+  /// share of supply is only meaningful against one token's own supply.
+  supplySharePct: string | null;
+};
+
+/// One completed UTC day of trading across every launch pool.
+export type DailyBucket = {
+  /// Midnight UTC that opens the day, in seconds. The label is derived from
+  /// this at render rather than stored, so the page can format it in whatever
+  /// the reader's locale wants without this file having an opinion.
+  dayStartSec: number;
+  volumeUsdc6: bigint;
   swapCount: number;
 };
 
@@ -146,8 +173,21 @@ export type PadStats = {
   /// it, and the page has to say so somewhere a reader will actually look
   /// rather than only here.
   burnedValueUsdc6: bigint | null;
+  /// ARGUS's own burn, and only that. Empty when unreadable or when nothing has
+  /// been burned.
+  ///
+  /// NOT THE SAME SCOPE as `burnedValueUsdc6` above, which is still the sum
+  /// across every launch. Nothing renders that total today - the pad-wide
+  /// Burned card was removed - and the two must not be added to or compared
+  /// with each other by anything that does. See `readBalances` for why the
+  /// section is scoped to one token.
+  burnedByToken: BurnedRow[];
   /// Null when the walk could not be completed. Never a partial.
   window: WindowTotals | null;
+  /// Completed UTC days, oldest first. Folded from the SAME swaps as the two
+  /// windows below, so nothing here can disagree with them about a trade.
+  /// Empty when the walk failed.
+  daily: DailyBucket[];
   /// The same figures since PAD_GENESIS_BLOCK. Folded from the SAME swaps as
   /// `window` above, so the two can never disagree about a trade they both saw,
   /// and both go null together for the same reason.
@@ -235,6 +275,25 @@ type RawLog = {
 /// One swap reduced to the only four things the totals need. Decoding at fetch
 /// time rather than at fold time is what keeps a cached page small: the raw log
 /// is some 600 bytes of hex, this is three numbers and an address.
+/// What share of one token's own supply sits at the burn address.
+///
+/// COMPUTED IN DOLLARS, and it is the same ratio. A BoardEntry carries no raw
+/// total supply, but its market cap IS price x full supply and the burned value
+/// beside it is price x burned amount, priced through the identical conversion
+/// (`pricedUsdc6`). The price cancels, so burned-value over market-cap is the
+/// share of supply exactly, with no second read and no chance of the two sides
+/// being priced under different conventions.
+///
+/// The denominator INCLUDES the burn, deliberately. These tokens went to an
+/// address rather than through burn(), so totalSupply never moved and the market
+/// cap still counts them - this is "of supply parked at 0xdEaD", never "of
+/// supply destroyed", and nothing rendering it may imply the second.
+export function supplySharePct(e: BoardEntry, valueUsdc6: bigint): string | null {
+  const cap = fullyDilutedUsdc6(e);
+  if (cap === 0n || valueUsdc6 === 0n) return null;
+  return (Number((valueUsdc6 * 10_000n) / cap) / 100).toFixed(1);
+}
+
 export type WindowSwap = {pool: string; block: number; tsSec: number | null; usdc6: bigint};
 
 type PageEntry = {swaps: WindowSwap[]; sealed: boolean; atMs: number};
@@ -371,6 +430,58 @@ export function foldWindow(
   return {volumeUsdc6, swapCount};
 }
 
+/// The same swaps, bucketed into UTC days.
+///
+/// COMPLETED DAYS ONLY, and that is the decision worth arguing. Today's bucket
+/// is a few hours old whenever you load the page, so drawn beside yesterday it
+/// is a short bar that looks like a collapse in trading rather than a day that
+/// has not finished. Every version of this chart that includes it has to
+/// explain it in a caption; dropping it needs no caption and cannot mislead.
+/// The rolling-24h figures above already cover "what is happening now", and
+/// they are a different measure on purpose - a rolling window and a calendar
+/// day are not the same number and the page says which is which.
+///
+/// A DAY WITH NO TRADES IS A ZERO BAR, NOT A MISSING ONE. Bucketing only the
+/// days that have swaps would silently close the gaps and draw a continuous
+/// rise across a week the pad was quiet. So the range is filled from the first
+/// day seen to the last completed one.
+///
+/// Pure, and folded from the same array as `foldWindow`, so a swap counted in
+/// the 24h window is the same swap counted in its day.
+///
+/// Swaps with no timestamp are DROPPED rather than estimated into a day. Both
+/// known Arc endpoints send `blockTimestamp`, so this is the path a proxy that
+/// strips it would take, and a swap placed in the wrong bucket by a block-time
+/// estimate is worse than one left out of a chart that is about shape.
+export function foldDaily(swaps: WindowSwap[], nowSec: number, maxDays = 14): DailyBucket[] {
+  const DAY = 86_400;
+  const todayStart = Math.floor(nowSec / DAY) * DAY;
+
+  const byDay = new Map<number, {volumeUsdc6: bigint; swapCount: number}>();
+  let earliest: number | null = null;
+  for (const s of swaps) {
+    if (s.tsSec === null) continue;
+    const day = Math.floor(s.tsSec / DAY) * DAY;
+    // Today has not finished, so it is not a day this chart can draw.
+    if (day >= todayStart) continue;
+    if (earliest === null || day < earliest) earliest = day;
+    const held = byDay.get(day) ?? {volumeUsdc6: 0n, swapCount: 0};
+    held.volumeUsdc6 += s.usdc6 < 0n ? -s.usdc6 : s.usdc6;
+    held.swapCount += 1;
+    byDay.set(day, held);
+  }
+  if (earliest === null) return [];
+
+  const lastComplete = todayStart - DAY;
+  const from = Math.max(earliest, lastComplete - (maxDays - 1) * DAY);
+  const out: DailyBucket[] = [];
+  for (let d = from; d <= lastComplete; d += DAY) {
+    const held = byDay.get(d) ?? {volumeUsdc6: 0n, swapCount: 0};
+    out.push({dayStartSec: d, volumeUsdc6: held.volumeUsdc6, swapCount: held.swapCount});
+  }
+  return out;
+}
+
 /// USDC held by the launch pools, and what sits at the burn address, out of ONE
 /// request.
 ///
@@ -415,9 +526,9 @@ export function foldWindow(
 async function readBalances(
   pools: Address[],
   tokens: BoardEntry[]
-): Promise<{liquidityUsdc6: bigint | null; burnedValueUsdc6: bigint | null}> {
+): Promise<{liquidityUsdc6: bigint | null; burnedValueUsdc6: bigint | null; burnedByToken: BurnedRow[]}> {
   if (pools.length === 0 && tokens.length === 0) {
-    return {liquidityUsdc6: 0n, burnedValueUsdc6: 0n};
+    return {liquidityUsdc6: 0n, burnedValueUsdc6: 0n, burnedByToken: []};
   }
   const pc = publicClient();
   let results;
@@ -440,7 +551,7 @@ async function readBalances(
       ],
     });
   } catch {
-    return {liquidityUsdc6: null, burnedValueUsdc6: null};
+    return {liquidityUsdc6: null, burnedValueUsdc6: null, burnedByToken: []};
   }
 
   let liquidityUsdc6: bigint | null = 0n;
@@ -453,13 +564,27 @@ async function readBalances(
     liquidityUsdc6 += r.result;
   }
 
+  // PER TOKEN AS WELL AS SUMMED. The loop was already pricing each launch's
+  // burn separately and throwing the parts away; /stats now shows them, because
+  // "$6.3K burned" across a pad says nothing about which token it came off.
+  const burnedByToken: BurnedRow[] = [];
   let burnedValueUsdc6: bigint | null = 0n;
   for (let i = 0; i < tokens.length; i++) {
     const r = results[pools.length + i];
     if (r.status !== "success") {
       burnedValueUsdc6 = null;
+      burnedByToken.length = 0;
       break;
     }
+    burnedByToken.push({
+      address: tokens[i].address,
+      symbol: tokens[i].symbol,
+      raw: r.result,
+      decimals: tokens[i].decimals,
+      logo: tokens[i].logo,
+      valueUsdc6: pricedUsdc6(tokens[i], r.result),
+      supplySharePct: supplySharePct(tokens[i], pricedUsdc6(tokens[i], r.result)),
+    });
     // Raw base units in, 6dp USDC out, through the same conversion the row's
     // own market cap came out of. Priced per launch and summed afterwards,
     // never the other way round: the token counts are in different units and
@@ -467,7 +592,21 @@ async function readBalances(
     burnedValueUsdc6 += pricedUsdc6(tokens[i], r.result);
   }
 
-  return {liquidityUsdc6, burnedValueUsdc6};
+  // ARGUS ONLY, and this is a scope decision rather than a filter for tidiness.
+  // A burn on somebody else's launch is a fact about THEIR token and their
+  // creator's allocation; putting it on Argus's own stats page implies the pad
+  // did it, or that it is a pad-wide programme. It is neither. Each token's own
+  // burn is on its own page, where it belongs.
+  //
+  // Zero-burn dropped for the same reason as before: a row reading 0 is not a
+  // fact about a token, it is the absence of one.
+  return {
+    liquidityUsdc6,
+    burnedValueUsdc6,
+    burnedByToken: burnedByToken.filter(
+      (b) => b.raw > 0n && b.address.toLowerCase() === ARGUS_TOKEN.toLowerCase()
+    ),
+  };
 }
 
 /// Walk every launch pool's Swap logs, and hand back the swaps rather than a
@@ -645,6 +784,10 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
           walked.head.block > WINDOW_BLOCKS ? walked.head.block - WINDOW_BLOCKS : 0n
         );
   const allTime = walked === null ? null : foldWindow(walked.swaps, 0, 0n);
+  // Same array again. The walk already reaches the pad's genesis, so the daily
+  // series costs nothing beyond the arithmetic.
+  const daily =
+    walked === null ? [] : foldDaily(walked.swaps, walked.head.tsSec || Math.floor(Date.now() / 1000));
 
   return {
     tokensLaunched: rows.length,
@@ -652,8 +795,10 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
     liquidityUsdc6: balances.liquidityUsdc6,
     burnedValueUsdc6: balances.burnedValueUsdc6,
+    burnedByToken: balances.burnedByToken,
     window,
     allTime,
+    daily,
     windowHours: WINDOW_HOURS,
   };
 });
@@ -741,27 +886,10 @@ export function padFigures(stats: PadStats): Figure[] {
       hint: "Every launch, priced at full supply.",
       empty: !stats.marketCapUsdc6,
     },
-    {
-      // DIRECTLY UNDER THE MARKET CAP, because that is the figure it has to be
-      // read against and the one a reader must not subtract it from. The tax
-      // processor's burn leg goes to an address rather than through burn(), so
-      // every token counted here is still inside totalSupply and still inside
-      // the cap above.
-      //
-      // A DOLLAR TOTAL, not a token count. This is a pad-wide page: adding one
-      // launch's tokens to another's is adding two units, and the result would
-      // sit in this grid looking exactly as reasonable as the figures beside
-      // it. Dollars are what the launches have in common, priced the same way
-      // the cap above is priced.
-      label: "Burned",
-      known: usd(stats.burnedValueUsdc6),
-      // Tokens first, dollars second, deliberately: "Burned $3.7K" alone reads
-      // as value destroyed, and nothing was destroyed. The share names its own
-      // denominator - see `burnedSharePct` for why it cannot be a share of
-      // supply - and says in the same breath that the cap still counts these.
-      hint: burnedHint(stats),
-      empty: !stats.burnedValueUsdc6,
-    },
+    // BURNED IS NOT A CARD ANY MORE. One pad-wide dollar total said nothing
+    // about which token it came off, which is the first thing anyone asks. It
+    // has its own section below the grid, with a row per launch. See
+    // `burnedByToken` and app/stats.
     {
       // The window is in the LABEL rather than in a footnote, because a bare
       // "Volume" beside four current figures reads as all-time. It cannot be
@@ -815,14 +943,6 @@ export function padFigures(stats: PadStats): Figure[] {
 /// the part that is not optional, which is that these tokens are counted in the
 /// figure above rather than removed from it. A hint that dropped that sentence
 /// on the empty pad would be teaching the wrong reading to the first person who
-/// sees a number appear.
-function burnedHint(stats: PadStats): string {
-  const pct = burnedSharePct(stats);
-  const where = "Tokens sitting at the burn address, priced by pool.";
-  return pct === null
-    ? `${where} They still count in the market cap above.`
-    : `${where} ${pct}% of the market cap above, which still counts them.`;
-}
 
 /// Every figure zero or unknown means the pad is warm but has nothing in it yet,
 /// which is the same non-event as having no figures at all. The page shows a
