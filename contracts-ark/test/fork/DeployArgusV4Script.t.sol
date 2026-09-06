@@ -158,6 +158,24 @@ contract MuteRegistry {
     uint256 public somethingElse = 1;
 }
 
+/// @dev A StateView that answers `poolManager()` with the REAL PoolManager.
+///
+///      🔴 IT HAS TO ANSWER CORRECTLY OR THE DEFEAT CANNOT BE BUILT AT ALL.
+///      `ArgusV4Portal`'s constructor reverts `InvalidConfig()` unless the
+///      StateView it is handed names the PoolManager it is handed
+///      (`ArgusV4Portal.sol:511`), so a StateView naming anything else cannot
+///      reach a deployed Portal through any path. The only StateView defect the
+///      postflight can still be shown to catch is therefore an HONEST view onto
+///      the RIGHT venue that is simply NOT THE PINNED ONE - which is exactly
+///      what `portal.stateView() == STATE_VIEW` asserts and nothing else does.
+contract ForeignStateView {
+    address public immutable poolManager;
+
+    constructor(address poolManager_) {
+        poolManager = poolManager_;
+    }
+}
+
 /*//////////////////////////////////////////////////////////////////////////
     BASE
 //////////////////////////////////////////////////////////////////////////*/
@@ -522,6 +540,41 @@ contract DeployArgusV4PreflightTest is DeployV4ForkBase {
         assertEq(uint256(harness.checkBps("ARGUS_V4_LOCKER_TREASURY_BPS", 2_750, 10_000)), 2_750);
         assertEq(uint256(harness.checkBps("ARGUS_V4_LOCKER_TREASURY_BPS", 10_000, 10_000)), 10_000);
     }
+
+    /*//////////////////////////////////////////////////////////////
+        THE TWO PREFLIGHT ASSERTIONS THE MUTATION SUITE DID NOT REACH
+
+        B3 and B4 etch the PoolManager and the StateView. The `code.length`
+        checks on the OTHER TWO pinned addresses had no case at all: deleting
+        either turned nothing red, measured. They are here for the same reason
+        B3 and B4 are, and the omission was coverage rather than reasoning -
+        there is nothing weaker about these two.
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev The PositionManager is the contract that will custody every launch's
+    ///      LP position. Note the ORDER this proves: the `code.length` check sits
+    ///      BEFORE the `_poolManagerOf` cross-link, so a codeless PositionManager
+    ///      refuses by its OWN name rather than as a cross-link mismatch - which
+    ///      is what `_poolManagerOf` would report, since it returns `address(0)`
+    ///      for a target that cannot answer.
+    function test_B11_preflightRefusesACodelessPositionManager() public {
+        DeployArgusV4.Config memory c = _config();
+        vm.etch(harness.positionManagerConst(), "");
+        vm.expectRevert(bytes("no v4 PositionManager at the pinned address"));
+        _preflightAs(deployerAddr, c);
+    }
+
+    /// @dev The quote asset is `0x3600...0000`, Arc's ERC-20 view onto the native
+    ///      balance. A codeless address there is the shape in which the postflight
+    ///      `decimals()` probe returns `type(uint8).max` - so without this check
+    ///      the first thing to notice would be an assertion about decimals rather
+    ///      than about the asset, four contracts later.
+    function test_B12_preflightRefusesACodelessQuoteAsset() public {
+        DeployArgusV4.Config memory c = _config();
+        vm.etch(harness.quoteAssetConst(), "");
+        vm.expectRevert(bytes("no quote asset at the pinned address"));
+        _preflightAs(deployerAddr, c);
+    }
 }
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -726,6 +779,329 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
         c.treasury = makeAddr("someone else");
         vm.expectRevert(bytes("portal.treasury() is not ARGUS_V4_TREASURY"));
         harness.postflight(d, c);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+        THE POSTFLIGHT ASSERTIONS THE MUTATION SUITE DID NOT REACH
+
+        C1-C10 cover ten assertions. `_postflight` contains more than ten, and
+        deleting any of the remainder turned NOTHING red - measured, one
+        deletion at a time, over this whole file.
+
+        🔴 EVERY DEFEAT BELOW IS BUILT FROM REAL, CORRECTLY COMPILED CONTRACTS,
+        for the same reason C1 uses the real second venue rather than a
+        synthetic one: each is a set that DEPLOYS CLEANLY and would LAUNCH
+        CLEANLY, differing from the correct set in exactly one binding. A
+        defeat that could not be constructed on chain proves the assertion
+        catches something nobody could have done.
+
+        The ordering matters and is asserted by the messages themselves. Each
+        test arms the EXACT message of the assertion under test, so a defeat
+        caught earlier by a different check fails the test rather than passing
+        it - which is how a test can be wrong about which assertion it proves.
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev `token.poolManager() has no code`, which is NOT the item-4 identity
+    ///      check beside it. C2 wires the token to a codeless venue while the
+    ///      Portal keeps the real one, so the IDENTITY check refuses first and
+    ///      this one never runs. The only way to reach it is for both sides to
+    ///      agree on an address that has no code - so both keep the pinned
+    ///      constant and the constant is emptied underneath them.
+    function test_C11_postflightRefusesAVenueThatBothSidesAgreeOnAndThatHasNoCode() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        // AFTER the deploy, so the Portal's constructor cross-check has already
+        // run against the real venue. This is the state a preflight exists to
+        // make unreachable; the postflight refuses it anyway.
+        vm.etch(harness.poolManagerConst(), "");
+        vm.expectRevert(bytes("token.poolManager() has no code"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev A SECOND, PERFECTLY REAL tracker implementation. It passes the code
+    ///      check, passes the `extcodehash` identity check (it is byte-identical
+    ///      to the first) and answers `payoutAsset()`. Only the binding is wrong:
+    ///      the token was built from the first tracker and the script believes it
+    ///      deployed the second. Nothing weaker than this assertion sees it.
+    function test_C12_postflightRefusesATokenBoundToATrackerThisRunDidNotDeploy() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.trackerImpl = address(new ArgusV4RewardTracker());
+        vm.expectRevert(bytes("token.trackerImpl() is not the tracker this script deployed"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev The same shape on the registry. A second real `ArgusV4LaunchConfig`
+    ///      has code and answers `configFor(address)`, so both of item 7's other
+    ///      halves pass; the token is bound to the first one.
+    function test_C13_postflightRefusesATokenBoundToARegistryThisRunDidNotDeploy() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.launchConfig = new ArgusV4LaunchConfig();
+        vm.expectRevert(bytes("token.launchConfig() is not the registry this script deployed"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev And on the locker. The Portal was built from the locker the script
+    ///      deployed; the script is handed a different real one. Every clone the
+    ///      Portal ever makes comes from the Portal's, so a `DEPLOYED.md` naming
+    ///      the other one records a contract no launch will ever use.
+    function test_C14_postflightRefusesAPortalWiredToADifferentLockerImpl() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.lockerImpl = address(new ArgusV4FeeLocker());
+        vm.expectRevert(bytes("portal.feeLockerImpl() is not the locker this script deployed"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev 🔴 THE ONE THAT MATTERS. `lockerTreasuryBps` is the ONLY permanent
+    ///      value on the deployed set that a human chooses and for which ZERO IS
+    ///      LEGAL - the treasury takes nothing from LP fees, forever, with no
+    ///      setter and no error at any point. Every address immutable on both
+    ///      contracts is refused at zero by its own constructor; this one is not,
+    ///      and cannot be, because 0 is a valid split.
+    ///
+    ///      It had no firing case and `DEPLOY_V4.md` §6's eye-check omitted it,
+    ///      so BOTH instruments missed the same permanent value. This is the
+    ///      first half of that fix; the fifth eye-check is the second.
+    ///
+    ///      `1` rather than a round number, and `_config()` uses 2,750: the
+    ///      defeat is one basis point away from correct, because a check that
+    ///      only catches a wildly wrong split is not the check being claimed.
+    function test_C15_postflightRefusesAConfiguredSplitThePortalDidNotTake() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        c.lockerTreasuryBps = c.lockerTreasuryBps - 1;
+        vm.expectRevert(bytes("portal.lockerTreasuryBps() is not the configured split"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev 🔴 AND THE ZERO CASE EXPLICITLY, because zero is the value the whole
+    ///      finding is about. A Portal built at 0 against a config asking for
+    ///      2,750 is the exact deployment `DEPLOY_V4.md` §3 warns of, and it is
+    ///      caught here. Note this is the direction that MATTERS: the operator
+    ///      asked for a split and got none.
+    function test_C16_postflightRefusesAPortalThatTookZeroWhenASplitWasConfigured() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        // A real Portal, built from the same implementations, taking 0 bps.
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(harness.positionManagerConst()),
+            IV4StateView(harness.stateViewConst()),
+            d.tokenImpl,
+            d.lockerImpl,
+            c.treasury,
+            0
+        );
+        assertEq(uint256(d.portal.lockerTreasuryBps()), 0, "setup failed: the Portal did not take 0");
+
+        vm.expectRevert(bytes("portal.lockerTreasuryBps() is not the configured split"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev An HONEST StateView onto the RIGHT venue that is not the pinned one.
+    ///      See {ForeignStateView} for why the defeat has to be shaped this way:
+    ///      the Portal's own constructor already refuses a StateView naming a
+    ///      different PoolManager, so this assertion is the only thing standing
+    ///      between the deployment and a Portal reading pool state through a view
+    ///      contract nobody pinned.
+    function test_C17_postflightRefusesAPortalWiredToAnUnpinnedStateView() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        ForeignStateView sv = new ForeignStateView(harness.poolManagerConst());
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(harness.positionManagerConst()),
+            IV4StateView(address(sv)),
+            d.tokenImpl,
+            d.lockerImpl,
+            c.treasury,
+            c.lockerTreasuryBps
+        );
+        assertTrue(address(d.portal.stateView()) != harness.stateViewConst(), "setup failed");
+
+        vm.expectRevert(bytes("portal.stateView() is not the pinned StateView"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev The PositionManager, and this is the WEAKEST-GUARDED of the Portal's
+    ///      seven: its constructor checks only that the address is non-zero - no
+    ///      code check and no cross-link, unlike the StateView. A Portal wired to
+    ///      an arbitrary address here constructs cleanly, and nothing before this
+    ///      assertion looks at it.
+    function test_C18_postflightRefusesAPortalWiredToAnUnpinnedPositionManager() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(SECOND_POOL_MANAGER),
+            IV4StateView(harness.stateViewConst()),
+            d.tokenImpl,
+            d.lockerImpl,
+            c.treasury,
+            c.lockerTreasuryBps
+        );
+
+        vm.expectRevert(bytes("portal.positionManager() is not the pinned PositionManager"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev The collision checks, reached rather than reasoned about. Getting
+    ///      here at all requires a Portal whose `feeLockerImpl` IS the token
+    ///      implementation - which its constructor permits, because it checks
+    ///      only for the zero address - so the set passes every identity check
+    ///      above and fails on the collision itself.
+    function test_C19_postflightRefusesATokenAndLockerImplementationThatCollide() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.lockerImpl = d.tokenImpl;
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(harness.positionManagerConst()),
+            IV4StateView(harness.stateViewConst()),
+            d.tokenImpl,
+            d.tokenImpl,
+            c.treasury,
+            c.lockerTreasuryBps
+        );
+
+        vm.expectRevert(bytes("token and locker implementations collide"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev Same, one slot over. The tracker implementation claimed as the locker
+    ///      implementation, with a Portal that agrees - so `feeLockerImpl` passes
+    ///      and the token/locker collision above does not fire.
+    function test_C20_postflightRefusesATrackerAndLockerImplementationThatCollide() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.lockerImpl = d.trackerImpl;
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(harness.positionManagerConst()),
+            IV4StateView(harness.stateViewConst()),
+            d.tokenImpl,
+            d.trackerImpl,
+            c.treasury,
+            c.lockerTreasuryBps
+        );
+
+        vm.expectRevert(bytes("tracker and locker implementations collide"));
+        harness.postflight(d, c);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+        THE TWO THAT CANNOT BE REACHED, MEASURED RATHER THAN ARGUED
+
+        Two collision checks remain with no firing case, and the reason is not
+        coverage: no set exists that reaches them. Both tests below CONSTRUCT
+        the collision and record which assertion actually refuses it - so
+        "unreachable" is a measurement, and reordering the checks in a way that
+        made either reachable would turn these red rather than pass silently.
+
+        An assertion that cannot be shown to fire is not evidence. These two are
+        disclosed as such in the remediation record; they are kept because they
+        are cheap and because reachability is a property of the ORDER of the
+        checks around them, which a later edit can change.
+    //////////////////////////////////////////////////////////////*/
+
+    /// @dev `tracker and token implementations collide` cannot fire. To reach it
+    ///      the token implementation must BE the tracker implementation - the
+    ///      `extcodehash` check pins `d.trackerImpl` to a byte-identical
+    ///      `ArgusV4RewardTracker` - and `ArgusV4RewardTracker` exposes no
+    ///      `poolManager()` (measured: it is absent from the compiled
+    ///      `methodIdentifiers`). So item 4's read reverts on the missing
+    ///      function ~100 lines before the collision check is reached.
+    function test_C21_theTrackerTokenCollisionIsRefusedBeforeItsOwnCheckIsReached() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.tokenImpl = d.trackerImpl;
+
+        // NOT the collision message. The read of `token.poolManager()` on a
+        // contract that has no such function reverts with empty returndata.
+        vm.expectRevert();
+        harness.postflight(d, c);
+    }
+
+    /// @dev `launch config and tracker collide` cannot fire either, and this one
+    ///      lands on a NAMED message rather than an empty revert. Reaching it
+    ///      needs `d.launchConfig == d.trackerImpl`, which the codehash check
+    ///      pins to a real `ArgusV4RewardTracker`; the tracker exposes no
+    ///      `configFor(address)` (measured, same source), so item 7's probe
+    ///      refuses first.
+    function test_C22_theRegistryTrackerCollisionIsRefusedByTheConfigForProbe() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        // A token whose registry IS the tracker implementation, so item 7's
+        // identity check agrees and only the behavioural probe can object.
+        d.tokenImpl = address(
+            new ArgusV4LaunchToken(
+                d.trackerImpl,
+                harness.poolManagerConst(),
+                ArgusUnits.USDC,
+                ArgusV4LaunchConfig(d.trackerImpl)
+            )
+        );
+        d.launchConfig = ArgusV4LaunchConfig(d.trackerImpl);
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(harness.positionManagerConst()),
+            IV4StateView(harness.stateViewConst()),
+            d.tokenImpl,
+            d.lockerImpl,
+            c.treasury,
+            c.lockerTreasuryBps
+        );
+
+        vm.expectRevert(bytes("token.launchConfig() does not answer configFor(address)"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev 🔴 WHY §4 ITEM 6's BEHAVIOURAL PROBE HAS NO FIRING CASE, AND WHY THAT
+    ///      IS A PROPERTY RATHER THAN A GAP. For the probe to be the assertion
+    ///      that refuses, its target must pass the `extcodehash` identity check
+    ///      and still fail to answer `payoutAsset()` with 32 bytes. The identity
+    ///      check admits exactly one runtime - a byte-identical
+    ///      `ArgusV4RewardTracker` - and that runtime answers. The two halves are
+    ///      therefore not independent: while (a) stands, (b) is unreachable.
+    ///
+    ///      That is NOT an argument for deleting (b), and the prover's W1 case is
+    ///      the measurement of why: weaken (a) to a bare length check and the
+    ///      dead-tracker refusal survives on (b) alone. (b) is the half that does
+    ///      not depend on a metadata hash. It is redundant against (a) and it is
+    ///      the reason W1's asymmetry has a floor.
+    function test_C23_theBehaviouralProbeCannotFailWhileTheIdentityCheckStands() public {
+        (address trackerImpl,) = _goodParts();
+
+        // Anything with the tracker's codehash answers. Both halves true.
+        assertEq(
+            trackerImpl.codehash,
+            keccak256(type(ArgusV4RewardTracker).runtimeCode),
+            "setup failed: not a byte-identical tracker"
+        );
+        assertTrue(harness.answersWith32Bytes(trackerImpl, "payoutAsset()"), "identity holds but probe fails");
+
+        // The converse is where they separate, and it is what makes (a) the
+        // strong half: the impostor ANSWERS and is still refused.
+        address impostor = address(new TrackerImpostor());
+        assertTrue(harness.answersWith32Bytes(impostor, "payoutAsset()"), "the impostor should answer");
+        assertTrue(
+            impostor.codehash != keccak256(type(ArgusV4RewardTracker).runtimeCode),
+            "the impostor should not be byte-identical"
+        );
     }
 }
 

@@ -82,8 +82,26 @@ by looking.**
 `0x5c72fbe6…` is somebody's experiment: deployed by an ordinary account two
 months after the real one, ownership renounced, one pool ever created on it (a
 pool this pad could not use anyway), and $0.000832 sitting in it. The real one
-holds $22,463.54, is named by the live StateView, the live PositionManager and
-the live UniversalRouter, and is the address in Uniswap's own repository.
+is named by the live StateView, the live PositionManager and the live
+UniversalRouter, and is the address in Uniswap's own repository.
+
+**On inventory, and read this as a method rather than a number.** Measured on
+2026-09-06 through the quote asset's own `balanceOf`:
+
+| block | the venue `0x8366a39c…` | the experiment `0x5c72fbe6…` |
+|---|---|---|
+| 19,470,684 | $22,462.92 | $0.000832 |
+| 19,476,994 | $22,778.44 | $0.000832 |
+| 19,484,149 | $23,054.65 | $0.000832 |
+
+🔴 **Those figures will not be what you see on 8 September, and they are not
+meant to be.** The venue's balance moved by $591 across ~13,500 blocks of one
+afternoon; the experiment's has not moved at all. **That difference — seven
+orders of magnitude, and one side changing while the other does not — is the
+signal.** No single figure here is a checksum, and an operator who "confirms"
+one is confirming nothing. If you want to look, compare the two addresses
+**against each other, at the same block**, and expect the venue's number to
+disagree with this table.
 
 **You do not have to trust any of that**, because the script does not take this
 address from you. It is a constant in `script/DeployArgusV4.s.sol`, and the
@@ -122,14 +140,41 @@ cd contracts-ark
 cp .env.example .env      # if you do not already have one
 ```
 
-Then edit `.env` and set exactly these three:
+Then edit `.env` and set exactly these four:
 
 ```bash
 ARC_RPC_URL=https://rpc.arc-scan.org
 ARGUS_V4_TREASURY=0x...              # your treasury. IMMUTABLE.
 ARGUS_V4_LOCKER_TREASURY_BPS=1000    # treasury's cut of LP fees, out of 10000.
                                      # 1000 = 10%; the creator gets the other 90%.
+ARK_DEPLOYER_KEY=0x...               # the key that signs. See the note below.
 ```
+
+**About `ARK_DEPLOYER_KEY`.** Sections 5 and 7 pass it to `--private-key`, so
+the deploy cannot be run without it — and it is **commented out** in
+`.env.example`, so an operator who follows this section literally reaches §5
+with an empty variable and a command that fails at the prompt. Two things about
+the name and the mechanism:
+
+- It keeps the v3 `ARK_` prefix while the two config values above are
+  `ARGUS_V4_`-prefixed. That is deliberate but it is worth knowing why the rule
+  differs: the `ARGUS_V4_` prefix exists so a v3 setting cannot be silently
+  supplied to a v4 **permanent immutable**, which is a wiring risk. The signing
+  key is not an immutable and is not written into any contract — using the same
+  deployer for both lines is normal, and a wrong key here fails loudly at the
+  first transaction rather than silently forever.
+- 🔴 **A private key in `.env` sits in plaintext on disk.** `.env.example`
+  recommends a Foundry keystore instead, and that is the better path for a key
+  that controls a mainnet deploy:
+
+  ```bash
+  cast wallet import argusV4Deployer --interactive   # once; prompts for the key
+  ```
+
+  Then replace `--private-key $ARK_DEPLOYER_KEY` with `--account argusV4Deployer`
+  in every command in §5 and §7. Everything else in this guide is unchanged.
+  If you do that, `ARK_DEPLOYER_KEY` is not needed at all and should be left
+  unset.
 
 **These names are new and share nothing with the v3 scripts on purpose.** Forge
 loads `.env` automatically, so if the v4 script read `ARK_PORTAL_TREASURY` it
@@ -154,7 +199,7 @@ token through the Portal it just built and reads the reward tracker's state.
 **What a correct result looks like:**
 
 ```
-Ran 5 test suites: 31 tests passed, 0 failed, 0 skipped (31 total tests)
+Ran 5 test suites: 46 tests passed, 0 failed, 0 skipped (46 total tests)
 ```
 
 With `-vv` you will also see the rehearsal's own printout:
@@ -197,7 +242,7 @@ of them is repairable.
 seven, all read back off the deployed contracts:
 
 ```
-=== Argus v4: launchpad infrastructure deployed ===
+=== Argus v4: launchpad infrastructure DEPLOYED (broadcast) ===
 chain               5042
 block               ...
 deployer            0x...
@@ -215,6 +260,26 @@ ARGUS_V4_PORTAL=0x...
 
 Copy that whole block somewhere before you close the terminal.
 
+🔴 **READ THE FIRST LINE OF THE BANNER BEFORE YOU COPY ANYTHING.** A run with
+`--broadcast` left off deploys nothing, and it still executes the entire script
+against live state — so it computes five addresses, reads eleven immutables off
+them and prints a full report. **Those addresses do not exist on chain**, and
+they are not even the addresses a later broadcast would produce, because a
+`CREATE` address follows the deployer's nonce and the nonce moves.
+
+The script tells you which run you are looking at, on its **first line**:
+
+| first line of the banner | what happened |
+|---|---|
+| `=== Argus v4: launchpad infrastructure DEPLOYED (broadcast) ===` | real. Five transactions were sent. |
+| `=== Argus v4: SIMULATED - NOTHING WAS DEPLOYED ===` | 🔴 nothing was deployed. You left off `--broadcast`, or the wallet flag. |
+
+A simulated run also prints **`-- NOTHING TO PASTE: this run broadcast no
+transactions --`** where the `.env` block would be, so there is nothing on it to
+copy even by accident. And at the very bottom, forge itself says
+`SIMULATION COMPLETE. To broadcast these transactions, add --broadcast …` — but
+that is **68 lines below the addresses**, which is why the banner says it too.
+
 ### What to do when an assertion fires
 
 Every refusal names itself. **None of them is a reason to edit the script.**
@@ -224,7 +289,9 @@ Every refusal names itself. **None of them is a reason to edit the script.**
 | `wrong chain: expected Arc 5042` | your RPC is not Arc mainnet | fix `ARC_RPC_URL`. Arc *testnet* is 5042002 and has no Uniswap deployment. |
 | `no v4 PoolManager at the pinned address` <br> `no v4 StateView at the pinned address` | the RPC answered, but there is no code there | you are on the wrong chain, or the RPC is serving stale/partial state. Try an alternate RPC before believing it. |
 | `StateView names a different PoolManager: wrong venue?` <br> `PositionManager names a different PoolManager: wrong venue?` | 🔴 **stop and escalate.** | Either the constants in the script are wrong or Uniswap redeployed on Arc. **Do not edit the constant to make this pass.** This is the assertion that exists to catch §2 above. |
-| `ARGUS_V4_TREASURY is the zero address` | unset or set to `0x0` | set it in `.env`. Note that forge will *also* say this if the variable is missing entirely. |
+| `ARGUS_V4_TREASURY is the zero address` | the variable is set, and set to `0x0` | put a real address in `.env`. |
+| `vm.envAddress: environment variable "ARGUS_V4_TREASURY" not found` | the variable is **missing entirely** | set it in `.env`. This is a *different* message from the row above and the distinction is deliberate: the script reads its config with bare `vm.envAddress`/`vm.envUint` precisely so a missing variable names itself instead of arriving as a zero. |
+| `vm.envUint: environment variable "ARGUS_V4_LOCKER_TREASURY_BPS" not found` | the split is missing entirely | set it in `.env`. There is no default, on purpose — see §3. |
 | `ARGUS_V4_LOCKER_TREASURY_BPS is above its maximum of 10000` | out of range | it is basis points out of 10000, not a percentage. 10% is `1000`. |
 | `deployer underfunded for gas` | under $3 in the deployer | fund it. |
 | `token.poolManager() != portal.poolManager()` <br> `token.quoteAsset() is not the asset the Portal pools against` <br> `token.trackerImpl() is not this repository's ArgusV4RewardTracker` <br> `token.launchConfig() has no code` | 🔴 **stop and escalate.** | These cannot fire on an unmodified script — they compare values the script derived from a single constant. If one fires, something in the tree has been edited. Nothing was broadcast; the tree is the problem. |
@@ -277,7 +344,7 @@ done
 cast block-number --rpc-url $ARC_RPC_URL
 ```
 
-**Check, by eye, all four of these:**
+**Check, by eye, all five of these:**
 
 1. `token.poolManager()` and `portal.poolManager()` are **the same address**, and
    it is `0x8366a39CC670B4001A1121B8F6A443A643e40951`.
@@ -285,12 +352,58 @@ cast block-number --rpc-url $ARC_RPC_URL
 3. `token.trackerImpl()` is the tracker address printed by §5, and
    `token.launchConfig()` is the config address printed by §5.
 4. `portal.treasury()` is **your** treasury. Read it twice.
+5. 🔴 `portal.lockerTreasuryBps()` is **the number you put in `.env`** — the same
+   digits, not "about right". §3 told you to read this back rather than assume,
+   and this is that step.
+
+**Why item 5 is on this list and why it is the one most easily skipped.** Of the
+eleven permanent values across the two contracts, ten are addresses, and **every
+one of those ten is refused at zero by its own constructor** — `ArgusV4Portal`
+reverts `ZeroAddress()` on any of its six, and `ArgusV4LaunchToken` reverts on any
+of its four. `lockerTreasuryBps` is the **only permanent value on the deployed
+set for which zero is a legal, silent, permanent answer**: it means the treasury
+takes nothing from LP fees, forever. Anything can *read* the value — it is a
+public getter — but **nothing anywhere flags it as wrong**, because to the
+contracts `0` is a valid split. A `65536` in `.env` truncates to `0` in `uint16`;
+the script catches that specific case before the cast, which is what §3's bounds
+note is about. What it cannot catch is a `0` that arrived any other way — typed,
+left over, or from a `.env` edited since you last looked — because on chain that
+is indistinguishable from an intended `0`. **Comparing the number against what
+you meant to set is the only thing that separates them, and that is a step only
+you can perform.**
 
 Then append a v4 section to `DEPLOYED.md` in the same shape the v3 entries use:
 the five addresses, the constructor arguments, chain id 5042, the block, and the
 five runtime hashes — with a line saying they were read back off chain rather
 than copied from the script's output. A skeleton is already in `DEPLOYED.md`
 under **"Argus v4 — NOT DEPLOYED"**; replace it.
+
+🔴 **Before you write anything into `DEPLOYED.md`, satisfy all three of these.**
+None of them can be satisfied by a run that did not broadcast — which is the
+point, because a simulation prints addresses too.
+
+- [ ] The §5 run's banner said **`launchpad infrastructure DEPLOYED (broadcast)`**
+      and not `SIMULATED - NOTHING WAS DEPLOYED`.
+- [ ] The §5 run ended in **`ONCHAIN EXECUTION COMPLETE & SUCCESSFUL`**. A run
+      that did not broadcast ends in `SIMULATION COMPLETE` instead.
+- [ ] Every `cast call` in this section **answered**. A `cast call` against an
+      address with no code fails rather than returning a value, so the eleven
+      reads above are themselves the proof that the five contracts exist. If any
+      of them errors, nothing was deployed — go back to §5.
+
+⚠️ **Do not use "`Transactions saved to:` appeared" as your check.** It is the
+obvious one to reach for and it is **wrong**: a run without `--broadcast` prints
+that line too, because forge writes the simulated transactions to disk as well.
+The two differ only in the path —
+
+```
+broadcast/DeployArgusV4.s.sol/5042/dry-run/run-latest.json   <- SIMULATED
+broadcast/DeployArgusV4.s.sol/5042/run-latest.json           <- broadcast
+```
+
+— so if you are reading that line at all, read it for the `dry-run/` segment,
+not for its presence. `ONCHAIN EXECUTION COMPLETE & SUCCESSFUL` is the
+unambiguous one and is why it is the checkbox above.
 
 ---
 
@@ -329,10 +442,20 @@ correctly read something other than USDC and tell you nothing.
 cast send $P \
   "launch((string,string,uint256,uint256),(string,string,string,string),bytes32)" \
   "(REHEARSAL,RHRSL,1000000000000000000000000000,2500000000)" \
-  "(,,,)" \
+  '("","","","")' \
   0x0000000000000000000000000000000000000000000000000000000000000000 \
   --rpc-url $ARC_RPC_URL --private-key $ARK_DEPLOYER_KEY
 ```
+
+🔴 **The second argument is the metadata tuple and its four empty strings must
+be written `'("","","","")'` — single-quoted on the outside, with the double
+quotes kept.** `"(,,,)"` looks equivalent and is not: `cast`'s ABI argument
+parser rejects it outright (`Error: parser error`), and it rejects it *before*
+it looks at your wallet, so the whole command fails with nothing sent. The four
+fields are `imageURI`, `website`, `twitter`, `telegram`; a rehearsal token needs
+none of them. If you want to check the encoding before sending, `cast calldata`
+takes the identical arguments and prints the bytes — a correct one begins
+`0x38af7507`, the v4 `launch` selector.
 
 The four launch fields are `name`, `symbol`, `totalSupply` (1e27 = one billion
 tokens at 18 decimals) and `startFdvUsdc6` (2500000000 = $2,500 opening
@@ -342,14 +465,48 @@ nothing else.
 If it reverts with `LaunchGriefed`, the Portal tried 64 salts and every resulting
 pool already existed. Re-send with a different final argument (`0x…01`).
 
-Then find the token, and its tracker:
+Then find the token — **from your own transaction receipt, not from the pad's
+token list:**
 
 ```bash
-export N=$(cast call $P "tokenCount()(uint256)" --rpc-url $ARC_RPC_URL)
-export TOK=$(cast call $P "allTokens(uint256)(address)" $((N-1)) --rpc-url $ARC_RPC_URL)
+# Re-send the launch above with --json and keep the receipt, OR fetch it by hash:
+#   cast receipt <YOUR_TX_HASH> --json --rpc-url $ARC_RPC_URL > launch.json
+#
+# TokenCreated(address indexed token, address indexed creator, ...) - the token
+# is the FIRST indexed field, so topic[1], right-padded to 32 bytes.
+export TOPIC=0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a
+export TOK=$(jq -r --arg t "$TOPIC" \
+  '.logs[] | select(.topics[0]==$t) | .topics[1]' launch.json \
+  | sed 's/^0x000000000000000000000000/0x/')
+
 export TRK=$(cast call $TOK "rewardTracker()(address)" --rpc-url $ARC_RPC_URL)
 echo "token $TOK  tracker $TRK"
 ```
+
+🔴 **Do not identify the token as "the last one the pad launched".** The obvious
+form —
+
+```bash
+export N=$(cast call $P "tokenCount()(uint256)" --rpc-url $ARC_RPC_URL)
+export TOK=$(cast call $P "allTokens(uint256)(address)" $((N-1)) --rpc-url $ARC_RPC_URL)   # DON'T
+```
+
+— has two defects, and the first is the dangerous one:
+
+1. **It reads the pad's *global* last launch, not yours.** Anybody else's launch
+   landing between your `launch()` and your read makes §7c report on **their**
+   token. That is not merely a wrong answer: it can be a **false PASS** — their
+   token was minted by the same Portal and would answer all three fields
+   correctly while yours went unchecked. §7 is the step every other step defers
+   to, so a false pass here is the worst outcome in this document. At deploy
+   time the pad is new and unannounced, so `N` is 1 and you will probably get
+   away with it; "probably" is not the standard for the check that certifies the
+   deployment.
+2. **The arithmetic breaks at 100,000 launches.** `cast` annotates `uint256`
+   output with scientific notation from 100,000 up — measured: `9999` prints
+   bare, `100000` prints `100000 [1e5]` — and `$((N-1))` on that fails with
+   `bad base syntax`. Harmless at the rehearsal, wrong later, and it is the
+   snippet people copy.
 
 🔴 **If `$TRK` is `0x0000...0000`, stop.** No tracker was created, which means
 7a did not take — most likely you signed `setConfig` from a different account
@@ -449,6 +606,30 @@ ArgusV4LaunchConfig.setConfig(RewardConfig cfg)
 token, and no rewards, ever, with no way to add them. If your UI advertised
 rewards on that launch screen, that is a promise the token cannot keep.
 
+🔴 **And the SECOND field of that struct has the same shape as the first, which
+nothing above says.** `RewardConfig` is `(uint8 mode, uint96 minimumShareBalance)`
+and everything on this page so far is about `mode`. `minimumShareBalance` is:
+
+- **written once**, into the tracker at `initialize`, and there is **no setter**
+  — measured: the tracker's only non-view functions are `claim`, `claimTo`,
+  `deposit`, `distribute`, `flushBank`, `initialize`, `reclaimStranded`,
+  `setShare`, `syncDeposit`, `withdraw`, `withdrawFor`, and none of them writes
+  it. A clone's `initialize` runs once. **It is permanent for that launch.**
+- **legal at zero**, where zero means "no floor — every holder is eligible".
+- **not read back anywhere**, by this guide or by anything else.
+
+So a creator who meant to set a dust floor and left the field at `0`, or who set
+`1000000000000000000000` meaning "1,000 tokens" and got the units wrong by
+`1e18`, gets a permanent answer with no error and nothing to compare against.
+**Rule 4 above applies to the whole struct, not just to `mode`:** read
+`configFor(theConnectedAddress)` back and show the creator **both** fields,
+`minimumShareBalance` rendered in token units at 18 decimals, before the launch
+button is reachable.
+
+*Scope note: this is a per-launch value chosen by the creator, not one of the
+eleven permanent immutables the 8 September deploy sets. It does not affect the
+deploy. It affects every launch after it.*
+
 ### 8.2 🔴 Rewards are funded from OUTSIDE the token — by something you have to build
 
 The v4 launch token has **no transfer tax**. This is not a setting; the tax is
@@ -511,9 +692,21 @@ drop-in.** Measured against the current site code:
 | the site calls | on the v4 Portal |
 |---|---|
 | `launch(...)` selector `0xa3aeecb3` | **does not exist.** The v4 signature is different: selector `0x38af7507`. A launch built by the current site reverts. |
-| `launches(address)` → a **10-field** tuple with `tickBond`, `bonded`, `pool`, `processor` | returns a **5-field** tuple: `(creator, tickStart, tokenIsToken0, locker, positionId)`. Nothing to decode the old shape from. |
+| `launches(address)` → a **10-field** tuple with `tickBond`, `bonded`, `pool`, `processor` | returns a **5-field** tuple: `(creator, tickStart, tokenIsToken0, locker, positionId)`. Nothing to decode the old shape from. 🔴 **Both carry the identical selector `0x1f2d8550`** — see below. |
 | `argusFeeBps()` | **does not exist.** There is no tax stream on the v4 line, so there is no protocol tax fee. |
 | `allTokens(uint256)`, `tokenCount()` | these two do exist and behave the same. |
+
+🔴 **`launches(address)` is the dangerous row and it is dangerous for a reason
+the table cannot show.** The v4 `launch(...)` has a *different selector*, so a
+launch built by the current site reverts — loudly, immediately, and you will
+find it in five minutes. `launches(address)` is `0x1f2d8550` **on both
+contracts** (measured against both compiled ABIs). The call therefore
+**succeeds**, and it is the *decode* that goes wrong: a 5-field answer read as a
+10-field tuple. Depending on your client that is a thrown error, a truncated
+read, or ten fields of garbage where `bonded` and `pool` used to be. **This is
+the same failure shape as the dead tracker in §7c, one layer out — success is
+not the thing to check.** Probe your integration by comparing the *decoded field
+count*, never by asking whether the selector exists.
 
 Concepts the v4 line does not have at all, which the site currently renders:
 **a pool address** (v4 pools live inside the PoolManager singleton; use
@@ -524,7 +717,7 @@ tax, no processor, no dividend split).
 *Not measured:* exactly how the current site renders a v4 Portal — we did not run
 it. What is certain is the ABI mismatch above, read from both contracts.
 
-### 8.4 The pad register — four files name the pads, and they are already behind
+### 8.4 The pad register — seven files name the pads, and they are already behind
 
 The repo's own tooling keeps hardcoded lists of Argus pads. Found by searching
 for both live v3 Portal addresses across every `.mjs`, `.ts`, `.tsx`, `.md`,
@@ -540,13 +733,15 @@ for both live v3 Portal addresses across every `.mjs`, `.ts`, `.tsx`, `.md`,
 | `contracts-ark/tools/launch.mjs:101` | `PORTAL` | v3 CLI; leave it on the v3 pad |
 | `ARGUS_INTEGRATION.md`, `argus-abi.json` | the integration docs | yes, if third parties read them |
 
-🔴 **Three of those four are already stale, before v4 exists.** A third v3 pad,
+🔴 **All four of those are already stale, before v4 exists.** A third v3 pad,
 `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C`, was deployed 2026-09-04 and is
 named in `tools/launch.mjs`, `ark-web/lib/arc.ts`, `tools/LAUNCH.md`,
 `ARGUS_INTEGRATION.md` and `argus-abi.json` — and in **none** of
 `checkup.mjs`, `measure/tokens.mjs`, `measure/creation.mjs` or `DEPLOYED.md`.
 Anything measured with those three tools today is already reporting on two pads
-out of three. The v4 Portal makes it two out of four.
+out of three, and `DEPLOYED.md` does not record the third pad either (measured:
+zero occurrences of that address in the file). The v4 Portal makes it two out
+of four.
 
 ### 8.5 The cranks — nothing pays anyone until something sends a transaction
 

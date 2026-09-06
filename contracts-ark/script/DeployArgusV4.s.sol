@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {Script, console2} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 
 import {ArgusV4FeeLocker} from "../src/ArgusV4FeeLocker.sol";
 import {ArgusV4LaunchConfig} from "../src/ArgusV4LaunchConfig.sol";
@@ -398,9 +399,23 @@ contract DeployArgusV4 is Script {
     ///
     /// @dev Takes `Deployed` as a parameter rather than reading fields off
     ///      `this`, so a test can hand it a DELIBERATELY MISWIRED set and watch
-    ///      each `require` fire by its own message. Every one of the six
-    ///      negative controls in `test/fork/DeployArgusV4Script.t.sol` is a call
-    ///      to this function with one field replaced.
+    ///      each `require` fire by its own message. Every one of the TWENTY
+    ///      negative controls in `test/fork/DeployArgusV4Script.t.sol`
+    ///      (`test_C1`-`test_C20`) is a call to this function with one field
+    ///      replaced, and each arms `vm.expectRevert` on the EXACT message of
+    ///      the assertion it is aimed at - so a defeat caught earlier by a
+    ///      different check fails the test rather than passing it.
+    ///
+    ///      🔴 TEN OF THOSE TWENTY WERE ADDED BY REMEDIATION, AND THE REASON IS
+    ///      WORTH KEEPING. An independent audit deleted every assertion below
+    ///      that the mutation suite did not cover - thirteen of them - and NONE
+    ///      turned anything red. The report's headline said "every assertion has
+    ///      been shown to fire" over that. Among the thirteen was
+    ///      `p.lockerTreasuryBps() == c.lockerTreasuryBps`, the read-back of the
+    ///      only permanent value on this set for which ZERO IS LEGAL, whose
+    ///      eye-check the runbook ALSO omitted. Two instruments, one blind spot.
+    ///      `test_C21` and `test_C22` record the two assertions here that still
+    ///      cannot be reached, and why.
     ///
     ///      Reads every value BACK OFF THE DEPLOYED CONTRACTS. Comparing the
     ///      local variables this script just passed to the constructors would
@@ -591,6 +606,34 @@ contract DeployArgusV4 is Script {
                                  REPORT
     //////////////////////////////////////////////////////////////*/
 
+    /// @dev Did THIS run broadcast? Asked of forge rather than inferred.
+    ///
+    ///      🔴 WHY THIS EXISTS. Without it the banner said "infrastructure
+    ///      deployed" and printed five paste-ready addresses on a run that
+    ///      deployed nothing - `forge script` without `--broadcast` executes the
+    ///      whole script against forked live state, so every contract is real
+    ///      inside the simulation and `_report` cannot tell from chain state
+    ///      alone. Measured: forge's own `SIMULATION COMPLETE` notice prints 68
+    ///      lines BELOW the banner, at the bottom of a long run, and `DEPLOY_V4.md`
+    ///      section 6 sends the operator to the addresses. An operator who scrolls
+    ///      to them records a deployment that never happened.
+    ///
+    ///      There is NO chain-state discriminator for this. A dry run and a
+    ///      broadcast produce identical EVM state inside the simulation; the
+    ///      difference is entirely in what forge does with the recorded
+    ///      transactions afterwards. `vm.isContext` is the only instrument that
+    ///      can answer, which is why the answer is asked for rather than derived.
+    ///
+    ///      `ScriptResume` counts as broadcast because `--resume` DOES land
+    ///      transactions. It is forbidden by the runbook for a different reason -
+    ///      it skips the simulation, which is where every assertion lives - and
+    ///      conflating "forbidden" with "did not deploy" here would print
+    ///      "nothing was deployed" over a run that deployed.
+    function _thisRunBroadcast() internal view returns (bool) {
+        return vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)
+            || vm.isContext(VmSafe.ForgeContext.ScriptResume);
+    }
+
     /// @dev Prints every constructor argument of every contract, READ BACK OFF
     ///      THE DEPLOYED CONTRACTS rather than echoed from the inputs, so the
     ///      output is evidence of what landed rather than a restatement of what
@@ -603,9 +646,20 @@ contract DeployArgusV4 is Script {
     function _report(Deployed memory d) internal view {
         ArgusV4Portal p = d.portal;
         ArgusV4LaunchToken t = ArgusV4LaunchToken(d.tokenImpl);
+        bool landed = _thisRunBroadcast();
 
         console2.log("");
-        console2.log("=== Argus v4: launchpad infrastructure deployed ===");
+        if (landed) {
+            console2.log("=== Argus v4: launchpad infrastructure DEPLOYED (broadcast) ===");
+        } else {
+            console2.log("=== Argus v4: SIMULATED - NOTHING WAS DEPLOYED ===");
+            console2.log("");
+            console2.log("This run did not broadcast. Every address below is a SIMULATION of what");
+            console2.log("WOULD be deployed; none of them exists on chain, and they will not be the");
+            console2.log("addresses a later broadcast produces - a CREATE address follows the");
+            console2.log("deployer's nonce, which moves. DO NOT RECORD ANYTHING FROM THIS RUN.");
+            console2.log("To deploy, add --broadcast and a wallet. See DEPLOY_V4.md section 5.");
+        }
         console2.log("chain             ", block.chainid);
         console2.log("block             ", block.number);
         console2.log("deployer          ", msg.sender);
@@ -646,14 +700,29 @@ contract DeployArgusV4 is Script {
         console2.log("live launched token and none is reachable.");
         console2.log("");
 
+        // 🔴 THE PASTE BLOCK IS PRINTED ONLY BY A RUN THAT BROADCAST.
+        //
+        // It is the one thing here whose output a human copies into a config
+        // file and into `DEPLOYED.md`, and on a simulation those addresses do
+        // not exist. Printing them behind a warning is not enough: the warning
+        // is at the top of a long run and the addresses are what the eye goes
+        // to. So the copyable form is WITHHELD rather than annotated - there is
+        // nothing on a dry run to paste, which is a stronger guarantee than a
+        // sentence asking the operator not to.
+        //
         // Not console2.log(string, address): that inserts a space around the
         // separator, so the line cannot be pasted.
-        console2.log("-- paste into .env --");
-        console2.log(string.concat("ARGUS_V4_PORTAL=", vm.toString(address(p))));
-        console2.log(string.concat("ARGUS_V4_LAUNCH_CONFIG=", vm.toString(address(d.launchConfig))));
-        console2.log(string.concat("ARGUS_V4_TOKEN_IMPL=", vm.toString(d.tokenImpl)));
-        console2.log(string.concat("ARGUS_V4_TRACKER_IMPL=", vm.toString(d.trackerImpl)));
-        console2.log(string.concat("ARGUS_V4_LOCKER_IMPL=", vm.toString(d.lockerImpl)));
+        if (landed) {
+            console2.log("-- paste into .env --");
+            console2.log(string.concat("ARGUS_V4_PORTAL=", vm.toString(address(p))));
+            console2.log(string.concat("ARGUS_V4_LAUNCH_CONFIG=", vm.toString(address(d.launchConfig))));
+            console2.log(string.concat("ARGUS_V4_TOKEN_IMPL=", vm.toString(d.tokenImpl)));
+            console2.log(string.concat("ARGUS_V4_TRACKER_IMPL=", vm.toString(d.trackerImpl)));
+            console2.log(string.concat("ARGUS_V4_LOCKER_IMPL=", vm.toString(d.lockerImpl)));
+        } else {
+            console2.log("-- NOTHING TO PASTE: this run broadcast no transactions --");
+            console2.log("The .env block is printed only by a run that actually deployed.");
+        }
         console2.log("");
 
         console2.log("-- WHAT THIS SCRIPT HAS NOT PROVED, AND YOU MUST --");

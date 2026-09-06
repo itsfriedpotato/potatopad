@@ -6,18 +6,39 @@
 contracts and asserts all seven of `ARGUS_V4_LAUNCH_TOKEN_DEPLOY_GAP.md` §4's
 preflight items before anything is broadcast; `test/fork/DeployArgusV4Script.t.sol`
 runs that script against live Arc state, performs the §4 item 8 rehearsal launch,
-and carries **ten postflight negative controls** covering every silent shape of
+and carries **twenty postflight negative controls** covering every silent shape of
 all four permanent immutables, each defeated with a real live contract rather
-than an invented one; and every assertion in the
-script has been **shown to fire** by a mutation that deletes or weakens it, 19
-cases, 19 behaving as required. `DEPLOY_V4.md` is the runbook, including the §4
-item 9 record step and — per the addendum — what the client's front end must do
-before the first launch.
+than an invented one; and **28 of the script's 31 assertions have been shown to
+fire** by a mutation that deletes or weakens each one — 30 cases, 30 behaving as
+required. `DEPLOY_V4.md` is the runbook, including the §4 item 9 record step and
+— per the addendum — what the client's front end must do before the first launch.
+
+> 🔴 **CORRECTED BY REMEDIATION, AND THE ORIGINAL WORDING IS KEPT VISIBLE.** This
+> sentence read *"**every** assertion in the script has been shown to fire … 19
+> cases"*. **It was false as written, and the body of this report did not carry
+> the condition that would have made it true:** §3.1's table scopes itself to
+> gap-doc §4 items 1–9, but the headline said *every assertion*. Measured by an
+> independent audit and reproduced here before anything was changed — the script
+> holds **31** `require` statements, the 19 cases covered **18**, and deleting
+> each of the other 13 one at a time turned **nothing** red. Adding the one this
+> report already disclosed, the true count of assertions with no firing case was
+> **14, not the 1 named**.
+>
+> **Eleven of those fourteen now have a firing case**, each built from real,
+> correctly compiled contracts (`test_B11`–`test_B12`, `test_C11`–`test_C20`;
+> prover cases `N1`–`N11`). **The remaining three cannot have one, and are named
+> rather than rounded off:** two collision checks are unreachable — no set exists
+> that reaches them, which `test_C21` and `test_C22` measure rather than assert —
+> and §4 item 6's behavioural probe is strictly redundant while the `extcodehash`
+> identity check beside it stands (`test_C23`). **An assertion that cannot be
+> shown to fire is not evidence, and this report no longer implies otherwise.**
+> Full disposition: `ARGUS_V4_DEPLOY_SCRIPT_REMEDIATION.md`.
 
 **Nothing was deployed. Nothing was broadcast. No contract was changed.**
 
-**Suite:** unit 548 → **548**, fork 380 → **411**, 0 failing throughout. The 31
-new tests are all in the one new fork file.
+**Suite:** unit 548 → **548**, fork 380 → **426**, 0 failing throughout. The 46
+new tests are all in the one new fork file — 31 at first delivery, **15 added by
+the remediation pass** to close the gap above.
 
 **And the load-bearing question was answered by measurement, not by plausibility.**
 The two PoolManager-shaped contracts on Arc turned out to be the **same compiled
@@ -134,9 +155,10 @@ $22k of quote inventory, and named by every other contract in the v4 stack.
 
 **`0x5c72fbe6dbbbc4fd8f98d754db8720feb7a83fa8` — a second, independent deployment
 of the identical PoolManager source by an unrelated account, used once and
-abandoned.** A complete log sweep over its entire life —
+abandoned.** A log sweep over its entire life —
 blocks 12,936,873 to 19,469,920, **654 `eth_getLogs` calls at the RPC's 10,000-block
-range cap, no gaps, no address filter beyond the subject** — returns:
+range cap, no gaps, no address filter beyond the subject** — returns **33 logs in
+total**, of which the two bearing on the venue question are:
 
 ```
   v4 Initialize      : 1
@@ -147,7 +169,30 @@ range cap, no gaps, no address filter beyond the subject** — returns:
     fee 0   spacing 60   hooks 0xf04201870b3d2cc75dbbf3286fb2506ae2f02a88
   6909 activity window : blocks 12,936,990 .. 12,951,056   (~2 hours, then nothing for 6.5M blocks)
   distinct txs         : 11, from 2 EOAs (one of them the deployer)
+                         (11 across Initialize+Transfer; 13 across all 33 logs)
 ```
+
+> **The enumeration above is a SELECTION, not the whole sweep, and the original
+> wording ("a complete log sweep … returns:") read as exhaustive.** The sweep
+> returns 33 logs; the block above accounts for 23 of them. The other ten are
+> **8 `Swap`** and **2 `OwnershipTransferred`**. An independent audit re-swept
+> the same range at a different chunk size — so the chunk seams fall in
+> different places, which a re-run at the same size would not test — and
+> confirmed the totals and the zero gaps.
+>
+> **Neither omission weakens the conclusion and one strengthens it.**
+> `OwnershipTransferred` shows `0x0 → 0x697fc176…` at block 12,936,873 and
+> `0x697fc176… → 0x0` at block 12,937,536 — renunciation **663 blocks (~11
+> minutes) after deployment**, which is positive on-chain evidence for a claim
+> this report had inferred only from `owner() == 0`. And **8 `Swap`s with 0
+> `ModifyLiquidity`** is a pool that was traded without liquidity ever being
+> added through the standard path — the signature of a custom-curve or no-op
+> hook, i.e. exactly the "somebody's hook experiment" reading given below.
+>
+> 🔴 **`ModifyLiquidity` is the cleanest structural discriminator between the two
+> venues and this report did not name it:** the canonical venue has **440**, this
+> one has **0**. Liquidity has been provided on the venue hundreds of times and
+> never once here.
 
 **Its one pool is HOOKED, at fee 0 and tick spacing 60.** `ArgusV4Portal`
 hardcodes `POOL_FEE = 10000`, `TICK_SPACING = 200` and `HOOKS = address(0)`, and
@@ -184,8 +229,8 @@ that test is where it surfaces.
 | file | lines | what it is |
 |---|---|---|
 | `script/DeployArgusV4.s.sol` | 673 | the five deploys, the preflight (§4 items 1–3) and the postflight (§4 items 4–7), plus a report that reads all eleven immutables back off the deployed contracts |
-| `test/fork/DeployArgusV4Script.t.sol` | 1,040 | 31 tests in 5 contracts against a fork of Arc at block 19,370,000 |
-| `tools/deploy-v4/prove-deploy-assertions.mjs` | 336 | 19 mutation cases proving every assertion fires |
+| `test/fork/DeployArgusV4Script.t.sol` | ~1,300 | **46** tests in 5 contracts against a fork of Arc at block 19,370,000 (31 at first delivery, 15 added by remediation) |
+| `tools/deploy-v4/prove-deploy-assertions.mjs` | ~470 | **30** mutation cases; **28 of the script's 31 assertions** shown to fire. Carries `--self-test`, which makes its own message check unsatisfiable and requires every case that names a test (29 of 30) to be rejected |
 | `DEPLOY_V4.md` | — | the runbook, written for someone who has read none of the audit documents |
 | `DEPLOYED.md` | +68 | an **"Argus v4 — NOT DEPLOYED"** section: the §4 item 9 record shape, pre-filled with blanks |
 | `.env.example` | +35 | the two environment variables, and why they share no name with the v3 scripts |
@@ -235,12 +280,21 @@ rather than a `require` in the token. No contract was changed.
 
 `node tools/deploy-v4/prove-deploy-assertions.mjs` (needs `ARC_RPC_URL`). Each
 case deletes or weakens **exactly one** assertion in the deploy script, runs the
-fork suite, and requires that the named tests go **red** and that the tests which
-must not move stay **green** in the same run. The script is verified
-byte-identical after every case.
+fork suite, and requires that the named tests go **red**, that they go red **on
+their own property** (the FAIL *reason* is read, not just the test name), and
+that the tests which must not move stay **green** in the same run. The script is
+verified byte-identical after every case.
+
+**`--self-test` makes that message check unsatisfiable and requires every case
+that names a test to be rejected** — 29 of 29, measured; the thirtieth (Q6)
+names none and is correctly unaffected. It is there because the check it replaced
+could not fail: `mustSay` used the same predicate as `mustFail` and ignored the
+reason entirely, so the property the header advertised was not implemented. The
+property held anyway, enforced by the tests' exact-message `vm.expectRevert`; the
+instrument's account of itself was what was wrong.
 
 ```
-EVERY ASSERTION IN script/DeployArgusV4.s.sol, SHOWN TO FIRE
+THE ASSERTIONS IN script/DeployArgusV4.s.sol THAT CAN BE SHOWN TO FIRE
 
   PASS  P1   §4 item 1 - the chain-id assertion deleted
   PASS  P2   §4 item 2 - the PoolManager code check deleted
@@ -260,26 +314,78 @@ EVERY ASSERTION IN script/DeployArgusV4.s.sol, SHOWN TO FIRE
   PASS  Q8   §4 item 7 second half - the configFor probe deleted
   PASS  Q9   the Portal-to-token binding check deleted
   PASS  Q10  the treasury read-back deleted
+  PASS  N1   the PositionManager code check deleted        <- added by remediation
+  PASS  N2   the quote-asset code check deleted             <- added by remediation
+  PASS  N3   §4 item 4's SECOND half - the token's venue code check
+  PASS  N4   the token-to-tracker BINDING check deleted
+  PASS  N5   the token-to-registry BINDING check deleted
+  PASS  N6   the Portal-to-locker binding check deleted
+  PASS  N7   🔴 the lockerTreasuryBps read-back deleted - the ONLY permanent value
+             on the set for which ZERO IS LEGAL, and it had no case in EITHER
+             instrument (the runbook's eye-check omitted it too)
+  PASS  N8   the pinned-StateView check deleted
+  PASS  N9   the pinned-PositionManager check deleted
+  PASS  N10  the token/locker collision check deleted
+  PASS  N11  the tracker/locker collision check deleted
   PASS  W1   🔴 THE GAP DOC'S CLAIM, AS A MUTANT: item 6's identity check
              REPLACED by 'a length check alone'
 
   script/DeployArgusV4.s.sol verified byte-identical after every case
-  19/19 cases behaved as required
+  30/30 cases behaved as required
+  28 DISTINCT assertion messages shown to fire, of 31 require statements
+  the remainder: 2 unreachable (test_C21, test_C22) + 1 redundant probe (Q6, test_C23)
 ```
+
+**The three not covered, stated rather than absorbed into a total:**
+
+| assertion | why it has no firing case | measured by |
+|---|---|---|
+| `d.trackerImpl != d.tokenImpl` | reaching it needs the token implementation to **be** the tracker implementation — the `extcodehash` check pins `trackerImpl` to a byte-identical `ArgusV4RewardTracker`, and that contract exposes no `poolManager()`, so item 4's read reverts ~100 lines earlier | `test_C21` |
+| `address(d.launchConfig) != d.trackerImpl` | same pin, and the tracker exposes no `configFor(address)`, so item 7's probe refuses first — on a **named** message | `test_C22` |
+| §4 item 6's `_answersWith32Bytes` probe | the identity check admits exactly one runtime, and that runtime answers. While (a) stands, (b) is unreachable **by construction** — which is not a reason to delete it: W1 measures that weakening (a) to a bare length check leaves (b) as the only thing still refusing a dead tracker | `test_C23`, W1 |
 
 ### 3.1 §4 item by item
 
 | §4 item | assertion, as it appears in the script | proven by |
 |---|---|---|
 | 1 | `block.chainid == 5042` | P1 → `test_B2` |
-| 2 | code at PoolManager / PositionManager / StateView / quote asset | P2 → `test_B3`, P3 → `test_B4` |
+| 2 | code at PoolManager / PositionManager / StateView / quote asset | P2 → `test_B3`, P3 → `test_B4`, **N1 → `test_B11`**, **N2 → `test_B12`** |
 | 3 | `stateView.poolManager() == POOL_MANAGER` (+ the PositionManager, added) | P4 → `test_B5`, P5 → `test_B6` |
-| **4** | **`token.poolManager() == portal.poolManager()`** | **Q1 → `test_C1` and `test_C2`** |
+| **4** | **`token.poolManager() == portal.poolManager()`** and `token.poolManager()` has code | **Q1 → `test_C1` and `test_C2`**, **N3 → `test_C11`** |
 | 5 | `token.quoteAsset() == 0x3600…0000` **and** `decimals() == 6` | Q2 → `test_C3`, Q3 → `test_C4` |
-| 6 | `trackerImpl.code.length > 0` **and** `extcodehash == keccak(locally compiled runtime)` **and** a 32-byte-returndata probe | Q4 → `test_C5`, Q5/W1 → `test_C6` |
-| 7 | `launchConfig.code.length > 0` **and** `configFor()` answers 64 bytes | Q7 → `test_C7`, Q8 → `test_C8` |
+| 6 | `trackerImpl.code.length > 0` **and** `extcodehash == keccak(locally compiled runtime)` **and** a 32-byte-returndata probe **and** the token is bound to it | Q4 → `test_C5`, Q5/W1 → `test_C6`, **N4 → `test_C12`**; the probe: **unreachable while the identity check stands, `test_C23`** |
+| 7 | `launchConfig.code.length > 0` **and** `configFor()` answers 64 bytes **and** the token is bound to it | Q7 → `test_C7`, Q8 → `test_C8`, **N5 → `test_C13`** |
 | 8 | the rehearsal launch | §4 of this report |
 | 9 | the record step | `DEPLOY_V4.md` §6 + the `DEPLOYED.md` skeleton |
+
+**The script asserts more than §4 asks for, and that remainder is where the
+coverage gap was.** §4 has nine items. Six of the Portal's seven constructor
+arguments (the seventh, `poolManager`, is item 4) and the four
+implementation-collision checks are outside them — **ten assertions, of which
+only two had a firing case before the remediation pass.** Six were given one;
+the last two cannot have one:
+
+| beyond §4 | proven by |
+|---|---|
+| `portal.tokenImpl()` is the token this run deployed | Q9 → `test_C9` |
+| `portal.treasury()` is `ARGUS_V4_TREASURY` | Q10 → `test_C10` |
+| `portal.feeLockerImpl()` is the locker this run deployed | **N6 → `test_C14`** |
+| 🔴 `portal.lockerTreasuryBps()` is the configured split | **N7 → `test_C15`, `test_C16`** |
+| `portal.stateView()` is the pinned StateView | **N8 → `test_C17`** |
+| `portal.positionManager()` is the pinned PositionManager | **N9 → `test_C18`** |
+| token ≠ locker implementation | **N10 → `test_C19`** |
+| tracker ≠ locker implementation | **N11 → `test_C20`** |
+| tracker ≠ token implementation | **unreachable — `test_C21`** |
+| launch config ≠ tracker | **unreachable — `test_C22`** |
+
+🔴 **`lockerTreasuryBps` is the row that mattered.** It is the only permanent
+value on the deployed set that a human chooses and for which **zero is legal** —
+every address immutable on both contracts is refused at zero by its own
+constructor, and this one cannot be, because `0` is a valid split. It had no
+firing case *and* `DEPLOY_V4.md` §6's eye-check omitted it, so **two independent
+instruments missed the same permanent value.** Both halves are now closed; see
+`ARGUS_V4_DEPLOY_SCRIPT_REMEDIATION.md` for the survey that asked whether any
+other value has that shape.
 
 ### 3.2 🔴 W1 — the gap doc's claim about item 6, measured rather than quoted
 
@@ -337,7 +443,7 @@ Ran 10 tests for DeployArgusV4PostflightTest      10 passed
 Ran 4 tests for DeployArgusV4RehearsalTest         4 passed
 Ran 4 tests for DeployArgusV4FrontEndContractTest  4 passed
 
-Ran 5 test suites: 31 tests passed, 0 failed, 0 skipped (31 total tests)
+Ran 5 test suites: 46 tests passed, 0 failed, 0 skipped (46 total tests)
 ```
 
 The script's own `_report`, executed by the suite rather than merely compiled,
@@ -416,11 +522,23 @@ positive control in the same run:
 - The raw call **succeeds with zero returndata**.
 - A typed read **fails**, but the failure surfaces **in the caller** — so it looks
   like a bug in the front end, the indexer or the keeper, not like a bad token.
-- No instrument that watches the *callee* can see it. `vm.expectRevert` cannot.
+- No instrument that watches the callee **for a revert** can see it —
+  `vm.expectRevert` cannot, because there is no revert to catch: armed on
+  `IAnswersAddress(dead).payoutAsset()` it fails with *"next call did not revert
+  as expected"*, which is a test that will not go red for the reason its author
+  intended. **An instrument that watches the callee for RETURNDATA sees it
+  immediately**, and that is the whole difference.
+
+> ⚠️ **Sharpened after review; the earlier wording dropped its own condition.**
+> This bullet read *"No instrument that watches the callee can see it"*, which is
+> too strong by exactly the word that matters and is contradicted by the very next
+> paragraph — the postflight's returndata-length probe watches the callee and does
+> see it. Read literally, the old sentence argued that the probe is pointless,
+> which is the opposite of the finding.
 
 This is why `DEPLOY_V4.md` §7c says to treat an **empty answer as a failure,
 never as a zero**, and why the postflight's probe checks *returndata length*
-rather than only success.
+rather than only success: success is the one thing a dead clone gives you.
 
 ### 4.3 The defeats are real contracts, not fictions
 
@@ -559,9 +677,9 @@ correcting the pre-existing v3 staleness is a separate change.
 | | before (`close/v4-launch-token`) | after |
 |---|---|---|
 | unit (`forge test --no-match-path 'test/fork/*'`) | **548** passed, 0 failed | **548** passed, 0 failed |
-| fork (`forge test --match-path 'test/fork/*'`) | **380** passed, 0 failed | **411** passed, 0 failed |
+| fork (`forge test --match-path 'test/fork/*'`) | **380** passed, 0 failed | **426** passed, 0 failed |
 
-All 31 new tests are in `test/fork/DeployArgusV4Script.t.sol`. **No existing test
+All 46 new tests are in `test/fork/DeployArgusV4Script.t.sol`. **No existing test
 was changed, and no contract under `src/` was touched** — `git diff --stat` shows
 zero lines changed in `src/`.
 
