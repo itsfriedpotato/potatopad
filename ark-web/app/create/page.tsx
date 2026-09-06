@@ -1046,12 +1046,15 @@ export default function CreatePage() {
               steps. Order is rates then allocation, which is the order the
               creator actually decides in. */}
           <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold">Rates</h3>
-          <div className="space-y-6">
-            {/* 0.01, not 0.1. The contract stores BASIS POINTS, so 1.25% is
-                125bps and exactly representable; a 0.1 step was the UI inventing
-                a coarser unit than the chain has and silently rounding 1.25 up
-                to 1.3. `decimals` is what actually rounds - see SliderField's
-                commit() - so both have to move together. */}
+          {/* SIDE BY SIDE, not stacked. Two sliders each taking a full row with
+              a 24px gap made a two-field group the tallest thing on the page,
+              for two numbers that are read together and set against each other -
+              a creator picking a buy rate is picking it relative to the sell
+              rate, and stacked they were never both in view with their values.
+
+              One column below sm, because a slider needs width more than a
+              phone needs two of them side by side. */}
+          <div className="grid gap-6 sm:grid-cols-2 sm:gap-5">
             <SliderField
               label="Buy tax"
               value={form.buyTax}
@@ -1066,6 +1069,7 @@ export default function CreatePage() {
               // hit by accident.
               step={1}
               decimals={0}
+              bounds
             />
             <SliderField
               label="Sell tax"
@@ -1078,9 +1082,9 @@ export default function CreatePage() {
               // chooses and every holder then reads on the token forever. The
               // contract stores basis points and 5% is 500 either way, so
               // nothing downstream cares; the precision only ever existed to be
-              // hit by accident.
               step={1}
               decimals={0}
+              bounds
             />
           </div>
           {taxError && <ErrorLine>Set a buy or sell tax above 0%.</ErrorLine>}
@@ -1442,9 +1446,16 @@ type SliderFieldProps = {
   decimals: number;
   hint?: string;
   swatch?: string;
+  /// Print the floor and the ceiling under the track.
+  ///
+  /// The range was only discoverable by dragging: a slider sitting at 1% gives
+  /// no indication whether the far end is 10% or 100%, which is the first thing
+  /// a creator setting a tax wants to know. Off by default because the
+  /// allocation sliders are all 0-100 and say so in their own labels.
+  bounds?: boolean;
 };
 
-function SliderField({label, value, onChange, min = 0, max, step, decimals, hint, swatch}: SliderFieldProps) {
+function SliderField({label, value, onChange, min = 0, max, step, decimals, hint, swatch, bounds}: SliderFieldProps) {
   const id = useId();
   /// Non-null only while the user is typing. Without a raw draft the field
   /// reformats on every keystroke and "0." collapses to "0", making a value
@@ -1528,6 +1539,21 @@ function SliderField({label, value, onChange, min = 0, max, step, decimals, hint
             [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-card [&::-moz-range-thumb]:bg-gold"
         />
       </div>
+
+      {/* The ends of the track, named. Same tabular figures as the input, so
+          the floor, the ceiling and the current value all read as the same kind
+          of number. aria-hidden because the input itself already carries min
+          and max, and a screen reader announcing them twice is worse than not
+          seeing them at all. */}
+      {bounds && (
+        <div
+          aria-hidden="true"
+          className="mt-1 flex justify-between text-[10px] tabular-nums text-muted"
+        >
+          <span>{min}%</span>
+          <span>{max}%</span>
+        </div>
+      )}
 
       {hint && <p className="mt-2 text-[12px] text-muted">{hint}</p>}
     </div>
