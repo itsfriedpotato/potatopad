@@ -16,6 +16,7 @@ import {describe, it} from "node:test";
 
 import {fullyDilutedUsdc6, pricedUsdc6, type BoardEntry} from "./board";
 import {
+  foldDaily,
   supplySharePct,
   decodePage,
   foldWindow,
@@ -160,6 +161,7 @@ describe("what the page is willing to say", () => {
     liquidityUsdc6: 0n,
     burnedValueUsdc6: 0n,
     burnedByToken: [],
+    daily: [],
     window: {volumeUsdc6: 0n, swapCount: 0},
     allTime: {volumeUsdc6: 0n, swapCount: 0},
     windowHours: 24,
@@ -407,5 +409,69 @@ describe("pricing a burn against the market cap it sits inside", () => {
     const valueShare =
       Number((pricedUsdc6(ARGUS, BURNED) * 1_000_000n) / fullyDilutedUsdc6(ARGUS)) / 10_000;
     assert.ok(Math.abs(supplyShare - valueShare) < 0.0001, `${supplyShare} vs ${valueShare}`);
+  });
+});
+
+/// The daily series behind the bars on /stats.
+///
+/// It comes out of the SAME array as the 24h and all-time windows, so the tests
+/// that matter are about bucketing and about what it refuses to draw, not about
+/// addition.
+describe("folding swaps into days", () => {
+  const DAY = 86_400;
+  // A Thursday midnight UTC, so the arithmetic is easy to check by hand.
+  const D0 = 1_788_480_000;
+  const at = (dayOffset: number, hour: number) => D0 + dayOffset * DAY + hour * 3_600;
+  const sw = (tsSec: number, usdc6: bigint) => ({pool: "0xp", block: 1, tsSec, usdc6});
+  // "Now" is mid-morning three days after D0, so D0, D0+1 and D0+2 are complete.
+  const now = at(3, 10);
+
+  it("buckets by UTC day and counts both sides as magnitude", () => {
+    const d = foldDaily(
+      [sw(at(0, 1), 100n), sw(at(0, 23), -50n), sw(at(1, 5), 7n)],
+      now
+    );
+    assert.equal(d.length, 3);
+    assert.deepEqual(
+      d.map((b) => [b.dayStartSec, b.volumeUsdc6, b.swapCount]),
+      [
+        [D0, 150n, 2],
+        [D0 + DAY, 7n, 1],
+        [D0 + 2 * DAY, 0n, 0],
+      ]
+    );
+  });
+
+  // THE ONE THIS EXISTS FOR. Today is a few hours old whenever the page loads,
+  // so drawn beside yesterday it is a short bar that reads as a collapse.
+  it("never draws the day in progress", () => {
+    const d = foldDaily([sw(at(0, 1), 100n), sw(at(3, 9), 999n)], now);
+    assert.equal(d.at(-1)?.dayStartSec, D0 + 2 * DAY);
+    assert.ok(d.every((b) => b.volumeUsdc6 !== 999n));
+  });
+
+  // A quiet day is a fact. Bucketing only the days that traded would close the
+  // gap and draw a continuous rise across a week the pad was silent.
+  it("fills a silent day with a zero rather than closing the gap", () => {
+    const d = foldDaily([sw(at(0, 1), 5n), sw(at(2, 1), 5n)], now);
+    assert.deepEqual(d.map((b) => b.swapCount), [1, 0, 1]);
+  });
+
+  it("drops a swap with no timestamp rather than guessing its day", () => {
+    const d = foldDaily([sw(at(0, 1), 5n), {pool: "0xp", block: 1, tsSec: null, usdc6: 999n}], now);
+    assert.equal(d.reduce((a, b) => a + b.swapCount, 0), 1);
+  });
+
+  it("caps the window and keeps the newest days", () => {
+    const many = Array.from({length: 30}, (_, i) => sw(D0 + i * DAY + 3_600, 1n));
+    const d = foldDaily(many, D0 + 30 * DAY + 10 * 3_600, 7);
+    assert.equal(d.length, 7);
+    assert.equal(d.at(-1)?.dayStartSec, D0 + 29 * DAY);
+  });
+
+  it("says nothing at all when there is nothing complete to say", () => {
+    assert.deepEqual(foldDaily([], now), []);
+    // Only today has traded, and today is not drawable.
+    assert.deepEqual(foldDaily([sw(at(3, 9), 5n)], now), []);
   });
 });

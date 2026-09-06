@@ -126,6 +126,16 @@ export type BurnedRow = {
   supplySharePct: string | null;
 };
 
+/// One completed UTC day of trading across every launch pool.
+export type DailyBucket = {
+  /// Midnight UTC that opens the day, in seconds. The label is derived from
+  /// this at render rather than stored, so the page can format it in whatever
+  /// the reader's locale wants without this file having an opinion.
+  dayStartSec: number;
+  volumeUsdc6: bigint;
+  swapCount: number;
+};
+
 export type PadStats = {
   tokensLaunched: number;
   /// Launches carrying the Portal's latched bond flag. A COUNT, not a rate: at
@@ -174,6 +184,10 @@ export type PadStats = {
   burnedByToken: BurnedRow[];
   /// Null when the walk could not be completed. Never a partial.
   window: WindowTotals | null;
+  /// Completed UTC days, oldest first. Folded from the SAME swaps as the two
+  /// windows below, so nothing here can disagree with them about a trade.
+  /// Empty when the walk failed.
+  daily: DailyBucket[];
   /// The same figures since PAD_GENESIS_BLOCK. Folded from the SAME swaps as
   /// `window` above, so the two can never disagree about a trade they both saw,
   /// and both go null together for the same reason.
@@ -414,6 +428,58 @@ export function foldWindow(
     swapCount++;
   }
   return {volumeUsdc6, swapCount};
+}
+
+/// The same swaps, bucketed into UTC days.
+///
+/// COMPLETED DAYS ONLY, and that is the decision worth arguing. Today's bucket
+/// is a few hours old whenever you load the page, so drawn beside yesterday it
+/// is a short bar that looks like a collapse in trading rather than a day that
+/// has not finished. Every version of this chart that includes it has to
+/// explain it in a caption; dropping it needs no caption and cannot mislead.
+/// The rolling-24h figures above already cover "what is happening now", and
+/// they are a different measure on purpose - a rolling window and a calendar
+/// day are not the same number and the page says which is which.
+///
+/// A DAY WITH NO TRADES IS A ZERO BAR, NOT A MISSING ONE. Bucketing only the
+/// days that have swaps would silently close the gaps and draw a continuous
+/// rise across a week the pad was quiet. So the range is filled from the first
+/// day seen to the last completed one.
+///
+/// Pure, and folded from the same array as `foldWindow`, so a swap counted in
+/// the 24h window is the same swap counted in its day.
+///
+/// Swaps with no timestamp are DROPPED rather than estimated into a day. Both
+/// known Arc endpoints send `blockTimestamp`, so this is the path a proxy that
+/// strips it would take, and a swap placed in the wrong bucket by a block-time
+/// estimate is worse than one left out of a chart that is about shape.
+export function foldDaily(swaps: WindowSwap[], nowSec: number, maxDays = 14): DailyBucket[] {
+  const DAY = 86_400;
+  const todayStart = Math.floor(nowSec / DAY) * DAY;
+
+  const byDay = new Map<number, {volumeUsdc6: bigint; swapCount: number}>();
+  let earliest: number | null = null;
+  for (const s of swaps) {
+    if (s.tsSec === null) continue;
+    const day = Math.floor(s.tsSec / DAY) * DAY;
+    // Today has not finished, so it is not a day this chart can draw.
+    if (day >= todayStart) continue;
+    if (earliest === null || day < earliest) earliest = day;
+    const held = byDay.get(day) ?? {volumeUsdc6: 0n, swapCount: 0};
+    held.volumeUsdc6 += s.usdc6 < 0n ? -s.usdc6 : s.usdc6;
+    held.swapCount += 1;
+    byDay.set(day, held);
+  }
+  if (earliest === null) return [];
+
+  const lastComplete = todayStart - DAY;
+  const from = Math.max(earliest, lastComplete - (maxDays - 1) * DAY);
+  const out: DailyBucket[] = [];
+  for (let d = from; d <= lastComplete; d += DAY) {
+    const held = byDay.get(d) ?? {volumeUsdc6: 0n, swapCount: 0};
+    out.push({dayStartSec: d, volumeUsdc6: held.volumeUsdc6, swapCount: held.swapCount});
+  }
+  return out;
 }
 
 /// USDC held by the launch pools, and what sits at the burn address, out of ONE
@@ -718,6 +784,10 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
           walked.head.block > WINDOW_BLOCKS ? walked.head.block - WINDOW_BLOCKS : 0n
         );
   const allTime = walked === null ? null : foldWindow(walked.swaps, 0, 0n);
+  // Same array again. The walk already reaches the pad's genesis, so the daily
+  // series costs nothing beyond the arithmetic.
+  const daily =
+    walked === null ? [] : foldDaily(walked.swaps, walked.head.tsSec || Math.floor(Date.now() / 1000));
 
   return {
     tokensLaunched: rows.length,
@@ -728,6 +798,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     burnedByToken: balances.burnedByToken,
     window,
     allTime,
+    daily,
     windowHours: WINDOW_HOURS,
   };
 });

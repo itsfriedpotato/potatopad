@@ -6,6 +6,7 @@ import {
   padFigures,
   readPadStats,
   type BurnedRow,
+  type DailyBucket,
   type Figure,
 } from "@/lib/padStats";
 import {formatCompactUsd} from "@/lib/arc";
@@ -62,13 +63,101 @@ export default async function StatsPage() {
           how many tokens have launched, how much has traded, or what is in the pools.
         </p>
       ) : (
-        <StatsBody figures={padFigures(stats)} burned={stats.burnedByToken} />
+        <StatsBody figures={padFigures(stats)} burned={stats.burnedByToken} daily={stats.daily} />
       )}
     </main>
   );
 }
 
-function StatsBody({figures, burned}: {figures: Figure[]; burned: BurnedRow[]}) {
+/// One metric, one bar per completed UTC day, newest on the right.
+///
+/// SCALED TO ITS OWN MAXIMUM, with no y-axis. The tallest bar is that metric's
+/// best day and every other bar is read against it; putting numbers up the side
+/// would invite reading a value off a 96px column when the figure that matters
+/// is already printed in the corner. The tallest day is labelled, so the scale
+/// is stated once rather than implied by a grid.
+///
+/// THE NEWEST BAR IS HIGHLIGHTED, which is the one thing a reader is looking
+/// for - it is the most recent complete day and the number in the corner.
+///
+/// A ZERO DAY DRAWS A HAIRLINE rather than nothing. A day the pad did not trade
+/// is a fact, and a gap in a row of bars reads as missing data.
+function DailyChart({
+  title,
+  daily,
+  value,
+  format,
+}: {
+  title: string;
+  daily: DailyBucket[];
+  value: (b: DailyBucket) => bigint;
+  format: (v: bigint) => string;
+}) {
+  const vals = daily.map(value);
+  const max = vals.reduce((a, b) => (b > a ? b : a), 0n);
+  const latest = vals[vals.length - 1] ?? 0n;
+  const day = (sec: number) =>
+    new Date(sec * 1000).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+
+  return (
+    <div className="rounded-card border border-line bg-card p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-[10px] uppercase tracking-[0.09em] text-gold">{title}</h3>
+        <span className="text-[15px] tabular-nums text-cream">{format(latest)}</span>
+      </div>
+      <p className="mt-1 text-[10px] text-muted">
+        Complete UTC days. Latest {day(daily[daily.length - 1].dayStartSec)}, peak {format(max)}.
+      </p>
+
+      <div className="mt-4 flex h-[96px] items-end gap-[3px]">
+        {daily.map((b, i) => {
+          const v = value(b);
+          // Percentages against a bigint max, kept in bigint until the last
+          // step: these are 6dp dollar amounts and a busy day can pass 2^53.
+          const pct = max === 0n ? 0 : Number((v * 1000n) / max) / 10;
+          const newest = i === daily.length - 1;
+          return (
+            <div
+              key={b.dayStartSec}
+              title={`${day(b.dayStartSec)} UTC: ${format(v)}`}
+              className="group/bar flex h-full flex-1 items-end"
+            >
+              <div
+                className={`w-full rounded-[2px] transition-colors ${
+                  newest ? "bg-gold" : "bg-gold-lo group-hover/bar:bg-gold"
+                }`}
+                // A hairline for a zero day. min-height cannot do this: the
+                // element also has to be able to be exactly 100%.
+                style={{height: `${Math.max(1.5, pct)}%`}}
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Ends only. A label under every bar is unreadable at this width, and the
+          two that matter are where the window starts and where it stops. */}
+      <div className="mt-2 flex justify-between text-[10px] tabular-nums text-muted/70">
+        <span>{day(daily[0].dayStartSec)}</span>
+        <span>{day(daily[daily.length - 1].dayStartSec)}</span>
+      </div>
+    </div>
+  );
+}
+
+function StatsBody({
+  figures,
+  burned,
+  daily,
+}: {
+  figures: Figure[];
+  burned: BurnedRow[];
+  daily: DailyBucket[];
+}) {
   if (nothingToReport(figures)) {
     // The strip this page grew out of returned null here, because a band that
     // spends a strip of the page announcing an absence is worse than no band. A
@@ -116,6 +205,36 @@ function StatsBody({figures, burned}: {figures: Figure[]; burned: BurnedRow[]}) 
           </div>
         ))}
       </dl>
+
+      {/* BY DAY, and only complete ones. The grid above answers "how much"; this
+          answers "which way", which no single figure can. Both charts come out
+          of the SAME swap array the 24h and all-time figures were folded from,
+          so nothing here can disagree with a number above it, and it costs no
+          extra request - the walk already reaches the pad's genesis.
+
+          TWO CHARTS RATHER THAN ONE with two series. Volume is dollars and
+          swaps are a count; drawn on one axis the smaller one is a flat line
+          against the larger, and drawn on two axes a reader is invited to
+          compare two shapes that share no scale.
+
+          Absent below two days, because a bar chart of one bar is a rectangle.
+          The pad is days old, so this fills in on its own. */}
+      {daily.length >= 2 && (
+        <section className="mt-10 grid gap-3 sm:grid-cols-2">
+          <DailyChart
+            title="Volume"
+            daily={daily}
+            value={(b) => b.volumeUsdc6}
+            format={(v) => formatCompactUsd(v)}
+          />
+          <DailyChart
+            title="Swaps"
+            daily={daily}
+            value={(b) => BigInt(b.swapCount)}
+            format={(v) => Number(v).toLocaleString("en-US")}
+          />
+        </section>
+      )}
 
       {/* BURNED, AS A SECTION. It was one card carrying one pad-wide dollar
           total, which answers a question nobody asks: the burn belongs to a
