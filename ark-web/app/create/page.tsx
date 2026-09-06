@@ -214,6 +214,17 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 type Alloc = {creator: number; buyback: number; dividends: number};
 
+/// Where the allocation starts, and where "Custom" puts it back.
+///
+/// Named rather than written twice: the Custom button restores this, the form
+/// initialises to it, and the two drifting apart would make the button land on
+/// a split the form never offers.
+///
+/// It deliberately matches no preset - all three destinations get a share -
+/// which is what makes it the honest neutral. Anything that matched one would
+/// mean picking Custom selected a preset.
+const DEFAULT_ALLOC: Alloc = {creator: 50, buyback: 25, dividends: 25};
+
 /// Ready-made tax configurations, and the one thing they must not do is lie.
 ///
 /// NO DEFAULT. None of these is selected when the form loads: the form's own
@@ -303,7 +314,7 @@ function initialState(wallet = ""): FormState {
     // the right way round for a number that can never be raised after launch.
     buyTax: MIN_TAX,
     sellTax: MIN_TAX,
-    alloc: {creator: 50, buyback: 25, dividends: 25},
+    alloc: {...DEFAULT_ALLOC},
     creatorWallet: wallet,
     minShareBalance: "1000",
   };
@@ -1144,21 +1155,43 @@ export default function CreatePage() {
                   </button>
                 );
               })}
-              {/* Not interactive. There is nothing for a click to do - every
-                  value it would set is already the one on screen - and a button
-                  that does nothing when pressed is worse than a label. */}
-              <span
-                aria-current={active === null ? "true" : undefined}
-                title="What the form reads as once you change anything yourself"
-                className={`rounded-[6px] border px-3 py-2 text-left ${
-                  active === null ? "border-gold bg-gold/10" : "border-line/60"
+              {/* A REAL BUTTON, and it was not. It rendered as a chip beside
+                  three that respond, lit up on its own when the form stopped
+                  matching a preset, and ignored every click.
+
+                  The argument for that was that a click had nothing to do -
+                  every value it would set was already on screen. That is a
+                  designer's argument and it loses to what people actually do,
+                  which is click the thing that looks clickable and conclude the
+                  page is broken.
+
+                  So it does something, and something predictable: it puts the
+                  allocation back to the neutral default, which by construction
+                  matches no preset. NOTHING IS LOST TO IT, because it is only
+                  reachable as an action while a preset is selected - once the
+                  form is already custom the button is the active one and the
+                  handler returns. A creator who hand-tuned 40/30/30 cannot
+                  destroy it by mis-clicking here. */}
+              <button
+                type="button"
+                aria-pressed={active === null}
+                onClick={() => {
+                  if (active === null) return;
+                  set("buyTax", MIN_TAX);
+                  set("sellTax", MIN_TAX);
+                  set("alloc", {...DEFAULT_ALLOC});
+                }}
+                className={`rounded-[6px] border px-3 py-2 text-left transition-colors ${FOCUS} ${
+                  active === null ? "border-gold bg-gold/10" : "border-line hover:border-gold-lo"
                 }`}
               >
-                <span className={`block text-[12px] ${active === null ? "text-gold-hi" : "text-muted"}`}>
+                <span className={`block text-[12px] ${active === null ? "text-gold-hi" : "text-bone"}`}>
                   Custom
                 </span>
-                <span className="mt-0.5 block text-[10px] text-muted">your own split</span>
-              </span>
+                <span className="mt-0.5 block text-[10px] text-muted">
+                  {active === null ? "your own split" : "start from defaults"}
+                </span>
+              </button>
             </div>
           </div>
 
