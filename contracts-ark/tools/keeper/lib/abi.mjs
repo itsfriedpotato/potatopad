@@ -1,0 +1,286 @@
+/**
+ * Hashing, selectors, ABI coding and address derivation for the Arc keeper.
+ *
+ * PURE. Nothing in this file reaches the network, reads a file, or signs
+ * anything, which is what makes every function here testable without a fork and
+ * mutable without a chain.
+ *
+ * The keccak implementation is lifted verbatim from `tools/sweep.mjs`, which
+ * gives its own reason for existing: node has no keccak-256 (`crypto`'s "sha3"
+ * is the FIPS variant with different padding, and it produces a different digest
+ * for the same input), and the alternative - shelling out to `cast` once per
+ * selector - is forty processes at startup. It is copied rather than imported
+ * because `sweep.mjs` does not export it and this run may not edit that file's
+ * export surface without re-testing every one of its callers.
+ *
+ * {selfTest} runs before the keeper does anything else and refuses the run on a
+ * mismatch. An unverified hash function silently producing wrong selectors would
+ * make every capability verdict in this tool a lie, and the failure would look
+ * like "the contract does not have that function" rather than like a broken
+ * hash.
+ */
+
+// ---------------------------------------------------------------- keccak --
+
+const MASK64 = (1n << 64n) - 1n;
+const rotl64 = (x, n) => ((x << n) | (x >> (64n - n))) & MASK64;
+
+const KECCAK_RC = [
+  0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
+  0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+  0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
+  0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
+  0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
+  0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
+];
+const KECCAK_ROT = [
+  [0n, 36n, 3n, 41n, 18n],
+  [1n, 44n, 10n, 45n, 2n],
+  [62n, 6n, 43n, 15n, 61n],
+  [28n, 55n, 25n, 21n, 56n],
+  [27n, 20n, 39n, 8n, 14n],
+];
+
+function keccakF(a) {
+  for (let round = 0; round < 24; round++) {
+    const c = new Array(5);
+    for (let x = 0; x < 5; x++) c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
+    for (let x = 0; x < 5; x++) {
+      const d = c[(x + 4) % 5] ^ rotl64(c[(x + 1) % 5], 1n);
+      for (let y = 0; y < 5; y++) a[x + 5 * y] ^= d;
+    }
+    const b = new Array(25).fill(0n);
+    for (let x = 0; x < 5; x++) {
+      for (let y = 0; y < 5; y++) {
+        b[y + 5 * ((2 * x + 3 * y) % 5)] = rotl64(a[x + 5 * y], KECCAK_ROT[x][y]);
+      }
+    }
+    for (let x = 0; x < 5; x++) {
+      for (let y = 0; y < 5; y++) {
+        a[x + 5 * y] = b[x + 5 * y] ^ (~b[((x + 1) % 5) + 5 * y] & b[((x + 2) % 5) + 5 * y] & MASK64);
+      }
+    }
+    a[0] ^= KECCAK_RC[round];
+  }
+  return a;
+}
+
+/** @param {Buffer} msg @returns {string} 0x-prefixed 32-byte digest */
+export function keccak256(msg) {
+  const RATE = 136;
+  const padLen = RATE - (msg.length % RATE);
+  const buf = Buffer.concat([msg, Buffer.alloc(padLen)]);
+  buf[msg.length] |= 0x01;
+  buf[buf.length - 1] |= 0x80;
+
+  const a = new Array(25).fill(0n);
+  for (let off = 0; off < buf.length; off += RATE) {
+    for (let i = 0; i < RATE / 8; i++) a[i] ^= buf.readBigUInt64LE(off + i * 8);
+    keccakF(a);
+  }
+  const out = Buffer.alloc(32);
+  for (let i = 0; i < 4; i++) out.writeBigUInt64LE(a[i], i * 8);
+  return "0x" + out.toString("hex");
+}
+
+export const sig4 = (signature) => keccak256(Buffer.from(signature, "utf8")).slice(0, 10);
+export const topic0 = (signature) => keccak256(Buffer.from(signature, "utf8"));
+
+/**
+ * Refuse the run rather than compute a wrong selector.
+ *
+ * Two vectors, not one, and the second is load-bearing: the empty-string digest
+ * exercises the padding path only, so a rotation table with a transposed row can
+ * pass it. `transfer(address,uint256)` is checked against the selector every
+ * ERC-20 on earth publishes.
+ */
+export function selfTest() {
+  const empty = keccak256(Buffer.alloc(0));
+  const KNOWN_EMPTY = "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470";
+  if (empty !== KNOWN_EMPTY) {
+    throw new Error(`keccak self-test failed on the empty string: ${empty}`);
+  }
+  const t = sig4("transfer(address,uint256)");
+  if (t !== "0xa9059cbb") throw new Error(`keccak self-test failed on transfer(): ${t}`);
+  return true;
+}
+
+// ------------------------------------------------------------- ABI words --
+
+export const ZERO = "0x0000000000000000000000000000000000000000";
+
+/** The i-th 32-byte word of a return, as a bigint. */
+export const word = (hexStr, i) => BigInt("0x" + hexStr.slice(2).slice(i * 64, (i + 1) * 64));
+
+/** The i-th word read as an address. Lowercased - addresses are compared here. */
+export const addrWord = (hexStr, i) =>
+  "0x" + hexStr.slice(2).slice(i * 64, (i + 1) * 64).slice(24).toLowerCase();
+
+export const encAddr = (a) => a.slice(2).toLowerCase().padStart(64, "0");
+export const encUint = (v) => BigInt(v).toString(16).padStart(64, "0");
+
+/** `address[]` as a single dynamic argument at offset 0x20. */
+export function encAddrArray(list) {
+  return encUint(32n) + encUint(BigInt(list.length)) + list.map(encAddr).join("");
+}
+
+/** A `string` return, or null when the return is not shaped like one. */
+export function decodeString(ret) {
+  try {
+    const off = Number(word(ret, 0)) / 32;
+    const len = Number(word(ret, off));
+    const hex = ret.slice(2).slice((off + 1) * 64, (off + 1) * 64 + len * 2);
+    return Buffer.from(hex, "hex").toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------ address derivation --
+
+/**
+ * Minimal RLP for the ONE shape this tool needs: `[address, nonce]`.
+ *
+ * Deliberately not a general RLP encoder. A general one would need long-string
+ * and nested-list handling that nothing here exercises, so it would be code
+ * whose correctness rests on tests that do not exist. This encodes exactly the
+ * 20-byte address and the nonce, and refuses anything else.
+ */
+function rlpSenderNonce(sender, nonce) {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(sender)) throw new Error(`not an address: ${sender}`);
+  const addr = Buffer.concat([Buffer.from([0x80 + 20]), Buffer.from(sender.slice(2), "hex")]);
+
+  let n = BigInt(nonce);
+  if (n < 0n) throw new Error("negative nonce");
+  let nb;
+  if (n === 0n) {
+    nb = Buffer.from([0x80]); // the empty string, NOT 0x00
+  } else if (n < 0x80n) {
+    nb = Buffer.from([Number(n)]);
+  } else {
+    let h = n.toString(16);
+    if (h.length % 2) h = "0" + h;
+    const raw = Buffer.from(h, "hex");
+    if (raw.length > 8) throw new Error("nonce too large for this encoder");
+    nb = Buffer.concat([Buffer.from([0x80 + raw.length]), raw]);
+  }
+
+  const payload = Buffer.concat([addr, nb]);
+  if (payload.length > 55) throw new Error("payload too long for this encoder");
+  return Buffer.concat([Buffer.from([0xc0 + payload.length]), payload]);
+}
+
+/**
+ * The address a `CREATE` from `sender` at `nonce` lands at.
+ *
+ * WHY THIS IS IN A KEEPER AT ALL. Pad discovery must not start from a
+ * hand-maintained list of pad addresses - the list in this repository was
+ * missing a live pad on the day this was written. An EOA's contract creations
+ * are a pure function of its address and its nonce, so walking the nonces of a
+ * known DEPLOYER enumerates every pad it has ever deployed, including ones
+ * nobody wrote down. See `discover.mjs`.
+ */
+export function contractAddress(sender, nonce) {
+  return "0x" + keccak256(rlpSenderNonce(sender, nonce)).slice(-40);
+}
+
+// ------------------------------------------------------------- selectors --
+
+/**
+ * Every selector this tool sends or simulates, computed rather than pasted.
+ *
+ * A pasted selector is a claim nothing checks. These are derived from the
+ * signature strings, and the signature strings are what a reader compares
+ * against `src/`.
+ */
+export const SEL = {
+  // --- pad, both lines
+  tokenCount: sig4("tokenCount()"),
+  getTokens: sig4("getTokens(uint256,uint256)"),
+  launches: sig4("launches(address)"),
+  argusFeeBps: sig4("argusFeeBps()"),
+  arkFeeBps: sig4("arkFeeBps()"),
+  lockerTreasuryBps: sig4("lockerTreasuryBps()"),
+  treasury: sig4("treasury()"),
+  // --- ONLY on the v4 pad. The discriminator; see `padKind` in discover.mjs.
+  poolManager: sig4("poolManager()"),
+
+  // --- fee locker, both lines
+  collect: sig4("collect()"),
+  positionId: sig4("positionId()"),
+  lockerToken: sig4("token()"),
+  creator: sig4("creator()"),
+  treasuryBps: sig4("treasuryBps()"),
+  claimableNative18: sig4("claimableNative18(address)"),
+  // 🔴 NOT v4-ONLY. This comment used to say "ONLY on the v4 locker" and that is
+  // false: `ArgusFeeLocker` (v3) declares `bool public quoteIsToken0` at `:138`
+  // and BOTH live v3 lockers answer it - measured 2026-09-06 at head 19,498,866,
+  // ARGUS `true` and ARCASH `false`, which agree with what `quoteSide()` derives
+  // the long way through `pool()` -> `token0()`. `tools/sweep.mjs:1273` already
+  // uses this getter as its single authority. The v3 path in `plan.mjs` is left
+  // on its two-call derivation deliberately - see the note there - but the
+  // premise recorded here was simply wrong.
+  quoteIsToken0: sig4("quoteIsToken0()"),
+  // ONLY on the v3 locker.
+  lockerPool: sig4("pool()"),
+
+  // --- v3 token / tracker
+  dividendTracker: sig4("dividendTracker()"),
+  taxProcessor: sig4("taxProcessor()"),
+  distributeDividend: sig4("distributeDividend(address[])"),
+  withdrawableDividendOf: sig4("withdrawableDividendOf(address)"),
+
+  // --- v4 token / tracker
+  rewardTracker: sig4("rewardTracker()"),
+  rewardMode: sig4("rewardMode()"),
+  distribute: sig4("distribute(address[])"),
+  withdrawableOf: sig4("withdrawableOf(address)"),
+  withdrawFor: sig4("withdrawFor(address)"),
+  syncDeposit: sig4("syncDeposit()"),
+  flushBank: sig4("flushBank()"),
+  heldPayout: sig4("heldPayout()"),
+  accountedBalance: sig4("accountedBalance()"),
+  payoutAsset: sig4("payoutAsset()"),
+  payoutDecimals: sig4("payoutDecimals()"),
+  minimumShareBalance: sig4("minimumShareBalance()"),
+  strandedSince: sig4("strandedSince(address)"),
+
+  // --- shared
+  totalShares: sig4("totalShares()"),
+  shareOf: sig4("shareOf(address)"),
+  isExcluded: sig4("isExcluded(address)"),
+  symbol: sig4("symbol()"),
+  decimals: sig4("decimals()"),
+  totalSupply: sig4("totalSupply()"),
+  balanceOf: sig4("balanceOf(address)"),
+};
+
+export const TOPIC = {
+  transfer: topic0("Transfer(address,address,uint256)"),
+  feesCollected: topic0("FeesCollected(address,uint256,uint256)"),
+  paid: topic0("Paid(address,address,uint256)"),
+  payFailed: topic0("PayFailed(address,uint256)"),
+  claimed: topic0("Claimed(address,address,uint256)"),
+  claimFailed: topic0("ClaimFailed(address,uint256)"),
+  deposited: topic0("Deposited(uint256,uint256)"),
+};
+
+/**
+ * Solidity's `Error(string)` and `Panic(uint256)`, plus a raw custom-error
+ * selector when it is neither.
+ *
+ * NO ERROR TEXT IS EVER MATCHED TO DECIDE ANYTHING in this tool - the same rule
+ * `sweep.mjs` states. This decodes for the operator to READ; the decisions are
+ * made on JSON-RPC error CODES and on simulated return values.
+ */
+export function describeRevert(data) {
+  if (!data || data === "0x") return {kind: "empty", text: "reverted with no data"};
+  if (data.startsWith("0x08c379a0")) {
+    const s = decodeString("0x" + data.slice(10));
+    return {kind: "Error", text: s ?? "Error(string) that would not decode"};
+  }
+  if (data.startsWith("0x4e487b71")) {
+    return {kind: "Panic", text: `Panic(0x${BigInt("0x" + data.slice(10)).toString(16)})`};
+  }
+  return {kind: "custom", selector: data.slice(0, 10), text: `custom error ${data.slice(0, 10)}`};
+}

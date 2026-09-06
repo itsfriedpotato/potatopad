@@ -1,0 +1,29 @@
+{
+  "_": [
+    "THE SEED, AND ONLY THE SEED. Nothing here is a destination: every pad is",
+    "verified against chain state on every run and every deployer is walked, so a",
+    "stale entry becomes a REPORTED problem rather than a silent omission. See the",
+    "header of tools/keeper/lib/discover.mjs for why the deployer list is the part",
+    "that actually matters.",
+    "",
+    "The `pads` list is a CACHE that saves a nonce walk on the common path. The",
+    "`deployers` list is the root of trust. A pad deployed by an address not named",
+    "below is invisible to this keeper, and `keeper.mjs` prints this file's contents",
+    "on every run so that limit is visible rather than assumed."
+  ],
+  "chainId": 5042,
+  "deployers": [
+    "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4"
+  ],
+  "pads": [
+    "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A",
+    "0x31198FF00ADE358Ce533e8eA728e25E4810d5756",
+    "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C"
+  ],
+  "provenance": {
+    "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A": "DEPLOYED.md - ArgusPortal, deployed 2026-09-02 block 18,817,852",
+    "0x31198FF00ADE358Ce533e8eA728e25E4810d5756": "DEPLOYED.md - ArkPortal, retired 2026-09-02, tokenCount 0",
+    "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C": "ARGUS_INTEGRATION.md and argus-abi.json ONLY. Absent from DEPLOYED.md, tools/checkup.mjs, tools/measure/*. Live, with one launch (ARCASH) and a live fee locker.",
+    "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4": "The deployer of record in DEPLOYED.md. Walking its nonces is what finds a pad nobody wrote down."
+  }
+}

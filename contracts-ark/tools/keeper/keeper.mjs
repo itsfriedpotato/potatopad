@@ -1,0 +1,580 @@
+#!/usr/bin/env node
+/**
+ * THE ARC FEE-DISTRIBUTION KEEPER.
+ *
+ *   node tools/keeper/keeper.mjs                     dry run: report, send nothing
+ *   node tools/keeper/keeper.mjs --json              the same, as one JSON document
+ *   node tools/keeper/keeper.mjs --holders           also scan holders (slow, cached)
+ *   node tools/keeper/keeper.mjs --send --account K  the ONLY form that transacts
+ *
+ * Needs `ARC_RPC_URL`. Full operating manual: `contracts-ark/KEEPER.md`.
+ *
+ * ------------------------------------------------------------------------
+ * WHY THIS EXISTS
+ * ------------------------------------------------------------------------
+ * Nothing in this system pays anybody automatically, and that is deliberate.
+ * `ArgusV4LaunchToken._update` syncs each holder's SHARE on every transfer but
+ * moves no money; every payout path - `withdraw()`, `claim()`,
+ * `withdrawFor(address)`, `distribute(address[])` - is permissionless and only
+ * happens because something sends it. `ArgusFeeLocker.collect()` and its v4
+ * twin are the same shape: LP fees accrue inside the position until somebody
+ * cranks. So without a keeper the product is "go to the site and claim", and
+ * from outside it is indistinguishable from a token with an invisible sink.
+ *
+ * ------------------------------------------------------------------------
+ * WHAT IT IS NOT
+ * ------------------------------------------------------------------------
+ * 🔴 A CONVENIENCE, NOT A CUSTODIAN. This keeper never holds anyone's rewards.
+ * It calls permissionless functions that move value from a contract to the
+ * addresses that contract already owes; the only asset it controls is the gas in
+ * its own hot wallet. If it is switched off, nothing is lost and nothing is
+ * stuck: every holder can call `withdraw()` or `claim()` themselves, and any
+ * stranger can call `collect()`. A keeper outage is a latency problem, not a
+ * fund-loss problem. That sentence is in `KEEPER.md` too, because it is the one
+ * an operator needs at 3am.
+ *
+ * ------------------------------------------------------------------------
+ * HONEST FAILURE
+ * ------------------------------------------------------------------------
+ * 🔴 THIS TOOL EXITS NON-ZERO WHEN IT COULD NOT MEASURE, EVEN THOUGH IT SENT
+ * NOTHING AND CRASHED NOWHERE. "I looked and there is nothing to do" and "I
+ * could not look" are different facts, and the second is the one that hides. It
+ * hid HERE, during this tool's own construction: the first version of
+ * `lib/rpc.mjs` treated the endpoint's rate-limit error as a contract's
+ * considered answer, so a deployer walk over 358 nonces reported ZERO pads for a
+ * deployer that has created THREE, printed a clean report and exited 0. The
+ * classification that fixed it is in `lib/rpc.mjs`; the exit code below is the
+ * second layer.
+ *
+ * Exit codes:
+ *   0  every launch was measured; the report is complete
+ *   1  something could not be measured, or a send failed
+ *   2  bad usage
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+
+import {selfTest} from "./lib/abi.mjs";
+import {Rpc} from "./lib/rpc.mjs";
+import {discover} from "./lib/discover.mjs";
+import {gwei, usdc} from "./lib/economics.mjs";
+import {birthBlock, readOwed, scanHolderCandidates, updateSkipLedger} from "./lib/holders.mjs";
+import {inspectCreatorRoute, planCollect, planDistribute, planSync} from "./lib/plan.mjs";
+import {broadcast} from "./lib/broadcast.mjs";
+import {armed} from "./lib/send.mjs";
+import {TOPIC} from "./lib/abi.mjs";
+
+// 🔴 `fileURLToPath`, NEVER `new URL(import.meta.url).pathname`. This repository
+// sits under a directory whose name contains a space, and `.pathname` returns a
+// percent-ENCODED path, so every filesystem read resolves to `Agent%20Mac` and
+// fails with ENOENT. It has bitten this monorepo three times.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SEED_FILE = path.join(HERE, "pads.json");
+const STATE_FILE = process.env.ARC_KEEPER_STATE ?? path.join(HERE, "state.json");
+
+const RPC_ENV = "ARC_RPC_URL";
+
+function usage() {
+  console.log(`
+The Arc fee-distribution keeper.
+
+  node tools/keeper/keeper.mjs [options]
+
+  --send                 broadcast. Without it NOTHING is sent, on any network.
+  --account NAME         cast keystore account to sign with
+  --key ENV_VAR_NAME     name of the env var holding a private key (not the key)
+  --holders              scan holder sets and plan reward distribution too.
+                         Off by default because a cold scan pages the whole of a
+                         token's Transfer history at 10,000 blocks a request.
+  --max-idle SECONDS     crank an idle locker even under the value threshold
+                         (default 21600 = 6h). THIS IS THE ONE NUMBER THAT IS A
+                         PRODUCT DECISION AND NOT A MEASUREMENT.
+  --gas-budget N         crank when the harvest is at least N times its gas cost
+                         (default 100, i.e. a 1% gas budget)
+  --min-payout-multiple N
+                         pay a holder only when they are owed at least N times
+                         what paying them costs (default 2)
+  --json                 one JSON document on stdout, nothing else
+  --state FILE           where to keep the cache (default tools/keeper/state.json)
+  -h, --help
+
+Environment: ${RPC_ENV} (required).
+Runbook: contracts-ark/KEEPER.md
+`);
+}
+
+function parseArgs(argv) {
+  const o = {
+    send: false,
+    account: null,
+    keyEnv: null,
+    holders: false,
+    json: false,
+    maxIdleSeconds: 6 * 3600,
+    gasBudgetMultiple: 100n,
+    minPayoutMultiple: 2n,
+    state: STATE_FILE,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--send") o.send = true;
+    else if (a === "--account") o.account = argv[++i];
+    else if (a === "--key") o.keyEnv = argv[++i];
+    else if (a === "--holders") o.holders = true;
+    else if (a === "--json") o.json = true;
+    else if (a === "--state") o.state = argv[++i];
+    else if (a === "--max-idle") o.maxIdleSeconds = Number(argv[++i]);
+    else if (a === "--gas-budget") o.gasBudgetMultiple = BigInt(argv[++i]);
+    else if (a === "--min-payout-multiple") o.minPayoutMultiple = BigInt(argv[++i]);
+    else if (a === "-h" || a === "--help") return {help: true};
+    else return {bad: a};
+  }
+  return o;
+}
+
+function loadJson(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(file, obj) {
+  // Write-then-rename, so a keeper killed mid-write leaves the old state rather
+  // than a truncated file that the next run silently treats as "no cache".
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, (k, v) => (typeof v === "bigint" ? v.toString() : v), 2));
+  fs.renameSync(tmp, file);
+}
+
+/**
+ * When this locker was last harvested.
+ *
+ * BOUNDED, AND IT SAYS SO WHEN IT CANNOT TELL. Arc caps `eth_getLogs` at 10,000
+ * blocks and a locker may not have been cranked for months, so an unbounded
+ * search is hundreds of pages. This looks back a fixed window and returns null
+ * outside it, and null DISABLES the staleness branch of the trigger rather than
+ * defaulting it to "very stale" - a default there would crank every locker on
+ * every cold start, which is the trigger firing on the instrument's blind spot
+ * instead of on the chain.
+ */
+async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n} = {}) {
+  const key = `lastCollect:${locker.toLowerCase()}`;
+  const cached = state[key] ? BigInt(state[key]) : null;
+  const from = cached && cached > head - lookbackBlocks ? cached : head - lookbackBlocks;
+  const logs = await rpc.getLogsPaged(
+    {address: locker, topics: [TOPIC.feesCollected]},
+    from < 0n ? 0n : from,
+    head
+  );
+  // The logs come back as well as the block, because they carry the amounts and
+  // those are what turn `maxIdle` from an admitted product decision into a
+  // measured one - see `maxIdleBand`. `planCollect` computes the rate, because
+  // it is the only place that knows which of the two legs is the quote leg.
+  if (logs.length === 0) return {block: cached, known: cached !== null, searchedFrom: from, logs: []};
+  const last = BigInt(logs[logs.length - 1].blockNumber);
+  state[key] = String(last);
+  return {block: last, known: true, searchedFrom: from, logs};
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) return usage(), 0;
+  if (opts.bad) {
+    console.error(`unknown option: ${opts.bad}`);
+    usage();
+    return 2;
+  }
+
+  selfTest();
+
+  const url = process.env[RPC_ENV];
+  if (!url) {
+    console.error(`${RPC_ENV} is not set. See contracts-ark/.env.example.`);
+    return 2;
+  }
+  const rpc = new Rpc(url);
+
+  // BAD USAGE, NOT A CRASH. `--send` with no key is exit 2 like every other
+  // usage error, and it prints the sentence rather than a stack trace - an
+  // operator reading this at 3am needs to know which flag to add, not which
+  // line of send.mjs threw.
+  let arm;
+  try {
+    arm = armed(opts);
+  } catch (e) {
+    console.error(e.message);
+    return 2;
+  }
+
+  const seed = loadJson(SEED_FILE, null);
+  if (!seed) {
+    console.error(`could not read the seed file at ${SEED_FILE}`);
+    return 1;
+  }
+  const state = loadJson(opts.state, {});
+
+  const head = await rpc.blockNumber();
+  const block = await rpc.block(head);
+  const gasPriceWei = await rpc.gasPrice();
+  const now = Number(block.timestamp);
+
+  const problems = [];
+  const out = {
+    chainId: seed.chainId,
+    head: head.toString(),
+    headTime: new Date(now * 1000).toISOString(),
+    endpoint: rpc.safeUrl,
+    gasPriceWei: gasPriceWei.toString(),
+    gasPriceGwei: gwei(gasPriceWei),
+    blockGasLimit: block.gasLimit.toString(),
+    armed: arm.armed,
+    seed: {deployers: seed.deployers, pads: seed.pads},
+    discoveredPads: {},
+    pads: [],
+    launches: [],
+    actions: [],
+    problems,
+  };
+
+  // 🔴 A THROW FROM DISCOVERY IS A PROBLEM, NOT A CRASH AND NOT A SILENCE. The
+  // RPC layer now RAISES when it could not measure rather than answering
+  // `{ok:false}`, so these try/catch blocks are what turn "the endpoint gave up
+  // on this launch" into a line in the report and a non-zero exit, instead of
+  // either a stack trace that loses the launches already measured or a green run
+  // that measured nothing.
+  let disc;
+  try {
+    disc = await discover(rpc, seed, state);
+  } catch (e) {
+    console.error(`discovery could not complete: ${e.message}`);
+    return 1;
+  }
+  for (const p of disc.problems) problems.push(p);
+  // 🔴 REMEMBER BOTH, OR NEITHER. Advancing the high-water mark without
+  // persisting the pads is what made the deployer walk amnesiac: the next run
+  // started past the nonce that found the pad, found nothing, and reported a
+  // clean board. The two writes belong together and are kept adjacent for that
+  // reason - `discover()` returns the pad set precisely so this line exists.
+  state.deployerHighWater = state.deployerHighWater ?? {};
+  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nonce;
+  state.discoveredPads = disc.discoveredPads;
+  out.discoveredPads = disc.discoveredPads;
+
+  out.pads = disc.pads.map((p) => ({
+    address: p.address,
+    kind: p.kind,
+    brand: p.brand,
+    feeBps: p.feeBps,
+    source: p.source,
+    why: p.why,
+  }));
+
+  const ctx = {
+    gasPriceWei,
+    maxIdleSeconds: opts.maxIdleSeconds,
+    gasBudgetMultiple: opts.gasBudgetMultiple,
+    minPayoutMultiple: opts.minPayoutMultiple,
+  };
+
+  for (const pad of disc.padLaunches) {
+    if (!pad.ok) {
+      problems.push(`pad ${pad.pad}: ${pad.why}`);
+      continue;
+    }
+    for (const L of pad.launches) {
+      if (!L.ok) {
+        problems.push(`launch ${L.index} on pad ${pad.pad}: ${L.why}`);
+        continue;
+      }
+      const row = {
+        pad: pad.pad,
+        kind: L.kind,
+        token: L.token,
+        symbol: L.symbol,
+        locker: L.locker,
+        tracker: L.tracker ?? L.tokenTracker ?? null,
+        rewardMode: L.rewardMode ?? null,
+      };
+
+      if (L.locker) {
+        let lc;
+        try {
+          lc = await lastCollect(rpc, L.locker, head, state);
+        } catch (e) {
+          problems.push(`${L.symbol ?? L.token}: could not read the collect history: ${e.message}`);
+          lc = {block: null, known: false};
+        }
+        L.secondsSinceLastCollect = lc.known && lc.block !== null
+          ? Math.max(0, Number(head - lc.block) * 0.506) | 0
+          : null;
+        L.collectLogs = lc.logs ?? [];
+        row.lastCollectBlock = lc.block ? lc.block.toString() : null;
+        row.secondsSinceLastCollect = L.secondsSinceLastCollect;
+      }
+
+      // 🔴 BEFORE ANY ECONOMIC QUESTION: DOES THE CREATOR SHARE ARRIVE AT ALL?
+      // `inspectCreatorRoute` is the instrument for the IN_KIND stranding trap -
+      // a locker whose creator is an IN_KIND reward tracker parks the creator's
+      // half of every harvest where nothing can ever claim it. It is a
+      // deployment constraint on frozen contracts, so all a keeper can do is
+      // refuse to be the thing that springs it, loudly.
+      let route = null;
+      try {
+        route = await inspectCreatorRoute(rpc, L);
+        if (!route.ok) problems.push(`${L.symbol ?? L.token} creator route: ${route.why}`);
+        if (route.route && route.route !== "eoa") out.actions.push(route);
+        row.creatorRoute = route.route;
+        row.creator = route.creator ?? null;
+      } catch (e) {
+        problems.push(`${L.symbol ?? L.token} creator route COULD NOT BE MEASURED: ${e.message}`);
+      }
+
+      try {
+        const c = await planCollect(rpc, L, {...ctx, creatorRoute: route});
+        if (!c.ok) problems.push(`${L.symbol ?? L.token} collect: ${c.why}`);
+        out.actions.push(c);
+      } catch (e) {
+        problems.push(`${L.symbol ?? L.token} collect COULD NOT BE MEASURED: ${e.message}`);
+        out.actions.push({action: "collect", symbol: L.symbol, locker: L.locker, ok: false, why: e.message});
+      }
+
+      try {
+        const s = await planSync(rpc, L, ctx);
+        if (!s.ok) problems.push(`${L.symbol ?? L.token} syncDeposit: ${s.why}`);
+        out.actions.push(s);
+      } catch (e) {
+        problems.push(`${L.symbol ?? L.token} syncDeposit COULD NOT BE MEASURED: ${e.message}`);
+      }
+
+      if (opts.holders) {
+       try {
+        const d = await planDistribute(rpc, L, ctx, (tracker, launch) =>
+          holderReader(rpc, tracker, launch, head, state)
+        );
+        if (!d.ok) problems.push(`${L.symbol ?? L.token} distribute: ${d.why}`);
+        if (d.skip?.length) {
+          const {state: ledger, escalate} = updateSkipLedger(state.skipLedger, {
+            tracker: d.tracker,
+            skips: d.skip,
+            now,
+          });
+          state.skipLedger = ledger;
+          for (const e of escalate) {
+            problems.push(
+              `HOLDER NOT PAID FOR ${Math.floor(e.forSeconds / 86400)} DAYS: ${e.address} on tracker ` +
+                `${e.tracker} - ${e.why}. They can still call withdraw() themselves; the keeper has ` +
+                `declined ${e.times} times.`
+            );
+          }
+        }
+        out.actions.push(d);
+       } catch (e) {
+        problems.push(`${L.symbol ?? L.token} distribute COULD NOT BE MEASURED: ${e.message}`);
+       }
+      } else {
+        row.holdersNotScanned = true;
+      }
+
+      out.launches.push(row);
+    }
+  }
+
+  // ------------------------------------------------------------- broadcast --
+  const toSend = out.actions.filter((a) => a.ok && a.act);
+  out.wouldSend = toSend.length;
+  if (arm.armed) {
+    // F-15: THE CACHE IS WRITTEN BEFORE ANYTHING IS BROADCAST, AS WELL AS AFTER.
+    // Everything learned this run - the discovered pads, the collect blocks, the
+    // holder candidates - is already known and is worth keeping even if the
+    // endpoint dies halfway through the sends. Writing only at the end meant a
+    // transport death inside the loop threw away a cold walk AND the record of
+    // what had already gone out.
+    saveJson(opts.state, state);
+    await broadcast({
+      actions: toSend,
+      rpc,
+      url,
+      rpcEnvName: RPC_ENV,
+      flags: arm.flags,
+      quiet: opts.json,
+      problems,
+    });
+  }
+
+  out.rpcCalls = rpc.calls;
+  out.rpcRateLimited = rpc.rateLimited;
+  out.rpcTransportFailures = rpc.transportFailures;
+  saveJson(opts.state, state);
+
+  if (opts.json) {
+    process.stdout.write(
+      JSON.stringify(out, (k, v) => (typeof v === "bigint" ? v.toString() : v), 2) + "\n"
+    );
+  } else {
+    printReport(out);
+  }
+  return problems.length > 0 ? 1 : 0;
+}
+
+/** Holder reading, wired to the cache. Separated so `planDistribute` stays pure of IO policy. */
+async function holderReader(rpc, tracker, launch, head, state) {
+  const key = `holders:${launch.token.toLowerCase()}`;
+  const cached = state[key] ?? null;
+  let from = cached ? BigInt(cached.scannedTo) + 1n : null;
+  if (from === null) {
+    const b = await birthBlock(rpc, launch.token, head);
+    if (b === null) {
+      return {
+        ok: false,
+        why:
+          "could not find the token's first block by bisection, so a holder scan would have to " +
+          "start from genesis. Not attempted.",
+      };
+    }
+    from = b;
+  }
+  const {candidates} = await scanHolderCandidates(rpc, launch.token, from, head);
+  const known = new Set([...(cached?.candidates ?? []), ...candidates]);
+  state[key] = {scannedTo: head.toString(), candidates: [...known]};
+
+  const owed = await readOwed(
+    {call: rpc.call.bind(rpc)},
+    {
+      kind: launch.kind,
+      tracker,
+      rewardMode: launch.rewardMode,
+      payoutDecimals: launch.payoutDecimals,
+    },
+    [...known]
+  );
+  return {ok: true, ...owed};
+}
+
+// ----------------------------------------------------------------- report --
+
+function printReport(o) {
+  const line = (s = "") => console.log(s);
+  line();
+  line(`Arc keeper - chain ${o.chainId} - block ${o.head} (${o.headTime})`);
+  line(`  endpoint ${o.endpoint}   gas ${o.gasPriceGwei} gwei   block limit ${o.blockGasLimit}`);
+  line(`  ${o.armed ? "ARMED - transactions WILL be broadcast" : "DRY RUN - nothing will be sent"}`);
+  line();
+  line(`  seed: ${o.seed.deployers.length} deployer(s), ${o.seed.pads.length} cached pad(s)`);
+  line(`  found: ${o.pads.length} pad(s)`);
+  for (const p of o.pads) {
+    line(`    ${p.address}  ${p.kind}  ${p.brand} feeBps=${p.feeBps}  [${p.source}]`);
+  }
+  // The pads this keeper found itself and has REMEMBERED across runs. Before the
+  // fix there was no such set: a pad found by the deployer walk was reported once
+  // and then silently forgotten, because the high-water mark advanced past it.
+  const remembered = Object.keys(o.discoveredPads ?? {});
+  if (remembered.length) {
+    line(`  remembered from earlier runs (NOT in pads.json): ${remembered.length}`);
+    for (const k of remembered) {
+      const d = o.discoveredPads[k];
+      line(`    ${d.address}  ${d.kind}  ${d.brand}  first seen by ${d.firstSeenBy ?? d.source}`);
+    }
+  }
+  line();
+  line(`  launches: ${o.launches.length}`);
+  for (const L of o.launches) {
+    line(`    ${L.symbol ?? "?"}  ${L.token}  (${L.kind}, pad ${L.pad.slice(0, 10)}…)`);
+    line(`      locker  ${L.locker ?? "none"}`);
+    line(
+      `      tracker ${L.tracker ?? "none - this launch pays no holder rewards"}` +
+        (L.rewardMode !== null && L.rewardMode !== undefined ? `  mode=${L.rewardMode}` : "")
+    );
+    if (L.secondsSinceLastCollect !== undefined && L.secondsSinceLastCollect !== null) {
+      line(`      last collect ${(L.secondsSinceLastCollect / 3600).toFixed(1)} h ago (block ${L.lastCollectBlock})`);
+    } else if (L.locker) {
+      line(`      last collect UNKNOWN inside the search window`);
+    }
+  }
+  line();
+  line("  actions:");
+  for (const a of o.actions) {
+    const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : "hold      ";
+    const where = a.action === "collect" ? a.locker : a.tracker;
+    line(`    ${tag} ${a.action.padEnd(13)} ${a.symbol ?? "?"} ${where ?? ""}`);
+    if (a.quoteNative18 !== undefined) {
+      line(
+        `               harvest ${usdc(a.quoteNative18)} USDC` +
+          ` + ${a.tokenRaw18} token units, which collect() BURNS (unpriced here)`
+      );
+    }
+    if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);
+    if (a.accrualPerHourNative18) {
+      line(`               this locker earns ${usdc(a.accrualPerHourNative18)} USDC/hour, from its own harvest history`);
+    }
+    // WHERE `--max-idle` COULD DECIDE ANYTHING. Printed on every locker whether
+    // or not it fired, because "this is a product decision" is only an honest
+    // sentence with the band beside it. See `maxIdleBand`.
+    if (a.maxIdle) {
+      const m = a.maxIdle;
+      line(
+        `               --max-idle decides ONLY while the pending harvest is in ` +
+          `[${usdc(m.lo)}, ${usdc(m.hi)}) USDC` +
+          ` = ${usdc(m.accrualLo)}-${usdc(m.accrualHi)} USDC/hour of accrual`
+      );
+      if (m.decides === true) {
+        line(`               THIS LAUNCH IS INSIDE THAT BAND: --max-idle is deciding this row.`);
+      } else if (m.multipleAboveBand !== null) {
+        line(`               this launch is ${m.multipleAboveBand}x ABOVE the band, so --max-idle is inert here`);
+      } else if (m.decides === false) {
+        line(`               this launch is BELOW the band, so --max-idle cannot rescue it either`);
+      }
+      line(
+        `               worst case if that choice is wrong: ${m.maxStaleCranksPerDay} stale crank(s)/day ` +
+          `= ${usdc(m.maxStaleCostPerDay)} USDC/day, each spending at most ${m.worstGasShareOfHarvestPct}% of its harvest`
+      );
+    }
+    if (a.batch) {
+      line(
+        `               ${a.pay?.length ?? 0} payable / ${a.skip?.length ?? 0} skipped, ` +
+          `batch ${a.batch.size} (${a.batch.binding})`
+      );
+      // A batch sized on a BOUND rather than on the observed cost is a different
+      // fact from one sized on MAX_BATCH, and it is the IN_KIND case F-9 is about.
+      if (a.batch.sizedOnABound) {
+        line(
+          `               sized on the STRUCTURAL BOUND ${a.batch.sizingGas} gas/holder, not the observed ` +
+            `${a.batch.perHolderGas}: 200 would need ${a.batch.maxBatchGas} gas and does not fit a block`
+        );
+      }
+    }
+    line(`               ${a.why}`);
+    for (const sk of a.skipped ?? []) line(`               NOT SENT: ${sk}`);
+    for (const r of a.receipts ?? []) {
+      line(
+        `               SENT ${r.hash} gasUsed=${r.gasUsed}` +
+          (r.why ? ` - ${r.why}` : "")
+      );
+    }
+  }
+  line();
+  if (o.problems.length === 0) {
+    line(`  no problems. ${o.wouldSend} action(s) ${o.armed ? "sent" : "would be sent"}.`);
+  } else {
+    line(`  PROBLEMS (${o.problems.length}) - this run is INCOMPLETE, exit code 1:`);
+    for (const p of o.problems) line(`    - ${p}`);
+  }
+  line(`  rpc: ${o.rpcCalls} calls, ${o.rpcRateLimited} rate-limited, ${o.rpcTransportFailures} transport failures`);
+  line();
+}
+
+// Guard the entry point: this file is imported by its own test suite, which must
+// not make a network call by the act of importing it.
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((e) => {
+      console.error(`keeper: ${e.stack ?? e.message}`);
+      process.exit(1);
+    });
+}
+
+export {lastCollect, parseArgs, printReport, holderReader};

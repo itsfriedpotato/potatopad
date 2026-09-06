@@ -6,7 +6,17 @@ broadcast/
 # Dependencies. Installed with --no-git (plain directories, not submodules), so
 # they would otherwise be committed as ~16MB of vendored source. `make setup`
 # restores them at the exact pinned versions.
-lib/
+#
+# 🔴 ANCHORED, AND IT WAS NOT UNTIL 2026-09-06. An unanchored `lib/` matches a
+# directory of that name at ANY depth, so it silently swallowed
+# `tools/keeper/lib/` - seven source files - and `git add tools/keeper` staged
+# four files instead of eleven WITHOUT SAYING SO. The keeper would have been
+# committed as a CLI importing modules that were not in the repository, and the
+# first symptom would have been a fresh clone failing to start. The leading `/`
+# scopes this to `contracts-ark/lib`, which is the only thing it ever meant.
+# Verified in both directions: `git check-ignore lib/forge-std` still matches and
+# `git check-ignore tools/keeper/lib/abi.mjs` no longer does.
+/lib/
 
 # Generated from lib/ by `forge remappings`
 remappings.txt
@@ -45,3 +55,12 @@ tools/.cache/
 # was staged once by accident before this line existed.
 __pycache__/
 *.pyc
+
+# The keeper's cache: deployer nonce high-water marks, last-collect blocks,
+# holder candidate sets and the skip ledger. Every field is re-derivable from
+# chain state, so losing it costs one slow cold start and nothing else; it is
+# ignored because it is machine-local and grows with every token scanned.
+# It carries NO key material - `tools/keeper/lib/send.mjs` never writes one.
+tools/keeper/state.json
+tools/keeper/*.mutbak
+tools/keeper/lib/*.mutbak

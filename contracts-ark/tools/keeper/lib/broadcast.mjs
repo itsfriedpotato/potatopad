@@ -1,0 +1,223 @@
+/**
+ * THE ONLY LOOP THAT SENDS ANYTHING, AND THE RACE HANDLING THAT WAS INERT.
+ *
+ * Split out of `keeper.mjs` so the pre-send recheck can be reasoned about and
+ * TESTED. It could not be before: the loop was inline in `main()`, so exercising
+ * it meant standing up a whole keeper run, and the audit's finding was that the
+ * one action that actually races could not be caught by the check written to
+ * catch it.
+ *
+ * ------------------------------------------------------------------------
+ * F-7 - WHAT WAS WRONG
+ * ------------------------------------------------------------------------
+ * 🔴 `keeper.mjs` re-simulated immediately before broadcasting and called that
+ * "the whole of the race handling, and it is enough". It checked `recheck.ok`
+ * AND NOTHING ELSE. But `collect()` on an already-harvested position SUCCEEDS
+ * and returns `(0, 0)` - that is the idempotence property the design leans on -
+ * so for the one crank that genuinely races, and which two other keepers are
+ * racing on this pad today, `recheck.ok` is ALWAYS true and the guard could
+ * never fire. The keeper broadcast a crank it had just been told, in the value
+ * it discarded, would harvest nothing.
+ *
+ * The information was in hand and unread: `planCollect` already knows how to
+ * decode that return. So the recheck now compares the RETURN VALUE, and the
+ * three cranks are treated as the three different things they are:
+ *
+ *   collect()      succeeds and returns (0,0) when it lost the race
+ *   syncDeposit()  REVERTS `NothingDeposited()` when it lost the race
+ *   distribute()   succeeds and returns a paid count of 0 when it lost the race
+ *
+ * ------------------------------------------------------------------------
+ * F-14 - A BATCH THAT PAYS NOBODY LOOKED LIKE ONE THAT PAID EVERYBODY
+ * ------------------------------------------------------------------------
+ * `castSend` accepts any status-1 receipt as done, `paidCount` is a return value
+ * and a receipt does not carry one, and the tool read no logs from its receipts.
+ * `TOPIC.paid` and `TOPIC.payFailed` were declared in `lib/abi.mjs` and
+ * referenced NOWHERE - the discriminator existed and was unused. A run in which
+ * every holder parked exited 0 reporting N actions sent. The receipt's logs are
+ * now counted, and a `distribute` whose receipt carries no `Paid` is a PROBLEM.
+ *
+ * ------------------------------------------------------------------------
+ * F-15 - AN RPC DEATH IN HERE LOST THE RECORD OF WHAT HAD ALREADY BEEN SENT
+ * ------------------------------------------------------------------------
+ * The recheck sat outside any try/catch, and `saveJson`/`printReport` are
+ * downstream of the loop, so a transport death on the recheck unwound `main()`
+ * before either - and transactions already broadcast in that run lost their
+ * receipts from the report entirely. Exit 1 was honest that it had failed and
+ * silent about what it had done. Every recheck is now wrapped, and `keeper.mjs`
+ * writes state BEFORE this loop as well as after it.
+ */
+
+import {TOPIC, describeRevert, word} from "./abi.mjs";
+import {NOTHING_DEPOSITED, SIM_FROM} from "./plan.mjs";
+import {castSend} from "./send.mjs";
+import {toNative18} from "./holders.mjs";
+
+/**
+ * Does the state still support the plan?
+ *
+ * PURE, and separated from the loop for exactly that reason - a race is hard to
+ * arrange against a live chain and trivial to arrange against this function.
+ * `keeper.test.mjs` drives two instances through it against one shared fixture.
+ *
+ * @param {object} action the planned action row
+ * @param {{ok: boolean, ret?: string, err?: string, data?: string}} recheck
+ * @returns {{send: boolean, why: string, problem?: string}}
+ */
+export function recheckVerdict(action, recheck) {
+  if (action.action === "syncDeposit") {
+    if (!recheck.ok) {
+      if (recheck.data && recheck.data.startsWith(NOTHING_DEPOSITED)) {
+        // The ordinary way to lose this race, and not a fault.
+        return {send: false, why: "another caller accounted this deposit first (NothingDeposited)"};
+      }
+      const d = describeRevert(recheck.data);
+      return {
+        send: false,
+        why: `state moved under the plan: syncDeposit() now reverts ${d.text}`,
+        problem: `syncDeposit re-simulation reverted with ${d.text}, which is not NothingDeposited(); not sent`,
+      };
+    }
+    if (recheck.ret.length < 66) {
+      return {send: false, why: "syncDeposit() re-simulation returned a short answer", problem: "syncDeposit re-simulation returned a short answer; not sent"};
+    }
+    const amount = word(recheck.ret, 0);
+    if (amount === 0n) return {send: false, why: "nothing left unaccounted at the tracker; not sent"};
+    return {send: true, why: `${amount} payout units still unaccounted`};
+  }
+
+  if (!recheck.ok) {
+    const d = describeRevert(recheck.data);
+    return {
+      send: false,
+      why: `state moved under the plan (${recheck.err ?? d.text}); not sent`,
+      problem: `${action.action} re-simulation reverted (${recheck.err ?? d.text}); not sent`,
+    };
+  }
+
+  if (action.action === "collect") {
+    // 🔴 THE ONE THAT RACES. A collect on a harvested position succeeds and
+    // returns (0,0), so `ok` alone can never see a lost race. The plan already
+    // recorded which leg is the quote leg; the recheck reads the same leg.
+    if (recheck.ret.length < 2 + 64 * 2) {
+      return {send: false, why: "collect() re-simulation returned fewer than two words", problem: "collect re-simulation returned a short answer; not sent"};
+    }
+    const a0 = word(recheck.ret, 0);
+    const a1 = word(recheck.ret, 1);
+    const quote6 = action.quoteIsToken0 ? a0 : a1;
+    const token18 = action.quoteIsToken0 ? a1 : a0;
+    if (quote6 === 0n && token18 === 0n) {
+      return {send: false, why: "another keeper harvested this position between the plan and the send; it would now move nothing"};
+    }
+    const quoteNative18 = toNative18(quote6, 6);
+    const cost = action.cost ?? 0n;
+    if (cost > 0n && quoteNative18 < BigInt(cost)) {
+      return {
+        send: false,
+        why:
+          `another keeper harvested most of this position between the plan and the send: ` +
+          `${quoteNative18} wei left against a ${cost} wei gas cost`,
+      };
+    }
+    return {send: true, why: `${quoteNative18} wei of quote still there`};
+  }
+
+  if (action.action === "distribute") {
+    if (recheck.ret.length < 66) {
+      return {send: false, why: "distribute() re-simulation returned a short answer", problem: "distribute re-simulation returned a short answer; not sent"};
+    }
+    const paid = word(recheck.ret, 0);
+    if (paid === 0n) {
+      return {send: false, why: "this batch would now pay nobody: another caller paid these holders first"};
+    }
+    return {send: true, why: `${paid} holders would still be paid`};
+  }
+
+  return {send: true, why: "re-simulation succeeded"};
+}
+
+/**
+ * What a receipt actually did, read from its logs rather than from its status.
+ *
+ * A status-1 receipt for `distribute` means the transaction ran. It does NOT
+ * mean anybody was paid: `_payOrPark` swallows a failed payout into `pending`
+ * and emits `PayFailed` rather than reverting. So the two topics are counted and
+ * a batch that paid nobody says so.
+ */
+export function receiptOutcome(action, receipt) {
+  const logs = receipt?.logs;
+  if (!Array.isArray(logs)) {
+    return {paid: null, payFailed: null, why: "the receipt carried no logs array; what this transaction paid is UNKNOWN"};
+  }
+  const count = (t) => logs.filter((l) => (l.topics?.[0] ?? "").toLowerCase() === t.toLowerCase()).length;
+  const paid = count(TOPIC.paid);
+  const payFailed = count(TOPIC.payFailed);
+  if (action.action !== "distribute") return {paid, payFailed, why: null};
+  if (paid === 0 && payFailed === 0) {
+    return {paid, payFailed, why: "this batch emitted neither Paid nor PayFailed: it paid NOBODY", problem: true};
+  }
+  if (paid === 0) {
+    return {paid, payFailed, why: `every one of ${payFailed} payouts PARKED (PayFailed); nobody was paid`, problem: true};
+  }
+  return {paid, payFailed, why: payFailed > 0 ? `${paid} paid, ${payFailed} PARKED` : `${paid} paid`};
+}
+
+/**
+ * Send everything that is still worth sending.
+ *
+ * `send` is injectable so the loop can be driven without a chain, a key or a
+ * `cast` binary. It defaults to the real one; nothing about the default changes.
+ */
+export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, problems, send = castSend}) {
+  const sent = [];
+  for (const a of actions) {
+    const target = a.action === "collect" ? a.locker : a.tracker;
+    const datas = Array.isArray(a.calldata) ? a.calldata : [a.calldata];
+    a.receipts = [];
+    a.skipped = [];
+    for (const data of datas) {
+      // F-15: the recheck is INSIDE the try. A transport death here used to
+      // unwind the whole run before the state file and the report were written.
+      let recheck;
+      try {
+        recheck = await rpc.call(target, data, SIM_FROM);
+      } catch (e) {
+        problems.push(
+          `${a.action} on ${target}: the pre-send re-simulation could not be made (${e.message}); ` +
+            `not sent. ${sent.length} transaction(s) earlier in this run WERE sent and are listed above.`
+        );
+        continue;
+      }
+
+      const v = recheckVerdict(a, recheck);
+      if (!v.send) {
+        a.skipped.push(v.why);
+        if (v.problem) problems.push(`${a.action} on ${target}: ${v.problem}`);
+        continue;
+      }
+
+      try {
+        const r = send({
+          to: target,
+          calldata: data,
+          rpcUrl: url,
+          rpcUrlEnvName: rpcEnvName,
+          flags,
+          label: `${a.action} ${target}`,
+          quiet,
+        });
+        const outcome = receiptOutcome(a, r);
+        a.receipts.push({hash: r.transactionHash, gasUsed: r.gasUsed, ...outcome});
+        sent.push(r.transactionHash);
+        if (outcome.problem) {
+          problems.push(`${a.action} on ${target} (${r.transactionHash}): ${outcome.why}`);
+        } else if (outcome.paid === null && a.action === "distribute") {
+          problems.push(`${a.action} on ${target} (${r.transactionHash}): ${outcome.why}`);
+        }
+      } catch (e) {
+        problems.push(`${a.action} on ${target}: ${e.message}`);
+      }
+    }
+  }
+  return {sent};
+}
