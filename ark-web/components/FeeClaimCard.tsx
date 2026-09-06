@@ -767,7 +767,11 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           // claim it until someone runs collect.
           <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">{earnedTotal}</p>
         )}
-        <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">{pendingNote(v)}</p>
+        {/* Only when it says something. pendingNote is empty in the healthy
+            state now, and an empty <p> still occupies its own margin. */}
+        {pendingNote(v) && (
+          <p className="mt-2.5 text-[10px] leading-relaxed text-muted/60">{pendingNote(v)}</p>
+        )}
         {v.pendingKnown && v.pendingTokenRaw18 > 0n && (
           // The token leg, in one line. "Burned" carries what the paragraph here
           // used to spell out - a burn pays nobody, and the supply it removes is
@@ -824,34 +828,43 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
              instead of after they have drawn a conclusion from it.
           3. The figure is smaller than the headline above. Equal weight would
              ask to be reconciled with it. */}
+      {/* THE WHOLE SECTION IS CONDITIONAL NOW, and this is what "do we need
+          it?" comes down to: almost never. It exists for the recovery case -
+          an amount lands here only when a payout could not reach the wallet it
+          was addressed to - and on a healthy vault that is a heading, an
+          explainer, "$0.00" and a sentence saying nothing is parked, four
+          elements to report an absence.
+
+          So it appears when there IS something parked, or when the read did not
+          land (yoursNative18 null, where the figure is withheld rather than shown
+          as zero and the reader needs to know which). A connected wallet with a
+          known zero sees nothing, which is the truthful rendering of nothing.
+
+          A wallet that is NOT connected also sees nothing now. It used to be
+          invited to connect to find out - but the overwhelmingly likely answer
+          is zero, and the fee button above is already the reason to connect. */}
+      {account && (yoursNative18 === null || yoursNative18 > 0n) && (
       <div className="mt-5 border-t border-line pt-5">
         <Eyebrow>Held here for your wallet</Eyebrow>
-        <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
-          A different pot from the fees above, not a share of them. Collect pays those out directly;
-          an amount only lands here when a payment could not reach the wallet it was addressed to.
-        </p>
-        {account ? (
-          <>
-            {/* The connected wallet's own parked balance and NOTHING else. The
-                money above is still in the pool: adding it here would tell a
-                creator they can withdraw what nobody has harvested yet, which is
-                what the sibling HarvestCard does. */}
-            <p className="mt-3 text-[16px] leading-none tabular-nums text-bone">{figures.yours}</p>
-            {/* Four states, not three. `yoursNative18` is null when the balance
-                read has not landed or failed, and the ternary that used to be
-                here fell through in that case to the sentence for an empty
-                wallet - a claim about somebody's money made from no reading of
-                it, under a headline already honestly showing "-". */}
-            <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
-              {yoursNote({yoursNative18, isCreator, who: short(account)})}
-            </p>
-          </>
-        ) : (
-          <p className="mt-3 text-[12px] leading-relaxed text-muted">
-            Connect to see whether this vault is holding anything for your wallet.
+        {/* The connected wallet's own parked balance and NOTHING else. The
+            money above is still in the pool: adding it here would tell a
+            creator they can withdraw what nobody has harvested yet, which is
+            what the sibling HarvestCard does.
+
+            No not-connected branch any more - the gate above requires an
+            account, so it was unreachable. */}
+        <p className="mt-3 text-[16px] leading-none tabular-nums text-bone">{figures.yours}</p>
+        {/* `yoursNative18` null is "no number came back", which is why the
+            figure above reads "-" and why this section is showing at all in
+            that case. The healthy zero says nothing, because it no longer
+            renders. */}
+        {yoursNote({yoursNative18, isCreator, who: short(account)}) && (
+          <p className="mt-2 text-[10px] leading-relaxed text-muted/60">
+            {yoursNote({yoursNative18, isCreator, who: short(account)})}
           </p>
         )}
       </div>
+      )}
 
       {error && (
         <p role="alert" className="mt-4 text-[12px] leading-relaxed text-loss">

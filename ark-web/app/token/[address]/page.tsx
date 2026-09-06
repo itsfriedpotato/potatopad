@@ -108,12 +108,32 @@ function Eyebrow({children}: {children: React.ReactNode}) {
 /// percentage began the next, which reads as a broken value rather than as two
 /// facts. Given its own line it wraps on purpose, in quieter type, and the
 /// figure above stays whole.
-function Stat({label, value, note}: {label: string; value: string; note?: string}) {
+function Stat({
+  label,
+  value,
+  note,
+  note2,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  note2?: string;
+}) {
   return (
     <div className="min-w-0">
       <Eyebrow>{label}</Eyebrow>
-      <p className="mt-1.5 break-words text-[19px] tabular-nums text-bone">{value}</p>
+      {/* text-cream, not text-bone. These are the figures the page exists to
+          show and they were sitting at the same weight as the prose around
+          them. cream is the higher-contrast token in BOTH themes rather than
+          simply the lighter one - rgb(237,235,227) on the dark ground and
+          rgb(22,22,26) on the light - so this reads as more emphasis either
+          way round, which a literal would not. */}
+      <p className="mt-1.5 break-words text-[19px] tabular-nums text-cream">{value}</p>
       {note ? <p className="mt-1 break-words text-[12px] tabular-nums text-muted">{note}</p> : null}
+      {/* A SECOND line rather than a longer first one. The two qualify the
+          figure in different currencies - a share of supply and a price - and
+          run together with a separator they read as one compound fact. */}
+      {note2 ? <p className="mt-0.5 break-words text-[12px] tabular-nums text-muted/70">{note2}</p> : null}
     </div>
   );
 }
@@ -513,6 +533,19 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
   /// of 0.6% of supply reads as "1%" at zero places and as nothing at all if it
   /// rounds to zero. Scaled by 10,000 rather than 100 so the division keeps
   /// those places before it leaves bigint.
+  // Priced with the SAME priceUsdc6X18 the header renders from, so the burn's
+  // dollar value and the market cap beside it cannot be computed under
+  // different conventions. Floor division at each step, so a share of supply
+  // can never price above the whole of it.
+  const burnedValue =
+    read.burnedRaw === null || read.burnedRaw === "0" || !pool?.priceUsdc6X18
+      ? null
+      : formatCompactUsd(
+          (BigInt(read.burnedRaw) * BigInt(pool.priceUsdc6X18)) /
+            10n ** BigInt(read.decimals) /
+            10n ** 18n
+        );
+
   const burnedPct =
     read.burnedRaw === null || read.burnedRaw === "0" || BigInt(read.totalSupply) === 0n
       ? null
@@ -570,6 +603,17 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
       // the honest denominator and it is no longer inferable from the row, since
       // the supply figure that used to sit beside it is gone.
       note: burned && burnedPct !== null ? `${burnedPct}% of supply` : undefined,
+      // THE SAME TOKENS IN DOLLARS, priced by this token's own pool.
+      //
+      // Worth having because a token count is not comparable to anything else
+      // on the page: "23.3M ARGUS" cannot be read against the market cap two
+      // stats away, and the dollar figure can. Priced through the header's own
+      // price so the two cannot disagree about what this token is worth.
+      //
+      // It does NOT come off the market cap, and that is the reason the note
+      // above it says "of supply" rather than "of market cap". These tokens sit
+      // at an address; totalSupply never moved and the cap still counts them.
+      note2: burnedValue ?? undefined,
     },
     // THE BOND MILESTONE, AND ONLY WHILE IT IS STILL AHEAD.
     //

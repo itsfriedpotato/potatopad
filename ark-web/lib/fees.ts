@@ -320,9 +320,23 @@ export function feeButton(input: {
   return {label: "Collect fees", disabled, action: "collect"};
 }
 
-/// The line under the "Earned, still in the pool" rows. Three states, and the
-/// middle one is the whole reason the figures above it are withheld rather than
-/// rendered as zeros.
+/// The line under the "Earned, still in the pool" rows, or NOTHING when there
+/// is nothing wrong.
+///
+/// IT USED TO EXPLAIN THE HEALTHY STATE, and that was the noise. "Not claimable
+/// yet. Collect moves it out of the pool and pays both sides in the same
+/// transaction" described the ordinary case, which is the case the button
+/// directly beneath it already describes by being labelled "Collect". A card
+/// that narrates its own normal state has spent three lines to say nothing
+/// happened.
+///
+/// The two states that remain are the ones a reader cannot work out from what
+/// is on screen: no position bound, and a read that failed. Both explain why a
+/// figure is missing or a control is disabled, which is the only thing a note
+/// under a number is for.
+///
+/// Empty string rather than null so the caller's check stays a falsy test and
+/// no call site has to learn a new shape.
 export function pendingNote(view: LockerView): string {
   if (!view.positionBound) {
     return "No position is bound to this vault yet, so there is nothing to harvest.";
@@ -330,7 +344,7 @@ export function pendingNote(view: LockerView): string {
   if (!view.pendingKnown) {
     return "Could not read what the position has earned. The figures are withheld rather than shown as zero, and collecting is disabled until the read succeeds.";
   }
-  return "Not claimable yet. Collect moves it out of the pool and pays both sides in the same transaction.";
+  return "";
 }
 
 /// The line under the "Yours" headline. FOUR states, and the first one is the
@@ -365,8 +379,9 @@ export function yoursNote(input: {
     return "This wallet's parked balance has not been read, so the figure above is withheld rather than shown as zero.";
   }
   if (canClaim(yoursNative18)) return `Waiting for ${who} to withdraw.`;
-  if (isCreator) {
-    return "Nothing parked, which is the normal state. Collect pays your share straight to your wallet.";
-  }
-  return "Nothing parked for this wallet.";
+  // NOTHING, for the same reason as `pendingNote`. Both remaining cases said a
+  // version of "nothing is parked, which is fine" under a figure already
+  // reading $0.00 - and the section they sit in is now hidden entirely when
+  // that is true, so these were describing a state the reader cannot see.
+  return "";
 }

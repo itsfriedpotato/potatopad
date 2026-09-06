@@ -653,11 +653,21 @@ describe("pendingNote", () => {
     assert.notEqual(unbound, pendingNote(view({pendingKnown: false})));
   });
 
-  it("says the accrued figures are not claimable yet", () => {
-    // The prose that stops the rows above it reading as a balance.
-    const known = pendingNote(view({pendingQuoteUsdc6: 1_000_000n}));
-    assert.match(known, /^Not claimable yet\./);
-    assert.equal(known, pendingNote(view()));
+  // REVERSED, and the reversal is the point. This used to assert the healthy
+  // state explains itself; now it must not. "Not claimable yet. Collect moves
+  // it out of the pool..." described the ordinary case directly above a button
+  // labelled Collect, which is three lines to say nothing is wrong.
+  it("says NOTHING when there is nothing wrong", () => {
+    assert.equal(pendingNote(view({pendingQuoteUsdc6: 1_000_000n})), "");
+    assert.equal(pendingNote(view()), "");
+  });
+
+  // The two that survive are the two a reader cannot work out from the screen:
+  // both explain why a figure is missing or a control is disabled, which is the
+  // only job a note under a number has.
+  it("still explains an unbound position and a failed read", () => {
+    assert.notEqual(pendingNote(view({positionBound: false})), "");
+    assert.notEqual(pendingNote(view({pendingKnown: false})), "");
   });
 });
 
@@ -691,16 +701,20 @@ describe("yoursNote", () => {
     );
   });
 
-  it("separates the creator's zero from a stranger's zero", () => {
-    // Both are "nothing parked" and both are true, but only one of them has a
-    // reason to hear that this is the normal state: collect() pushes the
-    // creator's share straight to their wallet, so an empty claimable IS the
-    // healthy case for them and a worrying one to leave unexplained.
-    const creator = yoursNote({yoursNative18: 0n, isCreator: true, who: WHO});
-    const stranger = yoursNote({yoursNative18: 0n, isCreator: false, who: WHO});
-    assert.match(creator, /^Nothing parked, which is the normal state\./);
-    assert.equal(stranger, "Nothing parked for this wallet.");
-    assert.notEqual(creator, stranger);
+  // ALSO REVERSED. Both zeros used to get a sentence, and the test existed to
+  // keep them different sentences. Neither gets one now: the section they sit
+  // in is hidden outright when nothing is parked, so a note explaining that
+  // nothing is parked would only ever render where it cannot be seen.
+  it("says nothing for either kind of zero", () => {
+    assert.equal(yoursNote({yoursNative18: 0n, isCreator: true, who: WHO}), "");
+    assert.equal(yoursNote({yoursNative18: 0n, isCreator: false, who: WHO}), "");
+  });
+
+  // The two that matter are untouched: money actually waiting, and a read that
+  // did not land. Only the second is a reason to withhold the figure above.
+  it("still names a balance waiting and a read that failed", () => {
+    assert.match(yoursNote({yoursNative18: 10n ** 18n, isCreator: false, who: WHO}), /Waiting for/);
+    assert.notEqual(yoursNote({yoursNative18: null, isCreator: false, who: WHO}), "");
   });
 
   it("agrees with the headline feeFigures prints above it", () => {

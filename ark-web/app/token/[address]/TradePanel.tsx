@@ -708,17 +708,19 @@ export function TradePanel({
           </a>
         )}
 
-        {/* ALWAYS VISIBLE, never behind the disclosure, and this is the one
-            sentence on the panel that had to stay out in the open. The panel
-            this was modelled on could collapse its disclaimers because that
-            site repeats them in a footer on every page; ours does not, and this
-            page is a LAUNCHPAD, so the risk runs the other way from a risk
-            report - a trade box under our own launch must not be read as our
-            endorsement of it. */}
-        <p className="mt-4 text-center text-[10px] leading-relaxed text-muted/70">
-          Transactions are submitted through your wallet and may be irreversible. Argus launched
-          this token but does not control it and cannot reverse a trade.
-        </p>
+        {/* THE DISCLAIMER UNDER THE BUTTON IS GONE, and it is a duplicate
+            rather than a removal. Every reader of this panel has already passed
+            the risk gate, which says both halves of it in its own words: "You
+            trade from your own wallet, and it stays yours - Argus never holds
+            your funds", and "a transaction cannot be undone once your wallet
+            signs it". Repeating that beneath the button spent four lines under
+            the one control on the card to tell a reader something they had
+            already been made to acknowledge.
+
+            The point it was making is still worth making - a trade box under our
+            own launch must not read as our endorsement of it - and it is made
+            where a reader meets it first, once, instead of on every panel. If
+            the gate ever stops saying it, this comes back. */}
       </div>
 
       {/* The two numbers that actually change a decision - how far the size
