@@ -8,7 +8,7 @@
     "start": "next start -p 3100",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test ../contracts-ark/tools/tools.test.mjs lib/swap.test.ts lib/board.test.ts lib/fees.test.ts lib/padStats.test.ts lib/lastTrade.test.ts lib/portals.test.ts lib/pages.test.ts lib/candles.test.ts lib/priceSeries.test.ts lib/chartAxes.test.ts lib/tokenLogo.test.ts lib/arcLive.test.ts lib/tradingview-datafeed.test.ts",
+    "test": "tsx --test ../contracts-ark/tools/tools.test.mjs lib/swap.test.ts lib/board.test.ts lib/fees.test.ts lib/padStats.test.ts lib/lastTrade.test.ts lib/portals.test.ts lib/pages.test.ts lib/candles.test.ts lib/priceSeries.test.ts lib/chartAxes.test.ts lib/tokenLogo.test.ts lib/change24h.test.ts lib/arcLive.test.ts lib/tradingview-datafeed.test.ts",
     "test:tools": "node --test ../contracts-ark/tools/tools.test.mjs",
     "index:arc": "node ../contracts-ark/tools/arc-tokens.mjs --out public/arc-tokens.json"
   },

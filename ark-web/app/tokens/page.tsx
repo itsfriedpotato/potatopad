@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {Metadata} from "next";
 import {TokenIndex, type ArcTokenRow} from "@/components/TokenIndex";
+import {change24hPct, spark24h, type SeriesPoint} from "@/lib/change24h";
 import {IndexAge} from "@/components/IndexAge";
 
 export const metadata: Metadata = {
@@ -23,7 +24,14 @@ type Index = {
   generatedAt?: string;
   totalPriced?: number;
   minLiquidityUsdc6?: string;
-  tokens: (ArcTokenRow & {decimals: number; totalSupply: string})[];
+  /// `priceSeries` is in the FILE but never in `ArcTokenRow`: it is 60 points
+  /// per token and the browser has no use for it, so it is read here, reduced to
+  /// a percentage and a small array, and dropped.
+  tokens: (ArcTokenRow & {
+    decimals: number;
+    totalSupply: string;
+    priceSeries?: SeriesPoint[];
+  })[];
 };
 
 /// Re-read every 5 minutes rather than baked in at build time.
@@ -64,6 +72,12 @@ export default function TokensPage() {
   /// lie the page tells confidently: "page 6 of 6" with 243 tokens missing, and
   /// a search box that quietly cannot find them. The whole index file is 237KB,
   /// so the payload was never the reason to cut it.
+  // ONE "now" FOR THE WHOLE TABLE, taken once. Computed per row it would drift
+  // across 534 calls, and two rows could then disagree about whether the same
+  // index pass is fresh enough to quote - one showing a change and the next a
+  // dash, from the same data.
+  const nowSec = Math.floor(Date.now() / 1000);
+
   const rows: ArcTokenRow[] = all.map((t) => ({
     address: t.address,
     name: t.name,
@@ -87,6 +101,13 @@ export default function TokensPage() {
     // that expose neither logo() nor tokenURI(). Normalised to null here so a
     // row that has no image says so, rather than leaving the field undefined
     // and looking like data that failed to load.
+    // COMPUTED HERE, NOT FORWARDED. The price series behind these is 60 points
+    // per token across 534 tokens; shipping it to the browser to derive a
+    // percentage and a 40px line would be megabytes for two small values. Both
+    // are null whenever the index pass is older than the window they would be
+    // describing - see lib/change24h.ts, which is where that refusal lives.
+    change24hPct: change24hPct(t.priceSeries, nowSec),
+    spark24h: spark24h(t.priceSeries, nowSec),
     image: t.image ?? null,
     // `description` and `links` are on ArcTokenRow because that type also types
     // the index file, and they are deliberately NOT forwarded to the client:
