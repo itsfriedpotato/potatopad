@@ -9,7 +9,7 @@ import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
 import {ChartRange} from "./ChartRange";
 import {LiveRefresh} from "@/components/LiveRefresh";
-import {CopyAddress} from "./CopyAddress";
+import {AddressPill, CopyAddress} from "./CopyAddress";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
 
@@ -620,7 +620,13 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
 
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10 py-12">
-      <header className="flex flex-wrap items-start gap-x-6 gap-y-8">
+      {/* gap-x-5, down from 6. The header's own complaint was the two
+          address rows below, but 24px between an 88px plate and a 34px
+          headline was adding to it - the block read as three widely spaced
+          things rather than one identity. gap-y stays large because that gap
+          only applies once the row has WRAPPED onto a phone, where the plate
+          and the text are genuinely separate blocks. */}
+      <header className="flex flex-wrap items-start gap-x-5 gap-y-8">
         {/* A PLATE, not a bare disc. The avatar used to float against the page
             with nothing under it, which left the one round object on the page
             reading as something dropped on top rather than as part of the
@@ -649,41 +655,45 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
             {name}
             {name === symbol ? null : <span className="ml-3 text-muted">${symbol}</span>}
           </h1>
-          {/* BOTH ADDRESSES AS ONE LABELLED PAIR. They were two rows built
-              differently - the contract bare, the creator behind an inline
-              label - so the two pills started at different x and the block read
-              as one address plus an afterthought. They are the same kind of
-              fact and they line up now.
+          {/* ONE ROW OF PILLS, and it replaces a two-row definition list.
+              The `<dl>` gave each address an uppercase label in its own grid
+              column, then a pill, then a separate "Arcscan" link, with gap-x-4
+              between every part - so two facts took two full rows and most of
+              the header's width, and the header read as mostly gutter.
 
-              The label column is `auto` and the row grid only from sm up: at
-              phone width a label beside a pill costs the pill the space its
-              own text needs, so below sm the labels stack above their rows.
+              Each pill now carries the same four things in one control: what it
+              is, the address, a copy, and the explorer link, sharing a border.
+              The label lives inside the pill instead of in a column, which is
+              what collapses the two rows into one.
+
+              THE ADDRESS STAYS VISIBLE. The layout this was measured against
+              collapses it to the word "Contract"; a page about one token can
+              afford twelve characters, and it is the only thing here a reader
+              can check against an explorer.
 
               The creator comes from the Portal's launches() mapping rather than
               from anything the token says about itself, which matters because a
-              token cannot lie about its creator when it is not the one being
-              asked. It is the second thing a reader wants after the contract:
-              the same wallet's other launches are one explorer click away, and
-              that is the cheapest due diligence this page can point at.
+              token cannot lie about a fact it is not the one being asked for.
+              It is the second thing a reader wants after the contract: the same
+              wallet's other launches are one click away, and that is the
+              cheapest due diligence this page can point at.
+
+              /address/ for the creator, not /token/: it is a wallet, and the
+              explorer's token view of an EOA is an empty page.
 
               No zero-address branch on the creator. A launch whose creator is
               zero is not a launch, and this route returns "not-a-launch" long
               before here, so a guard would be dead code wearing the costume of
               caution. */}
-          <dl className="mt-3 grid gap-x-4 gap-y-2 sm:inline-grid sm:grid-cols-[auto_1fr] sm:items-center">
-            <dt className="text-[10px] uppercase tracking-[0.09em] text-muted">Contract</dt>
-            <dd className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <CopyAddress address={read.address} />
-              <OutLink href={`${EXPLORER}/token/${read.address}`}>Arcscan</OutLink>
-            </dd>
-            <dt className="mt-1 text-[10px] uppercase tracking-[0.09em] text-muted sm:mt-0">Creator</dt>
-            <dd className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <CopyAddress address={read.creator} label="creator wallet" />
-              {/* /address/, not /token/: this is a wallet, and the explorer's
-                  token view of an EOA is an empty page. */}
-              <OutLink href={`${EXPLORER}/address/${read.creator}`}>Arcscan</OutLink>
-            </dd>
-          </dl>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <AddressPill label="Contract" address={read.address} href={`${EXPLORER}/token/${read.address}`} />
+            <AddressPill
+              label="Creator"
+              address={read.creator}
+              href={`${EXPLORER}/address/${read.creator}`}
+              what="creator wallet"
+            />
+          </div>
         </div>
 
         {/* MARKET CAP is the headline, and price moved down into the stats row.
