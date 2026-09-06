@@ -265,10 +265,21 @@ contract AuditP4 is AuditBase {
 
     /// @notice A-6. 🔴 THE SECOND-ORDER HARM, WHICH IS LARGER THAN THE PARKED
     ///     VALUE. `_exclude` is reachable from `reclaimStranded` and NOWHERE
-    ///     ELSE (measured: one call site, `ArgusV4RewardTracker.sol:765`), so
-    ///     while the fold can be held off the unpayable holder stays in
-    ///     `totalShares` forever and takes a slice of EVERY future deposit that
-    ///     nobody can ever claim.
+    ///     ELSE - measured as a PROPERTY rather than a line: `_exclude(` occurs
+    ///     exactly twice in the tracker, once as the definition and once as a
+    ///     call, and that one call is inside `reclaimStranded`. So while the
+    ///     fold can be held off the unpayable holder stays in `totalShares`
+    ///     forever and takes a slice of EVERY future deposit that nobody can
+    ///     ever claim.
+    ///
+    ///     🔴 THIS SENTENCE USED TO CITE `:765` AND CALL IT MEASURED. At the
+    ///     shipped commit `:765` is a COMMENT; the call site is `:822` and the
+    ///     definition is `:455`. The numbers were right when they were written
+    ///     and drifted as the natspec around them grew in the commits that
+    ///     followed - inside a file this branch owns and kept editing. F-4 case
+    ///     1 established the rule for a file you do NOT own; this is the same
+    ///     rule for one you do, and `RemediateNatspec.test_R4` is what enforces
+    ///     it now, because nothing on the branch could see this.
     ///
     ///     This drives the whole chain on the fixed code: grief for ten years,
     ///     fold, and then show that a NEW deposit lands entirely on the honest

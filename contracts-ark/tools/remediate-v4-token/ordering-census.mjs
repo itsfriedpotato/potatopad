@@ -50,13 +50,51 @@
 // Writes are followed TRANSITIVELY through internal calls, because the clear
 // this is about lives inside `_clearStranded`, not at the call site.
 //
+// WHAT `UNTESTED` MEANS, AND WHY IT IS NOT A VIOLATION.
+//   A caller that sends through an internal helper has no failure branch of its
+//   own: the `if (!ok)` lives inside the helper. RULE 1 needs a failure path to
+//   compare the commit block against, so for those callers it has none, and the
+//   row is `UNTESTED (low-level send whose success is never read)`. That is a
+//   statement about THIS INSTRUMENT'S REACH, not about the code - there is no
+//   edit to `ArgusV4FeeLocker.collect` that would make the census able to see
+//   it. Failing the build on an UNTESTED row would therefore report the
+//   instrument's blind spot as the code's defect, and would be red on the
+//   shipped, correct tree - a gate everyone learns to type past.
+//
+//   🔴 BUT SILENCE IS THE OTHER HALF OF THE DEFECT, AND IT IS THE HALF THAT BIT.
+//   `TOTAL VIOLATIONS: 0` used to be the whole summary while 16 of 76 paths -
+//   BOTH permissionless payout entry points on each tracker and ALL FOUR
+//   `collect` paths on both fee lockers, i.e. the fee harvest - went unexamined
+//   and printed as `ok`. An independent close pass moved the shipped money
+//   defect out of `_payOrPark` and into `withdrawFor` and this census stayed
+//   GREEN AND EXITED 0, with `withdrawFor` printed as `ok ... UNTESTED`.
+//
+//   So the count is now DISCLOSED in the summary, the paths are LISTED, and
+//   `--expect-untested N` pins it exactly - the same shape as
+//   `--expect-contracts`, which has already fired in anger in this repo. A NEW
+//   unexamined path is a hard failure; the existing 16 are a disclosed limit.
+//   Exact match rather than a ceiling, in both directions, so that widening the
+//   instrument's reach also forces the number in the Makefile to be re-stated.
+//
+//   🔴 WHAT THE PIN DOES NOT DO, SAID HERE SO THE HEADLINE DOES NOT OUTRUN IT.
+//   It catches a NEW unexamined path. It does NOT catch a defect placed ON an
+//   already-unexamined one: move the money defect into `withdrawFor` and the
+//   count is still 16, this census still exits 0, and only the behavioural
+//   tests go red. Closing THAT needs the failure path followed transitively
+//   through the internal call - the callee's `if (!ok)` branch treated as the
+//   caller's - which is a real extension of the analysis and is not in this
+//   pass. Until it exists, the 16 rows are carried by `AuditP4` and by the
+//   line-number read in the verification's 5.1, and this instrument says so.
+//
 // USAGE
 //   node ordering-census.mjs                 # every contract under src/
 //   node ordering-census.mjs --json          # machine-readable
 //   node ordering-census.mjs --verbose       # per-site detail, with offsets
 //   node ordering-census.mjs --out DIR       # artifact root (default ./out)
 //   node ordering-census.mjs --src PREFIX    # source prefix (default src/)
-// Exit 0 = clean, 1 = at least one violation, 2 = the instrument could not run.
+//   node ordering-census.mjs --expect-untested N   # pin the unexamined count
+// Exit 0 = clean, 1 = at least one violation, 2 = the instrument could not run
+//   (which now includes: the UNTESTED count is not the number it was pinned to).
 import fs from "node:fs";
 import path from "node:path";
 
@@ -578,8 +616,25 @@ if (EXPECT !== null && Number(EXPECT) !== results.length) {
 results.sort((a, b) => a.contract.localeCompare(b.contract));
 const allViolations = results.flatMap((r) => r.violations);
 
+// THE UNEXAMINED POPULATION, COUNTED. `TOTAL VIOLATIONS: 0` is not the whole
+// answer while a fifth of the paths were never compared against anything. See
+// the header note: this is disclosed and pinned, not failed on per-row.
+const allSites = results.flatMap((r) => r.sites.map((s) => ({...s, contract: r.contract})));
+const untested = allSites.filter((s) => s.verdict.startsWith("UNTESTED"));
+const tally = new Map();
+for (const s of allSites) {
+  const k = s.verdict.replace(/\s+$/, "");
+  tally.set(k, (tally.get(k) ?? 0) + 1);
+}
+
 if (JSON_OUT) {
-  console.log(JSON.stringify({results, violations: allViolations.length}, null, 2));
+  console.log(JSON.stringify({
+    results,
+    violations: allViolations.length,
+    paths: allSites.length,
+    untested: untested.length,
+    untestedPaths: untested.map((s) => `${s.contract}.${s.fn}`),
+  }, null, 2));
 } else {
   console.log("\nORDERING AND RESTORATION CENSUS");
   console.log(`  artifact root : ${OUT_DIR}`);
@@ -604,8 +659,35 @@ if (JSON_OUT) {
     }
     console.log("");
   }
+  console.log("  VERDICT TALLY over every path the census reached");
+  for (const [k, n] of [...tally.entries()].sort((a, b) => b[1] - a[1])) {
+    console.log(`    ${String(n).padStart(4)}  ${k}`);
+  }
+  console.log(`    ${String(allSites.length).padStart(4)}  paths total`);
+  console.log("");
+  console.log(`  UNTESTED: ${untested.length} of ${allSites.length} paths were NOT compared against a failure`);
+  console.log("  path - the census has no branch to read there, so these are a DISCLOSED LIMIT");
+  console.log("  of the instrument and NOT a statement that the code is correct:");
+  for (const s of untested) console.log(`    ${s.contract}.${s.fn}  (${s.sendKind})`);
+  console.log("");
   console.log(`  TOTAL VIOLATIONS: ${allViolations.length}`);
   for (const v of allViolations) console.log(`    ${v.contract}.${v.fn}  [RULE ${v.rule}]  ${v.verdict}`);
   console.log("");
 }
+
+// A NEW unexamined path is the thing that must be loud. `--expect-untested`
+// pins the count in both directions: one more and the census refuses; one
+// fewer and it refuses too, so that widening its reach cannot land without the
+// number - and the sentence beside it - being re-stated.
+const EXPECT_UNTESTED = val("--expect-untested", null);
+if (EXPECT_UNTESTED !== null && Number(EXPECT_UNTESTED) !== untested.length) {
+  console.error(`INSTRUMENT REACHED ${allSites.length} PATHS AND COULD NOT EXAMINE `
+    + `${untested.length} OF THEM, EXPECTED ${EXPECT_UNTESTED}. `
+    + `${untested.length > Number(EXPECT_UNTESTED)
+        ? "A path that used to be examined is not any more, or a new unexamined path was added - look at it before updating the number."
+        : "The census can now see more than it could; update the number and the sentence that quotes it."}`);
+  console.error(`  untested: ${untested.map((s) => `${s.contract}.${s.fn}`).join(", ")}`);
+  process.exit(2);
+}
+
 process.exit(allViolations.length === 0 ? 0 : 1);

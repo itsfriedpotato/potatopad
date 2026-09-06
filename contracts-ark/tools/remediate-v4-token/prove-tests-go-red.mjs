@@ -20,16 +20,24 @@ const TRACKER = "src/ArgusV4RewardTracker.sol";
 const TOML = "foundry.toml";
 const TOKEN = "src/ArgusV4LaunchToken.sol";
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex").slice(0, 16);
-const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)], [TOKEN, sha(TOKEN)]]);
+const AUDIT_T = "test/unit/AuditV4LaunchToken.t.sol";
+const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)], [TOKEN, sha(TOKEN)],
+  // M9c mutates a TEST file, so the restore check has to watch one too.
+  [AUDIT_T, sha(AUDIT_T)]]);
 
 // Fail FAST and LOUD on a stale backup rather than once per case. A leaked
 // `.mutbak` used to make every remaining case report "REFUSING", which reads
 // like five defects and is one stale file.
-for (const f of fs.readdirSync("src")) {
-  if (f.endsWith(".mutbak")) {
-    console.error(`\n*** STALE BACKUP src/${f} - a previous run did not restore.`);
-    console.error(`*** Compare it against the working file, then delete it. Refusing to run.\n`);
-    process.exit(3);
+// `test/unit` is swept too: M9c mutates a test file, so a leaked backup can now
+// land outside `src/`, and a guard that only looks where the old cases wrote is
+// the same shape of blind spot this harness exists to catch.
+for (const dir of ["src", "test/unit"]) {
+  for (const f of fs.readdirSync(dir)) {
+    if (f.endsWith(".mutbak")) {
+      console.error(`\n*** STALE BACKUP ${dir}/${f} - a previous run did not restore.`);
+      console.error(`*** Compare it against the working file, then delete it. Refusing to run.\n`);
+      process.exit(3);
+    }
   }
 }
 
@@ -126,7 +134,7 @@ const CASES = [
     edits: [["src/ArgusV4RewardTracker.sol", "WITH FIVE\n///      DELIBERATE DEPARTURES", "WITH FOUR\n///      DELIBERATE DEPARTURES"]],
     mustFail: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive",
       "test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence"],
-    mustPass: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
+    mustPass: ["test_R3_theTrackerCitesNoLineNumberAtAll"],
     mustSay: ["the header's spelled count does not match", "the header still says FOUR"],
   },
   {
@@ -137,18 +145,53 @@ const CASES = [
       "///      ------------------------------------------------------------------\n///      P-6  AN UNDECLARED SIXTH DEPARTURE.\n///      ------------------------------------------------------------------\n///      P-4"]],
     mustFail: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive",
       "test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence"],
-    mustPass: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
+    mustPass: ["test_R3_theTrackerCitesNoLineNumberAtAll"],
     mustSay: ["the departure count changed", "CONTROL FAILED: P-6 found"],
   },
   {
     id: "M9", contract: "RemediateNatspec",
-    why: "a line-number citation into the v3 tracker reintroduced",
+    why: "a line-number citation into the v3 tracker reintroduced - one of the FOUR the old blacklist knew",
     edits: [["src/ArgusV4RewardTracker.sol",
       "///      `reclaimStranded`.",
       "///      `reclaimStranded`, at `:724`."]],
-    mustFail: ["test_R3_noLineNumberIsCitedIntoTheV3Tracker"],
+    mustFail: ["test_R3_theTrackerCitesNoLineNumberAtAll"],
     mustPass: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive"],
-    mustSay: ["a line-number citation reappeared"],
+    mustSay: ["a line-number citation appeared"],
+  },
+  {
+    // 🔴 THE CASE THE OLD TEST WOULD HAVE PASSED. `test_R3` used to check four
+    // literals - :724, :737, :599, :988 - under a name and a record sentence
+    // that both claimed universality. An independent close pass walked `:803`
+    // past it: a REAL, CURRENT `_clearStranded` call site in the v3 tracker,
+    // cited into this file, left the test green. M9 above proves the test
+    // catches a citation it was told about; only this one proves it catches a
+    // citation it was NOT told about, which is the whole difference between a
+    // blacklist and a rule.
+    id: "M9b", contract: "RemediateNatspec",
+    why: "a line number the old four-literal blacklist did not know (:803) cited into the tracker",
+    edits: [["src/ArgusV4RewardTracker.sol",
+      "///      `reclaimStranded`.",
+      "///      `reclaimStranded`, at `:803`."]],
+    mustFail: ["test_R3_theTrackerCitesNoLineNumberAtAll"],
+    mustPass: ["test_R1_theDeparturesAreFiveAndTheHeaderSaysFive",
+      "test_R5_control_bothCitationDetectorsFireOnAPlantedCitation"],
+    mustSay: ["a line-number citation appeared"],
+  },
+  {
+    // C-3's class: the stale citation INSIDE a file this branch owns. `test_R3`
+    // is scoped to the tracker source, so it is structurally blind to this;
+    // `test_R4` is the guard, and this is the proof it fires. The mutation
+    // targets a TEST file, which is why `foundry.toml` now permits reading
+    // `./test` - without that the guard cannot see the tree it lives in.
+    id: "M9c", contract: "RemediateNatspec",
+    why: "a line-number citation into the tracker reintroduced in a test file the branch owns",
+    edits: [["test/unit/AuditV4LaunchToken.t.sol",
+      "    ///     ever claim.",
+      "    ///     ever claim. See `ArgusV4RewardTracker" + ".sol:822`."]],
+    mustFail: ["test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker"],
+    mustPass: ["test_R3_theTrackerCitesNoLineNumberAtAll",
+      "test_R5_control_bothCitationDetectorsFireOnAPlantedCitation"],
+    mustSay: ["a line-number citation into the tracker appeared in"],
   },
   {
     id: "MF1", contract: "RemediateF2Timing",
@@ -195,12 +238,22 @@ const CASES = [
     mustSay: ["CONTROL: a transfer DOES create a share"],
   },
   {
-    id: "M6", contract: "AuditP4Instrument",
+    // The matcher covers RemediateNatspec too, because `test_R4` reads the
+    // branch's own test sources and is therefore LOAD-BEARING on the `./test`
+    // permission this pass added. Narrowing the permission must be loud in
+    // every test that depends on it, not just the one that documented it.
+    id: "M6", contract: "AuditP4Instrument|RemediateNatspec",
     why: "foundry.toml narrowed back to the subject branch's fs_permissions",
+    // The anchor carries `./test` because the correction pass added it for
+    // `RemediateNatspec.test_R4`. It broke this case when it landed, which is
+    // the harness doing its job: an anchor that stops matching is reported as
+    // NOT APPLIED rather than passing over a mutation that never happened.
     edits: [[TOML,
-      `fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./src" }]`,
+      `fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./src" }, { access = "read", path = "./test" }]`,
       `fs_permissions = [{ access = "read", path = "./out" }]`]],
-    mustFail: ["test_A5_theSourceIsReadableSoTheOrderingCensusCanRunInCI"],
+    mustFail: ["test_A5_theSourceIsReadableSoTheOrderingCensusCanRunInCI",
+      "test_R3_theTrackerCitesNoLineNumberAtAll",
+      "test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker"],
     mustPass: [],
     mustSay: [],
   },

@@ -166,10 +166,24 @@ all — not a smaller difference, none.
 ### 1.5 The second-order harm, verified and closed
 
 **`_exclude` is reachable from `reclaimStranded` and nowhere else.** Measured, not taken
-from the audit: `grep -n "_exclude("` over `src/` returns two hits in this contract — the
-definition at `:417` and one call at `:765`, inside `reclaimStranded`. The `initialize`
-writes at `:323-329` are direct writes to `_excluded`, once, at launch. So while the fold
-can be held off, a permanently-unpayable holder never leaves `totalShares`.
+from the audit: `grep -n "_exclude("` over `src/` returns exactly two hits in this
+contract — the definition, and one call, inside `reclaimStranded`. `initialize`'s exclusion
+writes are direct writes to `_excluded`, once, at launch. So while the fold can be held off,
+a permanently-unpayable holder never leaves `totalShares`.
+
+> 🔧 **CORRECTED 2026-09-06 — THREE STALE LINE NUMBERS REMOVED, AND THIS IS THE
+> STALE-CITATION CLASS REAPPEARING IN THIS RECORD'S OWN NEW WORK.** This paragraph cited
+> `:417` for the definition, `:765` for the call and `:323-329` for the `initialize` writes,
+> and attached the word "measured" to them. At the shipping commit `:417` is **blank**,
+> `:765` is a **comment**, and `:323-329` are **natspec**; the real sites are `:455`, `:822`
+> and `:361-365`. The numbers were correct when written and drifted as the natspec around
+> them grew in the commits that followed. **F-4 case 1 established the rule for a file you
+> do not own; this is the same rule for one you do — a citation into a file you own has an
+> expiry date too, because you keep editing it.** The same two numbers were copied into
+> `test/unit/AuditV4LaunchToken.t.sol` and are corrected there. Nothing on this branch could
+> see either: `test_R3` was scoped to the v3 tracker. `RemediateNatspec.test_R4` is now that
+> guard, and `prove-tests-go-red.mjs` case **M9c** shows it red. **The substance is
+> unchanged and was re-derived: exactly one call site, inside `reclaimStranded`.**
 
 `test_A6_afterTheFoldTheUnpayableHolderStopsDilutingEveryoneElse` drives the whole chain on
 FIXED, asserting the premise first so the "after" number is a change and not a constant:
@@ -370,10 +384,36 @@ replaced with the true bound. Three tests hold the documentation itself, each sh
   file and matches them against the header's spelled numeral. Red under **M7** (header put
   back to FOUR) and **M8** (a sixth departure added).
 - `test_R2` — the in-run control: the scan can see `P-5` (present) and not `P-6` (absent).
-- `test_R3_noLineNumberIsCitedIntoTheV3Tracker` — **no line number into
-  `ArgusDividendTracker.sol` appears in this file any more**, not even a currently-correct
-  one. Red under **M9**. This test caught me: my own replacement prose still contained the
-  literal `:724`/`:737` while explaining that they should not be cited.
+- `test_R3_theTrackerCitesNoLineNumberAtAll` — **no line-number citation of any kind
+  appears in the tracker source**, not even a currently-correct one. Red under **M9** and
+  **M9b**. This test caught me: my own replacement prose still contained the literal
+  `:724`/`:737` while explaining that they should not be cited.
+
+> 🔧 **CORRECTED 2026-09-06 — THE SENTENCE ABOVE WAS UNIVERSAL AND THE TEST WAS FOUR
+> STRINGS.** As shipped, `test_R3` checked for the absence of exactly `:724`, `:737`, `:599`
+> and `:988`. An independent close pass walked **`:803`** — a real, current `_clearStranded`
+> call site in `ArgusDividendTracker.sol` — straight past it, green. The claim was
+> "no line number … appears in this file any more"; the instrument was a blacklist, and the
+> margin between them was the finding. **The test is now the claim**: it scans for a `:`
+> followed by a digit anywhere in the file and requires zero, which subsumes the four
+> literals, `:803`, and every line number in every file. It is renamed to say what it does.
+> Measured before the rule was written: the count was already **0**, so this pins a property
+> the file has rather than demanding a change. New prover case **M9b** plants `:803`
+> specifically — M9 only ever proved the test could catch a citation it had been told about.
+
+- `test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker` — 🔧 **ADDED 2026-09-06.** No
+  file this branch owns cites a line number into `ArgusV4RewardTracker.sol`. This is the
+  hole `test_R3` is structurally blind to (§1.5), and it went **red on the shipped tree**
+  before the citation in `AuditV4LaunchToken.t.sol` was removed. Red under **M9c**.
+  `foundry.toml` gained read access to `./test` for it: a guard on the branch's own test
+  sources cannot work while a test cannot read the tree it lives in.
+
+- `test_R5_control_bothCitationDetectorsFireOnAPlantedCitation` — 🔧 **ADDED 2026-09-06.**
+  In-run positive control for both scans, including on `:803` itself, plus a negative case
+  (`a:b`, `1 : 2`) so the detector is not simply saturating on colons. **It caught the same
+  trap the R3 note above records, one generation later:** the first draft of `test_R4`'s own
+  natspec and control string contained a live citation into the tracker and the test failed
+  on itself. Both are now assembled from fragments at run time.
 
 ---
 
@@ -444,8 +484,22 @@ The absolute costs differ by 54 gas between harnesses; **the surcharge is identi
 unit.** Worth saying because it is the opposite of the F-6 pattern: this number is
 harness-independent, and the two harness-dependent ones are the levels.
 
-**Decision: an unfunded launch should NOT be made inert, and the reason is measured, not
-argued.** The obvious saving is to skip `_trySetShare` while the tracker holds nothing and
+**Decision: an unfunded launch should NOT be made inert.** 🔧 **This heading used to end
+"and the reason is measured, not argued", and `test_F3b` was offered as the measurement. It
+is not one.** `test_F3b`'s only zero-share address **also holds zero tokens**, so what it
+demonstrates is "no tokens, no share" — true under any design, *including the one the
+decision rejects*. The harm the decision is actually about — a holder who acquired tokens
+while the tracker was unfunded and never traded again — is instantiated nowhere in it. An
+independent close pass then instantiated it: the inert design was applied transiently to
+`src/` and driven end to end, and the holder who bought **while unfunded** held exactly half
+the supply, carried share **0**, and earned **0** of a later 1,000e6 deposit, while the
+holder who bought **after** the first deposit took **1,999,999,999** — the early holder's
+half going to whoever happened to trade after activation. `setShare` was separately
+confirmed gated (`if (msg.sender != token) revert OnlyToken()`), so no backfill exists.
+**The decision survives intact and is now carried by evidence that instantiates the harm.
+Only the word "measured" was doing work its test could not — and that probe was transient
+and is NOT shipped, so as of this record the decision rests on the argument below plus one
+un-shipped measurement, which is exactly what the heading may claim and no more.** The obvious saving is to skip `_trySetShare` while the tracker holds nothing and
 switch it on at the first deposit. That is a rewards-distribution bug wearing an
 optimisation's clothes, because **a holder's share exists only because a transfer created
 it** — `setShare` is reachable only from `_update`.
@@ -471,14 +525,15 @@ client beside the three options, and it makes option (c) — rewards on the hook
 2. **"FOUR deliberate departures."** Header corrected to **FIVE**, with the reason recorded
    inline, and `test_R1` now fails if the header's numeral and the code's `P-N` count ever
    disagree in either direction.
-3. **D1's margin credited to a mutant that never reaches it.** Confirmed by reading, not
-   re-run: the audit showed `R12` kills `test_D1` with `panic: arithmetic underflow or
-   overflow` before any comparison, and that the payout-side mutant `F2` (which divides, so
+3. **D1's margin credited to a mutant that never reaches it.** 🔧 **Re-run 2026-09-06 rather
+   than read**: R12 was applied transiently to the shipped source and `test_D1` alone was
+   run — `[FAIL: panic: arithmetic underflow or overflow (0x11)]`, before any comparison, and that the payout-side mutant `F2` (which divides, so
    cannot overflow) makes D1 fail on the number. **No code change is warranted** — D1 is a
    good test and R12 is a real kill. What was wrong is a sentence in
    `V4_LAUNCH_TOKEN_REPORT.md` §6, which is the subject's own report and is not modified by
    this branch. Recorded here as the correction; it is one line for whoever edits that
-   report.
+   report. 🔧 **That edit was made on 2026-09-06 — §6 and the §7 mutation table now both
+   carry it.**
 
 ### F-5 — the value-moving external surface is not censused. **CLOSED, in two layers.**
 
@@ -746,8 +801,13 @@ and every case re-verifies the sha256 of every mutated file before continuing �
 7. **No mutant is scored against the fork suite.** Unchanged from the audit. The fork suite
    now runs green end to end, which is coverage, not mutation coverage.
 8. **This repo has no CI runner** (§2.5), so nothing runs any of this automatically.
-9. **`V4_LAUNCH_TOKEN_REPORT.md` is not modified by this branch.** F-4 case 3 and the F-6
-   relabels are corrections *to* that document, recorded here for whoever edits it.
+9. ~~**`V4_LAUNCH_TOKEN_REPORT.md` is not modified by this branch.**~~ 🔧 **SUPERSEDED
+   2026-09-06.** It is now corrected, in place and marked, by a separate correction pass —
+   because shipping it uncorrected beside two documents saying it was wrong is worse than
+   shipping the defect alone: it tells the client we knew. **Eleven corrections across
+   fifteen textual sites, of which the audit and the verification between them had flagged
+   seven and a sweep of the rest of the document found four more** — plus one claim swept
+   and HELD. See `ARGUS_V4_LAUNCH_TOKEN_CORRECTION.md`.
 10. **The auditor's `test_A5` was rewritten rather than deleted**, and the original wording
     survives only in this branch's history at `382368e`.
 
@@ -762,13 +822,54 @@ the control does.** The second-order harm — an unpayable holder diluting every
 through the only post-launch exclusion path — is closed, and measured closed.
 
 **The instrument is the part that should outlive the fix.** Five previous instruments
-measured set membership and every one of them is green on this defect. This one asks where
-inside a function the write sits relative to the send, and whether the park branch is a
+measured set membership and every one of them is green on this defect. This one asks, **for
+the commit block — the run of statements immediately before the send, stopping at the first
+control-flow statement — and on the 60 of 76 paths where it can find a failure branch to
+read at all**, where the write sits relative to the send and whether the park branch is a
 complete inverse of what was committed before it. It discovers its own contracts, sends and
 markers, it goes red on the shipped defect, on the inverse defect, on the real
 pre-remediation v3 tracker, and on a new function that forgets a field; it does not move for
 comments or whitespace; and it refuses to report at all if it can see fewer contracts than it
 should — which it already did once, in this session, for real.
+
+> 🔧 **CORRECTED 2026-09-06. The sentence above used to read "This one asks where inside a
+> function the write sits relative to the send", with no scope on it, while §2.2 states the
+> commit-block scope and nothing anywhere stated that 16 paths are passed unexamined. The
+> body carried the condition and the summary dropped it — the pattern this engagement has
+> now hit five times, in the record whose own §2 is about instruments.** Both halves of the
+> condition are load-bearing, and each was demonstrated by an adversarial mutant on a branch
+> where the shipped code is correct:
+>
+> - **Outside the commit block.** Move `_clearStranded(user)` one statement UP, above the
+>   `if (amount == 0) return 0;`, and the defect is rebuilt exactly — a failed payout erases
+>   the marker, ten years of griefing block the fold, an honest keeper does it by accident —
+>   and `make census` reports **zero violations and exits 0**. The instrument is behaving to
+>   its specification. The summary was not describing that specification.
+> - **`UNTESTED` counted as `ok`, 16 of 76 paths, and they are not obscure ones:** both
+>   permissionless payout entry points on EACH tracker, **all four `collect` paths on both
+>   fee lockers — the fee harvest** — plus `_splitQuote` ×4, `launch` via `_devBuy`,
+>   `dispatch` via `_push` and `swapBack` ×2. Move the identical money defect out of
+>   `_payOrPark` and into `withdrawFor` and the census is **green, exits 0, and prints
+>   `withdrawFor … ok … UNTESTED`.**
+>
+> **What changed in the instrument, and what deliberately did not.** `UNTESTED` is now
+> printed as its own line, the paths are listed, a verdict tally is printed, and
+> `--expect-untested 16` pins the count exactly in both directions — the same shape as
+> `--expect-contracts`, which has already fired in anger here. **It is NOT a per-row hard
+> failure, and that is a decision rather than an omission:** `UNTESTED` is a statement about
+> the instrument's REACH, not about the code — a caller that sends through an internal
+> helper has no failure branch of its own to compare against — so there is no edit to
+> `ArgusV4FeeLocker.collect` that would clear it. Failing the build on it would report the
+> instrument's blind spot as the code's defect, would be red on the shipped and correct tree,
+> and would teach every reviewer to type past the one gate this branch ships.
+>
+> **And the pin does NOT close the `withdrawFor` case.** `withdrawFor` was already among the
+> 16, so the count does not move and the census still exits 0. **Closing that needs the
+> failure path followed transitively through the internal call — the callee's `if (!ok)`
+> treated as the caller's — which is a real extension of the analysis and is not in this
+> pass.** Until it exists those 16 rows are carried by the behavioural layer (`AuditP4`) and
+> by a direct read of the ordering by line number, and the census now says so itself. **The
+> two-layer claim is true; the one-layer summary was not.**
 
 Three of my own instruments were wrong first, and each was caught by a control rather than by
 review: the census's first RULE 1 **recommended a bug**, a mutant that **would not go red**

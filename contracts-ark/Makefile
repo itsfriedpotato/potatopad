@@ -30,12 +30,26 @@ test-fork:
 # not put it back for a source that has not changed. The census would then see
 # fewer contracts than exist, so `--expect-contracts` makes that a hard error
 # instead of a green run.
+#
+# `--expect-untested` is the second pin and it exists because `TOTAL VIOLATIONS:
+# 0` was the whole summary while 16 of 76 paths - both permissionless payout
+# entry points on each tracker and all four `collect` paths on both fee lockers,
+# i.e. the fee harvest - were never compared against a failure path at all and
+# printed as `ok`. UNTESTED is a limit of the instrument, not a verdict on the
+# code, so it is disclosed and pinned rather than failed on per row. It catches
+# a NEW unexamined path; it does NOT catch a defect placed on one of the 16.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 10
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 10 --expect-untested 16
 
-# PROVE THE INSTRUMENTS, NOT THE CODE. Seven mutations against the census and
-# six against the test suite, each asserting the verdict it must produce.
+# PROVE THE INSTRUMENTS, NOT THE CODE. Seven cases against the census (six
+# transient mutations plus the committed tree as a green baseline) and TWELVE
+# against the test suite, each asserting the verdict it must produce. The
+# provers print their own totals - read those, not this comment. This sentence
+# said "six" against a suite that had ten, which was the count-drift class
+# written into the very change that fixed the previous instance of it; it is
+# corrected here and the number will drift again the next time a case is added,
+# which is why the provers print it.
 # Mutates src/ transiently - DO NOT run anything else against the tree while
 # this is running.
 prove:

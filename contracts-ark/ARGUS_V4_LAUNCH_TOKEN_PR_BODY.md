@@ -1,6 +1,6 @@
 # `ArgusV4LaunchToken` — the seam closed, the `strandedSince` money defect fixed, and an instrument that can see it
 
-**Base:** `arc-chain` (`4776699d7310a10cf2d3e248b434931948fb200c`) · **Head:** `close/v4-launch-token`, cut from `remediate/v4-launch-token` @ `a68ffec`
+**Base:** `arc-chain` (`4776699d7310a10cf2d3e248b434931948fb200c`) · **Head:** `close/v4-launch-token`, cut from `remediate/v4-launch-token` @ `a68ffec`, **corrected 2026-09-06**
 **Chain:** Arc mainnet, chain id **5042** · fork pin **19,370,000**, hash `0x1318924bb5473a04c262c2080a8d135122af7dde365c79316285d2d5143cbe68`
 **Merge shape:** `git merge-base arc-chain <head>` **equals `arc-chain`** ⇒ fast-forward, zero conflict.
 **Nothing is deployed. No transaction was sent by any pass. Every RPC call was read-only.**
@@ -9,7 +9,12 @@
 
 ## Verdict on the 16 September gate
 
-🟡 **SHIP WITH CAVEAT.**
+🟡 **SHIP WITH ONE CAVEAT — THE DEPLOYMENT IS NOT WRITTEN DOWN.**
+
+**Caveat 2 is CLOSED** by the correction pass of 2026-09-06 — see the bottom of this section and
+`ARGUS_V4_LAUNCH_TOKEN_CORRECTION.md`. **Caveat 1 stands, and is now scoped in
+`ARGUS_V4_LAUNCH_TOKEN_DEPLOY_GAP.md`**, which is the document that decides whether the gate is met
+by code or by a runbook.
 
 **Caveat 1 — the deployment does not exist on paper.** The three production contracts this PR adds
 have **no deploy script, tool, preflight or runbook anywhere in the repository**, and they carry
@@ -30,22 +35,45 @@ a hardcoded constant. The comparison that makes the gap concrete: the v3 tax lin
 `script/DeployArgus.s.sol`, broadcast on Arc three times, **and** a preflight tool in front of it.
 The v4 launch-token line has neither.
 
-If the gate is *deliver the audited, remediated code*, it is met once caveat 2 is closed and
-merging is safe. If it includes *deploy*, it is not met, and the gap is not a code defect.
+🔴 **The correction pass probed all four immutables and the picture is worse than two unchecked
+parameters: THREE OF THE FOUR ARE SILENT WHEN MISWIRED, and the worst was on nobody's list — a
+codeless `trackerImpl` launches cleanly and installs a DEAD reward tracker.** `Clones.clone` of a
+codeless address is a valid EIP-1167 proxy, a `DELEGATECALL` to a codeless target succeeds with
+empty returndata, and `initialize` returns no values — so the launch completes, the token records a
+non-zero `rewardTracker` and a reward mode, and it pays nobody, forever. The full silence matrix,
+the eight assertions a preflight would need (**the highest-value one is one `eq`:
+`token.poolManager() == portal.poolManager()`**), the cheap partial, and a cost estimate labelled as
+an estimate are in `ARGUS_V4_LAUNCH_TOKEN_DEPLOY_GAP.md`. **No deployment script was written by any
+pass, deliberately — that is a decision for the client, not a side effect of a correction run.**
 
-**Caveat 2 — two things must be edited before this goes in front of the client**, neither of them code:
+If the gate is *deliver the audited, remediated, corrected code*, **it is MET** and merging is safe.
+If it includes *deploy*, it is not met, and the gap is not a code defect.
 
-1. **`V4_LAUNCH_TOKEN_REPORT.md` ships uncorrected**, alongside two documents that say it is wrong.
-   Five sentences the audit and the remediation both identified are still in it: `:517` "13
-   recipients" (it is **12**), `:355`/`:396` crediting `R12` with a kill that happens by overflow
-   panic before the margin it cites is reached (**re-measured here, not inherited**: `R12` applied
-   to `src/` makes `test_D1` die with `panic: arithmetic underflow or overflow (0x11)`), `:458` the
-   71,826 stipend figure the audit re-measured at 61,118, the residue presented as a property (it
-   moves 4.648× with opening FDV), and **zero** mentions of `P-5`. The remediation discloses this (§8 item 9) and declines to fix
-   it because it does not own the file — correct process, but a client reads the report first.
-2. **Three sentences in `V4_LAUNCH_TOKEN_REMEDIATION.md` whose condition did not survive into the
-   headline** — the census claim, the `test_R3` claim and "the reason is measured". All three are
-   itemised in `ARGUS_V4_LAUNCH_TOKEN_VERIFICATION.md` §5–§6 with the mutation that shows each.
+✅ **Caveat 2 — CLOSED, 2026-09-06.** It was: `V4_LAUNCH_TOKEN_REPORT.md` shipping uncorrected
+alongside two documents that say it is wrong, plus three sentences in
+`V4_LAUNCH_TOKEN_REMEDIATION.md` whose condition did not survive into the headline.
+
+**The brief said five sentences. There were seven, and a sweep of the rest of the report found four
+more.** Corrected: **11 in the report across 15 textual sites, 9 in the remediation record**, each
+marked 🔧 in place with the old text quoted. Full account in
+`ARGUS_V4_LAUNCH_TOKEN_CORRECTION.md`. The ones worth naming here:
+
+- 🔴 **The most consequential was not on the verification's list.** The report's §9 said the v3
+  defect is *"verified still live"* in `ArgusDividendTracker.sol` and that the contract *"still
+  carries it"*. **Every clause is now false** — `iRedFox/ArgusPad#6` (`9e803d8`) remediated it and
+  moved the lines, and this branch does not touch that file, so the merge took `arc-chain`'s version
+  silently and no diff anywhere could have flagged it. **The report was telling a client that a
+  live, audited sibling contract still carries a money defect that has been fixed.**
+- **Six more stale line-number citations into that same file**, of which the audit had flagged two.
+  All six underlying claims re-verified and hold; only the numbers were wrong. Removed rather than
+  updated, per the rule the audit's own F-4 established.
+- **§3's "structurally unreachable"** dropped the condition that the excluded venue is whichever one
+  the token's `poolManager` immutable names — and Arc carries a second 24,009-byte v4-shaped venue.
+- **The census's `UNTESTED` blind spot is now disclosed and pinned**, `test_R3` is universal instead
+  of a four-literal blacklist, and the stale citation in the remediation's own new work is fixed
+  **with a guard that went red on the shipped tree before the fix**. See below.
+
+---
 
 ---
 
@@ -93,51 +121,74 @@ the ungriefed control does — not a smaller difference, none.
 
 ## Gates, all re-run independently on the merge candidate
 
-| gate | result |
-|---|---|
-| unit suite (`--no-match-path 'test/fork/*' --threads 1`) | **546 passed, 0 failed, 0 skipped**, 37 suites |
-| fork suite, end to end at the pin (`--threads 1`) | **380 passed, 0 failed**, 77 suites |
-| `make census` (ordering + restoration, `--expect-contracts 10`) | 10 contracts discovered, **0 violations**, exit 0 |
-| `prove-ordering-census.mjs` | **7/7**, incl. the real pre-remediation v3 tracker as a historical control |
-| `prove-tests-go-red.mjs` | **10/10**, each red on the sentence naming the property |
-| `tools/v4-token/mutate.mjs` | **KILLED 24 · SURVIVED 1 · NOT_APPLIED 0 of 25** |
-| `make verify` | **exit 0** |
+| gate | result | at `a68ffec` |
+|---|---|---|
+| unit suite (`--no-match-path 'test/fork/*' --threads 1`) | **548 passed, 0 failed, 0 skipped**, 37 suites | 546 |
+| fork suite, end to end at the pin (`--threads 1`) | **380 passed, 0 failed**, 77 suites | 380 |
+| `make census` (`--expect-contracts 10 --expect-untested 16`) | 10 contracts, **76 paths, 16 UNTESTED (pinned)**, **0 violations**, exit 0 | 10 contracts, 0 violations |
+| `prove-ordering-census.mjs` | **7/7**, incl. the real pre-remediation v3 tracker as a historical control | 7/7 |
+| `prove-tests-go-red.mjs` | **12/12**, each red on the sentence naming the property | 10/10 |
+| `tools/v4-token/mutate.mjs` | **KILLED 24 · SURVIVED 1 · NOT_APPLIED 0 of 25** | identical |
+| `make verify` | **exit 0** | exit 0 |
+| `tools/correct-v4-token/verify-pr-manifest.mjs` | **exit 0**, and proved firing on a planted wrong hash and a planted wrong count | — |
 
-**Before and after are the same numbers, and that is the point:** the close pass changed no code.
-Both figures were produced from the committed tree, single-threaded, against
-`ARC_RPC_URL=https://rpc.arc-scan.org`.
+**The +2 unit tests and +2 prover cases are the whole delta, and they are documentation guards, not
+code:** `test_R4` (no file this branch owns cites a line number into the tracker — **it went red on
+the shipped tree** before the citation was removed) and `test_R5` (its in-run positive control), plus
+prover cases `M9b` (plants the `:803` the old four-literal blacklist walked past) and `M9c` (plants a
+citation in a test file). **No `src/` file was changed by the correction pass.** All figures were
+produced from the committed tree, single-threaded, against `ARC_RPC_URL=https://rpc.arc-scan.org`.
 
 ---
 
 ## Integrity
 
-**Code tree object at `a68ffec`:** `c850e71351cfd9a40b13eb92da1545a5d6aebce9`
-(`git rev-parse a68ffec^{tree}` — this branch's tree, not the audit's or the subject's).
+**Tree this correction is built on:** `04b3e0c7ec42e081ee55aa34694ec05980a6ffcb` (`git rev-parse 4095ab3^{tree}`).
+**The correction commit's own tree object cannot be recorded inside it** — writing the value changes
+the file, which changes the tree — which is the same self-reference the manifest below handles by
+excluding this file.
 
-**Manifest hash over the changed set** — sha256 of the sorted `"<sha256>  <path>"` lines for the
-**24** files `arc-chain..a68ffec` changes, each blob read from the commit rather than the worktree:
-
-```
-a7d4ad84ffebc3de5b34a47bd2b56987818661980d75fe20c962cd129b771ba1   (24 files)
-```
-
-Reproduce:
+**Manifest hash over the changed set** — sha256 of the sorted `"<sha256>  <path>"` lines for every
+file `origin/arc-chain...HEAD` changes **except this one**, each blob read from the commit rather
+than the worktree:
 
 ```
-for f in $(git diff --name-only arc-chain a68ffec | sort); do
-  printf "%s  %s\n" "$(git show a68ffec:"$f" | shasum -a 256 | cut -d' ' -f1)" "$f"
-done | shasum -a 256
+64c08bde2d72df2399534d046738e7ed856ad97ce0dad3c663b7ffa214cf0f64   (29 files)
 ```
 
-**File count in this PR: 26** — those 24 (23 additions + `contracts-ark/Makefile` modified), plus
-the two close documents added by `close/v4-launch-token`:
-`ARGUS_V4_LAUNCH_TOKEN_VERIFICATION.md` and `ARGUS_V4_LAUNCH_TOKEN_PR_BODY.md`. The manifest hash
-deliberately covers the 24 and not the two, so that it is computable from `a68ffec` alone and does
-not have to contain itself.
+**This file is the only exclusion, and it is excluded because it cannot contain its own hash.**
+Everything else the PR touches is in the manifest — including `foundry.toml`, which the previous
+block's 24-file set did not cover because the correction pass is what changed it.
 
-Per-file sha256 for all 24, the frozen-file table, and **a control that fires** (the same hash
-procedure run against the two files that did change, showing it detects a difference) are in
-`ARGUS_V4_LAUNCH_TOKEN_VERIFICATION.md` §8.
+Reproduce, or better, check it:
+
+```bash
+node tools/correct-v4-token/verify-pr-manifest.mjs          # exit 0 iff this block describes HEAD
+node tools/correct-v4-token/verify-pr-manifest.mjs --print  # ...and print the per-file manifest
+```
+
+🔴 **THE CHECKER IS PROVED TO FIRE, because a hash nobody recomputes is a decoration.** It checks
+the count **separately from the hash on purpose**: a hash cannot fail on a file that was never in
+the set — compute a manifest over 27 files, write 27, and it agrees with itself perfectly while the
+28th goes unmeasured. Demonstrated both ways, transcripts in
+`ARGUS_V4_LAUNCH_TOKEN_CORRECTION.md` §5:
+
+| planted in this block | result |
+|---|---|
+| a wrong manifest hash | **exit 1** — `FAIL manifest hash`, both values printed |
+| a wrong file count | **exit 1** — `FAIL manifest file count` |
+| the true block | **exit 0** |
+
+**Supersedes the previous block**, which read `a7d4ad84ffebc3de5b34a47bd2b56987818661980d75fe20c962cd129b771ba1`
+over 24 files at `a68ffec` and **went stale the moment the correction pass modified nine files and
+added three**. It is quoted here rather than deleted so the change is visible. The PR's changed set
+against `origin/arc-chain` is now **30 files — 28 additions and 2 modifications** (`Makefile`,
+`foundry.toml`) — of which 29 are in the manifest.
+
+The frozen-file table and **a control that fires** (the same hash procedure run against files that
+did change, showing it detects a difference) are in `ARGUS_V4_LAUNCH_TOKEN_VERIFICATION.md` §8; that
+document is unmodified by the correction pass and its own 24-file manifest still describes `a68ffec`
+exactly.
 
 ---
 

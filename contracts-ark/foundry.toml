@@ -26,7 +26,12 @@ optimizer_runs = 200
 evm_version = "cancun"
 
 ffi = false
-fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./src" }]
+# `./test` was added by the correction pass so `RemediateNatspec.test_R4` can
+# read the branch's own test sources. The stale-citation class reappeared INSIDE
+# a test file (`AuditV4LaunchToken.t.sol` cited a tracker line that had become a
+# comment) and nothing on the branch could see it, because a test cannot read
+# the tree it lives in. Read-only, and `ffi` stays false.
+fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./src" }, { access = "read", path = "./test" }]
 
 [profile.default.fuzz]
 runs = 512
