@@ -224,7 +224,6 @@ function taxSplitRows(split: NonNullable<BoardEntry["taxSplitBps"]>) {
   ]
     .filter((r) => r.bps > 0)
     .sort((a, b) => b.bps - a.bps)
-    .concat(split.argus > 0 ? [{label: "Argus", bps: split.argus}] : [])
     .map((r) => ({label: r.label, value: share(r.bps)}));
 }
 
@@ -365,17 +364,36 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
             <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
               ${ticker}
             </h3>
-            <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[9px] uppercase leading-none tracking-[0.08em] text-muted">
-              {QUOTE_SYMBOL}
-            </span>
+            {/* THE MARK, NOT THE WORD. "USDC" in 9px caps is four characters a
+                reader has to actually read; the coin is recognised without
+                being read, which is the whole job of a corner badge that exists
+                to be scanned past on every card but one.
+
+                It keeps the symbol as its alt text rather than "", because the
+                quote asset is information and not decoration - a screen reader
+                gets the same fact a sighted reader gets from the shape. */}
+            <img
+              src="/quote/usdc.png"
+              alt={QUOTE_SYMBOL}
+              width={18}
+              height={18}
+              loading="lazy"
+              title={`Quoted in ${QUOTE_SYMBOL}`}
+              className="mt-0.5 h-[18px] w-[18px] shrink-0 rounded-full"
+            />
           </div>
-          {/* THE NAME. Not the pair - see above. Hidden when it is the same
-              word as the ticker, which is common enough that printing it would
-              put "ARCASH" directly under "$ARCASH" on a good share of the
-              board. */}
-          {name && name !== ticker ? (
-            <p className="mt-1.5 truncate text-[11px] leading-none text-muted">{name}</p>
-          ) : null}
+          {/* THE NAME, ALWAYS, and "always" is the fix rather than the
+              feature. It was hidden when it matched the ticker, on the grounds
+              that "ARCASH" under "$ARCASH" says nothing twice - which is true
+              of the words and false of the LAYOUT. A card without the line is a
+              line shorter, so its market cap, price and tax all sat higher than
+              the card beside it and the grid stopped reading as a grid.
+
+              Reserving the space and leaving it empty would fix the alignment
+              and leave a hole. Printing the name fixes both, and a token whose
+              name really is its ticker is the case where repeating it costs
+              nothing. */}
+          <p className="mt-1.5 truncate text-[11px] leading-none text-muted">{name || ticker}</p>
 
           <div className="mt-4 flex flex-wrap gap-x-3 gap-y-2">
             <div className="grow">

@@ -1,7 +1,15 @@
 import type {Metadata} from "next";
 import Link from "next/link";
 
-import {nothingToReport, padFigures, readPadStats, type Figure} from "@/lib/padStats";
+import {
+  nothingToReport,
+  padFigures,
+  readPadStats,
+  type BurnedRow,
+  type Figure,
+} from "@/lib/padStats";
+import {formatCompactUsd} from "@/lib/arc";
+import {TokenAvatar} from "@/components/TokenAvatar";
 
 export const metadata: Metadata = {
   title: "Stats",
@@ -54,13 +62,13 @@ export default async function StatsPage() {
           how many tokens have launched, how much has traded, or what is in the pools.
         </p>
       ) : (
-        <StatsBody figures={padFigures(stats)} />
+        <StatsBody figures={padFigures(stats)} burned={stats.burnedByToken} />
       )}
     </main>
   );
 }
 
-function StatsBody({figures}: {figures: Figure[]}) {
+function StatsBody({figures, burned}: {figures: Figure[]; burned: BurnedRow[]}) {
   if (nothingToReport(figures)) {
     // The strip this page grew out of returned null here, because a band that
     // spends a strip of the page announcing an absence is worse than no band. A
@@ -84,7 +92,7 @@ function StatsBody({figures}: {figures: Figure[]}) {
           the count divide. */}
       <dl className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {figures.map((f) => (
-          <div key={f.label} className="rounded-card border border-line bg-card p-4">
+          <div key={f.label} title={f.hint} className="rounded-card border border-line bg-card p-4">
             {/* text-gold, never gold-lo as ink. gold-lo is #7C3AED in both themes by
                 contract and measures 2.53:1 on the card ground, which fails AA
                 badly at this size; gold is 5.29:1 on card. */}
@@ -96,10 +104,66 @@ function StatsBody({figures}: {figures: Figure[]}) {
             </dd>
             {/* What this figure actually counted. On a page of seven numbers
                 this is the difference between a report and an assertion. */}
-            <p className="mt-2 text-[11px] leading-relaxed text-muted">{f.hint}</p>
+            {/* THE CAVEAT MOVED TO HOVER, and it is still here rather than
+                deleted. Under every figure it turned a grid of eight numbers
+                into eight paragraphs, which is what made the page hard to
+                read. But the lines are not decoration - "Swap events, not
+                people" is what stops 1,104 being read as 1,104 traders - so
+                they become the card's title and its accessible description
+                instead of vanishing. A pointer gets them; a screen reader
+                always gets them. */}
+            <span className="sr-only">{f.hint}</span>
           </div>
         ))}
       </dl>
+
+      {/* BURNED, AS A SECTION. It was one card carrying one pad-wide dollar
+          total, which answers a question nobody asks: the burn belongs to a
+          TOKEN, and "$6.3K across the pad" cannot tell you whether that came
+          off one launch or every launch.
+
+          Absent entirely when nothing has burned, rather than rendering a
+          heading over an empty table. A pad with no burns is not a pad with a
+          broken burn section. */}
+      {burned.length > 0 && (
+        <section className="mt-10">
+          <h2 className="font-display text-[20px] leading-none text-bone">Burned</h2>
+          {/* THE ONE SENTENCE THAT SURVIVED the hints being moved to hover, and
+              it survived because it is not a caveat about how the figure was
+              read - it is what the figure MEANS. These tokens went to an
+              address; nothing was destroyed and the market cap still counts
+              every one of them, so a reader who subtracts this from a cap gets
+              a wrong number. That is worth a line on screen. */}
+          <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-muted">
+            Tokens sitting at the burn address, priced by their own pool. They were sent there, not
+            destroyed, so each token{"'"}s supply is unchanged and its market cap still counts them.
+          </p>
+
+          <ul className="mt-4 grid gap-2">
+            {burned.map((b) => (
+              <li
+                key={b.address}
+                className="flex items-center gap-3 rounded-card border border-line bg-card px-4 py-3"
+              >
+                <TokenAvatar src={null} symbol={b.symbol} address={b.address} size={24} />
+                <span className="min-w-0 flex-1 truncate text-[13px] text-bone">${b.symbol}</span>
+                {/* The share first and the dollars second: a percentage of a
+                    token's own supply is the comparable figure between two
+                    launches, where the dollar value moves with a price that
+                    has nothing to do with how much was burned. */}
+                {b.supplySharePct !== null && (
+                  <span className="shrink-0 text-[12px] tabular-nums text-muted">
+                    {b.supplySharePct}% of supply
+                  </span>
+                )}
+                <span className="shrink-0 text-[14px] tabular-nums text-bone">
+                  {formatCompactUsd(b.valueUsdc6)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <p className="mt-6 text-[12px] text-muted">
         Per-token figures, including each pool{"'"}s own price and curve progress, are on{" "}

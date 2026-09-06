@@ -109,6 +109,20 @@ export type WindowTotals = {
   swapCount: number;
 };
 
+/// One launch's burn, for the Burned section on /stats.
+export type BurnedRow = {
+  address: string;
+  symbol: string;
+  /// Raw base units at the token's own decimals.
+  raw: bigint;
+  decimals: number;
+  valueUsdc6: bigint;
+  /// Share of THIS token's own supply, as a string with one decimal, or null
+  /// when the supply is unreadable. Per token rather than pad-wide, because a
+  /// share of supply is only meaningful against one token's own supply.
+  supplySharePct: string | null;
+};
+
 export type PadStats = {
   tokensLaunched: number;
   /// Launches carrying the Portal's latched bond flag. A COUNT, not a rate: at
@@ -146,6 +160,9 @@ export type PadStats = {
   /// it, and the page has to say so somewhere a reader will actually look
   /// rather than only here.
   burnedValueUsdc6: bigint | null;
+  /// The same burn, per launch, biggest first. Empty when unreadable or when
+  /// nothing has been burned.
+  burnedByToken: BurnedRow[];
   /// Null when the walk could not be completed. Never a partial.
   window: WindowTotals | null;
   /// The same figures since PAD_GENESIS_BLOCK. Folded from the SAME swaps as
@@ -235,6 +252,25 @@ type RawLog = {
 /// One swap reduced to the only four things the totals need. Decoding at fetch
 /// time rather than at fold time is what keeps a cached page small: the raw log
 /// is some 600 bytes of hex, this is three numbers and an address.
+/// What share of one token's own supply sits at the burn address.
+///
+/// COMPUTED IN DOLLARS, and it is the same ratio. A BoardEntry carries no raw
+/// total supply, but its market cap IS price x full supply and the burned value
+/// beside it is price x burned amount, priced through the identical conversion
+/// (`pricedUsdc6`). The price cancels, so burned-value over market-cap is the
+/// share of supply exactly, with no second read and no chance of the two sides
+/// being priced under different conventions.
+///
+/// The denominator INCLUDES the burn, deliberately. These tokens went to an
+/// address rather than through burn(), so totalSupply never moved and the market
+/// cap still counts them - this is "of supply parked at 0xdEaD", never "of
+/// supply destroyed", and nothing rendering it may imply the second.
+export function supplySharePct(e: BoardEntry, valueUsdc6: bigint): string | null {
+  const cap = fullyDilutedUsdc6(e);
+  if (cap === 0n || valueUsdc6 === 0n) return null;
+  return (Number((valueUsdc6 * 10_000n) / cap) / 100).toFixed(1);
+}
+
 export type WindowSwap = {pool: string; block: number; tsSec: number | null; usdc6: bigint};
 
 type PageEntry = {swaps: WindowSwap[]; sealed: boolean; atMs: number};
@@ -415,9 +451,9 @@ export function foldWindow(
 async function readBalances(
   pools: Address[],
   tokens: BoardEntry[]
-): Promise<{liquidityUsdc6: bigint | null; burnedValueUsdc6: bigint | null}> {
+): Promise<{liquidityUsdc6: bigint | null; burnedValueUsdc6: bigint | null; burnedByToken: BurnedRow[]}> {
   if (pools.length === 0 && tokens.length === 0) {
-    return {liquidityUsdc6: 0n, burnedValueUsdc6: 0n};
+    return {liquidityUsdc6: 0n, burnedValueUsdc6: 0n, burnedByToken: []};
   }
   const pc = publicClient();
   let results;
@@ -440,7 +476,7 @@ async function readBalances(
       ],
     });
   } catch {
-    return {liquidityUsdc6: null, burnedValueUsdc6: null};
+    return {liquidityUsdc6: null, burnedValueUsdc6: null, burnedByToken: []};
   }
 
   let liquidityUsdc6: bigint | null = 0n;
@@ -453,13 +489,26 @@ async function readBalances(
     liquidityUsdc6 += r.result;
   }
 
+  // PER TOKEN AS WELL AS SUMMED. The loop was already pricing each launch's
+  // burn separately and throwing the parts away; /stats now shows them, because
+  // "$6.3K burned" across a pad says nothing about which token it came off.
+  const burnedByToken: BurnedRow[] = [];
   let burnedValueUsdc6: bigint | null = 0n;
   for (let i = 0; i < tokens.length; i++) {
     const r = results[pools.length + i];
     if (r.status !== "success") {
       burnedValueUsdc6 = null;
+      burnedByToken.length = 0;
       break;
     }
+    burnedByToken.push({
+      address: tokens[i].address,
+      symbol: tokens[i].symbol,
+      raw: r.result,
+      decimals: tokens[i].decimals,
+      valueUsdc6: pricedUsdc6(tokens[i], r.result),
+      supplySharePct: supplySharePct(tokens[i], pricedUsdc6(tokens[i], r.result)),
+    });
     // Raw base units in, 6dp USDC out, through the same conversion the row's
     // own market cap came out of. Priced per launch and summed afterwards,
     // never the other way round: the token counts are in different units and
@@ -467,7 +516,15 @@ async function readBalances(
     burnedValueUsdc6 += pricedUsdc6(tokens[i], r.result);
   }
 
-  return {liquidityUsdc6, burnedValueUsdc6};
+  // Biggest first, and zero-burn launches dropped: a row reading 0 is not a
+  // fact about a token, it is the absence of one.
+  return {
+    liquidityUsdc6,
+    burnedValueUsdc6,
+    burnedByToken: burnedByToken
+      .filter((b) => b.raw > 0n)
+      .sort((a, b) => (b.valueUsdc6 > a.valueUsdc6 ? 1 : b.valueUsdc6 < a.valueUsdc6 ? -1 : 0)),
+  };
 }
 
 /// Walk every launch pool's Swap logs, and hand back the swaps rather than a
@@ -652,6 +709,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
     liquidityUsdc6: balances.liquidityUsdc6,
     burnedValueUsdc6: balances.burnedValueUsdc6,
+    burnedByToken: balances.burnedByToken,
     window,
     allTime,
     windowHours: WINDOW_HOURS,
@@ -741,27 +799,10 @@ export function padFigures(stats: PadStats): Figure[] {
       hint: "Every launch, priced at full supply.",
       empty: !stats.marketCapUsdc6,
     },
-    {
-      // DIRECTLY UNDER THE MARKET CAP, because that is the figure it has to be
-      // read against and the one a reader must not subtract it from. The tax
-      // processor's burn leg goes to an address rather than through burn(), so
-      // every token counted here is still inside totalSupply and still inside
-      // the cap above.
-      //
-      // A DOLLAR TOTAL, not a token count. This is a pad-wide page: adding one
-      // launch's tokens to another's is adding two units, and the result would
-      // sit in this grid looking exactly as reasonable as the figures beside
-      // it. Dollars are what the launches have in common, priced the same way
-      // the cap above is priced.
-      label: "Burned",
-      known: usd(stats.burnedValueUsdc6),
-      // Tokens first, dollars second, deliberately: "Burned $3.7K" alone reads
-      // as value destroyed, and nothing was destroyed. The share names its own
-      // denominator - see `burnedSharePct` for why it cannot be a share of
-      // supply - and says in the same breath that the cap still counts these.
-      hint: burnedHint(stats),
-      empty: !stats.burnedValueUsdc6,
-    },
+    // BURNED IS NOT A CARD ANY MORE. One pad-wide dollar total said nothing
+    // about which token it came off, which is the first thing anyone asks. It
+    // has its own section below the grid, with a row per launch. See
+    // `burnedByToken` and app/stats.
     {
       // The window is in the LABEL rather than in a footnote, because a bare
       // "Volume" beside four current figures reads as all-time. It cannot be
@@ -815,14 +856,6 @@ export function padFigures(stats: PadStats): Figure[] {
 /// the part that is not optional, which is that these tokens are counted in the
 /// figure above rather than removed from it. A hint that dropped that sentence
 /// on the empty pad would be teaching the wrong reading to the first person who
-/// sees a number appear.
-function burnedHint(stats: PadStats): string {
-  const pct = burnedSharePct(stats);
-  const where = "Tokens sitting at the burn address, priced by pool.";
-  return pct === null
-    ? `${where} They still count in the market cap above.`
-    : `${where} ${pct}% of the market cap above, which still counts them.`;
-}
 
 /// Every figure zero or unknown means the pad is warm but has nothing in it yet,
 /// which is the same non-event as having no figures at all. The page shows a
