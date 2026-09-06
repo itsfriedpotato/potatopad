@@ -133,6 +133,19 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
 /// the graph of every page that needed only the address. And when a Portal is
 /// deployed, the edit should be one line in a constants file rather than a hunt
 /// through a fee-claim card.
+/// Argus's own token, and the only launch /stats reports a burn for.
+///
+/// A NAMED ADDRESS RATHER THAN A FLAG, because nothing on chain marks it. The
+/// Portal does not know which of its launches belongs to the people who
+/// deployed it; every launch is a launch. So the one place this is decided is
+/// here, and anything treating a token as "ours" reads it from this constant.
+///
+/// It is deliberately a single address and not a list. If a second Argus-owned
+/// token ever exists this becomes a set and every consumer keeps working, but
+/// pretending that day has arrived would put an empty-array branch in three
+/// files to serve a case that does not exist.
+export const ARGUS_TOKEN: `0x${string}` = "0xeCe5cA8bf9220718E5727754026757512212cb3c";
+
 const DEPLOYED_PORTALS = [
   /// NEWEST FIRST, and the order is not cosmetic: index 0 is what
   /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where

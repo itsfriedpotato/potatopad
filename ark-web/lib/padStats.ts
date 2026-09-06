@@ -89,7 +89,7 @@ import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
-import {DEAD, formatCompactUsd} from "@/lib/arc";
+import {ARGUS_TOKEN, DEAD, formatCompactUsd} from "@/lib/arc";
 import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
@@ -116,6 +116,9 @@ export type BurnedRow = {
   /// Raw base units at the token's own decimals.
   raw: bigint;
   decimals: number;
+  /// The token's own logo(), already resolved by the board read. It was being
+  /// dropped here and the section drew a monogram for a token that has art.
+  logo: string | null;
   valueUsdc6: bigint;
   /// Share of THIS token's own supply, as a string with one decimal, or null
   /// when the supply is unreadable. Per token rather than pad-wide, because a
@@ -160,8 +163,14 @@ export type PadStats = {
   /// it, and the page has to say so somewhere a reader will actually look
   /// rather than only here.
   burnedValueUsdc6: bigint | null;
-  /// The same burn, per launch, biggest first. Empty when unreadable or when
-  /// nothing has been burned.
+  /// ARGUS's own burn, and only that. Empty when unreadable or when nothing has
+  /// been burned.
+  ///
+  /// NOT THE SAME SCOPE as `burnedValueUsdc6` above, which is still the sum
+  /// across every launch. Nothing renders that total today - the pad-wide
+  /// Burned card was removed - and the two must not be added to or compared
+  /// with each other by anything that does. See `readBalances` for why the
+  /// section is scoped to one token.
   burnedByToken: BurnedRow[];
   /// Null when the walk could not be completed. Never a partial.
   window: WindowTotals | null;
@@ -506,6 +515,7 @@ async function readBalances(
       symbol: tokens[i].symbol,
       raw: r.result,
       decimals: tokens[i].decimals,
+      logo: tokens[i].logo,
       valueUsdc6: pricedUsdc6(tokens[i], r.result),
       supplySharePct: supplySharePct(tokens[i], pricedUsdc6(tokens[i], r.result)),
     });
@@ -516,14 +526,20 @@ async function readBalances(
     burnedValueUsdc6 += pricedUsdc6(tokens[i], r.result);
   }
 
-  // Biggest first, and zero-burn launches dropped: a row reading 0 is not a
+  // ARGUS ONLY, and this is a scope decision rather than a filter for tidiness.
+  // A burn on somebody else's launch is a fact about THEIR token and their
+  // creator's allocation; putting it on Argus's own stats page implies the pad
+  // did it, or that it is a pad-wide programme. It is neither. Each token's own
+  // burn is on its own page, where it belongs.
+  //
+  // Zero-burn dropped for the same reason as before: a row reading 0 is not a
   // fact about a token, it is the absence of one.
   return {
     liquidityUsdc6,
     burnedValueUsdc6,
-    burnedByToken: burnedByToken
-      .filter((b) => b.raw > 0n)
-      .sort((a, b) => (b.valueUsdc6 > a.valueUsdc6 ? 1 : b.valueUsdc6 < a.valueUsdc6 ? -1 : 0)),
+    burnedByToken: burnedByToken.filter(
+      (b) => b.raw > 0n && b.address.toLowerCase() === ARGUS_TOKEN.toLowerCase()
+    ),
   };
 }
 

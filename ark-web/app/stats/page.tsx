@@ -135,8 +135,9 @@ function StatsBody({figures, burned}: {figures: Figure[]; burned: BurnedRow[]}) 
               every one of them, so a reader who subtracts this from a cap gets
               a wrong number. That is worth a line on screen. */}
           <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-muted">
-            Tokens sitting at the burn address, priced by their own pool. They were sent there, not
-            destroyed, so each token{"'"}s supply is unchanged and its market cap still counts them.
+            $ARGUS sitting at the burn address, priced by its own pool. It was sent there, not
+            destroyed, so the supply is unchanged and the market cap still counts it. Other
+            launches{"'"} burns are their own, and are on their own pages.
           </p>
 
           <ul className="mt-4 grid gap-2">
@@ -145,7 +146,7 @@ function StatsBody({figures, burned}: {figures: Figure[]; burned: BurnedRow[]}) 
                 key={b.address}
                 className="flex items-center gap-3 rounded-card border border-line bg-card px-4 py-3"
               >
-                <TokenAvatar src={null} symbol={b.symbol} address={b.address} size={24} />
+                <TokenAvatar src={b.logo} symbol={b.symbol} address={b.address} size={24} />
                 <span className="min-w-0 flex-1 truncate text-[13px] text-bone">${b.symbol}</span>
                 {/* The share first and the dollars second: a percentage of a
                     token's own supply is the comparable figure between two
