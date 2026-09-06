@@ -48,6 +48,24 @@ struct V4HookedLaunchParams {
     uint16 liquidityBps;
 }
 
+/// @notice The two values this Portal reads off the launch token - one on the
+///         IMPLEMENTATION at construction, one on the CLONE during a launch.
+///
+/// @dev `IArgusV4LaunchToken`, imported from the frozen `ArgusV4Portal`, carries
+///      only `initialize`, and that contract is merged with an open deploy PR so
+///      it cannot be extended. Declared here rather than imported from
+///      {ArgusV4HookedSplitter} so this contract's constructor does not depend on
+///      a file that is being reworked beside it.
+interface IArgusV4LaunchTokenView {
+    /// @dev An immutable on the implementation - every clone reports the same
+    ///      value, so it is answerable before any launch exists. F-3.
+    function quoteAsset() external view returns (address);
+
+    /// @dev Per-clone storage, written by `initialize`. `address(0)` under
+    ///      `RewardMode.NONE`, which is a legal launch. F-1.
+    function rewardTracker() external view returns (address);
+}
+
 /// @title ArgusV4HookedPortal
 /// @notice Launches one token, its HOOKED Uniswap v4 pool, its single-sided
 ///         curve position, its permanent LP lock, its per-launch tax hook and
@@ -214,8 +232,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     int24 public constant MIN_USABLE_TICK = -887_200;
     int24 public constant MAX_USABLE_TICK = 887_200;
 
-    uint256 public constant MAX_SALT_TRIES = 64;
-
     uint256 private constant Q96 = 1 << 96;
 
     /// @dev Domain separator for the splitter's deterministic salt, so a
@@ -359,13 +375,99 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
                 || lockerImpl_ == address(0) || splitterImpl_ == address(0) || quoteAsset_ == address(0)
                 || treasury_ == address(0)
         ) revert ArgusErrors.ZeroAddress();
-        if (treasuryBps_ > ArgusConstants.BPS) revert InvalidConfig();
+
+        // 🔴 F-5. THE THREE CLONE IMPLEMENTATIONS MUST HAVE CODE, AND NON-ZERO IS
+        // NOT THE SAME QUESTION. OpenZeppelin says so in the file this contract
+        // imports: "This function does not check if `implementation` has code. A
+        // clone that points to an address without code cannot be initialized.
+        // Initialization calls may appear to be successful when, in reality, they
+        // have no effect and leave the clone uninitialized."
+        //
+        // An EIP-1167 proxy pointing at an empty address still has 45 bytes of its
+        // own, so `extcodesize` on the CLONE passes; DELEGATECALL to an address
+        // with no code SUCCEEDS and returns empty; and `initialize` and
+        // `bindPosition` both return nothing, so there is no return value whose
+        // absence anything could notice.
+        //
+        // MEASURED, before this line existed: a Portal with a codeless
+        // `lockerImpl` launched GREEN - supply anchored, position delivered,
+        // locker owning the NFT - and the entire locked supply, with the LP fee
+        // stream that is half this line's revenue, was permanently unreachable by
+        // anyone. The same for `splitterImpl` and every tax it would ever take.
+        // `tokenImpl` reverted only BY ACCIDENT, because `_mintCurve` happens to
+        // read `balanceOf` back and empty returndata cannot be decoded - an
+        // accident, not a check, and it is checked here now.
+        //
+        // `ArgusV4LaunchToken`'s own constructor already requires its
+        // `launchConfig` to have code rather than merely to be non-zero. This
+        // codebase knew the fix.
+        if (
+            tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0
+                || splitterImpl_.code.length == 0
+        ) revert InvalidConfig();
+        // 🔴 F-2. THE BOUND IS `[1, 1000]`, NOT `[0, 10000]`, AND BOTH ENDS OF
+        // THE OLD RANGE WERE MEASURED TO BE LEGAL AND PERMANENT.
+        //
+        // `0` deploys a Portal whose treasury is paid nothing by every token it
+        // ever launches; `10000` deploys one whose creators are paid nothing and
+        // whose four-way slider is arithmetically dead while {FeeConfigured} goes
+        // on advertising it. There is no setter for either, here or on the
+        // splitter, so neither is a bad transaction - each is a bad LINE.
+        //
+        // This repository had already written the warning down, in
+        // `.env.example`, about the v3 line's `ARK_PORTAL_LOCKER_TREASURY_BPS`:
+        // "You would get a Portal whose treasury takes nothing, forever, with no
+        // setter and no error at any point." It was never applied here.
+        //
+        // 1000 is the specification's flat 10/90 and is the CEILING rather than a
+        // pin, so a promotional line may take less; `0` is refused because a
+        // protocol share of nothing is never what was meant and costs one
+        // redeploy to correct before anything is permanent.
+        if (treasuryBps_ == 0 || treasuryBps_ > 1_000) revert InvalidConfig();
 
         // The address set is ONE deployment, not three plausible addresses. A
         // StateView pointed at a different PoolManager would make the salt loop's
         // predicate answer about the wrong chain-state and would never once look
         // wrong.
         if (stateView_.poolManager() != address(poolManager_)) revert InvalidConfig();
+
+        // 🔴 F-3. THE QUOTE ASSET IS PINNED TO THE CONSTANT THE FROZEN PORTAL
+        // USES, BECAUSE A MISWIRING HERE IS PERFECTLY SILENT.
+        //
+        // `ArgusV4Portal` writes `ArgusUnits.USDC` directly at all five of its
+        // sites and takes no quote-asset argument at all. This contract turned
+        // that constant into a deploy-time immutable checked only for non-zero,
+        // and the audit measured what that buys: a Portal constructed against an
+        // 18-decimal ERC-20 DEPLOYS, LAUNCHES, and passes every post-condition
+        // this contract makes of itself - `NotSingleSided`, `SeedFailed`,
+        // `SupplyNotAnchored` and all four checks in {_verifyPosition}.
+        //
+        // 🔴 AND THE OBVIOUS TELL IS NOT THERE. The audit's own first hypothesis
+        // was that the pool would open 1e12 off, and its own control refuted it:
+        // {_sqrtPriceX96FromFdv} is a function of `supply` and `startFdvUsdc6`
+        // ONLY - the quote's decimals never enter it - so the miswired Portal
+        // opens at EXACTLY THE SAME TICK. There is no on-chain quantity that
+        // differs. The only witness anywhere is which address sits in the
+        // `PoolKey`, and nothing reads it back to complain.
+        //
+        // WHAT THE PIN COSTS IN FLEXIBILITY: this Portal can now quote ONLY
+        // against Arc's `0x3600` ERC-20 view of the native balance. That is not a
+        // capability being given up, because the line could not have used
+        // anything else: `startFdvUsdc6` is 6-decimal by name and by arithmetic,
+        // {ArgusUnits-SCALE} exists solely because the quote asset IS the gas
+        // token at two decimal scales, and the splitter pays creators and the
+        // treasury by moving a NATIVE balance that only `0x3600` mirrors. A
+        // different quote asset does not produce a different line; it produces a
+        // broken one. A genuine non-USDC line is a different Portal, and the
+        // parameter is kept only so this refusal is visible in the ABI and can be
+        // shown to fire.
+        if (quoteAsset_ != ArgusUnits.USDC) revert InvalidConfig();
+
+        // AND THE SECOND MISWIRING THE PIN CANNOT SEE: a `tokenImpl` compiled
+        // against a DIFFERENT quote. `ArgusV4LaunchToken.quoteAsset` is an
+        // immutable on the IMPLEMENTATION, so every clone reads this same value,
+        // and it is readable here. Both sides must name the same asset.
+        if (IArgusV4LaunchTokenView(tokenImpl_).quoteAsset() != quoteAsset_) revert InvalidConfig();
 
         // A DYNAMIC FEE IS REFUSED AT CONSTRUCTION EVEN THOUGH A HOOKED POOL MAY
         // LEGALLY CARRY ONE. This is the line where the hookless Portal asserts
@@ -477,6 +579,16 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         bytes32 salt,
         bytes32 hookSalt
     ) private {
+        // 🔴 F-4, THE OTHER HALF. A REPEATED SALT NOW SAYS SO IN THIS CONTRACT'S
+        // OWN WORDS. Measured before this line existed: a second launch on the
+        // same `(creator, salt)` reverted with OpenZeppelin's
+        // `Errors.FailedDeployment` - a bare library error, from inside
+        // `cloneDeterministic`, on a contract that declares eighteen named errors
+        // and whose {LaunchGriefed} was reachable by nobody. The address is
+        // deterministic and readable, so the condition is checked where it can be
+        // named, before anything is deployed.
+        if (predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();
+
         // 1. SPLITTER, deterministic, salted off the TOKEN salt. See H-2.
         b.splitter = Clones.cloneDeterministic(splitterImpl, _splitterSalt(msg.sender, salt));
 
@@ -517,6 +629,46 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
                 address(this),
                 extraExempt
             );
+
+        // 🔴 F-1. AND THE LAUNCH IS REFUSED IF IT SELLS A DIVIDEND NOTHING CAN
+        // PAY. THE TRAP WAS INHERITED FROM THE FROZEN LINE AND THIS CONTRACT IS
+        // ALLOWED TO CLOSE IT.
+        //
+        // `ArgusV4LaunchToken` reads the reward mode with
+        // `try launchConfig.configFor(owner_)`, and this Portal calls that same
+        // frozen eight-argument seam with `owner_ = msg.sender`. A creator who has
+        // not made a PRIOR transaction to `ArgusV4LaunchConfig` therefore launches
+        // under `RewardMode.NONE` with no tracker - silently, exactly as
+        // `DEPLOY_V4.md` section 8.1 documents for the hookless line.
+        //
+        // On THIS line that is larger, because this Portal also sells the creator
+        // a `dividendBps`. Without this check a launch at
+        // `[creator 40%, burn 20%, dividend 30%, liquidity 10%]` succeeds, the
+        // dividend bucket reaches nobody, and {FeeConfigured} - the permanent,
+        // never-amended fee configuration every indexer and front end reads -
+        // advertises "30% to holders" forever.
+        //
+        // The information is in THIS transaction: the token was initialized one
+        // call ago and its tracker was cloned inside that call. The frozen Portal
+        // could not see it because it holds no reference to the registry; neither
+        // does this one, and it does not need one - it asks the token.
+        //
+        // 🔴 IT REVERTS RATHER THAN FOLDING, AND THAT IS THE POINT. The splitter
+        // folds this state into liquidity and discloses `NO_REWARD_TRACKER`, which
+        // is honest accounting of a launch that should not have happened. Nothing
+        // permanent has been created yet - the revert unwinds the clone, the hook,
+        // the locker and the token - and the creator's remedy is the one
+        // transaction to `ArgusV4LaunchConfig` they were always meant to make.
+        //
+        // SCOPE, STATED: this refuses "no tracker at all". It does NOT refuse a
+        // tracker whose `payoutAsset` is neither pool currency, which the splitter
+        // also folds; that state is unreachable through this Portal, because the
+        // token wires its own tracker to the quote or to itself, and reading it
+        // here would be a second external call to close nothing.
+        if (
+            p.dividendBps != 0
+                && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)
+        ) revert InvalidConfig();
 
         // 5. SPLITTER.initialize, LAST, because it reads the token's reward
         //    tracker and that tracker is cloned inside the call above.
@@ -863,7 +1015,25 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
     // ------------------------------------------------------------- internal --
 
-    function _hookInitCode(address splitter_, uint16 taxBps) private view returns (bytes memory) {
+    /// @dev 🔴 `internal virtual` FOR ONE REASON: SO {HookSaltInvalid} CAN BE
+    ///      SHOWN TO FIRE. F-6. With the shipped hook that refusal has n = 0 -
+    ///      the hook's own constructor asserts its address first, so a wrong salt
+    ///      reverts inside the CREATE2 and the caller sees {HookDeployFailed}.
+    ///      The mask re-read below it is kept deliberately, to catch a hook whose
+    ///      constructor no longer performs its own check, and a refusal nothing
+    ///      can reach is a claim about behaviour rather than behaviour. Overriding
+    ///      this one function with the init code of a hook that does NOT check
+    ///      itself is the only way to reach it, and `HookedPortalUncheckedHook`
+    ///      in the test tree does exactly that.
+    ///
+    ///      COSTS NOTHING IN PRODUCTION: nothing overrides it here, so the call is
+    ///      still resolved at compile time. Measured at +0 runtime bytes.
+    function _hookInitCode(address splitter_, uint16 taxBps)
+        internal
+        view
+        virtual
+        returns (bytes memory)
+    {
         return abi.encodePacked(
             type(ArgusV4TaxHook).creationCode,
             abi.encode(
@@ -885,22 +1055,37 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, initCodeHash)))));
     }
 
-    /// @dev See H-3 for why the second predicate is kept although it can no
-    ///      longer fail.
+    /// @dev 🔴 F-4. THERE IS NO LOOP HERE ANY MORE, AND THERE NEVER WAS ONE IN
+    ///      EFFECT. It iterated up to `MAX_SALT_TRIES = 64` and reverted
+    ///      {LaunchGriefed} on exhaustion, and on the launch path it could not
+    ///      reach `tries == 1`: the only way candidate 0 is occupied is a previous
+    ///      launch on the same `(creator, salt)`, and that launch cloned the
+    ///      SPLITTER at `_splitterSalt(creator, salt)` first, in the same atomic
+    ///      transaction, so the repeat dies at step 1 of {_deployParts} long
+    ///      before the grind is reached. Candidates 1..63 are therefore addresses
+    ///      only a keccak collision could occupy, and {LaunchGriefed} named a
+    ///      condition no caller could ever see.
+    ///
+    ///      🔴 AND THE LOOP WAS NOT MERELY INERT, IT MADE THE VIEW LIE. Measured:
+    ///      after a launch, {predictToken} on the same salt skipped to candidate 1
+    ///      and returned an address, while no launch could ever produce it. A
+    ///      front end asking "what will my token's address be?" was answered with
+    ///      an address, for a launch that would revert. It now refuses, with the
+    ///      contract's own named error, and the view and {launch} agree again.
+    ///
+    ///      Both predicates are KEPT as refusals. H-3 records why the second is
+    ///      worth having although it cannot fail as shipped; what changed is that
+    ///      neither is a `continue` any more.
     function _grindSalt(address creator, bytes32 userSalt, address hook)
         private
         view
         returns (address predicted, bytes32 salt)
     {
-        uint256 seed = uint256(keccak256(abi.encode(creator, userSalt)));
-        for (uint256 tries; tries < MAX_SALT_TRIES; ++tries) {
-            salt = bytes32(seed + tries);
-            predicted = Clones.predictDeterministicAddress(tokenImpl, salt, address(this));
-            if (predicted.code.length != 0) continue;
-            (uint160 sqrtPriceX96,,,) = stateView.getSlot0(poolIdFor(predicted, hook));
-            if (sqrtPriceX96 == 0) return (predicted, salt);
-        }
-        revert LaunchGriefed();
+        salt = keccak256(abi.encode(creator, userSalt));
+        predicted = Clones.predictDeterministicAddress(tokenImpl, salt, address(this));
+        if (predicted.code.length != 0) revert LaunchGriefed();
+        (uint160 sqrtPriceX96,,,) = stateView.getSlot0(poolIdFor(predicted, hook));
+        if (sqrtPriceX96 != 0) revert LaunchGriefed();
     }
 
     // ---------------------------------------------------------- curve maths --
@@ -918,24 +1103,76 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     {
         uint256 liq;
         if (tokenIs0) {
+            // Range entirely ABOVE spot, holding only currency0.
             uint256 intermediate = Math.mulDiv(sqrtLower, sqrtUpper, Q96);
             liq = Math.mulDiv(supply, intermediate, sqrtUpper - sqrtLower);
         } else {
+            // Range entirely BELOW spot, holding only currency1.
             liq = Math.mulDiv(supply, Q96, sqrtUpper - sqrtLower);
         }
         if (liq > type(uint128).max) revert LiquidityOverflow();
         return uint128(liq);
     }
 
+    /// @dev The `sqrtPriceX96` at which the whole supply is worth `fdvUsdc6`.
+    ///
+    ///      🔴 RESTORED VERBATIM FROM THE FROZEN `ArgusV4Portal`. F-7: H-4 said
+    ///      these three functions were duplicated "verbatim, comments included",
+    ///      and the BODIES were - the comments were not. Seventeen lines were
+    ///      dropped from this one, the only one of the three the parity test
+    ///      cannot reach, and they are not decoration: they record that
+    ///      `Math.mulDiv` PANICS rather than reverting, that a test swept the
+    ///      input space `launch` admits and found 253 pairs that reach it, that
+    ///      the first version of that test asserted the panic was unreachable and
+    ///      went RED, and that the bound is exact rather than conservative. The
+    ///      person who needs that is a future editor of THIS copy, and it was the
+    ///      copy that lost it.
+    ///
+    ///      Price from a pair of RAW amounts, never from a "price", so the
+    ///      18-vs-6 decimal asymmetry cannot be got backwards: Uniswap's price is
+    ///      a ratio of raw amounts and knows nothing about decimals, so an 18dp
+    ///      token quoted against the 6dp USDC view sits a factor of 1e12 from
+    ///      where a human would put it. THE FDV IS NEVER SCALED. A1 pins the
+    ///      property that makes that safe - the ratio is scale-invariant, so
+    ///      there is no third representation to get wrong - and shows the wrong
+    ///      move (scaling only the quote leg) landing 276,324 ticks away rather
+    ///      than plausibly close.
+    ///
+    ///      `mulDiv`, never `amount << 192`: Solidity TRUNCATES an over-wide
+    ///      shift SILENTLY, and that exact mistake initialized a rehearsal pool
+    ///      in this project at 1.5e7 times the intended price.
+    ///
+    ///      Q128 rather than Q192, and the difference is range, not style. `sqrt`
+    ///      of a uint256 returns at most 128 bits, so the Q192 form cannot express
+    ///      a `sqrtPriceX96` above 2**128 at all and `mulDiv` reverts once the
+    ///      ratio passes 2**64 - reachable in the reversed ordering at a low
+    ///      valuation. Taking the root at Q128 and shifting by 32 covers the full
+    ///      range.
     function _sqrtPriceX96FromFdv(Built memory b, uint256 fdvUsdc6) private pure returns (uint160) {
         (uint256 amount0, uint256 amount1) = b.tokenIsToken0 ? (b.supply, fdvUsdc6) : (fdvUsdc6, b.supply);
 
+        // THE RATIO GUARD, AND IT IS NOT DEFENSIVE PADDING - IT WAS PUT HERE BY A
+        // FAILING TEST. `Math.mulDiv` PANICS (0x11) rather than reverting when its
+        // result would pass 2**256, and `test_U2_theMulDivPanicIsUnreachableFrom
+        // LaunchsOwnBounds` swept the input space `launch` actually admits and
+        // found 253 pairs that reach it - a small supply against a large FDV. The
+        // first version of that test asserted the panic was unreachable and went
+        // RED. `ArgusPortal` has the same shape and documents the panic rather
+        // than closing it; that is not carried over.
+        //
+        // The bound is EXACT, not conservative. `mulDiv` overflows exactly when
+        // `amount1 / amount0 >= 2**128`, and `sqrtPriceX96 = sqrt(ratioX128) << 32`
+        // is under `MAX_SQRT_RATIO` (which is itself just under `2**160`) exactly
+        // when `ratioX128 < 2**256`. So every input this line rejects is an input
+        // the range check below would have rejected anyway - the change is which
+        // error comes out, not which launches succeed.
         if (amount0 == 0 || amount1 / amount0 >= (1 << 128)) revert PriceOutOfRange();
 
         uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 32;
         if (sqrtPriceX96 < TickMath.MIN_SQRT_RATIO || sqrtPriceX96 >= TickMath.MAX_SQRT_RATIO) {
             revert PriceOutOfRange();
         }
+        // casting to 'uint160' is safe because the range check above is tighter
         // forge-lint: disable-next-line(unsafe-typecast)
         return uint160(sqrtPriceX96);
     }

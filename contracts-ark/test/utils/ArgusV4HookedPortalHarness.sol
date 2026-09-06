@@ -50,6 +50,73 @@ contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
     {
         return _liquidityForWholeSupply(tokenIs0, lo, hi, supply);
     }
+
+    /// @notice Exposes {ArgusV4HookedPortal-_verifyPosition}, THE CHECK THE
+    ///         LOCKER CANNOT MAKE, so its four refusals can be shown to fire.
+    ///
+    /// @dev 🔴 F-10. All four were in the audit's "never shown to fire" column,
+    ///      and on this line one of them - `PositionPoolMismatch` - is the ONLY
+    ///      check anywhere that the position landed behind THIS launch's hook
+    ///      rather than behind none or behind another, because the hook is the
+    ///      fifth field of the key it hashes. A refusal that has never been red
+    ///      is a claim, not a control.
+    ///
+    ///      Driving it needs a `Built` that a real launch produced, with ONE
+    ///      field perturbed - which is why this takes the struct rather than
+    ///      re-running a launch: the perturbation has to be surgical, and every
+    ///      check in the function is deliberately anchored on a fact that does
+    ///      not come from the mint parameters.
+    function verifyPosition(Built memory b) external view {
+        _verifyPosition(b);
+    }
+}
+
+/// @notice A hook that does NOT check its own address, used for one purpose:
+///         making {ArgusV4HookedPortal-HookSaltInvalid} reachable. F-6.
+///
+/// @dev The shipped `ArgusV4TaxHook` asserts in its constructor that its address
+///      carries `ArgusV4HookFlags.REQUIRED` and refuses to exist otherwise, so a
+///      mis-mined salt reverts inside the CREATE2, `deployed` comes back zero,
+///      and the caller sees `HookDeployFailed`. The Portal's own re-read of the
+///      mask is therefore unreachable with the shipped hook - n = 0 - and it is
+///      kept deliberately, to catch a hook implementation whose constructor no
+///      longer performs that check.
+///
+///      This IS that hook. It has no constructor check at all, so it deploys
+///      happily at an address with the wrong bits, and the Portal's second
+///      refusal is the only thing left standing between it and a pool.
+contract NoSelfCheckHook {
+    address public immutable madeBy;
+
+    constructor() {
+        madeBy = msg.sender;
+    }
+}
+
+/// @notice {ArgusV4HookedPortal} with the hook's init code replaced by
+///         {NoSelfCheckHook}'s, and NOTHING else changed. F-6.
+contract ArgusV4HookedPortalUncheckedHookHarness is ArgusV4HookedPortal {
+    constructor(
+        IV4PoolManager pm,
+        IV4PositionManagerPad posm,
+        IV4StateView sv,
+        address tokenImpl_,
+        address lockerImpl_,
+        address splitterImpl_,
+        address quoteAsset_,
+        address treasury_,
+        uint16 treasuryBps_
+    )
+        ArgusV4HookedPortal(pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_)
+    {}
+
+    /// @dev The ONE override. `hookInitCodeHash` and `predictHook` both route
+    ///      through this function, so the harness predicts its OWN hook's
+    ///      addresses and a test can pick a salt that is provably off-target
+    ///      before it launches.
+    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+        return type(NoSelfCheckHook).creationCode;
+    }
 }
 
 /// @notice Exposes {ArgusV4HookedSplitter-_shares} and {-_weights} so the

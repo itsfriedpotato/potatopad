@@ -1035,7 +1035,10 @@ contract HookedReentrancyTest is HookedLineBase {
     ///      is the property that matters. A crank that reverted here would let
     ///      anyone holding the unlock freeze every payout.
     function test_X3_aNestedUnlockDisclosesTheFailedSwapAndPaysEveryBucket() public {
-        Launched memory L = _launchWith(500, [uint16(2500), 2500, 2500, 2500], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory L = _launchWith(500, [uint16(2500), 2500, 0, 5000], true);
         PoolKey memory k = _key(L);
         bool z = _buyIsZeroForOne(L);
         HookedSwapper s = _newSwapper(L, 60_000_000, 0);
@@ -1195,7 +1198,10 @@ contract HookedDoSTest is HookedLineBase {
         bytes32 s = _saltForOn(p2, creator, true);
         (bytes32 hs,,) = _mineHookOn(p2, creator, s, 500);
         vm.prank(creator);
-        address token = p2.launch(_params(500, [uint16(4000), 2000, 2000, 2000]), _meta(), s, hs);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        address token = p2.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
 
         Launched memory L = _readLaunch(p2, token);
         _tradeBothWaysZ(L);
@@ -1222,9 +1228,14 @@ contract HookedDoSTest is HookedLineBase {
         view
         returns (bytes32)
     {
+        // `try`: {predictToken} now refuses a consumed salt rather than
+        // answering with an address no launch could produce. F-4.
         for (uint256 i; i < 8192; ++i) {
-            address a = p.predictToken(who, bytes32(i), address(0xFFFF));
-            if ((uint160(a) < uint160(ArgusUnits.USDC)) == wantTokenIs0) return bytes32(i);
+            try p.predictToken(who, bytes32(i), address(0xFFFF)) returns (address a) {
+                if ((uint160(a) < uint160(ArgusUnits.USDC)) == wantTokenIs0) return bytes32(i);
+            } catch {
+                continue;
+            }
         }
         revert("no salt");
     }
@@ -1353,6 +1364,78 @@ contract HookedMathParityTest is HookedLineBase {
     /// @dev The end-to-end version of M1/M2: a launch through each Portal at the
     ///      same supply and FDV must open at the same tick, which is only true if
     ///      every step of the copied pricing agrees.
+    /// @notice F-7, REMEDIATED. THE THIRD COPIED FUNCTION IS NOW FUZZED, NOT
+    ///         COMPARED AT ONE POINT.
+    ///
+    /// @dev H-4 names three functions copied verbatim from the frozen Portal.
+    ///      `alignToSpacing` and `liquidityForWholeSupply` are `internal` in both
+    ///      and are compared directly through two harnesses, and both are fuzzed
+    ///      (M1, M2). `_sqrtPriceX96FromFdv` is `private` in BOTH and takes a
+    ///      `Built memory` whose type differs between the two contracts, so it
+    ///      cannot be exposed without editing a frozen contract with an open
+    ///      deploy PR. Its only cross-check was `test_M4` below - a single point,
+    ///      at the fixture's fixed `SUPPLY` and `FDV`.
+    ///
+    ///      That is the one carrying the exact overflow bound and the seventeen
+    ///      comment lines F-7 restored, so a single point is the wrong instrument
+    ///      for it. This drives BOTH private bodies end to end, through both
+    ///      Portals' `launch`, over a swept input space - which is the only route
+    ///      to it that does not require editing `ArgusV4Portal`.
+    ///
+    ///      🔴 THE RUN COUNT IS 12 AND THAT IS A REAL LIMIT, STATED RATHER THAN
+    ///      HIDDEN. Each run mines a hook salt (geometric, mean 16,384 keccaks in
+    ///      Solidity) and performs TWO real launches against a forked Arc. The
+    ///      default 512 would make one test dominate the suite's wall clock. 12
+    ///      points beat 1; they are not a sweep.
+    ///
+    /// forge-config: default.fuzz.runs = 12
+    function testFuzz_M4b_bothPortalsPriceEverySupplyAndFdvIdentically(uint256 supply, uint256 fdv)
+        public
+    {
+        supply = bound(supply, 1e15, 1e33);
+        fdv = bound(fdv, 1e3, 1e15);
+
+        _setMode(RewardMode.NONE, 0);
+
+        // HOOKED. The orientation is forced to token-is-currency0 on both sides,
+        // because the two orientations put the supply on opposite sides of the
+        // ratio and a test that let the salt decide would be comparing two
+        // different arithmetic paths.
+        bytes32 sh = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, sh, 500);
+        vm.prank(creator);
+        address th = portal.launch(
+            _paramsFull(supply, fdv, 500, [uint16(3000), 2000, 0, 5000]), _meta(), sh, hs
+        );
+        (, int24 hookedTick,,,,,,) = portal.launches(th);
+
+        // UNHOOKED, same numbers.
+        ArgusV4Portal unhooked = new ArgusV4Portal(
+            portal.poolManager(),
+            portal.positionManager(),
+            portal.stateView(),
+            portal.tokenImpl(),
+            address(new ArgusV4FeeLocker()),
+            treasury,
+            3_000
+        );
+        bytes32 su;
+        for (uint256 i; i < 8192; ++i) {
+            address a = unhooked.predictToken(creator, bytes32(i));
+            if (uint160(a) < uint160(ArgusUnits.USDC)) {
+                su = bytes32(i);
+                break;
+            }
+        }
+        vm.prank(creator);
+        address tu = unhooked.launch(
+            V4LaunchParams({name: "u", symbol: "u", totalSupply: supply, startFdvUsdc6: fdv}), _meta(), su
+        );
+        (, int24 unhookedTick,,,) = unhooked.launches(tu);
+
+        assertEq(hookedTick, unhookedTick, "the copied FDV-to-price maths has drifted from the frozen Portal's");
+    }
+
     function test_M4_bothPortalsPriceTheSameLaunchAtTheSameTick() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory H = _launch(500);

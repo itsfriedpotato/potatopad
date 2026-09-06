@@ -675,5 +675,231 @@
   "mustSay": [
    "the residue was not parked"
   ]
+ },
+ {
+  "id": "MP3",
+  "contract": "AuditHookedPortalSilenceTest",
+  "matchTest": "test_F2|test_F3",
+  "why": "F-2: the treasuryBps bound reverted to the pre-remediation `<= BPS` - 0 and 10000 both become legal and permanent again",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (treasuryBps_ == 0 || treasuryBps_ > 1_000) revert InvalidConfig();",
+    "        if (treasuryBps_ > ArgusConstants.BPS) revert InvalidConfig();"
+   ]
+  ],
+  "mustFail": [
+   "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
+   "test_F2b_treasuryBpsTenThousandIsRefusedAtConstruction",
+   "test_F2c_theBoundIsExactlyOneToOneThousand"
+  ],
+  "mustPass": [
+   "test_F3_aWrongQuoteAssetIsRefusedAtConstruction"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP4",
+  "contract": "AuditHookedPortalSilenceTest",
+  "matchTest": "test_F3|test_F2",
+  "why": "F-3: the quote-asset pin removed - a whole line stood up against a wrong asset, internally consistent, deploys and launches at an identical tick. NOTE: only F3d can see this. F3 and F3b build tokenImpl on USDC, so the tokenImpl cross-check catches them and the two checks share the InvalidConfig selector - MP2's class.",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (quoteAsset_ != ArgusUnits.USDC) revert InvalidConfig();",
+    "        // quote pin removed"
+   ]
+  ],
+  "mustFail": [
+   "test_F3d_aConsistentlyMiswiredLineIsRefusedByThePinAlone"
+  ],
+  "mustPass": [
+   "test_F3_control_theCorrectQuoteConstructsAndLaunches"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP5",
+  "contract": "AuditHookedPortalSilenceTest",
+  "matchTest": "test_F3c|test_F3_control",
+  "why": "F-3, second half: the tokenImpl quote cross-check removed - a token implementation built on a different quote is accepted while the Portal names USDC",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (IArgusV4LaunchTokenView(tokenImpl_).quoteAsset() != quoteAsset_) revert InvalidConfig();",
+    "        // tokenImpl cross-check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_F3c_aTokenImplOnADifferentQuoteIsRefused"
+  ],
+  "mustPass": [
+   "test_F3_control_theCorrectQuoteConstructsAndLaunches"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP6",
+  "contract": "AuditHookedPortalImplTest",
+  "matchTest": "test_F5",
+  "why": "F-5: the three code.length checks removed - a codeless lockerImpl produces a green launch whose entire locked supply is permanently unreachable",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (\n            tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0\n                || splitterImpl_.code.length == 0\n        ) revert InvalidConfig();",
+    "        // code checks removed"
+   ]
+  ],
+  "mustFail": [
+   "test_F5_aCodelessLockerImplIsRefusedAtConstruction",
+   "test_F5b_aCodelessSplitterImplIsRefusedAtConstruction"
+  ],
+  "mustPass": [
+   "test_F5_control_allThreeRealImplsConstructAndLaunch"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP7",
+  "contract": "AuditHookedPortalDividendTest",
+  "matchTest": "test_F1",
+  "why": "F-1: the dividend/tracker refusal removed - a launch again sells a dividendBps it can prove unpayable and FeeConfigured again advertises it forever",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (\n            p.dividendBps != 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)\n        ) revert InvalidConfig();",
+    "        // dividend refusal removed"
+   ]
+  ],
+  "mustFail": [
+   "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused",
+   "test_F1c_theRefusalStartsAtOneBasisPointOfDividend"
+  ],
+  "mustPass": [
+   "test_F1_control_theSameLaunchWithoutADividendSucceeds"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP8",
+  "contract": "AuditHookedPortalGrindTest",
+  "matchTest": "test_F4",
+  "why": "F-4: the splitter pre-check removed - a repeated salt goes back to OpenZeppelin's FailedDeployment instead of the Portal's own named error",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();",
+    "        // splitter pre-check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_F4_secondLaunchOnTheSameSaltIsRefusedWithThePortalsOwnError"
+  ],
+  "mustPass": [
+   "test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP9",
+  "contract": "AuditHookedPortalGrindTest",
+  "matchTest": "test_F4b|test_F4c|test_F4_control",
+  "why": "F-4: the grind's occupancy refusal turned back into the old skip - predictToken again names an address no launch could produce. BOTH view tests must go red: F4c asserts the view and the launch AGREE, which is the property the skip breaks.",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (predicted.code.length != 0) revert LaunchGriefed();",
+    "        if (predicted.code.length != 0) { salt = bytes32(uint256(salt) + 1); predicted = Clones.predictDeterministicAddress(tokenImpl, salt, address(this)); }"
+   ]
+  ],
+  "mustFail": [
+   "test_F4b_theViewRefusesAConsumedSaltInsteadOfSkippingPastIt",
+   "test_F4c_theViewAndTheLaunchAgreeOnConsumedAndFreshSalts"
+  ],
+  "mustPass": [
+   "test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP10",
+  "contract": "AuditHookedPortalRefusalReachTest",
+  "matchTest": "test_H1|test_H0",
+  "why": "F-10: the position-delivery check removed - nothing would notice a position that never reached the locker",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (positionManager.ownerOf(b.positionId) != b.locker) revert PositionNotDelivered();",
+    "        // delivery check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_H1_positionNotDelivered"
+  ],
+  "mustPass": [
+   "test_H0_control_theRealPositionPassesEveryCheck"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP11",
+  "contract": "AuditHookedPortalRefusalReachTest",
+  "matchTest": "test_H2|test_H0",
+  "why": "F-10, THE ONE THAT MATTERS MOST: the full-key check removed - the only assertion anywhere that the position landed behind THIS launch's hook",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (keccak256(abi.encode(got)) != poolIdFor(b.token, b.hook)) revert PositionPoolMismatch();",
+    "        got;"
+   ]
+  ],
+  "mustFail": [
+   "test_H2_positionPoolMismatchFiresOnAWrongHook",
+   "test_H2b_positionPoolMismatchFiresOnAWrongToken"
+  ],
+  "mustPass": [
+   "test_H0_control_theRealPositionPassesEveryCheck"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP12",
+  "contract": "AuditHookedPortalRefusalReachTest",
+  "matchTest": "test_H4|test_H0",
+  "why": "F-10: the liquidity check removed - the only check on a QUANTITY rather than an identity",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (positionManager.getPositionLiquidity(b.positionId) != b.liquidity) {\n            revert PositionLiquidityMismatch();\n        }",
+    "        // liquidity check removed"
+   ]
+  ],
+  "mustFail": [
+   "test_H4_positionLiquidityMismatch"
+  ],
+  "mustPass": [
+   "test_H0_control_theRealPositionPassesEveryCheck"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP13",
+  "contract": "HookedMathParityTest",
+  "matchTest": "testFuzz_M4b|test_M3",
+  "why": "F-7: the Q128 shift perturbed in the HOOKED Portal only - the exact class the seventeen restored comment lines warn about (Q128 vs Q192, and `mulDiv` never a raw shift), against the fuzz that now covers the third copied function. NOTE: a +1 perturbation of sqrtPriceX96 does NOT move the tick, so this differential's resolution is ONE TICK - measured, and stated in the remediation report.",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 32;",
+    "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 31;"
+   ]
+  ],
+  "mustFail": [
+   "testFuzz_M4b_bothPortalsPriceEverySupplyAndFdvIdentically"
+  ],
+  "mustPass": [
+   "test_M3_control_theComparisonCanSeeADifference"
+  ],
+  "mustSay": []
  }
 ]

@@ -16,7 +16,11 @@ import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags} from "../../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {console2} from "forge-std/console2.sol";
+import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
+import {TickMath} from "../../src/libraries/TickMath.sol";
 import {ArcV4, PoolKey} from "../utils/ArcV4.sol";
+import {ArgusV4HookedPortalHarness, ArgusV4HookedPortalUncheckedHookHarness}
+    from "../utils/ArgusV4HookedPortalHarness.sol";
 import {HookedLineBase, HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -35,25 +39,182 @@ contract WrongQuote is ERC20 {
     }
 }
 
+/// @dev A SIX-decimal ERC-20 standing in for a wrong-but-PLAUSIBLE `quoteAsset` -
+///      the miswiring a decimals-based check would wave through. This is what a
+///      deploy script holds when someone pastes another chain's USDC address.
+contract SixDecimalImpostor is ERC20 {
+    constructor() ERC20("USD Coin", "USDC") {
+        _mint(msg.sender, 1e18);
+    }
+
+    function decimals() public pure override returns (uint8) {
+        return 6;
+    }
+}
+
+/// @notice A LIVE-BUT-DISHONEST token implementation. F-10.
+///
+/// @dev The `code.length` check F-5 adds says an implementation EXISTS; it says
+///      nothing about what it does, and the constructor's natspec concedes that.
+///      This is the shape that gets past it: a real ERC-20 with the frozen
+///      eight-argument seam and the `quoteAsset()` the Portal now cross-checks,
+///      which lies about exactly one thing.
+contract DishonestTokenImpl {
+    string public name;
+    string public symbol;
+    uint8 public constant decimals = 18;
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+    uint256 internal _supply;
+    address public rewardTracker;
+    address public immutable quoteAsset = 0x3600000000000000000000000000000000000000;
+
+    /// @notice 0 = honest, 1 = hidden premint (breaks the supply anchor).
+    ///
+    /// @dev 🔴 `immutable`, AND THE FIRST VERSION OF THIS MOCK HAD IT AS STORAGE
+    ///      WITH A SETTER - WHICH MADE THE TEST GREEN FOR THE WRONG REASON. The
+    ///      Portal CLONES `tokenImpl`, and a clone gets fresh storage, so the
+    ///      dishonest mode set on the implementation read back as 0 inside the
+    ///      clone and the mock launched honestly. The test reported "next call did
+    ///      not revert as expected", which reads exactly like `SupplyNotAnchored`
+    ///      being unreachable.
+    ///
+    ///      An immutable lives in the IMPLEMENTATION's runtime code and every
+    ///      clone reads it - the same property `ArgusV4LaunchToken`'s own header
+    ///      records for `quoteAsset`, and the same property F-3's cross-check
+    ///      depends on. The tell was that the control passed IDENTICALLY.
+    uint8 public immutable mode;
+
+    constructor(uint8 m) {
+        mode = m;
+    }
+
+    function totalSupply() external view returns (uint256) {
+        return _supply;
+    }
+
+    function initialize(
+        string calldata n,
+        string calldata s,
+        string calldata,
+        uint256 supply,
+        address supplyRecipient,
+        address,
+        address,
+        address[] calldata
+    ) external {
+        name = n;
+        symbol = s;
+        _supply = supply;
+        balanceOf[supplyRecipient] = supply;
+        if (mode == 1) {
+            // The premint the Portal cannot see coming, and the reason the
+            // anchor exists: total supply no longer equals what it minted.
+            balanceOf[address(0xBEEF)] += supply / 10;
+            _supply += supply / 10;
+        }
+    }
+
+    function approve(address sp, uint256 v) external returns (bool) {
+        allowance[msg.sender][sp] = v;
+        return true;
+    }
+
+    function transfer(address to, uint256 v) external returns (bool) {
+        balanceOf[msg.sender] -= v;
+        balanceOf[to] += v;
+        return true;
+    }
+
+    function transferFrom(address f, address to, uint256 v) external returns (bool) {
+        if (allowance[f][msg.sender] != type(uint256).max) allowance[f][msg.sender] -= v;
+        // mode 2: deliver only 90% and report success. The shape `SeedFailed`'s
+        // under-delivery branch is written for.
+        uint256 moved = mode == 2 ? (v * 9) / 10 : v;
+        balanceOf[f] -= moved;
+        balanceOf[to] += moved;
+        return true;
+    }
+}
+
+/// @notice A `PoolManager` that opens the pool at a DIFFERENT tick than it was
+///         asked for, and a `StateView` that points at it. F-10.
+/// @dev The only way to reach {ArgusV4HookedPortal-PoolMispriced}: it compares
+///      the tick `initialize` RETURNS against the one the Portal computed, so
+///      reaching it means a PoolManager that disagrees. Nothing else is mocked -
+///      the launch dies at `_openPool`, before any position exists.
+contract LyingPoolManager {
+    int24 public immutable skew;
+
+    constructor(int24 s) {
+        skew = s;
+    }
+
+    function initialize(V4PoolKey memory, uint160 sqrtPriceX96) external view returns (int24) {
+        return TickMath.getTickAtSqrtRatio(sqrtPriceX96) + skew;
+    }
+}
+
+contract PointerStateView {
+    address public immutable poolManager;
+
+    constructor(address pm) {
+        poolManager = pm;
+    }
+
+    function getSlot0(bytes32) external pure returns (uint160, int24, uint24, uint24) {
+        return (0, 0, 0, 0);
+    }
+}
+
 abstract contract AuditBase is HookedLineBase {
-    /// @dev Build a Portal exactly as `_fork` does but with one parameter moved.
-    ///      Returns a Portal whose ONLY difference from the shipped wiring is
-    ///      the argument named, so anything that changes is caused by it.
-    function _portalWith(uint16 treasuryBps_, address quoteAsset_)
-        internal
-        returns (ArgusV4HookedPortal p)
-    {
-        p = new ArgusV4HookedPortal(
+    /// @dev 🔴 THE THREE IMPLEMENTATIONS ARE BUILT SEPARATELY, AND THAT IS NOT
+    ///      TIDINESS. `vm.expectRevert` binds to the NEXT call, and this helper
+    ///      used to deploy three contracts of its own before the Portal - so an
+    ///      `expectRevert` placed before it bound to `new ArgusV4LaunchToken`,
+    ///      which does not revert, and every constructor-refusal test failed with
+    ///      "next call did not revert as expected" while the constructor was
+    ///      refusing correctly. Measured, on the first run of the remediated
+    ///      suite. Build the arguments first; expect the revert on the Portal.
+    function _impls() internal returns (address tokenImpl_, address lockerImpl_, address splitterImpl_) {
+        tokenImpl_ =
+            address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, ArgusUnits.USDC, cfgReg));
+        lockerImpl_ = address(new ArgusV4HookedLocker());
+        splitterImpl_ = address(new ArgusV4HookedSplitter());
+    }
+
+    /// @dev The Portal construction AND NOTHING ELSE, so `vm.expectRevert` on the
+    ///      line above it means what it says.
+    function _newPortal(
+        address tokenImpl_,
+        address lockerImpl_,
+        address splitterImpl_,
+        address quoteAsset_,
+        uint16 treasuryBps_
+    ) internal returns (ArgusV4HookedPortal) {
+        return new ArgusV4HookedPortal(
             IV4PoolManager(ArcV4.POOL_MANAGER),
             IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
             IV4StateView(ArcV4.STATE_VIEW),
-            address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, ArgusUnits.USDC, cfgReg)),
-            address(new ArgusV4HookedLocker()),
-            address(new ArgusV4HookedSplitter()),
+            tokenImpl_,
+            lockerImpl_,
+            splitterImpl_,
             quoteAsset_,
             treasury,
             treasuryBps_
         );
+    }
+
+    /// @dev Build a Portal exactly as `_fork` does but with one parameter moved.
+    ///      Returns a Portal whose ONLY difference from the shipped wiring is
+    ///      the argument named, so anything that changes is caused by it.
+    ///      NOT for refusal tests - see `_impls`/`_newPortal` above.
+    function _portalWith(uint16 treasuryBps_, address quoteAsset_)
+        internal
+        returns (ArgusV4HookedPortal p)
+    {
+        (address ti, address li, address si) = _impls();
+        p = _newPortal(ti, li, si, quoteAsset_, treasuryBps_);
     }
 
     /// @dev Mine a hook salt against an ARBITRARY Portal. `HookedLineBase._mineHook`
@@ -86,9 +247,14 @@ abstract contract AuditBase is HookedLineBase {
         view
         returns (bytes32)
     {
+        // `try`: {predictToken} now refuses a consumed salt rather than
+        // answering with an address no launch could produce. F-4.
         for (uint256 i; i < 8192; ++i) {
-            address a = p.predictToken(who, bytes32(i), address(0xFFFF));
-            if ((uint160(a) < uint160(quote)) == wantTokenIs0) return bytes32(i);
+            try p.predictToken(who, bytes32(i), address(0xFFFF)) returns (address a) {
+                if ((uint160(a) < uint160(quote)) == wantTokenIs0) return bytes32(i);
+            } catch {
+                continue;
+            }
         }
         revert("no salt for that orientation");
     }
@@ -102,51 +268,107 @@ contract AuditHookedPortalGrindTest is AuditBase {
         _fork();
     }
 
-    /// @notice F-4. A SECOND LAUNCH ON THE SAME SALT DIES AT THE SPLITTER CLONE,
-    ///         WITH OpenZeppelin's ERROR AND NOT THE PORTAL'S OWN.
-    /// @dev The Portal declares `LaunchGriefed()` for a salt it cannot place.
-    ///      That is not the error a caller gets.
-    function test_F4_secondLaunchOnTheSameSaltRevertsAtTheSplitterNotTheGrind() public {
+    /// @notice F-4, REMEDIATED. A SECOND LAUNCH ON THE SAME SALT NOW SAYS
+    ///         `LaunchGriefed` - THE PORTAL'S OWN ERROR, NOT OpenZeppelin'S.
+    ///
+    /// @dev WHAT THIS TEST ASSERTED BEFORE THE FIX, AND IT PASSED:
+    ///      `vm.expectRevert(Errors.FailedDeployment.selector)` - a bare library
+    ///      error thrown from inside `Clones.cloneDeterministic`, on a contract
+    ///      declaring eighteen named errors, one of which named this exact
+    ///      condition and could be reached by nobody.
+    ///
+    ///      The Portal now checks the deterministic splitter address for code
+    ///      before it deploys anything, so the condition is refused where it can
+    ///      be named. RED-FIRST: run this test against the pre-remediation source
+    ///      and it fails, because the revert really was `FailedDeployment`.
+    function test_F4_secondLaunchOnTheSameSaltIsRefusedWithThePortalsOwnError() public {
         _setMode(RewardMode.NONE, 0);
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
 
         vm.prank(creator);
-        portal.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
 
-        // The SAME salt again. The token address is occupied, which is exactly
-        // the condition `_grindSalt` exists to step over - but the splitter
-        // clone is attempted FIRST and cannot move.
         vm.prank(creator);
-        vm.expectRevert(Errors.FailedDeployment.selector);
-        portal.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+        vm.expectRevert(ArgusV4HookedPortal.LaunchGriefed.selector);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
     }
 
-    /// @notice F-4, second half. THE GRIND LOOP NEVER ITERATES ON THE LAUNCH
-    ///         PATH, so `MAX_SALT_TRIES` and `LaunchGriefed` are both inert.
-    /// @dev Occupancy of the tries==0 token address implies a prior launch at
-    ///      the same (creator, salt), which implies the splitter is already
-    ///      deployed, which reverts first. Measured rather than argued: the
-    ///      address `predictToken` returns after a launch is STILL the tries==0
-    ///      address, i.e. the loop never advanced.
-    function test_F4b_theGrindReturnsTheZeroethCandidateEvenAfterThatAddressIsTaken() public {
+    /// @notice F-4 control. THE SAME SECOND LAUNCH ON A FRESH SALT SUCCEEDS.
+    /// @dev Without this, the refusal above is equally consistent with `launch`
+    ///      having become unusable after any first launch.
+    function test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds() public {
+        _setMode(RewardMode.NONE, 0);
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+
+        bytes32 s2 = _saltFor(creator, true);
+        assertTrue(s2 != s, "the scanner handed back the consumed salt");
+        (bytes32 hs2,,) = _mineHook(creator, s2, 500);
+        vm.prank(creator);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s2, hs2);
+    }
+
+    /// @notice F-4, second half, REMEDIATED. {predictToken} NO LONGER NAMES AN
+    ///         ADDRESS NO LAUNCH COULD PRODUCE.
+    ///
+    /// @dev WHAT THIS TEST ASSERTED BEFORE THE FIX, AND IT PASSED:
+    ///      `assertTrue(next != zeroth)` - after a launch, the view SKIPPED to
+    ///      candidate 1 and answered with an address, while the test above proves
+    ///      no launch can ever reach candidate 1. A front end asking "what will my
+    ///      token's address be?" was told an address for a launch that would
+    ///      revert. The loop was not merely inert; it made the view disagree with
+    ///      the launch.
+    ///
+    ///      The loop is gone. The view now refuses the consumed salt with the same
+    ///      error the launch gives, so the two agree. RED-FIRST: against the
+    ///      pre-remediation source the `expectRevert` below never fires.
+    function test_F4b_theViewRefusesAConsumedSaltInsteadOfSkippingPastIt() public {
         _setMode(RewardMode.NONE, 0);
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
 
         address zeroth = Clones.predictDeterministicAddress(
-            portal.tokenImpl(), bytes32(uint256(keccak256(abi.encode(creator, s)))), address(portal)
+            portal.tokenImpl(), keccak256(abi.encode(creator, s)), address(portal)
         );
-        assertEq(portal.predictToken(creator, s, address(0xFFFF)), zeroth, "the grind did not start at tries==0");
+        assertEq(portal.predictToken(creator, s, address(0xFFFF)), zeroth, "the view did not name the sole candidate");
 
         vm.prank(creator);
-        address t = portal.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
-        assertEq(t, zeroth, "the launch did not take the tries==0 address");
+        address t = portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        assertEq(t, zeroth, "the launch did not take the address the view named");
 
-        // Now that address HAS code. A caller asking again is moved to tries==1
-        // by the view - but no launch can ever get there, per the test above.
-        address next = portal.predictToken(creator, s, address(0xFFFF));
-        assertTrue(next != zeroth, "CONTROL FAILED: the view cannot see the address is occupied");
+        // The address now has code, and the view says so in the launch's words.
+        vm.expectRevert(ArgusV4HookedPortal.LaunchGriefed.selector);
+        portal.predictToken(creator, s, address(0xFFFF));
+    }
+
+    /// @notice F-4. THE VIEW AND THE LAUNCH AGREE ON EVERY SALT, NOT JUST ONE.
+    /// @dev The property the fix is actually for. For a consumed salt BOTH must
+    ///      refuse; for a fresh salt BOTH must answer, with the same address.
+    function test_F4c_theViewAndTheLaunchAgreeOnConsumedAndFreshSalts() public {
+        _setMode(RewardMode.NONE, 0);
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        address first = portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+
+        // CONSUMED: view refuses, launch refuses, same selector.
+        vm.expectRevert(ArgusV4HookedPortal.LaunchGriefed.selector);
+        portal.predictToken(creator, s, address(0xFFFF));
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.LaunchGriefed.selector);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+
+        // FRESH: view answers, launch produces exactly that address.
+        bytes32 s2 = _saltFor(creator, true);
+        address predicted = portal.predictToken(creator, s2, address(0xFFFF));
+        (bytes32 hs2,,) = _mineHook(creator, s2, 500);
+        vm.prank(creator);
+        address second = portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s2, hs2);
+        assertEq(second, predicted, "the view and the launch disagree on a fresh salt");
+        assertTrue(second != first, "CONTROL: the two launches took the same address");
     }
 
     /// @notice F-6. `HookSaltInvalid` IS UNREACHABLE WITH THE SHIPPED HOOK.
@@ -166,7 +388,7 @@ contract AuditHookedPortalGrindTest is AuditBase {
 
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.HookDeployFailed.selector);
-        portal.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, bad);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, bad);
     }
 
     /// @notice F-6 control. A GOOD SALT ON THE SAME FIXTURE LAUNCHES.
@@ -178,7 +400,7 @@ contract AuditHookedPortalGrindTest is AuditBase {
         (bytes32 hs,, uint256 tries) = _mineHook(creator, s, 500);
         assertGt(tries, 0, "mining reported zero tries");
         vm.prank(creator);
-        portal.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
     }
 
     /// @notice F-7. THE MINED ADDRESS CARRIES EXACTLY THE 14 BITS THE HOOK
@@ -204,39 +426,56 @@ contract AuditHookedPortalSilenceTest is AuditBase {
         _fork();
     }
 
-    /// @notice F-2. `treasuryBps = 0` IS LEGAL, PERMANENT AND SILENT.
-    /// @dev Spec is a flat 10/90. Nothing in the constructor relates
-    ///      `treasuryBps_` to 1000; only `> BPS` is refused.
-    function test_F2_treasuryBpsZeroDeploysAndTheTreasuryIsPaidNothingForever() public {
-        ArgusV4HookedPortal p = _portalWith(0, ArgusUnits.USDC);
-        assertEq(p.treasuryBps(), 0, "0 was not accepted");
-
-        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
-        bytes32 hs = _mineHookOn(p, creator, s, 500);
-        vm.prank(creator);
-        address t = p.launch(_params(500, [uint16(10000), 0, 0, 0]), _meta(), s, hs);
-
-        Launched memory L = _readLaunch(p, t);
-        _tradeBothWays(L);
-
-        uint256 treasuryQuoteBefore = treasury.balance;
-        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
-        assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
-        sp.distribute();
-
-        assertEq(treasury.balance, treasuryQuoteBefore, "the treasury was paid despite treasuryBps == 0");
-        assertEq(IERC20(L.token).balanceOf(treasury), 0, "the treasury was paid tokens despite treasuryBps == 0");
-        assertGt(IERC20(L.token).balanceOf(creator), 0, "CONTROL: the creator was paid, so money did move");
+    /// @notice F-2, REMEDIATED. `treasuryBps = 0` IS REFUSED AT CONSTRUCTION.
+    ///
+    /// @dev WHAT THIS TEST MEASURED BEFORE THE FIX: `0` was accepted, the Portal
+    ///      deployed, a launch ran, a real trade in both directions put revenue in
+    ///      the splitter, `distribute()` paid the creator normally - and paid the
+    ///      treasury EXACTLY ZERO, in both currencies, forever, with no setter
+    ///      anywhere to correct it.
+    ///
+    ///      The bound is now `[1, 1000]`. RED-FIRST: against the pre-remediation
+    ///      constructor this `expectRevert` never fires.
+    function test_F2_treasuryBpsZeroIsRefusedAtConstruction() public {
+        (address ti, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, li, si, ArgusUnits.USDC, 0);
     }
 
-    /// @notice F-2, the other end. `treasuryBps = 10000` IS ALSO LEGAL.
-    /// @dev The creator's whole four-way slider is then arithmetically dead:
-    ///      `rest` is zero, so every bucket the creator chose receives nothing,
-    ///      permanently, while `FeeConfigured` still advertises the slider.
-    function test_F2b_treasuryBpsTenThousandDeploysAndTheCreatorSliderIsDead() public {
-        ArgusV4HookedPortal p = _portalWith(10_000, ArgusUnits.USDC);
-        assertEq(p.treasuryBps(), 10_000, "10000 was not accepted");
+    /// @notice F-2, the other end, REMEDIATED. `treasuryBps = 10000` IS REFUSED.
+    ///
+    /// @dev WHAT THIS TEST MEASURED BEFORE THE FIX: `10000` was accepted, the
+    ///      treasury took the WHOLE token leg, the creator received nothing, and
+    ///      `_split`'s `rest = amount - forTreasury` was zero - so the creator's
+    ///      entire four-way slider was arithmetically dead while `FeeConfigured`
+    ///      went on advertising it to every indexer.
+    function test_F2b_treasuryBpsTenThousandIsRefusedAtConstruction() public {
+        (address ti, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, li, si, ArgusUnits.USDC, 10_000);
+    }
 
+    /// @notice F-2. THE EXACT EDGE OF THE NEW BOUND, BOTH SIDES.
+    /// @dev A bound asserted only at 0 and 10000 would be satisfied by any
+    ///      narrowing at all. 1000 is the specification's flat 10/90 and must be
+    ///      legal; 1001 is the first value that must not be.
+    function test_F2c_theBoundIsExactlyOneToOneThousand() public {
+        ArgusV4HookedPortal lo = _portalWith(1, ArgusUnits.USDC);
+        assertEq(lo.treasuryBps(), 1, "1 bp was refused");
+        ArgusV4HookedPortal hi = _portalWith(1_000, ArgusUnits.USDC);
+        assertEq(hi.treasuryBps(), 1_000, "the specification's own 1000 was refused");
+
+        (address ti, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, li, si, ArgusUnits.USDC, 1_001);
+    }
+
+    /// @notice F-2 control. A PORTAL AT THE SPEC'S 1000 STILL PAYS THE TREASURY.
+    /// @dev The refusals above are equally consistent with a constructor that
+    ///      refuses everything. This is the end-to-end arm: money moves, and it
+    ///      moves to both destinations.
+    function test_F2_control_theTreasuryIsReallyPaidAtTheSpecValue() public {
+        ArgusV4HookedPortal p = _portalWith(1_000, ArgusUnits.USDC);
         bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
         bytes32 hs = _mineHookOn(p, creator, s, 500);
         vm.prank(creator);
@@ -245,67 +484,123 @@ contract AuditHookedPortalSilenceTest is AuditBase {
         Launched memory L = _readLaunch(p, t);
         _tradeBothWays(L);
 
-        uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
-        assertGt(tokenIn, 0, "no token-leg revenue arrived");
+        uint256 treasuryTokenBefore = IERC20(L.token).balanceOf(treasury);
+        uint256 creatorQuoteBefore = creator.balance;
+        assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
 
-        assertEq(IERC20(L.token).balanceOf(treasury), tokenIn, "the treasury did not take the whole token leg");
-        assertEq(IERC20(L.token).balanceOf(creator), 0, "the creator was paid despite a 100% treasury cut");
+        assertGt(IERC20(L.token).balanceOf(treasury), treasuryTokenBefore, "the treasury was paid nothing");
+        assertGt(creator.balance, creatorQuoteBefore, "CONTROL: the creator was paid, so money did move");
     }
 
-    /// @notice F-3. THE `quoteAsset` IMMUTABLE IS UNVERIFIED AND A MISWIRING IS
-    ///         COMPLETELY SILENT.
-    /// @dev The FROZEN `ArgusV4Portal` uses the `ArgusUnits.USDC` CONSTANT at
-    ///      every one of its five sites. This Portal turned that constant into a
-    ///      constructor immutable checked only for non-zero, so a Portal pooling
-    ///      against the wrong asset - at the wrong decimals, so at the wrong
-    ///      price - deploys and launches with no error anywhere.
-    function test_F3_aWrongQuoteAssetLaunchesCleanly() public {
+    /// @notice F-3, REMEDIATED. A WRONG QUOTE ASSET IS REFUSED AT CONSTRUCTION.
+    ///
+    /// @dev WHAT THIS TEST MEASURED BEFORE THE FIX, and it is the reason F-3 was
+    ///      rated HIGH: a Portal built on an 18-decimal ERC-20 DEPLOYED, LAUNCHED,
+    ///      and passed every post-condition the Portal makes of itself -
+    ///      `NotSingleSided`, `SeedFailed`, `SupplyNotAnchored` and all four
+    ///      checks in `_verifyPosition`. The splitter reported the wrong asset
+    ///      self-consistently and the hook's quote-in-pair check passed, because
+    ///      the Portal fed both the same wrong value.
+    ///
+    ///      🔴 AND THE AUDIT'S OWN HYPOTHESIS WAS REFUTED BY ITS OWN CONTROL:
+    ///      `_sqrtPriceX96FromFdv` never touches the quote's decimals, so the
+    ///      miswired Portal opened at EXACTLY THE SAME TICK. There was no on-chain
+    ///      quantity that differed - which is why nothing could have dissented.
+    function test_F3_aWrongQuoteAssetIsRefusedAtConstruction() public {
         WrongQuote wq = new WrongQuote();
-        ArgusV4HookedPortal p = _portalWith(1_000, address(wq));
-        assertEq(p.quoteAsset(), address(wq), "the wrong quote was refused");
+        assertEq(wq.decimals(), 18, "fixture: the wrong quote is not 18-decimal");
+        (address ti, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, li, si, address(wq), 1_000);
+    }
 
-        bytes32 s = _saltForOn(p, creator, address(wq), true);
-        bytes32 hs = _mineHookOn(p, creator, s, 500);
+    /// @notice F-3. AND IT FIRES ON A WRONG-BUT-PLAUSIBLE ASSET, NOT ONLY ON AN
+    ///         OBVIOUSLY-WRONG ONE.
+    ///
+    /// @dev 🔴 THE TEST THAT DECIDES WHETHER THE FIX IS THE RIGHT SHAPE. A
+    ///      decimals-based check - `decimals() == 6`, the other candidate fix -
+    ///      would ACCEPT this asset: it is a 6-decimal ERC-20 with a working
+    ///      surface, indistinguishable from Arc's `0x3600` view on every property
+    ///      except its address. It is exactly what a deploy script points at when
+    ///      someone pastes a real USDC address from another chain.
+    ///
+    ///      The shipped check refuses it, because it compares the ADDRESS against
+    ///      the constant the frozen Portal hardcodes. That is the whole reason the
+    ///      pin was chosen over a decimals test.
+    function test_F3b_aSixDecimalImpostorIsAlsoRefused() public {
+        SixDecimalImpostor imp = new SixDecimalImpostor();
+        assertEq(imp.decimals(), 6, "fixture: the impostor is not 6-decimal");
+        assertTrue(address(imp) != ArgusUnits.USDC, "fixture: the impostor IS the real quote");
+        (address ti, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, li, si, address(imp), 1_000);
+    }
 
-        vm.prank(creator);
-        address t = p.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+    /// @notice F-3. THE SECOND MISWIRING: A `tokenImpl` BUILT ON A DIFFERENT
+    ///         QUOTE, WITH THE QUOTE ARGUMENT ITSELF CORRECT.
+    ///
+    /// @dev The address pin alone cannot see this - `quoteAsset_` is the right
+    ///      value. `ArgusV4LaunchToken.quoteAsset` is an immutable on the
+    ///      IMPLEMENTATION, so every clone would have reported the impostor while
+    ///      the Portal reported USDC. The constructor now requires the two to
+    ///      agree.
+    function test_F3c_aTokenImplOnADifferentQuoteIsRefused() public {
+        SixDecimalImpostor imp = new SixDecimalImpostor();
+        address badTokenImpl =
+            address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, address(imp), cfgReg));
+        assertEq(ArgusV4LaunchToken(badTokenImpl).quoteAsset(), address(imp), "fixture: impl is not miswired");
 
-        // A COMPLETE, INTERNALLY CONSISTENT LAUNCH AGAINST THE WRONG ASSET.
-        Launched memory L = _readLaunch(p, t);
-        assertTrue(L.hook != address(0), "no hook");
-        assertTrue(L.splitter != address(0), "no splitter");
-        assertEq(ArgusV4HookedSplitter(payable(L.splitter)).quoteAsset(), address(wq), "splitter quote");
-        assertEq(IERC20(t).totalSupply(), SUPPLY, "supply anchor still holds");
+        (, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(badTokenImpl, li, si, ArgusUnits.USDC, 1_000);
+    }
 
-        // 🔴 AND THE OPENING TICK IS IDENTICAL TO THE CORRECT LAUNCH'S.
-        //
-        // THIS AUDIT'S OWN HYPOTHESIS WAS THAT THE PRICE WOULD BE WRONG BY 1e12
-        // AND ITS OWN CONTROL REFUTED IT. `_sqrtPriceX96FromFdv` is a function of
-        // `supply` and `startFdvUsdc6` ONLY - the quote asset's decimals never
-        // enter it - so the tick a miswired Portal opens at is the SAME NUMBER.
-        //
-        // That makes the miswiring worse, not better: there is no on-chain
-        // quantity that differs. The pool is priced at the same ratio against an
-        // asset worth 1e12 times less per unit, and the only witness is which
-        // address sits in the PoolKey.
-        _setMode(RewardMode.NONE, 0);
-        Launched memory good = _launch(500);
+    /// @notice F-3. A CONSISTENTLY MISWIRED LINE - AND THIS IS THE TEST THAT
+    ///         ISOLATES THE PIN.
+    ///
+    /// @dev 🔴 WRITTEN BECAUSE THE MUTATION HARNESS SAID THE OTHER F-3 TESTS DID
+    ///      NOT NEED THE PIN. Removing `quoteAsset_ != ArgusUnits.USDC` left
+    ///      `test_F3` and `test_F3b` GREEN, because both build `tokenImpl` on
+    ///      USDC while pointing the Portal at a wrong asset - so the SECOND
+    ///      check, the `tokenImpl` cross-check, caught them, and the two checks
+    ///      share the `InvalidConfig` selector so nothing could tell. Exactly the
+    ///      class MP2 already documents on this line: a single removal invisible
+    ///      because two errors share a selector.
+    ///
+    ///      Here BOTH sides name the impostor. The cross-check AGREES - the
+    ///      Portal and its token implementation are consistent with each other -
+    ///      and only the pin refuses. It is also the more realistic deployment
+    ///      error of the two: a whole line stood up against the wrong address,
+    ///      internally consistent, which is precisely the launch the audit
+    ///      measured succeeding with every post-condition passing.
+    function test_F3d_aConsistentlyMiswiredLineIsRefusedByThePinAlone() public {
+        SixDecimalImpostor imp = new SixDecimalImpostor();
+        address tokenImplOnImpostor =
+            address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, address(imp), cfgReg));
         assertEq(
-            L.tickStart, good.tickStart, "the miswired launch did NOT price identically - re-derive this claim"
-        );
-        assertEq(portal.quoteAsset(), ArgusUnits.USDC, "fixture: the good Portal is not on USDC");
-        assertTrue(
-            p.quoteAsset() != portal.quoteAsset(),
-            "CONTROL FAILED: the two Portals name the same quote asset"
+            ArgusV4LaunchToken(tokenImplOnImpostor).quoteAsset(),
+            address(imp),
+            "fixture: the token impl is not on the impostor"
         );
 
-        // THE ONLY DIFFERENCE ON CHAIN. The two PoolIds differ, and they differ
-        // because of the currency, not because of anything the Portal checked.
-        assertTrue(
-            p.poolIdFor(t, L.hook) != portal.poolIdFor(good.token, good.hook),
-            "CONTROL FAILED: the two launches share a pool id"
-        );
+        (, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(tokenImplOnImpostor, li, si, address(imp), 1_000);
+    }
+
+    /// @notice F-3 control. THE CORRECT WIRING STILL CONSTRUCTS AND STILL LAUNCHES.
+    /// @dev Four refusals above; without this they are equally consistent with a
+    ///      constructor nothing can satisfy.
+    function test_F3_control_theCorrectQuoteConstructsAndLaunches() public {
+        ArgusV4HookedPortal p = _portalWith(1_000, ArgusUnits.USDC);
+        assertEq(p.quoteAsset(), ArgusUnits.USDC, "the correct quote was refused");
+
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        address t = p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        assertEq(IERC20(t).totalSupply(), SUPPLY, "the control launch did not anchor supply");
     }
 
     function _tradeBothWays(Launched memory L) internal returns (HookedSwapper s) {
@@ -332,56 +627,82 @@ contract AuditHookedPortalDividendTest is AuditBase {
         _fork();
     }
 
-    /// @notice F-1. A CREATOR WHO NEVER WROTE A LAUNCH CONFIG CAN STILL BUY A
-    ///         `dividendBps` THE LAUNCH WILL NEVER PAY, AND NOTHING SAYS SO.
-    /// @dev The Portal validates only that the four shares sum to 10000. It
-    ///      never relates `dividendBps` to whether the token it just deployed
-    ///      actually has a reward tracker - and it CAN, because the splitter
-    ///      reads exactly that, in this same transaction, one call later.
+    /// @notice F-1, REMEDIATED. A LAUNCH THAT SELLS A DIVIDEND AGAINST A TOKEN
+    ///         WITH NO REWARD TRACKER IS NOW REFUSED.
     ///
-    ///      `FeeConfigured` then advertises the dividend share to every indexer
-    ///      as permanent configuration of a token that pays holders nothing.
-    function test_F1_dividendBpsWithNoLaunchConfigIsAcceptedAndSilentlyRerouted() public {
+    /// @dev WHAT THIS TEST MEASURED BEFORE THE FIX: a creator in the DEFAULT
+    ///      state - no prior transaction to `ArgusV4LaunchConfig`, which is every
+    ///      creator until they make one - launched at
+    ///      `[creator 40%, burn 20%, dividend 30%, liquidity 10%]`; the launch
+    ///      SUCCEEDED; `token.rewardTracker()` was `address(0)`; the splitter
+    ///      still carried `dividendBps = 3000`; the dividend bucket reached
+    ///      nobody; and `FeeConfigured` advertised "30% to holders" as the
+    ///      permanent, never-amended fee configuration of a token that would never
+    ///      pay one.
+    ///
+    ///      The trap was INHERITED from the frozen line, where the Portal holds no
+    ///      reference to the registry and cannot see it (`test_F1b`, still below,
+    ///      still true). This Portal did not need one: the token was initialized
+    ///      one call earlier and its tracker was cloned inside that call, so the
+    ///      answer is in the same transaction. It asks the token.
+    ///
+    ///      RED-FIRST: against the pre-remediation source this `expectRevert`
+    ///      never fires and the launch returns an address.
+    function test_F1_dividendBpsWithNoLaunchConfigIsNowRefused() public {
         // DELIBERATELY NO `_setMode`. This is the default state of every creator
         // who has not made a second, prior transaction to a second contract.
         (RewardMode m,) = cfgReg.configFor(creator);
         assertEq(uint256(m), uint256(RewardMode.NONE), "fixture: creator already has a config");
 
-        // 30% of every fee, in both currencies, nominated for holders.
-        Launched memory L = _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
+        bytes32 salt = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, salt, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        portal.launch(_params(500, [uint16(4000), 2000, 3000, 1000]), _meta(), salt, hs);
+    }
 
+    /// @notice F-1 control 1. THE SAME CREATOR, THE SAME SALT, DIVIDEND ZERO -
+    ///         AND IT LAUNCHES.
+    /// @dev Without this the refusal above is equally consistent with `launch`
+    ///      being broken for an unconfigured creator, which would be a different
+    ///      and much larger bug. The ONLY thing that changed is the dividend
+    ///      weight.
+    function test_F1_control_theSameLaunchWithoutADividendSucceeds() public {
+        (RewardMode m,) = cfgReg.configFor(creator);
+        assertEq(uint256(m), uint256(RewardMode.NONE), "fixture: creator already has a config");
+
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 0, 4000], true);
         assertEq(ArgusV4LaunchToken(payable(L.token)).rewardTracker(), address(0), "a tracker exists");
-        assertEq(ArgusV4HookedSplitter(payable(L.splitter)).rewardTracker(), address(0), "splitter has a tracker");
+        assertEq(IERC20(L.token).totalSupply(), SUPPLY, "the control launch did not anchor supply");
+    }
+
+    /// @notice F-1 control 2. THE SAME DIVIDEND, WITH A TRACKER, STILL LAUNCHES
+    ///         AND THE SPLITTER STILL CARRIES IT.
+    /// @dev The refusal must be about the missing tracker and nothing else.
+    function test_F1_control_theSameDividendLaunchesOnceATrackerExists() public {
+        _setMode(RewardMode.QUOTE, 0);
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
+        assertTrue(ArgusV4LaunchToken(payable(L.token)).rewardTracker() != address(0), "no tracker");
         assertEq(
             ArgusV4HookedSplitter(payable(L.splitter)).dividendBps(),
             3000,
-            "the splitter still carries the advertised dividend share"
+            "the splitter did not take the dividend it is now allowed to have"
         );
+    }
 
-        PoolKey memory k = _key(L);
-        bool z = _buyIsZeroForOne(L);
-        HookedSwapper s = _newSwapper(L, 60_000_000, 0);
-        s.swap(k, z, -int256(50_000_000), _limit(z));
+    /// @notice F-1. THE REFUSAL IS EXACTLY AT `dividendBps != 0`, NOT WIDER.
+    /// @dev One bp of dividend against no tracker is refused; zero is not. A
+    ///      guard asserted only at 3000 would be satisfied by a Portal that
+    ///      refused every unconfigured creator outright.
+    function test_F1c_theRefusalStartsAtOneBasisPointOfDividend() public {
+        (RewardMode m,) = cfgReg.configFor(creator);
+        assertEq(uint256(m), uint256(RewardMode.NONE), "fixture: creator already has a config");
 
-        uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
-        assertGt(tokenIn, 0, "no token-leg revenue arrived");
-
-        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
-        uint256 creatorBefore = IERC20(L.token).balanceOf(creator);
-        sp.distribute();
-
-        // The dividend bucket paid NOBODY a dividend. It went to liquidity.
-        uint256 rest = tokenIn - tokenIn / 10;
-        assertEq(
-            IERC20(L.token).balanceOf(creator) - creatorBefore,
-            rest * 4000 / 10_000,
-            "CONTROL: the creator bucket paid normally, so the split ran"
-        );
-        assertEq(
-            ArgusV4LaunchToken(payable(L.token)).rewardTracker(),
-            address(0),
-            "the launch is permanently trackerless"
-        );
+        bytes32 salt = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, salt, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        portal.launch(_params(500, [uint16(4000), 2000, 1, 3999]), _meta(), salt, hs);
     }
 
     /// @notice F-1 control. THE SAME LAUNCH WITH A CONFIG WRITTEN FIRST DOES
@@ -439,106 +760,118 @@ contract AuditHookedPortalImplTest is AuditBase {
         );
     }
 
-    /// @notice F-5. A `lockerImpl` WITH NO CODE PRODUCES A COMPLETE, GREEN
-    ///         LAUNCH WHOSE ENTIRE LOCKED SUPPLY IS PERMANENTLY UNREACHABLE.
-    /// @dev `Clones.clone` is documented by OpenZeppelin as not checking that
-    ///      the implementation has code, and `initialize`/`bindPosition` both
-    ///      return nothing - so an EIP-1167 proxy pointing at an empty address
-    ///      DELEGATECALLs to nothing, which succeeds, and Solidity's only
-    ///      extcodesize check is on the proxy, which does have code.
+    /// @notice F-5, REMEDIATED. A CODELESS `lockerImpl` IS REFUSED AT
+    ///         CONSTRUCTION.
     ///
-    ///      The Portal checks these three immutables for non-zero and nothing
-    ///      else. `ArgusV4LaunchToken`'s own constructor DOES require its
-    ///      registry to have code, so the pattern exists in this codebase and
-    ///      was not applied here.
-    function test_F5_aCodelessLockerImplLaunchesCleanlyAndStrandsEverything() public {
-        _setMode(RewardMode.NONE, 0);
+    /// @dev 🔴 WHAT THIS TEST MEASURED BEFORE THE FIX, AND IT IS THE WORST THING
+    ///      IN THE AUDIT: a Portal with `lockerImpl = 0xDEADBEEF01` launched
+    ///      GREEN. Supply anchored, position minted, `ownerOf(positionId)` really
+    ///      was the locker, every post-condition passed - and the locker was an
+    ///      EIP-1167 proxy to nothing. It has 45 bytes of its own code, so
+    ///      Solidity's `extcodesize` check on the high-level call passes;
+    ///      DELEGATECALL to an empty address SUCCEEDS and returns nothing; and
+    ///      `initialize` and `bindPosition` both return nothing, so no return
+    ///      value's absence could be noticed. The entire locked supply, and the LP
+    ///      fee stream that is half this line's revenue, was permanently
+    ///      unreachable by anyone.
+    ///
+    ///      RED-FIRST: against the pre-remediation constructor this
+    ///      `expectRevert` never fires and `launch` returns a token address.
+    function test_F5_aCodelessLockerImplIsRefusedAtConstruction() public {
         address empty = address(0xDEADBEEF01);
         assertEq(empty.code.length, 0, "fixture address unexpectedly has code");
 
-        ArgusV4HookedPortal p = _portalWithImpls(
-            address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, ArgusUnits.USDC, cfgReg)),
-            empty,
-            address(new ArgusV4HookedSplitter())
-        );
-
-        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
-        bytes32 hs = _mineHookOn(p, creator, s, 500);
-
-        vm.prank(creator);
-        address t = p.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
-
-        Launched memory L = _readLaunch(p, t);
-
-        // THE LAUNCH SUCCEEDED. Every one of the Portal's own post-conditions
-        // holds: the position exists, the locker owns it, the supply is anchored.
-        assertEq(IERC20(t).totalSupply(), SUPPLY, "supply anchor");
-        assertGt(L.positionId, 0, "no position");
-        assertEq(p.positionManager().ownerOf(L.positionId), L.locker, "position not delivered to the locker");
-
-        // AND THE LOCKER IS A PROXY TO NOTHING. It has code (the 45-byte ERC-1167
-        // stub) so nothing the Portal does can see the difference, and every call
-        // into it returns empty.
-        assertGt(L.locker.code.length, 0, "the clone has no code at all");
-        (bool ok, bytes memory ret) = L.locker.call(abi.encodeWithSignature("positionId()"));
-        assertTrue(ok, "the call to the dead locker reverted");
-        assertEq(ret.length, 0, "CONTROL: a live locker would have returned 32 bytes");
+        (address ti,, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, empty, si, ArgusUnits.USDC, 1_000);
     }
 
-    /// @notice F-5 control. THE SAME LAUNCH ON A REAL LOCKER IMPL ANSWERS.
-    function test_F5_control_aRealLockerImplAnswersTheSameCall() public {
+    /// @notice F-5, second of three. A CODELESS `splitterImpl` IS REFUSED.
+    /// @dev Measured before the fix: the launch succeeded and every tax the hook
+    ///      would ever take was delivered to a contract that could not distribute
+    ///      it. Its own control - `treasuryBps()` returning 0 bytes where a live
+    ///      splitter returns 32 - is what proved the clone was dead rather than
+    ///      merely unusual.
+    ///
+    ///      🔴 A SEPARATE CONTROL, NOT ONE OF THREE ARMS OF THE SAME ONE. Only
+    ///      `splitterImpl` is codeless here; the other two are real. A single
+    ///      test with all three empty would pass on a constructor that checked
+    ///      any one of them.
+    function test_F5b_aCodelessSplitterImplIsRefusedAtConstruction() public {
+        address empty = address(0xDEADBEEF02);
+        assertEq(empty.code.length, 0, "fixture address unexpectedly has code");
+
+        (address ti, address li,) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(ti, li, empty, ArgusUnits.USDC, 1_000);
+    }
+
+    /// @notice F-5, third of three. A CODELESS `tokenImpl` IS REFUSED AT
+    ///         CONSTRUCTION RATHER THAN BY ACCIDENT AT MINT TIME.
+    ///
+    /// @dev This row was already LOUD before the fix, and the audit was careful
+    ///      to say WHY: not because anything checked the implementation, but
+    ///      because `_mintCurve` happens to read `balanceOf` back and empty
+    ///      returndata cannot be ABI-decoded. It reverted deep inside `launch`,
+    ///      unnamed, after four contracts had been deployed - and it would stop
+    ///      being loud the day that read moved. It is now refused by name, before
+    ///      anything exists.
+    function test_F5c_aCodelessTokenImplIsRefusedAtConstruction() public {
+        address empty = address(0xDEADBEEF03);
+        assertEq(empty.code.length, 0, "fixture address unexpectedly has code");
+
+        (, address li, address si) = _impls();
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _newPortal(empty, li, si, ArgusUnits.USDC, 1_000);
+    }
+
+    /// @notice F-5 control. ALL THREE REAL, AND THE PORTAL CONSTRUCTS AND
+    ///         LAUNCHES.
+    /// @dev Three refusals above are equally consistent with a constructor that
+    ///      refuses every implementation set. This is the arm that makes them
+    ///      measurements: the same helper, the same arguments, real code in all
+    ///      three slots, and a launch that reaches a live locker.
+    function test_F5_control_allThreeRealImplsConstructAndLaunch() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launch(500);
+        ArgusV4HookedPortal p = _portalWithImpls(
+            address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, ArgusUnits.USDC, cfgReg)),
+            address(new ArgusV4HookedLocker()),
+            address(new ArgusV4HookedSplitter())
+        );
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        address t = p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+
+        Launched memory L = _readLaunch(p, t);
+        assertEq(IERC20(t).totalSupply(), SUPPLY, "supply anchor");
+        assertEq(p.positionManager().ownerOf(L.positionId), L.locker, "position not delivered to the locker");
+
+        // AND THE LOCKER IS ALIVE - the probe that told a live locker from a dead
+        // one in the pre-fix measurement, now run on the shipped path.
         (bool ok, bytes memory ret) = L.locker.call(abi.encodeWithSignature("positionId()"));
         assertTrue(ok, "the call reverted");
         assertEq(ret.length, 32, "a real locker did not return a word");
         assertEq(abi.decode(ret, (uint256)), L.positionId, "the real locker bound the wrong position");
     }
 
-    /// @notice F-5, THIRD ROW OF THE MATRIX, MEASURED RATHER THAN REASONED.
-    ///         A CODELESS `tokenImpl` IS THE ONE OF THE THREE THAT IS *LOUD*.
-    /// @dev The clone accepts `initialize` silently like the others, but the
-    ///      Portal then reads `IERC20(token).balanceOf(address(this))`, and a
-    ///      call returning EMPTY returndata cannot be ABI-decoded as a uint256.
-    ///      So this one reverts. The row is loud for a reason that has nothing
-    ///      to do with a check the Portal makes - it is loud because it happens
-    ///      to read a value back, and the locker and splitter never do.
-    function test_F5c_aCodelessTokenImplIsTheOneThatDoesRevert() public {
-        _setMode(RewardMode.NONE, 0);
-        address empty = address(0xDEADBEEF03);
-        ArgusV4HookedPortal p = _portalWithImpls(
-            empty, address(new ArgusV4HookedLocker()), address(new ArgusV4HookedSplitter())
-        );
-        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
-        bytes32 hs = _mineHookOn(p, creator, s, 500);
-
-        vm.prank(creator);
-        vm.expectRevert();
-        p.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
-    }
-
-    /// @notice F-5, second instance. A CODELESS `splitterImpl` ALSO LAUNCHES.
-    /// @dev Every tax this token ever charges is then paid to a contract that
-    ///      cannot distribute it, forever.
-    function test_F5b_aCodelessSplitterImplLaunchesCleanly() public {
-        _setMode(RewardMode.NONE, 0);
-        address empty = address(0xDEADBEEF02);
+    /// @notice F-5. AN ADDRESS WITH CODE IS ACCEPTED - THE CHECK IS `code.length`
+    ///         AND NOT AN ALLOWLIST.
+    /// @dev Stated because the fix must not be read as more than it is. The
+    ///      constructor's natspec already concedes it cannot verify an
+    ///      implementation's honesty; what it can now verify is that there is one
+    ///      at all. A wrong-but-live locker still passes, and only the
+    ///      cross-check on `tokenImpl.quoteAsset()` (F-3) says anything at all
+    ///      about what an implementation IS.
+    function test_F5d_theCheckIsCodePresenceNotIdentity() public {
+        // A contract that is emphatically not a locker, but has code.
+        address notALocker = address(new WrongQuote());
         ArgusV4HookedPortal p = _portalWithImpls(
             address(new ArgusV4LaunchToken(address(trackerImpl), ArcV4.POOL_MANAGER, ArgusUnits.USDC, cfgReg)),
-            address(new ArgusV4HookedLocker()),
-            empty
+            notALocker,
+            address(new ArgusV4HookedSplitter())
         );
-        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
-        bytes32 hs = _mineHookOn(p, creator, s, 500);
-
-        vm.prank(creator);
-        address t = p.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
-        Launched memory L = _readLaunch(p, t);
-
-        assertEq(IERC20(t).totalSupply(), SUPPLY, "supply anchor");
-        (bool ok, bytes memory ret) = L.splitter.call(abi.encodeWithSignature("treasuryBps()"));
-        assertTrue(ok, "the call to the dead splitter reverted");
-        assertEq(ret.length, 0, "CONTROL: a live splitter would have returned a word");
+        assertEq(p.lockerImpl(), notALocker, "a live-but-wrong impl was refused");
     }
 }
 
@@ -556,16 +889,16 @@ contract AuditHookedPortalRefusalTest is AuditBase {
         (bytes32 hs,,) = _mineHook(creator, s, 901);
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.TaxTooHigh.selector);
-        portal.launch(_params(901, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+        portal.launch(_params(901, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
 
         (bytes32 hs2,,) = _mineHook(creator, s, 900);
         vm.prank(creator);
-        portal.launch(_params(900, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs2);
+        portal.launch(_params(900, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs2);
     }
 
     function test_E2_zeroTaxIsLegalAndMeansNoTax() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(0, [uint16(3000), 2000, 3000, 2000], true);
+        Launched memory L = _launchWith(0, [uint16(3000), 2000, 0, 5000], true);
         assertEq(portal.totalFeeBpsOf(L.token), 100, "a zero-tax launch does not total the 1% LP fee alone");
     }
 
@@ -575,7 +908,7 @@ contract AuditHookedPortalRefusalTest is AuditBase {
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.InvalidAllocation.selector);
-        portal.launch(_params(500, [uint16(3000), 2000, 3000, 1999]), _meta(), s, hs);
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 4999]), _meta(), s, hs);
     }
 
     /// @notice E4. THE PORTAL IS ONE STATE-CHANGING FUNCTION AND NO AUTHORITY.
@@ -677,5 +1010,530 @@ contract AuditHookedPortalMiningTest is AuditBase {
         console2.log("EIP-170 headroom   ", 24_576 - portalSize);
         assertLt(portalSize, 24_576, "the Portal already exceeds EIP-170");
         assertGt(portalSize, 20_000, "CONTROL: the size probe is not reading the Portal");
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+    H - F-10. THE REFUSALS THAT HAD NEVER BEEN RED.
+
+    The audit found 3 of the Portal's 18 named errors exercised by the build's
+    own tests. The four position checks were in the unexercised column, and
+    `_verifyPosition`'s own natspec calls itself "THE CHECK THE LOCKER CANNOT
+    MAKE" - on this line `PositionPoolMismatch` is the ONLY check anywhere that
+    the position landed behind THIS launch's hook, because the hook is the fifth
+    field of the key it hashes.
+
+    Each of the four is driven from a `Built` that a REAL launch produced, with
+    exactly ONE field perturbed. The control is the same struct unperturbed.
+//////////////////////////////////////////////////////////////////////////*/
+contract AuditHookedPortalRefusalReachTest is AuditBase {
+    ArgusV4HookedPortalHarness internal h;
+
+    function setUp() public {
+        _fork();
+        (address ti, address li, address si) = _impls();
+        h = new ArgusV4HookedPortalHarness(
+            IV4PoolManager(ArcV4.POOL_MANAGER),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(ArcV4.STATE_VIEW),
+            ti,
+            li,
+            si,
+            ArgusUnits.USDC,
+            treasury,
+            1_000
+        );
+    }
+
+    /// @dev A real launch through the harness, read back into the struct
+    ///      `_verifyPosition` consumes. Every field here is a fact the chain
+    ///      produced, not a fixture.
+    function _built() internal returns (ArgusV4HookedPortal.Built memory b) {
+        bytes32 s = _saltForOn(h, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(h, creator, s, 500);
+        vm.prank(creator);
+        address t = h.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+
+        Launched memory L = _readLaunch(h, t);
+        b.token = L.token;
+        b.locker = L.locker;
+        b.hook = L.hook;
+        b.splitter = L.splitter;
+        b.positionId = L.positionId;
+        b.tickStart = L.tickStart;
+        b.tokenIsToken0 = L.tokenIsToken0;
+        b.supply = SUPPLY;
+        b.liquidity = IV4PositionManagerPad(ArcV4.POSITION_MANAGER).getPositionLiquidity(L.positionId);
+    }
+
+    /// @notice F-10 CONTROL, and it comes first on purpose. THE UNPERTURBED
+    ///         STRUCT PASSES ALL FOUR CHECKS.
+    /// @dev Without this every refusal below is equally consistent with
+    ///      `verifyPosition` reverting on everything.
+    function test_H0_control_theRealPositionPassesEveryCheck() public {
+        ArgusV4HookedPortal.Built memory b = _built();
+        h.verifyPosition(b);
+        assertGt(b.liquidity, 0, "fixture: the launch minted no liquidity");
+        assertEq(
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER).ownerOf(b.positionId),
+            b.locker,
+            "fixture: the position is not with the locker"
+        );
+    }
+
+    /// @notice F-10. `PositionNotDelivered` FIRES.
+    /// @dev The first check: the position must be owned by the locker this
+    ///      launch deployed. Perturbed by naming a different locker.
+    function test_H1_positionNotDelivered() public {
+        ArgusV4HookedPortal.Built memory b = _built();
+        b.locker = address(0xBEEF);
+        vm.expectRevert(ArgusV4HookedPortal.PositionNotDelivered.selector);
+        h.verifyPosition(b);
+    }
+
+    /// @notice F-10. `PositionPoolMismatch` FIRES, AND IT FIRES ON THE HOOK.
+    ///
+    /// @dev 🔴 THE ONE THAT MATTERS MOST ON THIS LINE. The check hashes the full
+    ///      five-field `PoolKey` read back off the PositionManager and compares it
+    ///      with `poolIdFor(token, hook)`. The fifth field IS the hook, so this is
+    ///      the only assertion anywhere that the position landed behind THIS
+    ///      launch's hook rather than behind none or behind another - and it is
+    ///      perturbed HERE by moving the hook and nothing else.
+    function test_H2_positionPoolMismatchFiresOnAWrongHook() public {
+        ArgusV4HookedPortal.Built memory b = _built();
+        address realHook = b.hook;
+        b.hook = address(0x2044); // a different address, same low bits
+        assertTrue(b.hook != realHook, "fixture: the hook did not move");
+        vm.expectRevert(ArgusV4HookedPortal.PositionPoolMismatch.selector);
+        h.verifyPosition(b);
+    }
+
+    /// @notice F-10. `PositionPoolMismatch` ALSO FIRES ON A WRONG TOKEN.
+    /// @dev The other half of the key that this launch controls. Two
+    ///      perturbations of the same check, because a check that only ever saw
+    ///      one of its inputs move is half-measured.
+    function test_H2b_positionPoolMismatchFiresOnAWrongToken() public {
+        ArgusV4HookedPortal.Built memory b = _built();
+        b.token = address(0xCAFE);
+        vm.expectRevert(ArgusV4HookedPortal.PositionPoolMismatch.selector);
+        h.verifyPosition(b);
+    }
+
+    /// @notice F-10. `PositionRangeMismatch` FIRES.
+    /// @dev The range is re-derived from `tickStart` and `tokenIsToken0` rather
+    ///      than from the mint arguments, so moving `tickStart` by one spacing
+    ///      moves what the check expects and nothing else.
+    function test_H3_positionRangeMismatch() public {
+        ArgusV4HookedPortal.Built memory b = _built();
+        b.tickStart = b.tickStart + 200;
+        vm.expectRevert(ArgusV4HookedPortal.PositionRangeMismatch.selector);
+        h.verifyPosition(b);
+    }
+
+    /// @notice F-10. `PositionLiquidityMismatch` FIRES.
+    /// @dev The last check, and the only one that reads a quantity rather than
+    ///      an identity.
+    function test_H4_positionLiquidityMismatch() public {
+        ArgusV4HookedPortal.Built memory b = _built();
+        b.liquidity = b.liquidity - 1;
+        vm.expectRevert(ArgusV4HookedPortal.PositionLiquidityMismatch.selector);
+        h.verifyPosition(b);
+    }
+
+    /// @notice F-6, REMEDIATED. `HookSaltInvalid` IS NOW REACHABLE, AND IT FIRES.
+    ///
+    /// @dev THE AUDIT'S FINDING: with the shipped hook this refusal has n = 0.
+    ///      The hook's own constructor asserts its address first, so a mis-mined
+    ///      salt reverts inside the CREATE2, `deployed` comes back `address(0)`,
+    ///      and the caller always sees `HookDeployFailed`. The Portal's second,
+    ///      independent re-read of the mask could never be the error anyone saw.
+    ///
+    ///      It is kept - the natspec's reason is real: it catches a hook whose
+    ///      constructor no longer performs its own check. So the remediation is
+    ///      to MAKE THAT HOOK and prove the refusal works, rather than to delete
+    ///      a defence or to leave a declared error nothing can raise.
+    ///      `_hookInitCode` is now `internal virtual` for this one purpose, at a
+    ///      measured cost of ZERO runtime bytes.
+    function test_H5_hookSaltInvalidFiresAgainstAHookThatDoesNotCheckItself() public {
+        (address ti, address li, address si) = _impls();
+        ArgusV4HookedPortalUncheckedHookHarness u = new ArgusV4HookedPortalUncheckedHookHarness(
+            IV4PoolManager(ArcV4.POOL_MANAGER),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(ArcV4.STATE_VIEW),
+            ti,
+            li,
+            si,
+            ArgusUnits.USDC,
+            treasury,
+            1_000
+        );
+
+        bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
+
+        // A salt PROVEN off-target through the Portal's own view, which routes
+        // through the overridden init code, so this is the address that will
+        // really be produced.
+        bytes32 bad = bytes32(uint256(0xBADBAD));
+        (address predicted, uint160 mask, bool valid) = u.predictHook(creator, s, bad, 500);
+        assertFalse(valid, "fixture: the salt is not actually off-target");
+        assertTrue(mask != ArgusV4HookFlags.REQUIRED, "fixture: the mask matches REQUIRED");
+
+        vm.prank(creator);
+        vm.expectRevert(
+            abi.encodeWithSelector(ArgusV4HookedPortal.HookSaltInvalid.selector, predicted, mask)
+        );
+        u.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, bad);
+    }
+
+    /// @notice F-6 control. THE SAME HARNESS, A SALT THAT IS ON TARGET, AND THE
+    ///         SECOND REFUSAL DOES NOT FIRE.
+    /// @dev Without this, the refusal above is equally consistent with the
+    ///      harness being unable to launch at all. It proves the Portal is
+    ///      refusing the SALT and not the substituted hook.
+    function test_H5_control_anOnTargetSaltPassesTheMaskCheck() public {
+        (address ti, address li, address si) = _impls();
+        ArgusV4HookedPortalUncheckedHookHarness u = new ArgusV4HookedPortalUncheckedHookHarness(
+            IV4PoolManager(ArcV4.POOL_MANAGER),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(ArcV4.STATE_VIEW),
+            ti,
+            li,
+            si,
+            ArgusUnits.USDC,
+            treasury,
+            1_000
+        );
+
+        bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
+        bytes32 good = _mineHookOn(u, creator, s, 500);
+        (address predicted, uint160 mask, bool valid) = u.predictHook(creator, s, good, 500);
+        assertTrue(valid, "the miner did not find an on-target salt for the substituted hook");
+        assertTrue(predicted != address(0), "the view named no address");
+        assertEq(uint256(mask), uint256(ArgusV4HookFlags.REQUIRED), "the on-target mask is not REQUIRED");
+
+        // It gets PAST `HookSaltInvalid` - the mask is right - and dies later,
+        // because a hook with no `beforeInitialize` cannot open this pool. The
+        // point is which error it is NOT.
+        //
+        // Note there is no post-hoc `predicted.code.length` assertion here: the
+        // launch reverts, so the CREATE2 is rolled back with everything else, and
+        // an assertion about the deployed hook AFTER the revert would be
+        // asserting on state that no longer exists. It read `0 <= 0` on the first
+        // run of this test and was removed rather than weakened.
+        vm.prank(creator);
+        try u.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, good) returns (address) {
+            revert("a hook with no callbacks should not have produced a pool");
+        } catch (bytes memory err) {
+            assertTrue(err.length >= 4, "the launch reverted with no reason at all");
+            assertTrue(
+                bytes4(err) != ArgusV4HookedPortal.HookSaltInvalid.selector,
+                "an ON-TARGET salt was refused by the mask check"
+            );
+            assertTrue(
+                bytes4(err) != ArgusV4HookedPortal.HookDeployFailed.selector,
+                "CONTROL: the CREATE2 itself failed, so the mask check was never reached"
+            );
+        }
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+    I - F-10, CONTINUED. THE REFUSALS REACHABLE FROM THE LAUNCH'S OWN
+        ARGUMENTS, AND THE ONE REACHABLE ONLY THROUGH A DISHONEST TOKEN.
+
+    Every input below was FOUND, not guessed: the tick and liquidity bounds
+    were derived offline against this contract's own arithmetic and then
+    confirmed on chain, and the values are recorded here so the search does not
+    have to be repeated.
+//////////////////////////////////////////////////////////////////////////*/
+contract AuditHookedPortalInputRefusalTest is AuditBase {
+    function setUp() public {
+        _fork();
+        _setMode(RewardMode.NONE, 0);
+    }
+
+    function _launchRaw(uint256 supply, uint256 fdv, bool tokenIs0) internal {
+        bytes32 s = _saltFor(creator, tokenIs0);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        portal.launch(_paramsFull(supply, fdv, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+    }
+
+    /// @notice F-10. `SupplyTooLarge` FIRES.
+    /// @dev The bound is `int128`, not `uint128`: v4 carries a mint's amounts in
+    ///      a `BalanceDelta`, which is two `int128`s.
+    function test_I1_supplyTooLarge() public {
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.SupplyTooLarge.selector);
+        portal.launch(
+            _paramsFull(uint256(uint128(type(int128).max)) + 1, FDV, 500, [uint16(3000), 2000, 0, 5000]),
+            _meta(),
+            s,
+            hs
+        );
+    }
+
+    /// @notice F-10 control. ONE LESS THAN THE BOUND LAUNCHES... or refuses for a
+    ///         DIFFERENT, named reason.
+    /// @dev The bound must be exactly where it says it is. `int128.max` itself
+    ///      passes `SupplyTooLarge` - it is refused later, by the price guard,
+    ///      which is a different error and therefore proof the ceiling is at
+    ///      `int128.max` and not below it.
+    function test_I1_control_theBoundIsExactlyInt128Max() public {
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.PriceOutOfRange.selector);
+        portal.launch(
+            _paramsFull(uint256(uint128(type(int128).max)), 1, 500, [uint16(3000), 2000, 0, 5000]),
+            _meta(),
+            s,
+            hs
+        );
+    }
+
+    /// @notice F-10. `PriceOutOfRange` FIRES, AT THE RATIO GUARD.
+    /// @dev `amount1 / amount0 >= 2**128`. The 17 comment lines F-7 restored to
+    ///      `_sqrtPriceX96FromFdv` are about this exact line.
+    function test_I2_priceOutOfRange() public {
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.PriceOutOfRange.selector);
+        portal.launch(_paramsFull(1, 1e60, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+    }
+
+    /// @notice F-10. `TickRangeInvalid` FIRES - AND IT TOOK A DERIVATION TO GET
+    ///         THERE.
+    ///
+    /// @dev 🔴 THE FIRST GRID SEARCH SAID THIS REFUSAL WAS UNREACHABLE. A sweep
+    ///      of 120 supplies x 180 FDVs x both orientations put the highest
+    ///      reachable aligned tick at 887,000 - 200 short of `MAX_USABLE_TICK` -
+    ///      and the honest-looking conclusion was "bounded away by
+    ///      `SupplyTooLarge` and the ratio guard". THE GRID WAS TOO COARSE. It
+    ///      only carried mantissas 1/2/3/5/7/9, and the band that reaches the
+    ///      boundary is about 1.4% wide in FDV.
+    ///
+    ///      Re-derived against this contract's own integer arithmetic - `mulDiv`,
+    ///      floored `sqrt`, `<< 32`, then `_alignToSpacing` - the first FDV whose
+    ///      aligned tick reaches 887,200 at `supply = 1` is the number below, and
+    ///      the raw tick it comes from is 887,104.3, which rounds UP into the
+    ///      refusal. Confirmed on chain.
+    ///
+    ///      Recorded because "I searched and found nothing" is a statement about
+    ///      the search.
+    function test_I3_tickRangeInvalid() public {
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.TickRangeInvalid.selector);
+        portal.launch(
+            _paramsFull(1, 334_600_000_000_000_011_050_620_075_186_302_484_480, 500, [uint16(3000), 2000, 0, 5000]),
+            _meta(),
+            s,
+            hs
+        );
+    }
+
+    /// @notice F-10. `LiquidityOverflow` FIRES.
+    /// @dev Just inside the tick boundary above, the range `sqrtUpper - sqrtLower`
+    ///      is small enough that the whole supply's liquidity passes
+    ///      `uint128.max`. Same neighbourhood as `TickRangeInvalid`, different
+    ///      guard, and the two are distinguished by which error comes out.
+    function test_I4_liquidityOverflow() public {
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.LiquidityOverflow.selector);
+        portal.launch(
+            _paramsFull(
+                1e30, 330_000_000_000_000_000_000_000_000_000_000_000_000 * 1e30, 500, [uint16(3000), 2000, 0, 5000]
+            ),
+            _meta(),
+            s,
+            hs
+        );
+    }
+
+    /// @notice F-10 control. THE FIXTURE'S ORDINARY NUMBERS STILL LAUNCH.
+    /// @dev Five refusals above, all from `_paramsFull`. Without this they are
+    ///      equally consistent with `_paramsFull` being broken.
+    function test_I5_control_theOrdinarySupplyAndFdvStillLaunch() public {
+        _launchRaw(SUPPLY, FDV, true);
+    }
+
+    /// @notice F-10. `SupplyNotAnchored` FIRES, AGAINST A LIVE-BUT-DISHONEST
+    ///         `tokenImpl`.
+    ///
+    /// @dev 🔴 THIS IS THE TEST THAT SHOWS WHAT F-5's FIX DOES *NOT* BUY. The
+    ///      implementation here has code, answers `quoteAsset()` with the right
+    ///      address, and implements the frozen eight-argument seam - so it passes
+    ///      every constructor check this remediation added. It simply mints 10%
+    ///      more than it was told to, to an address of its own.
+    ///
+    ///      The anchor catches it. That is the whole reason the anchor is a
+    ///      SELF-CONSISTENCY check rather than an honesty check, and it is the
+    ///      one refusal on this contract that defends against the argument the
+    ///      constructor cannot verify.
+    function test_I6_supplyNotAnchoredAgainstADishonestTokenImpl() public {
+        DishonestTokenImpl impl = new DishonestTokenImpl(1);
+        assertEq(impl.quoteAsset(), ArgusUnits.USDC, "fixture: the mock would fail the F-3 cross-check");
+
+        (, address li, address si) = _impls();
+        ArgusV4HookedPortal p = _newPortal(address(impl), li, si, ArgusUnits.USDC, 1_000);
+
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.SupplyNotAnchored.selector);
+        p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+    }
+
+    /// @notice F-10 control. THE SAME MOCK, HONEST, REACHES THE ANCHOR AND PASSES
+    ///         IT.
+    /// @dev Without this, the refusal above is equally consistent with the mock
+    ///      being unusable as a token at all - which, for a hand-written ERC-20
+    ///      driven through Permit2 and a real v4 mint, is the likelier
+    ///      explanation. It has to get all the way to the anchor and past it.
+    function test_I6_control_theSameMockHonestLaunches() public {
+        DishonestTokenImpl impl = new DishonestTokenImpl(0);
+        assertEq(impl.mode(), 0, "fixture: the control mock is not honest");
+
+        (, address li, address si) = _impls();
+        ArgusV4HookedPortal p = _newPortal(address(impl), li, si, ArgusUnits.USDC, 1_000);
+
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        address t = p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        assertEq(IERC20(t).totalSupply(), SUPPLY, "the honest mock did not anchor");
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+    J - F-10, THE LAST THREE. Refusals that cannot be reached from any
+        argument a caller controls, because each one guards against a
+        DEPENDENCY misbehaving rather than against an input.
+//////////////////////////////////////////////////////////////////////////*/
+contract AuditHookedPortalDependencyRefusalTest is AuditBase {
+    function setUp() public {
+        _fork();
+        _setMode(RewardMode.NONE, 0);
+    }
+
+    /// @notice F-10. `PoolMispriced` FIRES AGAINST A PoolManager THAT OPENS THE
+    ///         POOL AT A DIFFERENT TICK THAN IT WAS ASKED FOR.
+    ///
+    /// @dev The check compares `poolManager.initialize(key, sqrtStart)`'s RETURN
+    ///      against the tick the Portal derived from the FDV. Against Arc's real
+    ///      PoolManager the two agree by construction, so the only way to see this
+    ///      refusal is a PoolManager that disagrees - which is exactly the
+    ///      condition it exists for.
+    ///
+    ///      The mock is one function. The launch dies inside `_openPool`, before
+    ///      any position exists, so nothing downstream is being measured against a
+    ///      mock. The constructor's `stateView.poolManager() == poolManager`
+    ///      cross-check is satisfied by pointing the mock StateView at the mock
+    ///      PoolManager, which is the cross-check doing its job rather than being
+    ///      evaded.
+    function test_J1_poolMispricedAgainstALyingPoolManager() public {
+        LyingPoolManager pm = new LyingPoolManager(1);
+        PointerStateView sv = new PointerStateView(address(pm));
+        (address ti, address li, address si) = _impls();
+
+        ArgusV4HookedPortal p = new ArgusV4HookedPortal(
+            IV4PoolManager(address(pm)),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(address(sv)),
+            ti,
+            li,
+            si,
+            ArgusUnits.USDC,
+            treasury,
+            1_000
+        );
+
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.PoolMispriced.selector);
+        p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+    }
+
+    /// @notice F-10 control. THE SAME MOCK WITH ZERO SKEW GETS PAST THE CHECK.
+    /// @dev Without this the refusal above is equally consistent with the mock
+    ///      PoolManager being unusable for any launch at all - which, given it
+    ///      implements one function, is the likelier explanation. With `skew = 0`
+    ///      the tick agrees, `PoolMispriced` does NOT fire, and the launch dies
+    ///      later and elsewhere.
+    function test_J1_control_zeroSkewPassesTheTickCheck() public {
+        LyingPoolManager pm = new LyingPoolManager(0);
+        PointerStateView sv = new PointerStateView(address(pm));
+        (address ti, address li, address si) = _impls();
+
+        ArgusV4HookedPortal p = new ArgusV4HookedPortal(
+            IV4PoolManager(address(pm)),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(address(sv)),
+            ti,
+            li,
+            si,
+            ArgusUnits.USDC,
+            treasury,
+            1_000
+        );
+
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        try p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs) returns (address) {
+            revert("a one-function PoolManager should not have produced a position");
+        } catch (bytes memory err) {
+            assertTrue(err.length >= 4, "reverted with no reason");
+            assertTrue(
+                bytes4(err) != ArgusV4HookedPortal.PoolMispriced.selector,
+                "an AGREEING PoolManager was still called mispriced"
+            );
+        }
+    }
+
+    /// @notice F-10. `SeedFailed`'s UNDER-DELIVERY BRANCH IS SHADOWED BY UNISWAP,
+    ///         AND HERE IS WHAT FIRES INSTEAD.
+    ///
+    /// @dev 🔴 A MEASUREMENT OF AN UNREACHABILITY, NOT AN ASSERTION OF ONE. The
+    ///      branch reads `tokenUsed < supply - supply/1000`, i.e. the Portal still
+    ///      holds more than 0.1% of the supply after the mint. Reaching it needs a
+    ///      token that reports success while moving less than it was told to - so
+    ///      this mock moves 90%.
+    ///
+    ///      It never gets to the Portal's check. v4 settles by measuring its OWN
+    ///      balance change, so a short delivery leaves the currency delta unpaid
+    ///      and `modifyLiquidities` reverts first. The Portal's branch is
+    ///      therefore a second line behind Uniswap's own, which is a fine thing
+    ///      for it to be - it is simply not a refusal any caller can produce.
+    ///
+    ///      The test asserts the launch is REFUSED and that the refusal is not
+    ///      `SeedFailed`, which is the honest form of this claim: it records where
+    ///      the boundary actually is instead of leaving the branch untouched and
+    ///      unexplained.
+    function test_J2_seedFailedIsShadowedByUniswapsOwnSettlement() public {
+        DishonestTokenImpl impl = new DishonestTokenImpl(2);
+        (, address li, address si) = _impls();
+        ArgusV4HookedPortal p = _newPortal(address(impl), li, si, ArgusUnits.USDC, 1_000);
+
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        try p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs) returns (address) {
+            revert("a token that delivers 90% must not produce a launch");
+        } catch (bytes memory err) {
+            assertTrue(err.length >= 4, "reverted with no reason");
+            assertTrue(
+                bytes4(err) != ArgusV4HookedPortal.SeedFailed.selector,
+                "SeedFailed IS reachable after all - promote this to a direct assertion"
+            );
+        }
     }
 }

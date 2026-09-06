@@ -1,6 +1,11 @@
 # Foundry build output
 out/
 cache/
+# The mutation harness compiles into its own artifact and cache directories so a
+# killed run cannot leave a poisoned artifact where the ordinary suite reads one.
+# See tools/hooked-line/prove-hooked-mutants.mjs (I-1).
+out-mutants/
+cache-mutants/
 broadcast/
 
 # Dependencies. Installed with --no-git (plain directories, not submodules), so
