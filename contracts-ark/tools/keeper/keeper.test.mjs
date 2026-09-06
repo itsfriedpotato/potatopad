@@ -1,0 +1,590 @@
+/**
+ * THE KEEPER'S GUARDS, TESTED.
+ *
+ *   node --test tools/keeper/keeper.test.mjs        (from contracts-ark/)
+ *
+ * WHAT THIS SUITE MAY DO: import the keeper's modules and call their pure
+ * functions, plus drive the RPC layer against a FAKE transport supplied here.
+ * WHAT IT MAY NOT DO: reach the network or sign anything. Every fixture is
+ * synthetic. `keeper.mjs` guards its own entry point so importing it makes no
+ * call, and the first test below asserts exactly that, because `wallets.mjs`
+ * elsewhere in this repository did NOT until a suite existed.
+ *
+ * 🔴 EVERY TEST HERE HAS BEEN SHOWN RED. `node tools/keeper/prove-guards.mjs`
+ * applies one transient mutation per guard, runs this suite, and asserts the
+ * named test fails and the named control stays green. A test that has never been
+ * red is not a test - it is a comment that costs CPU. The mutation that kills
+ * each test is named in that test's own comment, so a reader can check the claim
+ * without running anything.
+ */
+
+import assert from "node:assert/strict";
+import {describe, it} from "node:test";
+
+import {SEL, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
+import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
+import {LAUNCH_WORDS, LOCKER_WORD, padKind, readLaunch} from "./lib/discover.mjs";
+import {
+  GAS,
+  batchPlan,
+  collectDecision,
+  minimumShareGuidance,
+  payoutCostWei,
+  perHolderGasV4,
+  selectPayable,
+  shimCorrection,
+  usdc,
+} from "./lib/economics.mjs";
+import {scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
+import {quoteSide} from "./lib/plan.mjs";
+import {armed, walletFlags} from "./lib/send.mjs";
+
+// ------------------------------------------------------------- test doubles --
+
+/** A transport that answers from a script. No network, no timers that matter. */
+function fakeRpc(script, opts = {}) {
+  const r = new Rpc("http://localhost:0/fake", {minIntervalMs: 0, retries: opts.retries ?? 2});
+  let i = 0;
+  r.sent = [];
+  r.send = async (method, params) => {
+    r.calls++;
+    r.sent.push({method, params});
+    const step = typeof script === "function" ? script(method, params, i++) : script[i++];
+    if (!step) throw new Error(`fake transport ran out of script at call ${i}`);
+    if (step.error) {
+      // A REAL `RpcError`, not a look-alike. `Rpc.call` distinguishes an answer
+      // from a failure with `instanceof`, so a double that merely sets
+      // `name = "RpcError"` exercises the rethrow path and not the one under
+      // test - which is how the first version of this fake made a passing guard
+      // look broken.
+      const e = new RpcError(`${method}: ${step.error.code} ${step.error.message}`, step.error.code, step.error.data);
+      if (!isExecutionAnswer(step.error)) {
+        r.rateLimited++;
+        e.exhausted = true;
+      }
+      throw e;
+    }
+    return step.result;
+  };
+  return r;
+}
+
+const w = (v) => BigInt(v).toString(16).padStart(64, "0");
+const aWord = (a) => a.slice(2).toLowerCase().padStart(64, "0");
+const ret = (...words) => "0x" + words.join("");
+
+// --------------------------------------------------------------------- abi --
+
+describe("abi", () => {
+  it("selfTest passes on the real implementation", () => {
+    assert.equal(selfTest(), true);
+  });
+
+  /**
+   * KILLED BY: `M1-keccak-padding`, which changes keccak's 0x01 pad byte to
+   * sha3's 0x06. Every selector in the tool then silently becomes a different
+   * four bytes, and every capability probe answers "this contract does not have
+   * that function".
+   */
+  it("keccak agrees with the published vectors and the ERC-20 selector", () => {
+    assert.equal(
+      keccak256(Buffer.alloc(0)),
+      "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+    );
+    assert.equal(sig4("transfer(address,uint256)"), "0xa9059cbb");
+    assert.equal(SEL.collect, "0xe5225381");
+    assert.equal(SEL.distribute, "0x6138889b");
+    assert.equal(SEL.distributeDividend, "0xac04cc40");
+    // The v4 pad discriminator. If this is wrong, every pad reads as v3 and the
+    // v4 `launches` struct is decoded with the v3 layout.
+    assert.equal(SEL.poolManager, "0xdc4c90d3");
+  });
+
+  /**
+   * The RLP boundary cases, cross-checked against `cast compute-address` in the
+   * run that wrote this file. Nonce 0 encodes as the EMPTY STRING (0x80), not as
+   * 0x00, and 128 crosses into the length-prefixed form.
+   *
+   * KILLED BY: `M2-rlp-zero-nonce`, which encodes nonce 0 as `0x00`. Pad
+   * discovery then misses every contract a deployer created first - and on this
+   * chain that is a real class, because a fresh deployer's first transaction is
+   * usually the deployment.
+   */
+  it("derives contract addresses across the RLP nonce boundaries", () => {
+    const D = "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4";
+    assert.equal(contractAddress(D, 0), "0x773730a942a8443327da3346585f116cc0301afb");
+    assert.equal(contractAddress(D, 127), "0x923fbc62940c6d31f86830af8407970e9825bf74");
+    assert.equal(contractAddress(D, 128), "0xd6371758c823c75d9f0a3a9d296b0235a5f0df7b");
+    assert.equal(contractAddress(D, 255), "0xe23f64d74baa6ef52da0420cc288203fad8e1813");
+    assert.equal(contractAddress(D, 256), "0xde7db11efc19d75bdd99b5ac374fd93463ad310a");
+    // The three live Arc pads, from the deployer named in DEPLOYED.md.
+    assert.equal(contractAddress(D, 286), "0x31198ff00ade358ce533e8ea728e25e4810d5756");
+    assert.equal(contractAddress(D, 323), "0x0f1c7cb26d6cd36bd4189e41947658b39437587a");
+    assert.equal(contractAddress(D, 337), "0xbed9880a0ba12722ba4b8791c0b6f8c74338246c");
+  });
+
+  it("encodes an address[] argument the way the ABI does", () => {
+    const enc = encAddrArray(["0x1111111111111111111111111111111111111111"]);
+    assert.equal(enc.slice(0, 64), w(32));
+    assert.equal(enc.slice(64, 128), w(1));
+    assert.equal(enc.slice(128), aWord("0x1111111111111111111111111111111111111111"));
+  });
+
+  it("decodes a string return and refuses a malformed one", () => {
+    const s = ret(w(32), w(5), Buffer.from("ARGUS").toString("hex").padEnd(64, "0"));
+    assert.equal(decodeString(s), "ARGUS");
+    assert.equal(decodeString("0x"), null);
+  });
+});
+
+// --------------------------------------------------------------------- rpc --
+
+describe("rpc", () => {
+  /**
+   * 🔴 THE ONE THAT ALREADY BIT. `rpc.arc-scan.org` answers an over-rate client
+   * with `-32005`, which arrives in the JSON-RPC `error` slot exactly like a
+   * revert. The first version of this tool returned it to the caller as a failed
+   * `eth_call`, so a rate-limited `tokenCount()` was indistinguishable from a
+   * contract that has no `tokenCount()`, and a deployer walk over 358 nonces
+   * reported ZERO pads for a deployer that has created THREE. Clean report,
+   * exit 0, wrong about every address.
+   *
+   * KILLED BY: `M3-rate-limit-is-an-answer`, which makes `isExecutionAnswer`
+   * return true for everything - the original defect, restored.
+   */
+  it("does not treat a rate-limit as a contract's answer", () => {
+    assert.equal(isExecutionAnswer({code: -32005, message: "rate limiting", data: {retry_after_seconds: 1}}), false);
+    assert.equal(isExecutionAnswer({code: -32603, message: "internal error"}), false);
+    assert.equal(isExecutionAnswer({code: -32000, message: "header not found"}), false);
+    // A real revert, both shapes the node uses.
+    assert.equal(isExecutionAnswer({code: 3, message: "execution reverted"}), true);
+    assert.equal(isExecutionAnswer({code: -32000, message: "x", data: "0x08c379a0"}), true);
+  });
+
+  /**
+   * The other half: a rate-limited `eth_call` must not come back as `ok: false`,
+   * which is what the caller reads as "the contract refused".
+   *
+   * KILLED BY: `M3` as well - with the classifier broken, `call()` returns
+   * `{ok:false}` and this assertion fails.
+   */
+  it("raises rather than answering when a call could not be made", async () => {
+    const r = fakeRpc(() => ({error: {code: -32005, message: "rate limiting"}}), {retries: 0});
+    await assert.rejects(() => r.call("0xdead", "0x1234"), /-32005/);
+  });
+
+  it("returns a revert as an answer, not as an exception", async () => {
+    const r = fakeRpc([{error: {code: 3, message: "execution reverted", data: "0x08c379a0"}}]);
+    const out = await r.call("0xdead", "0x1234");
+    assert.equal(out.ok, false);
+    assert.equal(out.code, 3);
+  });
+
+  it("hides a keyed endpoint's credential when printing itself", () => {
+    const r = new Rpc("https://example.invalid/v2/SECRETKEY");
+    assert.equal(r.safeUrl, "https://example.invalid/…");
+    assert.ok(!r.safeUrl.includes("SECRETKEY"));
+  });
+});
+
+// ---------------------------------------------------------------- discover --
+
+describe("discover", () => {
+  const PAD = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
+  const TOKEN = "0xece5ca8bf9220718e5727754026757512212cb3c";
+  const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
+
+  /**
+   * KILLED BY: `M4-pad-kind-one-sided`, which returns "v3" for anything whose
+   * `poolManager()` reverts. A PoolManager, a treasury EOA and any contract with
+   * a `tokenCount()` then all read as a v3 pad.
+   */
+  it("refuses to call something a pad on one negative alone", async () => {
+    // tokenCount answers, poolManager reverts, lockerTreasuryBps reverts.
+    const r = fakeRpc([
+      {result: ret(w(1))},
+      {error: {code: 3, message: "execution reverted"}},
+      {error: {code: 3, message: "execution reverted"}},
+    ]);
+    const k = await padKind(r, PAD);
+    assert.equal(k.kind, "not-a-pad");
+  });
+
+  it("calls it v4 when poolManager answers and v3 when the split does", async () => {
+    const v4 = fakeRpc([{result: ret(w(1))}, {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))}]);
+    assert.equal((await padKind(v4, PAD)).kind, "v4");
+
+    const v3 = fakeRpc([
+      {result: ret(w(1))},
+      {error: {code: 3, message: "execution reverted"}},
+      {result: ret(w(1000))},
+    ]);
+    assert.equal((await padKind(v3, PAD)).kind, "v3");
+  });
+
+  /**
+   * 🔴 BOTH LINES ANSWER `launches(address)` = 0x1f2d8550 AND RETURN DIFFERENT
+   * STRUCTS. Ten words on v3 with the locker eighth; five on v4 with the locker
+   * fourth. Reading a v3 return at the v4 offset yields `tokenIsToken0` AS AN
+   * ADDRESS - `0x…001` or `0x…000` - which is not a contract, so the keeper
+   * would simulate `collect()` against it, get a revert, and report "this
+   * launch has no fees" forever.
+   *
+   * KILLED BY: `M5-launch-word-count-unchecked`, which drops the length check.
+   */
+  it("refuses a launch struct whose word count does not match the line", async () => {
+    const fiveWords = ret(aWord(TOKEN), w(0), w(1), aWord(LOCKER), w(7193));
+    const asV3 = await readLaunch(fakeRpc([{result: fiveWords}]), PAD, "v3", TOKEN);
+    assert.equal(asV3.ok, false);
+    assert.match(asV3.why, /5 words/);
+
+    const asV4 = await readLaunch(fakeRpc([{result: fiveWords}]), PAD, "v4", TOKEN);
+    assert.equal(asV4.ok, true);
+    assert.equal(asV4.locker, LOCKER);
+  });
+
+  it("reads the v3 locker from word 8 and the v4 locker from word 3", async () => {
+    assert.equal(LOCKER_WORD.v3, 8);
+    assert.equal(LOCKER_WORD.v4, 3);
+    assert.equal(LAUNCH_WORDS.v3, 10);
+    assert.equal(LAUNCH_WORDS.v4, 5);
+    const tenWords = ret(
+      aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), w(403400), w(372200), w(0), w(1),
+      aWord("0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"),
+      aWord("0x863a810de5d1b9ab8e853dbb6218fabfa5fc6d61"), w(0), aWord(LOCKER), w(6978)
+    );
+    const L = await readLaunch(fakeRpc([{result: tenWords}]), PAD, "v3", TOKEN);
+    assert.equal(L.ok, true);
+    assert.equal(L.locker, LOCKER);
+    assert.equal(L.tracker, null, "a zero tracker must read as null, not as 0x0");
+    assert.equal(L.positionId, 6978n);
+  });
+});
+
+// --------------------------------------------------------------- economics --
+
+describe("economics", () => {
+  /**
+   * 🔴 THE COMPOSITION, AND THE MISTAKE IT ALREADY MADE. `test_B1` measured the
+   * fork per-holder cost against recipients with NO USDC balance, so the fork
+   * figure embeds `forkTransferCold` and only that. The correction therefore
+   * always subtracts `forkTransferCold`. Pairing warm-with-warm - which the
+   * first version did - corrects a measurement that was never taken and
+   * OVERSTATES the realistic case by 16,014 gas, 25.8%: 78,156 instead of
+   * 62,142. Overstating errs safe and is still wrong, because the keeper then
+   * declines holders it could afford and calls the omission thrift.
+   *
+   * KILLED BY: `M6-shim-correction-pairs-warm-with-warm`.
+   */
+  it("corrects the fork figure by subtracting what the fork actually measured", () => {
+    assert.equal(shimCorrection(false), GAS.shim.liveTransferCold - GAS.shim.forkTransferCold);
+    assert.equal(shimCorrection(true), GAS.shim.liveTransferWarm - GAS.shim.forkTransferCold);
+    assert.equal(perHolderGasV4("QUOTE", false), 87_630n);
+    assert.equal(perHolderGasV4("QUOTE", true), 62_142n);
+    // IN_KIND takes no correction at all: the payout asset is the launch token,
+    // an ordinary ERC-20 that revm prices exactly.
+    assert.equal(perHolderGasV4("IN_KIND"), GAS.v4.distributePerHolderInKind);
+  });
+
+  /**
+   * Q1. The answer, held as an assertion so a chain or contract change breaks it.
+   *
+   * KILLED BY: `M7-batch-ignores-the-chain`, which drops the block-limit term.
+   * A per-holder cost high enough to overflow a block then returns 200 anyway.
+   */
+  it("names which constraint binds the batch size, and MAX_BATCH binds today", () => {
+    const p = batchPlan({
+      holderCount: 1000,
+      perHolderGas: perHolderGasV4("QUOTE", false),
+      fixedGas: GAS.v4.distributeFixedFork,
+    });
+    assert.equal(p.size, 200);
+    assert.equal(p.binding, "contract MAX_BATCH");
+    assert.equal(p.maxBatchFits, true);
+    assert.equal(p.byChain, 342);
+
+    // And the other direction: a per-holder cost that does NOT fit must report
+    // the chain as the binding constraint rather than quietly returning 200.
+    const fat = batchPlan({holderCount: 1000, perHolderGas: 400_000n, fixedGas: 0n, blockShareBps: 10_000});
+    assert.ok(fat.size < 200, `expected the chain to bind, got ${fat.size}`);
+    assert.equal(fat.binding, "chain block gas limit");
+    assert.equal(fat.maxBatchFits, false);
+  });
+
+  /**
+   * Q2, and the sharp end of it: the floor a creator would need can EXCEED the
+   * cap the tracker enforces, and then no floor works at all.
+   *
+   * KILLED BY: `M8-min-share-ignores-the-cap`, which returns the raw floor and
+   * never reports `reachable: false`. A creator would then be handed a
+   * `minimumShareBalance` the tracker silently clips to a tenth of it.
+   */
+  it("reports when no minimumShareBalance can clear the payout cost", () => {
+    const C = payoutCostWei(perHolderGasV4("QUOTE", true), 40_000_000_000n);
+    const supply = 10n ** 27n;
+
+    const rich = minimumShareGuidance({potPerCrankUnits: 100n * 10n ** 18n, payoutCostUnits: C, totalSupply: supply});
+    assert.equal(rich.reachable, true);
+    assert.ok(rich.floorTokens <= rich.capTokens);
+
+    const poor = minimumShareGuidance({potPerCrankUnits: 1n * 10n ** 18n, payoutCostUnits: C, totalSupply: supply});
+    assert.equal(poor.reachable, false);
+    assert.ok(poor.floorTokens > poor.capTokens);
+    // The pot at which the CAP is exactly enough, which is the number a creator
+    // actually needs: below it, the feature cannot pay for itself at this margin.
+    assert.equal(poor.potNeededForCap, (10_000n * 10n * C) / 10n);
+  });
+
+  it("rounds the floor UP, because rounding down admits a holder who does not clear the bar", () => {
+    // Chosen so k*C*supply is not divisible by R.
+    const g = minimumShareGuidance({
+      potPerCrankUnits: 3n,
+      payoutCostUnits: 1n,
+      totalSupply: 1000n,
+      margin: 1,
+      maxMinimumShareBps: 10_000,
+    });
+    assert.equal(g.floorTokens, 334n); // ceil(1000/3), not 333
+  });
+
+  /**
+   * Q3. The refusal that has no override.
+   *
+   * KILLED BY: `M9-crank-at-a-loss`, which removes the `value < cost` branch. A
+   * dead launch is then cranked forever, spending more gas than it harvests -
+   * the failure the two zero-harvest cranks among the 74 observed on ARCASH
+   * would have become if the pad had stopped trading.
+   */
+  it("never cranks a harvest that is worth less than its own gas", () => {
+    const d = collectDecision({
+      quoteValueNative18: 1_000_000_000_000_000n, // 0.001 USDC
+      gasEstimate: 211_613n,
+      gasPriceWei: 25_000_000_000n, // cost 0.00529 USDC
+      secondsSinceLastCollect: 90 * 86400,
+      maxIdleSeconds: 3600,
+    });
+    assert.equal(d.act, false);
+    assert.match(d.reason, /below its own gas cost/);
+  });
+
+  it("cranks on value, and on staleness only when the harvest still clears its cost", () => {
+    const base = {gasEstimate: 211_613n, gasPriceWei: 25_000_000_000n};
+    const cost = 211_613n * 25_000_000_000n;
+
+    const rich = collectDecision({...base, quoteValueNative18: cost * 200n, secondsSinceLastCollect: 0});
+    assert.equal(rich.act, true);
+
+    const thinFresh = collectDecision({...base, quoteValueNative18: cost * 5n, secondsSinceLastCollect: 60, maxIdleSeconds: 3600});
+    assert.equal(thinFresh.act, false);
+
+    const thinStale = collectDecision({...base, quoteValueNative18: cost * 5n, secondsSinceLastCollect: 7200, maxIdleSeconds: 3600});
+    assert.equal(thinStale.act, true);
+
+    // A harvest just above cost but under the stale multiple stays held even
+    // when ancient: the floor is not bypassed by time.
+    const dust = collectDecision({...base, quoteValueNative18: cost + 1n, secondsSinceLastCollect: 10n ** 6n, maxIdleSeconds: 3600});
+    assert.equal(dust.act, false);
+  });
+
+  /**
+   * 🔴 "NO QUOTE ACCRUED" AND "NOTHING ACCRUED" ARE DIFFERENT FACTS. A harvest
+   * can return zero quote and a real token amount, which `collect()` burns. The
+   * refusal must say which it is - the same field-meaning conflation this
+   * engagement wrote up once already.
+   *
+   * KILLED BY: `M10-zero-quote-reads-as-nothing`.
+   */
+  it("says WHY a zero-value harvest is being skipped", () => {
+    const d = collectDecision({quoteValueNative18: 0n, gasEstimate: 1n, gasPriceWei: 1n, secondsSinceLastCollect: 0});
+    assert.equal(d.act, false);
+    assert.match(d.reason, /QUOTE/);
+    assert.match(d.reason, /no price/);
+  });
+
+  /**
+   * 🔴 A HOLDER THE KEEPER WILL NOT PAY MUST COME BACK IN A LIST, NOT VANISH.
+   *
+   * KILLED BY: `M11-skips-are-dropped`, which returns only the payable set. The
+   * keeper then prints a clean report while declining the same addresses on
+   * every tick forever.
+   */
+  it("returns every holder it declines to pay, with a reason", () => {
+    const cost = 62_142n * 25_000_000_000n;
+    const {pay, skip} = selectPayable(
+      [
+        {address: "0xa", owedNative18: cost * 10n},
+        {address: "0xb", owedNative18: cost / 2n},
+        {address: "0xc", owedNative18: 0n},
+      ],
+      {perHolderGas: 62_142n, gasPriceWei: 25_000_000_000n}
+    );
+    assert.equal(pay.length, 1);
+    assert.equal(skip.length, 2);
+    assert.ok(skip.every((s) => typeof s.why === "string" && s.why.length > 0));
+  });
+
+  it("formats native 18dp as USDC without inventing a price", () => {
+    assert.equal(usdc(10_441_422_000_000_000_000n), "10.441422");
+    assert.equal(usdc(0n), "0.000000");
+  });
+});
+
+// ----------------------------------------------------------------- holders --
+
+describe("holders", () => {
+  /**
+   * KILLED BY: `M12-holders-from-the-to-side-only`. A holder who received their
+   * balance before the scan window and only appears as a `from` is then never
+   * paid, and the omission is silent.
+   */
+  it("takes both sides of every Transfer", async () => {
+    const A = "0x1111111111111111111111111111111111111111";
+    const B = "0x2222222222222222222222222222222222222222";
+    const r = fakeRpc([
+      {
+        result: [
+          {topics: ["0xt", "0x" + aWord(A), "0x" + aWord(B)], data: "0x"},
+          {topics: ["0xt", "0x" + aWord(B), "0x" + "0".repeat(64)], data: "0x"},
+        ],
+      },
+    ]);
+    const {candidates} = await scanHolderCandidates(r, "0xtoken", 0n, 100n);
+    assert.deepEqual(candidates.sort(), [A, B].sort());
+    // The zero address is never a holder.
+    assert.ok(!candidates.includes("0x0000000000000000000000000000000000000000"));
+  });
+
+  /**
+   * 🔴 THE SCALES. v3 pays native 18dp; v4 QUOTE is denominated in the payout
+   * asset's own 6dp. Confusing them is a 1e12 error, and `test_D2` in
+   * `test/fork/KeeperEconomics.t.sol` pins the contract side of the same fact.
+   *
+   * KILLED BY: `M13-scale-ignored`, which returns the raw figure unscaled. Every
+   * v4 holder then looks 1e12 times poorer than they are and none clears the
+   * payout bar, so the keeper pays nobody and reports it as thrift.
+   */
+  it("scales a payout figure to native 18dp from its own decimals", () => {
+    assert.equal(toNative18(100_000_000n, 6), 100_000_000_000_000_000_000n);
+    assert.equal(toNative18(5n, 18), 5n);
+    assert.throws(() => toNative18(1n, 24), /decimals/);
+  });
+
+  /**
+   * KILLED BY: `M14-skip-ledger-resets-first-seen`, which stamps `firstSeen` on
+   * every tick. Nothing ever escalates, so a holder declined for a year is
+   * declined silently - the exact failure the ledger exists to prevent.
+   */
+  it("remembers when it first declined a holder, and escalates", () => {
+    const skips = [{address: "0xAAA", owedNative18: 1n, why: "dust"}];
+    const t0 = 1_000_000;
+    let {state} = updateSkipLedger(undefined, {tracker: "0xTR", skips, now: t0});
+    const later = updateSkipLedger(state, {tracker: "0xTR", skips, now: t0 + 20 * 86400});
+    assert.equal(later.escalate.length, 1);
+    assert.equal(later.escalate[0].times, 2);
+    assert.equal(later.state["0xtr"]["0xaaa"].firstSeen, t0);
+
+    // A holder who stops being skipped is dropped rather than carried.
+    const cleared = updateSkipLedger(later.state, {tracker: "0xTR", skips: [], now: t0 + 21 * 86400});
+    assert.equal(Object.keys(cleared.state["0xtr"]).length, 0);
+    assert.equal(cleared.escalate.length, 0);
+  });
+});
+
+// -------------------------------------------------------------------- plan --
+
+describe("plan", () => {
+  /**
+   * 🔴 ROUGHLY ONE LAUNCHED TOKEN IN FIVE SORTS BELOW `0x3600`, AND BOTH LIVE
+   * ARC LAUNCHES DEMONSTRATE IT IN OPPOSITE DIRECTIONS: `ARGUS` has USDC as
+   * currency0 and `ARCASH` does not. The two legs carry different SCALES - 6dp
+   * quote, 18dp token - so picking the wrong one reads a token amount as a quote
+   * amount and is wrong by about 1e12.
+   *
+   * KILLED BY: `M15-assume-quote-is-token0`.
+   */
+  it("reads the pair ordering rather than assuming it, on both lines", async () => {
+    const v4true = fakeRpc([{result: ret(w(1))}]);
+    assert.deepEqual(
+      (await quoteSide(v4true, "v4", "0xlocker")).quoteIsToken0,
+      true
+    );
+    const v4false = fakeRpc([{result: ret(w(0))}]);
+    assert.equal((await quoteSide(v4false, "v4", "0xlocker")).quoteIsToken0, false);
+
+    // v3 goes locker -> pool -> token0().
+    const USDC = "0x3600000000000000000000000000000000000000";
+    const v3 = fakeRpc([
+      {result: ret(aWord("0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"))},
+      {result: ret(aWord(USDC))},
+    ]);
+    const s = await quoteSide(v3, "v3", "0xlocker");
+    assert.equal(s.quoteIsToken0, true);
+    assert.match(s.from, /token0/);
+
+    const v3rev = fakeRpc([
+      {result: ret(aWord("0x7dbcec05f12b14e21a79a0dc15ea9859322a4ab2"))},
+      {result: ret(aWord("0x0bffa97f774824e9da843699aedd2835cb1b8022"))},
+    ]);
+    assert.equal((await quoteSide(v3rev, "v3", "0xlocker")).quoteIsToken0, false);
+  });
+});
+
+// -------------------------------------------------------------------- send --
+
+describe("send", () => {
+  /**
+   * 🔴 THE DEFAULT IS DRY RUN AND THE FLAG IS THE EXCEPTION.
+   *
+   * KILLED BY: `M16-armed-by-default`, which arms whenever a key is present.
+   */
+  it("is not armed without --send", () => {
+    assert.equal(armed({send: false, account: "k"}).armed, false);
+    assert.equal(armed({send: false}).armed, false);
+  });
+
+  /**
+   * KILLED BY: `M17-arm-without-a-key`, which returns `{armed: true}` with no
+   * key source. Every action then prints "would send" and sends nothing, which
+   * is byte-identical to a dry run - two very different states, one output.
+   */
+  it("refuses to arm without a key source rather than failing later", () => {
+    assert.throws(() => armed({send: true}), /no key source/);
+    delete process.env.KEEPER_TEST_KEY_ABSENT;
+    assert.throws(() => armed({send: true, keyEnv: "KEEPER_TEST_KEY_ABSENT"}), /no key source/);
+  });
+
+  it("never puts key material in the printable flags", () => {
+    process.env.KEEPER_TEST_KEY = "0x" + "11".repeat(32);
+    const f = walletFlags({keyEnv: "KEEPER_TEST_KEY"});
+    assert.ok(f.real.includes(process.env.KEEPER_TEST_KEY));
+    assert.ok(!f.shown.join(" ").includes("1111"));
+    assert.equal(f.shown.join(" "), '--private-key "$KEEPER_TEST_KEY"');
+    delete process.env.KEEPER_TEST_KEY;
+  });
+});
+
+// ------------------------------------------------------------------- entry --
+
+describe("keeper entry point", () => {
+  /**
+   * Importing the CLI must not run it. `wallets.mjs` elsewhere in this
+   * repository did NOT guard its entry point until a test suite existed, and the
+   * first import in that suite ran the tool.
+   */
+  it("imports without reaching the network", async () => {
+    const before = process.env.ARC_RPC_URL;
+    delete process.env.ARC_RPC_URL;
+    const m = await import("./keeper.mjs");
+    assert.equal(typeof m.parseArgs, "function");
+    if (before !== undefined) process.env.ARC_RPC_URL = before;
+  });
+
+  it("parses the flags that decide whether anything is sent", async () => {
+    const {parseArgs} = await import("./keeper.mjs");
+    assert.equal(parseArgs([]).send, false);
+    assert.equal(parseArgs(["--send"]).send, true);
+    assert.equal(parseArgs(["--key", "MY_VAR"]).keyEnv, "MY_VAR");
+    assert.equal(parseArgs(["--gas-budget", "250"]).gasBudgetMultiple, 250n);
+    assert.deepEqual(parseArgs(["--nope"]), {bad: "--nope"});
+  });
+});

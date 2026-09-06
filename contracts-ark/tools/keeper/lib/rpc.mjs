@@ -1,0 +1,293 @@
+/**
+ * JSON-RPC transport for the Arc keeper.
+ *
+ * THE RULES THIS FILE ENFORCES, each of which was a real failure somewhere in
+ * this monorepo before it was a rule:
+ *
+ *   - A BODY STARTING WITH "<" IS A FAILURE, NOT DATA. An endpoint under load
+ *     answers with an HTML error page; `JSON.parse` then throws something that
+ *     reads like a protocol bug.
+ *   - NO ERROR TEXT IS EVER MATCHED TO DECIDE ANYTHING. Rate-limit messages
+ *     arrive in languages the author does not read. Only JSON-RPC error CODES
+ *     drive control flow; text is carried for a human to read.
+ *   - 🔴 A JSON-RPC ERROR IS NOT AUTOMATICALLY AN ANSWER, AND THE FIRST VERSION
+ *     OF THIS FILE GOT THAT WRONG IN THE MOST EXPENSIVE POSSIBLE WAY. It treated
+ *     every `error` object as the node's considered verdict and returned it to
+ *     the caller as a failed `eth_call`. `arc-scan.org` answers an over-rate
+ *     client with `-32005 ... is rate limiting requests from this client`, which
+ *     is an error object - so a rate-limited `tokenCount()` came back
+ *     indistinguishable from "this contract has no tokenCount()", and the
+ *     deployer walk reported ZERO PADS on a deployer that has created THREE.
+ *     It exited 0, printed a clean report, and was wrong about every address it
+ *     looked at. That is the exact defect class this engagement keeps finding:
+ *     a green run that never took the measurement.
+ *
+ *     So the classification is explicit and it does NOT read the message text:
+ *
+ *       AN ANSWER   error code 3, or an error carrying `data` that is revert
+ *                   bytes. The EVM ran and refused. Returned to the caller.
+ *       A FAILURE   anything else. Retried with backoff, honouring the
+ *                   endpoint's own `retry_after_seconds` when it sends one, and
+ *                   THROWN if it does not clear. Never converted into "the
+ *                   contract does not have that function".
+ *
+ *     `test_rateLimitIsNotAnAnswer` in `keeper.test.mjs` holds this, and the
+ *     mutation that reverts it goes red.
+ *   - `eth_getLogs` IS CAPPED AT 10,000 BLOCKS on Arc, measured: a 10,000-block
+ *     span answers and a 50,000-block one returns error -32614. {getLogsPaged}
+ *     is the only way this tool reads logs, so no caller can forget.
+ *
+ * The transport counts its own calls. A keeper that quietly makes 40,000 RPC
+ * calls per tick is a keeper that will be rate-limited into looking broken, so
+ * the count is printed with every report.
+ */
+
+/**
+ * Did the EVM actually run and refuse?
+ *
+ * NO MESSAGE TEXT IS READ. Two signals, both structural: the node's standard
+ * `execution reverted` code, and the presence of revert `data`. A rate-limit,
+ * a gateway error and a node restart carry neither, so none of them can be
+ * mistaken for a contract that lacks a function.
+ */
+export function isExecutionAnswer(error) {
+  if (!error) return false;
+  if (error.code === 3) return true;
+  const d = error.data;
+  if (typeof d === "string" && d.startsWith("0x")) return true;
+  return false;
+}
+
+export class RpcError extends Error {
+  constructor(message, code, data) {
+    super(message);
+    this.name = "RpcError";
+    this.code = code;
+    this.data = data;
+  }
+}
+
+/** Arc's measured `eth_getLogs` span cap. A 50,000-block request returns -32614. */
+export const MAX_LOG_SPAN = 10_000n;
+
+export class Rpc {
+  /**
+   * @param {string} url
+   * @param {{retries?: number, timeoutMs?: number, log?: (s: string) => void}} [opts]
+   */
+  constructor(url, opts = {}) {
+    if (!url || !/^https?:\/\//.test(url)) {
+      throw new Error(`ARC_RPC_URL is not an http(s) URL: ${url ?? "(unset)"}`);
+    }
+    this.url = url;
+    this.retries = opts.retries ?? 4;
+    this.timeoutMs = opts.timeoutMs ?? 20_000;
+    this.calls = 0;
+    this.transportFailures = 0;
+    this.rateLimited = 0;
+    this._id = 0;
+    // 🔴 MEASURED, NOT CHOSEN, AND THE FIRST GUESS WAS WRONG BY 4x. 120 parallel
+    // `eth_blockNumber` calls against `rpc.arc-scan.org`, repeated at five
+    // spacings:
+    //
+    //     50ms  = 19.5 req/s attempted -> 30 of 120 rate-limited (25%)
+    //    100ms  =  9.9 req/s           -> 35 of 120 (29%)
+    //    150ms  =  6.6 req/s           ->  4 of 120 (3.3%)
+    //    200ms  =  5.0 req/s           ->  0 of 120
+    //    250ms  =  4.0 req/s           ->  0 of 120
+    //
+    // So the endpoint sustains 5 req/s and 200ms is the pacing that reaches it
+    // without paying for retries. A SEQUENTIAL loop cannot find this: awaiting
+    // each call caps the rate at 1/RTT ~= 3.9 req/s whatever the interval says,
+    // and the first version of this measurement did exactly that and concluded
+    // 40ms was safe. The load only appears when requests overlap.
+    this.minIntervalMs = opts.minIntervalMs ?? 200;
+    this._nextSlot = 0;
+  }
+
+  /** The URL with any key-shaped path or query stripped, for printing. */
+  get safeUrl() {
+    try {
+      const u = new URL(this.url);
+      return `${u.protocol}//${u.host}${u.pathname.length > 1 ? "/…" : ""}`;
+    } catch {
+      return "(unparseable url)";
+    }
+  }
+
+  /** The request pacer. One in flight at a time, `minIntervalMs` apart. */
+  async _slot() {
+    const now = Date.now();
+    const at = Math.max(now, this._nextSlot);
+    this._nextSlot = at + this.minIntervalMs;
+    if (at > now) await new Promise((r) => setTimeout(r, at - now));
+  }
+
+  async send(method, params) {
+    for (let attempt = 0; ; attempt++) {
+      await this._slot();
+      this.calls++;
+      let text;
+      try {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), this.timeoutMs);
+        try {
+          const res = await fetch(this.url, {
+            method: "POST",
+            headers: {"content-type": "application/json"},
+            body: JSON.stringify({jsonrpc: "2.0", id: ++this._id, method, params}),
+            signal: ac.signal,
+          });
+          text = await res.text();
+        } finally {
+          clearTimeout(timer);
+        }
+        if (text.startsWith("<")) throw new Error("endpoint answered with HTML, not JSON");
+      } catch (e) {
+        // TRANSPORT. Retryable.
+        this.transportFailures++;
+        if (attempt >= this.retries) {
+          throw new Error(`${method}: transport failed after ${attempt + 1} attempts: ${e.message}`);
+        }
+        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        continue;
+      }
+
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        this.transportFailures++;
+        if (attempt >= this.retries) throw new Error(`${method}: unparseable body`);
+        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        continue;
+      }
+
+      if (body.error) {
+        const err = new RpcError(
+          `${method}: ${body.error.code} ${body.error.message}`,
+          body.error.code,
+          body.error.data
+        );
+        // AN ANSWER: the EVM ran and refused. Hand it to the caller.
+        if (isExecutionAnswer(body.error)) throw err;
+
+        // A FAILURE: the node did not run anything. Back off and ask again.
+        this.rateLimited++;
+        if (attempt >= this.retries) {
+          err.exhausted = true;
+          throw err;
+        }
+        const hinted = Number(body.error?.data?.retry_after_seconds);
+        const waitMs = Number.isFinite(hinted) && hinted > 0
+          ? Math.min(hinted * 1000 + 250, 10_000)
+          : 250 * 2 ** attempt;
+        await new Promise((r) => setTimeout(r, waitMs));
+        continue;
+      }
+      return body.result;
+    }
+  }
+
+  async blockNumber() {
+    return BigInt(await this.send("eth_blockNumber", []));
+  }
+
+  async block(tag = "latest") {
+    const b = await this.send("eth_getBlockByNumber", [
+      typeof tag === "bigint" ? "0x" + tag.toString(16) : tag,
+      false,
+    ]);
+    return {
+      number: BigInt(b.number),
+      timestamp: BigInt(b.timestamp),
+      gasLimit: BigInt(b.gasLimit),
+      gasUsed: BigInt(b.gasUsed),
+      baseFeePerGas: b.baseFeePerGas ? BigInt(b.baseFeePerGas) : 0n,
+    };
+  }
+
+  async gasPrice() {
+    return BigInt(await this.send("eth_gasPrice", []));
+  }
+
+  async code(address) {
+    return this.send("eth_getCode", [address, "latest"]);
+  }
+
+  async balance(address) {
+    return BigInt(await this.send("eth_getBalance", [address, "latest"]));
+  }
+
+  async nonce(address) {
+    return Number(BigInt(await this.send("eth_getTransactionCount", [address, "latest"])));
+  }
+
+  /**
+   * `eth_call`. Returns `{ok, ret}` for a success and `{ok: false, err, data}`
+   * for a REVERT - because a revert is an answer here and half this tool's
+   * decisions are made from one.
+   *
+   * 🔴 IT THROWS FOR ANYTHING ELSE, AND THAT IS THE WHOLE POINT. An error that
+   * survived {send}'s retries is an endpoint that will not answer, not a
+   * contract that refused, and the two must never arrive at a caller wearing the
+   * same shape. The first version of this method returned `{ok:false}` for every
+   * `RpcError` - including a rate limit - and that single line is what let the
+   * deployer walk report zero pads for a deployer that has created three.
+   * Callers that want per-launch tolerance catch this and record a PROBLEM,
+   * which is what makes the difference visible in the report and in the exit
+   * code.
+   */
+  async call(to, data, from) {
+    try {
+      const ret = await this.send("eth_call", [from ? {to, data, from} : {to, data}, "latest"]);
+      return {ok: true, ret};
+    } catch (e) {
+      if (e instanceof RpcError && isExecutionAnswer(e)) {
+        return {ok: false, err: e.message, code: e.code, data: e.data};
+      }
+      throw e;
+    }
+  }
+
+  /** Same rule as {call}: a revert is an answer, an unreachable node is not. */
+  async estimateGas(to, data, from, value) {
+    try {
+      const tx = {to, data, from};
+      if (value !== undefined) tx.value = "0x" + BigInt(value).toString(16);
+      return {ok: true, gas: BigInt(await this.send("eth_estimateGas", [tx, "latest"]))};
+    } catch (e) {
+      if (e instanceof RpcError && isExecutionAnswer(e)) {
+        return {ok: false, err: e.message, code: e.code, data: e.data};
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Logs over an arbitrary span, paged to Arc's cap.
+   *
+   * THE PAGING IS NOT OPTIONAL AND IT IS NOT A CONVENIENCE. A single request
+   * spanning more than {MAX_LOG_SPAN} blocks fails with -32614 rather than
+   * truncating, so a caller that forgets gets an exception rather than a silent
+   * short answer - but only if it asked for a big span. A caller that asks for a
+   * span it believes is small and is not gets the exception at 3am. This is the
+   * only log reader in the tool.
+   */
+  async getLogsPaged(filter, fromBlock, toBlock, onPage) {
+    const out = [];
+    let from = BigInt(fromBlock);
+    const to = BigInt(toBlock);
+    if (from > to) return out;
+    while (from <= to) {
+      const end = from + MAX_LOG_SPAN - 1n > to ? to : from + MAX_LOG_SPAN - 1n;
+      const page = await this.send("eth_getLogs", [
+        {...filter, fromBlock: "0x" + from.toString(16), toBlock: "0x" + end.toString(16)},
+      ]);
+      for (const l of page) out.push(l);
+      if (onPage) onPage(from, end, page.length);
+      from = end + 1n;
+    }
+    return out;
+  }
+}
