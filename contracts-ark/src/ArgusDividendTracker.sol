@@ -39,11 +39,20 @@ import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 ///      reads as not-entered rather than permanently locked.)
 contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     /// @notice Largest batch {distributeDividend} will attempt.
-    /// @dev A ceiling, not a target. Measured worst case is ~85k gas per holder
-    ///      (cold slots, a first payout to an address that does not exist yet),
-    ///      so a full 200 costs ~17M against Arc's 30M block limit. That fits,
-    ///      but only just: the trigger bot should size batches on the measured
-    ///      cost rather than assume 200 is always safe.
+    /// @dev A ceiling, not a target. The worst case measured by
+    ///      {ArgusBatchGasCeilingTest} is 90,573 gas per holder - 200 contract
+    ///      recipients that each burn the whole 30,000-gas stipend, each carrying
+    ///      a live {strandedSince} marker, every account re-cooled - so a full 200
+    ///      costs 18,114,739 against Arc's 30M block limit, 60.38% of a block.
+    ///      That fits, but only just: the trigger bot should size batches on the
+    ///      measured cost rather than assume 200 is always safe.
+    ///
+    ///      This paragraph said "~85k" and "~17M" from the marker's introduction
+    ///      until `close/stranded-since`, under the word "Measured", and both
+    ///      figures were below the measured worst case - the same shape as the
+    ///      three false natspec sentences this contract has already carried. The
+    ///      cheap-recipient end of the range is 16,606,195 for 200 cold EOAs,
+    ///      {ArgusBatchGasProbeTest}; the ~85k was closer to that.
     uint256 public constant MAX_BATCH = 200;
 
     /// @notice Ceiling on the dust filter's EFFECT, as a share of total supply.
@@ -267,11 +276,49 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///          an EXISTING function fails too - which the census cannot see,
     ///          because it changes no selector.
     ///
-    ///      An eighth payout path added without a clear fails the second and the
-    ///      third; both were shown red against exactly that construction before
-    ///      they were believed. WHAT NONE OF THEM CATCHES, stated rather than
-    ///      papered over: a SECOND value call added inside a function that
-    ///      already clears.
+    ///      WHAT THE THREE CATCH AND WHAT THEY DO NOT. This is the THIRD version
+    ///      of this paragraph. The first two were both completeness claims and
+    ///      both were false, and both were caught by an audit rather than by a
+    ///      test - the second one within a single round of the first. So the
+    ///      rule this file already states is applied to the paragraph itself:
+    ///      every line below names a RUNNABLE mutant, and a reader who wants to
+    ///      know what is covered should run it rather than read this.
+    ///
+    ///        * AN EIGHTH PAYOUT PATH with no clear fails the third, in all EIGHT
+    ///          spellings of an outbound native call: `.call{value:` and
+    ///          `.call{gas:, value:` at high level, and the assembly `call` and
+    ///          `callcode` opcodes however the result is consumed - assigned,
+    ///          `iszero`, `pop`, bare. The two spellings a line-based scan cannot
+    ///          model - options split across lines, a space before the opcode's
+    ///          paren - are REFUSED by name rather than missed.
+    ///          `tools/mutate/mutants/payout_shape.py`, eight of eight red.
+    ///          The previous sentence here claimed this when the scan matched
+    ///          exactly TWO of those eight; the other six took 455 of 455 green
+    ///          with the marker never cleared, and two of the six contained no
+    ///          assembly at all.
+    ///        * A NEW EXTERNAL FUNCTION, value-bearing or not, fails the second.
+    ///        * A SECOND VALUE CALL inside a function that already clears fails
+    ///          the third's site count, 4 -> 5. The previous sentence here named
+    ///          this as the one thing NOTHING caught; it was wrong in that
+    ///          direction too.
+    ///        * A PAYOUT IN A BASE CONTRACT is refused: the scan reads this file
+    ///          only, so the inheritance line is pinned and a new base fails
+    ///          until somebody scans it.
+    ///
+    ///      AND WHAT IS STILL NOT CAUGHT - a LIVE GAP, not a closed one, and the
+    ///      reason this paragraph no longer ends in a complete-sounding list. The
+    ///      scan is a string scan over one file. It asks whether a function that
+    ///      pays also CONTAINS a clear; it cannot ask whether that clear is ON
+    ///      THE PATH THE VALUE TOOK, because that is dataflow. A helper whose
+    ///      clear sits behind a `bool` parameter - passed `true` from {claim} so
+    ///      every driven path still clears, and `false` from a hidden internal
+    ///      path - holds every count and every set equality this file asserts and
+    ///      takes 455 of 455 GREEN with value leaving and the marker never
+    ///      cleared. That is measured, not feared, and it is committed so it goes
+    ///      stale loudly: `MUT_SHAPE=parameterised_clear` against
+    ///      `tools/mutate/mutants/path_insensitive_clear.py`. A porter adding a
+    ///      payout helper has to check this by READING it. Nothing here does it
+    ///      for them.
     ///
     ///      THE CONVENTION THAT TEST EXISTS TO ESTABLISH, and the reason it is
     ///      named here rather than merely written: in this file an invariant
@@ -316,11 +363,18 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///          **+8.111%**, 55.85% -> **60.38%** of a block.
     ///          {ArgusBatchGasCeilingTest}.
     ///
-    ///      It does not change whether a 200-batch fits - `MAX_BATCH` is 200 and
-    ///      the measured cliff is 345 holders, so the margin at the ceiling is
-    ///      1.65x - so it is a cost, not a wall, and it was not worth a wrong
-    ///      marker. What DOES survive is the
-    ///      other half: {_withdrawFor}'s FAILURE branch must still write nothing.
+    ///      It does not change whether a 200-batch fits, and the two cliffs must
+    ///      be quoted with the route that produced them, because the previous
+    ///      version of this clause joined one to the other with a "so". On the
+    ///      SAME worst case as the ceiling figure above - stipend-burning
+    ///      contracts, all marked, all re-cooled - the cliff is 330 holders, so
+    ///      the margin at `MAX_BATCH` = 200 is 1.65x. On typical cold-EOA
+    ///      recipients it is 345, a different route and a different 1.725x. Both
+    ///      {ArgusBatchGasCeilingTest}, and both are properties of a transiently
+    ///      raised `MAX_BATCH` rather than of this contract, which reverts
+    ///      `BatchTooLarge` above 200. So it is a cost, not a wall, and it was not
+    ///      worth a wrong marker. What DOES survive is the other half:
+    ///      {_withdrawFor}'s FAILURE branch must still write nothing.
     ///      A stipend failure is routine for any contract with a non-trivial
     ///      `receive()` and is evidence of nothing at all - a permissionless
     ///      batch run twice, a month apart, would otherwise fold the balance of a

@@ -144,7 +144,7 @@ roughly twenty lines of natspec arguing that an indexer must tell the three reas
 test coverage. Grep across `test/` for `StrandedCleared`, `CLEAR_PAID_OWN_ADDRESS`,
 `CLEAR_CALLER_COULD_CALL`, `CLEAR_REDISTRIBUTED` returned nothing.
 
-Six tests added in `test/unit/ArgusStrandedSinceRemediation.t.sol`:
+**Seven** tests added in `test/unit/ArgusStrandedSinceRemediation.t.sol` — the table below has seven rows and this line said six (V-6). The 12 used everywhere else (7 + 4 + 1) was already right, so no arithmetic downstream of it moves:
 
 | test | asserts |
 |---|---|
@@ -157,6 +157,13 @@ Six tests added in `test/unit/ArgusStrandedSinceRemediation.t.sol`:
 | `test_f2_noEventIsEmittedForAHolderThatHadNoMarker` | the read-before-write early return emits **nothing** |
 
 ### RED, then green
+
+**The totals below are 433, not the 455 of §14, and that is not an error (V-5).** They were taken
+mid-branch, at `f7af48e` + the two F-1 tests + these twelve = 421 + 12 = **433**; the audit's 15 and
+the ceiling suite's 7 landed afterwards. Every one of these six failures was re-run at 455 by the
+verification pass and reappeared with the same names and the same messages. On
+`close/stranded-since` the same suite is **457**.
+
 
 ```
 mutant A-M2a  claimTo emits CLEAR_PAID_OWN_ADDRESS
@@ -201,8 +208,20 @@ to `"premise: the control must NOT have a marker"`.
 **Killed, all five, rather than downgrading the "load-bearing" claim.** The reasoning: the claim as
 written was about M2 and M5 specifically and is true of them; what was false was the implied coverage
 of their *classes*. Removing the words would leave two real gaps — a cross-address clear and a
-dropped guard — undetected. Killing the mutants closes the gaps and makes the original sentence true
-of the classes as well.
+dropped guard — undetected. Killing the mutants closes those five gaps.
+
+**"…and makes the original sentence true of the classes as well" was an overstatement, and a
+verification pass refuted it with a sixth mutant (V-2).** Five mutants is a SAMPLE; a class is closed
+by exhausting it. The M2 cross-address class has one member per `_clearStranded` call site, and there
+are **five** sites — a count the value-site scan itself asserts. Two were covered by the tests below,
+one by `test_hazard41_claimToDoesNotTouchTheDestinationsMarker`, and **two were not**: the fold branch
+of `reclaimStranded` (the verification's V-6a, which survived 455 tests) and its successful-payout
+branch (found on `close/stranded-since`, which survived 456). Both are now covered, each with a
+demonstrated red — `test_f5_theFoldClearsOnlyTheHolderNotTheCaller` and
+`test_f5_theSuccessfulProbeClearsOnlyTheHolderNotTheCaller`. **The class is now closed by exhaustion,
+5 of 5 sites, and that is a statement anybody can re-check by counting call sites.** The M5
+dropped-guard class is in better shape but was never enumerated the same way: its sixth member, V-6b,
+was already killed by two existing tests.
 
 | mutant | class | killed by |
 |---|---|---|
@@ -277,8 +296,18 @@ clear the marker: 1 != 0]`, so it is sensitive to the contract as well as to its
 ## 7. F-4 — the gas ceiling, re-measured (Medium-low)
 
 **Reproduced independently before any number was written down**, with a new instrument
-(`test/unit/ArgusBatchGasCeiling.t.sol`), new fixtures, and the pre-fix column measured by running the
-same file in a clean `f4fa945` git worktree. Where a figure differs from the audit's, it says so.
+(`test/unit/ArgusBatchGasCeiling.t.sol`), new fixtures, and the pre-fix column measured in a clean
+`f4fa945` git worktree. Where a figure differs from the audit's, it says so.
+
+**CORRECTION (V-9): "by running the same file" was wrong, and it is exactly the kind of sentence an
+audit exists to check.** The same file does not run there — `test_ceiling_c` and `test_ceiling_d`
+assert post-fix premises (`premise: every marker cleared`, `premise: the marker did not clear`) that
+are *the fix*, so on `f4fa945` the file gives **5 passed, 2 failed**. The `(c)` column required
+`test_ceiling_c`'s post-fix premise line to be removed first. **The number is unaffected and is
+right** — the measurement sits above the assertion, and removing exactly that one line reproduces
+**16,755,717** to the gas, independently, twice. `(a)` **16,958,567** and `(b)` **16,754,760** do come
+from the file unmodified. What was wrong was the description of how the column was obtained, not the
+column.
 
 ### 7.1 The instrument's own trap, found by its own control
 
@@ -609,10 +638,23 @@ be, since nothing executable changed.
 - **The gas figures are `gasleft()` deltas and do not see EIP-3529 refunds.** Every `_clearStranded`
   on a marked holder is refund-eligible for 4,800 gas, capped at gasUsed/5, so the *billed* cost of a
   marked batch is lower than any number quoted. The direction is favourable; the size is not measured.
-- **The value-site scan is lexical.** It matches `.call{value:` and `:= call(` and asserts the four
-  alternative value-moving forms are absent from the file. A value transfer written in a fifth form
-  would evade it, and a second value call inside a function that already clears evades it by design.
-  Both are stated in the test and in the natspec.
+- **The value-site scan is lexical, and this bullet was wrong twice (V-1).** It said the scan matches
+  `.call{value:` and `:= call(`, that a fifth form would evade it, that a second value call inside a
+  clearing function evades it by design, and that *"both are stated in the test and in the natspec."*
+  The natspec stated **one**, and the second one was not true at all: a second value call takes the
+  site count 4 → 5 and fails by name. As for the fifth form — of eight spellings of one identical
+  defect the old matcher caught **two**, and two of the six evasions used no assembly at all.
+  **On `close/stranded-since` the scan matches the CALL OPCODE rather than a binding form**
+  (`call`/`callcode`, however the result is consumed), refuses by name the two shapes a line-based
+  matcher structurally cannot model, pins the inheritance line, and asserts that the set of clearing
+  functions equals the set of paying functions. Eight of eight spellings red.
+  **THE RESIDUAL, WHICH IS REAL AND IS NOT CLOSABLE THIS WAY: path-insensitivity.** The scan asks
+  whether a paying function *contains* a clear, not whether the clear is on the path the value took. A
+  helper whose clear sits behind a `bool` parameter — `true` from `claim`, `false` from a hidden
+  internal path — holds every count and every set equality and takes the full suite **green** with the
+  marker never cleared. Measured, and committed as an instrument rather than described:
+  `MUT_SHAPE=parameterised_clear` against `tools/mutate/mutants/path_insensitive_clear.py`, beside the
+  eight-shape battery in `tools/mutate/mutants/payout_shape.py`.
 - **The census depends on the compiled artifact being current.** `forge test` compiles first, so it is
   — but the test reads `out/`, and a hand-invoked run against a stale `out/` would compare against the
   wrong ABI. Not guarded.

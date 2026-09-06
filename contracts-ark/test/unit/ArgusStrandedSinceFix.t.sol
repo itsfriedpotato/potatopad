@@ -848,16 +848,59 @@ contract ArgusStrandedSinceFixTest is Test {
     /// `src/ArgusDividendTracker.sol` and asserts a property of the file: every
     /// function that makes an OUTBOUND VALUE CALL also calls {_clearStranded}.
     /// Four call sites, in `claim`, `claimTo`, `reclaimStranded` and
-    /// `_withdrawFor` - two high-level, two in assembly, which is why this
-    /// matches both forms rather than only `.call{value:`.
+    /// `_withdrawFor` - two high-level, two in assembly.
     ///
-    /// WHAT IT DOES NOT CATCH, stated rather than papered over: a SECOND value
-    /// call added inside a function that already clears, and a value transfer
-    /// written in a form that is neither `.call{value:` nor an assembly
-    /// `call(...)`. The second is closed below by asserting the alternatives
-    /// are absent from the file entirely; the first is the residual.
+    /// IT MATCHES THE CALL OPCODE, NOT A BINDING FORM, AND THAT IS THE WHOLE
+    /// LESSON OF THIS FILE'S HISTORY. Until `close/stranded-since` it matched
+    /// the literal `.call{value:` and the literal `:= call(`, and {strandedSince}'s
+    /// natspec claimed on that basis that an eighth payout path added without a
+    /// clear FAILS here. It did not. Of EIGHT spellings of one identical defect -
+    /// a payout helper reached from `syncPool()` that never clears - the old
+    /// matcher caught TWO. Six took 455 of 455 green with the marker never
+    /// cleared, and TWO OF THE SIX CONTAINED NO ASSEMBLY AT ALL:
+    /// `user.call{gas: gasleft(), value: v}("")`, which is what an author who
+    /// wants to bound a payout's gas actually writes, and the same options spread
+    /// over three lines. The battery is committed as
+    /// `tools/mutate/mutants/payout_shape.py` - run it rather than trusting this
+    /// paragraph, which is the only reason it is allowed to make a claim at all.
+    ///
+    /// THE RULES, so a porter can check them against the code below:
+    ///   * ASSEMBLY - `call(` or `callcode(` wherever it appears as an OPCODE
+    ///     TOKEN, whatever consumes the result (`:=`, `if iszero`, `pop`, a bare
+    ///     statement, a comparison). "Opcode token" means the preceding character
+    ///     is not an identifier character or a dot, which is what keeps
+    ///     `staticcall(` and `delegatecall(` out. The two `staticcall(` lines in
+    ///     shipped source are that rule's live negative control: it must not fire
+    ///     on them, and it is exercised on every run of this suite.
+    ///   * HIGH LEVEL - a line carrying both `.call{` and `value:`, in either
+    ///     option order.
+    ///   * TOKENISATION - the two shapes a LINE-BASED matcher structurally cannot
+    ///     see are REFUSED rather than missed: a `.call{` whose option block does
+    ///     not close on the same line, and a space between an opcode and its
+    ///     paren. Same technique as the four absence assertions below. Without
+    ///     these two a widened matcher just moves its blind spot somewhere
+    ///     quieter, which is the failure this whole branch exists to stop.
+    ///   * THE BASE LIST - this reads ONE file, so a payout could arrive in a
+    ///     base contract instead. The inheritance line is pinned; adding a base
+    ///     fails here until somebody scans it too.
+    ///
+    /// WHAT IT STILL DOES NOT CATCH, named so a porter reads it as a LIVE GAP and
+    /// not as a closed one: a payout inside a base contract or an internal
+    /// library function, once somebody re-pins the base line without scanning
+    /// what they added; a `create`/`create2` carrying value, which is unmodelled
+    /// - its recipient is a fresh address, which makes it an implausible payout
+    /// route, not an impossible one; a real code line whose first non-blank
+    /// character is `*`, which `_isCommentLine` skips; and a contrived edit that
+    /// adds one value site while deleting another, holding the count at four.
+    ///
+    /// A SECOND VALUE CALL INSIDE A FUNCTION THAT ALREADY CLEARS - which the
+    /// natspec used to name as the one thing NOTHING caught - IS caught, by the
+    /// site-count tripwire rather than by the property: the count goes 4 -> 5 and
+    /// this test fails "the number of outbound value-call sites in this file
+    /// changed". Demonstrated red, same battery.
     function test_fix_docstring_everyValueBearingCallSiteAlsoClears() public view {
-        string[] memory lines = vm.split(vm.readFile("src/ArgusDividendTracker.sol"), "\n");
+        string memory src = vm.readFile("src/ArgusDividendTracker.sol");
+        string[] memory lines = vm.split(src, "\n");
 
         string[] memory fnWithValueCall = new string[](16);
         uint256 nValueFns;
@@ -877,7 +920,26 @@ contract ArgusStrandedSinceFixTest is Test {
             assertFalse(vm.contains(line, "delegatecall"), "a delegatecall appeared - this scan does not model it");
             assertFalse(vm.contains(line, "selfdestruct"), "a selfdestruct appeared - this scan does not model it");
 
-            if (vm.contains(line, ".call{value:") || vm.contains(line, ":= call(")) {
+            // TOKENISATION PRECONDITIONS - the shapes this scan cannot model are
+            // refused here rather than passing through it unseen.
+            if (vm.contains(line, ".call{")) {
+                assertTrue(
+                    vm.contains(line, "}("),
+                    "a high-level call's option block does not close on its own line - this scan is line-based"
+                );
+            }
+            assertFalse(
+                vm.contains(line, "call ("),
+                "a call opcode is written with a space before its paren - this scan matches the opcode token"
+            );
+            assertFalse(
+                vm.contains(line, "callcode ("),
+                "a callcode opcode is written with a space before its paren - this scan matches the opcode token"
+            );
+
+            bool highLevelValue = vm.contains(line, ".call{") && vm.contains(line, "value:");
+            bool assemblyValue = _hasOpcodeToken(line, "call(") || _hasOpcodeToken(line, "callcode(");
+            if (highLevelValue || assemblyValue) {
                 ++nValueSites;
                 if (!_has(fnWithValueCall, current)) fnWithValueCall[nValueFns++] = current;
             }
@@ -896,8 +958,66 @@ contract ArgusStrandedSinceFixTest is Test {
                 )
             );
         }
+        // AND THE REVERSE DIRECTION, which is what kills a PATH-INSENSITIVE dead
+        // clear. A helper carrying a value call AND a `_clearStranded(` token
+        // parked on a branch the payout never reaches satisfies the property
+        // above while never clearing anything - measured, 455 of 455 green. It
+        // cannot satisfy this: it puts a clear in a function whose set membership
+        // then has to be justified. The two sets are equal today and the equality
+        // is the assertion, not a coincidence worth noting.
+        for (uint256 i; i < nClearFns; ++i) {
+            assertTrue(
+                _has(fnWithValueCall, fnWithClear[i]),
+                string.concat(
+                    "`",
+                    fnWithClear[i],
+                    "` calls _clearStranded but makes no outbound value call - the clear is dead, or the"
+                    " payout it belongs to is in a form this scan cannot see. Classify it."
+                )
+            );
+        }
         assertEq(nValueSites, 4, "the number of outbound value-call sites in this file changed");
         assertEq(nValueFns, 4, "the number of functions making an outbound value call changed");
+        assertEq(nClearFns, 4, "the number of functions calling _clearStranded changed");
+
+        // THIS SCAN READS ONE FILE. Pin the bases so a payout cannot arrive in
+        // another one unnoticed.
+        assertTrue(
+            vm.contains(src, "contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {"),
+            "the inheritance list moved - a base contract is outside this scan's field of view; scan it, then re-pin this line"
+        );
+    }
+
+    /// @dev True if `op` appears in `line` as an OPCODE TOKEN: present, and not
+    ///      preceded by an identifier character or a dot. That boundary is the
+    ///      whole discrimination - it is what separates the Yul opcode `call(`
+    ///      from the `call(` inside `staticcall(`, `delegatecall(` and
+    ///      `someContract.call(`. The two `staticcall(` lines in shipped
+    ///      `src/ArgusDividendTracker.sol` are its standing negative control.
+    function _hasOpcodeToken(string memory line, string memory op) private pure returns (bool) {
+        bytes memory b = bytes(line);
+        bytes memory n = bytes(op);
+        if (n.length == 0 || b.length < n.length) return false;
+        for (uint256 i; i + n.length <= b.length; ++i) {
+            bool hit = true;
+            for (uint256 j; j < n.length; ++j) {
+                if (b[i + j] != n[j]) {
+                    hit = false;
+                    break;
+                }
+            }
+            if (!hit) continue;
+            if (i == 0) return true;
+            uint8 prev = uint8(b[i - 1]);
+            bool ident = (prev >= 0x30 && prev <= 0x39) // 0-9
+                || (prev >= 0x41 && prev <= 0x5A) // A-Z
+                || (prev >= 0x61 && prev <= 0x7A) // a-z
+                || prev == 0x5F // _
+                || prev == 0x24 // $
+                || prev == 0x2E; // .
+            if (!ident) return true;
+        }
+        return false;
     }
 
     function _isCommentLine(string memory line) private pure returns (bool) {

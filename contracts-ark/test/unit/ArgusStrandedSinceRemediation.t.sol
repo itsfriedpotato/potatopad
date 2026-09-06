@@ -357,6 +357,76 @@ contract ArgusStrandedSinceRemediationTest is Test {
         assertEq(tracker.strandedSince(address(keeper)), keeperMark, "the batch cleared the CALLER's marker");
     }
 
+    /// A-M6, and it is here because VERIFY_STRANDED_SINCE.md V-2 refuted the
+    /// claim that killing A-M3 and A-M4 closed this CLASS. It did not. The FOLD
+    /// branch of {reclaimStranded} clears too - `_clearStranded(user,
+    /// CLEAR_REDISTRIBUTED)` - it is the THIRD cross-address site, and the
+    /// verification's sixth mutant (`_clearStranded(msg.sender,
+    /// CLEAR_REDISTRIBUTED)` beside it) survived all 455 tests. Two of the three
+    /// sites were covered and the third was not, which is what "the class is
+    /// closed" is supposed to mean and did not.
+    ///
+    /// The caller's marker matters MORE here than at the other two sites, not
+    /// less. The fold is the branch that consumes a whole {STRANDED_GRACE}
+    /// window, so a keeper whose own marker is silently reset can never reach
+    /// its own fold - and it is reset by driving a fold against an address that
+    /// has already twice proven unpayable, which anyone may do, permissionlessly,
+    /// as often as there are stranded holders.
+    function test_f5_theFoldClearsOnlyTheHolderNotTheCaller() public {
+        DeafRem victim = new DeafRem();
+        TogglerRem keeper = new TogglerRem();
+        _share(address(victim), 100e18);
+        _share(address(keeper), 100e18);
+        _deposit(200 ether);
+
+        _stamp(address(victim));
+        uint64 keeperMark = _stamp(address(keeper));
+        vm.warp(block.timestamp + 31 days);
+
+        vm.prank(address(keeper));
+        (, uint256 redistributedNative18) = tracker.reclaimStranded(address(victim));
+
+        assertGt(redistributedNative18, 0, "premise: the fold branch was not reached");
+        assertEq(tracker.strandedSince(address(victim)), 0, "premise: the fold did not clear the holder's marker");
+        assertEq(tracker.strandedSince(address(keeper)), keeperMark, "the fold cleared the CALLER's marker");
+    }
+
+    /// A-M7, and it closes the class by EXHAUSTION rather than by sampling,
+    /// which is the only honest way to say a class is closed. `_clearStranded`
+    /// has exactly FIVE call sites - {claim}, {claimTo}, both branches of
+    /// {reclaimStranded}, and {_withdrawFor} - and that count is itself asserted,
+    /// in `test_fix_docstring_everyValueBearingCallSiteAlsoClears`. Four of the
+    /// five now have a cross-address test above, or - for {claimTo}, whose clear
+    /// is aimed at `msg.sender` by design - in
+    /// `test_hazard41_claimToDoesNotTouchTheDestinationsMarker` in
+    /// ArgusStrandedSinceFix.t.sol. This is the fifth: the
+    /// SUCCESSFUL-PAYOUT branch of {reclaimStranded}, reached when a holder that
+    /// was marked has since become payable and a stranger probes it.
+    ///
+    /// Its sibling mutant survived 456 tests until this existed. The remediation
+    /// said killing five mutants made the original sentence "true of the
+    /// classes"; five mutants is a sample. Five SITES is the class.
+    function test_f5_theSuccessfulProbeClearsOnlyTheHolderNotTheCaller() public {
+        TogglerRem victim = new TogglerRem();
+        TogglerRem keeper = new TogglerRem();
+        _share(address(victim), 100e18);
+        _share(address(keeper), 100e18);
+        _deposit(200 ether);
+
+        _stamp(address(victim));
+        uint64 keeperMark = _stamp(address(keeper));
+        victim.setDown(false);
+
+        vm.prank(address(keeper));
+        (uint256 paidNative18,) = tracker.reclaimStranded(address(victim));
+
+        assertGt(paidNative18, 0, "premise: the successful-payout branch was not reached");
+        assertEq(tracker.strandedSince(address(victim)), 0, "premise: the probe did not clear the holder's marker");
+        assertEq(
+            tracker.strandedSince(address(keeper)), keeperMark, "the successful probe cleared the CALLER's marker"
+        );
+    }
+
     /// @dev Re-enter `data` from inside a full-gas {claim} payout and return the
     ///      selector the re-entry reverted with.
     function _reentryRevertSelector(bytes memory data) internal returns (bytes4) {

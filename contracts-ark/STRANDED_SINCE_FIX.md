@@ -598,8 +598,18 @@ section away from a paragraph about that exact error. The audit found it and rep
 transcript by writing the instrument itself.
 
 **The instrument now exists and ships:** `tools/measure/marker-assignment-scan.mjs`. The transcript
-below is its real output, reproduced character-for-character including the line numbers, so the claim
-can be re-run rather than quoted. **Its verdict was correct all along.**
+below is its real output, so the claim can be re-run rather than quoted. **Its verdict was correct all
+along.**
+
+**Two clauses this transcript needed and did not have (V-4).** *(i)* **The line numbers are
+`f7af48e`'s and they move whenever a comment above them moves.** Every later commit on this chain adds
+comment lines to the natspec, so the same instrument on the same logical code prints `(545, 'CLEAR'),
+(934, 'SET')` at `09c0b82` and **`(599, 'CLEAR'), (988, 'SET')` on `close/stranded-since`**. Re-derived
+there, not copied. Only the *pair* — one CLEAR, one SET — is the claim; the integers are not.
+*(ii)* **The `DEFECTIVE` / `FIXED` labels come from the program's optional third `[label]` argument,
+which the quoted command line omits** — without it the tag printed is the file path. The controls
+re-derive on this branch too, at their own shifted lines: `heldSince` **2 SET / 2 CLEAR**
+(`:647`, `:662`, `:726`, `:1034`) and `_excluded` **6 SET / 0 CLEAR**.
 
 ```
 $ node tools/measure/marker-assignment-scan.mjs src/ArgusDividendTracker.sol strandedSince
@@ -709,8 +719,23 @@ mutant: a payout added as an INTERNAL helper reached from `syncPool()` (no new s
   [FAIL: `_sweepTo` makes an outbound VALUE CALL and never calls _clearStranded]       everyValueBearingCallSiteAlsoClears
 ```
 
-**What none of the three catches, stated rather than papered over:** a SECOND value call added inside
-a function that *already* clears. That is the residual, and it is written into the natspec.
+**What none of the three catches — CORRECTED on `close/stranded-since`, because the sentence that
+stood here was wrong in both directions.** It said a second value call inside a function that already
+clears was the residual. It is not: the scan's site count goes 4 → 5 and the test fails
+*"the number of outbound value-call sites in this file changed"* (demonstrated red). And the scan was
+**far weaker than this paragraph claimed** — it matched two literal binding forms, `.call{value:` and
+`:= call(`, so of eight spellings of one identical defect it caught **two**. Six took 455 of 455 green
+with the marker never cleared, and two of those six contained no assembly at all
+(`user.call{gas: gasleft(), value: v}("")` and the same options spread over three lines).
+
+The scan now matches the **call opcode** rather than a binding form, refuses by name the two shapes a
+line-based matcher cannot model, and pins the inheritance list; all eight spellings are red. **The
+residual that remains is PATH-INSENSITIVITY**, which no lexical scan can close: a helper whose clear
+sits behind a `bool` parameter, passed `true` from `claim` and `false` from a hidden internal path,
+holds every count and set equality the file asserts and takes the full suite green. Both batteries are
+committed — `tools/mutate/mutants/payout_shape.py` and `tools/mutate/mutants/path_insensitive_clear.py`
+— so the residual has a runnable instrument rather than a sentence. Full account: §1 of
+`STRANDED_SINCE_CLOSE.md`.
 
 Mutants M7–M10 each turn the first of the three red, so it is not passing by accident.
 
@@ -783,8 +808,15 @@ in this document was deleted; each is marked in place.**
   `strandedSince`, the clear still runs, and the re-entrant depositor is simply credited its own
   pro-rata slice back. **Harmless, measured** — but §1.4's "all six payout entry points rejected" is
   not a statement about the whole external surface, and it read like one.
-- **`MAX_BATCH`'s own natspec says "Measured worst case is ~85k gas per holder".** Measured here:
-  **90,573**. Pre-existing, untouched by either commit, recorded because §5 now measures it.
+- ~~**`MAX_BATCH`'s own natspec says "Measured worst case is ~85k gas per holder".** Measured here:
+  **90,573**. Pre-existing, untouched by either commit, recorded because §5 now measures it.~~
+  **CLOSED on `close/stranded-since`.** Leaving a figure below the measured worst case under the word
+  *"Measured"* in shipped source is F-3's exact shape, and this is the file that has already carried
+  three false natspec sentences; "pre-existing and disclosed" stops being a reason the second time a
+  verification pass has to write it down. The natspec now reads **90,573 per holder / 18,114,739 for a
+  full 200 / 60.38% of an Arc block**, names `{ArgusBatchGasCeilingTest}` as the instrument, gives the
+  cheap end (16,606,195 for 200 cold EOAs, `{ArgusBatchGasProbeTest}`) so the range is visible, and
+  records what it used to say. Comment-only, as with everything else in `src/` on this chain.
 - **The v4 item stands.** `../ARC_V4_NOTES.md:110-114` records the tracker as `[BLOCKED]` for a
   holder-rewards token line on v4, on the grounds of this exact defect. That blocker's stated *reason* is
   now resolved; whether the tracker ports to v4 at all is a separate question (`mainPool()` expects a
