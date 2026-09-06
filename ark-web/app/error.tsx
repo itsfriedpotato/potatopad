@@ -60,7 +60,7 @@ export default function Error({
           href="/"
           className="rounded-[6px] border border-gold-lo px-[22px] py-[11px] text-[14px] text-bone transition-colors hover:border-gold hover:text-cream"
         >
-          Back to the board
+          Back to explore
         </Link>
       </div>
     </main>

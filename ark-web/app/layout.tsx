@@ -107,7 +107,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
                   app/not-found.tsx for why that page was removed rather than
                   wired up. */}
               <span className="ml-auto flex flex-wrap gap-x-6 gap-y-2">
-                <a href="/" className="hover:text-bone">Board</a>
+                <a href="/" className="hover:text-bone">Explore</a>
                 <a href="/tokens" className="hover:text-bone">Arc tokens</a>
                 <a href="/stats" className="hover:text-bone">Stats</a>
                 <a href="/docs" className="hover:text-bone">Docs</a>

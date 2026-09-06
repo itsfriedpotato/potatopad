@@ -414,7 +414,7 @@ function WalletControl() {
 /// work out the difference. The route still exists and the footer still links
 /// it, so nothing is orphaned; it just stops competing for the top level.
 const LINKS = [
-  {href: "/", label: "Board"},
+  {href: "/", label: "Explore"},
   {href: "/tokens", label: "Arc tokens"},
   {href: "/docs", label: "Docs"},
 ];

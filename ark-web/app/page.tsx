@@ -585,7 +585,7 @@ const toRow = (t: BoardEntry, i: number, buys: LastTrades | null): BoardRow => (
 /// segment - so `title: "Board"` here rendered a tab reading exactly "Board",
 /// while /docs and /stats picked the template up correctly as child segments.
 /// Caught on the deployed page, not in the build: nothing type-checks a title.
-export const metadata = {title: {absolute: "Board - Argus"}};
+export const metadata = {title: {absolute: "Explore - Argus"}};
 
 export default async function BoardPage() {
   // Read the Portal, do not invent. This page used to serve ten hardcoded
