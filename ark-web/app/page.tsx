@@ -264,19 +264,33 @@ function TaxWithSplit({
   split,
   className = "",
   align = "left",
+  pill = false,
 }: {
   buyBps: number | null;
   sellBps: number | null;
   split: BoardEntry["taxSplitBps"];
   className?: string;
   align?: "left" | "right";
+  /// Bordered and small, for sitting beside a 20px ticker rather than under a
+  /// "Tax" caption. The border is what stops it reading as part of the ticker.
+  pill?: boolean;
 }) {
   // Not read is not zero. A board printing a rate it could not ask for is
-  // making a claim it cannot support, so the cell says nothing instead.
-  if (buyBps === null || sellBps === null) return <span className="text-muted">-</span>;
+  // making a claim it cannot support, so the cell says nothing instead - and on
+  // a card, nothing at all rather than a dash, because there is no column here
+  // for a dash to hold open.
+  if (buyBps === null || sellBps === null) {
+    return pill ? null : <span className="text-muted">-</span>;
+  }
 
   return (
-    <span className={`group/tax relative inline-block ${split ? "cursor-help" : ""} ${className}`}>
+    <span
+      className={`group/tax relative inline-block ${split ? "cursor-help" : ""} ${
+        pill
+          ? "shrink-0 rounded-[5px] border border-gold-lo px-1.5 py-[3px] text-[11px] font-normal text-gold"
+          : ""
+      } ${className}`}
+    >
       <span className="whitespace-nowrap tabular-nums">
         {pct(buyBps)}
         <span className="text-muted">/</span>
@@ -361,8 +375,24 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
               anything else is the one worth noticing, and a reader scanning a
               grid sees that in the same place on every card. */}
           <div className="flex items-start justify-between gap-2">
-            <h3 className="min-w-0 truncate font-display text-[20px] leading-none text-bone">
-              ${ticker}
+            <h3 className="flex min-w-0 items-center gap-2 font-display text-[20px] leading-none text-bone">
+              <span className="truncate">${ticker}</span>
+              {/* THE TAX SITS WITH THE TICKER NOW. It had a labelled block of
+                  its own in the stats row, which spent a "Tax" caption and a
+                  whole line to carry four characters - and put the rate as far
+                  from the token's name as the card allows.
+
+                  Beside the ticker it is read as part of the token's identity,
+                  which is what a transfer tax actually is: not a market figure
+                  like the cap and price beneath it, but a property of the thing
+                  itself. The pill's border is what keeps it from reading as
+                  part of the ticker. */}
+              <TaxWithSplit
+                buyBps={token.buyTaxBps}
+                sellBps={token.sellTaxBps}
+                split={token.taxSplitBps}
+                pill
+              />
             </h3>
             {/* THE MARK, NOT THE WORD. "USDC" in 9px caps is four characters a
                 reader has to actually read; the coin is recognised without
@@ -408,28 +438,17 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
                 {formatTokenPrice(token.priceUsdc6X18)}
               </div>
             </div>
-            {/* Only when it was actually read. A token whose currentTaxes could
-                not be asked - an older build, another pad - renders no column
-                rather than "0%", because a board that prints a rate it did not
-                read is making a claim it cannot support. */}
-            {token.buyTaxBps !== null && token.sellTaxBps !== null && (
-              <div className="relative basis-full">
-                {/* The age sits on this row rather than getting one of its own:
-                    it is the least important thing on the card and the Tax label
-                    left the whole right half of its line empty. */}
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[10px] text-muted">Tax</span>
-                  {age && <span className="text-[10px] tabular-nums text-muted/70">{age}</span>}
-                </div>
-                <TaxWithSplit
-                  buyBps={token.buyTaxBps}
-                  sellBps={token.sellTaxBps}
-                  split={token.taxSplitBps}
-                  className="mt-1 text-[13px] font-medium text-bone"
-                />
-              </div>
-            )}
           </div>
+
+          {/* THE AGE, in the corner it was asked for. It rode on the Tax row
+              until the tax moved up beside the ticker; on its own line it is
+              the last thing on the card, which is the right weight for the
+              least important thing on it. */}
+          {age && (
+            <p className="mt-3 text-right text-[10px] tabular-nums leading-none text-muted/70">
+              {age}
+            </p>
+          )}
 
           {/* WHY THIS IS ON THE CARD AT ALL. The board can be ordered by last
               buy and opens that way; a sort whose value appears nowhere is a
