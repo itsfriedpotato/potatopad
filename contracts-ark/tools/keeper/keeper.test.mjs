@@ -2133,6 +2133,118 @@ describe("the hooked line", () => {
     assert.equal(poor.act, false);
   });
 
+  // --- the armed path, where a third action means a third address ----------
+
+  /**
+   * 🔴 A NEW ACTION IS NOT FINISHED WHEN IT PLANS. `broadcast` resolved its
+   * target with `a.action === "collect" ? a.locker : a.tracker`, so
+   * `splitter-distribute` fell to `a.tracker` - a field that row does not carry
+   * - and an ARMED keeper would have built a transaction with `to: undefined`.
+   * The dry run this stage was developed against never touched that line.
+   *
+   * KILLED BY: `M35-splitter-sends-to-the-tracker-slot`.
+   */
+  it("sends a splitter crank to the splitter, and refuses a row with no target at all", async () => {
+    const seen = [];
+    const rpc = {async call() { return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}; }};
+    const actions = [
+      {action: "splitter-distribute", ok: true, act: true, splitter: SPLITTER, symbol: "HOOKED", calldata: SEL.splitterDistribute},
+      // THE CONTROL: the two older actions still go where they always did, so a
+      // fix to the new branch cannot be quietly re-routing the old ones.
+      {action: "collect", ok: true, act: true, locker: LOCKER, quoteIsToken0: true, cost: 0n, calldata: SEL.collect},
+    ];
+    const problems = [];
+    await broadcast({
+      actions, rpc, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems,
+      send: (tx) => { seen.push(tx.to); return {transactionHash: "0xsent", gasUsed: "1", logs: [{topics: [TOPIC_.distributed]}]}; },
+    });
+    assert.deepEqual(seen, [SPLITTER, LOCKER], "a splitter crank must be addressed to the splitter");
+    assert.equal(problems.length, 0);
+
+    // And a plan row with no address at all is REPORTED and skipped, never sent
+    // to `undefined`. This is the planner's defect and it says so.
+    const orphan = [{action: "splitter-distribute", ok: true, act: true, splitter: null, symbol: "ORPHAN", calldata: SEL.splitterDistribute}];
+    const orphanProblems = [];
+    const orphanSent = [];
+    await broadcast({
+      actions: orphan, rpc, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true,
+      problems: orphanProblems,
+      send: (tx) => { orphanSent.push(tx.to); return {transactionHash: "0x0", gasUsed: "1", logs: []}; },
+    });
+    assert.deepEqual(orphanSent, [], "nothing may be broadcast when the target could not be resolved");
+    assert.equal(orphanProblems.length, 1);
+    assert.match(orphanProblems[0], /NO TARGET ADDRESS/);
+  });
+
+  /**
+   * `ArgusV4HookedSplitter.distribute()` SUCCEEDS ON NOTHING - its own natspec
+   * says so and names `collect()` as the precedent - so an `ok`-only recheck can
+   * never see a lost race, which is the defect `recheckVerdict` was written for
+   * on the first crank that had it.
+   *
+   * KILLED BY: `M36-splitter-lost-race-sends-anyway`.
+   */
+  it("sees a lost splitter race, and still retries a parked principal through one", () => {
+    const revenue = {action: "splitter-distribute", principalOnly: false};
+    const principal = {action: "splitter-distribute", principalOnly: true};
+    const zero = {ok: true, ret: ret(w(0), w(0))};
+    const some = {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))};
+
+    const lost = recheckVerdict(revenue, zero);
+    assert.equal(lost.send, false, "a revenue plan that now simulates to (0,0) lost its race");
+    assert.match(lost.why, /another keeper distributed this splitter/);
+
+    // THE CONTROL, same action and same verdict function, disarmed by the state
+    // still being there: it sends.
+    const held = recheckVerdict(revenue, some);
+    assert.equal(held.send, true);
+
+    // 🔴 AND THE THIRD MEANING OF (0,0) SURVIVES THE RECHECK. A parked principal
+    // is spent by the call without appearing in its return, so this recheck
+    // CANNOT distinguish "still parked" from "already delivered" - and declining
+    // would leave a failed liquidity add parked forever whenever it was
+    // ambiguous. It sends, and the reason says the recheck confirmed nothing.
+    const retry = recheckVerdict(principal, zero);
+    assert.equal(retry.send, true, "a principal retry must not be mistaken for a lost race");
+    assert.match(retry.why, /CANNOT tell an unchanged parked principal/);
+
+    // A short answer is a problem, not a hold.
+    const short = recheckVerdict(revenue, {ok: true, ret: ret(w(0))});
+    assert.equal(short.send, false);
+    assert.ok(short.problem);
+  });
+
+  /**
+   * A status-1 receipt is not evidence that a splitter split anything:
+   * `distribute()` returns early on an unbound range and on an empty splitter,
+   * and both of those succeed. And the splitter's `PayFailed` is a DIFFERENT
+   * event from the tracker's - `(address,address,uint256)` against
+   * `(address,uint256)` - so counting it with the tracker's topic returns 0
+   * every time, which is a claim rather than a count.
+   *
+   * KILLED BY: `M37-a-splitter-receipt-is-proof-of-a-split`.
+   */
+  it("reads Distributed and the splitter's own PayFailed off a splitter receipt", () => {
+    const a = {action: "splitter-distribute"};
+
+    const didNothing = receiptOutcome(a, {logs: []});
+    assert.equal(didNothing.problem, true, "no Distributed event means the crank split NOTHING");
+    assert.match(didNothing.why, /split NOTHING/);
+
+    // THE CONTROL: the same action with a Distributed log is not a problem.
+    const worked = receiptOutcome(a, {logs: [{topics: [TOPIC_.distributed]}, {topics: [TOPIC_.paid]}]});
+    assert.equal(worked.problem, undefined);
+    assert.equal(worked.paid, 1);
+    assert.equal(worked.payFailed, 0);
+
+    // The splitter's three-argument PayFailed must COUNT. Under the tracker's
+    // topic this reads 0 parked payouts on a receipt that parked one.
+    const parked = receiptOutcome(a, {logs: [{topics: [TOPIC_.distributed]}, {topics: [TOPIC_.splitterPayFailed]}]});
+    assert.equal(parked.payFailed, 1, "a parked splitter payout must not be invisible");
+    assert.match(parked.why, /PARKED/);
+    assert.notEqual(TOPIC_.payFailed, TOPIC_.splitterPayFailed, "two events, two topics");
+  });
+
   /**
    * THE OTHER TWO LINES DO NOT ACQUIRE A STAGE THEY DO NOT HAVE. The control for
    * the whole block: `planSplitterDistribute` is called for every launch rather

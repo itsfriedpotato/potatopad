@@ -806,6 +806,11 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
       ok: true,
       act: true,
       cost: est.gas * BigInt(ctx.gasPriceWei),
+      // Carried so the PRE-SEND recheck can tell this crank apart from a
+      // revenue-driven one. Both simulate to (0,0) at that point - see
+      // `recheckVerdict`, which cannot re-read `pendingPrincipal` and must not
+      // pretend the two are one case.
+      principalOnly: true,
       why:
         `no NEW revenue, but ${usdc(toNative18(row.pendingPrincipalQuote6, 6))} USDC and ` +
         `${row.pendingPrincipalToken18} token units of PRINCIPAL are parked from a liquidity add that ` +

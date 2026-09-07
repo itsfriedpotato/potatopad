@@ -122,6 +122,49 @@ export function recheckVerdict(action, recheck) {
     return {send: true, why: `${quoteNative18} wei of quote still there`};
   }
 
+  if (action.action === "splitter-distribute") {
+    // 🔴 THE SECOND ONE THAT RACES, AND IT RACES THE SAME WAY `collect()` DOES.
+    // `ArgusV4HookedSplitter.distribute()` SUCCEEDS ON NOTHING by design - its
+    // own natspec says so, and gives `collect()` as the precedent - so `ok`
+    // alone can never see a lost race here either. Without this branch the
+    // fall-through below returned "re-simulation succeeded" and sent, which is
+    // the pre-`collect()` defect restored on a new action.
+    if (recheck.ret.length < 2 + 64 * 2) {
+      return {
+        send: false,
+        why: "distribute() re-simulation returned fewer than two words",
+        problem: "splitter distribute re-simulation returned a short answer; not sent",
+      };
+    }
+    const quote6 = word(recheck.ret, 0);
+    const token18 = word(recheck.ret, 1);
+    if (quote6 !== 0n || token18 !== 0n) {
+      return {send: true, why: `${toNative18(quote6, 6)} wei of quote and ${token18} token units still unaccounted`};
+    }
+    // (0,0). WHICH OF THE TWO IS IT? A plan made on REVENUE that now shows none
+    // lost the race, plainly. A plan made on PARKED PRINCIPAL is genuinely
+    // ambiguous: the principal is spent by the call and does not appear in the
+    // return, so an unchanged parked principal and one another keeper already
+    // delivered produce the identical (0,0), and this function is pure - it
+    // cannot re-read `pendingPrincipal`.
+    //
+    // IT SENDS, AND IT SAYS WHY RATHER THAN CLAIMING THE RECHECK CONFIRMED
+    // ANYTHING. Losing that race costs gas and nothing else, which is the trade
+    // this file's header already makes for every crank here; declining instead
+    // would leave a failed liquidity add parked forever whenever the recheck
+    // happened to be ambiguous, and that is the direction that loses money.
+    if (!action.principalOnly) {
+      return {send: false, why: "another keeper distributed this splitter between the plan and the send; it would now move nothing"};
+    }
+    return {
+      send: true,
+      why:
+        "no new revenue, and this crank exists to retry a parked principal - which distribute() spends " +
+        "without reporting, so the re-simulation CANNOT tell an unchanged parked principal from one " +
+        "another keeper has already delivered. Sending: losing that race costs gas, not money.",
+    };
+  }
+
   if (action.action === "distribute") {
     if (recheck.ret.length < 66) {
       return {send: false, why: "distribute() re-simulation returned a short answer", problem: "distribute re-simulation returned a short answer; not sent"};
@@ -151,7 +194,30 @@ export function receiptOutcome(action, receipt) {
   }
   const count = (t) => logs.filter((l) => (l.topics?.[0] ?? "").toLowerCase() === t.toLowerCase()).length;
   const paid = count(TOPIC.paid);
-  const payFailed = count(TOPIC.payFailed);
+  // The splitter's `PayFailed` carries the currency and is therefore a different
+  // event with a different topic; see `TOPIC.splitterPayFailed`. Counted here as
+  // well as the tracker's, because a receipt whose parked payouts are invisible
+  // reads as a receipt with none.
+  const payFailed = count(TOPIC.payFailed) + count(TOPIC.splitterPayFailed);
+  if (action.action === "splitter-distribute") {
+    // A splitter crank that emitted no `Distributed` did nothing at all, whatever
+    // its status byte says: `distribute()` returns early on an unbound range and
+    // on an empty splitter, and both of those are status 1.
+    const distributed = count(TOPIC.distributed);
+    if (distributed === 0) {
+      return {
+        paid,
+        payFailed,
+        why: "this crank emitted no Distributed event: distribute() returned early and split NOTHING",
+        problem: true,
+      };
+    }
+    return {
+      paid,
+      payFailed,
+      why: payFailed > 0 ? `split, with ${paid} paid and ${payFailed} PARKED` : `split, ${paid} paid`,
+    };
+  }
   if (action.action !== "distribute") return {paid, payFailed, why: null};
   if (paid === 0 && payFailed === 0) {
     return {paid, payFailed, why: "this batch emitted neither Paid nor PayFailed: it paid NOBODY", problem: true};
@@ -171,7 +237,29 @@ export function receiptOutcome(action, receipt) {
 export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, problems, send = castSend}) {
   const sent = [];
   for (const a of actions) {
-    const target = a.action === "collect" ? a.locker : a.tracker;
+    // 🔴 A THIRD ACTION MEANS A THIRD ADDRESS, AND A MISSING ONE IS A REFUSAL.
+    // `splitter-distribute` is sent to the SPLITTER; under the two-way
+    // conditional this was, it fell to `a.tracker`, which that row does not
+    // carry - so an armed keeper would have built a transaction with
+    // `to: undefined`. The guard below is general rather than specific to this
+    // action: a send whose target could not be resolved is reported and skipped,
+    // because a malformed transaction is not a thing to find out about from
+    // whatever `cast` does with it.
+    const target =
+      a.action === "collect"
+        ? a.locker
+        : a.action === "splitter-distribute"
+          ? a.splitter
+          : a.tracker;
+    if (!target) {
+      problems.push(
+        `${a.action} for ${a.symbol ?? a.token ?? "an unnamed launch"} has NO TARGET ADDRESS on its ` +
+          `plan row, so nothing can be sent for it. This is a defect in the planner, not a chain state.`
+      );
+      a.receipts = [];
+      a.skipped = [`no target address on the plan row for a ${a.action}`];
+      continue;
+    }
     const datas = Array.isArray(a.calldata) ? a.calldata : [a.calldata];
     a.receipts = [];
     a.skipped = [];

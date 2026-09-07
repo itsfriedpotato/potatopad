@@ -444,6 +444,53 @@ const MUTANTS = [
     control: "is inert on the two lines that split inside collect()",
     note: "an unbound splitter returns (0,0) too, and everything the locker forwards to it is stuck until bindRange()",
   },
+  {
+    id: "M35-splitter-sends-to-the-tracker-slot",
+    file: F.broadcast,
+    from: "          ? a.splitter",
+    to: "          ? a.tracker",
+    kills: "sends a splitter crank to the splitter, and refuses a row with no target at all",
+    control: "sees a lost collect race, which an ok-only recheck cannot",
+    note: "the pre-fix two-way conditional: a splitter row carries no tracker, so an armed keeper built to: undefined",
+  },
+  {
+    id: "M36-splitter-lost-race-sends-anyway",
+    file: F.broadcast,
+    // TWO functions in this file open on that same condition, so this anchor
+    // carries the first line of the branch body to say which one is meant.
+    from: '  if (action.action === "splitter-distribute") {\n    // \u{1F534} THE SECOND ONE THAT RACES',
+    to: '  if (false) {\n    // \u{1F534} THE SECOND ONE THAT RACES',
+    kills: "sees a lost splitter race, and still retries a parked principal through one",
+    control: "sees a lost collect race, which an ok-only recheck cannot",
+    note: "distribute() succeeds on nothing, so the fall-through 're-simulation succeeded' can never see a lost race",
+  },
+  {
+    id: "M37-a-splitter-receipt-is-proof-of-a-split",
+    file: F.broadcast,
+    from: "    if (distributed === 0) {",
+    to: "    if (false) {",
+    kills: "reads Distributed and the splitter's own PayFailed off a splitter receipt",
+    control: "reads Paid/PayFailed off the receipt instead of trusting status 1",
+    note: "distribute() returns early on an unbound range and on an empty splitter, and both are status 1",
+  },
+  {
+    id: "M38-splitter-payfailed-counted-with-the-trackers-topic",
+    file: F.broadcast,
+    from: "  const payFailed = count(TOPIC.payFailed) + count(TOPIC.splitterPayFailed);",
+    to: "  const payFailed = count(TOPIC.payFailed);",
+    kills: "reads Distributed and the splitter's own PayFailed off a splitter receipt",
+    control: "reads Paid/PayFailed off the receipt instead of trusting status 1",
+    note: "the splitter's PayFailed carries a currency, so the tracker's topic counts 0 parked payouts every time",
+  },
+  {
+    id: "M39-lost-splitter-race-reads-as-a-principal-retry",
+    file: F.broadcast,
+    from: "    if (!action.principalOnly) {",
+    to: "    if (false) {",
+    kills: "sees a lost splitter race, and still retries a parked principal through one",
+    control: "sees a lost collect race, which an ok-only recheck cannot",
+    note: "collapses the two meanings of a (0,0) recheck into the one that always sends",
+  },
 ];
 
 // ------------------------------------------------------------------- run --

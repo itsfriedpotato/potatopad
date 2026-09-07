@@ -313,9 +313,20 @@ export const TOPIC = {
   feesCollected: topic0("FeesCollected(address,uint256,uint256)"),
   paid: topic0("Paid(address,address,uint256)"),
   payFailed: topic0("PayFailed(address,uint256)"),
+  // 🔴 THE SAME NAME, A DIFFERENT EVENT, A DIFFERENT TOPIC.
+  // `ArgusV4RewardTracker` declares `PayFailed(address,uint256)`;
+  // `ArgusV4HookedSplitter` declares `PayFailed(address,address,uint256)`,
+  // because it can park either of two currencies and has to say which. Counting
+  // a splitter receipt with the tracker's topic returns 0 every time, and 0
+  // parked payouts is a claim rather than a count - the exact shape of "no
+  // holder is owed anything" on a reverted read. Two events, two constants.
+  splitterPayFailed: topic0("PayFailed(address,address,uint256)"),
   claimed: topic0("Claimed(address,address,uint256)"),
   claimFailed: topic0("ClaimFailed(address,uint256)"),
   deposited: topic0("Deposited(uint256,uint256)"),
+  // The splitter's own "I did something" event. A crank that emits no
+  // `Distributed` returned early and split nothing, at status 1.
+  distributed: topic0("Distributed(uint256,uint256,uint256,uint256)"),
 };
 
 /**
