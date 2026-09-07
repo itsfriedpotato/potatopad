@@ -140,12 +140,16 @@ function CardArt({
   address,
   fillPct,
   spoken,
+  progressLabel,
 }: {
   logo: string | null;
   ticker: string;
   address: string;
   /// How much of the strip along the art's bottom edge is filled, 0-100.
   fillPct: number;
+  /// Printed over the art when the strip alone cannot carry the number. See the
+  /// note beside it.
+  progressLabel?: string | null;
   /// The same fact in words, for anyone who cannot see the strip.
   spoken: string;
 }) {
@@ -184,6 +188,19 @@ function CardArt({
           replaces the ProgressBar row. The bar was worth keeping - a percentage
           says how far, a bar says how far AT A GLANCE - and this keeps the
           glance while giving the row back. A graduated token fills it. */}
+      {/* 🔴 THE NUMBER, BECAUSE THE STRIP ALONE IS UNREADABLE LOW DOWN THE
+          RANGE. A token 5% along draws three pixels of gold on a 300px card:
+          present in the DOM, measurable, invisible to a person. The list view
+          printed "5%" as text and the card looked like it had no curve at all -
+          which is how this was reported, as a missing feature rather than an
+          unreadable one. The bar keeps the at-a-glance comparison BETWEEN
+          cards; the label makes one card legible on its own. */}
+      {progressLabel ? (
+        <span className="absolute bottom-2 left-2 rounded-[4px] bg-black/60 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-bone">
+          {progressLabel}
+        </span>
+      ) : null}
+
       <div
         className="absolute inset-x-0 bottom-0 h-[3px] bg-black/45"
         role="img"
@@ -373,7 +390,20 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
           graduated ? "border border-gold" : "border border-line hover:border-gold-lo",
         ].join(" ")}
       >
-        <CardArt logo={logo} ticker={ticker} address={address} fillPct={fillPct} spoken={spoken} />
+        <CardArt
+          logo={logo}
+          ticker={ticker}
+          address={address}
+          fillPct={fillPct}
+          spoken={spoken}
+          progressLabel={
+            stage === "curve"
+              ? `${Math.min(100, Math.round(bps / 100))}% of milestone`
+              : stage === "curve-complete"
+                ? "Past milestone"
+                : null
+          }
+        />
 
         <div className="p-4 lg:p-5">
           {/* TICKER LEFT, QUOTE RIGHT. The pair used to be spelled out under
