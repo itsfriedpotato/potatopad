@@ -331,7 +331,7 @@ contract AuditMultiBlockCampaignTest is HookedLineBase {
     /// @notice 🔴 THE CAMPAIGN LADDER. Same front-run, more blocks. If the
     ///         report's acceptance is right, P&L must not improve with k.
     function test_B1_campaignPnlAgainstBlockCount() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         _prime(L);
         uint256 pot = _depthTokenSide(L) / 2; // a pot far bigger than one block's cap
 
@@ -387,7 +387,7 @@ contract AuditMultiBlockCampaignTest is HookedLineBase {
     ///      statement that the per-block cap does not bound the quantity the
     ///      attacker's economics actually depend on.
     function test_B2_theCrossoverIsInCUMULATIVEVictimVolume() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         _prime(L);
         uint256 pot = _depthTokenSide(L) / 2;
         uint256[8] memory ks = [uint256(0), 1, 2, 3, 4, 6, 8, 12];
@@ -414,7 +414,7 @@ contract AuditMultiBlockCampaignTest is HookedLineBase {
     ///         the pot runs out, so this bounds the attack by the launch's own
     ///         accumulated revenue rather than leaving it open-ended.
     function test_B3_profitAgainstPotSize() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         _prime(L);
         uint256 depth0 = _depthTokenSide(L);
         uint256[6] memory potPpm = [uint256(5_000), 20_000, 50_000, 100_000, 250_000, 500_000];
@@ -445,7 +445,7 @@ contract AuditMultiBlockCampaignTest is HookedLineBase {
     ///         mechanism is not a sandwich and the cap is not the right control;
     ///         if profit RISES with the front-run, it is.
     function test_B4_isTheFrontRunLoadBearing() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         _prime(L);
         uint256 pot = _depthTokenSide(L) / 2;
         uint256[6] memory fronts = [uint256(1), 100, 2_000, 10_000, 40_000, 120_000];

@@ -93,7 +93,7 @@ contract Rework3AcceptanceTest is HookedLineBase {
     function test_S1_theBuySideCapIsPricedAtAnImmutableTickAndDoesNotInflate() public {
         // burn-heavy => wToken is the whole weight => the crank BUYS, which is
         // what puts the QUOTE leg on the input side.
-        Launched memory L = _launchWith(0, [uint16(0), 10_000, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(0), 10_000, 0, 0], true);
         bool buyZ = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), buyZ, -int256(300_000_000), _limit(buyZ));
@@ -144,7 +144,7 @@ contract Rework3AcceptanceTest is HookedLineBase {
     ///         on the range being unwritable after the launch transaction, so
     ///         that is asserted rather than read off a comment.
     function test_S2_theRangeCannotBeMovedByAnyone() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
 
         int24 lo = sp.tickLower();

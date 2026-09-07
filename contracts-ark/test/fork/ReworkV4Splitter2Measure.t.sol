@@ -69,7 +69,7 @@ contract ReworkMeasureTest is HookedLineBase {
     ///         price-anchored control to be worth building; if they are not,
     ///         a cumulative-volume window is the only mechanism left.
     function test_M2_priceImpactOfOurOwnCrankVersusAFrontRun() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         bool z = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), z, -int256(300_000_000), _limit(z));
@@ -131,7 +131,7 @@ contract ReworkMeasureTest is HookedLineBase {
     ///         shape, my code - so the bound this rework ships is sized against
     ///         a number this branch produced.
     function test_M3_myOwnCrossoverLadder() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 pot = _depthTokenSide(L) / 2;
@@ -162,7 +162,7 @@ contract ReworkMeasureTest is HookedLineBase {
     ///         how many BLOCKS of holding a displacement it takes to reach the
     ///         crossover.
     function test_M4_theCostOfSpacingTheCranks() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 pot = _depthTokenSide(L) / 2;
@@ -260,7 +260,7 @@ contract ReworkMeasureTest is HookedLineBase {
     ///         what that assumption is worth, so it is measured here rather
     ///         than assumed.
     function test_M5_theCampaignAgainstAMarketThatArbsTheDisplacement() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 pot = _depthTokenSide(L) / 2;
@@ -335,7 +335,7 @@ contract ReworkMeasureTest is HookedLineBase {
     ///         arbs. The bound this rework ships is chosen off this grid, and
     ///         the MARGIN is reported beside the score.
     function test_M6_theWindowAgainstAMarket() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 pot = _depthTokenSide(L) / 2;
@@ -369,7 +369,7 @@ contract ReworkMeasureTest is HookedLineBase {
     ///         arb rate, at the shipped per-block cadence, so the window's
     ///         contribution can be stated against a baseline.
     function test_M7_theArbRateThatKillsItAtOneCrankPerBlock() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 pot = _depthTokenSide(L) / 2;
@@ -419,7 +419,7 @@ contract ReworkMeasureTest is HookedLineBase {
         // Dividend folded into liquidity EXPLICITLY: this fixture runs under
         // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
         // weights are unchanged and the Portal's F-1 refusal is not tripped.
-        Launched memory L = _launchWith(0, [uint16(3000), 2000, 0, 5000], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(3000), 2000, 0, 5000], true);
         bool z = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), z, -int256(300_000_000), _limit(z));

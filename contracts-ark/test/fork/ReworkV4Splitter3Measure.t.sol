@@ -135,7 +135,7 @@ contract Rework3MeasureTest is HookedLineBase {
     ///      to move the price, and the crank has to net. A rung where either is
     ///      zero is an instrument that measured nothing.
     function test_N1_isTheCapInflatableByAFrontRun() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         bool buyZ = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), buyZ, -int256(300_000_000), _limit(buyZ));
@@ -206,7 +206,7 @@ contract Rework3MeasureTest is HookedLineBase {
     /// @dev Reported, not asserted, and the two rows are the whole answer to
     ///      whether construction (b) is reachable on Arc.
     function test_N2_whatTheImmutableTicksArePricedAt() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         bool buyZ = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), buyZ, -int256(300_000_000), _limit(buyZ));
@@ -321,7 +321,7 @@ contract Rework3MeasureTest is HookedLineBase {
     ///      A ladder measured with the attacker as the only trader is
     ///      ANTI-CONSERVATIVE ON CREDIT SUPPLY and will pass a broken bound.
     function test_N6_doesAThirdPartyTraderMintTheAttackersBudget() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 depth = _depthTokenSide(L);
@@ -458,7 +458,7 @@ contract Rework3MeasureTest is HookedLineBase {
     ///      are priced in the same denominator at the end, which is the whole
     ///      answer to whether construction (b) is reachable ON THIS LEG.
     function test_N7_theBuySideCapInflatesAndWhatTheImmutableTicksAreWorthThere() public {
-        Launched memory L = _launchWith(0, [uint16(0), 10_000, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(0), 10_000, 0, 0], true);
         bool buyZ = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), buyZ, -int256(300_000_000), _limit(buyZ));
@@ -527,7 +527,7 @@ contract Rework3MeasureTest is HookedLineBase {
     /// @dev CONTROL: the zero rung must yield exactly one fill, or the ladder is
     ///      measuring something other than the credit.
     function test_N8_howMuchThirdPartyVolumeBuysTheAttackerAFill() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
         uint256 depth = _depthTokenSide(L);

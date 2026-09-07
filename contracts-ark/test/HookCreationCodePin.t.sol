@@ -15,7 +15,7 @@ import {ArgusV4TaxHook} from "../src/ArgusV4TaxHook.sol";
 ///      `ArgusV4HookedPortal._deployHook` CREATE2s the hook from
 ///      `type(ArgusV4TaxHook).creationCode`. The hook's address is therefore a
 ///      function of that bytecode, and a caller mines their `hookSalt` off chain
-///      against `hookInitCodeHash(splitter, taxBps)`, which contains it. So when
+///      against `hookInitCodeHash(splitter, taxBps, taxBps)`, which contains it. So when
 ///      the creation code moves, EVERY hook address that EVERY set of launch
 ///      inputs produces moves with it.
 ///
@@ -93,7 +93,7 @@ contract HookCreationCodePinTest is Test {
     ///      cancun, optimizer on at 200 runs. `test_F2` pins those settings
     ///      separately, so a red here at unchanged sources means the SOURCES
     ///      moved and a red there means the SETTINGS did.
-    bytes32 internal constant PINNED = 0xc1d86d94708c4703c70654b7adfda55a51e8dca68d55c51aca8d43a0b63dc46a;
+    bytes32 internal constant PINNED = 0x5de150b92afe572bf40250ac1466b593d94cafaf0bf0274ce0a915685a50ad32;
 
     /// @dev The byte count is pinned beside the hash because it is the half a
     ///      human can act on. A changed hash says only "something moved"; a
@@ -105,7 +105,7 @@ contract HookCreationCodePinTest is Test {
     ///      byte and the hash still moved, because the CBOR metadata trailer
     ///      hashes the sources. A pin on the length alone would have been green
     ///      while every mined salt was dead.
-    uint256 internal constant PINNED_LENGTH = 4_899;
+    uint256 internal constant PINNED_LENGTH = 5_331;
 
     function test_theHookCreationCodeIsTheOneWrittenDownInDeployedMd() public pure {
         bytes memory code = type(ArgusV4TaxHook).creationCode;

@@ -159,17 +159,25 @@ contract ArgusV4SnipeWindowTest is HookedLineBase {
     /// tax is the one most worth sniping - nothing else is taking a cut of the
     /// bot's entry - so leaving it open would have been the wrong default
     /// arrived at by accident.
-    function test_S3_aZeroTaxLaunchStillChargesTheOpeningTax() public {
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
-        assertEq(ArgusV4TaxHook(L.hook).totalFeeBps(), 100, "this launch should carry no creator tax");
-        assertGt(_buyAndMeasureFee(L, 5_000_000), 0, "a zero-tax launch was left unprotected");
+    /// @dev 🔴 THE BUY LEG IS ZERO AND THE SELL LEG CARRIES THE TOKEN.
+    ///      This used to launch at 0/0, which the pad now refuses outright, and
+    ///      the adaptation is a BETTER instrument than the original rather than
+    ///      a weaker one: with the buy leg at exactly zero, any fee a BUY pays
+    ///      can only be the opening tax, because there is no creator tax on that
+    ///      side to confuse it with.
+    function test_S3_aZeroBuyTaxLaunchStillChargesTheOpeningTax() public {
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 500, ALLOC, true);
+        (uint256 onBuy, uint256 onSell) = ArgusV4TaxHook(L.hook).totalFeeBps();
+        assertEq(onBuy, 100, "the buy leg should carry no creator tax");
+        assertEq(onSell, 600, "the sell leg should carry its own");
+        assertGt(_buyAndMeasureFee(L, 5_000_000), 0, "a zero-buy-tax launch was left unprotected");
     }
 
     /// CONTROL for the one above: the same zero-tax launch, after the window,
     /// takes nothing at all. So the charge above is the opening tax and not a
     /// tax that appeared from somewhere else.
     function test_S3_control_theSameZeroTaxLaunchTakesNothingAfterwards() public {
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
         vm.warp(block.timestamp + 3);
         assertEq(_buyAndMeasureFee(L, 5_000_000), 0, "a zero-tax launch charged a tax after the window");
     }

@@ -43,7 +43,9 @@ contract HookedMeasureTest is HookedLineBase {
             type(ArgusV4TaxHook).creationCode,
             abi.encode(
                 ArcV4.POOL_MANAGER, address(portal), address(0x1), treasury, ArgusUnits.USDC,
-                ArcV4.FEE_1PCT, ArcV4.SPACING_1PCT, uint16(500)
+                // NINE arguments: the buy and sell legs are separate
+                // immutables and both enter the init code.
+                ArcV4.FEE_1PCT, ArcV4.SPACING_1PCT, uint16(500), uint16(500)
             )
         );
         Launched memory M = _launch(500);
@@ -121,7 +123,9 @@ contract HookedMeasureTest is HookedLineBase {
             type(ArgusV4TaxHook).creationCode,
             abi.encode(
                 ArcV4.POOL_MANAGER, address(portal), address(0xBEEF), treasury, ArgusUnits.USDC,
-                ArcV4.FEE_1PCT, ArcV4.SPACING_1PCT, uint16(500)
+                // NINE arguments: the buy and sell legs are separate
+                // immutables and both enter the init code.
+                ArcV4.FEE_1PCT, ArcV4.SPACING_1PCT, uint16(500), uint16(500)
             )
         );
         bytes32 ich = keccak256(init);
@@ -153,7 +157,7 @@ contract HookedMeasureTest is HookedLineBase {
 
     function test_MEASURE_3b_swapGasZeroTax() public {
         _setMode(RewardMode.NONE, 0);
-        (uint256 cold, uint256 warm) = _swapGas(_launch(0));
+        (uint256 cold, uint256 warm) = _swapGas(_launchLegs(0, 1));
         console2.log("--- swap gas, 0 bps, same pool shape ---");
         console2.log("0-tax cold", cold);
         console2.log("0-tax warm", warm);

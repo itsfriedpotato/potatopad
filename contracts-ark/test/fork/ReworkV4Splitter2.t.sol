@@ -211,7 +211,7 @@ contract ReworkSplitter2Test is HookedLineBase {
     ///      CUMULATIVE volume must never exceed one cap per window. That is the
     ///      axis F-2 showed the per-block cap does not bound.
     function test_R3_cumulativeSwapVolumeIsBoundedPerWindowNotPerBlock() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
 
@@ -265,7 +265,7 @@ contract ReworkSplitter2Test is HookedLineBase {
     ///         asserts the same campaign at k=4 - twice the crossover - still
     ///         loses money. It is the ladder with a verdict attached.
     function test_R4_theMultiBlockCampaignLosesAtTwiceTheOldCrossover() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10_000), 0, 0, 0], true);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
 

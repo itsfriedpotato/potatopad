@@ -153,7 +153,7 @@ contract HookedPermissionsTest is HookedLineBase {
         (bytes32 goodSalt,,) = _mineHook(creator, s, 500);
         bytes32 badSalt = bytes32(uint256(goodSalt) + 1);
 
-        (address bad,, bool valid) = portal.predictHook(creator, s, badSalt, 500);
+        (address bad,, bool valid) = portal.predictHook(creator, s, badSalt, 500, 500);
         assertFalse(valid, "the chosen bad salt happens to be valid - pick another");
 
         // 🔴 THE SPECIFIC ERROR, NOT MERELY "IT REVERTED", AND THAT MATTERS HERE
@@ -382,6 +382,10 @@ contract HookedPoolIdTest is HookedLineBase {
                 ArgusUnits.USDC,
                 ArcV4.FEE_1PCT,
                 ArcV4.SPACING_1PCT,
+                taxBps,
+                // The hook takes NINE arguments now: the buy and sell legs are
+                // separate immutables and both enter the init code, so both
+                // enter the address this mines for.
                 taxBps
             )
         );
@@ -437,7 +441,7 @@ contract HookedC7ExemptionTest is HookedLineBase {
         string[] memory sigs =
             vm.parseJsonKeys(vm.readFile("out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json"), ".methodIdentifiers");
 
-        string[16] memory expected = [
+        string[17] memory expected = [
             "MAX_TAX_BPS()",
             "REQUIRED_FLAGS()",
             "afterSwap(address,(address,address,uint24,int24,address),(bool,int256,uint160),int256,bytes)",
@@ -450,7 +454,10 @@ contract HookedC7ExemptionTest is HookedLineBase {
             "quoteAsset()",
             "quoteIsToken0()",
             "splitter()",
-            "taxBps()",
+            // TWO NAMES WHERE THERE WAS ONE. The buy and sell legs are separate
+            // immutables, so both are readable and neither has a setter.
+            "buyTaxBps()",
+            "sellTaxBps()",
             // AUDIT_TAX_HOOK_ANTISNIPE.md F-1: the opening tax is `take`n here
             // rather than into the splitter's four buckets, so the recipient is
             // part of the hook's permanent configuration and is readable. A READ,
@@ -466,7 +473,7 @@ contract HookedC7ExemptionTest is HookedLineBase {
             "launchedAt()"
         ];
         // `tickSpacing()`, `token()` and `totalFeeBps()` are the remaining three.
-        assertEq(sigs.length, 19, "the hook's external surface CHANGED - count");
+        assertEq(sigs.length, 20, "the hook's external surface CHANGED - count");
 
         for (uint256 i; i < expected.length; ++i) {
             assertTrue(_has(sigs, expected[i]), string.concat("missing from the hook's ABI: ", expected[i]));
@@ -825,7 +832,7 @@ contract HookedCustodyTest is HookedLineBase {
     ///      value that lives in runtime code.
     function test_W3_theTaxRateSurvivesEveryoneIncludingTheDeployer() public {
         Launched memory L = _launch(500);
-        assertEq(ArgusV4TaxHook(L.hook).taxBps(), 500, "rate");
+        assertEq(ArgusV4TaxHook(L.hook).buyTaxBps(), 500, "rate");
 
         // Nobody has a function to try. Sweep the whole first 32 storage slots
         // and assert none of them holds the rate: an immutable is compiled in.
@@ -838,7 +845,7 @@ contract HookedCustodyTest is HookedLineBase {
         HookedSwapper s = _newSwapper(L, 5_000_000, 0);
         bool z = _buyIsZeroForOne(L);
         s.swap(_key(L), z, -int256(5_000_000), _limit(z));
-        assertEq(ArgusV4TaxHook(L.hook).taxBps(), 500, "rate moved");
+        assertEq(ArgusV4TaxHook(L.hook).buyTaxBps(), 500, "rate moved");
     }
 
     function test_W4_onlyThePortalMayBindOrInitialize() public {
@@ -1280,7 +1287,7 @@ contract HookedDoSTest is HookedLineBase {
         view
         returns (bytes32 hookSalt, address predicted, uint256 tries)
     {
-        bytes32 initHash = p.hookInitCodeHash(p.predictSplitter(who, tokenSalt), taxBps);
+        bytes32 initHash = p.hookInitCodeHash(p.predictSplitter(who, tokenSalt), taxBps, taxBps);
         for (uint256 i = 1; i < 2_000_000; ++i) {
             bytes32 hs = bytes32(i);
             bytes32 c2 = keccak256(abi.encode(who, hs));
@@ -1444,7 +1451,7 @@ contract HookedMathParityTest is HookedLineBase {
         address th = portal.launch(
             _paramsFull(supply, fdv, 500, [uint16(3000), 2000, 0, 5000]), _meta(), sh, hs
         );
-        (, int24 hookedTick,,,,,,) = portal.launches(th);
+        (, int24 hookedTick,,,,,,,) = portal.launches(th);
 
         // UNHOOKED, same numbers.
         ArgusV4Portal unhooked = new ArgusV4Portal(
@@ -1514,36 +1521,47 @@ contract HookedFeeMathTest is HookedLineBase {
         _setMode(RewardMode.NONE, 0);
     }
 
-    /// @notice 🔴 A TOTAL OF 1% MEANS NO TAX AT ALL.
-    /// @dev The product says "1% minimum, 10% maximum total". A creator reads
-    ///      "minimum 1%" as "there is always at least 1% of TAX" and there is
-    ///      not: the floor is the POOL's own LP fee, which is shared with every
-    ///      liquidity provider, and the tax on top may be exactly zero. Both
-    ///      numbers are published on chain so the guide cannot quietly disagree
-    ///      with the contract.
-    function test_G1_aTotalOfOnePercentIsZEROTax() public {
-        Launched memory L = _launch(0);
+    /// @notice 🔴 A LAUNCH THAT TAXES NEITHER SIDE IS REFUSED.
+    /// @dev This test used to assert the OPPOSITE - that a total of 1% meant no
+    ///      tax at all, and that it was legal. It was, and the rule changed
+    ///      deliberately: a token taxing neither side earns its creator nothing
+    ///      for its entire life and has no setter to correct it, so the pad
+    ///      refuses to deploy one rather than let somebody find out later.
+    ///
+    ///      🔴 ONE LEG MAY STILL BE ZERO, AND THAT IS THE HALF THAT MAKES THIS
+    ///      A RULE RATHER THAN A BLANKET FLOOR. A token that is free to buy and
+    ///      charges on the way out is a deliberate shape. The refusal is on the
+    ///      SUM, and the control below is what proves it is not on each leg.
+    function test_G1_aLaunchThatTaxesNeitherSideIsRefused() public {
         assertEq(portal.TOTAL_FEE_FLOOR_BPS(), 100, "the published floor is not 1%");
-        assertEq(ArgusV4TaxHook(L.hook).taxBps(), 0, "tax");
-        assertEq(portal.totalFeeBpsOf(L.token), 100, "a zero-tax launch does not total 1%");
 
-        // ...and no tax is charged, at all, on a real swap.
+        vm.expectRevert(ArgusV4HookedPortal.ZeroTaxNotAllowed.selector);
+        _launchLegs(0, 1);
+
+        // THE CONTROL, and it is the whole point: the same launch with a single
+        // basis point on one leg goes through. Without it this test would pass
+        // just as well against a pad that refused every launch.
+        Launched memory L = _launch(1);
+        assertEq(ArgusV4TaxHook(L.hook).buyTaxBps(), 1, "buy tax");
+        assertEq(ArgusV4TaxHook(L.hook).sellTaxBps(), 1, "sell tax");
+        (uint256 onBuy, uint256 onSell) = portal.totalFeeBpsOf(L.token);
+        assertEq(onBuy, 101, "buy total");
+        assertEq(onSell, 101, "sell total");
+
+        // The LP fee is real and reaches the locked position, which is what the
+        // 1% floor actually is - the POOL's fee, shared with liquidity, not tax.
         HookedSwapper s = _newSwapper(L, 5_000_000, 0);
         bool z = _buyIsZeroForOne(L);
         s.swap(_key(L), z, -int256(5_000_000), _limit(z));
-        assertEq(IERC20(L.token).balanceOf(L.splitter), 0, "a 1%-total launch charged a tax");
-        assertEq(IERC20(ArgusUnits.USDC).balanceOf(L.splitter), 0, "a 1%-total launch charged a tax");
-
-        // The LP fee IS still charged - the 1% is real and it reaches the locked
-        // position. Without this the test above is equally consistent with the
-        // pool charging nothing at all.
         (uint256 a0, uint256 a1) = ArgusV4HookedLocker(L.locker).collect();
         assertGt(a0 + a1, 0, "CONTROL FAILED: the pool charged no LP fee either");
     }
 
     function test_G2_theMaximumTotalIsTenPercent() public {
         Launched memory L = _launch(900);
-        assertEq(portal.totalFeeBpsOf(L.token), 1000, "the maximum total is not 10%");
+        (uint256 onBuy, uint256 onSell) = portal.totalFeeBpsOf(L.token);
+        assertEq(onBuy, 1000, "the maximum total is not 10% on a buy");
+        assertEq(onSell, 1000, "the maximum total is not 10% on a sell");
         assertEq(ArgusV4TaxHook(L.hook).MAX_TAX_BPS(), 900, "MAX_TAX_BPS");
     }
 

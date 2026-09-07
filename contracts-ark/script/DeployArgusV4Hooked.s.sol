@@ -54,7 +54,7 @@ import {ArgusV4DevBuy} from "../src/libraries/ArgusV4DevBuy.sol";
 ///
 ///        1. IT PINS THE HOOK'S PROVENANCE TO THE PORTAL THAT JUST LANDED.
 ///           {_assertHookProvenance} asks the DEPLOYED Portal for
-///           `hookInitCodeHash(splitter, taxBps)` and compares it against the
+///           `hookInitCodeHash(splitter, taxBps, taxBps)` and compares it against the
 ///           same hash rebuilt from THIS repository's compiled
 ///           `type(ArgusV4TaxHook).creationCode`. That single equality is what
 ///           says the Portal now on chain will CREATE2 this repository's hook
@@ -1097,7 +1097,7 @@ contract DeployArgusV4Hooked is Script {
         ArgusV4HookedPortal p = d.portal;
         address splitter = p.predictSplitter(msg.sender, bytes32(0));
 
-        bytes32 fromPortal = p.hookInitCodeHash(splitter, HOOK_PROBE_TAX_BPS);
+        bytes32 fromPortal = p.hookInitCodeHash(splitter, HOOK_PROBE_TAX_BPS, HOOK_PROBE_TAX_BPS);
         bytes32 local = keccak256(
             abi.encodePacked(
                 type(ArgusV4TaxHook).creationCode,
@@ -1109,6 +1109,9 @@ contract DeployArgusV4Hooked is Script {
                     p.quoteAsset(),
                     p.POOL_FEE(),
                     p.TICK_SPACING(),
+                    // NINE, not eight: the buy and sell legs are separate
+                    // immutables and both enter the hook's creation code.
+                    HOOK_PROBE_TAX_BPS,
                     HOOK_PROBE_TAX_BPS
                 )
             )
@@ -1136,7 +1139,7 @@ contract DeployArgusV4Hooked is Script {
 
         (bytes32 goodSalt, address mined,) = mineHookSalt(p, msg.sender, bytes32(0), HOOK_PROBE_TAX_BPS);
         (address fromPortal, uint160 mask, bool valid) =
-            p.predictHook(msg.sender, bytes32(0), goodSalt, HOOK_PROBE_TAX_BPS);
+            p.predictHook(msg.sender, bytes32(0), goodSalt, HOOK_PROBE_TAX_BPS, HOOK_PROBE_TAX_BPS);
 
         require(fromPortal == mined, "the miner and the Portal disagree on the hook address");
         require(valid, "the Portal refuses an address this script mined for it");
@@ -1148,7 +1151,7 @@ contract DeployArgusV4Hooked is Script {
         // than luck.
         bool sawRefusal;
         for (uint256 i = 1; i <= 8; ++i) {
-            (,, bool v) = p.predictHook(msg.sender, bytes32(0), bytes32(i), HOOK_PROBE_TAX_BPS);
+            (,, bool v) = p.predictHook(msg.sender, bytes32(0), bytes32(i), HOOK_PROBE_TAX_BPS, HOOK_PROBE_TAX_BPS);
             if (!v) {
                 sawRefusal = true;
                 break;
@@ -1197,7 +1200,7 @@ contract DeployArgusV4Hooked is Script {
         view
         returns (bytes32 hookSalt, address predicted, uint256 tries)
     {
-        bytes32 initHash = p.hookInitCodeHash(p.predictSplitter(creator, tokenSalt), taxBps);
+        bytes32 initHash = p.hookInitCodeHash(p.predictSplitter(creator, tokenSalt), taxBps, taxBps);
 
         // 🔴 THE SALT FORMULA IS CHECKED AGAINST THE PORTAL BEFORE THE LOOP, NOT
         // AFTER IT. The loop below computes `hookCreate2Salt` locally because

@@ -79,13 +79,23 @@ let initCodeHash = opt("--init-code-hash");
 let splitter = null;
 let tokenSalt = opt("--token-salt");
 let taxBps = opt("--tax-bps");
+// The sell leg. Defaults to the buy leg so a single --tax-bps keeps working for
+// a symmetric launch, which is what every existing invocation means.
+let sellTaxBps = opt("--sell-tax-bps");
 
 if (rpc) {
   if (tokenSalt === undefined) die("--token-salt is required with --rpc");
   if (taxBps === undefined) die("--tax-bps is required with --rpc");
   log(`reading the derivation inputs from ${rpc}`);
   try {
-    const got = await readMiningInputs(rpc, portal, creator, tokenSalt, Number(taxBps));
+    const got = await readMiningInputs(
+      rpc,
+      portal,
+      creator,
+      tokenSalt,
+      Number(taxBps),
+      Number(sellTaxBps === undefined ? taxBps : sellTaxBps),
+    );
     splitter = got.splitter;
     if (initCodeHash !== undefined && initCodeHash.toLowerCase() !== got.initCodeHash.toLowerCase()) {
       die(

@@ -43,16 +43,25 @@ abstract contract HookedDevBuyBase is HookedLineBase {
     /// @dev THE CLOCK IS LEFT WHERE THE LAUNCH PUT IT, which is the whole point
     ///      for the exemption suite: the opening buy runs at `elapsed == 0`,
     ///      where an ordinary trader pays 9900 bps.
+    /// @dev 🔴 `taxBps == 0` MEANS A ZERO BUY LEG, NOT A ZERO PAIR. The pad
+    ///      refuses a launch that taxes neither side, and every measurement in
+    ///      this file is of the DEV BUY, which is a buy. A zero buy leg keeps
+    ///      each of them exact - the dev buy still pays no creator tax - while
+    ///      the one basis point on the sell leg exists only to clear that
+    ///      refusal. A flat 1 bps on both would have perturbed every amount in
+    ///      this suite instead.
     function _launchWithValue(uint16 taxBps, bool tokenIs0, uint256 valueNative18)
         internal
         returns (Launched memory L, uint256 spentNative18)
     {
+        uint16 sellBps = taxBps == 0 ? 1 : taxBps;
         bytes32 s = _saltFor(creator, tokenIs0);
-        (bytes32 hookSalt, address predictedHook,) = _mineHook(creator, s, taxBps);
+        (bytes32 hookSalt, address predictedHook,) = _mineHook(creator, s, taxBps, sellBps);
 
         uint256 before = creator.balance;
         vm.prank(creator);
-        address token = portal.launch{value: valueNative18}(_params(taxBps, ALLOC), _meta(), s, hookSalt);
+        address token =
+            portal.launch{value: valueNative18}(_params(taxBps, sellBps, ALLOC), _meta(), s, hookSalt);
         spentNative18 = before - creator.balance;
 
         L = _readLaunch(portal, token);

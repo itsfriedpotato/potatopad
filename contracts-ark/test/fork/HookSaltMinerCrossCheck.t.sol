@@ -90,7 +90,7 @@ contract HookSaltMinerHandshakeTest is HookedLineBase {
         bytes32 tokenSalt = _saltFor(creator, true);
 
         address splitter = portal.predictSplitter(creator, tokenSalt);
-        bytes32 initHash = portal.hookInitCodeHash(splitter, TAX);
+        bytes32 initHash = portal.hookInitCodeHash(splitter, TAX, TAX);
 
         // The three reads a miner needs, and nothing else is needed: the miner
         // never rebuilds the init code. See the Portal at :985.
@@ -121,15 +121,15 @@ contract HookSaltMinerHandshakeTest is HookedLineBase {
         console2.log("HSM:wrongCaller.splitter=%s", vm.toString(strangerSplitter));
         console2.log(
             "HSM:wrongCaller.initCodeHash=%s",
-            vm.toString(portal.hookInitCodeHash(strangerSplitter, TAX))
+            vm.toString(portal.hookInitCodeHash(strangerSplitter, TAX, TAX))
         );
 
-        bytes32 taxHash = portal.hookInitCodeHash(splitter, OTHER_TAX);
+        bytes32 taxHash = portal.hookInitCodeHash(splitter, OTHER_TAX, OTHER_TAX);
         console2.log("HSM:wrongTax.taxBps=%s", vm.toString(uint256(OTHER_TAX)));
         console2.log("HSM:wrongTax.initCodeHash=%s", vm.toString(taxHash));
 
         address otherSplitter = portal.predictSplitter(creator, OTHER_TOKEN_SALT);
-        bytes32 saltHash = portal.hookInitCodeHash(otherSplitter, TAX);
+        bytes32 saltHash = portal.hookInitCodeHash(otherSplitter, TAX, TAX);
         console2.log("HSM:wrongTokenSalt.tokenSalt=%s", vm.toString(OTHER_TOKEN_SALT));
         console2.log("HSM:wrongTokenSalt.splitter=%s", vm.toString(otherSplitter));
         console2.log("HSM:wrongTokenSalt.initCodeHash=%s", vm.toString(saltHash));
@@ -196,7 +196,7 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
         assertEq(fxCreator, creator, REGEN);
         assertEq(uint256(fx.readUint(".binding.taxBps")), uint256(TAX), REGEN);
         assertEq(fxSplitter, portal.predictSplitter(fxCreator, fxTokenSalt), REGEN);
-        assertEq(fxInitCodeHash, portal.hookInitCodeHash(fxSplitter, TAX), REGEN);
+        assertEq(fxInitCodeHash, portal.hookInitCodeHash(fxSplitter, TAX, TAX), REGEN);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -205,7 +205,7 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
 
     function test_B_thePortalAgreesWithTheJavaScriptMinedSalt() public view {
         (address hook, uint160 mask, bool valid) =
-            portal.predictHook(fxCreator, fxTokenSalt, minedSalt, TAX);
+            portal.predictHook(fxCreator, fxTokenSalt, minedSalt, TAX, TAX);
 
         assertEq(hook, minedHook, "the JavaScript miner and the Portal disagree on the address");
         assertTrue(valid, "the Portal does not consider the JavaScript's address valid");
@@ -237,8 +237,8 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
         assertTrue(solSalt != minedSalt, "both miners found the same salt - one is not independent");
         assertTrue(solHook != minedHook, "two distinct salts produced one address");
 
-        (address a,, bool aValid) = portal.predictHook(fxCreator, fxTokenSalt, solSalt, TAX);
-        (address b,, bool bValid) = portal.predictHook(fxCreator, fxTokenSalt, minedSalt, TAX);
+        (address a,, bool aValid) = portal.predictHook(fxCreator, fxTokenSalt, solSalt, TAX, TAX);
+        (address b,, bool bValid) = portal.predictHook(fxCreator, fxTokenSalt, minedSalt, TAX, TAX);
         assertEq(a, solHook, "the Solidity miner disagrees with the Portal");
         assertEq(b, minedHook, "the JavaScript miner disagrees with the Portal");
         assertTrue(aValid && bValid, "the Portal refused one of the two mined addresses");
@@ -263,7 +263,7 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
             _params(TAX, [uint16(3000), 2000, 0, 5000]), _meta(), fxTokenSalt, minedSalt
         );
 
-        (,,,, address hook,,,) = portal.launches(token);
+        (,,,, address hook,,,,) = portal.launches(token);
         assertEq(hook, minedHook, "the deployed hook is not the address JavaScript predicted");
         assertTrue(hook.code.length != 0, "nothing was deployed at the predicted address");
         assertEq(
@@ -287,7 +287,7 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
 
         // Not vacuous in the other direction: show that this salt really does
         // MISS the target, and by how much, rather than assuming it does.
-        (, uint160 mask, bool valid) = portal.predictHook(fxCreator, fxTokenSalt, unmined, TAX);
+        (, uint160 mask, bool valid) = portal.predictHook(fxCreator, fxTokenSalt, unmined, TAX, TAX);
         assertFalse(valid, "the 'unmined' salt is actually on target - the control is broken");
         assertTrue(mask != ArgusV4HookFlags.REQUIRED, "mask is REQUIRED but valid is false");
 
@@ -322,13 +322,13 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
 
         // NOT VACUOUS: it is a good salt - for `stranger`.
         (address forStranger,, bool okForStranger) =
-            portal.predictHook(stranger, fxTokenSalt, salt, TAX);
+            portal.predictHook(stranger, fxTokenSalt, salt, TAX, TAX);
         assertTrue(okForStranger, "the control salt is not valid for the caller it was mined for");
         assertEq(forStranger, fx.readAddress(".negatives.wrongCaller.hook"), REGEN);
 
         // And it is not a good salt for `creator`.
         (address forCreator,, bool okForCreator) =
-            portal.predictHook(fxCreator, fxTokenSalt, salt, TAX);
+            portal.predictHook(fxCreator, fxTokenSalt, salt, TAX, TAX);
         assertFalse(okForCreator, "a salt mined for another wallet was accepted");
         assertTrue(forCreator != forStranger, "the caller does not move the hook address");
 
@@ -342,10 +342,10 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
         bytes32 salt = fx.readBytes32(".negatives.wrongTax.hookSalt");
         assertEq(fx.readUint(".negatives.wrongTax.taxBps"), uint256(OTHER_TAX), REGEN);
 
-        (,, bool okAtOtherTax) = portal.predictHook(fxCreator, fxTokenSalt, salt, OTHER_TAX);
+        (,, bool okAtOtherTax) = portal.predictHook(fxCreator, fxTokenSalt, salt, OTHER_TAX, OTHER_TAX);
         assertTrue(okAtOtherTax, "the control salt is not valid at the tax it was mined for");
 
-        (,, bool okAtTax) = portal.predictHook(fxCreator, fxTokenSalt, salt, TAX);
+        (,, bool okAtTax) = portal.predictHook(fxCreator, fxTokenSalt, salt, TAX, TAX);
         assertFalse(okAtTax, "a salt mined at another taxBps was accepted");
 
         bytes4 sel = _launchExpectingFailure(fxCreator, fxTokenSalt, TAX, salt);
@@ -366,10 +366,10 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
             "the token salt does not move the splitter"
         );
 
-        (,, bool okAtOther) = portal.predictHook(fxCreator, otherTokenSalt, salt, TAX);
+        (,, bool okAtOther) = portal.predictHook(fxCreator, otherTokenSalt, salt, TAX, TAX);
         assertTrue(okAtOther, "the control salt is not valid for the token salt it was mined for");
 
-        (,, bool okAtOurs) = portal.predictHook(fxCreator, fxTokenSalt, salt, TAX);
+        (,, bool okAtOurs) = portal.predictHook(fxCreator, fxTokenSalt, salt, TAX, TAX);
         assertFalse(okAtOurs, "a salt mined for another token salt was accepted");
 
         bytes4 sel = _launchExpectingFailure(fxCreator, fxTokenSalt, TAX, salt);

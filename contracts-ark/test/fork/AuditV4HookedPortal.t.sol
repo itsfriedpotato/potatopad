@@ -225,7 +225,7 @@ abstract contract AuditBase is HookedLineBase {
         view
         returns (bytes32 hookSalt)
     {
-        bytes32 initHash = p.hookInitCodeHash(p.predictSplitter(who, tokenSalt), taxBps);
+        bytes32 initHash = p.hookInitCodeHash(p.predictSplitter(who, tokenSalt), taxBps, taxBps);
         uint256 fmp;
         assembly ("memory-safe") {
             fmp := mload(0x40)
@@ -383,7 +383,7 @@ contract AuditHookedPortalGrindTest is AuditBase {
 
         // A salt that is definitely NOT on the 14-bit target. Proven, not assumed.
         bytes32 bad = bytes32(uint256(0xBADBAD));
-        (, uint160 mask, bool valid) = portal.predictHook(creator, s, bad, 500);
+        (, uint160 mask, bool valid) = portal.predictHook(creator, s, bad, 500, 500);
         assertTrue(!valid, "fixture is not actually a bad salt");
         assertTrue(mask != ArgusV4HookFlags.REQUIRED, "fixture mask matches REQUIRED");
 
@@ -1059,10 +1059,21 @@ contract AuditHookedPortalRefusalTest is AuditBase {
         portal.launch(_params(900, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs2);
     }
 
-    function test_E2_zeroTaxIsLegalAndMeansNoTax() public {
+    /// @dev The rule this pinned was INVERTED on purpose: a launch taxing
+    ///      neither side is now refused, because it earns its creator nothing
+    ///      for the life of a token that has no setter. What survives, and is
+    ///      what this now pins, is that a zero on ONE leg is still legal and
+    ///      still means no tax on that side.
+    function test_E2_zeroOnOneLegIsLegalAndMeansNoTaxThere() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(0, [uint16(3000), 2000, 0, 5000], true);
-        assertEq(portal.totalFeeBpsOf(L.token), 100, "a zero-tax launch does not total the 1% LP fee alone");
+
+        vm.expectRevert(ArgusV4HookedPortal.ZeroTaxNotAllowed.selector);
+        _launchLegsWith(0, 1, [uint16(3000), 2000, 0, 5000], true);
+
+        Launched memory L = _launchLegs(0, 500);
+        (uint256 onBuy, uint256 onSell) = portal.totalFeeBpsOf(L.token);
+        assertEq(onBuy, 100, "a zero buy leg does not total the 1% LP fee alone");
+        assertEq(onSell, 600, "the sell leg lost its tax");
     }
 
     function test_E3_allocationMustSumToExactlyTenThousand() public {
@@ -1145,7 +1156,7 @@ contract AuditHookedPortalMiningTest is AuditBase {
 
     /// @dev The same loop `HookedLineBase._mineHook` uses, returning only the count.
     function _minedTries(address who, bytes32 tokenSalt, uint16 taxBps) internal view returns (uint256) {
-        bytes32 initHash = portal.hookInitCodeHash(portal.predictSplitter(who, tokenSalt), taxBps);
+        bytes32 initHash = portal.hookInitCodeHash(portal.predictSplitter(who, tokenSalt), taxBps, taxBps);
         uint256 fmp;
         assembly ("memory-safe") {
             fmp := mload(0x40)
@@ -1410,7 +1421,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         // through the overridden init code, so this is the address that will
         // really be produced.
         bytes32 bad = bytes32(uint256(0xBADBAD));
-        (address predicted, uint160 mask, bool valid) = u.predictHook(creator, s, bad, 500);
+        (address predicted, uint160 mask, bool valid) = u.predictHook(creator, s, bad, 500, 500);
         assertFalse(valid, "fixture: the salt is not actually off-target");
         assertTrue(mask != ArgusV4HookFlags.REQUIRED, "fixture: the mask matches REQUIRED");
 
@@ -1443,7 +1454,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
 
         bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
         bytes32 good = _mineHookOn(u, creator, s, 500);
-        (address predicted, uint160 mask, bool valid) = u.predictHook(creator, s, good, 500);
+        (address predicted, uint160 mask, bool valid) = u.predictHook(creator, s, good, 500, 500);
         assertTrue(valid, "the miner did not find an on-target salt for the substituted hook");
         assertTrue(predicted != address(0), "the view named no address");
         assertEq(uint256(mask), uint256(ArgusV4HookFlags.REQUIRED), "the on-target mask is not REQUIRED");

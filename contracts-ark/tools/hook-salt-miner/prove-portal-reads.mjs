@@ -66,6 +66,8 @@ const PORTAL = fx.portal;
 const CREATOR = fx.binding.creator;
 const TOKEN_SALT = fx.binding.tokenSalt;
 const TAX = fx.binding.taxBps;
+// DIFFERENT from TAX, deliberately: see the note above the two checks below.
+const SELL_TAX = 700;
 const SPLITTER = fx.binding.splitter;
 const INIT_HASH = fx.binding.initCodeHash;
 const HOOK_SALT = fx.mined.hookSalt;
@@ -85,18 +87,24 @@ say("A. calldata, byte for byte against `cast calldata`");
     SELECTORS.predictSplitter + addrWord(CREATOR) + word(TOKEN_SALT),
     cast("calldata", "predictSplitter(address,bytes32)", CREATOR, TOKEN_SALT),
   );
+  // BOTH LEGS, and the two are given DIFFERENT values on purpose. The buy and
+  // sell rates are adjacent `uint16`s in the same calldata, so encoding them in
+  // the wrong order is invisible while they are equal - and every launch in the
+  // suites that mine symmetrically would keep passing over it.
   check(
-    "hookInitCodeHash(address,uint16)",
-    SELECTORS.hookInitCodeHash + addrWord(SPLITTER) + word(TAX.toString(16)),
-    cast("calldata", "hookInitCodeHash(address,uint16)", SPLITTER, String(TAX)),
+    "hookInitCodeHash(address,uint16,uint16)",
+    SELECTORS.hookInitCodeHash + addrWord(SPLITTER) + word(TAX.toString(16)) + word(SELL_TAX.toString(16)),
+    cast("calldata", "hookInitCodeHash(address,uint16,uint16)", SPLITTER, String(TAX), String(SELL_TAX)),
   );
   check(
-    "predictHook(address,bytes32,bytes32,uint16)",
-    SELECTORS.predictHook + addrWord(CREATOR) + word(TOKEN_SALT) + word(HOOK_SALT) + word(TAX.toString(16)),
+    "predictHook(address,bytes32,bytes32,uint16,uint16)",
+    SELECTORS.predictHook
+      + addrWord(CREATOR) + word(TOKEN_SALT) + word(HOOK_SALT)
+      + word(TAX.toString(16)) + word(SELL_TAX.toString(16)),
     cast(
       "calldata",
-      "predictHook(address,bytes32,bytes32,uint16)",
-      CREATOR, TOKEN_SALT, HOOK_SALT, String(TAX),
+      "predictHook(address,bytes32,bytes32,uint16,uint16)",
+      CREATOR, TOKEN_SALT, HOOK_SALT, String(TAX), String(SELL_TAX),
     ),
   );
   check(
@@ -130,11 +138,11 @@ say("\nB. return decoding, against `cast abi-encode` of the values the fork meas
   check("predictSplitter decodes an address", await predictSplitter(url, PORTAL, CREATOR, TOKEN_SALT), SPLITTER);
 
   canned = cast("abi-encode", "f(bytes32)", INIT_HASH);
-  check("hookInitCodeHash decodes a bytes32", await hookInitCodeHash(url, PORTAL, SPLITTER, TAX), INIT_HASH);
+  check("hookInitCodeHash decodes a bytes32", await hookInitCodeHash(url, PORTAL, SPLITTER, TAX, TAX), INIT_HASH);
 
   // 8260 = 0x2044 = ArgusV4HookFlags.REQUIRED, and `true`.
   canned = cast("abi-encode", "f(address,uint160,bool)", HOOK, "8260", "true");
-  const p = await predictHook(url, PORTAL, CREATOR, TOKEN_SALT, HOOK_SALT, TAX);
+  const p = await predictHook(url, PORTAL, CREATOR, TOKEN_SALT, HOOK_SALT, TAX, TAX);
   check("predictHook decodes the address", p.hook, HOOK);
   check("predictHook decodes the mask", p.mask, 8260);
   check("predictHook decodes valid=true", p.valid, true);
@@ -142,7 +150,7 @@ say("\nB. return decoding, against `cast abi-encode` of the values the fork meas
   // The false branch too, since `valid` is the field a front end gates on and a
   // decoder that always returned true would pass everything above.
   canned = cast("abi-encode", "f(address,uint160,bool)", HOOK, "819", "false");
-  const q = await predictHook(url, PORTAL, CREATOR, TOKEN_SALT, HOOK_SALT, TAX);
+  const q = await predictHook(url, PORTAL, CREATOR, TOKEN_SALT, HOOK_SALT, TAX, TAX);
   check("predictHook decodes valid=false", q.valid, false);
   check("predictHook decodes a non-target mask", q.mask, 819);
 
@@ -206,8 +214,8 @@ say("\nD. refusals - a wrong target and a dead URL must throw, not return");
     // Each of the three reads must now refuse it by name.
     for (const [fn, call] of [
       ["predictSplitter", () => predictSplitter(rpc, "0x000000000000000000000000000000000000dEaD", CREATOR, TOKEN_SALT)],
-      ["hookInitCodeHash", () => hookInitCodeHash(rpc, "0x000000000000000000000000000000000000dEaD", SPLITTER, TAX)],
-      ["predictHook", () => predictHook(rpc, "0x000000000000000000000000000000000000dEaD", CREATOR, TOKEN_SALT, HOOK_SALT, TAX)],
+      ["hookInitCodeHash", () => hookInitCodeHash(rpc, "0x000000000000000000000000000000000000dEaD", SPLITTER, TAX, TAX)],
+      ["predictHook", () => predictHook(rpc, "0x000000000000000000000000000000000000dEaD", CREATOR, TOKEN_SALT, HOOK_SALT, TAX, TAX)],
     ]) {
       let msg = null;
       try {

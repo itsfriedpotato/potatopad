@@ -366,7 +366,27 @@ contract ArgusV4TaxHook {
 
     /// @notice The creator's tax, in basis points of the unspecified leg.
     ///         0-900. PERMANENT.
-    uint16 public immutable taxBps;
+    uint16 public immutable buyTaxBps;
+
+    /// @notice The creator's tax on a SELL, 0-900 bps, separate from the buy.
+    ///
+    /// @dev 🔴 TWO RATES, AND THE DIRECTION IS READ OFF THE POOL KEY RATHER
+    ///      THAN STORED. A swap is a BUY when the currency going IN is the quote
+    ///      asset, which this hook already holds as an immutable, so telling the
+    ///      two apart costs no extra constructor argument and no storage:
+    ///
+    ///        isBuy = zeroForOne ? currency0 == quoteAsset
+    ///                           : currency1 == quoteAsset
+    ///
+    ///      Both orientations are covered because `quoteAsset` is compared
+    ///      against whichever currency is actually being paid in, rather than
+    ///      assuming the token sorts one way. Roughly 40% of live Arc pools sort
+    ///      the other way from the rest, so an assumption here would charge the
+    ///      sell rate on buys for two pools in five.
+    ///
+    ///      NEITHER RATE MAY BE RAISED. Both are immutable, for the reason the
+    ///      single rate was.
+    uint16 public immutable sellTaxBps;
 
     // forge-lint: disable-end(screaming-snake-case-immutable)
 
@@ -511,6 +531,11 @@ contract ArgusV4TaxHook {
     error NotPortal();
     error HookAddressNotValid(address self);
     error TaxTooHigh();
+
+    /// @dev Both legs were zero. One may be; both may not - a token that taxes
+    ///      neither side earns its creator nothing for its whole life and has no
+    ///      setter to fix it, so it is refused rather than deployed.
+    error ZeroTaxNotAllowed();
     error ZeroAddress();
     error AlreadyBound();
     error NotBound();
@@ -528,7 +553,8 @@ contract ArgusV4TaxHook {
         address quoteAsset_,
         uint24 poolFee_,
         int24 tickSpacing_,
-        uint16 taxBps_
+        uint16 buyTaxBps_,
+        uint16 sellTaxBps_
     ) {
         // A ZERO TREASURY IS REFUSED HERE AS WELL AS AT THE PORTAL. The Portal
         // already refuses it, so on the shipped path this is unreachable; it is
@@ -551,8 +577,18 @@ contract ArgusV4TaxHook {
             revert HookAddressNotValid(address(this));
         }
 
-        // Zero is legal and means NO TAX. See {MAX_TAX_BPS}.
-        if (taxBps_ > MAX_TAX_BPS) revert TaxTooHigh();
+        // Each leg is capped independently: a 9% buy with a 9% sell is the most
+        // this hook will ever charge, and neither can be traded off against the
+        // other to exceed it on one side.
+        if (buyTaxBps_ > MAX_TAX_BPS || sellTaxBps_ > MAX_TAX_BPS) revert TaxTooHigh();
+
+        // 🔴 ONE LEG MAY BE ZERO. BOTH MAY NOT. A launch with no tax on
+        // either side earns its creator nothing for the life of the token and
+        // cannot be changed afterwards, so it is refused rather than deployed
+        // and regretted. A zero on ONE side stays legal and is a real
+        // configuration - a free-to-buy token that charges on the way out is a
+        // deliberate shape, not a mistake - so the check is on the SUM.
+        if (buyTaxBps_ == 0 && sellTaxBps_ == 0) revert ZeroTaxNotAllowed();
 
         poolManager = poolManager_;
         portal = portal_;
@@ -561,7 +597,8 @@ contract ArgusV4TaxHook {
         quoteAsset = quoteAsset_;
         poolFee = poolFee_;
         tickSpacing = tickSpacing_;
-        taxBps = taxBps_;
+        buyTaxBps = buyTaxBps_;
+        sellTaxBps = sellTaxBps_;
     }
 
     // -------------------------------------------------------- beforeInitialize --
@@ -698,20 +735,31 @@ contract ArgusV4TaxHook {
         // deliver 22,172 against the control's 2,217,192, which is the 1% that
         // survived. It is exempt rather than refunded because a refund is the
         // arrangement F-1 was about.
-        uint256 rate = taxBps;
+        // 🔴 WHICH LEG THIS SWAP IS, DECIDED BY WHAT IS BEING PAID IN.
+        // A buy pays the quote asset in; a sell pays the token in. Reading it
+        // off the key rather than from `zeroForOne` alone is what makes this
+        // correct in BOTH currency orderings - roughly two Arc pools in five
+        // sort the other way, so an assumption here would charge the sell rate
+        // on their buys.
+        uint256 rate = (
+            params.zeroForOne ? key.currency0 == quoteAsset : key.currency1 == quoteAsset
+        ) ? buyTaxBps : sellTaxBps;
+
         uint256 snipeBps;
         if (sender != portal && sender != splitter) {
             snipeBps = _snipeTaxBps();
-            rate += snipeBps;
             // THE CAP IS TAKEN OUT OF THE OPENING TAX, NEVER OUT OF THE
-            // CREATOR'S. `taxBps <= MAX_TAX_BPS` is 900 and the ceiling is
-            // 9,900, so this cannot underflow, and it keeps the identity
-            // `rate == taxBps + snipeBps` true after the clamp - which is what
-            // the split below divides by.
-            if (rate > MAX_RATE_BPS) {
-                rate = MAX_RATE_BPS;
-                snipeBps = rate - taxBps;
-            }
+            // CREATOR'S, and it is applied to the SNIPE SHARE BEFORE the two
+            // are added rather than to the total afterwards. Both orders give
+            // the same numbers - the creator's leg is at most 900 and the
+            // ceiling is 9,900, so neither can underflow - and this one holds
+            // the identity `rate == creatorLeg + snipeBps` without keeping the
+            // creator's leg in a second local. That is not a style choice:
+            // `afterSwap` is at the 0.8.24 stack limit, and one more live
+            // variable here is a "Stack too deep" that only appears once both
+            // legs exist.
+            if (rate + snipeBps > MAX_RATE_BPS) snipeBps = MAX_RATE_BPS - rate;
+            rate += snipeBps;
         }
         if (rate == 0) return (this.afterSwap.selector, 0);
 
@@ -805,8 +853,9 @@ contract ArgusV4TaxHook {
     /// @dev Exists so that "10% maximum total" is a number this contract
     ///      publishes rather than a claim in a document. `poolFee` is in
     ///      hundredths of a bip, so 10,000 there is 100 bps.
-    function totalFeeBps() external view returns (uint256) {
-        return uint256(poolFee) / 100 + uint256(taxBps);
+    function totalFeeBps() external view returns (uint256 onBuy, uint256 onSell) {
+        uint256 lp = uint256(poolFee) / 100;
+        return (lp + uint256(buyTaxBps), lp + uint256(sellTaxBps));
     }
 
     // ------------------------------------------------------------- internal --

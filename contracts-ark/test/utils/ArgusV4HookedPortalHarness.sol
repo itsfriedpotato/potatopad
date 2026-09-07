@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {IV4PoolManager, IV4PositionManagerPad, IV4StateView} from "../../src/ArgusV4Portal.sol";
+import {ArgusV4Curve} from "../../src/libraries/ArgusV4Curve.sol";
 import {ArgusV4HookedPortal} from "../../src/ArgusV4HookedPortal.sol";
 import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
@@ -99,7 +100,9 @@ contract ArgusV4HookedPortalCurveHarness is ArgusV4HookedPortal {
         pure
         returns (uint128)
     {
-        return _liquidityForWholeSupply(tokenIs0, lo, hi, supply);
+        // Moved out of the Portal for EIP-170; the harness now exposes the
+        // library it delegates to, which is the same code by the same name.
+        return ArgusV4Curve.liquidityForWholeSupply(tokenIs0, lo, hi, supply);
     }
 
     /// @dev 🔴 THE HOOK'S CREATION CODE IS NOT IN THIS HARNESS'S RUNTIME, AND
@@ -120,7 +123,7 @@ contract ArgusV4HookedPortalCurveHarness is ArgusV4HookedPortal {
     ///      the mined address still carries the required flag bits so the
     ///      PoolManager calls `beforeInitialize` on it, and `NoSelfCheckHook`
     ///      has no such function, so the launch reverts inside `initialize`.
-    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+    function _hookInitCode(address, uint16, uint16) internal pure override returns (bytes memory) {
         return type(NoSelfCheckHook).creationCode;
     }
 }
@@ -212,7 +215,7 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
     ///      plain `ArgusV4HookedPortal` built with identical arguments, and why
     ///      that test asserts the two agree on the pool id before it does
     ///      anything else. Only `_verifyPosition` is reached through here.
-    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+    function _hookInitCode(address, uint16, uint16) internal pure override returns (bytes memory) {
         return type(NoSelfCheckHook).creationCode;
     }
 
@@ -283,7 +286,7 @@ contract ArgusV4HookedPortalUncheckedHookHarness is ArgusV4HookedPortal {
     ///      through this function, so the harness predicts its OWN hook's
     ///      addresses and a test can pick a salt that is provably off-target
     ///      before it launches.
-    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+    function _hookInitCode(address, uint16, uint16) internal pure override returns (bytes memory) {
         return type(NoSelfCheckHook).creationCode;
     }
 }
@@ -388,7 +391,7 @@ contract ArgusV4HookedDevBuyHarness is ArgusV4HookedPortal {
     ///      argument and swaps against a pool that already exists, so it never
     ///      reaches `_deployHook`. Its own setUp says so - "nothing here ever
     ///      clones it, no launch happens on this".
-    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+    function _hookInitCode(address, uint16, uint16) internal pure override returns (bytes memory) {
         return type(NoSelfCheckHook).creationCode;
     }
 

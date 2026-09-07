@@ -21,6 +21,7 @@ import {ArgusV4HookedLocker} from "./ArgusV4HookedLocker.sol";
 import {ArgusV4HookedSplitter, SplitterConfig} from "./ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "./ArgusV4TaxHook.sol";
 import {ArgusUnits} from "./libraries/ArgusUnits.sol";
+import {ArgusV4Curve} from "./libraries/ArgusV4Curve.sol";
 import {ArgusV4DevBuy} from "./libraries/ArgusV4DevBuy.sol";
 import {TickMath} from "./libraries/TickMath.sol";
 import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
@@ -37,11 +38,16 @@ struct V4HookedLaunchParams {
     uint256 totalSupply;
     /// @dev QUOTE-denominated in the 6-decimal USDC view - $2,500 is `2_500e6`.
     uint256 startFdvUsdc6;
-    /// @notice The creator's tax, 0-900 bps, ON TOP OF the pool's 1% LP fee.
+    /// @notice The creator's tax on a BUY, 0-900 bps, ON TOP OF the pool's 1%
+    ///         LP fee.
     ///
-    /// @dev 🔴 `0` IS LEGAL AND MEANS NO TAX AT ALL. See
-    ///      {ArgusV4HookedPortal-TOTAL_FEE_FLOOR_BPS}.
-    uint16 taxBps;
+    /// @dev 🔴 ONE LEG MAY BE `0`; BOTH MAY NOT. The hook refuses a launch
+    ///      with no tax on either side (`ZeroTaxNotAllowed`), because it earns
+    ///      its creator nothing and can never be changed. A zero on one side is
+    ///      a real configuration and stays legal.
+    uint16 buyTaxBps;
+    /// @notice The creator's tax on a SELL, 0-900 bps, independent of the buy.
+    uint16 sellTaxBps;
     /// @notice The slider. These four MUST sum to exactly 10000 and they govern
     ///         BOTH revenue streams and BOTH currencies.
     uint16 creatorBps;
@@ -328,7 +334,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         address locker;
         address hook;
         address splitter;
-        uint16 taxBps;
+        uint16 buyTaxBps;
+        uint16 sellTaxBps;
         uint256 positionId;
     }
 
@@ -376,7 +383,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         address indexed token,
         address indexed hook,
         uint16 lpFeeBps,
-        uint16 taxBps,
+        uint16 buyTaxBps,
+        uint16 sellTaxBps,
         uint16 treasuryBps,
         uint16 creatorBps,
         uint16 burnBps,
@@ -401,6 +409,11 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     error PositionLiquidityMismatch();
     error PositionNotDelivered();
     error TaxTooHigh();
+
+    /// @dev Both legs were zero. One may be; both may not - a token that taxes
+    ///      neither side earns its creator nothing for its whole life and has no
+    ///      setter to fix it, so it is refused rather than deployed.
+    error ZeroTaxNotAllowed();
     error InvalidAllocation();
 
     /// @dev The opening buy took more supply than {devBuyMaxBps} allows.
@@ -696,7 +709,11 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         if (p.totalSupply > uint256(uint128(type(int128).max))) revert SupplyTooLarge();
 
         // ZERO IS LEGAL. See {TOTAL_FEE_FLOOR_BPS}.
-        if (p.taxBps > MAX_TAX_BPS) revert TaxTooHigh();
+        if (p.buyTaxBps > MAX_TAX_BPS || p.sellTaxBps > MAX_TAX_BPS) revert TaxTooHigh();
+        // Refused here as well as in the hook, so the launch dies before any
+        // clone is deployed rather than inside a CREATE2 whose revert data is
+        // a bare `HookDeployFailed()`.
+        if (p.buyTaxBps == 0 && p.sellTaxBps == 0) revert ZeroTaxNotAllowed();
         if (
             uint256(p.creatorBps) + p.burnBps + p.dividendBps + p.liquidityBps != ArgusConstants.BPS
         ) revert InvalidAllocation();
@@ -783,7 +800,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         b.splitter = Clones.cloneDeterministic(splitterImpl, _splitterSalt(msg.sender, salt));
 
         // 2. HOOK, at the caller's mined address, naming the splitter.
-        b.hook = _deployHook(b.splitter, p.taxBps, hookSalt);
+        b.hook = _deployHook(b.splitter, p.buyTaxBps, p.sellTaxBps, hookSalt);
 
         // 3. LOCKER.
         b.locker = Clones.clone(lockerImpl);
@@ -1044,11 +1061,11 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      check below would catch a hook implementation whose constructor no
     ///      longer performs it. On a line where the address IS the permission
     ///      set, the cheap redundancy is worth its gas once per launch.
-    function _deployHook(address splitter_, uint16 taxBps, bytes32 hookSalt)
+    function _deployHook(address splitter_, uint16 buyTaxBps, uint16 sellTaxBps, bytes32 hookSalt)
         private
         returns (address hook)
     {
-        bytes memory initCode = _hookInitCode(splitter_, taxBps);
+        bytes memory initCode = _hookInitCode(splitter_, buyTaxBps, sellTaxBps);
         bytes32 create2Salt = _hookCreate2Salt(msg.sender, hookSalt);
 
         assembly ("memory-safe") {
@@ -1074,7 +1091,12 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
         int24 spacing = b.key.tickSpacing;
         b.tickStart =
-            _alignToSpacing(TickMath.getTickAtSqrtRatio(_sqrtPriceX96FromFdv(b, p.startFdvUsdc6)), spacing);
+            _alignToSpacing(
+                TickMath.getTickAtSqrtRatio(
+                    ArgusV4Curve.sqrtPriceX96FromFdv(b.tokenIsToken0, b.supply, p.startFdvUsdc6)
+                ),
+                spacing
+            );
 
         if (b.tickStart <= MIN_USABLE_TICK || b.tickStart >= MAX_USABLE_TICK) revert TickRangeInvalid();
 
@@ -1097,7 +1119,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     function _mintCurve(Built memory b) private {
         uint160 sqrtLower = TickMath.getSqrtRatioAtTick(b.tickLower);
         uint160 sqrtUpper = TickMath.getSqrtRatioAtTick(b.tickUpper);
-        b.liquidity = _liquidityForWholeSupply(b.tokenIsToken0, sqrtLower, sqrtUpper, b.supply);
+        b.liquidity =
+            ArgusV4Curve.liquidityForWholeSupply(b.tokenIsToken0, sqrtLower, sqrtUpper, b.supply);
         if (b.liquidity == 0) revert SeedFailed();
 
         b.positionId = positionManager.nextTokenId();
@@ -1194,7 +1217,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             locker: b.locker,
             hook: b.hook,
             splitter: b.splitter,
-            taxBps: p.taxBps,
+            buyTaxBps: p.buyTaxBps,
+            sellTaxBps: p.sellTaxBps,
             positionId: b.positionId
         });
         allTokens.push(b.token);
@@ -1204,7 +1228,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             b.token,
             b.hook,
             TOTAL_FEE_FLOOR_BPS,
-            p.taxBps,
+            p.buyTaxBps,
+            p.sellTaxBps,
             treasuryBps,
             p.creatorBps,
             p.burnBps,
@@ -1320,8 +1345,12 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      Mean 16,384 tries; Q2.1 measured 2,795-41,508 over n = 8, and the
     ///      mining itself is 8ms of keccak.
-    function hookInitCodeHash(address splitter_, uint16 taxBps) public view returns (bytes32) {
-        return keccak256(_hookInitCode(splitter_, taxBps));
+    function hookInitCodeHash(address splitter_, uint16 buyTaxBps, uint16 sellTaxBps)
+        public
+        view
+        returns (bytes32)
+    {
+        return keccak256(_hookInitCode(splitter_, buyTaxBps, sellTaxBps));
     }
 
     /// @notice The CREATE2 salt this Portal will actually use.
@@ -1340,12 +1369,18 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     /// @dev The whole miner-facing chain in one call, so a front end can verify
     ///      a candidate salt against THIS contract rather than against its own
     ///      reconstruction of the CREATE2 preimage.
-    function predictHook(address creator, bytes32 salt, bytes32 hookSalt, uint16 taxBps)
+    function predictHook(
+        address creator,
+        bytes32 salt,
+        bytes32 hookSalt,
+        uint16 buyTaxBps,
+        uint16 sellTaxBps
+    )
         external
         view
         returns (address hook, uint160 mask, bool valid)
     {
-        bytes32 h = hookInitCodeHash(predictSplitter(creator, salt), taxBps);
+        bytes32 h = hookInitCodeHash(predictSplitter(creator, salt), buyTaxBps, sellTaxBps);
         hook = _create2Address(h, _hookCreate2Salt(creator, hookSalt));
         mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
         valid = mask == ArgusV4HookFlags.REQUIRED;
@@ -1386,8 +1421,12 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     /// @notice The total a trader pays on a launched token, in bps.
     /// @dev {TOTAL_FEE_FLOOR_BPS} plus the tax. Published so "10% maximum" is a
     ///      number the chain answers rather than a claim in a document.
-    function totalFeeBpsOf(address token) external view returns (uint256) {
-        return uint256(TOTAL_FEE_FLOOR_BPS) + launches[token].taxBps;
+    function totalFeeBpsOf(address token) external view returns (uint256 onBuy, uint256 onSell) {
+        Launch storage l = launches[token];
+        return (
+            uint256(TOTAL_FEE_FLOOR_BPS) + l.buyTaxBps,
+            uint256(TOTAL_FEE_FLOOR_BPS) + l.sellTaxBps
+        );
     }
 
     function tokenCount() external view returns (uint256) {
@@ -1420,7 +1459,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      COSTS NOTHING IN PRODUCTION: nothing overrides it here, so the call is
     ///      still resolved at compile time. Measured at +0 runtime bytes.
-    function _hookInitCode(address splitter_, uint16 taxBps)
+    function _hookInitCode(address splitter_, uint16 buyTaxBps, uint16 sellTaxBps)
         internal
         view
         virtual
@@ -1436,7 +1475,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
                 quoteAsset,
                 POOL_FEE,
                 TICK_SPACING,
-                taxBps
+                buyTaxBps,
+                sellTaxBps
             )
         );
     }
@@ -1494,87 +1534,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     // audited contract with an open deploy PR, and the duplication is held
     // honest by `HookedMathParityTest` driving both bodies over the same inputs
     // rather than by anyone promising not to let them drift.
-
-    function _liquidityForWholeSupply(bool tokenIs0, uint160 sqrtLower, uint160 sqrtUpper, uint256 supply)
-        internal
-        pure
-        returns (uint128)
-    {
-        uint256 liq;
-        if (tokenIs0) {
-            // Range entirely ABOVE spot, holding only currency0.
-            uint256 intermediate = Math.mulDiv(sqrtLower, sqrtUpper, Q96);
-            liq = Math.mulDiv(supply, intermediate, sqrtUpper - sqrtLower);
-        } else {
-            // Range entirely BELOW spot, holding only currency1.
-            liq = Math.mulDiv(supply, Q96, sqrtUpper - sqrtLower);
-        }
-        if (liq > type(uint128).max) revert LiquidityOverflow();
-        return uint128(liq);
-    }
-
-    /// @dev The `sqrtPriceX96` at which the whole supply is worth `fdvUsdc6`.
-    ///
-    ///      🔴 RESTORED VERBATIM FROM THE FROZEN `ArgusV4Portal`. F-7: H-4 said
-    ///      these three functions were duplicated "verbatim, comments included",
-    ///      and the BODIES were - the comments were not. Seventeen lines were
-    ///      dropped from this one, the only one of the three the parity test
-    ///      cannot reach, and they are not decoration: they record that
-    ///      `Math.mulDiv` PANICS rather than reverting, that a test swept the
-    ///      input space `launch` admits and found 253 pairs that reach it, that
-    ///      the first version of that test asserted the panic was unreachable and
-    ///      went RED, and that the bound is exact rather than conservative. The
-    ///      person who needs that is a future editor of THIS copy, and it was the
-    ///      copy that lost it.
-    ///
-    ///      Price from a pair of RAW amounts, never from a "price", so the
-    ///      18-vs-6 decimal asymmetry cannot be got backwards: Uniswap's price is
-    ///      a ratio of raw amounts and knows nothing about decimals, so an 18dp
-    ///      token quoted against the 6dp USDC view sits a factor of 1e12 from
-    ///      where a human would put it. THE FDV IS NEVER SCALED. A1 pins the
-    ///      property that makes that safe - the ratio is scale-invariant, so
-    ///      there is no third representation to get wrong - and shows the wrong
-    ///      move (scaling only the quote leg) landing 276,324 ticks away rather
-    ///      than plausibly close.
-    ///
-    ///      `mulDiv`, never `amount << 192`: Solidity TRUNCATES an over-wide
-    ///      shift SILENTLY, and that exact mistake initialized a rehearsal pool
-    ///      in this project at 1.5e7 times the intended price.
-    ///
-    ///      Q128 rather than Q192, and the difference is range, not style. `sqrt`
-    ///      of a uint256 returns at most 128 bits, so the Q192 form cannot express
-    ///      a `sqrtPriceX96` above 2**128 at all and `mulDiv` reverts once the
-    ///      ratio passes 2**64 - reachable in the reversed ordering at a low
-    ///      valuation. Taking the root at Q128 and shifting by 32 covers the full
-    ///      range.
-    function _sqrtPriceX96FromFdv(Built memory b, uint256 fdvUsdc6) private pure returns (uint160) {
-        (uint256 amount0, uint256 amount1) = b.tokenIsToken0 ? (b.supply, fdvUsdc6) : (fdvUsdc6, b.supply);
-
-        // THE RATIO GUARD, AND IT IS NOT DEFENSIVE PADDING - IT WAS PUT HERE BY A
-        // FAILING TEST. `Math.mulDiv` PANICS (0x11) rather than reverting when its
-        // result would pass 2**256, and `test_U2_theMulDivPanicIsUnreachableFrom
-        // LaunchsOwnBounds` swept the input space `launch` actually admits and
-        // found 253 pairs that reach it - a small supply against a large FDV. The
-        // first version of that test asserted the panic was unreachable and went
-        // RED. `ArgusPortal` has the same shape and documents the panic rather
-        // than closing it; that is not carried over.
-        //
-        // The bound is EXACT, not conservative. `mulDiv` overflows exactly when
-        // `amount1 / amount0 >= 2**128`, and `sqrtPriceX96 = sqrt(ratioX128) << 32`
-        // is under `MAX_SQRT_RATIO` (which is itself just under `2**160`) exactly
-        // when `ratioX128 < 2**256`. So every input this line rejects is an input
-        // the range check below would have rejected anyway - the change is which
-        // error comes out, not which launches succeed.
-        if (amount0 == 0 || amount1 / amount0 >= (1 << 128)) revert PriceOutOfRange();
-
-        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 32;
-        if (sqrtPriceX96 < TickMath.MIN_SQRT_RATIO || sqrtPriceX96 >= TickMath.MAX_SQRT_RATIO) {
-            revert PriceOutOfRange();
-        }
-        // casting to 'uint160' is safe because the range check above is tighter
-        // forge-lint: disable-next-line(unsafe-typecast)
-        return uint160(sqrtPriceX96);
-    }
+    /// Moved to {ArgusV4Curve-sqrtPriceX96FromFdv} for EIP-170. See that
+    /// library's header.
 
     function _alignToSpacing(int24 tick, int24 spacing) internal pure returns (int24) {
         int24 q = tick / spacing;

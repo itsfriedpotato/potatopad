@@ -450,7 +450,7 @@ abstract contract DeployV4HookedForkBase is Test {
             symbol: "ARGHR",
             totalSupply: SUPPLY,
             startFdvUsdc6: FDV,
-            taxBps: taxBps,
+            buyTaxBps: taxBps, sellTaxBps: taxBps,
             creatorBps: 3_000,
             burnBps: 2_000,
             dividendBps: 0,
@@ -1681,7 +1681,7 @@ abstract contract DeployV4HookedLaunchBase is DeployV4HookedForkBase {
             harness.mineHookSalt(D.portal, creatorAddr, L.tokenSalt, taxBps);
 
         (address fromPortal, uint160 mask, bool valid) =
-            D.portal.predictHook(creatorAddr, L.tokenSalt, L.hookSalt, taxBps);
+            D.portal.predictHook(creatorAddr, L.tokenSalt, L.hookSalt, taxBps, taxBps);
         assertEq(fromPortal, predicted, "the script's miner and the Portal disagree on the address");
         assertTrue(valid, "the Portal does not consider the mined address valid");
         assertEq(uint256(mask), 0x2044, "the mined mask is not 0x2044");
@@ -1689,7 +1689,7 @@ abstract contract DeployV4HookedLaunchBase is DeployV4HookedForkBase {
         vm.prank(creatorAddr);
         L.token = D.portal.launch(p, _meta(), L.tokenSalt, L.hookSalt);
 
-        (, , , address locker, address hook, address splitter, , uint256 posId) =
+        (, , , address locker, address hook, address splitter, , , uint256 posId) =
             D.portal.launches(L.token);
         L.locker = locker;
         L.hook = hook;
@@ -1737,7 +1737,7 @@ contract DeployV4HookedRehearsalTest is DeployV4HookedLaunchBase {
         // The hook is wired to THIS Portal and THIS launch's splitter.
         assertEq(ArgusV4TaxHook(L.hook).portal(), address(D.portal), "the hook names another portal");
         assertEq(ArgusV4TaxHook(L.hook).splitter(), L.splitter, "the hook names another splitter");
-        assertEq(uint256(ArgusV4TaxHook(L.hook).taxBps()), uint256(TAX_BPS), "the hook took another tax");
+        assertEq(uint256(ArgusV4TaxHook(L.hook).buyTaxBps()), uint256(TAX_BPS), "the hook took another tax");
         assertEq(
             ArgusV4TaxHook(L.hook).poolManager(), pmConst, "the hook names another venue"
         );
@@ -1795,9 +1795,14 @@ contract DeployV4HookedRehearsalTest is DeployV4HookedLaunchBase {
     ///      means the pool charges its 1% LP fee and no tax at all - the hook
     ///      still exists, still binds, and still has to be mined, because the
     ///      address IS the permission set whatever the tax is.
-    function test_D3_aZeroTaxLaunchStillMinesAndBindsAHook() public {
-        Launched memory L = _launch(0);
-        assertEq(uint256(ArgusV4TaxHook(L.hook).taxBps()), 0, "tax moved");
+    function test_D3_aMinimalTaxLaunchStillMinesAndBindsAHook() public {
+        // Was a ZERO-tax launch until the pad began refusing a launch that taxes
+        // neither side. The property it protects is untouched and is not about
+        // the rate: the hook still exists, still has to be mined, and still has
+        // to bind, because THE ADDRESS IS THE PERMISSION SET whatever the tax
+        // is. One basis point is now the smallest launch that exists.
+        Launched memory L = _launch(1);
+        assertEq(uint256(ArgusV4TaxHook(L.hook).buyTaxBps()), 1, "tax moved");
         assertEq(uint256(ArgusV4TaxHook(L.hook).hookFlags()), 0x2044, "a zero-tax hook is not on target");
         assertEq(
             ArgusV4TaxHook(L.hook).poolId(), D.portal.poolIdFor(L.token, L.hook), "a zero-tax hook did not bind"
@@ -1827,7 +1832,7 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
                 (bytes32 hs, address predicted, uint256 tries) =
                     harness.mineHookSalt(D.portal, who[i], ts, taxes[j]);
                 (address fromPortal, uint160 mask, bool valid) =
-                    D.portal.predictHook(who[i], ts, hs, taxes[j]);
+                    D.portal.predictHook(who[i], ts, hs, taxes[j], taxes[j]);
                 assertEq(fromPortal, predicted, "miner and Portal disagree");
                 assertTrue(valid, "the Portal refuses a mined salt");
                 assertEq(uint256(mask), 0x2044, "off target");
@@ -1844,16 +1849,16 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
         bytes32 ts = bytes32(uint256(7));
         (bytes32 hs,,) = harness.mineHookSalt(D.portal, creatorAddr, ts, TAX_BPS);
 
-        (,, bool sameEverything) = D.portal.predictHook(creatorAddr, ts, hs, TAX_BPS);
+        (,, bool sameEverything) = D.portal.predictHook(creatorAddr, ts, hs, TAX_BPS, TAX_BPS);
         assertTrue(sameEverything, "the control is blind: the mined salt is not even valid for itself");
 
-        (,, bool otherCreator) = D.portal.predictHook(address(0xBEEF), ts, hs, TAX_BPS);
+        (,, bool otherCreator) = D.portal.predictHook(address(0xBEEF), ts, hs, TAX_BPS, TAX_BPS);
         assertFalse(otherCreator, "a salt mined for one creator is valid for another");
 
-        (,, bool otherTax) = D.portal.predictHook(creatorAddr, ts, hs, TAX_BPS + 1);
+        (,, bool otherTax) = D.portal.predictHook(creatorAddr, ts, hs, TAX_BPS + 1, TAX_BPS + 1);
         assertFalse(otherTax, "a salt mined for one tax is valid for another");
 
-        (,, bool otherTokenSalt) = D.portal.predictHook(creatorAddr, bytes32(uint256(8)), hs, TAX_BPS);
+        (,, bool otherTokenSalt) = D.portal.predictHook(creatorAddr, bytes32(uint256(8)), hs, TAX_BPS, TAX_BPS);
         assertFalse(otherTokenSalt, "a salt mined for one token salt is valid for another");
     }
 
@@ -1871,7 +1876,7 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
         // known-bad input rather than at a hopeful one.
         bytes32 bad;
         for (uint256 i = 1; i <= 16; ++i) {
-            (,, bool v) = D.portal.predictHook(creatorAddr, ts, bytes32(i), TAX_BPS);
+            (,, bool v) = D.portal.predictHook(creatorAddr, ts, bytes32(i), TAX_BPS, TAX_BPS);
             if (!v) {
                 bad = bytes32(i);
                 break;
@@ -1908,7 +1913,7 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
         );
 
         bytes32 ts = _saltFor(u, creatorAddr, true);
-        (address predicted, uint160 mask, bool valid) = u.predictHook(creatorAddr, ts, bytes32(uint256(1)), TAX_BPS);
+        (address predicted, uint160 mask, bool valid) = u.predictHook(creatorAddr, ts, bytes32(uint256(1)), TAX_BPS, TAX_BPS);
         assertFalse(valid, "salt 1 happens to be on target: pick another");
 
         vm.prank(creatorAddr);
@@ -1939,7 +1944,7 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
 
         address sp = D.portal.predictSplitter(creatorAddr, bytes32(0));
         assertTrue(
-            D.portal.hookInitCodeHash(sp, TAX_BPS) != u.hookInitCodeHash(sp, TAX_BPS),
+            D.portal.hookInitCodeHash(sp, TAX_BPS, TAX_BPS) != u.hookInitCodeHash(sp, TAX_BPS, TAX_BPS),
             "two Portals with different hook init code agree: the control is blind"
         );
 
@@ -1947,7 +1952,7 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
         (bytes32 b,,) = harness.mineHookSalt(u, creatorAddr, bytes32(0), TAX_BPS);
         assertTrue(a != b, "the miner produced the same salt for two different hooks");
 
-        (,, bool crossValid) = D.portal.predictHook(creatorAddr, bytes32(0), b, TAX_BPS);
+        (,, bool crossValid) = D.portal.predictHook(creatorAddr, bytes32(0), b, TAX_BPS, TAX_BPS);
         assertFalse(crossValid, "a salt mined against another Portal's hook is accepted by this one");
     }
 }
@@ -2156,13 +2161,13 @@ contract DeployV4HookedThreeReadersTest is DeployV4HookedLaunchBase {
     ///      would notice if the negative half stopped being reachable.
     function test_H2_readerThreeThePortalPredicateAnswersBothWays() public view {
         (bytes32 good,,) = harness.mineHookSalt(D.portal, creatorAddr, bytes32(0), TAX_BPS);
-        (, uint160 goodMask, bool goodValid) = D.portal.predictHook(creatorAddr, bytes32(0), good, TAX_BPS);
+        (, uint160 goodMask, bool goodValid) = D.portal.predictHook(creatorAddr, bytes32(0), good, TAX_BPS, TAX_BPS);
         assertTrue(goodValid, "the Portal refuses a mined salt");
         assertEq(uint256(goodMask), 0x2044);
 
         uint256 refusals;
         for (uint256 i = 1; i <= 32; ++i) {
-            (, uint160 m, bool v) = D.portal.predictHook(creatorAddr, bytes32(0), bytes32(i), TAX_BPS);
+            (, uint160 m, bool v) = D.portal.predictHook(creatorAddr, bytes32(0), bytes32(i), TAX_BPS, TAX_BPS);
             if (!v) {
                 assertTrue(m != ArgusV4HookFlags.REQUIRED, "the Portal refused an ON-TARGET address");
                 refusals++;
@@ -2370,7 +2375,7 @@ contract DeployV4HookedProvenanceTest is DeployV4HookedForkBase {
         DeployArgusV4Hooked.Deployed memory d = _deployed();
         address sp = d.portal.predictSplitter(address(this), bytes32(0));
         assertEq(
-            d.portal.hookInitCodeHash(sp, 500),
+            d.portal.hookInitCodeHash(sp, 500, 500),
             keccak256(
                 abi.encodePacked(
                     fromArtifact,
@@ -2382,6 +2387,9 @@ contract DeployV4HookedProvenanceTest is DeployV4HookedForkBase {
                         quoteConst,
                         d.portal.POOL_FEE(),
                         d.portal.TICK_SPACING(),
+                        // Both legs. This is the THIRD independent source and it
+                        // has to encode exactly what the other two do.
+                        uint16(500),
                         uint16(500)
                     )
                 )

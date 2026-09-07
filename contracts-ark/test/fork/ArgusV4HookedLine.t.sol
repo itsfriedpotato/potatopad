@@ -276,7 +276,20 @@ abstract contract HookedLineBase is ArcPoolFixture {
         view
         returns (bytes32 hookSalt, address predicted, uint256 tries)
     {
-        bytes32 initHash = portal.hookInitCodeHash(portal.predictSplitter(who, tokenSalt), taxBps);
+        return _mineHook(who, tokenSalt, taxBps, _sellFor(taxBps));
+    }
+
+    /// @dev 🔴 BOTH RATES ENTER THE HOOK'S INIT CODE, so both enter the
+    ///      address. Mining against one rate and launching with another mines
+    ///      for a hook the launch will never deploy, and the only symptom on
+    ///      chain is a bare `HookDeployFailed()`.
+    function _mineHook(address who, bytes32 tokenSalt, uint16 buyBps, uint16 sellBps)
+        internal
+        view
+        returns (bytes32 hookSalt, address predicted, uint256 tries)
+    {
+        bytes32 initHash =
+            portal.hookInitCodeHash(portal.predictSplitter(who, tokenSalt), buyBps, sellBps);
         // 🔴 THE FREE-MEMORY POINTER IS RESET EVERY ITERATION. Solidity memory
         // only ever grows, and each try allocates two hashing buffers, so a
         // 25,000-try search allocates megabytes and the measurement suite ran out
@@ -303,7 +316,36 @@ abstract contract HookedLineBase is ArcPoolFixture {
         revert("no hook salt found");
     }
 
+    /// @dev The one-rate form, kept as a WRAPPER rather than removed. Every
+    ///      suite written before the buy and sell legs were separated measures
+    ///      an economics where the two are equal, and routing them through here
+    ///      keeps each of those tests measuring exactly what it was written for
+    ///      instead of silently acquiring a second rate.
     function _params(uint16 taxBps, uint16[4] memory alloc)
+        internal
+        pure
+        returns (V4HookedLaunchParams memory)
+    {
+        return _params(taxBps, _sellFor(taxBps), alloc);
+    }
+
+    /// @dev 🔴 ZERO MEANS A ZERO BUY LEG, BECAUSE A ZERO PAIR NO LONGER
+    ///      EXISTS. The pad refuses a launch that taxes neither side, and a
+    ///      great many suites here launch at `0` to measure a baseline with no
+    ///      creator tax in the way. Every one of those measures a BUY - the
+    ///      opening tax, the dev buy, the splitter's intake - so putting the
+    ///      single basis point on the SELL leg keeps all of them exact rather
+    ///      than moving every number by 0.01%.
+    ///
+    ///      It lives in one place, and both `_params` and `_mineHook` read it,
+    ///      because the two must agree: the rates enter the hook's init code, so
+    ///      a mismatch here mines an address the launch would never deploy and
+    ///      the only symptom is a bare `HookDeployFailed()`.
+    function _sellFor(uint16 taxBps) internal pure returns (uint16) {
+        return taxBps == 0 ? 1 : taxBps;
+    }
+
+    function _params(uint16 buyBps, uint16 sellBps, uint16[4] memory alloc)
         internal
         pure
         returns (V4HookedLaunchParams memory)
@@ -313,7 +355,8 @@ abstract contract HookedLineBase is ArcPoolFixture {
             symbol: "ARGH",
             totalSupply: SUPPLY,
             startFdvUsdc6: FDV,
-            taxBps: taxBps,
+            buyTaxBps: buyBps,
+            sellTaxBps: sellBps,
             creatorBps: alloc[0],
             burnBps: alloc[1],
             dividendBps: alloc[2],
@@ -331,7 +374,7 @@ abstract contract HookedLineBase is ArcPoolFixture {
             symbol: "ARGH",
             totalSupply: supply,
             startFdvUsdc6: fdv,
-            taxBps: taxBps,
+            buyTaxBps: taxBps, sellTaxBps: taxBps,
             creatorBps: alloc[0],
             burnBps: alloc[1],
             dividendBps: alloc[2],
@@ -395,18 +438,43 @@ abstract contract HookedLineBase is ArcPoolFixture {
         internal
         returns (Launched memory L)
     {
+        return _launchLegsInsideTheSnipeWindow(taxBps, _sellFor(taxBps), alloc, tokenIs0);
+    }
+
+    /// @dev A launch with the two legs set independently. Everything above goes
+    ///      through here with both equal.
+    function _launchLegsWith(uint16 buyBps, uint16 sellBps, uint16[4] memory alloc, bool tokenIs0)
+        internal
+        returns (Launched memory L)
+    {
+        L = _launchLegsInsideTheSnipeWindow(buyBps, sellBps, alloc, tokenIs0);
+        vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
+    }
+
+    function _launchLegs(uint16 buyBps, uint16 sellBps) internal returns (Launched memory L) {
+        L = _launchLegsInsideTheSnipeWindow(buyBps, sellBps, [uint16(3000), 2000, 0, 5000], true);
+        vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
+    }
+
+    function _launchLegsInsideTheSnipeWindow(
+        uint16 buyBps,
+        uint16 sellBps,
+        uint16[4] memory alloc,
+        bool tokenIs0
+    ) internal returns (Launched memory L) {
         bytes32 s = _saltFor(creator, tokenIs0);
-        (bytes32 hookSalt, address predictedHook,) = _mineHook(creator, s, taxBps);
+        (bytes32 hookSalt, address predictedHook,) = _mineHook(creator, s, buyBps, sellBps);
 
         // THE CROSS-CHECK ON THE MINER. See {_mineHook}.
-        (address fromPortal,, bool valid) = portal.predictHook(creator, s, hookSalt, taxBps);
+        (address fromPortal,, bool valid) =
+            portal.predictHook(creator, s, hookSalt, buyBps, sellBps);
         assertEq(fromPortal, predictedHook, "the test's miner and the Portal disagree on the address");
         assertTrue(valid, "the Portal does not consider the mined address valid");
 
         vm.prank(creator);
-        L.token = portal.launch(_params(taxBps, alloc), _meta(), s, hookSalt);
+        L.token = portal.launch(_params(buyBps, sellBps, alloc), _meta(), s, hookSalt);
 
-        (, int24 tickStart, bool t0, address locker, address hook, address splitter,, uint256 posId) =
+        (, int24 tickStart, bool t0, address locker, address hook, address splitter,,, uint256 posId) =
             portal.launches(L.token);
         L.hook = hook;
         L.splitter = splitter;
@@ -426,7 +494,7 @@ abstract contract HookedLineBase is ArcPoolFixture {
         view
         returns (Launched memory L)
     {
-        (, int24 tickStart, bool t0, address locker, address hook, address splitter,, uint256 posId) =
+        (, int24 tickStart, bool t0, address locker, address hook, address splitter,,, uint256 posId) =
             p.launches(token);
         L.token = token;
         L.hook = hook;
@@ -515,7 +583,7 @@ contract HookedLaunchTest is HookedLineBase {
         // The hook bound to exactly this pool, one-shot.
         assertEq(ArgusV4TaxHook(L.hook).poolId(), id, "hook bound to the wrong pool");
         assertEq(ArgusV4TaxHook(L.hook).token(), L.token, "hook learned the wrong token");
-        assertEq(ArgusV4TaxHook(L.hook).taxBps(), 500, "tax");
+        assertEq(ArgusV4TaxHook(L.hook).buyTaxBps(), 500, "tax");
         assertEq(ArgusV4TaxHook(L.hook).splitter(), L.splitter, "hook -> splitter");
 
         // The locker owns the NFT and bound it behind THIS hook.
@@ -545,9 +613,15 @@ contract HookedLaunchTest is HookedLineBase {
         assertTrue(ArgusV4RewardTracker(payable(tracker)).isExcluded(L.splitter), "splitter not excluded");
         assertTrue(ArgusV4RewardTracker(payable(tracker)).isExcluded(L.hook), "hook not excluded");
 
-        // The published total fee is the pool's 1% plus the tax, from the chain.
-        assertEq(portal.totalFeeBpsOf(L.token), 100 + 500, "totalFeeBps");
-        assertEq(ArgusV4TaxHook(L.hook).totalFeeBps(), 100 + 500, "hook totalFeeBps");
+        // The published total fee is the pool's 1% plus the tax, from the chain,
+        // and it is now published PER LEG. Both are asserted: a getter that
+        // returned the buy figure for both would otherwise pass here.
+        (uint256 padBuy, uint256 padSell) = portal.totalFeeBpsOf(L.token);
+        assertEq(padBuy, 100 + 500, "totalFeeBps buy");
+        assertEq(padSell, 100 + 500, "totalFeeBps sell");
+        (uint256 hookBuy, uint256 hookSell) = ArgusV4TaxHook(L.hook).totalFeeBps();
+        assertEq(hookBuy, 100 + 500, "hook totalFeeBps buy");
+        assertEq(hookSell, 100 + 500, "hook totalFeeBps sell");
     }
 
     /// @notice A REAL taxed swap, both directions, with the fee measured at the
@@ -702,7 +776,7 @@ contract HookedFeeCurrencyTest is HookedLineBase {
     /// @dev Without this, "the fee landed in X" and "nothing landed anywhere and
     ///      the test read a stale balance" are the same green.
     function test_F5_control_atZeroTaxNothingLandsInEitherLeg() public {
-        Launched memory L = _launch(0);
+        Launched memory L = _launchLegs(0, 1);
         Legs memory g = _splitterGains(L, _exactInBuy);
         assertEq(g.tokenGained, 0, "zero-tax launch charged a token fee");
         assertEq(g.quoteGained, 0, "zero-tax launch charged a quote fee");
@@ -1339,11 +1413,20 @@ contract HookedDistributionTest is HookedLineBase {
         // Dividend folded into liquidity EXPLICITLY: this fixture runs under
         // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
         // weights are unchanged and the Portal's F-1 refusal is not tripped.
-        Launched memory L = _launchWith(0, [uint16(4000), 2000, 0, 4000], true);
+        // 🔴 THE MINIMUM SITS ON THE BUY LEG HERE, AND EVERYWHERE ELSE IN
+        // THIS FILE IT SITS ON THE SELL. That is not an inconsistency, it is
+        // what keeps this measurement exact. A zero pair no longer exists, so
+        // one leg must carry a basis point, and the fee is taken on the swap's
+        // UNSPECIFIED currency: on an exact-input BUY the trader specifies the
+        // quote, so the fee comes out in the TOKEN, while on a SELL it comes out
+        // in the QUOTE. This test asserts the splitter has received no QUOTE
+        // before the locker forwards any, so the one leg that must not carry the
+        // minimum is the sell.
+        Launched memory L = _launchLegsWith(1, 0, [uint16(4000), 2000, 0, 4000], true);
 
-        // TAX ZERO ON PURPOSE. With no tax, everything the splitter ever sees
-        // came from the locker, so this measures the LP-fee stream ALONE rather
-        // than a mixture the assertion could not separate.
+        // NO TAX REACHES THE QUOTE SIDE. Everything in USDC the splitter ever
+        // sees therefore came from the locker, which is what lets the assertion
+        // below separate the LP-fee stream from a mixture.
         _tradeBothWays(L);
         assertEq(IERC20(ArgusUnits.USDC).balanceOf(L.splitter), 0, "tax leaked into a zero-tax launch");
 

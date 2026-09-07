@@ -175,7 +175,7 @@ contract HookedSandwichLadderTest is HookedLineBase {
     /// @notice THE LADDER, both directions, at zero tax.
     function test_S1_sandwichLadderAtZeroTax() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(0, [uint16(10000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10000), 0, 0, 0], true);
         {
             bool z = _buyIsZeroForOne(L);
             HookedSwapper s = _newSwapper(L, 400_000_000, 0);
@@ -190,7 +190,7 @@ contract HookedSandwichLadderTest is HookedLineBase {
     ///         below is not transferable.
     function test_S2_depthInvariance() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(0, [uint16(10000), 0, 0, 0], true);
+        Launched memory L = _launchLegsWith(0, 1, [uint16(10000), 0, 0, 0], true);
         {
             bool z = _buyIsZeroForOne(L);
             HookedSwapper s = _newSwapper(L, 400_000_000, 0);

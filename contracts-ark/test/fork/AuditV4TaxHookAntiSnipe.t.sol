@@ -150,7 +150,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         public
     {
         _setMode(RewardMode.IN_KIND, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_DIVIDEND, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_DIVIDEND, true);
         assertEq(ArgusV4TaxHook(L.hook).currentSnipeTaxBps(), 9_900, "the window is not open");
 
         (HookedSwapper s, uint256 kept) = _snipe(L, SPEND6);
@@ -200,7 +200,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// that simply paid less out.
     function test_A1_control_theSameBuyWithTheWindowShut() public {
         _setMode(RewardMode.IN_KIND, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_DIVIDEND, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_DIVIDEND, true);
         vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
         assertEq(ArgusV4TaxHook(L.hook).currentSnipeTaxBps(), 0, "the window did not close");
 
@@ -214,7 +214,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// having been taken, this would come back high too.
     function test_A1_control_theSameSnipeWithAnUnrecoverableBucket() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_BURN, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_BURN, true);
         assertEq(ArgusV4TaxHook(L.hook).currentSnipeTaxBps(), 9_900, "the window is not open");
 
         (HookedSwapper s, uint256 kept) = _snipe(L, SPEND6);
@@ -243,7 +243,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// treasury and the creator's own bucket has nothing to pay out of.
     function test_A2_theCreatorCannotSnipeTheirOwnLaunchBack() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_CREATOR, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_CREATOR, true);
 
         (HookedSwapper s, uint256 kept) = _snipe(L, SPEND6);
         uint256 gross = _grossOut(L, s);
@@ -294,7 +294,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// the order of two calls the sniper already controls.
     function test_A4_crankingLastNoLongerRecoversTheOpeningTax() public {
         _setMode(RewardMode.IN_KIND, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_DIVIDEND, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_DIVIDEND, true);
 
         // The snipe, at elapsed 0, at 99%.
         (HookedSwapper s, uint256 kept) = _snipe(L, SPEND6);
@@ -349,7 +349,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// dividend bucket it would show up here too.
     function test_A4_control_theSameSequenceWithTheTaxBurned() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_BURN, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_BURN, true);
 
         (HookedSwapper s, uint256 kept) = _snipe(L, SPEND6);
         uint256 taxPaid = _grossOut(L, s) - kept;
@@ -411,7 +411,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// shape" was the obvious thing to say and it is not true.
     function test_A5_theSameAttackUnderAQuoteTrackerReturnsCash() public {
         _setMode(RewardMode.QUOTE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_DIVIDEND, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_DIVIDEND, true);
 
         uint256 quoteBefore;
         HookedSwapper s;
@@ -447,7 +447,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     function test_A6_theExposureAtTheLinesTypicalDividendShare() public {
         _setMode(RewardMode.IN_KIND, 0);
         Launched memory L =
-            _launchInsideTheSnipeWindow(0, [uint16(3000), 2000, 3000, 2000], true);
+            _launchLegsInsideTheSnipeWindow(0, 1, [uint16(3000), 2000, 3000, 2000], true);
 
         (, uint256 taxPaid, uint256 refund) = _crankLast(L);
         emit log_named_uint("dividendBps 3000: recovered, bps of the tax paid", (refund * 10_000) / taxPaid);
@@ -473,7 +473,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         uint256 arrival = 1e24;
 
         _setMode(RewardMode.NONE, 0);
-        Launched memory A = _launchInsideTheSnipeWindow(0, ALL_CREATOR, true);
+        Launched memory A = _launchLegsInsideTheSnipeWindow(0, 1, ALL_CREATOR, true);
         _snipe(A, SPEND6);
         deal(A.token, A.splitter, arrival);
         assertEq(ArgusV4TaxHook(A.hook).currentSnipeTaxBps(), 9_900, "the window is not open");
@@ -481,7 +481,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         (, uint256 processedIn) = ArgusV4HookedSplitter(payable(A.splitter)).distribute();
         uint256 inside = IERC20(ArgusUnits.USDC).balanceOf(creator) - beforeIn;
 
-        Launched memory B = _launchInsideTheSnipeWindow(0, ALL_CREATOR, true);
+        Launched memory B = _launchLegsInsideTheSnipeWindow(0, 1, ALL_CREATOR, true);
         vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
         _snipe(B, SPEND6);
         deal(B.token, B.splitter, arrival);
@@ -575,14 +575,14 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         _setMode(RewardMode.IN_KIND, 0);
 
         // IN the window.
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALL_DIVIDEND, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALL_DIVIDEND, true);
         assertEq(ArgusV4TaxHook(L.hook).currentSnipeTaxBps(), 9_900, "the window is not open");
         fundUsdc6(L.splitter, donated6);
         (uint256 qIn, uint256 tIn) = ArgusV4HookedSplitter(payable(L.splitter)).distribute();
         uint256 boughtIn = IERC20(L.token).balanceOf(_trackerOf(L)) + IERC20(L.token).balanceOf(treasury);
 
         // OUT of it, everything else identical.
-        Launched memory M = _launchInsideTheSnipeWindow(0, ALL_DIVIDEND, true);
+        Launched memory M = _launchLegsInsideTheSnipeWindow(0, 1, ALL_DIVIDEND, true);
         vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
         assertEq(ArgusV4TaxHook(M.hook).currentSnipeTaxBps(), 0, "the control window is open");
         uint256 treasuryBefore = IERC20(M.token).balanceOf(treasury);
@@ -787,6 +787,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
             ArgusUnits.USDC,
             ArcV4.FEE_1PCT,
             ArcV4.SPACING_1PCT,
+            uint16(500),
             uint16(500)
         );
     }
@@ -801,7 +802,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// reentrancy flag rather than only the sender check.
     function test_B1_thePortalsCallbackCannotBeDrivenFromOutsideALaunch() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
         bytes memory payload = abi.encode(L.token, L.hook, uint256(1_000_000));
 
         vm.expectRevert();
@@ -849,8 +850,8 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// outright rather than served exempt.
     function test_B2_theHookRefusesAPoolItDidNotBind() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory A = _launchInsideTheSnipeWindow(0, ALLOC, true);
-        Launched memory B = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory A = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
+        Launched memory B = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
         assertTrue(A.hook != B.hook, "two launches shared a hook");
 
         V4SwapParams memory p =
@@ -866,7 +867,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// B2 is equally satisfied by an `afterSwap` that reverts on everything.
     function test_B2_control_theHookAcceptsItsOwnPool() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory A = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory A = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
 
         V4SwapParams memory p =
             V4SwapParams({zeroForOne: true, amountSpecified: -int256(1), sqrtPriceLimitX96: 0});
@@ -888,7 +889,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// now bound.
     function test_C1_theWindowCannotBeRestarted() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
 
         uint40 t0 = ArgusV4TaxHook(L.hook).launchedAt();
         assertGt(t0, 0, "the window never started on a live pool");
@@ -909,7 +910,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// path. A revert here would brick the pool for the length of the jump.
     function test_C2_aHugeTimestampJumpClosesTheWindowRatherThanRevert() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
 
         vm.warp(uint256(type(uint40).max) - 1);
         assertEq(ArgusV4TaxHook(L.hook).currentSnipeTaxBps(), 0, "the window survived a huge jump");
@@ -960,7 +961,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// differently and only one of them was in the original proof.
     function test_D2_exactOutputInsideTheWindowTaxesTheInputLeg() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
 
         PoolKey memory k = _key(L);
         bool z = _buyIsZeroForOne(L);
@@ -1032,7 +1033,7 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
     /// pool leg and nothing else.
     function test_D2_control_exactOutputOutsideTheWindowIsUntaxed() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchInsideTheSnipeWindow(0, ALLOC, true);
+        Launched memory L = _launchLegsInsideTheSnipeWindow(0, 1, ALLOC, true);
         vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
 
         PoolKey memory k = _key(L);
