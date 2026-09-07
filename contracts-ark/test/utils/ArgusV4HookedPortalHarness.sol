@@ -4,6 +4,7 @@ pragma solidity 0.8.24;
 import {IV4PoolManager, IV4PositionManagerPad, IV4StateView} from "../../src/ArgusV4Portal.sol";
 import {ArgusV4HookedPortal} from "../../src/ArgusV4HookedPortal.sol";
 import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
+import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
 
 /// @title ArgusV4HookedPortalHarness
 /// @notice Exposes the two `internal` curve functions {ArgusV4HookedPortal}
@@ -41,6 +42,29 @@ contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
             pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
         )
     {}
+
+    /// @dev THE OPENING BUY, WITHOUT A LAUNCH AROUND IT, so a hostile venue can
+    ///      stand in for the real PoolManager and this line's own `devBuy` and
+    ///      `unlockCallback` still run unmodified. Mirrors
+    ///      {ArgusV4PortalHarness-devBuy} on the frozen line, and exists for the
+    ///      same reason: the three checks it guards are refusals ARC'S REAL
+    ///      POOLMANAGER CANNOT TRIGGER, so a suite on the real venue reaches
+    ///      none of them. Measured - with all three destroyed in turn, every
+    ///      one of the 631 fork tests still passed.
+    ///
+    ///      `nonReentrant` is load-bearing rather than decorative: it is how
+    ///      `launch` takes the guard, and `unlockCallback`'s SECOND condition
+    ///      reads that flag. Without the modifier every dev buy in those tests
+    ///      would be refused by a guard doing its job, and the suite would prove
+    ///      nothing about anything else.
+    ///
+    ///      🔴 IT CALLS THE LIBRARY, NOT AN INTERNAL. Under the delegatecall
+    ///      split there is no `_devBuy` on this contract any more, so this is
+    ///      the same entry point the Portal itself uses, reached the same way,
+    ///      with `address(this)` and the guard slot still this contract's.
+    function devBuy(address token, address hook, uint256 supply) external payable nonReentrant {
+        ArgusV4DevBuy.devBuy(token, hook, supply, poolManager, devBuyMaxBps);
+    }
 
     function alignToSpacing(int24 tick, int24 spacing) external pure returns (int24) {
         return _alignToSpacing(tick, spacing);
