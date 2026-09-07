@@ -1,5 +1,13 @@
 #!/bin/sh
-# Entrypoint for the Ark keeper service.
+# Entrypoint for the Ark SWEEPER service (tools/sweep.mjs).
+#
+# 🔴 NOT THE FEE KEEPER. The other program in this image is
+# /app/fee-keeper-entrypoint.sh, which runs tools/keeper/keeper.mjs: it harvests
+# LP fees and pays holders, carries no slippage parameter, and is scheduled
+# rather than looped. This one sells the tax accumulator and latches graduation.
+# If you are here because a log said "Ark SWEEPER starting" when you expected
+# fees to be harvested, you want the other start command. Runbook:
+# contracts-ark/FEE_KEEPER_HOSTING.md
 #
 # Its whole job is to decide whether to pass --send, and to REFUSE rather than
 # quietly dry-run when someone believes the keeper is armed and it is not. A
@@ -10,7 +18,11 @@ set -eu
 INTERVAL="${KEEPER_INTERVAL:-300}"
 CONFIG="${KEEPER_CONFIG:-tools/watch.config.json}"
 
-echo "Ark keeper starting"
+# The program is named in the first line so a log answers "which one is this"
+# without anyone having to read a Dockerfile.
+echo "Ark SWEEPER starting"
+echo "  program    tools/sweep.mjs - sells the tax accumulator, latches graduation."
+echo "             NOT the fee keeper; that is /app/fee-keeper-entrypoint.sh."
 echo "  interval   ${INTERVAL}s"
 echo "  config     ${CONFIG}"
 # Host only. ARC_RPC_URL can carry an API key and must never reach a log.

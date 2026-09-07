@@ -7,6 +7,27 @@
 # looks like a plain token with an invisible sink. That failure is already on
 # record elsewhere in this monorepo, where a keeper was written and never run.
 #
+# ---------------------------------------------------------------------------
+# 🔴 THIS IMAGE HOLDS TWO PROGRAMS AND THE DEFAULT COMMAND IS THE SWEEPER.
+# ---------------------------------------------------------------------------
+#   /app/keeper-entrypoint.sh      tools/sweep.mjs         THE DEFAULT CMD.
+#                                  sells the tax accumulator, latches graduation
+#   /app/fee-keeper-entrypoint.sh  tools/keeper/keeper.mjs harvests LP fees,
+#                                  pays holders. Runbook: FEE_KEEPER_HOSTING.md
+#
+# They share an image because they share a runtime - node plus cast - and they
+# share nothing else. Merging them would put a slippage parameter behind a cron,
+# which is why they were split in the first place.
+#
+# STARTING THE FEE KEEPER IS AN EXPLICIT START COMMAND, and forgetting it is
+# LOUD rather than silent. The sweeper cannot boot without a launch list at
+# tools/watch.config.json or in KEEPER_CONFIG_JSON, and a fee-keeper service has
+# no reason to set either, so the mistake crash-loops with `FATAL: no launch
+# list` instead of quietly running the wrong program on the right schedule. That
+# is why this is one image with two entrypoints and not two images: the
+# structural guarantee already exists and a second Dockerfile would only give
+# the two copies of these layers somewhere to drift apart.
+#
 # SHIPS IN DRY-RUN. There is no --send in the default command and no signing key
 # in this image. It reads the chain, decides what it WOULD do, and prints it.
 # To arm it, set KEEPER_SEND=1 and provide a key through Railway's own variables
@@ -43,10 +64,18 @@ ENV KEEPER_CONFIG=tools/watch.config.json
 # fallback and they rate-limit hard: a keeper polling them every 5 minutes will
 # spend most of its life being throttled.
 
-# --send is added ONLY when KEEPER_SEND=1 and a key source is configured, and the
-# entrypoint refuses to pass --send without one rather than silently dry-running
-# a keeper someone believes is armed.
+# --send is added ONLY when KEEPER_SEND=1 (sweeper) or FEE_KEEPER_SEND=1 (fee
+# keeper) and a key source is configured, and both entrypoints refuse to pass
+# --send without one rather than silently dry-running a keeper someone believes
+# is armed. The two use different variable names on purpose: a Railway
+# project-level KEEPER_SEND would otherwise arm both services at once, and only
+# one of them is allowed to sell anything.
 COPY tools/keeper-entrypoint.sh /app/keeper-entrypoint.sh
-RUN chmod +x /app/keeper-entrypoint.sh
+COPY tools/fee-keeper-entrypoint.sh /app/fee-keeper-entrypoint.sh
+RUN chmod +x /app/keeper-entrypoint.sh /app/fee-keeper-entrypoint.sh
 
+# The SWEEPER. The fee keeper is started with an explicit start command of
+# /app/fee-keeper-entrypoint.sh - see FEE_KEEPER_HOSTING.md. The default is not
+# a judgement about which matters more; it is the pre-existing behaviour, and
+# changing it would silently repoint every service already built from this file.
 CMD ["/app/keeper-entrypoint.sh"]
