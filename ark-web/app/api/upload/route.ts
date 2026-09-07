@@ -38,6 +38,11 @@
 /// itself here. Never edge.
 export const runtime = "nodejs";
 
+/// Matches the textarea's own `maxLength` on /create. Enforced again here
+/// because a `maxLength` is a courtesy to a person typing and not a bound on
+/// what arrives at an endpoint.
+const MAX_DESCRIPTION = 280;
+
 const MAX_BYTES = 10 * 1024 * 1024;
 
 /// Content-Length is the whole multipart envelope, not the file, so the early
@@ -211,6 +216,30 @@ export async function POST(req: Request) {
 
   const pinataForm = new FormData();
   pinataForm.append("file", file, file.name || "image");
+
+  // THE DESCRIPTION RIDES THE IMAGE PIN, and it rides it because there is
+  // nowhere else for it to go. The deployed pad's `TokenMeta` is four strings -
+  // imageURI, website, twitter, telegram - and there is no fifth slot. The v4
+  // Portal has one, and no v4 Portal is deployed.
+  //
+  // Keyed to the image CID rather than to the token address ON PURPOSE: the CID
+  // is what the chain already knows. A token's `logo()` returns `ipfs://<cid>`,
+  // so anything that can read the token can find this without a second index to
+  // keep in step with the pad.
+  //
+  // 🔴 THIS IS OFF CHAIN AND IT IS MUTABLE BY WHOEVER HOLDS THE PINATA KEY,
+  // which is us. It is not a promise the way `imageURI` is a promise. The UI
+  // must never present it as written into the token, and when a v4 Portal ships
+  // the description belongs in the launch event instead, where it is signed by
+  // the creator and nobody can edit it afterwards. This is a place to keep it
+  // until then, not the answer.
+  const description = (form.get("description") ?? "").toString().trim().slice(0, MAX_DESCRIPTION);
+  if (description) {
+    pinataForm.append(
+      "pinataMetadata",
+      JSON.stringify({name: file.name || "image", keyvalues: {description}}),
+    );
+  }
 
   // The legacy pinning endpoint, on purpose. It takes the same JWT, it is the
   // path already proven in production by the sibling app, and the v3 upload

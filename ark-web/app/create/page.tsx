@@ -425,9 +425,13 @@ function uploadMessage(status: number, detail?: string): string {
 /// this one is modelled on (`web/app/api/upload/route.ts:77`). One name, not a
 /// belt-and-braces double append: two readers disagreeing about which key is
 /// real is how the next person reads one call site and is wrong.
-async function pinImage(file: File): Promise<{uri: string; cid?: string}> {
+async function pinImage(file: File, description = ""): Promise<{uri: string; cid?: string}> {
   const fd = new FormData();
   fd.append("file", file);
+  // Carried on the image pin because the deployed pad has no field for it. See
+  // the note in `app/api/upload/route.ts`. It is keyed to the image CID, which
+  // is the one identifier the chain already publishes for a launch.
+  if (description) fd.append("description", description);
 
   let res: Response;
   try {
@@ -494,7 +498,13 @@ export default function CreatePage() {
   /// The pin is cached against the exact File it came from, so a launch that
   /// fails at the signature step and is retried does not pin the same bytes to
   /// IPFS a second time.
-  const [pinned, setPinned] = useState<{file: File; uri: string; cid?: string} | null>(null);
+  /// `description` is part of the KEY, not just cargo. The pin is reused when
+  /// the same File comes back, and the description now rides that pin - so
+  /// keying on the File alone meant editing the description after pinning
+  /// silently launched with the old one, with nothing on screen to say so.
+  const [pinned, setPinned] = useState<
+    {file: File; description: string; uri: string; cid?: string} | null
+  >(null);
   const [imageFault, setImageFault] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -740,11 +750,15 @@ export default function CreatePage() {
       // 2. Art. The launch does NOT proceed if this fails: `imageURI` is fixed
       //    at initialize, so "launch anyway" would mint a permanently art-less
       //    token, which is worse than not launching.
-      let art = pinned && pinned.file === image.file ? pinned : null;
+      const wantDescription = form.description.trim();
+      let art =
+        pinned && pinned.file === image.file && pinned.description === wantDescription
+          ? pinned
+          : null;
       if (!art) {
         setPhase({kind: "busy", step: "Pinning image to IPFS"});
-        const {uri, cid} = await pinImage(image.file);
-        art = {file: image.file, uri, cid};
+        const {uri, cid} = await pinImage(image.file, wantDescription);
+        art = {file: image.file, description: wantDescription, uri, cid};
         setPinned(art);
       }
 
@@ -1083,7 +1097,7 @@ export default function CreatePage() {
           {/* The CID, surfaced because it is the one thing a creator can check
               for themselves - paste it into any gateway and confirm their own
               art pinned - before committing money to a launch. */}
-          {pinned && image && pinned.file === image.file && (
+          {pinned && image && pinned.file === image.file && pinned.description === form.description.trim() && (
             <p className="mt-2 text-[12px] text-muted">
               Pinned.{" "}
               {pinned.cid ? (
