@@ -1,0 +1,15 @@
+
+PROVING THE ORDERING CENSUS
+  (forcing a full --ast build first; a plain `forge build` strips ASTs)
+
+  FAIL  BASE  expect GREEN got ERROR(2)  the committed tree, with the fix applied
+  FAIL  M1    expect RED   got RED-WRONG-REASON  THE SHIPPED DEFECT: clear moved back BEFORE a send that does not revert  <-- RED, but NOT for the right reason: never said "strandedSince is NOT restored"
+  FAIL  M2    expect RED   got RED-WRONG-REASON  THE INVERSE DEFECT: _payOrPark pays in full and never clears the marker  <-- RED, but NOT for the right reason: never said "never clears strandedSince"
+  FAIL  M2b   expect RED   got RED-WRONG-REASON  INSTANCES FOUR AND FIVE, AS THEY REALLY SHIPPED: the v3 tracker at the merge base  <-- RED, but NOT for the right reason: never said "never clears strandedSince"
+  FAIL  M3    expect RED   got RED-WRONG-REASON  A NEW payout function that commits a field before the send and forgets it on the park branch  <-- RED, but NOT for the right reason: never said "totalPaid is NOT restored"
+  FAIL  M4    expect GREEN got ERROR(2)  A COMMENT-ONLY edit - the verdicts must not move
+  FAIL  M5    expect GREEN got ERROR(2)  A WHITESPACE-ONLY edit - the verdicts must not move
+
+  src/ verified byte-identical after every case
+  0/7 cases behaved as required
+

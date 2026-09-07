@@ -99,9 +99,44 @@ test-fork:
 # `_allocate`. TOTAL VIOLATIONS stayed 0, and one violation WAS raised on the
 # first draft of `_allocate` and fixed by reordering rather than by moving the
 # pin - §9 records it.
+#
+# 🔴 41 -> 43, AND A THIRD PIN, WITH THE LIBRARY BLIND SPOT. Two separate
+# things moved the number and they are recorded separately, because raising the
+# pin off the loud one alone is what would have closed the ticket and left the
+# hole. Full write-up: `CENSUS_LIBRARY_BLINDSPOT.md`.
+#
+#   +1  `ArgusV4Portal.launch (via:_devBuy)` - the v4 HOOKLESS Portal's opening
+#       buy, added by 5efe9c0, which touched no line in this file. NAMED BY
+#       CONTRACT deliberately: `ArgusPortal.launch (via:_devBuy)` is the v3
+#       Portal's and has been inside this count since before it was set to 41,
+#       so pinning off the phrase "launch via:_devBuy" pins the wrong path.
+#       Established from the graph: `ArgusPortal._devBuy` exists at 34458fe,
+#       an ancestor of 3ab6929 which set 41; `ArgusV4Portal._devBuy` arrives at
+#       5efe9c0, which is not.
+#
+#   +1  `ArgusV4HookedPortal.launch (via:ArgusV4DevBuy.devBuy)` - the SHIPPING
+#       Portal's opening buy, which the census could not see at all. 897df6a
+#       moved it into an external library for EIP-170 headroom and NINE PATHS
+#       LEFT THE CENSUS (160 -> 151) with nothing to say so. It is UNEXAMINED
+#       rather than a violation for the same reason the other 42 are: the
+#       failure branch is inside the callee, so there is no branch here to
+#       compare a commit block against.
+#
+# The other EIGHT paths that came back are inside `ArgusV4DevBuy` itself and
+# are all SAFE, so they raise `paths total` (152 -> 161) and not this number:
+# `devBuy` external:unlock / external:safeTransfer / lowlevel:call,
+# `unlockBody` external:sync / external:safeTransfer / external:settle /
+# external:take, and `_swap` external:swap.
+#
+# `--expect-libraries` is a THIRD pin rather than a widening of the first.
+# Folding libraries into `--expect-contracts` would let a library appear and a
+# contract vanish in the same commit and still print green - and keeping the
+# contracts pin at 14 across this change is the cheapest evidence that adding
+# library coverage disturbed nothing that already worked. The row-by-row diff
+# is in the write-up: 0 verdicts changed, 0 rows removed, 9 rows added.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-untested 41
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 7 --expect-untested 43
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. Seven cases against the census (six
 # transient mutations plus the committed tree as a green baseline) and TWELVE

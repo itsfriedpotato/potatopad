@@ -1,0 +1,28 @@
+
+PROVING THE ORDERING CENSUS
+  (forcing a full --ast build first; a plain `forge build` strips ASTs)
+
+  PASS  BASE  expect GREEN got GREEN  the committed tree, with the fix applied
+  PASS  M1    expect RED   got RED    THE SHIPPED DEFECT: clear moved back BEFORE a send that does not revert
+           ArgusV4RewardTracker._payOrPark  [RULE 1]  DEFECT (parks, and strandedSince is NOT restored on the failure path)
+  PASS  M2    expect RED   got RED    THE INVERSE DEFECT: _payOrPark pays in full and never clears the marker
+           ArgusV4RewardTracker.withdraw  [RULE 2]  DEFECT (moves value and clears other markers, but never clears strandedSince)
+  PASS  M2b   expect RED   got RED    INSTANCES FOUR AND FIVE, AS THEY REALLY SHIPPED: the v3 tracker at the merge base
+           ArgusDividendTracker.withdrawDividends  [RULE 2]  DEFECT (moves value and clears other markers, but never clears strandedSince)
+  PASS  M3    expect RED   got RED    A NEW payout function that commits a field before the send and forgets it on the park branch
+           ArgusV4RewardTracker.sweepTo  [RULE 1]  DEFECT (parks, and totalPaid is NOT restored on the failure path)
+  PASS  M4    expect GREEN got GREEN  A COMMENT-ONLY edit - the verdicts must not move
+  PASS  M5    expect GREEN got GREEN  A WHITESPACE-ONLY edit - the verdicts must not move
+  PASS  L1    expect RED   got RED    THE SHIPPED DEFECT'S SHAPE, INSIDE A LIBRARY: committed before a parking send, never restored
+           ArgusV4DevBuy.sweepRefund  [RULE 1]  DEFECT (parks, and owed is NOT restored on the failure path)
+  PASS  L2    expect RED   got RED    FIX (B): a library send the CALLER branches on - the via: row is examined, not merely disclosed
+           ArgusV4HookedPortal.mutantPay  [RULE 1]  DEFECT (parks, and mutantOwed is NOT restored on the failure path)
+  PASS  L3    expect RED   got RED    FIX (B), the write half: the LIBRARY writes the caller's state through a storage pointer
+           ArgusV4HookedPortal.mutantPay2  [RULE 1]  DEFECT (parks, and mutantOwed is NOT restored on the failure path)
+  PASS  L4    expect GREEN got GREEN  A COMMENT-ONLY edit INSIDE THE LIBRARY - the library verdicts must not move either
+
+  src/ verified byte-identical after every case
+  pins read from ./Makefile: --expect-contracts 14 --expect-libraries 7
+  repo out/ verified untouched (harness built into /Users/slabz/Desktop/Agent Mac/potatopad-argus-ingest/contracts-ark/out-census-prove)
+  11/11 cases behaved as required
+
