@@ -530,16 +530,17 @@ never confused.
 
 ```
 hook creation code keccak256 (no constructor args)
-  0x9c0e9a3e70a4c8f14574a74ddb3ed84704f8931d69ba16ffcc6c8916f0c5eef8
+  0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae
 solc              0.8.24
 evm_version       cancun
 optimizer         true, runs=200
 bound to Portal   NOT YET DEPLOYED
-creation code     6,109 bytes   (was 5,331; +778)
+creation code     6,078 bytes   (was 5,331; +747)
 ```
 
-**Every salt mined against `0xbe285d66…` is dead for this Portal.** The +778
-bytes are `bindBond`, the `afterSwap` latch and the `extsload` tick reader.
+**Every salt mined against `0xbe285d66…` is dead for this Portal.** The +747
+bytes are `bindBond`, the `afterSwap` latch and the try/catch'd `extsload` tick
+reader.
 `hookInitCodeHash`'s SIGNATURE is unchanged — it is still
 `(splitter, buyTaxBps, sellTaxBps)` — so the miner's inputs and
 `tools/hook-salt-miner/` do not change, only the hash they produce.
@@ -560,7 +561,14 @@ unnecessary.
 |---|---|---|
 | crank only, `bonded` in the Portal's struct | 24,180 | 396 |
 | hook latch **and** the Portal keeps `bond()` | 25,044 | **-468, does not build** |
-| **hook latch, no crank** (this one) | **24,355** | **221** |
+| **hook latch, no crank** (this one) | **24,324** | **252** |
+
+The 252 is after a `try`/`catch` around the `extsload` (23 bytes) and after
+dropping a redundant `BondBound` log (54 bytes back). `afterSwap` runs inside
+`PoolManager.swap`, where a revert makes the pool permanently untradeable, so
+the read degrades to "not bonded on this swap" rather than importing another
+contract's failure into that frame. The latch is retryable, so the cost of the
+degraded path is a delay and the cost of the alternative is the pool.
 
 ## Still outstanding
 

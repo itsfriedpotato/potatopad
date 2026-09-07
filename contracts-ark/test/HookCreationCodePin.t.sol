@@ -100,7 +100,7 @@ contract HookCreationCodePinTest is Test {
     ///      cancun, optimizer on at 200 runs. `test_F2` pins those settings
     ///      separately, so a red here at unchanged sources means the SOURCES
     ///      moved and a red there means the SETTINGS did.
-    bytes32 internal constant PINNED = 0x9c0e9a3e70a4c8f14574a74ddb3ed84704f8931d69ba16ffcc6c8916f0c5eef8;
+    bytes32 internal constant PINNED = 0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae;
 
     /// @dev The byte count is pinned beside the hash because it is the half a
     ///      human can act on. A changed hash says only "something moved"; a
@@ -112,7 +112,7 @@ contract HookCreationCodePinTest is Test {
     ///      byte and the hash still moved, because the CBOR metadata trailer
     ///      hashes the sources. A pin on the length alone would have been green
     ///      while every mined salt was dead.
-    uint256 internal constant PINNED_LENGTH = 6_109;
+    uint256 internal constant PINNED_LENGTH = 6_078;
 
     function test_theHookCreationCodeIsTheOneWrittenDownInDeployedMd() public pure {
         bytes memory code = type(ArgusV4TaxHook).creationCode;

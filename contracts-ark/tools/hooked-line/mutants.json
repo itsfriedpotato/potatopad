@@ -1605,8 +1605,8 @@
     "edits": [
       [
         "src/ArgusV4TaxHook.sol",
-        "            if (quoteIsToken0 ? nowTick <= bondTick : nowTick >= bondTick) {",
-        "            if (nowTick >= bondTick) {"
+        "            if (read && (quoteIsToken0 ? nowTick <= bondTick : nowTick >= bondTick)) {",
+        "            if (read && (nowTick >= bondTick)) {"
       ]
     ],
     "mustFail": [

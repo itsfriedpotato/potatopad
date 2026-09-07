@@ -554,8 +554,6 @@ contract ArgusV4TaxHook {
 
     event PoolBound(bytes32 indexed poolId, address indexed token, bool quoteIsToken0);
 
-    /// @notice The milestone this launch bonds at, recorded in the launch tx.
-    event BondBound(bytes32 indexed poolId, int24 tickBond);
 
     /// @notice The milestone was reached, on this swap. EMITTED AT MOST ONCE PER
     ///         POOL, EVER - the latch is checked before the emit.
@@ -764,8 +762,17 @@ contract ArgusV4TaxHook {
         if (bondBound) revert BondAlreadyBound();
         bondBound = true;
         bondTick = tick;
-        emit BondBound(poolId, tick);
     }
+
+    // NO EVENT HERE, AND IT IS A CHOICE RATHER THAN AN OMISSION. A `BondBound`
+    // log measured 54 bytes, and because the hook's creation code is spliced
+    // into `ArgusV4HookedPortal`'s runtime those are 54 bytes of the PORTAL's
+    // EIP-170 margin. Nothing needs it: the milestone is a permanent constant
+    // readable at `bondTick()` and at word 9 of the Portal's `launches`, and
+    // every consumer that would want it - the board, the keeper - already calls
+    // `launches` for the hook address in the same batch. {Bonded} is a different
+    // case and is kept, because WHEN a launch bonded is an event rather than a
+    // constant, and no getter can answer it after the fact.
 
     // -------------------------------------------------------------- afterSwap --
 
@@ -857,8 +864,8 @@ contract ArgusV4TaxHook {
         // way, so a hard-coded direction here would bond three-fifths of launches
         // at block one and the other two-fifths never.
         if (bondBound && !bonded) {
-            int24 nowTick = _poolTick();
-            if (quoteIsToken0 ? nowTick <= bondTick : nowTick >= bondTick) {
+            (bool read, int24 nowTick) = _poolTick();
+            if (read && (quoteIsToken0 ? nowTick <= bondTick : nowTick >= bondTick)) {
                 bonded = true;
                 emit Bonded(poolId, nowTick);
             }
@@ -1051,14 +1058,37 @@ contract ArgusV4TaxHook {
     ///      casting through `uint24` preserves the two's-complement bits, and
     ///      `int24(uint24(...))` reinterprets rather than clamping. Getting this
     ///      wrong turns -399,112 into 16,378,104 and no launch ever bonds.
-    function _poolTick() private view returns (int24) {
-        uint256 slot0 = uint256(
-            IExtsload(poolManager).extsload(keccak256(abi.encodePacked(poolId, uint256(6))))
-        );
-        // casting to 'int24' is safe: the mask takes exactly the 24 tick bits and
-        // the cast reinterprets them as the two's-complement value v4 stored.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        return int24(uint24(slot0 >> 160));
+    ///      🔴 `try`/`catch`, AND IT IS NOT DEFENSIVE PADDING. This function is
+    ///      called from {afterSwap}, which runs INSIDE `PoolManager.swap`, and
+    ///      this file's own C-20 note records the rule that governs that frame: a
+    ///      revert there does not fail one trade, it makes the pool
+    ///      PERMANENTLY UNTRADEABLE. There is no owner, no pause and no upgrade
+    ///      to recover it with.
+    ///
+    ///      `extsload` on the canonical PoolManager will not revert - it reads a
+    ///      slot, and an unwritten slot reads zero rather than failing. But "will
+    ///      not" is an argument and this is a guarantee: the bond milestone is
+    ///      the only thing in this hook that reads ANOTHER contract, so it is the
+    ///      only thing that could import someone else's failure into that frame,
+    ///      and it is the one piece of this hook whose job is not worth a pool.
+    ///
+    ///      THE DEGRADED BEHAVIOUR IS THE RIGHT ONE BECAUSE THE LATCH IS
+    ///      RETRYABLE. A read that fails means "not bonded on THIS swap", and the
+    ///      next swap tries again - the milestone is a condition on the price,
+    ///      not an event that is consumed by being missed. So the failure mode
+    ///      costs a launch nothing but a delay, and the alternative costs it
+    ///      everything.
+    function _poolTick() private view returns (bool ok, int24 tick) {
+        try IExtsload(poolManager).extsload(keccak256(abi.encodePacked(poolId, uint256(6))))
+        returns (bytes32 slot0) {
+            // casting to 'int24' is safe: the mask takes exactly the 24 tick bits
+            // and the cast reinterprets them as the two's-complement value v4
+            // stored.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            return (true, int24(uint24(uint256(slot0) >> 160)));
+        } catch {
+            return (false, 0);
+        }
     }
 
     function _snipeTaxBps() private view returns (uint256) {

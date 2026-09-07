@@ -441,7 +441,7 @@ contract HookedC7ExemptionTest is HookedLineBase {
         string[] memory sigs =
             vm.parseJsonKeys(vm.readFile("out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json"), ".methodIdentifiers");
 
-        string[17] memory expected = [
+        string[21] memory expected = [
             "MAX_TAX_BPS()",
             "REQUIRED_FLAGS()",
             "afterSwap(address,(address,address,uint24,int24,address),(bool,int256,uint160),int256,bytes)",
@@ -470,10 +470,18 @@ contract HookedC7ExemptionTest is HookedLineBase {
             // afterwards. Neither can move value, and the eight forbidden names
             // below are unchanged.
             "currentSnipeTaxBps()",
-            "launchedAt()"
+            "launchedAt()",
+            // THE BOND MILESTONE'S FOUR, and every one of them is a READ except
+            // `bindBond`, which is one-shot and Portal-only. None is on the
+            // forbidden list below and none can move value: `bindBond` writes a
+            // tick and a bit, and the other three are auto getters.
+            "bindBond(int24)",
+            "bondTick()",
+            "bondBound()",
+            "bonded()"
         ];
         // `tickSpacing()`, `token()` and `totalFeeBps()` are the remaining three.
-        assertEq(sigs.length, 20, "the hook's external surface CHANGED - count");
+        assertEq(sigs.length, 24, "the hook's external surface CHANGED - count");
 
         for (uint256 i; i < expected.length; ++i) {
             assertTrue(_has(sigs, expected[i]), string.concat("missing from the hook's ABI: ", expected[i]));

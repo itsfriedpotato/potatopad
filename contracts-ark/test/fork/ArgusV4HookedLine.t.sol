@@ -4,6 +4,7 @@ pragma solidity 0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {console2} from "forge-std/console2.sol";
 
 import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
 import {IV4PoolManager, IV4PositionManagerPad, IV4StateView, V4TokenMeta} from "../../src/ArgusV4Portal.sol";
@@ -2456,7 +2457,6 @@ interface IPositionManagerMin {
 //////////////////////////////////////////////////////////////////////////*/
 contract HookedBondTest is HookedLineBase {
     event Bonded(bytes32 indexed poolId, int24 tick);
-    event BondBound(bytes32 indexed poolId, int24 tickBond);
 
     function setUp() public {
         _fork();
@@ -2894,6 +2894,69 @@ contract HookedBondTest is HookedLineBase {
             "LAUNCH_STRUCT_WORDS does not match what launches() actually returns"
         );
         assertEq(uint256(portal.LAUNCH_STRUCT_WORDS()), 10, "the published width is not ten");
+    }
+
+    /// @notice B11. WHAT THE LATCH COSTS A TRADER, ON BOTH SIDES OF IT.
+    ///
+    /// @dev 🔴 THE QUESTION THAT DECIDES WHETHER THIS BELONGS IN `afterSwap` AT
+    ///      ALL: the latch runs on EVERY swap for the life of the pool, so its
+    ///      steady-state cost is paid forever by everyone. It is measured here
+    ///      rather than argued from the opcode list.
+    ///
+    ///      THREE SWAPS, SAME POOL, SAME SIZE, ADJACENT PRICES:
+    ///        1. UNBONDED  - the expensive branch: a warm SLOAD, the `extsload`
+    ///                       staticcall into the PoolManager, and a comparison.
+    ///        2. CROSSING  - the once-ever swap: all of the above plus one
+    ///                       SSTORE and one log.
+    ///        3. BONDED    - the steady state, and the only one that matters for
+    ///                       the life of the token: `bondBound && !bonded` is
+    ///                       false on a slot `_snipeTaxBps` already loaded, so
+    ///                       this is one branch and nothing else.
+    ///
+    ///      WHAT THIS IS NOT: an isolate. The three swaps sit at different points
+    ///      on the curve, so each figure carries real tick-crossing cost that has
+    ///      nothing to do with the latch. That makes the 3-vs-1 difference an
+    ///      UPPER BOUND on what the latch adds before bonding, and the assertion
+    ///      below is the one claim the confound cannot manufacture: the steady
+    ///      state is CHEAPER than the pre-bond state, because it skips the
+    ///      `extsload` entirely.
+    function test_B11_theLatchCostsOnTheHotPath() public {
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
+        PoolKey memory k = _key(L);
+        bool z = _buyIsZeroForOne(L);
+
+        HookedSwapper s = _newSwapper(L, 60_000_000_000, 0);
+        // A warm-up, so none of the three below pays first-touch storage costs.
+        vm.prank(address(s));
+        s.swap(k, z, -int256(uint256(1_000_000)), _limit(z));
+
+        uint256 g = gasleft();
+        vm.prank(address(s));
+        s.swap(k, z, -int256(uint256(7_000_000_000)), _limit(z));
+        uint256 unbonded = g - gasleft();
+        assertFalse(h.bonded(), "fixture: the first measured swap already bonded it");
+
+        g = gasleft();
+        vm.prank(address(s));
+        s.swap(k, z, -int256(uint256(7_000_000_000)), _limit(z));
+        uint256 crossing = g - gasleft();
+        assertTrue(h.bonded(), "fixture: the second measured swap did not cross the milestone");
+
+        g = gasleft();
+        vm.prank(address(s));
+        s.swap(k, z, -int256(uint256(7_000_000_000)), _limit(z));
+        uint256 bonded = g - gasleft();
+
+        console2.log("--- bond latch, gas per swap (SHIM-CONDITIONED, not Arc's real swap gas) ---");
+        console2.log("unbonded (extsload + compare)", unbonded);
+        console2.log("crossing (+ SSTORE + log)    ", crossing);
+        console2.log("bonded   (one branch)        ", bonded);
+
+        // THE CLAIM THE CONFOUND CANNOT MANUFACTURE. Every later swap in this
+        // token's life takes the cheap branch, and it is cheaper than the branch
+        // it replaces rather than merely comparable.
+        assertLt(bonded, unbonded, "the steady state is not cheaper than the pre-bond state");
     }
 
     /// @notice B10. THE FLAG IS REACHABLE FROM ONE CALL A READER ALREADY MAKES.
