@@ -16,8 +16,51 @@ test:
 	forge test --no-match-path 'test/fork/*'
 
 # Fork tests against live Arc mainnet. Needs ARC_RPC_URL (see .env.example).
+#
+# ---------------------------------------------------------------------------
+# WHY `-j 4` IS HERE. IT DOES NOTHING ON A WARM CACHE AND IT IS NEARLY THE WHOLE
+# DIFFERENCE ON A COLD ONE. READ BOTH HALVES BEFORE DELETING IT.
+# ---------------------------------------------------------------------------
+# THE FAILURE IT IS AIMED AT IS THE ENDPOINT, NOT THIS REPO. Under load
+# `rpc.arc-scan.org` answers with Cloudflare's
+#   HTTP 429 ... "reason":"edge_rate_limited","retry_after_seconds":1,"scope":"client"
+# which foundry surfaces as `[FAIL: EVM error; database error: failed to get
+# account for 0x...]` or as a `vm.createSelectFork` that cannot instantiate.
+# `scope: client` is the endpoint saying it is throttling US, by request rate.
+# `-j` is the only knob here that bounds how many forks are instantiated at once,
+# so it is the only one that bounds that rate.
+#
+# MEASURED 2026-09-06 on this tree (macOS, 10 logical cores). Cache state means
+# `~/.foundry/cache/rpc/5042`; the cold rows were produced with
+# `--no-storage-caching`, which forces every SLOAD to the network:
+#
+#   WARM, default parallelism   6 runs, ALL GREEN,           15-28 s
+#   WARM, -j 4                  3 runs, all green,           21-38 s
+#   COLD, default parallelism   218 rate-limit responses, 204 passed / 110 FAILED,
+#                               and 147 of 462 tests NEVER RAN (suite died in setUp)
+#   COLD, -j 4                  9 rate-limit responses, 459 passed / 3 failed,
+#                               all 462 ran
+#
+# So: on a warm cache the default is NOT flaky and `-j 4` is about 50% SLOWER, and
+# on a cold cache `-j 4` turns 110 failures into 3 and 68% coverage into 100%. It
+# is here for the fresh clone, the new machine and the runner with no cache - not
+# for the developer who runs this every day, who pays for it and gets nothing.
+#
+# 🔴 WHAT WAS INHERITED WITH THIS FLAG AND IS *NOT* MEASURED HERE: "at default
+# parallelism three runs gave 495/506/509 of 516 with 8/11/2 failures; -j 4 is
+# 516/516 and also the fastest configuration, 50 s against 65-101 s." Neither half
+# of that reproduced on this branch. Do not re-derive it and treat it as measured;
+# the table above is what this repository can show.
+#
+# LIMITS, so the table is not over-read: the cold rows are ONE summary-bearing run
+# each, and a second cold `-j 4` run produced 109 rate-limit responses against this
+# one's 9 - the rate-limit COUNT varies a great deal at fixed settings. And `-j`
+# cannot help at all against a SECOND `forge` process: `scope: client` is per
+# client, across processes, so two clones running fork tests at once will still
+# rate-limit each other however this is set. Deleting this flag is a supported
+# decision if the warm-cache cost matters more than the cold-cache coverage.
 test-fork:
-	forge test --match-path 'test/fork/*'
+	forge test --match-path 'test/fork/*' -j 4
 
 # ---------------------------------------------------------------- census --
 # THE ORDERING AND RESTORATION CENSUS. Decides, from the compiled AST and for
@@ -52,7 +95,14 @@ census:
 # which is why the provers print it.
 # Mutates src/ transiently - DO NOT run anything else against the tree while
 # this is running.
+# `prove-private-artifacts.mjs` is FIRST and is the odd one out: it proves the
+# ISOLATION the other two run under, not a verdict about `src/`. Five cases,
+# including the two controls that matter - that the refusal branch actually
+# refuses, and that the "repo out/ untouched" fingerprint can SEE a write, so its
+# green is not vacuous. It builds into `out-prove-lib/`, which `.gitignore`
+# covers, and asserts this repo's own `out/` is byte-identical afterwards.
 prove:
+	node tools/lib/prove-private-artifacts.mjs
 	node tools/remediate-v4-token/prove-ordering-census.mjs
 	node tools/remediate-v4-token/prove-tests-go-red.mjs
 
