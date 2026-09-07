@@ -21,10 +21,15 @@ tools/watch.config.json
 
 # Not part of the keeper runtime. Excluded to keep the upload small and the
 # image surface narrow, not for secrecy.
-src/
-test/
-script/
-lib/
-out/
-cache/
-broadcast/
+# 🔴 ANCHORED WITH A LEADING SLASH ON PURPOSE. A bare `lib/` matches a
+# directory called `lib` at ANY depth, which deleted tools/keeper/lib,
+# tools/lib and tools/census/lib from the upload. The build stayed green and
+# the container died on boot with "Cannot find module
+# '/app/tools/keeper/lib/abi.mjs'". Anchor anything added here.
+/src/
+/test/
+/script/
+/lib/
+/out/
+/cache/
+/broadcast/

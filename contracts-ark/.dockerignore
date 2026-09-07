@@ -24,12 +24,27 @@ tools/keeper/state.json
 tools/watch.config.json
 
 # Everything the keeper does not run.
-src/
-test/
-script/
-lib/
-out/
-cache/
-broadcast/
+#
+# 🔴 THESE ARE ANCHORED WITH A LEADING SLASH AND THAT IS LOAD-BEARING.
+# `lib/` without one matches a directory called `lib` AT ANY DEPTH under
+# gitignore semantics, so it did not just exclude Foundry's dependency
+# directory at the root - it also deleted tools/keeper/lib, tools/lib and
+# tools/census/lib from the upload. The image built and pushed cleanly and the
+# container then died on every boot with
+#
+#   Cannot find module '/app/tools/keeper/lib/abi.mjs'
+#
+# which is a runtime failure a green build cannot warn you about. The keeper
+# ran DEGRADED in production until somebody read the container log.
+#
+# Anything added here later must be anchored the same way, or it will quietly
+# take a same-named directory inside tools/ with it.
+/src/
+/test/
+/script/
+/lib/
+/out/
+/cache/
+/broadcast/
 *.md
 foundry.toml
