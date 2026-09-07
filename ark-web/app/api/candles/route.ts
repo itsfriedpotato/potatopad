@@ -409,13 +409,37 @@ function cacheSet(key: string, entry: PageEntry): void {
   }
 }
 
+/// 🔴 WHERE A LINE'S SWAPS COME FROM, and the two are not the same
+/// question. A v3 pool is a CONTRACT and its swaps are that address's logs. A v4
+/// pool is a row in ONE singleton shared by every pool on the chain, so its
+/// swaps are the PoolManager's logs filtered by the pool id in topic 1 -
+/// filtering by address there returns every swap on Arc.
+///
+/// The BODIES are compatible, by luck rather than design, and it is worth
+/// knowing why: v4's `Swap` is v3's five words - amount0, amount1,
+/// sqrtPriceX96, liquidity, tick - followed by a sixth, `fee`. The amounts are
+/// `int128` rather than `int256` but arrive sign-extended across the full word,
+/// so they read identically. Truncating to five words gives the existing v3
+/// decoder something it reads correctly, which is why there is one decoder here
+/// rather than two that could disagree about a sign.
+type Venue = {kind: "v3"; pool: string} | {kind: "v4"; poolId: string};
+
+const V4_SWAP_TOPIC = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f";
+const V4_POOL_MANAGER = "0x8366a39CC670B4001A1121B8F6A443A643e40951";
+
+function asV3Body(data: string): string {
+  const hex = data.startsWith("0x") ? data.slice(2) : data;
+  return "0x" + hex.slice(0, 5 * 64);
+}
+
 async function fetchPage(
   stats: Stats,
-  pool: string,
+  venue: Venue,
   page: bigint,
   h: Head
 ): Promise<RawSwapLog[]> {
-  const key = `${pool}:${page}`;
+  // The venue is in the key, or two pools would share a cached page.
+  const key = `${venue.kind === "v3" ? venue.pool : venue.poolId}:${page}`;
   const cached = cacheGet(key);
   if (cached) {
     stats.cacheHits++;
@@ -432,16 +456,27 @@ async function fetchPage(
   // and silently truncate every later chart of the same pool.
   const hiGrid = lo + PAGE_BLOCKS - 1n;
   const hi = hiGrid > h.block ? h.block : hiGrid;
-  const logs = await rpc<RawSwapLog[]>(stats, "eth_getLogs", [
-    {
-      fromBlock: hex(lo),
-      toBlock: hex(hi),
-      // ONE pool. See the header: this is the deliberate departure from the
-      // chain-wide topic sweep, and the measurements that justify it.
-      address: pool,
-      topics: [SWAP_TOPIC],
-    },
+  const raw = await rpc<RawSwapLog[]>(stats, "eth_getLogs", [
+    venue.kind === "v3"
+      ? {
+          fromBlock: hex(lo),
+          toBlock: hex(hi),
+          // ONE pool. See the header: this is the deliberate departure from the
+          // chain-wide topic sweep, and the measurements that justify it.
+          address: venue.pool,
+          topics: [SWAP_TOPIC],
+        }
+      : {
+          fromBlock: hex(lo),
+          toBlock: hex(hi),
+          address: V4_POOL_MANAGER,
+          // The POOL ID as topic 1, which is what makes this ONE pool rather
+          // than every swap on the chain.
+          topics: [V4_SWAP_TOPIC, venue.poolId],
+        },
   ]);
+  const logs =
+    venue.kind === "v3" ? raw : raw.map((l) => ({...l, data: asV3Body(l.data ?? "")}));
   cacheSet(key, {logs, sealed: hiGrid + REORG_MARGIN <= h.block, atMs: Date.now()});
   return logs;
 }
@@ -449,7 +484,7 @@ async function fetchPage(
 /// Fetch a contiguous run of pages with bounded concurrency.
 async function fetchPages(
   stats: Stats,
-  pool: string,
+  venue: Venue,
   from: bigint,
   to: bigint,
   h: Head
@@ -463,7 +498,7 @@ async function fetchPages(
     for (;;) {
       const i = next++;
       if (i >= pages.length) return;
-      const logs = await fetchPage(stats, pool, pages[i], h);
+      const logs = await fetchPage(stats, venue, pages[i], h);
       for (const l of logs) out.push(l);
     }
   }
@@ -555,8 +590,33 @@ export async function GET(request: Request) {
     return fail(400, "unsupported resolution", {supported: Object.keys(RESOLUTION_MS)});
   }
 
+  // 🔴 A v4 TOKEN IS NOT IN THE INDEX, and it never will be: the index is
+  // built by walking v3 pool creations, and a v4 pool is a row in a singleton
+  // with no contract to discover. So the caller may name the pool directly.
+  // `decimals` rides with it for the same reason - the index is where that
+  // normally comes from.
+  const poolIdParam = (q.get("poolId") ?? "").trim().toLowerCase();
+  const v4PoolId = /^0x[0-9a-f]{64}$/.test(poolIdParam) ? poolIdParam : null;
+  const decimalsParam = Number(q.get("decimals"));
+  const v4Decimals = Number.isInteger(decimalsParam) && decimalsParam >= 0 && decimalsParam <= 36
+    ? decimalsParam
+    : 18;
+
   loadIndex();
-  const meta = tokenIndex.get(token);
+  const indexed = tokenIndex.get(token);
+  const meta = indexed ??
+    (v4PoolId
+      ? {
+          // A synthetic row for the v4 line. `pool` is never used when a venue
+          // is a pool id, and `createdBlock` floors the walk at the hooked
+          // Portal's own deploy block - a pool cannot predate the Portal that
+          // creates it, and a floor set too high truncates silently.
+          pool: "",
+          decimals: v4Decimals,
+          symbol: "",
+          createdBlock: 19_663_707,
+        }
+      : null);
   if (!meta) {
     // Named, not empty. See fail() and the header.
     return fail(
@@ -617,7 +677,13 @@ export async function GET(request: Request) {
   let logs: RawSwapLog[];
   let coveredFromSec: number;
   try {
-    logs = await fetchPages(stats, meta.pool, pageFrom, pageTo, h);
+    logs = await fetchPages(
+      stats,
+      v4PoolId ? {kind: "v4", poolId: v4PoolId} : {kind: "v3", pool: meta.pool},
+      pageFrom,
+      pageTo,
+      h
+    );
     // One extra read, cached forever, so `coveredFrom` is an exact timestamp
     // rather than the same estimate that chose the window. Worth a request: it
     // is the number a client uses to decide whether to ask for more history.
