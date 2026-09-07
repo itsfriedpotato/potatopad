@@ -57,9 +57,13 @@ it rather than re-deriving the scale.
 
 **PositionManager: `0x6049c9a0e26405C0985f9E3685C87d0aE917f82B`** — found by the v4 fee
 locker work, not by me; I had reported it missing and was wrong. Verified: 23,877 bytes,
-and its `poolManager()` returns the singleton above. **Permit2** and **StateView** are
-still unlocated, but neither blocks minting a position, so the Arc side is no longer
-gated on discovery.
+and its `poolManager()` returns the singleton above.
+
+**StateView: `0xF3334192D15450CdD385c8B70e03f9A6bD9E673b`** — this line said StateView was
+"still unlocated" long after it was found and put into production. It is 3,531 bytes, its
+`poolManager()` returns the singleton, and the live site reads every hooked token's price
+through it. Corrected 2026-09-07. **Permit2** genuinely is still unlocated, and neither
+blocks minting a position, so the Arc side is not gated on discovery.
 
 The canonical mainnet V4 addresses (`0x000000000004444c…`, `0x66a9893cC0…`) are **empty
 on Arc** — I wasted a round concluding V4 wasn't here because of it. Do not probe those.

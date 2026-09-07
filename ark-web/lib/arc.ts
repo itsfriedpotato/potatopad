@@ -175,7 +175,10 @@ const DEPLOYED_PORTALS = [
   /// answer here does not throw, it renders.
   ///
   /// Verified on chain before this line was written: `LAUNCH_STRUCT_WORDS()`
-  /// answers 10, `treasury()` is 0x934DEA9A at 1000 bps, `tokenCount()` is 0.
+  /// answers 10, `treasury()` is 0x934DEA9A at 1000 bps, and `tokenCount()`
+  /// was 0 at that moment. It is not any more - the count moves with every
+  /// launch, so it is recorded here as the state at wiring time and nothing
+  /// reads it from this comment.
   "0xa36c443A797771Df82533B8B4A86F0AFfd970862",
   ///
   /// 🔴 THE v4 HOOKED PORTAL, deployed 2026-09-07 at block 19,663,707.
