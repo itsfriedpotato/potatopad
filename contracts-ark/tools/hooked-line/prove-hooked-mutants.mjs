@@ -45,7 +45,16 @@ const SPLITTER = "src/ArgusV4HookedSplitter.sol";
 const LOCKER = "src/ArgusV4HookedLocker.sol";
 const PORTAL = "src/ArgusV4HookedPortal.sol";
 
-const MUTABLE = [HOOK, SPLITTER, LOCKER, PORTAL];
+// 🔴 A TEST FILE IS IN THE MUTABLE SET, DELIBERATELY. MP19/MP20 mutate the
+// INSTRUMENT rather than the code, because the defect they guard against is an
+// instrument defect: the retracted 13,702/4,184 figure came from metering the
+// wrong transaction shape, not from a wrong contract. `apply()` already worked
+// on any path and the emergency sweep already covered `test/fork`; what was
+// missing was the sha-verified pristine check, which is the one that catches a
+// restore that silently did not happen. Adding the file here closes that.
+const COST_SUITE = "test/fork/AuditV4HookedPortal.t.sol";
+
+const MUTABLE = [HOOK, SPLITTER, LOCKER, PORTAL, COST_SUITE];
 const SWEEP_DIRS = ["src", "test/unit", "test/fork"];
 
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");

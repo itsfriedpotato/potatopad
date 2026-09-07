@@ -358,6 +358,53 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     /// @dev CREATE2 produced nothing - the address is already occupied.
     error HookDeployFailed();
 
+    /// @notice The launch allocates a dividend and its token has no reward
+    ///         tracker to pay it to. F-1.
+    ///
+    /// @dev 🔴 ITS OWN SELECTOR BECAUSE THE FIX IS THE OPPOSITE OF
+    ///      {RewardTrackerWithoutDividend}'s, AND BOTH USED TO BE
+    ///      {InvalidConfig}. Four bytes shared with ELEVEN other conditions told
+    ///      a front end nothing, and the two dividend guards are not merely two
+    ///      conditions - they are the two HALVES of one biconditional, so a
+    ///      caller who reads the wrong one moves the slider in the wrong
+    ///      direction and pays a second failed launch to find out. Measured on
+    ///      this fork by `test_V3`, a refused launch burns 1,748,791 gas, 71.3%
+    ///      of the 2,452,831 a successful one costs (`test_MEASURE_2`), so
+    ///      guessing is expensive. Fork gas, not live gas.
+    ///
+    ///      WHAT THE CALLER DID: allocated `dividendBps != 0` while
+    ///      {ArgusV4LaunchConfig-configFor} holds `RewardMode.NONE` for them, so
+    ///      {ArgusV4LaunchToken} cloned no tracker and the dividend bucket would
+    ///      reach nobody.
+    ///
+    ///      THE TWO REMEDIES, EITHER OF WHICH WORKS: send
+    ///      `ArgusV4LaunchConfig.setConfig(RewardMode.QUOTE | IN_KIND)` and
+    ///      relaunch, or move the dividend allocation to 0 and give the basis
+    ///      points to another bucket.
+    error DividendWithoutRewardTracker();
+
+    /// @notice The launch's token cloned a reward tracker and the launch
+    ///         allocates it nothing. F-11.
+    ///
+    /// @dev THE MIRROR OF {DividendWithoutRewardTracker}, and the reason both
+    ///      are named: this one is reached by a creator who has a stored reward
+    ///      mode and simply moved the dividend slider to zero, which is a
+    ///      perfectly reasonable thing to want and is refused here.
+    ///
+    ///      WHAT THE CALLER DID: allocated `dividendBps == 0` while
+    ///      {ArgusV4LaunchConfig-configFor} holds `QUOTE` or `IN_KIND` for them,
+    ///      so {ArgusV4LaunchToken} cloned a tracker this launch's splitter will
+    ///      never fund - and the clone is not free (see the surcharge measured
+    ///      at the guard).
+    ///
+    ///      THE TWO REMEDIES, EITHER OF WHICH WORKS: send
+    ///      `ArgusV4LaunchConfig.setConfig(RewardMode.NONE)` and relaunch with
+    ///      no dividend, or leave the config alone and allocate the tracker at
+    ///      least ONE basis point - `test_F11c` proves 1 launches. The second is
+    ///      the remedy for a project that intends to fund its tracker from
+    ///      OUTSIDE the trade tax; see the guard's own note.
+    error RewardTrackerWithoutDividend();
+
     // ---------------------------------------------------------- constructor --
 
     constructor(
@@ -688,14 +735,22 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // also folds; that state is unreachable through this Portal, because the
         // token wires its own tracker to the quote or to itself, and reading it
         // here would be a second external call to close nothing.
+        //
+        // 🔴 AND IT REVERTS UNDER ITS OWN SELECTOR. This used to be
+        // {InvalidConfig}, which is the same four bytes the MIRROR guard below
+        // returned and the same four bytes ELEVEN unrelated conditions return.
+        // The two dividend guards need OPPOSITE fixes; a caller who cannot tell
+        // them apart guesses, and a wrong guess costs another ~1.75M gas -
+        // measured at 1,748,791 by `test_V3`, 71.3% of a successful launch. See
+        // {DividendWithoutRewardTracker} for the two remedies.
         if (
             p.dividendBps != 0
                 && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)
-        ) revert InvalidConfig();
+        ) revert DividendWithoutRewardTracker();
 
         // 🔴 F-11. AND THE MIRROR, WHICH THE FIRST REMEDIATION LEFT OPEN. A
-        // LAUNCH THAT CLONES A TRACKER IT HAS JUST GUARANTEED WILL NEVER BE
-        // FUNDED IS ALSO REFUSED.
+        // LAUNCH THAT CLONES A TRACKER ITS OWN SPLITTER WILL NEVER FUND IS ALSO
+        // REFUSED.
         //
         // The check above refuses `dividendBps != 0` against no tracker. The
         // reverse sailed through: `dividendBps == 0` against a token that DID
@@ -703,39 +758,101 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // whose token and whose splitter disagree about whether this launch pays
         // holders, and only one of them was being caught.
         //
-        // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, by TWO paths,
-        // before this line existed:
+        // 🔴 WHAT THIS GUARD DOES AND DOES NOT CLAIM, STATED NARROWLY BECAUSE AN
+        // EARLIER DRAFT OF THIS COMMENT OVERSTATED IT. It said the refused
+        // launch clones a tracker "it has just guaranteed will never be funded".
+        // THAT IS FALSE, and it was measured false on this fork.
+        // {ArgusV4RewardTracker-deposit} and {ArgusV4RewardTracker-syncDeposit}
+        // are both `external` with NO ACCESS CONTROL - anyone may fund any
+        // tracker - and `DEPLOY_V4.md` section 8.2 names exactly those two calls
+        // as THE funding model for this line. Measured by `test_V2`, which is
+        // COMMITTED: a third party deposits 500 USDC into this shape's tracker
+        // and a holder claims 449.999999 of it - their whole 90% share -
+        // verified against the holder's balance rather than against the
+        // tracker's own view.
+        //
+        // SO THE TRUE PREMISE IS NARROWER: `dividendBps == 0` means THE SPLITTER
+        // will never fund it. The launch would then emit {FeeConfigured} - the
+        // permanent, never-amended fee configuration every indexer and front end
+        // reads - carrying a reward tracker beside a zero dividend, advertising a
+        // holder-reward stream that this launch's own revenue path does not feed.
+        // That is a CREATOR-FACING MISREPRESENTATION, not an impossibility, and
+        // it is what earns the bytes.
+        //
+        // 🔴 AND IT IS A TRADE, SO IT IS NAMED AS ONE. A project that intends to
+        // pay holders out of OFF-CHAIN revenue rather than out of the trade tax
+        // is a coherent product and this guard refuses its natural shape. The
+        // remedy costs almost nothing and is the second one named on
+        // {RewardTrackerWithoutDividend}: allocate the tracker ONE basis point.
+        // `test_F11c` proves 1 launches against the same tracker, and the
+        // externally-funded model survives intact behind it.
+        //
+        // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, before this
+        // line existed. There is ONE reachability condition -
+        // `configOf[creator].mode != NONE` at launch time, which is the only
+        // thing {ArgusV4LaunchToken-_setupRewards} reads - and TWO POPULATIONS
+        // reach it, which is the distinction a front end needs:
         //
         //   A. THE STALE CONFIG. `ArgusV4LaunchConfig` PERSISTS by design - its
         //      own header says so: "a creator who launches twice and changes
         //      nothing gets the same reward mode both times." So a creator who
         //      launched once at `QUOTE` or `IN_KIND` and launches again at
         //      `dividendBps == 0`, touching nothing in between, lands here.
-        //   B. ONE TRANSACTION, NO PRIOR LAUNCH AT ALL. `dividendBps` never
-        //      reaches the token - the frozen eight-argument seam has no slot for
-        //      it, so {ArgusV4LaunchToken-_setupRewards} clones off the registry
-        //      mode ALONE. `setConfig(QUOTE)` then a FIRST launch at
-        //      `dividendBps == 0` reaches it too. The trap is therefore wider
-        //      than the stale-config framing that found it.
+        //   B. NO PRIOR LAUNCH AT ALL. `dividendBps` never reaches the token -
+        //      the frozen eight-argument seam has no slot for it, so
+        //      {ArgusV4LaunchToken-_setupRewards} clones off the registry mode
+        //      ALONE. `setConfig(QUOTE)` or `setConfig(IN_KIND)` then a FIRST
+        //      launch at `dividendBps == 0` reaches it too. The affected
+        //      population is therefore NOT "repeat launchers".
         //
-        // AND THE STATE IS NOT INERT, WHICH IS WHAT EARNS THE BYTES. A cloned
-        // tracker puts two gas-capped `setShare` calls into
+        // AND THE STATE IS NOT INERT, WHICH IS THE OTHER HALF OF WHAT EARNS THE
+        // BYTES. A cloned tracker puts two gas-capped `setShare` calls into
         // {ArgusV4LaunchToken-_update}, so EVERY TRANSFER OF THE TOKEN PAYS FOR A
-        // REWARD STREAM THIS LAUNCH HAS ALREADY DECIDED NOT TO FUND. Measured on
-        // this fork, same launch shape, warm slots: 13,702 gas with the stranded
-        // tracker against 4,184 without - A 9,518-GAS SURCHARGE, 3.3x the base
-        // transfer, paid by every holder of the token forever. There is no setter
-        // for `rewardTracker` and no upgrade path on either contract, so it is
-        // permanent from the moment {launch} returns.
+        // REWARD STREAM ITS OWN SPLITTER WILL NEVER FUND. Measured on this fork
+        // by `AuditHookedPortalStrandedCostTest`, which is COMMITTED and can be
+        // re-run - the probe that produced the previous figure was deleted and
+        // exists in no commit, which is why that figure survived being wrong:
+        //
+        //   STANDALONE TRANSFER, the only shape a real transaction has
+        //   (`test_V1a`, `vm.cool` before the meter):
+        //       51,703 gas with the stranded tracker
+        //       13,784 gas without
+        //       ------> A 37,919-GAS SURCHARGE, 3.75x the base transfer,
+        //               paid by every holder of the token forever.
+        //
+        //   REPEAT TRANSFER, same two parties, inside ONE transaction
+        //   (`test_V1b`, no cool - EVERY SLOT ALREADY DIRTY at 100 gas per
+        //   `SSTORE`, a shape no standalone transaction is ever in):
+        //       13,703 / 4,184, a 9,519-gas surcharge.
+        //
+        // 🔴 THE SECOND PAIR IS WHAT THIS COMMENT USED TO QUOTE, as
+        // "13,702 against 4,184 - a 9,518-gas surcharge, 3.3x". It is reproduced
+        // above to the gas, so the retracted figure is explained rather than
+        // merely disputed. It hid because 13,703 is within 81 gas of 13,784 - the
+        // cost of transferring a token with NO tracker at all in the correct
+        // shape - so the published "cost of a stranded transfer" was, to within
+        // a rounding error, the cost of an UNSTRANDED one. The real surcharge is
+        // FOUR TIMES LARGER than the number this guard used to argue from, and
+        // 37,919 independently reproduces the `measure/stale-config-cost` round
+        // at commit `19190da` to the gas from a different fixture.
+        //
+        // ⚠️ FORK GAS, NOT LIVE GAS. `ArcNativeUsdcShim` is value-honest against
+        // the real `0x3600` and diverges 2.67x on gas. The worst case - a
+        // recipient's first touch - is 41,258, which is 34.4% of
+        // {ArgusV4LaunchToken-SHARE_SYNC_GAS}'s 120,000 budget.
+        //
+        // There is no setter for `rewardTracker` and no upgrade path on either
+        // contract, so it is permanent from the moment {launch} returns.
         //
         // IT REVERTS RATHER THAN FOLDING, for the same reason the check above
-        // does: nothing permanent exists yet, and the creator's remedy is the one
-        // transaction to `ArgusV4LaunchConfig` - `setConfig(RewardMode.NONE)` -
-        // that makes the token agree with the slider they actually chose.
+        // does: nothing permanent exists yet, and the creator's remedy is one
+        // transaction - either `setConfig(RewardMode.NONE)`, or one basis point
+        // of dividend. See {RewardTrackerWithoutDividend}, which is its own
+        // selector precisely so a front end can name which of the two to offer.
         if (
             p.dividendBps == 0
                 && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)
-        ) revert InvalidConfig();
+        ) revert RewardTrackerWithoutDividend();
 
         // 5. SPLITTER.initialize, LAST, because it reads the token's reward
         //    tracker and that tracker is cloned inside the call above.

@@ -434,7 +434,7 @@ contract AuditHookedPortalSilenceTest is AuditBase {
     ///      treasury EXACTLY ZERO, in both currencies, forever, with no setter
     ///      anywhere to correct it.
     ///
-    ///      The bound is now `[1, 1000]`. RED-FIRST: against the pre-remediation
+    ///      The bound is now `[1, 3000]`. RED-FIRST: against the pre-remediation
     ///      constructor this `expectRevert` never fires.
     function test_F2_treasuryBpsZeroIsRefusedAtConstruction() public {
         (address ti, address li, address si) = _impls();
@@ -702,7 +702,7 @@ contract AuditHookedPortalDividendTest is AuditBase {
         bytes32 salt = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, salt, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.DividendWithoutRewardTracker.selector);
         portal.launch(_params(500, [uint16(4000), 2000, 3000, 1000]), _meta(), salt, hs);
     }
 
@@ -746,7 +746,7 @@ contract AuditHookedPortalDividendTest is AuditBase {
         bytes32 salt = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, salt, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.DividendWithoutRewardTracker.selector);
         portal.launch(_params(500, [uint16(4000), 2000, 1, 3999]), _meta(), salt, hs);
     }
 
@@ -778,9 +778,17 @@ contract AuditHookedPortalDividendTest is AuditBase {
     ///      cloned `rewardTracker` at a non-zero address while its splitter
     ///      carried `dividendBps == 0`. The tracker could never be funded, and it
     ///      is not inert - {ArgusV4LaunchToken-_update} calls `setShare` twice on
-    ///      every transfer, so on this fork the token cost 13,702 gas to transfer
-    ///      against 4,184 without one: a 9,518-gas surcharge on every holder,
-    ///      forever, for a dividend nobody would ever be paid.
+    ///      every transfer, so on this fork a STANDALONE transfer of the token
+    ///      cost 51,703 gas against 13,784 without one: a 37,919-gas surcharge on
+    ///      every holder, forever, for a dividend the splitter would never fund.
+    ///
+    ///      🔴 THIS COMMENT USED TO SAY 13,702 / 4,184 / 9,518, FROM A PROBE THAT
+    ///      WAS NEVER COMMITTED. Those figures are a REPEAT transfer between the
+    ///      same two parties inside ONE transaction, with every slot already
+    ///      dirty at 100 gas per `SSTORE` - a shape no standalone transaction is
+    ///      ever in. `AuditHookedPortalStrandedCostTest` below meters BOTH
+    ///      shapes, reproduces the retracted pair to the gas, and is committed so
+    ///      the next reader can re-run it.
     ///
     ///      RED-FIRST: against the pre-remediation source this `expectRevert`
     ///      never fires and `launch` returns an address.
@@ -798,7 +806,7 @@ contract AuditHookedPortalDividendTest is AuditBase {
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.RewardTrackerWithoutDividend.selector);
         portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
     }
 
@@ -819,7 +827,7 @@ contract AuditHookedPortalDividendTest is AuditBase {
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.RewardTrackerWithoutDividend.selector);
         portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
     }
 
@@ -1680,5 +1688,370 @@ contract AuditHookedPortalDependencyRefusalTest is AuditBase {
                 "SeedFailed IS reachable after all - promote this to a direct assertion"
             );
         }
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+    V-1. THE STRANDED-TRACKER SURCHARGE, IN BOTH TRANSACTION SHAPES.
+
+    🔴 THIS FILE EXISTS BECAUSE THE FIGURE IT REPLACES WAS UNREPRODUCIBLE.
+    `ArgusV4HookedPortal`'s F-11 natspec used to carry "13,702 gas against
+    4,184 - a 9,518-gas surcharge", produced by a probe that was written,
+    read once, and deleted: `git log --all` finds it in no commit on any
+    branch. A number in permanent natspec on a contract with no upgrade path,
+    whose measurement nobody can re-run, is not evidence.
+
+    It was also WRONG, and this suite shows how. The retracted figure was
+    taken from a SECOND transfer between the SAME two parties inside ONE
+    transaction, where every balance and share slot is already dirty and each
+    `SSTORE` costs 100 gas instead of 2,900. No standalone transaction is
+    ever in that state. The tell is 4,184 itself: no real ERC-20 transfer
+    costs four thousand gas in execution.
+
+    So both shapes are metered here, side by side, on the same launches:
+
+      ARM 1, COOLED   - `vm.cool` before the meter, which is what a
+                        standalone transaction pays. THIS IS THE FIGURE THE
+                        NATSPEC QUOTES.
+      ARM 2, UNCOOLED - a repeat transfer, same parties, same transaction.
+                        This reproduces the retracted number's SHAPE, and it
+                        is here so the next reader cannot repeat the mistake
+                        by accident.
+
+    ⚠️ FORK GAS, NOT LIVE GAS, throughout. `ArcNativeUsdcShim` is honest on
+    value against the real `0x3600` and diverges 2.67x on gas.
+//////////////////////////////////////////////////////////////////////////*/
+contract AuditHookedPortalStrandedCostTest is AuditBase {
+    address internal alice = address(0xA11CE);
+    address internal bob = address(0xB0B);
+    uint256 internal constant SEED = 10_000e18;
+    uint256 internal constant AMT = 1_000e18;
+
+    function setUp() public {
+        _fork();
+    }
+
+    /// @dev THE TOKEN A REFUSED LAUNCH WOULD HAVE PRODUCED, BUILT THE ONLY WAY
+    ///      THAT IS STILL LEGAL. `dividendBps` NEVER REACHES THE TOKEN - the
+    ///      frozen eight-argument seam has no slot for it, so
+    ///      {ArgusV4LaunchToken-_setupRewards} clones off the registry mode
+    ///      ALONE. A `QUOTE` creator launching at `dividendBps = 1` therefore
+    ///      gets byte-for-byte the token wiring the refused `dividendBps = 0`
+    ///      launch would have got, and `test_V1_control` asserts exactly that by
+    ///      launching at 1 and at 3000 and comparing.
+    function _strandedShapeToken() internal returns (address token, address tracker) {
+        _setMode(RewardMode.QUOTE, 0);
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 1, 3999], true);
+        token = L.token;
+        tracker = ArgusV4LaunchToken(payable(token)).rewardTracker();
+        require(tracker != address(0), "fixture: the stranded arm got no tracker");
+    }
+
+    function _noTrackerToken() internal returns (address token) {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 0, 4000], true);
+        token = L.token;
+        require(
+            ArgusV4LaunchToken(payable(token)).rewardTracker() == address(0),
+            "fixture: the clean arm got a tracker"
+        );
+    }
+
+    /// @dev Give both parties a balance AND a recorded share, so neither arm
+    ///      pays a first-touch premium the other does not. `deal` writes the
+    ///      balance slot directly and never runs `_update`, so a warm-up
+    ///      transfer is what actually registers the share.
+    function _establish(address token, address from, address to) internal {
+        deal(token, from, SEED);
+        vm.prank(from);
+        IERC20(token).transfer(to, AMT);
+    }
+
+    /// @dev THE INSTRUMENT. One transfer, metered by `gasleft()` deltas, so the
+    ///      figure is EXECUTION gas: no 21,000 intrinsic and no calldata cost.
+    ///      Those cancel in a difference anyway, which is why the surcharge is
+    ///      the same number either way.
+    ///
+    ///      `cooled` is the whole experiment. With it, every slot the transfer
+    ///      touches is cold exactly as it is at the top of a standalone
+    ///      transaction, and only the token ACCOUNT is re-warmed - a real
+    ///      transaction has already warmed `tx.to` before the first opcode runs.
+    function _meter(address token, address from, address to, uint256 amt, bool cooled)
+        internal
+        returns (uint256 used)
+    {
+        address tracker = ArgusV4LaunchToken(payable(token)).rewardTracker();
+        if (cooled) {
+            vm.cool(token);
+            if (tracker != address(0)) vm.cool(tracker);
+        }
+
+        // EXTCODESIZE on the token, assigned so the compiler cannot elide it.
+        uint256 warm = token.code.length;
+        require(warm != 0, "token has no code");
+
+        uint256 before = IERC20(token).balanceOf(to);
+
+        vm.prank(from);
+        uint256 g0 = gasleft();
+        IERC20(token).transfer(to, amt);
+        used = g0 - gasleft();
+
+        // 🔴 THE POSITIVE CONTROL ON THE METER ITSELF. A transfer that moved
+        // nothing would still return a gas number, and it would be the wrong
+        // one. Without this the whole suite can pass over a dead call.
+        require(IERC20(token).balanceOf(to) == before + amt, "CONTROL: the metered transfer moved nothing");
+    }
+
+    /// @notice V-1, THE FIGURE THE NATSPEC QUOTES. A STANDALONE TRANSFER OF A
+    ///         TOKEN CARRYING A STRANDED TRACKER COSTS ~37,900 GAS MORE THAN
+    ///         ONE WITHOUT.
+    ///
+    /// @dev This is the arm that reproduces the `measure/stale-config-cost`
+    ///      round at commit `19190da`, which got 37,919 from a DIFFERENT
+    ///      instrument on a DIFFERENT fixture - a directly-cloned token with no
+    ///      Portal in the loop at all. Two fixtures agreeing to the gas is what makes the
+    ///      number a property of {ArgusV4LaunchToken-_update} rather than of
+    ///      either rig.
+    ///
+    ///      RED-FIRST: with `vm.cool` removed from {_meter} this test measures
+    ///      the dirty-slot shape instead and the band assertion fails at roughly
+    ///      a third of the value. That is mutant MP17.
+    function test_V1a_theStrandedSurchargeInAStandaloneTransfer() public {
+        (address strandedTok,) = _strandedShapeToken();
+        address cleanTok = _noTrackerToken();
+
+        _establish(strandedTok, alice, bob);
+        _establish(cleanTok, alice, bob);
+
+        uint256 stranded = _meter(strandedTok, alice, bob, AMT, true);
+        uint256 clean = _meter(cleanTok, alice, bob, AMT, true);
+
+        console2.log("--- V-1 ARM 1: COOLED, the standalone-transaction shape ---");
+        console2.log("  stranded tracker :", stranded);
+        console2.log("  no tracker       :", clean);
+        console2.log("  surcharge        :", stranded - clean);
+
+        assertGt(stranded, clean, "the stranded tracker cost nothing at all");
+
+        // 🔴 THE ASSERTION THAT RULES OUT THE RETRACTED SHAPE. A cooled
+        // no-tracker transfer pays COLD_SLOAD (2,100) plus SSTORE_RESET (2,900)
+        // on each of the two balance slots before anything else; it measures
+        // 13,784 here and it cannot be four thousand gas. The retracted figure's
+        // 4,184 fails this line, which is the whole point of it.
+        assertGt(clean, 10_000, "the clean arm is too cheap to be a standalone transfer - is it cooled?");
+
+        uint256 surcharge = stranded - clean;
+        assertGt(surcharge, 35_000, "surcharge below the band - the cooled shape was not measured");
+        assertLt(surcharge, 41_000, "surcharge above the band - a first-touch premium leaked in");
+    }
+
+    /// @notice V-1, ARM 2. THE SHAPE THE RETRACTED FIGURE CAME FROM, KEPT SO
+    ///         NOBODY REPEATS IT.
+    ///
+    /// @dev A SECOND transfer between the SAME two parties inside ONE
+    ///      transaction finds both balance slots and both share slots already
+    ///      dirty, so each `SSTORE` costs 100 instead of 2,900. The numbers
+    ///      collapse to roughly a third and the RATIO barely moves - which is
+    ///      exactly why the mistake was invisible: 3.3x looked plausible beside
+    ///      the true 3.7x.
+    ///
+    ///      RED-FIRST: with cooling forced on in {_meter} this test measures the
+    ///      standalone shape instead and both ceilings fail. That is mutant
+    ///      MP18.
+    function test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom() public {
+        (address strandedTok,) = _strandedShapeToken();
+        address cleanTok = _noTrackerToken();
+
+        _establish(strandedTok, alice, bob);
+        _establish(cleanTok, alice, bob);
+
+        // One uncooled transfer each to dirty the slots, then meter a repeat.
+        _meter(strandedTok, alice, bob, AMT, false);
+        _meter(cleanTok, alice, bob, AMT, false);
+
+        uint256 stranded = _meter(strandedTok, alice, bob, AMT, false);
+        uint256 clean = _meter(cleanTok, alice, bob, AMT, false);
+
+        console2.log("--- V-1 ARM 2: UNCOOLED, a repeat transfer in one transaction ---");
+        console2.log("  stranded tracker :", stranded);
+        console2.log("  no tracker       :", clean);
+        console2.log("  surcharge        :", stranded - clean);
+        console2.log("  (retracted natspec figures were 13702 / 4184 / 9518)");
+
+        assertGt(stranded, clean, "the stranded tracker cost nothing at all");
+
+        // The two ceilings are the discrimination. Nothing in the cooled shape
+        // fits under either of them.
+        assertLt(clean, 6_000, "the clean arm is too expensive to be a dirty-slot repeat - is it cooled?");
+        assertLt(stranded - clean, 20_000, "the surcharge is too large to be a dirty-slot repeat");
+
+        // 🔴 THE COINCIDENCE THAT HID THE ERROR FOR A WHOLE ROUND. 13,703 here
+        // is the STRANDED cost in the wrong shape; 13,784 is the CLEAN cost in
+        // the right one. The retracted natspec published the first as if it were
+        // a stranded-transfer cost, and it is within 81 gas of what a token with
+        // NO tracker at all costs to transfer. A number that looks like the
+        // answer to a different question is the hardest kind to catch by reading.
+        console2.log("  for scale: the CLEAN cooled arm measures 13784 - see test_V1a");
+    }
+
+    /// @notice V-2. THE GUARD'S OLD PREMISE, FALSIFIED AND KEPT FALSIFIED. A
+    ///         TRACKER THE SPLITTER WILL NEVER FUND IS NOT A TRACKER NOTHING CAN
+    ///         FUND - A THIRD PARTY FUNDS IT AND A HOLDER IS PAID.
+    ///
+    /// @dev {ArgusV4HookedPortal}'s F-11 natspec used to justify itself with "a
+    ///      tracker it has just guaranteed will never be funded". That claim is
+    ///      false and this is why the comment no longer makes it.
+    ///      {ArgusV4RewardTracker-deposit} and {ArgusV4RewardTracker-syncDeposit}
+    ///      are `external` with NO access control, and `DEPLOY_V4.md` section 8.2
+    ///      names exactly those two calls as THE funding model for this line.
+    ///
+    ///      🔴 SO THE GUARD MAKES A TRADE, AND A COMMITTED TEST IS THE ONLY WAY
+    ///      THAT STAYS TRUE. A project funding holder rewards out of OFF-CHAIN
+    ///      revenue rather than out of the trade tax is refused its natural
+    ///      shape. It survives at ONE basis point (`test_F11c`), which is the
+    ///      remedy {RewardTrackerWithoutDividend} names - and this test IS that
+    ///      configuration, funded and paid end to end.
+    ///
+    ///      The tracker here is the one a `dividendBps = 1` launch produces,
+    ///      which `test_V1_control` shows is the same wiring the REFUSED
+    ///      `dividendBps = 0` launch would have produced.
+    function test_V2_theRefusedShapesTrackerIsFundableByAThirdParty() public {
+        (address token, address tracker) = _strandedShapeToken();
+
+        // Alice becomes a real shareholder the only way that works: a transfer,
+        // which is what calls `setShare`. `deal` alone would leave her share at
+        // zero and the deposit would have nobody to pay.
+        _establish(token, alice, bob);
+        ArgusV4RewardTracker T = ArgusV4RewardTracker(payable(tracker));
+        assertGt(T.totalShares(), 0, "fixture: nobody holds a share, so nothing could be paid");
+
+        // A THIRD PARTY. Not the creator, not the splitter, not the Portal.
+        uint256 amount = 500_000_000; // 500 USDC, 6dp
+        fundUsdc6(stranger, amount);
+        vm.startPrank(stranger);
+        IERC20(ArgusUnits.USDC).approve(tracker, amount);
+        T.deposit(amount);
+        vm.stopPrank();
+
+        assertEq(T.totalDeposited(), amount, "the permissionless deposit did not land");
+
+        uint256 owed = T.withdrawableOf(alice);
+        console2.log("--- V-2: the refused shape, funded by a third party ---");
+        console2.log("  totalDeposited     :", T.totalDeposited());
+        console2.log("  alice withdrawable :", owed);
+        assertGt(owed, 0, "a funded tracker owes its shareholder nothing");
+
+        uint256 balBefore = IERC20(ArgusUnits.USDC).balanceOf(alice);
+        vm.prank(alice);
+        uint256 claimed = T.claim();
+
+        // 🔴 THE POSITIVE CONTROL. `withdrawableOf` RE-IMPLEMENTS the settle
+        // arithmetic on its own line rather than calling it, so an advertised
+        // amount is not evidence of a paid one. The balance is.
+        assertEq(claimed, owed, "the tracker advertised one amount and paid another");
+        assertEq(
+            IERC20(ArgusUnits.USDC).balanceOf(alice) - balBefore,
+            claimed,
+            "the claim moved no value - the premise test is vacuous"
+        );
+    }
+
+    /// @notice V-3. WHAT THE REFUSAL COSTS THE CREATOR, AND WHICH FOUR BYTES
+    ///         COME BACK.
+    ///
+    /// @dev THE REASON THE TWO GUARDS NEEDED SEPARATE SELECTORS, MEASURED. A
+    ///      creator who reads their config back, understands it, and then moves
+    ///      the dividend slider to zero loses this much gas to a revert - after
+    ///      having already paid for off-chain hook mining. If the error does not
+    ///      say which of the two opposite fixes to apply, the next attempt is a
+    ///      guess and a wrong guess costs it again.
+    ///
+    ///      IT IS ALSO WHY THIS NUMBER IS COMMITTED. It is quoted in
+    ///      {ArgusV4HookedPortal}'s permanent natspec, on a contract with no
+    ///      upgrade path, and the previous round's headline figure was quoted the
+    ///      same way from a probe that was deleted. Once was enough.
+    ///
+    ///      ⚠️ FORK GAS, NOT LIVE GAS.
+    function test_V3_whatTheRefusalCostsAndWhichSelectorComesBack() public {
+        _setMode(RewardMode.QUOTE, 0);
+
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+
+        vm.prank(creator);
+        uint256 g0 = gasleft();
+        try portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs) returns (address) {
+            revert("the refused launch succeeded");
+        } catch (bytes memory err) {
+            uint256 burned = g0 - gasleft();
+            console2.log("--- V-3: the refusal ---");
+            console2.log("  gas burned by the refused launch :", burned);
+            console2.log("  revert data length (bytes)       :", err.length);
+
+            assertEq(err.length, 4, "the refusal carries an argument now - update the front-end note");
+            assertEq(
+                bytes4(err),
+                ArgusV4HookedPortal.RewardTrackerWithoutDividend.selector,
+                "the mirror guard did not name itself"
+            );
+
+            // The band, not a pin: this is a whole launch's execution up to the
+            // guard and it moves with any change to the path above it. What must
+            // stay true is that it is EXPENSIVE - most of a launch, not a cheap
+            // early input check.
+            assertGt(burned, 1_500_000, "the refusal got cheap - re-read the front-end note in the report");
+            assertLt(burned, 2_000_000, "the refusal got expensive - re-measure before quoting it");
+        }
+    }
+
+    /// @notice V-3 CONTROL. THE SAME LAUNCH SUCCEEDS ONCE THE CONFIG IS CLEARED,
+    ///         SO THE NUMBER ABOVE IS THE COST OF THE GUARD AND NOT OF A BROKEN
+    ///         FIXTURE.
+    function test_V3_control_theSameLaunchSucceedsAfterTheRemedy() public {
+        _setMode(RewardMode.QUOTE, 0);
+        _setMode(RewardMode.NONE, 0);
+
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 0, 4000], true);
+        assertTrue(L.token != address(0), "the remedy did not produce a launch");
+        assertEq(
+            ArgusV4LaunchToken(payable(L.token)).rewardTracker(), address(0), "the remedy left a tracker"
+        );
+    }
+
+    /// @notice V-1 CONTROL. `dividendBps` DOES NOT REACH THE TOKEN, SO THE
+    ///         METERED TOKEN IS THE ONE A REFUSED LAUNCH WOULD HAVE PRODUCED.
+    ///
+    /// @dev Without this the two tests above are equally consistent with
+    ///      measuring a token that has nothing to do with the guard - the guard
+    ///      refuses `dividendBps == 0`, and this suite meters a `dividendBps = 1`
+    ///      launch because that is the only shape still constructible.
+    ///
+    ///      Two `QUOTE` launches, one at 1 basis point and one at 3000, produce
+    ///      the SAME token wiring while their SPLITTERS differ by three thousand
+    ///      basis points. The slider is a splitter input and nothing else.
+    function test_V1_control_theDividendSliderNeverReachesTheToken() public {
+        _setMode(RewardMode.QUOTE, 0);
+        Launched memory one = _launchWith(500, [uint16(4000), 2000, 1, 3999], true);
+        Launched memory many = _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
+
+        assertTrue(
+            ArgusV4LaunchToken(payable(one.token)).rewardTracker() != address(0),
+            "the 1bp launch got no tracker"
+        );
+        assertTrue(
+            ArgusV4LaunchToken(payable(many.token)).rewardTracker() != address(0),
+            "the 3000bp launch got no tracker"
+        );
+
+        // THE CONTROL'S OWN CONTROL: the two launches really are different
+        // launches, so "identical wiring" is a finding rather than a tautology.
+        assertEq(ArgusV4HookedSplitter(payable(one.splitter)).dividendBps(), 1, "1bp splitter");
+        assertEq(ArgusV4HookedSplitter(payable(many.splitter)).dividendBps(), 3000, "3000bp splitter");
+
+        // And a NONE creator gets no tracker from the same Portal, so the
+        // presence of one above is the registry mode and not an artefact.
+        address clean = _noTrackerToken();
+        assertEq(ArgusV4LaunchToken(payable(clean)).rewardTracker(), address(0), "NONE produced a tracker");
     }
 }
