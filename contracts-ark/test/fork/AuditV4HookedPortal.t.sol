@@ -435,8 +435,12 @@ contract AuditHookedPortalSilenceTest is AuditBase {
     ///      treasury EXACTLY ZERO, in both currencies, forever, with no setter
     ///      anywhere to correct it.
     ///
-    ///      The bound is now `[1, 3000]`. RED-FIRST: against the pre-remediation
-    ///      constructor this `expectRevert` never fires.
+    ///      The bound is now `[1, 3000]` - it was `[1, 1000]` when this line was
+    ///      written and the widening commit left the old number here, which is
+    ///      the stale-citation class this repository already tracks. `0` is
+    ///      refused at both ceilings, so the test never moved; only the sentence
+    ///      was wrong. RED-FIRST: against the pre-remediation constructor this
+    ///      `expectRevert` never fires.
     function test_F2_treasuryBpsZeroIsRefusedAtConstruction() public {
         (address ti, address li, address si) = _impls();
         vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
