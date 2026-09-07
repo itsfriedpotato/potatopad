@@ -1,0 +1,1629 @@
+node tools/hooked-line/prove-mutant-anchors.mjs
+    77 anchors  tools/hooked-line/mutants.json
+    36 anchors  tools/v4-portal/mutate.mjs
+     6 anchors  tools/v4-portal/mutate-hooked-devbuy.mjs
+    38 anchors  tools/v4-hooked-deploy/mutants.json
+   157 anchors  TOTAL, across 4 manifests
+
+all 157 anchors occur exactly once.
+forge build --ast --force --skip 'test/**'
+Compiling 62 files with Solc 0.8.24
+Solc 0.8.24 finished in 5.06s
+Compiler run successful!
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4Liquidity.sol:123:16
+    │
+123 │         return uint128(liq);
+    │                ━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[block-timestamp]: usage of `block.timestamp` in a comparison may be manipulated by validators
+    ╭▸ src/ArgusTaxToken.sol:830:31
+    │
+830 │         if (taxExpiry != 0 && block.timestamp >= taxExpiry) return (0, 0);
+    │                               ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#block-timestamp
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:116:16
+    │
+116 │             ? (int128(delta), int128(delta >> 128))
+    │                ━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'int128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:116:31
+    │
+116 │             ? (int128(delta), int128(delta >> 128))
+    │                               ━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'int128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:117:16
+    │
+117 │             : (int128(delta >> 128), int128(delta));
+    │                ━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'int128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:117:38
+    │
+117 │             : (int128(delta >> 128), int128(delta));
+    │                                      ━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'int128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:120:25
+    │
+120 │         uint256 owed6 = uint256(uint128(-quoteDelta));
+    │                         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint256' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:120:33
+    │
+120 │         uint256 owed6 = uint256(uint128(-quoteDelta));
+    │                                 ━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1263:35
+     │
+1263 │                 amountSpecified: -int256(offered6),
+     │                                   ━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'int256' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1272:26
+     │
+1272 │         int128 amount0 = int128(delta >> 128);
+     │                          ━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'int128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1273:26
+     │
+1273 │         int128 amount1 = int128(delta);
+     │                          ━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'int128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1282:25
+     │
+1282 │         uint256 owed6 = uint256(uint128(-quoteDelta));
+     │                         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint256' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1282:33
+     │
+1282 │         uint256 owed6 = uint256(uint128(-quoteDelta));
+     │                                 ━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1296:66
+     │
+1296 │         poolManager.take(tokenIsToken0 ? c0 : c1, address(this), uint256(uint128(tokenDelta)));
+     │                                                                  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint256' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1296:74
+     │
+1296 │         poolManager.take(tokenIsToken0 ? c0 : c1, address(this), uint256(uint128(tokenDelta)));
+     │                                                                          ━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:129:13
+    │
+129 │             uint256(uint128(tokenDelta))
+    │             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint256' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ script/DeployArgus.s.sol:397:16
+    │
+397 │         return uint160(sqrtPriceX96);
+    │                ━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint160' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[block-timestamp]: usage of `block.timestamp` in a comparison may be manipulated by validators
+    ╭▸ src/ArgusV4RewardTracker.sol:526:27
+    │
+526 │         if (since != 0 && block.timestamp >= uint256(since) + HELD_FLUSH_MAX_WAIT) return true;
+    │                           ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#block-timestamp
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/ArgusV4TaxHook.sol:777:42
+    │
+777 │         return (this.afterSwap.selector, int128(uint128(fee + toTreasury)));
+    │                                          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'int128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/ArgusV4TaxHook.sol:777:49
+    │
+777 │         return (this.afterSwap.selector, int128(uint128(fee + toTreasury)));
+    │                                                 ━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/ArgusV4TaxHook.sol:854:33
+    │
+854 │             unspecAmount >= 0 ? uint256(uint128(unspecAmount)) : uint256(uint128(-unspecAmount));
+    │                                 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint256' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/ArgusV4TaxHook.sol:854:41
+    │
+854 │             unspecAmount >= 0 ? uint256(uint128(unspecAmount)) : uint256(uint128(-unspecAmount));
+    │                                         ━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:129:21
+    │
+129 │             uint256(uint128(tokenDelta))
+    │                     ━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/libraries/ArgusV4DevBuy.sol:146:35
+    │
+146 │                 amountSpecified: -int256(offered6),
+    │                                   ━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'int256' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4Portal.sol:1474:16
+     │
+1474 │         return uint128(liq);
+     │                ━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedPortal.sol:1498:16
+     │
+1498 │         return uint128(liq);
+     │                ━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[block-timestamp]: usage of `block.timestamp` in a comparison may be manipulated by validators
+    ╭▸ src/ArgusDividendTracker.sol:647:27
+    │
+647 │         if (since != 0 && block.timestamp >= uint256(since) + HELD_FLUSH_MAX_WAIT) return true;
+    │                           ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#block-timestamp
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/ArgusV4TaxHook.sol:854:66
+    │
+854 │             unspecAmount >= 0 ? uint256(uint128(unspecAmount)) : uint256(uint128(-unspecAmount));
+    │                                                                  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint256' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+    ╭▸ src/ArgusV4TaxHook.sol:854:74
+    │
+854 │             unspecAmount >= 0 ? uint256(uint128(unspecAmount)) : uint256(uint128(-unspecAmount));
+    │                                                                          ━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ├ note: consider disabling this lint if you're certain the cast is safe
+    │       
+    │       // casting to 'uint128' is safe because [explain why]
+    │       // forge-lint: disable-next-line(unsafe-typecast)
+    │       
+    │       
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[block-timestamp]: usage of `block.timestamp` in a comparison may be manipulated by validators
+     ╭▸ src/ArgusDividendTracker.sol:1013:13
+     │
+1013 │         if (block.timestamp < readyAt) {
+     │             ━━━━━━━━━━━━━━━━━━━━━━━━━
+     │
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#block-timestamp
+
+warning[block-timestamp]: usage of `block.timestamp` in a comparison may be manipulated by validators
+    ╭▸ src/ArgusV4RewardTracker.sol:813:13
+    │
+813 │         if (block.timestamp < readyAt) {
+    │             ━━━━━━━━━━━━━━━━━━━━━━━━━
+    │
+    ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#block-timestamp
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1232:25
+     │
+1232 │             c.swapPpm = uint32(wantPpm);
+     │                         ━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint32' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1236:21
+     │
+1236 │         c.swapPpm = uint32(remaining);
+     │                     ━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint32' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1297:47
+     │
+1297 │         _swapPpmUsed = used >= SWAP_CAP_PPM ? uint32(SWAP_CAP_PPM) : used + want;
+     │                                               ━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint32' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1379:35
+     │
+1379 │                 amountSpecified: -int256(amountIn),
+     │                                   ━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'int256' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1396:28
+     │
+1396 │             uint256 owed = uint256(uint128(-delta));
+     │                            ━━━━━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint256' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1396:36
+     │
+1396 │             uint256 owed = uint256(uint128(-delta));
+     │                                    ━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1401:75
+     │
+1401 │             IV4PoolManagerSwap(poolManager).take(currency, address(this), uint256(uint128(delta)));
+     │                                                                           ━━━━━━━━━━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint256' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+warning[unsafe-typecast]: typecasts that can truncate values should be checked
+     ╭▸ src/ArgusV4HookedSplitter.sol:1401:83
+     │
+1401 │             IV4PoolManagerSwap(poolManager).take(currency, address(this), uint256(uint128(delta)));
+     │                                                                                   ━━━━━━━━━━━━━━
+     │
+     ├ note: consider disabling this lint if you're certain the cast is safe
+     │       
+     │       // casting to 'uint128' is safe because [explain why]
+     │       // forge-lint: disable-next-line(unsafe-typecast)
+     │       
+     │       
+     ╰ help: https://book.getfoundry.sh/reference/forge/forge-lint#unsafe-typecast
+
+node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 7 --expect-untested 43
+
+ORDERING AND RESTORATION CENSUS
+  artifact root : out
+  source prefix : src/
+  contracts     : 14   (DISCOVERED, not listed)
+  libraries     : 7   (DISCOVERED, not listed)
+
+  ArgusConstants   [library]   (src/types/ArgusTypes.sol)
+    (no send reached; nothing to rule on)
+
+  ArgusDividendTracker   (src/ArgusDividendTracker.sol)
+    markers discovered: pending, strandedSince
+    ok      R1  withdrawDividends      via:_withdrawFor  UNTESTED (low-level send whose success is never read)
+    ok      R1  withdrawDividendsFor   via:_withdrawFor  UNTESTED (low-level send whose success is never read)
+    ok      R1  claim                  lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  claimTo                lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  reclaimStranded        yul:call          SAFE (parks, and every field committed before the send is restored)
+    ok      R1  distributeDividend     via:_withdrawFor  SAFE (parks, and nothing was committed before the send)
+    ok      R1  _withdrawFor           yul:call          SAFE (parks, and every field committed before the send is restored)
+
+  ArgusErrors   [library]   (src/types/ArgusTypes.sol)
+    (no send reached; nothing to rule on)
+
+  ArgusFeeLocker   (src/ArgusFeeLocker.sol)
+    markers discovered: claimableNative18
+    ok      R1  collect                external:collect  SAFE (high-level external call; a failure reverts)
+    ok      R1  collect                via:_splitQuote   UNTESTED (low-level send whose success is never read)
+    ok      R1  collect                via:_burnTokenSideUNTESTED (low-level send whose success is never read)
+    ok      R1  _splitQuote            via:_push         UNTESTED (low-level send whose success is never read)
+    ok      R1  _splitQuote            via:_push         UNTESTED (low-level send whose success is never read)
+    ok      R1  _push                  lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _burnTokenSide         lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  claim                  lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+
+  ArgusPortal   (src/ArgusPortal.sol)
+    ok      R1  launch                 via:_devBuy       UNTESTED (low-level send whose success is never read)
+    ok      R1  _deployClones          external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _deployClones          external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _deployClones          external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _initToken             external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _openPool              external:createPoolSAFE (high-level external call; a failure reverts)
+    ok      R1  _openPool              external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _openPool              external:setMainPoolSAFE (high-level external call; a failure reverts)
+    ok      R1  _openPool              external:graduate SAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:forceApproveSAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:mint     SAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:forceApproveSAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:bindPositionSAFE (high-level external call; a failure reverts)
+    ok      R1  _devBuy                external:swap     SAFE (high-level external call; a failure reverts)
+    ok      R1  _devBuy                external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  _devBuy                lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  uniswapV3SwapCallback  external:safeTransferSAFE (high-level external call; a failure reverts)
+
+  ArgusTaxProcessor   (src/ArgusTaxProcessor.sol)
+    markers discovered: claimable
+    ok      R1  dispatch               lowlevel:call     SAFE (parks, and every field committed before the send is restored)
+    ok      R1  dispatch               external:executeBurnSAFE (high-level external call; a failure reverts)
+    ok      R1  dispatch               via:_push         UNTESTED (low-level send whose success is never read)
+    ok      R1  _push                  lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  claimTo                lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  claim                  lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  executeBurn            external:swap     SAFE (high-level external call; a failure reverts)
+    ok      R1  burnSlice              external:executeBurnSAFE (high-level external call; a failure reverts)
+    ok      R1  uniswapV3SwapCallback  external:safeTransferSAFE (high-level external call; a failure reverts)
+
+  ArgusTaxToken   (src/ArgusTaxToken.sol)
+    ok      R1  _syncPool              external:syncPool SAFE (high-level external call; a failure reverts)
+    ok      R1  swapBack               via:_swapBack     UNTESTED (low-level send whose success is never read)
+    ok      R1  swapBack               via:_swapBack     UNTESTED (low-level send whose success is never read)
+    ok      R1  _swapBack              lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _swapBack              external:dispatch SAFE (high-level external call; a failure reverts)
+    ok      R1  _sellAccumulated       external:swap     SAFE (high-level external call; a failure reverts)
+
+  ArgusUnits   [library]   (src/libraries/ArgusUnits.sol)
+    (no send reached; nothing to rule on)
+
+  ArgusV4DevBuy   [library]   (src/libraries/ArgusV4DevBuy.sol)
+    ok      R1  devBuy                 external:unlock   SAFE (high-level external call; a failure reverts)
+    ok      R1  devBuy                 external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  devBuy                 lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  unlockBody             external:sync     SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockBody             external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  unlockBody             external:settle   SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockBody             external:take     SAFE (high-level external call; a failure reverts)
+    ok      R1  _swap                  external:swap     SAFE (high-level external call; a failure reverts)
+
+  ArgusV4FeeLocker   (src/ArgusV4FeeLocker.sol)
+    markers discovered: claimableNative18
+    ok      R1  collect                external:modifyLiquiditiesSAFE (high-level external call; a failure reverts)
+    ok      R1  collect                via:_splitQuote   UNTESTED (low-level send whose success is never read)
+    ok      R1  collect                via:_burnTokenSideUNTESTED (low-level send whose success is never read)
+    ok      R1  _splitQuote            via:_push         UNTESTED (low-level send whose success is never read)
+    ok      R1  _splitQuote            via:_push         UNTESTED (low-level send whose success is never read)
+    ok      R1  _push                  lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _burnTokenSide         lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  claim                  lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+
+  ArgusV4HookedLocker   (src/ArgusV4HookedLocker.sol)
+    ok      R1  collect                via:_forward      UNTESTED (low-level send whose success is never read)
+    ok      R1  _forward               via:_transfer     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _forward               via:_transfer     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _harvest               external:modifyLiquiditiesSAFE (high-level external call; a failure reverts)
+    ok      R1  addLiquidity           via:_forward      UNTESTED (low-level send whose success is never read)
+    ok      R1  addLiquidity           via:_pull         SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  addLiquidity           via:_pull         SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  addLiquidity           via:_increase     UNTESTED (low-level send whose success is never read)
+    ok      R1  addLiquidity           via:_forward      UNTESTED (low-level send whose success is never read)
+    ok      R1  _increase              via:_arm          UNTESTED (low-level send whose success is never read)
+    ok      R1  _increase              external:modifyLiquiditiesSAFE (high-level external call; a failure reverts)
+    ok      R1  _increase              via:_disarm       UNTESTED (low-level send whose success is never read)
+    ok      R1  _arm                   via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _arm                   via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _arm                   external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _arm                   external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarm                external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarm                external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarm                via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _disarm                via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _pull                  lowlevel:call     UNTESTED (low-level send whose success is never read)
+    ok      R1  _approve               lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  _transfer              lowlevel:call     UNTESTED (low-level send whose success is never read)
+
+  ArgusV4HookedPortal   (src/ArgusV4HookedPortal.sol)
+    ok      R1  launch                 external:bindPositionSAFE (high-level external call; a failure reverts)
+    ok      R1  launch                 external:bindRangeSAFE (high-level external call; a failure reverts)
+    ok      R1  launch                 via:ArgusV4DevBuy.devBuyUNTESTED (low-level send whose success is never read)
+    ok      R1  _deployParts           external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _deployParts           external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _initSplitter          external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _openPool              external:initializeSAFE (parks, and nothing was committed before the send)
+    ok      R1  _mintCurve             external:modifyLiquiditiesSAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  _armApprovals          external:forceApproveSAFE (high-level external call; a failure reverts)
+    ok      R1  _armApprovals          external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarmApprovals       external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarmApprovals       external:forceApproveSAFE (high-level external call; a failure reverts)
+
+  ArgusV4HookedSplitter   (src/ArgusV4HookedSplitter.sol)
+    markers discovered: claimableQuote6, claimableToken18
+    ok      R1  distribute             via:_net          UNTESTED (low-level send whose success is never read)
+    ok      R1  distribute             via:_allocate     UNTESTED (low-level send whose success is never read)
+    ok      R1  distribute             via:_deliverPrincipalUNTESTED (low-level send whose success is never read)
+    ok      R1  _net                   via:_pushQuote    UNTESTED (low-level send whose success is never read)
+    ok      R1  _net                   via:_pushToken    UNTESTED (low-level send whose success is never read)
+    ok      R1  _swap                  external:unlock   SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockCallback         external:swap     SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockCallback         via:_resolve      UNTESTED (low-level send whose success is never read)
+    ok      R1  unlockCallback         via:_resolve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _resolve               external:sync     SAFE (high-level external call; a failure reverts)
+    ok      R1  _resolve               via:_transfer     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  _resolve               external:settle   SAFE (high-level external call; a failure reverts)
+    ok      R1  _resolve               external:take     SAFE (high-level external call; a failure reverts)
+    ok      R1  _allocate              via:_fundTracker  SAFE (parks, and nothing was committed before the send)
+    ok      R1  _allocate              via:_pushQuote    UNTESTED (low-level send whose success is never read)
+    ok      R1  _allocate              via:_transfer     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _allocate              via:_fundTracker  SAFE (parks, and nothing was committed before the send)
+    ok      R1  _deliverPrincipal      via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _deliverPrincipal      via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _deliverPrincipal      external:addLiquiditySAFE (high-level external call; a failure reverts)
+    ok      R1  _deliverPrincipal      via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _deliverPrincipal      via:_approve      UNTESTED (low-level send whose success is never read)
+    ok      R1  _pushQuote             lowlevel:call     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _pushToken             via:_transfer     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _fundTracker           via:_transfer     SAFE (parks, and nothing was committed before the send)
+    ok      R1  _fundTracker           external:syncDepositSAFE (high-level external call; a failure reverts)
+    ok      R1  claim                  lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  claim                  via:_transfer     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  _transfer              lowlevel:call     UNTESTED (low-level send whose success is never read)
+    ok      R1  _approve               lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+
+  ArgusV4HookFlags   [library]   (src/ArgusV4TaxHook.sol)
+    (no send reached; nothing to rule on)
+
+  ArgusV4LaunchToken   (src/ArgusV4LaunchToken.sol)
+    ok      R1  _wireRewards           external:initializeSAFE (high-level external call; a failure reverts)
+
+  ArgusV4Liquidity   [library]   (src/libraries/ArgusV4Liquidity.sol)
+    (no send reached; nothing to rule on)
+
+  ArgusV4Portal   (src/ArgusV4Portal.sol)
+    ok      R1  launch                 external:bindPositionSAFE (high-level external call; a failure reverts)
+    ok      R1  launch                 via:_devBuy       UNTESTED (low-level send whose success is never read)
+    ok      R1  _deployParts           external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _deployParts           external:initializeSAFE (high-level external call; a failure reverts)
+    ok      R1  _openPool              external:initializeSAFE (parks, and nothing was committed before the send)
+    ok      R1  _mintCurve             external:modifyLiquiditiesSAFE (high-level external call; a failure reverts)
+    ok      R1  _mintCurve             external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  _devBuy                external:unlock   SAFE (high-level external call; a failure reverts)
+    ok      R1  _devBuy                external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  _devBuy                lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  unlockCallback         external:swap     SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockCallback         external:sync     SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockCallback         external:safeTransferSAFE (high-level external call; a failure reverts)
+    ok      R1  unlockCallback         external:settle   SAFE (high-level external call; a failure reverts)
+    ok      R1  unlockCallback         external:take     SAFE (high-level external call; a failure reverts)
+    ok      R1  _armApprovals          external:forceApproveSAFE (high-level external call; a failure reverts)
+    ok      R1  _armApprovals          external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarmApprovals       external:approve  SAFE (high-level external call; a failure reverts)
+    ok      R1  _disarmApprovals       external:forceApproveSAFE (high-level external call; a failure reverts)
+
+  ArgusV4RewardTracker   (src/ArgusV4RewardTracker.sol)
+    markers discovered: pending, strandedSince
+    ok      R1  deposit                lowlevel:call     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  withdraw               via:_payOrPark    UNTESTED (low-level send whose success is never read)
+    ok      R1  withdrawFor            via:_payOrPark    UNTESTED (low-level send whose success is never read)
+    ok      R1  claim                  via:_transfer     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  claimTo                via:_transfer     SAFE (failure reverts; the EVM rolls the writes back)
+    ok      R1  distribute             via:_payOrPark    SAFE (parks, and nothing was committed before the send)
+    ok      R1  _payOrPark             via:_transfer     SAFE (parks, and every field committed before the send is restored)
+    ok      R1  _transfer              yul:call          SAFE (parks, and nothing was committed before the send)
+    ok      R1  reclaimStranded        via:_transfer     SAFE (parks, and every field committed before the send is restored)
+
+  ArgusV4TaxHook   (src/ArgusV4TaxHook.sol)
+    ok      R1  afterSwap              external:take     SAFE (high-level external call; a failure reverts)
+    ok      R1  afterSwap              external:take     SAFE (high-level external call; a failure reverts)
+
+  TickMath   [library]   (src/libraries/TickMath.sol)
+    (no send reached; nothing to rule on)
+
+  VERDICT TALLY over every path the census reached
+      75  SAFE (high-level external call; a failure reverts)
+      43  UNTESTED (low-level send whose success is never read)
+      19  SAFE (failure reverts; the EVM rolls the writes back)
+      19  SAFE (parks, and nothing was committed before the send)
+       5  SAFE (parks, and every field committed before the send is restored)
+     161  paths total
+
+  UNTESTED: 43 of 161 paths were NOT compared against a failure
+  path - the census has no branch to read there, so these are a DISCLOSED LIMIT
+  of the instrument and NOT a statement that the code is correct:
+    ArgusDividendTracker.withdrawDividends  (via:_withdrawFor)
+    ArgusDividendTracker.withdrawDividendsFor  (via:_withdrawFor)
+    ArgusFeeLocker.collect  (via:_splitQuote)
+    ArgusFeeLocker.collect  (via:_burnTokenSide)
+    ArgusFeeLocker._splitQuote  (via:_push)
+    ArgusFeeLocker._splitQuote  (via:_push)
+    ArgusPortal.launch  (via:_devBuy)
+    ArgusTaxProcessor.dispatch  (via:_push)
+    ArgusTaxToken.swapBack  (via:_swapBack)
+    ArgusTaxToken.swapBack  (via:_swapBack)
+    ArgusV4FeeLocker.collect  (via:_splitQuote)
+    ArgusV4FeeLocker.collect  (via:_burnTokenSide)
+    ArgusV4FeeLocker._splitQuote  (via:_push)
+    ArgusV4FeeLocker._splitQuote  (via:_push)
+    ArgusV4HookedLocker.collect  (via:_forward)
+    ArgusV4HookedLocker.addLiquidity  (via:_forward)
+    ArgusV4HookedLocker.addLiquidity  (via:_increase)
+    ArgusV4HookedLocker.addLiquidity  (via:_forward)
+    ArgusV4HookedLocker._increase  (via:_arm)
+    ArgusV4HookedLocker._increase  (via:_disarm)
+    ArgusV4HookedLocker._arm  (via:_approve)
+    ArgusV4HookedLocker._arm  (via:_approve)
+    ArgusV4HookedLocker._disarm  (via:_approve)
+    ArgusV4HookedLocker._disarm  (via:_approve)
+    ArgusV4HookedLocker._pull  (lowlevel:call)
+    ArgusV4HookedLocker._transfer  (lowlevel:call)
+    ArgusV4HookedPortal.launch  (via:ArgusV4DevBuy.devBuy)
+    ArgusV4HookedSplitter.distribute  (via:_net)
+    ArgusV4HookedSplitter.distribute  (via:_allocate)
+    ArgusV4HookedSplitter.distribute  (via:_deliverPrincipal)
+    ArgusV4HookedSplitter._net  (via:_pushQuote)
+    ArgusV4HookedSplitter._net  (via:_pushToken)
+    ArgusV4HookedSplitter.unlockCallback  (via:_resolve)
+    ArgusV4HookedSplitter.unlockCallback  (via:_resolve)
+    ArgusV4HookedSplitter._allocate  (via:_pushQuote)
+    ArgusV4HookedSplitter._deliverPrincipal  (via:_approve)
+    ArgusV4HookedSplitter._deliverPrincipal  (via:_approve)
+    ArgusV4HookedSplitter._deliverPrincipal  (via:_approve)
+    ArgusV4HookedSplitter._deliverPrincipal  (via:_approve)
+    ArgusV4HookedSplitter._transfer  (lowlevel:call)
+    ArgusV4Portal.launch  (via:_devBuy)
+    ArgusV4RewardTracker.withdraw  (via:_payOrPark)
+    ArgusV4RewardTracker.withdrawFor  (via:_payOrPark)
+
+  TOTAL VIOLATIONS: 0
+
+forge test --no-match-path 'test/fork/*'
+Compiling 41 files with Solc 0.8.24
+Solc 0.8.24 finished in 16.90s
+Compiler run successful with warnings:
+Warning (2018): Function state mutability can be restricted to view
+   --> test/unit/ArgusV4LaunchToken.t.sol:374:5:
+    |
+374 |     function test_F2_unsetCreatorGetsNone() public {
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to pure
+   --> test/unit/AuditV4LaunchToken.t.sol:349:5:
+    |
+349 |     function _functionName(string memory line) private view returns (string memory) {
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+
+Ran 7 tests for test/unit/ArgusStrandedSinceStale.t.sol:ArgusStrandedSinceStaleTest
+[PASS] test_queryA_afterTheFix_aHolderTheBatchNeverPaidStillKeepsItsMarker() (gas: 493386)
+[PASS] test_queryA_afterTheFix_claimClearsTheMarkerItUsedToLeaveLive() (gas: 587773)
+[PASS] test_queryA_afterTheFix_claimToClearsTheMarkerItUsedToLeaveLive() (gas: 509839)
+[PASS] test_queryB_afterTheFix_theWindowRestartsAtTheClaim() (gas: 673850)
+[PASS] test_queryC_afterTheFix_aPaidHolderIsNotFoldedByOneLaterFailure() (gas: 688291)
+[PASS] test_queryC_negativeControl_aCleanHolderGetsItsFullWindow() (gas: 469910)
+[PASS] test_theMarkerNoLongerSurvivesRedistribution() (gas: 465799)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 2.22ms (1.81ms CPU time)
+
+Ran 2 tests for test/unit/ArgusBatchGasProbe.t.sol:ArgusBatchGasProbeTest
+[PASS] test_measure_fullBatchOf200ColdHolders() (gas: 19361047)
+[PASS] test_measure_theClearItselfOnAMarkedHolder() (gas: 541681)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 3.42ms (3.09ms CPU time)
+
+Ran 23 tests for test/unit/ArgusStrandedValue.t.sol:ArgusStrandedValueTest
+[PASS] test_events_bothNewPathsPublishTheAccumulatorTheyAdvanced() (gas: 389414)
+[PASS] test_flushBank_cannotReleaseTheSameBankTwice() (gas: 205765)
+[PASS] test_flushBank_createsNoValueAndDestroysNone() (gas: 401778)
+[PASS] test_flushBank_paysItsCallerNothing() (gas: 441663)
+[PASS] test_flushBank_refusesAnEmptyBank() (gas: 192871)
+[PASS] test_flushBank_refusesBelowTheFloorAndInsideTheWindow() (gas: 248245)
+[PASS] test_flushBank_releasesABankNoFurtherDepositWouldEverRelease() (gas: 944396)
+[PASS] test_flushBank_releasesImmediatelyOnceTheFloorIsMet() (gas: 199982)
+[PASS] test_flushBank_theExpiryWindfallIsRealAndIsTheAcceptedTrade() (gas: 201238)
+[PASS] test_interface_exposesEveryExitAContractHolderCanUse() (gas: 1035401)
+[PASS] test_reclaim_aClearedMarkerRestartsTheWindow() (gas: 448271)
+[PASS] test_reclaim_aHolderThatRecoversInsideTheWindowIsPaidNotRobbed() (gas: 368565)
+[PASS] test_reclaim_aShareholderCallerGetsProRataAndNoMore() (gas: 362712)
+[PASS] test_reclaim_banksTheValueWhenNoShareholderRemains() (gas: 404668)
+[PASS] test_reclaim_cannotBeRunTwiceAgainstTheSameBalance() (gas: 329783)
+[PASS] test_reclaim_cannotRedistributeBeforeTheWindowLapses() (gas: 482957)
+[PASS] test_reclaim_createsNoValueAndDestroysNone() (gas: 509996)
+[PASS] test_reclaim_paysAContractThatIsOnlyTooExpensiveForTheStipend() (gas: 610861)
+[PASS] test_reclaim_premiseEveryOlderExitFailsForADeafContract() (gas: 351007)
+[PASS] test_reclaim_reachesAHolderThatWasExcludedAfterEarning() (gas: 363694)
+[PASS] test_reclaim_recoversStrandedValueToTheRemainingHolders() (gas: 427824)
+[PASS] test_reclaim_refusesAnEOA() (gas: 195620)
+[PASS] test_reclaim_revertsWhenNothingIsOwed() (gas: 192893)
+Suite result: ok. 23 passed; 0 failed; 0 skipped; finished in 3.87ms (3.54ms CPU time)
+
+Ran 1 test for test/unit/AuditV4LaunchToken.t.sol:AuditShareStarvation
+[PASS] test_B1_shareSyncStarvationSweep() (gas: 6127660)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 5.04ms (4.60ms CPU time)
+
+Ran 5 tests for test/unit/ArgusCrankBomb.t.sol:ArgusCrankBombTest
+[PASS] test_control_bombsCostWhatQuietRejectorsCost() (gas: 13904319)
+[PASS] test_crankGasIsLinearInHostileHolders() (gas: 11822681)
+[PASS] test_failedPayoutIsStillCreditedBack() (gas: 619764)
+[PASS] test_fullHostileBatchFitsInAnArcBlock() (gas: 32244613)
+[PASS] test_payoutActuallyMovesTheMoney() (gas: 249197)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 9.99ms (9.82ms CPU time)
+
+Ran 7 tests for test/unit/ArgusBatchGasCeiling.t.sol:ArgusBatchGasCeilingTest
+[PASS] test_ceiling_a_coldEoasRecooled() (gas: 20259509)
+[PASS] test_ceiling_b_stipendEatersUnmarked() (gas: 32563373)
+[PASS] test_ceiling_c_stipendEatersMarked() (gas: 33321355)
+[PASS] test_ceiling_d_theClearOnACleanColdSlot() (gas: 746383)
+[PASS] test_ceiling_e_theBlockFitCliff() (gas: 59049)
+[PASS] test_ceiling_f_theBlockFitCliffWorstCase() (gas: 9407)
+[PASS] test_ceiling_theMarkerSlotIsWhereThisFileThinksItIs() (gas: 15297)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 23.25ms (23.21ms CPU time)
+
+Ran 5 tests for test/unit/RemediateExternalSurface.t.sol:RemediateExternalSurface
+[PASS] test_S0_control_theComparatorDetectsBothDirections() (gas: 213793)
+[PASS] test_S1_rewardTrackerSurfaceIsPinned() (gas: 7004531)
+[PASS] test_S2_theValueMovingSurfaceIsSixFunctions() (gas: 6689232)
+[PASS] test_S3_launchTokenSurfaceIsPinned() (gas: 2130238)
+[PASS] test_S4_launchConfigSurfaceIsPinned() (gas: 207888)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 21.07ms (20.97ms CPU time)
+
+Ran 3 tests for test/unit/RemediateFindings.t.sol:RemediateF2Timing
+[PASS] test_F2a_theRaidersTakeIsExactlyItsShareFractionOfTheDeposit() (gas: 14371473)
+[PASS] test_F2b_theProfitabilityThresholdIsIndependentOfPositionSize() (gas: 6170466)
+[PASS] test_F2c_depositSnapshotsAtArrivalAndAPlainTransferCannot() (gas: 2139458)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 1.57ms (1.34ms CPU time)
+
+Ran 3 tests for test/unit/RemediateFindings.t.sol:RemediateF3Unfunded
+[PASS] test_F3a_theSurchargeReproduces() (gas: 3502868)
+[PASS] test_F3b_aShareExistsOnlyBecauseATransferCreatedIt() (gas: 2076120)
+[PASS] test_F4_theAdvertisedAmountEqualsTheAmountActuallyPaid() (gas: 2194844)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 660.79µs (452.38µs CPU time)
+
+Ran 22 tests for test/unit/ArgusStrandedSinceFix.t.sol:ArgusStrandedSinceFixTest
+[PASS] test_fix_aPaidHolderGetsItsFullWindowBackAndIsNotFolded() (gas: 634176)
+[PASS] test_fix_batchPayoutClearsTheMarker() (gas: 410915)
+[PASS] test_fix_claimClearsTheMarker() (gas: 534996)
+[PASS] test_fix_claimToClearsTheCallersMarker() (gas: 432991)
+[PASS] test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker() (gas: 2075532)
+[PASS] test_fix_docstring_everyValueBearingCallSiteAlsoClears() (gas: 20828898)
+[PASS] test_fix_docstring_theExternalSurfaceIsCensused() (gas: 7132059)
+[PASS] test_fix_theFoldClearsTheMarkerToo() (gas: 322503)
+[PASS] test_fix_withdrawDividendsClearsTheMarker() (gas: 409937)
+[PASS] test_fix_withdrawDividendsForClearsTheMarker() (gas: 409445)
+[PASS] test_hazard41_claimToDoesNotTouchTheDestinationsMarker() (gas: 730676)
+[PASS] test_hazard41_theClearMeansCouldCall_notCouldReceive() (gas: 499679)
+[PASS] test_hazard41_theTrulyStuckClassIsUnreachableByAnyoneElsesClaimTo() (gas: 559044)
+[PASS] test_hazard43_aFailedBatchPayoutDoesNotStampAMarkerEither() (gas: 610925)
+[PASS] test_hazard44_theZeroedPendingInsideAFailedPayoutIsNotAClearingEvent() (gas: 413159)
+[PASS] test_hazard45_aDailyKeeperCannotHoldTheWindowOpenForever() (gas: 1722444)
+[PASS] test_hazard45_aFailedBatchPayoutLeavesTheMarkerExactlyWhereItWas() (gas: 450018)
+[PASS] test_hazard46_conservationAcrossTheFixedLifecycle() (gas: 703775)
+[PASS] test_hazard46_theFoldWritesNoAccountingField() (gas: 327825)
+[PASS] test_reentrancy_everyPayoutPathIsRejectedFromInsideTheCallback() (gas: 657751)
+[PASS] test_reentrancy_theMarkerStillClearsExactlyOnce() (gas: 659530)
+[PASS] test_retry_aFailedPayoutThenASuccessfulOnePaysAndClears() (gas: 431557)
+Suite result: ok. 22 passed; 0 failed; 0 skipped; finished in 49.50ms (49.01ms CPU time)
+
+Ran 14 tests for test/unit/ArgusStrandedSinceRemediation.t.sol:ArgusStrandedSinceRemediationTest
+[PASS] test_f2_claimEmitsPaidOwnAddress() (gas: 535584)
+[PASS] test_f2_claimToEmitsCallerCouldCall() (gas: 518343)
+[PASS] test_f2_everyWithdrawEntrypointEmitsPaidOwnAddress() (gas: 983655)
+[PASS] test_f2_noEventIsEmittedForAHolderThatHadNoMarker() (gas: 405128)
+[PASS] test_f2_theFoldEmitsRedistributed() (gas: 323116)
+[PASS] test_f2_theReclaimPayoutBranchEmitsPaidOwnAddress() (gas: 535695)
+[PASS] test_f2_theThreeReasonCodesArePinnedAndDistinct() (gas: 16729)
+[PASS] test_f5_claimClearsOnlyTheHolderNotTheCaller() (gas: 815192)
+[PASS] test_f5_claimToIsRejectedByTheGuardItselfNotByAnEmptyBalance() (gas: 801086)
+[PASS] test_f5_reclaimStrandedIsRejectedByTheGuardItselfNotByAnEmptyBalance() (gas: 801069)
+[PASS] test_f5_theBatchClearsOnlyTheHolderNotTheCaller() (gas: 733587)
+[PASS] test_f5_theFoldClearsOnlyTheHolderNotTheCaller() (gas: 589409)
+[PASS] test_f5_theSuccessfulProbeClearsOnlyTheHolderNotTheCaller() (gas: 732775)
+[PASS] test_f6_aHolderPayableAtTheStipendCanBeUnpayableAtFullGas() (gas: 385912)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 2.23ms (2.01ms CPU time)
+
+Ran 3 tests for test/unit/AuditV4LaunchToken.t.sol:AuditStipend
+[PASS] test_B2_theStipendWasBelowAnInKindPayout() (gas: 3995576)
+[PASS] test_B2b_quoteModeCost() (gas: 4360619)
+[PASS] test_B3_thePayoutAssetIsOneOfExactlyTwoFixedAddresses() (gas: 3678462)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 1.50ms (1.28ms CPU time)
+
+Ran 1 test for test/HookCreationCodePin.t.sol:HookCreationCodePinTest
+[PASS] test_theHookCreationCodeIsTheOneWrittenDownInDeployedMd() (gas: 2557)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 86.17µs (9.67µs CPU time)
+
+Ran 7 tests for test/unit/ImplementationLock.t.sol:ImplementationLockTest
+[PASS] test_lockedProcessorImplementationKeepsStrayNative() (gas: 313154)
+[PASS] test_lockedTrackerImplementationKeepsStrayNative() (gas: 172303)
+[PASS] test_processorClonesStillInitialize() (gas: 228631)
+[PASS] test_processorImplementationIsLocked() (gas: 101735)
+[PASS] test_tokenAndLockerImplementationsAreLocked() (gas: 26287)
+[PASS] test_trackerClonesStillInitialize() (gas: 516809)
+[PASS] test_trackerImplementationIsLocked() (gas: 99041)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 570.00µs (178.12µs CPU time)
+
+Ran 30 tests for test/unit/ArgusV4LaunchToken.t.sol:V4RewardTrackerTest
+[PASS] test_A3_aDepositSettlesAtTheShareHeldWhenItLanded() (gas: 2243326)
+[PASS] test_A4_syncDepositCountsOnlyTheUnaccountedDelta() (gas: 2146872)
+[PASS] test_D1_quoteDecimalsAreNotAssumed() (gas: 5664228)
+[PASS] test_D2_unreadableDecimalsAreRefused() (gas: 462883)
+[PASS] test_D3_over18DecimalsIsRefused() (gas: 1323904)
+[PASS] test_E1_venueIsExcludedFromTheStart() (gas: 1870614)
+[PASS] test_E2_depositWithNoEligibleHolderIsBanked() (gas: 2219125)
+[PASS] test_E3_lockerEarnsNothing() (gas: 2102521)
+[PASS] test_E4_theTwoExclusionSetsAgree() (gas: 1870771)
+[PASS] test_F1_noneClonesNoTracker() (gas: 1495232)
+[PASS] test_F2_unsetCreatorGetsNone() (gas: 8726)
+[PASS] test_F3_theFlagIsOneAddress() (gas: 3649053)
+[PASS] test_F4_configIsKeyedToTheLaunchSigner() (gas: 1500375)
+[PASS] test_G1_shareSyncGasClearsTheMeasuredWorstCase() (gas: 2023645)
+[PASS] test_G2_aRevertingTrackerCannotBrickATransfer() (gas: 1877848)
+[PASS] test_K1_inKindCompounds() (gas: 2162781)
+[PASS] test_K2_inKindInheritsTheExclusion() (gas: 2110035)
+[PASS] test_K5_inKindPayoutCannotDoubleCredit() (gas: 2166281)
+[PASS] test_K6_accountedBalanceTracksTheRealBalance() (gas: 2283793)
+[PASS] test_K7_syncDepositPicksUpADonation() (gas: 2055586)
+[PASS] test_K8_distributeWorksInKind() (gas: 2224534)
+[PASS] test_K9_distributeCostInQuoteMode() (gas: 2282457)
+[PASS] test_N1_nativeIsAcceptedInQuoteModeAndRefusedInKind() (gas: 3654983)
+[PASS] test_P4_aPaidHolderGetsAFreshGraceWindow() (gas: 2341173)
+[PASS] test_P5_twoFailuresAGraceWindowApartDoRedistribute() (gas: 2256237)
+[PASS] test_P6_anEoaIsNeverStranded() (gas: 2063480)
+[PASS] test_P7_aFailedPayoutParks() (gas: 2321235)
+[PASS] test_P8_anErc20PayoutRunsNoRecipientCode() (gas: 2252429)
+[PASS] test_T3_supplyIsFixedForever() (gas: 2202819)
+[PASS] test_T4_withNoDustFilterTheSupplyCacheIsNeverRead() (gas: 2204108)
+Suite result: ok. 30 passed; 0 failed; 0 skipped; finished in 4.81ms (4.44ms CPU time)
+
+Ran 15 tests for test/unit/AuditStrandedSinceAdversarial.t.sol:AuditStrandedSinceAdversarialTest
+[PASS] test_auditA1_payableAt30kButNotAtFullGas() (gas: 385681)
+[PASS] test_auditA2_reentryIntoUnguardedDepositDuringAFullGasPayout() (gas: 587324)
+[PASS] test_auditA3_noGasLevelPersistsASendWithoutItsClear() (gas: 48516420)
+[PASS] test_auditB1_thirdPartyCannotClearAnothersMarkerViaClaimTo() (gas: 433398)
+[PASS] test_auditB2_aDrivableHolderIsDrainableByAnyone() (gas: 474893)
+[PASS] test_auditB3_theFoldIsInertUnderEveryReEntryRoute() (gas: 347084)
+[PASS] test_auditC1_worstCaseBatchOf200MarkedStipendBurners() (gas: 46579649)
+[PASS] test_auditC2_worstCaseBatchOf200UnmarkedStipendBurners() (gas: 32548435)
+[PASS] test_auditC2b_firstTimePayoutsThatAlsoCarryMarkers() (gas: 33350353)
+[PASS] test_auditC2c_theClearCostsFarMoreOnACleanSlot() (gas: 711929)
+[PASS] test_auditC3_theBatchIsBoundedAt200() (gas: 60685)
+[PASS] test_auditC4_theFoldIsConstantCostInTheHolderSet() (gas: 10132871)
+[PASS] test_auditC5_measureTheBlockFitCliff() (gas: 9364)
+[PASS] test_auditC6_measureTheBlockFitCliffWorstCase() (gas: 9365)
+[PASS] test_auditD1_aMarkedHolderThatIsReachableByAnotherRoute() (gas: 340601)
+Suite result: ok. 15 passed; 0 failed; 0 skipped; finished in 46.43ms (46.17ms CPU time)
+
+Ran 4 tests for test/unit/AuditV4LaunchToken.t.sol:AuditFundingSurface
+[PASS] test_E1_anyoneCanChooseTheSnapshotAndBuyInFirst() (gas: 2120773)
+[PASS] test_E2_control_syncingOnArrivalGivesTheRaiderNothing() (gas: 2140921)
+[PASS] test_E3_adepositCannotDiluteAnyone() (gas: 2087629)
+[PASS] test_E4_anUnfundedLaunchIsInertButNotFree() (gas: 3540372)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 1.67ms (1.25ms CPU time)
+
+Ran 1 test for test/unit/AuditV4LaunchToken.t.sol:AuditInKindReentrancy
+[PASS] test_C1_inKindPayoutConservesValue() (gas: 2249673)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 812.79µs (455.46µs CPU time)
+
+Ran 5 tests for test/unit/AuditV4LaunchToken.t.sol:AuditP4
+[PASS] test_A1_aFailedPayoutLeavesTheStrandedMarkerAlone() (gas: 2274948)
+[PASS] test_A2_theGraceWindowCompletesDespiteTheSameGriefing() (gas: 6668186)
+[PASS] test_A3_control_withoutTheGriefingCallsItDoesRedistribute() (gas: 2252529)
+[PASS] test_A4_anHonestKeeperNoLongerResetsTheWindow() (gas: 2347926)
+[PASS] test_A6_afterTheFoldTheUnpayableHolderStopsDilutingEveryoneElse() (gas: 6634700)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 7.62ms (7.10ms CPU time)
+
+Ran 1 test for test/unit/AuditV4LaunchToken.t.sol:AuditP4Instrument
+[PASS] test_A5_theSourceIsReadableSoTheOrderingCensusCanRunInCI() (gas: 3829554)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 4.96ms (4.84ms CPU time)
+
+Ran 14 tests for test/unit/ArgusV4HookedSplit.t.sol:HookedSplitTest
+[PASS] testFuzz_R1_theTwoWeightsAlwaysSumToBPS(uint16,uint16,uint16,uint160) (runs: 512, μ: 366736, ~: 366597)
+[PASS] testFuzz_R2_theThreeSharesAlwaysSumToThePotEXACTLY(uint256,uint16,uint16) (runs: 512, μ: 9043, ~: 9207)
+[PASS] testFuzz_R3_aBucketSetToZeroReceivesEXACTLYZero(uint256) (runs: 512, μ: 7759, ~: 7584)
+[PASS] test_R10_theImplementationIsPermanentlyUninitializable() (gas: 14711)
+[PASS] test_R11_aZeroStateViewIsRefused() (gas: 77449)
+[PASS] test_R12_bindRangeIsPortalOnlyAndOneShot() (gas: 684136)
+[PASS] test_R13_anUnboundSplitterDistributesNothing() (gas: 355091)
+[PASS] test_R14_theShippedSwapCapIsTheMeasuredOne() (gas: 6513)
+[PASS] test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants() (gas: 7121)
+[PASS] test_R5_aPotWithNoClaimantsIsNotDistributed() (gas: 6576)
+[PASS] test_R6_anAllocationThatDoesNotSumTo10000IsRefusedAtInitialize() (gas: 79100)
+[PASS] test_R7_initializeAgainstACodelessTokenReverts() (gas: 329891)
+[PASS] test_R8_withNoTrackerTheDividendAllocationFoldsIntoLiquidity() (gas: 366508)
+[PASS] test_R9_belowTheRangeTheLiquidityBucketWantsNoQuote() (gas: 362619)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 88.89ms (88.58ms CPU time)
+
+Ran 12 tests for test/unit/ArgusV4LaunchToken.t.sol:V4LaunchTokenSeamTest
+[PASS] test_C1_aCloneReadsTheImplementationsImmutables() (gas: 1501407)
+[PASS] test_C2_cloneMetadataIsNotTheImplementations() (gas: 1507572)
+[PASS] test_H1_noHiddenPremint() (gas: 1513051)
+[PASS] test_H2_noMintEntryPointExists() (gas: 1532247)
+[PASS] test_H3_ownerHasNoPowers() (gas: 1851611)
+[PASS] test_R1_exactSupplyIsMinted() (gas: 1495399)
+[PASS] test_R2_totalSupplyIsConstantAcrossTheWholeLaunch() (gas: 1939142)
+[PASS] test_R3_deadIsAnOrdinaryHolder() (gas: 1522642)
+[PASS] test_S1_selectorMatchesTheFrozenSeam() (gas: 495)
+[PASS] test_S2_implementationCannotBeInitialized() (gas: 1130284)
+[PASS] test_S3_aCloneInitializesOnlyOnce() (gas: 1496908)
+[PASS] test_S4_exemptSetIsWhatTheLaunchNamed() (gas: 1503160)
+Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 1.76ms (1.33ms CPU time)
+
+Ran 50 tests for test/unit/ArgusPortal.t.sol:ArgusPortalTest
+[PASS] test_Bond_LatchesAtTheTick_TokenIsToken0() (gas: 2893988)
+[PASS] test_Bond_LatchesAtTheTick_TokenIsToken1() (gas: 2796575)
+[PASS] test_Bond_MovesNoFundsAndNoPosition() (gas: 2875856)
+[PASS] test_Bond_RevertsBeforeTheTickIsCrossed_TokenIsToken0() (gas: 2870269)
+[PASS] test_Bond_RevertsBeforeTheTickIsCrossed_TokenIsToken1() (gas: 2772748)
+[PASS] test_Bond_RevertsForAnUnknownToken() (gas: 19199)
+[PASS] test_Bond_RevertsOneTickShort_BothOrderings() (gas: 5577112)
+[PASS] test_Callback_RejectsAnyoneNotMidSwap() (gas: 10908)
+[PASS] test_Constructor_RejectsABrokenWiring() (gas: 136670)
+[PASS] test_CurveProgress_StartsAtZeroAndRises_BothOrderings() (gas: 5592147)
+[PASS] test_DevBuy_DeliversTokensAndRefunds_TokenIsToken0() (gas: 2982482)
+[PASS] test_DevBuy_DeliversTokensAndRefunds_TokenIsToken1() (gas: 2885202)
+[PASS] test_DevBuy_PartialFillRefundsTheUnspentRemainder_TokenIsToken0() (gas: 6246309)
+[PASS] test_DevBuy_PartialFillRefundsTheUnspentRemainder_TokenIsToken1() (gas: 6229785)
+[PASS] test_DevBuy_RevertsAboveTheCap() (gas: 2907111)
+[PASS] test_DevBuy_RevertsAboveTheCap_TokenIsToken1() (gas: 2809800)
+[PASS] test_DevBuy_RevertsWhenTheCreatorCannotTakeItsRefund() (gas: 3203344)
+[PASS] test_DevBuy_SubUnitDustIsRefundedWhole() (gas: 2897399)
+[PASS] test_DevBuy_UnrequestedIsNoBuyAtAll() (gas: 2857746)
+[PASS] test_Launch_ArtworkIsPerTokenNotPerImplementation() (gas: 5463160)
+[PASS] test_Launch_ArtworkReachesBothTheEventAndTheGetter() (gas: 2964840)
+[PASS] test_Launch_BondTickSitsTheRightSideOfStart_BothOrderings() (gas: 5560555)
+[PASS] test_Launch_DeploysTheTrackerWhenDividendsAreOn() (gas: 2857811)
+[PASS] test_Launch_EmptyArtworkIsAllowed() (gas: 2836977)
+[PASS] test_Launch_EveryCloneIsAlreadyInitialized() (gas: 2870663)
+[PASS] test_Launch_GrindsPastASquattedAddress() (gas: 3963995)
+[PASS] test_Launch_ImplementationsThatLockThemselvesStayLocked() (gas: 23707)
+[PASS] test_Launch_IsSingleSided_TokenIsToken0() (gas: 2868185)
+[PASS] test_Launch_IsSingleSided_TokenIsToken1() (gas: 2770583)
+[PASS] test_Launch_LockerIsTaxExemptSoFeesArriveWhole() (gas: 2858992)
+[PASS] test_Launch_OnlyTheArtworkIsStoredOnTheToken() (gas: 2862334)
+[PASS] test_Launch_OnlyThePortalCanSetThePoolOrGraduate() (gas: 2857771)
+[PASS] test_Launch_PoolOpensExactlyAtTheStartTick_TokenIsToken0() (gas: 2863476)
+[PASS] test_Launch_PoolOpensExactlyAtTheStartTick_TokenIsToken1() (gas: 2765944)
+[PASS] test_Launch_PositionIsMintedStraightToTheLocker_TokenIsToken0() (gas: 2868699)
+[PASS] test_Launch_PositionIsMintedStraightToTheLocker_TokenIsToken1() (gas: 2771093)
+[PASS] test_Launch_PricesTheRequestedFdv_BothOrderings() (gas: 5567797)
+[PASS] test_Launch_RefusesAPoolPricedBySomeoneElse() (gas: 5168069)
+[PASS] test_Launch_RevertsOnAZeroCreatorWallet() (gas: 31076)
+[PASS] test_Launch_RevertsOnAZeroSupplyOrZeroFdv() (gas: 29775)
+[PASS] test_Launch_RevertsWhenTheBondFdvIsNotAbove() (gas: 18480)
+[PASS] test_Launch_RevertsWhenTheFdvsCollapseToOneTick() (gas: 1043793)
+[PASS] test_Launch_SkippingTheTrackerIsCheaper() (gas: 5294662)
+[PASS] test_Launch_SkipsTheTrackerWhenDividendsAreOff() (gas: 2553056)
+[PASS] test_Launch_ThePartsPointAtEachOther() (gas: 2866768)
+[PASS] test_Launch_TokenIsGraduatedAndPointedAtThePool_TokenIsToken0() (gas: 2861275)
+[PASS] test_Launch_TokenIsGraduatedAndPointedAtThePool_TokenIsToken1() (gas: 2763564)
+[PASS] test_PredictToken_MatchesWhatLaunchProduces() (gas: 2756233)
+[PASS] test_Views_LaunchFdvRevertsForAnUnknownToken() (gas: 10905)
+[PASS] test_Views_PageTheLaunchList() (gas: 8322888)
+Suite result: ok. 50 passed; 0 failed; 0 skipped; finished in 29.76ms (28.42ms CPU time)
+
+Ran 8 tests for test/unit/ArgusPortalLaunchAttack.t.sol:ArgusPortalLaunchAttackTest
+[PASS] test_Attack_BondFlagSurvivesThePriceGoingStraightBackDown() (gas: 3152838)
+[PASS] test_Attack_BondsInItsOwnLaunchTransactionAtTheRepoSpreadFdv() (gas: 6283219)
+[PASS] test_Attack_DevBuyCapIsVoidInsideTheLaunchTransaction() (gas: 6268467)
+[PASS] test_Attack_ThirtyPercentOfSupplyForUnderAThousandDollars() (gas: 6295788)
+[PASS] test_Grind_APrefixSquatterSelectsTheLaunchedAddress() (gas: 4829831)
+[PASS] test_RefundCallback_CannotReachBondOrLaunch() (gas: 2859001)
+[PASS] test_SeedResidue_IsAboutSqrtSupplyOverFdv_NotAThousandthOfSupply() (gas: 19163499)
+[PASS] test_SeedResidue_TheToleranceIsUnreachableAtEveryScaleThatLaunches() (gas: 2200539)
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 6.21ms (5.54ms CPU time)
+
+Ran 4 tests for test/unit/ArgusPortalLaunchVerify.t.sol:ArgusPortalLaunchVerifyTest
+[PASS] test_Verify_SeedResidueGetsFarCloserToTheToleranceThanClaimed() (gas: 19090060)
+[PASS] test_Verify_TheCapDoesBindAnEoaLauncher() (gas: 2480452)
+[PASS] test_Verify_TheGuardAdmitsExactlyUpToTheTolerance() (gas: 2436905)
+[PASS] test_Verify_TheSameSpendIsUncappedOneTransactionLater() (gas: 2799205)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 7.55ms (6.93ms CPU time)
+
+Ran 1 test for test/unit/ArcDesyncHarness.t.sol:ArcDesyncHarnessTest
+[PASS] test_forgeAgreesWithArcOnTheWarmPath() (gas: 568761804)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 146.92ms (146.27ms CPU time)
+
+Ran 44 tests for test/unit/ArgusDividendTracker.t.sol:ArgusDividendTrackerTest
+[PASS] testFuzz_Conservation(uint96[8],uint96[8]) (runs: 512, μ: 611833, ~: 611038)
+[PASS] test_ClaimTo_CannotTouchAnotherHoldersDividends() (gas: 288804)
+[PASS] test_ClaimTo_DoesNotRedirectFutureAccrual() (gas: 263436)
+[PASS] test_ClaimTo_RescuesDividendsForAHolderThatCannotReceive() (gas: 348723)
+[PASS] test_ClaimTo_RevertsOnTheZeroDestination() (gas: 163046)
+[PASS] test_ClaimTo_RevertsWithNothingOwed() (gas: 44680)
+[PASS] test_Claim_ReachesAHolderNoCappedPathCan() (gas: 482619)
+[PASS] test_Claim_ReentrancyIsBlocked() (gas: 389312)
+[PASS] test_Claim_RevertsOnTheZeroAddress() (gas: 33547)
+[PASS] test_Claim_RevertsWhenNothingIsOwed() (gas: 42272)
+[PASS] test_Claim_RevertsWhenTheHolderCannotBePaidAtAll() (gas: 294935)
+[PASS] test_Clone_ReentrancyGuardIsNotStuck() (gas: 244520)
+[PASS] test_Deposit_NoRetroactiveRewards() (gas: 216145)
+[PASS] test_Deposit_TruncationDustIsStrandedNotOverPromised() (gas: 476769)
+[PASS] test_Deposit_WithNoEligibleHoldersIsHeldNotBurnt() (gas: 207194)
+[PASS] test_Distribute_FullBatchOfTwoHundred() (gas: 19356505)
+[PASS] test_Distribute_OneRevertingHolderDoesNotAbortTheRest() (gas: 491777)
+[PASS] test_Distribute_RevertsAboveMaxBatch() (gas: 56876)
+[PASS] test_HeldBank_CannotBeStrandedForever() (gas: 199804)
+[PASS] test_HeldBank_IsNotCapturedByAOneWeiShare() (gas: 208655)
+[PASS] test_HeldBank_ReleasesOnceRealHoldersExist() (gas: 254963)
+[PASS] test_HeldBank_WindowRunsFromTheFirstHoldNotTheLast() (gas: 170485)
+[PASS] test_Initialize_RevertsOnReuse() (gas: 17923)
+[PASS] test_Initialize_RevertsOnZeroAddress() (gas: 54695)
+[PASS] test_Initialize_SetsConfigAndBaseExclusions() (gas: 41884)
+[PASS] test_MinimumShareBalance_CannotBeSetToFunnelEveryDeposit() (gas: 401576)
+[PASS] test_MinimumShareBalance_ClampScalesWithSupply() (gas: 302771)
+[PASS] test_MinimumShareBalance_FiltersDustHolders() (gas: 431447)
+[PASS] test_MinimumShareBalance_LegitimateDustFilterIsUntouched() (gas: 311081)
+[PASS] test_Pool_ExcludedAfterAlreadyHoldingAShare() (gas: 286838)
+[PASS] test_Pool_IsExcludedLazilyWithoutAnyoneCallingSync() (gas: 219018)
+[PASS] test_SetShare_ExcludedAddressesNeverAccrue() (gas: 48752)
+[PASS] test_SetShare_MaintainsTotalSharesAbsolutely() (gas: 111405)
+[PASS] test_SetShare_OnlyToken() (gas: 16004)
+[PASS] test_SetShare_SettlesAgainstStoredShareNotTheArgument() (gas: 242453)
+[PASS] test_SetShare_ShrinkingBalanceKeepsWhatWasEarned() (gas: 222046)
+[PASS] test_SetShare_SurvivesATokenThatWillNotAnswer() (gas: 380944)
+[PASS] test_WithdrawDividendsFor_CallerPaysGasHolderGetsPaid() (gas: 253109)
+[PASS] test_WithdrawDividends_SelfClaim() (gas: 244777)
+[PASS] test_Withdraw_CannotBePaidTwice() (gas: 249397)
+[PASS] test_Withdraw_FailedPayoutCreditsBackAndDoesNotRevert() (gas: 276942)
+[PASS] test_Withdraw_GasHungryRecipientIsUnreachableByEveryCappedPath() (gas: 420995)
+[PASS] test_Withdraw_NothingOwedIsANoOp() (gas: 41281)
+[PASS] test_Withdraw_ReentrantRecipientIsPaidExactlyOnce() (gas: 389294)
+Suite result: ok. 44 passed; 0 failed; 0 skipped; finished in 163.49ms (163.75ms CPU time)
+
+Ran 4 tests for test/unit/SwapBackNativeMirror.t.sol:SwapBackNativeMirrorTest
+[PASS] test_honestMirror_paysBountyAndForwardsTheRest() (gas: 212919)
+[PASS] test_lateCredit_isSweptByTheNextSwapBack() (gas: 286580)
+[PASS] test_mirrorNeverLands_swapBackStillSucceedsAndDoesNotSealThePot() (gas: 288713)
+[PASS] test_mirrorUnderCredits_bountyIsMisSizedButNothingReverts() (gas: 218583)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 566.46µs (278.21µs CPU time)
+
+Ran 74 tests for test/unit/ArgusTaxToken.t.sol:ArgusTaxTokenTest
+[PASS] testFuzz_balancesAlwaysSumToTotalSupply(uint96[8],uint8) (runs: 512, μ: 2023171, ~: 2024082)
+[PASS] test_buy_skimsAndActuallyMovesTokens() (gas: 86842)
+[PASS] test_buy_taxMatrix() (gas: 5681413)
+[PASS] test_buybackToDeadArrivesUntaxed() (gas: 1914583)
+[PASS] test_clonesDoNotShareConfiguration() (gas: 1131296)
+[PASS] test_custodyRouterSell_alsoPaysZeroSellTax() (gas: 2226989)
+[PASS] test_exemptLeg_isNeverTaxed() (gas: 1924600)
+[PASS] test_gasBurningTracker_cannotGriefTrades() (gas: 2144059)
+[PASS] test_graduate_requiresPoolAndPortal() (gas: 562587)
+[PASS] test_implementationCannotBeInitialized() (gas: 18534)
+[PASS] test_initialize_allowsZeroCreatorWalletWhenCreatorUnpaid() (gas: 557621)
+[PASS] test_initialize_isOneShot() (gas: 21271)
+[PASS] test_initialize_rejectsAllocationThatDoesNotSumTo10000() (gas: 81672)
+[PASS] test_initialize_rejectsBuyTaxAboveCap() (gas: 80496)
+[PASS] test_initialize_rejectsMissingTrackerWhenDividendsArePaid() (gas: 81063)
+[PASS] test_initialize_rejectsSellTaxAboveCap() (gas: 80706)
+[PASS] test_initialize_rejectsZeroCreatorWalletWhenCreatorPaid() (gas: 82064)
+[PASS] test_initialize_rejectsZeroTax() (gas: 81102)
+[PASS] test_logo_cannotBeChangedAfterInitialize() (gas: 36199)
+[PASS] test_logo_clonesDoNotShareIt() (gas: 985633)
+[PASS] test_logo_emptyIsAllowedAndReturnsEmpty() (gas: 477549)
+[PASS] test_logo_gasCostOfStoringTheURI() (gas: 2035018)
+[PASS] test_logo_hasNoSetter() (gas: 56519)
+[PASS] test_logo_roundTripsThroughInitialize() (gas: 22188)
+[PASS] test_logo_selectorIsTheOneIndexersProbe() (gas: 22585)
+[PASS] test_m1_sellDebitsMoreThanTheApprovedAmount() (gas: 2406322)
+[PASS] test_maxSellThroughSwapRouter_paysZeroSellTax() (gas: 2344324)
+[PASS] test_minSwapBackTokens_isSupplyRelative() (gas: 10410)
+[PASS] test_noPauseBlacklistMintOrWalletChangeExists() (gas: 47281)
+[PASS] test_partialSell_stillPaysFullSurcharge() (gas: 2401484)
+[PASS] test_preGraduation_poolTransfersBlocked_walletTransfersAllowed() (gas: 1888471)
+[PASS] test_reduceTaxes_isDownOnly() (gas: 28441)
+[PASS] test_reduceTaxes_mayGoToZero() (gas: 66914)
+[PASS] test_reduceTaxes_onlyOwner() (gas: 13913)
+[PASS] test_renounce_leavesNoPrivilegedFunction() (gas: 17934)
+[PASS] test_revertingTracker_buysAndSellsStillSucceed() (gas: 2248799)
+[PASS] test_sell_taxMatrix() (gas: 5695003)
+[PASS] test_setMainPool_isOneShot() (gas: 857947)
+[PASS] test_setMainPool_onlyPortal() (gas: 1402702)
+[PASS] test_setMainPool_rejectsNonUsdcPair() (gas: 1404734)
+[PASS] test_swapBackFromInsideSwapCallback_reverts() (gas: 694214)
+[PASS] test_swapBack_beforeGraduationReverts() (gas: 582965)
+[PASS] test_swapBack_belowThresholdReverts() (gas: 102662)
+[PASS] test_swapBack_capsSizeAgainstPoolLiquidityAndStillDrains() (gas: 1915112)
+[PASS] test_swapBack_dispatchesImmediatelyToCapTheJitPrize() (gas: 191991)
+[PASS] test_swapBack_fillFloorAcceptsANormalFill() (gas: 192881)
+[PASS] test_swapBack_fillFloorRejectsABadFill() (gas: 178138)
+[PASS] test_swapBack_forwardsStrandedNative() (gas: 189460)
+[PASS] test_swapBack_isNonReentrant() (gas: 574337)
+[PASS] test_swapBack_minOutCannotLoosenTheFillFloor() (gas: 178329)
+[PASS] test_swapBack_minOutRevertsWhenProceedsFallShort() (gas: 290824)
+[PASS] test_swapBack_paysBountyAndForwardsTheRest() (gas: 215740)
+[PASS] test_swapBack_proceedsAreExactlyOneE12Multiples() (gas: 188285)
+[PASS] test_swapBack_rejectsAPartialFill() (gas: 177838)
+[PASS] test_swapBack_sizedCallEscapesAConcentratedPosition() (gas: 315219)
+[PASS] test_swapBack_sizedCallStillRequiresTheThreshold() (gas: 102905)
+[PASS] test_swapBack_survivesARevertingDispatch() (gas: 194614)
+[PASS] test_swapBack_unpayableBountyIsForwardedNotReverted() (gas: 273569)
+[PASS] test_swapBack_worksWhenTheTokenIsToken1() (gas: 2010783)
+[PASS] test_swapBack_zeroSizeReverts() (gas: 102653)
+[PASS] test_swapCallback_rejectsUnexpectedCaller() (gas: 22568)
+[PASS] test_syncPool_isPushedToTheTrackerAtLaunch() (gas: 7679)
+[PASS] test_taxExpiry_zeroesBothRatesForever() (gas: 1949272)
+[PASS] test_trackerReenteringSwapBack_cannotBreakTheTrade() (gas: 2381802)
+[PASS] test_trackerWithoutSyncPool_cannotFailTheLaunch() (gas: 1632534)
+[PASS] test_tracker_seesPostTransferBalances() (gas: 69855)
+[PASS] test_trigger_blocksBelowAndAllowsAtTheThreshold() (gas: 220569)
+[PASS] test_trigger_dustGuardFloorsAnAbsurdValuation() (gas: 111651)
+[PASS] test_trigger_firesAtTenDollarsOfValue() (gas: 25026)
+[PASS] test_trigger_hasNoControllerSurfaceLeft() (gas: 16975)
+[PASS] test_trigger_hasNoHysteresis() (gas: 287417)
+[PASS] test_trigger_returnsSentinelBeforeAPoolIsSet() (gas: 557856)
+[PASS] test_trigger_tokenAmountScalesInverselyWithPrice() (gas: 41250)
+[PASS] test_walletToWallet_isNeverTaxed() (gas: 5635009)
+Suite result: ok. 74 passed; 0 failed; 0 skipped; finished in 219.87ms (219.08ms CPU time)
+
+Ran 2 tests for test/unit/ArgusV4DevBuyLibraryCost.t.sol:ArgusV4DevBuyLibraryCostTest
+[PASS] test_delegatecallOverheadAcrossBothCallSites() (gas: 28734)
+[PASS] test_firstCallSiteAlone() (gas: 17193)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 144.42µs (41.00µs CPU time)
+
+Ran 65 tests for test/unit/ArgusTaxProcessor.t.sol:ArgusTaxProcessorTest
+[PASS] testFuzz_Conservation(uint96[6],bool) (runs: 512, μ: 993561, ~: 927877)
+[PASS] testFuzz_Intake_BucketsAlwaysSumToWhatArrived(uint96[6]) (runs: 512, μ: 207537, ~: 208798)
+[PASS] testFuzz_ProcessTax_CannotRevertAtAnyAmountOrConfig(uint128,bool) (runs: 512, μ: 250066, ~: 234660)
+[PASS] test_BurnSlice_ALowCallerBoundStillCannotLoosenTheFloor() (gas: 383297)
+[PASS] test_BurnSlice_BubblesASlippageFailureInsteadOfSwallowingIt() (gas: 385200)
+[PASS] test_BurnSlice_CallerBoundIsEnforcedOnTopOfTheSpotFloor() (gas: 455291)
+[PASS] test_BurnSlice_IsCappedByBothTheBucketAndPoolDepth() (gas: 392344)
+[PASS] test_BurnSlice_LeavesTheBooksBalanced() (gas: 393948)
+[PASS] test_BurnSlice_LetsACallerWalkTheBucketDown() (gas: 392405)
+[PASS] test_BurnSlice_RevertsWhenThereIsNothingToBurn() (gas: 215796)
+[PASS] test_BurnSlice_ZeroBoundDoesNotDisableTheSpotFloor() (gas: 385259)
+[PASS] test_Burn_APoolThatRevertsDoesNotTakeDispatchDown() (gas: 422043)
+[PASS] test_Burn_AcceptsAFillJustInsideTheFloor() (gas: 431483)
+[PASS] test_Burn_AmountTooSmallToSwapIsRetained() (gas: 421457)
+[PASS] test_Burn_BuysAndSendsStraightToDead() (gas: 431945)
+[PASS] test_Burn_CapKeysOffTheInputTokenReserveInBothOrderings() (gas: 4040876)
+[PASS] test_Burn_ClampIsANoOpOnADeepPool() (gas: 430394)
+[PASS] test_Burn_ExecuteBurnIsSelfOnly() (gas: 11276)
+[PASS] test_Burn_PortalPathIsAnExplicitStub() (gas: 16782)
+[PASS] test_Burn_PreGraduationIsRetainedNotReverted() (gas: 450464)
+[PASS] test_Burn_RetainsTheSub1e12Remainder() (gas: 467359)
+[PASS] test_Burn_RevertsWhenThePoolHasNoLiquidity() (gas: 404749)
+[PASS] test_Burn_SlippageFloorRejectsASandwichedFill() (gas: 458844)
+[PASS] test_Burn_ThinPoolIsSpentInSlicesInsteadOfDeadlocking() (gas: 460121)
+[PASS] test_Burn_ThinPoolKeepsMakingProgressEveryDispatch() (gas: 580044)
+[PASS] test_Burn_WorksWithUsdcAsToken1() (gas: 431624)
+[PASS] test_Callback_RejectsADeltaThatWouldPayNothing() (gas: 196135)
+[PASS] test_Callback_RejectsAStranger() (gas: 194776)
+[PASS] test_ClaimTo_CannotSendParkedFundsIntoTheProcessorItself() (gas: 444960)
+[PASS] test_ClaimTo_CannotTouchAnotherAccountsParkedFunds() (gas: 496550)
+[PASS] test_ClaimTo_DoesNotChangeWhereFutureTaxIsSent() (gas: 564670)
+[PASS] test_ClaimTo_RescuesAParkedPayoutForABlocklistedDestination() (gas: 443248)
+[PASS] test_ClaimTo_RevertsOnTheZeroDestination() (gas: 418821)
+[PASS] test_ClaimTo_RevertsWithNothingParked() (gas: 40397)
+[PASS] test_Claim_ParkedThenClaimedByAnExpensiveWallet() (gas: 550560)
+[PASS] test_Claim_ReentrancyIsBlocked() (gas: 673941)
+[PASS] test_Claim_RevertsWhenNothingIsParked() (gas: 37816)
+[PASS] test_Claim_RevertsWhenTheRecipientStillCannotBePaid() (gas: 428324)
+[PASS] test_Dispatch_CreatorFailureParksAndTheRestStillGoOut() (gas: 422902)
+[PASS] test_Dispatch_CreditArrivingMidDispatchIsDeferredNotDestroyed() (gas: 618169)
+[PASS] test_Dispatch_EmptyCallEmitsNoEvent() (gas: 443324)
+[PASS] test_Dispatch_EveryDestinationFailingStillDoesNotRevert() (gas: 532755)
+[PASS] test_Dispatch_ImmediatelyAfterADrainIsSafe() (gas: 443961)
+[PASS] test_Dispatch_IsPermissionless() (gas: 248621)
+[PASS] test_Dispatch_OnEmptyBucketsIsANoOpNotARevert() (gas: 44173)
+[PASS] test_Dispatch_PaysEveryDestination() (gas: 446956)
+[PASS] test_Dispatch_ReentrancyFromTheDividendPushIsBlocked() (gas: 503253)
+[PASS] test_Dispatch_RetriesTheDividendPushOnTheNextCall() (gas: 516543)
+[PASS] test_Dispatch_StillGetsTheSpotFloorWithNoCallerBound() (gas: 452525)
+[PASS] test_Initialize_AllowsZeroCreatorWalletWhenCreatorBpsIsZero() (gas: 127271)
+[PASS] test_Initialize_RejectsAnAbsurdProtocolFee() (gas: 62077)
+[PASS] test_Initialize_RevertsOnReuse() (gas: 23116)
+[PASS] test_Initialize_RevertsOnZeroAddress() (gas: 59978)
+[PASS] test_Initialize_RevertsWhenAllocationDoesNotSum() (gas: 62742)
+[PASS] test_Initialize_RevertsWithoutACreatorWallet() (gas: 60990)
+[PASS] test_Initialize_StoresConfig() (gas: 33118)
+[PASS] test_Intake_BondingCurveEntryPointSplitsIdentically() (gas: 135933)
+[PASS] test_Intake_SkimsTheFeeOffTheTopThenSplits() (gas: 137398)
+[PASS] test_Intake_ZeroBpsBucketStaysExactlyZero() (gas: 215080)
+[PASS] test_Intake_ZeroValueIsANoOp() (gas: 24112)
+[PASS] test_ParkedCreator_AccruesAcrossManyDispatches() (gas: 886195)
+[PASS] test_ParkedCreator_CannotClaimTheSameBalanceTwice() (gas: 438062)
+[PASS] test_ParkedCreator_ClaimIsPermissionlessButPaysOnlyTheOwner() (gas: 438028)
+[PASS] test_ParkedCreator_DoesNotStallAnyOtherDestination() (gas: 524310)
+[PASS] test_ProcessTax_DoesNotRevertOnAnUninitializedClone() (gas: 114087)
+Suite result: ok. 65 passed; 0 failed; 0 skipped; finished in 239.97ms (244.20ms CPU time)
+
+Ran 14 tests for test/unit/ArgusV4HookedLocker.t.sol:HookedLockerBindTest
+[PASS] test_B0_theFixtureAddressesReallyCarryTheMasksTheTestAssumes() (gas: 483)
+[PASS] test_B10_onlyThePortalMayBind() (gas: 131412)
+[PASS] test_B11_zeroArgumentsAreRefused() (gas: 141508)
+[PASS] test_B12_collectBeforeBindIsRefused() (gas: 42244)
+[PASS] test_B13_theImplementationIsPermanentlyUninitializable() (gas: 13191)
+[PASS] test_B1_theHappyPathBinds() (gas: 171759)
+[PASS] test_B2_theREVERSEDOrderingBindsToo() (gas: 169375)
+[PASS] test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead() (gas: 312553)
+[PASS] test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused() (gas: 141319)
+[PASS] test_B5_anUNHOOKEDPositionIsRefused() (gas: 121469)
+[PASS] test_B6_aPositionThisLockerDoesNotOwnIsRefused() (gas: 138246)
+[PASS] test_B7_aPairThatIsNotTokenAndQuoteIsRefused_bothOrders() (gas: 164740)
+[PASS] test_B8_anEMPTYPositionIsRefused() (gas: 123929)
+[PASS] test_B9_bindingTwiceIsRefused() (gas: 172481)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 435.33µs (243.87µs CPU time)
+
+Ran 5 tests for test/unit/RemediateNatspec.t.sol:RemediateNatspec
+[PASS] test_R1_theDeparturesAreFiveAndTheHeaderSaysFive() (gas: 1044144)
+[PASS] test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence() (gas: 404129)
+[PASS] test_R3_theTrackerCitesNoLineNumberAtAll() (gas: 13630597)
+[PASS] test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker() (gas: 133546560)
+[PASS] test_R5_control_bothCitationDetectorsFireOnAPlantedCitation() (gas: 63842)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 371.86ms (371.74ms CPU time)
+
+Ran 14 tests for test/unit/ArgusV4Portal.t.sol:ArgusV4PortalUnitTest
+[PASS] test_U1_fdvEnvelopeAcrossSupply() (gas: 5077827)
+[PASS] test_U1_fdvEnvelopeAcrossTheWholeReachableRange() (gas: 15939774)
+[PASS] test_U2_alignmentIsExactAndNeverNegates() (gas: 741869491)
+[PASS] test_U2_liquidityOverflowBoundaryIsMappedNotAssumed() (gas: 1232726)
+[PASS] test_U2_theMulDivPanicIsUnreachableFromLaunchsOwnBounds() (gas: 36733190)
+[PASS] test_U2_theTwoOrientationsAreMirrorImages() (gas: 162102)
+[PASS] test_U2b_thePortalsLiquidityCastRevertsRatherThanTruncating() (gas: 5399618)
+[PASS] test_U2b_thePortalsOwnAlignmentRoundsToNearest() (gas: 9913223)
+[PASS] test_U3_externalSurfaceIsExactlyThis() (gas: 15908910)
+[PASS] test_U3_noEscapeHatchByAnyName() (gas: 18169485)
+[PASS] test_U3_valueOnlyEntersThroughLaunch() (gas: 5195276)
+[PASS] test_U4_constructorRefusesAMismatchedStateView() (gas: 5355358)
+[PASS] test_U4_constructorRefusesAnOversizedLockerShare() (gas: 5249596)
+[PASS] test_U4_theHookIsZeroAndTheFeeIsStatic() (gas: 5193800)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 357.94ms (424.57ms CPU time)
+
+Ran 39 tests for test/unit/ArgusFeeLocker.t.sol:ArgusFeeLockerTest
+[PASS] testFuzz_splitIsExactAndLossless(uint96,uint16) (runs: 512, μ: 463719, ~: 468855)
+[PASS] testFuzz_splitIsExactAndLossless_reversedOrdering(uint96,uint16) (runs: 512, μ: 463872, ~: 469008)
+[PASS] test_abiHasNoFallbackAndOnlyTheExpectedFunctionCount() (gas: 43387201)
+[PASS] test_bindPosition_isOneShot() (gas: 372496)
+[PASS] test_bindPosition_onlyPortal() (gas: 295104)
+[PASS] test_bindPosition_recordsOrdering_quoteIsToken0() (gas: 348954)
+[PASS] test_bindPosition_recordsOrdering_quoteIsToken1() (gas: 347790)
+[PASS] test_bindPosition_rejectsAPairWithoutTheQuoteAsset() (gas: 300706)
+[PASS] test_bindPosition_rejectsATokenThatIsNotInThePair() (gas: 300781)
+[PASS] test_bindPosition_rejectsIdZero() (gas: 175582)
+[PASS] test_bindPosition_rejectsPoolThatDisagreesWithThePosition() (gas: 315750)
+[PASS] test_bindPosition_rejectsPositionTheLockerDoesNotOwn() (gas: 296071)
+[PASS] test_claim_cannotBeDoneTwice() (gas: 789076)
+[PASS] test_claim_cannotReenterCollect() (gas: 861696)
+[PASS] test_claim_paysOnlyTheCaller() (gas: 800663)
+[PASS] test_claim_revertsWithNothingParked() (gas: 375386)
+[PASS] test_collect_allToTreasury_andAllToCreator() (gas: 719513)
+[PASS] test_collect_neverSpendsParkedFunds() (gas: 822889)
+[PASS] test_collect_parksAGasHungryTreasury_thenClaimSucceeds() (gas: 1136038)
+[PASS] test_collect_parksARefusingCreator_andPaysTheTreasuryAnyway() (gas: 792792)
+[PASS] test_collect_quoteOnly_burnsNothing() (gas: 470679)
+[PASS] test_collect_revertsBeforeBind() (gas: 195188)
+[PASS] test_collect_splitsQuoteAndBurnsToken_quoteIsToken0() (gas: 536676)
+[PASS] test_collect_splitsQuoteAndBurnsToken_quoteIsToken1() (gas: 536728)
+[PASS] test_collect_survivesABurnThatReturnsFalse() (gas: 545829)
+[PASS] test_collect_survivesABurnThatReverts() (gas: 537793)
+[PASS] test_collect_tokenOnly_paysNobody() (gas: 449382)
+[PASS] test_collect_withNothingAccrued_doesNotRevert() (gas: 387697)
+[PASS] test_externalSurfaceIsExactlyAsIntended() (gas: 2398835)
+[PASS] test_initialize_implementationIsLocked() (gas: 17372)
+[PASS] test_initialize_isOneShot() (gas: 171684)
+[PASS] test_initialize_rejectsShareOverOneHundredPercent() (gas: 79184)
+[PASS] test_initialize_rejectsZeroAddresses() (gas: 132614)
+[PASS] test_initialize_setsPortalToTheCaller() (gas: 175454)
+[PASS] test_noEscapeHatchByAnyName() (gas: 2710417)
+[PASS] test_onERC721Received_acceptsAFreshMintBeforeBinding() (gas: 196783)
+[PASS] test_onERC721Received_afterBindingAcceptsOnlyTheBoundId() (gas: 377881)
+[PASS] test_onERC721Received_rejectsAStrangersPositionBeforeBinding() (gas: 201360)
+[PASS] test_onERC721Received_rejectsAnythingButThePositionManager() (gas: 173981)
+Suite result: ok. 39 passed; 0 failed; 0 skipped; finished in 425.90ms (423.56ms CPU time)
+
+Ran 4 tests for test/unit/SpikeV4SaltMining.t.sol:SpikeV4SaltMiningTest
+[PASS] test_Q4_controls_minerActuallyDiscriminates() (gas: 1669992)
+[PASS] test_Q4_costIsIndependentOfThePermissionSet() (gas: 18546593)
+[PASS] test_Q4_meanTriesOverTwentyRuns() (gas: 297245880)
+[PASS] test_Q4_mineTaxHookSalt() (gas: 3381967)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 327.86ms (331.57ms CPU time)
+
+Ran 43 tests for test/unit/ArgusV4FeeLocker.t.sol:ArgusV4FeeLockerTest
+[PASS] testFuzz_splitIsExactAndLossless(uint96,uint16) (runs: 512, μ: 642061, ~: 647323)
+[PASS] testFuzz_splitIsExactAndLossless_reversedOrdering(uint96,uint16) (runs: 512, μ: 642208, ~: 647470)
+[PASS] test_aBurnThatReturnsFalseDoesNotBrickTheQuotePayout() (gas: 718410)
+[PASS] test_aBurnThatRevertsDoesNotBrickTheQuotePayout() (gas: 737161)
+[PASS] test_aGasBurningRecipientCannotDictateTheCrankGasLimit() (gas: 1073402)
+[PASS] test_aPaidPayeeIsLeftWithNoClaimAndTheLockerStaysSolvent() (gas: 657462)
+[PASS] test_aReentrantClaimantDrawsItsParkAndNoMore() (gas: 1390913)
+[PASS] test_aReentrantRecipientCannotReEnterCollect() (gas: 996673)
+[PASS] test_aRefusingRecipientParksAndDoesNotBrickTheOtherParty() (gas: 967038)
+[PASS] test_abiHasNoFallbackNoReceiveAndOnlyTheExpectedFunctionCount() (gas: 93197453)
+[PASS] test_appendedCalldataIsInertOnBothZeroArgumentEntries() (gas: 2006530)
+[PASS] test_bindEmitsThePoolIdRatherThanStoringAPoolAddress() (gas: 299100)
+[PASS] test_bindIsOneShot() (gas: 391744)
+[PASS] test_bindIsPortalOnly() (gas: 267506)
+[PASS] test_bindReadsTheOrderingOutOfThePositionsOwnPoolKey() (gas: 488842)
+[PASS] test_bindRefusesAHookedPool() (gas: 465377)
+[PASS] test_bindRejectsAPairThatIsNotTokenAndUsdc_bothOrderings() (gas: 608387)
+[PASS] test_bindRejectsAPositionThisLockerDoesNotHold() (gas: 270538)
+[PASS] test_bindRejectsAnEmptyPosition() (gas: 254203)
+[PASS] test_bindRejectsZeroArguments() (gas: 176987)
+[PASS] test_claimPaysOnlyTheCaller() (gas: 977153)
+[PASS] test_claimRevertsWithNothingParked() (gas: 332137)
+[PASS] test_collectDistributesThisCallsProceedsAndNotTheBalance() (gas: 1021250)
+[PASS] test_collectEncodesTheReversedOrderingToo() (gas: 694833)
+[PASS] test_collectRevertsBeforeAnythingIsBound() (gas: 202840)
+[PASS] test_collectSendsDecreaseZeroThenTakePairToItself() (gas: 709119)
+[PASS] test_collectSplitsTheQuoteAndBurnsTheTokenSide() (gas: 706089)
+[PASS] test_collectWithNothingAccruedSucceeds() (gas: 563940)
+[PASS] test_everyUnitThatLeavesReachesOneOfTheThreeLegitimateSinks() (gas: 5374662)
+[PASS] test_externalSurfaceIsExactlyAsIntended() (gas: 2995042)
+[PASS] test_initializeIsOneShot() (gas: 171771)
+[PASS] test_initializeRejectsAShareAbove10000() (gas: 79206)
+[PASS] test_initializeRejectsEveryZeroAddress() (gas: 215364)
+[PASS] test_initializeStoresEverythingAndSetsPortalToTheCaller() (gas: 175715)
+[PASS] test_neitherShapeAcceptsAPlainValueSend() (gas: 349046)
+[PASS] test_noEntryPointIsPayableAndTheMutabilitiesAreFrozen() (gas: 76686009)
+[PASS] test_noEscapeHatchByAnyName() (gas: 3408754)
+[PASS] test_theBurnPathSurvivesARevertingTransferButNotARevertingBalanceOf() (gas: 1141975)
+[PASS] test_theImplementationItselfCanNeverBeInitialized() (gas: 17373)
+[PASS] test_theReviewedBodyIsPinnedByItsRuntimeCodehash() (gas: 8066804)
+[PASS] test_theStateChangersRefuseAValueCarryingCall() (gas: 577617)
+[PASS] test_theTokenLegIsReportedAsADeltaAndNotAsTheBalance() (gas: 664077)
+[PASS] test_theZeroLiquidityIsUnreachableAsAParameter() (gas: 649633)
+Suite result: ok. 43 passed; 0 failed; 0 skipped; finished in 680.13ms (1.04s CPU time)
+
+Ran 12 tests for test/unit/ArgusMoneyPathProbe.t.sol:ArgusMoneyPathProbe
+[PASS] test_locker_blocklistedCreatorCanNeverRecoverItsFees() (gas: 2169276)
+[PASS] test_locker_hasNoClaimToWhileTheTrackerDoes() (gas: 1875608)
+[PASS] test_setShareCost_firstHolderWithSupplyResolve() (gas: 1209971)
+[PASS] test_setShareCost_firstTimeHolder() (gas: 73584)
+[PASS] test_setShareCost_phantomSharePathWorstCase() (gas: 235351)
+[PASS] test_shareDesync_cannotBeStarvedOnASell() (gas: 259028553)
+[PASS] test_shareDesync_cannotBeStarvedWalletToWallet() (gas: 264943544)
+[PASS] test_shareDesync_doesNotBreakTrackerSolvency() (gas: 281877)
+[PASS] test_shareDesync_isReachableFromAChosenGasLimit() (gas: 281509)
+[PASS] test_shareDesync_windowIsWide() (gas: 26060804)
+[PASS] test_shareDesync_windowWithoutCooling() (gas: 76546322)
+[PASS] test_swapBack_dispatchCannotBeSuppressedByTheCaller() (gas: 89453483)
+Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 1.43s (799.54ms CPU time)
+
+Ran 6 tests for test/unit/ArgusVerifyMoneyPath.t.sol:ArgusVerifyMoneyPath
+[PASS] test_bound_sellNotStarvable_oneGasSteps() (gas: 679645215)
+[PASS] test_bound_walletToWalletNotStarvable_oneGasSteps() (gas: 703846684)
+[PASS] test_estimateGas_landsInsideTheDesyncBand() (gas: 47701201)
+[PASS] test_estimateGas_walletToWallet_recipientShareCredited() (gas: 22022337)
+[PASS] test_phantomShareIsHealableByAnyoneWithDust() (gas: 443231)
+[PASS] test_setShareCannotExceedTheGasCap() (gas: 757522)
+Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 1.56s (2.51s CPU time)
+
+Ran 4 tests for test/unit/AuditV4LaunchToken.t.sol:AuditSolvency
+[PASS] invariant_accountingMatchesTheRealBalance() (runs: 256, calls: 128000, reverts: 0)
+
+╭---------------+---------------+-------+---------+----------╮
+| Contract      | Selector      | Calls | Reverts | Discards |
++============================================================+
+| SolvencyActor | doBlock       | 14187 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doClaim       | 14274 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDeposit     | 14345 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDistribute  | 14373 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doFlush       | 14247 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doSyncDeposit | 14276 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doTransfer    | 14325 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWarp        | 13960 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWithdraw    | 14013 | 0       | 0        |
+╰---------------+---------------+-------+---------+----------╯
+
+[PASS] invariant_depositsAreConserved() (runs: 256, calls: 128000, reverts: 0)
+
+╭---------------+---------------+-------+---------+----------╮
+| Contract      | Selector      | Calls | Reverts | Discards |
++============================================================+
+| SolvencyActor | doBlock       | 14187 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doClaim       | 14274 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDeposit     | 14345 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDistribute  | 14373 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doFlush       | 14247 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doSyncDeposit | 14276 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doTransfer    | 14325 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWarp        | 13960 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWithdraw    | 14013 | 0       | 0        |
+╰---------------+---------------+-------+---------+----------╯
+
+[PASS] invariant_noOverclaim() (runs: 256, calls: 128000, reverts: 0)
+
+╭---------------+---------------+-------+---------+----------╮
+| Contract      | Selector      | Calls | Reverts | Discards |
++============================================================+
+| SolvencyActor | doBlock       | 14187 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doClaim       | 14274 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDeposit     | 14345 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDistribute  | 14373 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doFlush       | 14247 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doSyncDeposit | 14276 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doTransfer    | 14325 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWarp        | 13960 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWithdraw    | 14013 | 0       | 0        |
+╰---------------+---------------+-------+---------+----------╯
+
+[PASS] invariant_totalSharesIsTheSumOfShares() (runs: 256, calls: 128000, reverts: 0)
+
+╭---------------+---------------+-------+---------+----------╮
+| Contract      | Selector      | Calls | Reverts | Discards |
++============================================================+
+| SolvencyActor | doBlock       | 14187 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doClaim       | 14274 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDeposit     | 14345 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doDistribute  | 14373 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doFlush       | 14247 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doSyncDeposit | 14276 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doTransfer    | 14325 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWarp        | 13960 | 0       | 0        |
+|---------------+---------------+-------+---------+----------|
+| SolvencyActor | doWithdraw    | 14013 | 0       | 0        |
+╰---------------+---------------+-------+---------+----------╯
+
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 10.38s (32.01s CPU time)
+
+Ran 1 test for test/unit/ArgusV4FeeLocker.t.sol:ArgusV4FeeLockerSolvencyInvariant
+[PASS] invariant_parkedClaimsAreAlwaysBacked() (runs: 256, calls: 128000, reverts: 0)
+
+╭-----------------+------------------+-------+---------+----------╮
+| Contract        | Selector         | Calls | Reverts | Discards |
++=================================================================+
+| SolvencyHandler | accrueAndCollect | 42693 | 0       | 0        |
+|-----------------+------------------+-------+---------+----------|
+| SolvencyHandler | claimAs          | 42492 | 0       | 0        |
+|-----------------+------------------+-------+---------+----------|
+| SolvencyHandler | setModes         | 42815 | 0       | 0        |
+╰-----------------+------------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 11.18s (11.18s CPU time)
+
+Ran 41 test suites in 11.36s (27.81s CPU time): 579 tests passed, 0 failed, 0 skipped (579 total tests)

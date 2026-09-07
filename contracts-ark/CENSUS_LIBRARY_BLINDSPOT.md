@@ -466,6 +466,13 @@ EXIT 0
 Outputs: `make-verify-clean-checkout-af9fa26.txt`,
 `make-prove-clean-checkout-af9fa26.txt`.
 
+Re-run at `02f7fa5` (this branch head, which edits a `Makefile` COMMENT and so
+could in principle have broken the census prover, since that prover now parses
+its pins out of this file): `make verify` exit 0 with the same
+14 / 7 / 161 / 43 / 0 and 579 tests, and `prove-ordering-census.mjs` 11/11
+reporting `pins read from ./Makefile: --expect-contracts 14 --expect-libraries
+7`. Output: `make-verify-clean-checkout-02f7fa5.txt`.
+
 **`make prove` did not exit 0 before this change** — the census prover was
 0/7, so the target failed. It exits 0 now.
 
