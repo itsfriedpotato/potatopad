@@ -15,7 +15,7 @@ import {ArcPrecompiles, MockToken} from "../utils/Fixtures.sol";
 import {ArgusV4LaunchConfig} from "../../src/ArgusV4LaunchConfig.sol";
 import {ArgusV4LaunchToken} from "../../src/ArgusV4LaunchToken.sol";
 import {ArgusV4RewardTracker} from "../../src/ArgusV4RewardTracker.sol";
-import {ArgusV4HookedPortalHarness} from "../utils/ArgusV4HookedPortalHarness.sol";
+import {ArgusV4HookedDevBuyHarness} from "../utils/ArgusV4HookedPortalHarness.sol";
 import {HostileV4Venue, PointedStateView} from "../utils/HostileV4Venue.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -62,7 +62,7 @@ abstract contract HookedHostileVenueBase is ArcPoolFixture {
     ///      is only ever carried through the payload on this path.
     address internal constant HOOK = address(0x4444);
 
-    ArgusV4HookedPortalHarness internal portal;
+    ArgusV4HookedDevBuyHarness internal portal;
     HostileV4Venue internal venue;
     MockToken internal token;
     address internal treasury = address(0x7EA5);
@@ -88,7 +88,7 @@ abstract contract HookedHostileVenueBase is ArcPoolFixture {
         token.transfer(address(venue), SUPPLY);
         fundNative18(address(venue), 1_000e18);
 
-        portal = new ArgusV4HookedPortalHarness(
+        portal = new ArgusV4HookedDevBuyHarness(
             IV4PoolManager(address(venue)),
             IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
             IV4StateView(address(new PointedStateView(address(venue)))),
@@ -115,7 +115,7 @@ abstract contract HookedHostileVenueBase is ArcPoolFixture {
             devBuyMaxBpsForSetUp()
         );
 
-        vm.label(address(portal), "ArgusV4HookedPortalHarness");
+        vm.label(address(portal), "ArgusV4HookedDevBuyHarness");
         vm.label(address(venue), "HostileV4Venue");
         vm.label(Arc.USDC, "USDC(0x3600)");
     }
@@ -274,5 +274,68 @@ contract HookedDevBuySignTest is HookedHostileVenueBase {
     function test_V4_control_bothSignsRightAndTheBuyCompletes() public {
         _buy();
         assertEq(token.balanceOf(creator), TOKENS_OUT, "the honest buy did not complete");
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        THE REFUND THAT COULD NOT BE DELIVERED
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @notice A creator that cannot be paid back.
+/// @dev No `receive`, no `fallback`. Holds the token fine, since that leg is an
+///      ERC-20 transfer, and refuses only the native refund. The frozen line's
+///      `RefusingCreator` calls a TWO-argument `devBuy` and so does not fit the
+///      hooked signature; this is the same double with the hook carried.
+contract HookedRefusingCreator {
+    function buy(address harness, address token, address hook, uint256 supply, uint256 value)
+        external
+    {
+        (bool ok, bytes memory ret) = harness.call{value: value}(
+            abi.encodeWithSignature("devBuy(address,address,uint256)", token, hook, supply)
+        );
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 0x20), mload(ret))
+            }
+        }
+    }
+}
+
+/// @notice The same creator, able to be paid back. The CONTROL for the one above.
+contract HookedAcceptingCreator is HookedRefusingCreator {
+    receive() external payable {}
+}
+
+contract HookedDevBuyRefundTest is HookedHostileVenueBase {
+    function setUp() public {
+        setUpHostileVenue();
+        // HALF THE OFFER IS SPENT, so there is a real refund to deliver. At the
+        // default scale the venue charges exactly the offer and the refund
+        // branch is never entered at all - which is precisely how this guard
+        // stayed unreached.
+        venue.setQuoteScale(5_000);
+    }
+
+    /// AN UNDELIVERABLE REFUND IS A REFUSAL, NOT A SHRUG. Swallowing it would
+    /// strand the unspent quote in a Portal with no function to move it.
+    function test_V5_aCreatorWhoCannotBePaidBackIsRefused() public {
+        HookedRefusingCreator c = new HookedRefusingCreator();
+        fundNative18(address(c), OFFER_NATIVE18);
+
+        vm.expectRevert(ArgusV4HookedPortal.RefundFailed.selector);
+        c.buy(address(portal), address(token), HOOK, SUPPLY, OFFER_NATIVE18);
+    }
+
+    /// CONTROL. The same shape with a `receive`, so the refusal above is the
+    /// refund failing rather than anything else on the path, and the refund is
+    /// asserted to have actually arrived.
+    function test_V5_control_aCreatorWhoCanBePaidBackGetsTheChange() public {
+        HookedAcceptingCreator c = new HookedAcceptingCreator();
+        fundNative18(address(c), OFFER_NATIVE18);
+
+        c.buy(address(portal), address(token), HOOK, SUPPLY, OFFER_NATIVE18);
+
+        assertEq(token.balanceOf(address(c)), TOKENS_OUT, "the buy did not complete");
+        assertEq(address(c).balance, OFFER_NATIVE18 / 2, "the unspent half was not refunded");
     }
 }
