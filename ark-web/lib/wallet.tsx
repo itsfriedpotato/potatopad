@@ -39,6 +39,7 @@ import {
   type WalletChoice,
 } from "@/lib/providers";
 import {ensureArc, publicClient, walletClient} from "@/lib/swap";
+import {track} from "@/components/Analytics";
 
 export type Wallet = {
   /// The wallet the user picked, or null. Its `provider` is what every write
@@ -187,6 +188,13 @@ export function WalletProvider({children}: {children: React.ReactNode}) {
       setChosen(w);
       setHasWallet(true);
       rememberRdns(w.rdns);
+      // WHICH wallet, never WHOSE. The rdns names the extension (io.rabby,
+      // io.metamask) and is the one thing worth knowing here - it says what to
+      // test against. The ADDRESS is deliberately not sent: it is a durable
+      // pseudonymous identifier on a public chain, and joining it to a
+      // behaviour stream in a third party is exactly the link a visitor has not
+      // agreed to.
+      track("wallet_connected", {wallet: w.rdns});
       setAccount(addr);
       try {
         setChainId(await wc.getChainId());

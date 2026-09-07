@@ -3,6 +3,9 @@ import {Geist, Inter} from "next/font/google";
 import "./globals.css";
 import {Nav} from "@/components/Nav";
 import {RiskGate} from "@/components/RiskGate";
+import Script from "next/script";
+
+import {Analytics, GA_ID} from "@/components/Analytics";
 import {WalletProvider} from "@/lib/wallet";
 
 /// THE DISPLAY FACE IS A SANS NOW. It was Playfair Display, a book serif, and
@@ -146,6 +149,31 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
             <RiskGate />
           </WalletProvider>
         </div>
+
+        {/* Google Analytics, the same property the other Argus front end
+            reports into.
+
+            `afterInteractive` rather than `beforeInteractive`: nothing on the
+            page waits on the tag, and loading it earlier would put a
+            third-party request ahead of the first paint on a site whose first
+            screen is a board of live prices.
+
+            🔴 `send_page_view: false` IS LOAD-BEARING. <Analytics /> sends
+            page_view itself on every route change, because this is an SPA and
+            the tag's automatic event fires only on the first load. Leaving the
+            automatic one on as well would double-count the landing page against
+            every other page on the site. */}
+        <Script
+          src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
+          strategy="afterInteractive"
+        />
+        <Script id="ga-init" strategy="afterInteractive">
+          {`window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', '${GA_ID}', {send_page_view: false});`}
+        </Script>
+        <Analytics />
       </body>
     </html>
   );

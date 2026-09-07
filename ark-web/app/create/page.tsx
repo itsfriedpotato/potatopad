@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import {useRouter} from "next/navigation";
+
+import {track, usdBucket} from "@/components/Analytics";
 import {useCallback, useEffect, useId, useRef, useState} from "react";
 import {
   BaseError,
@@ -1138,6 +1140,13 @@ export default function CreatePage() {
     if (blocked || busy || !image) return;
 
     setTxHash(null);
+    // The other end of the funnel. Started minus completed minus failed is the
+    // number of people who walked away mid-flow, which no on-chain data shows.
+    track("launch_started", {
+      buy_tax_bps: buyTaxBps,
+      sell_tax_bps: sellTaxBps,
+      dev_buy: (devBuyNative18 ?? 0n) > 0n,
+    });
     setPhase({kind: "busy", step: "Preparing"});
 
     try {
@@ -1400,9 +1409,32 @@ export default function CreatePage() {
       // the only thing holding the transaction hash - the token page knows
       // the token, not the transaction that made it.
       setPhase({kind: "done", token: launched});
+      // The shape of what people actually launch, and it is the single most
+      // useful event on the site: which allocation, what taxes, whether the
+      // creator opened with a buy. Token address is public and identifies an
+      // asset; the dev buy is bucketed because an exact figure beside a
+      // timestamp narrows a trade to one wallet on a public chain.
+      track("launch_completed", {
+        token: launched,
+        buy_tax_bps: buyTaxBps,
+        sell_tax_bps: sellTaxBps,
+        creator_bps: creatorBps,
+        burn_bps: burnBps,
+        dividend_bps: dividendBps,
+        liquidity_bps: liquidityBps,
+        dev_buy: (devBuyNative18 ?? 0n) > 0n,
+        dev_buy_bucket: usdBucket(Number((devBuyNative18 ?? 0n) / 1_000_000_000_000n) / 1_000_000),
+      });
       router.push(`/token/${launched}`);
     } catch (err) {
-      setPhase({kind: "error", message: launchErrorMessage(err)});
+      const message = launchErrorMessage(err);
+      // WHY launches fail is the question this answers, and it is the one the
+      // funnel cannot: a drop-off between started and completed says nothing
+      // about whether the wallet was rejected, the chain refused the params, or
+      // we shipped a bad encoding. The message is ours - launchErrorMessage
+      // maps to a fixed set of strings - so no wallet or user text reaches GA.
+      track("launch_failed", {reason: message.slice(0, 100)});
+      setPhase({kind: "error", message});
     }
   };
 

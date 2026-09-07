@@ -26,6 +26,7 @@ import {
 } from "@/lib/swap";
 import {readableError, showAdaptive, showHeld} from "@/lib/swapText";
 import {useWallet} from "@/lib/wallet";
+import {track, usdBucket} from "@/components/Analytics";
 import {
   AmountField,
   Chip,
@@ -452,6 +453,17 @@ export function TradePanel({
       }
 
       setAmount("");
+      // Which tokens get traded, which way, and roughly how big. Token address
+      // is public and names an asset, not a person. The size is BUCKETED: an
+      // exact figure beside a timestamp narrows a trade to one wallet on a
+      // public chain, and the distribution is the useful part anyway.
+      // `confirmed` separates a trade we saw land from one we merely sent.
+      track("trade", {
+        token,
+        side,
+        amount_bucket: usdBucket(Number(amount) || 0),
+        confirmed: Boolean(receipt),
+      });
       setDone(
         receipt
           ? `Traded. You received about ${receivedText}.`
