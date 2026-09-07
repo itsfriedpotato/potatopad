@@ -77,6 +77,19 @@ say "             which sells the tax accumulator; that one is keeper-entrypoint
 # letting node report a bare ENOENT.
 [ -f "$KEEPER" ] || fatal "no $KEEPER under $(pwd). Run this from contracts-ark/ (or set WorkingDirectory)."
 
+# Every option is a variable, and the command line is built here rather than
+# forwarded, which is what makes `--send` unsmuggleable. That means an argument
+# typed into a start command would be DISCARDED, so say so instead of ignoring
+# it: a field that reads `... --holders` and does nothing is the same silence
+# this whole entrypoint exists to remove.
+if [ "$#" -gt 0 ]; then
+  fatal "this entrypoint takes no arguments, and got: $*
+       Every option is a FEE_KEEPER_ variable so that --send cannot arrive as
+       data. See contracts-ark/FEE_KEEPER_HOSTING.md §3 for the full list.
+       Refusing rather than discarding them, because a start command that reads
+       as configured and is not is exactly what this program exists to avoid."
+fi
+
 # ---------------------------------------------------------------------------
 # THE ENDPOINT
 # ---------------------------------------------------------------------------
@@ -109,6 +122,13 @@ if [ -n "${ARC_KEEPER_PADS_JSON:-}" ]; then
       const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
       if (!Array.isArray(j.deployers) || j.deployers.length === 0) {
         throw new Error("`deployers` must be a non-empty array; it is the root of trust");
+      }
+      // `pads` MAY be empty - it is only a cache - but it must be present:
+      // keeper.mjs reads `seed.pads.length` when it prints the seed, with no
+      // guard, so an omitted key is a stack trace at exit 1 rather than a
+      // refusal that names the field.
+      if (!Array.isArray(j.pads)) {
+        throw new Error("`pads` must be an array; it may be empty, but it must be there");
       }
       process.stderr.write(`  seed       REPLACED from ARC_KEEPER_PADS_JSON: ${j.deployers.length} deployer(s), ${(j.pads || []).length} cached pad(s)\n`);
     ' /tmp/pads.candidate.json; then

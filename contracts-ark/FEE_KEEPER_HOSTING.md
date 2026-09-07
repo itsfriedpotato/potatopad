@@ -116,9 +116,18 @@ changes with a variable edit and a restart.
 ```
 
 The override is **validated before it replaces anything**: a document that is not
-JSON, or whose `deployers` is missing or empty, is a refusal to start rather than
-a quiet fall back to the baked-in seed. Falling back would be the silent omission
-above, reintroduced by a typo.
+JSON, whose `deployers` is missing or empty, or whose `pads` is not an array, is a
+refusal to start rather than a quiet fall back to the baked-in seed. Falling back
+would be the silent omission above, reintroduced by a typo. `pads` may be `[]`,
+because it is only a cache, but it has to be present: the keeper reads its length
+when it prints the seed and an omitted key is a stack trace rather than a message.
+
+⚠ **`chainId` is not checked against the chain the endpoint actually serves.**
+The keeper prints it in its header and nothing compares it to anything, here or
+in `keeper.mjs`, so a wrong `ARC_RPC_URL` is a keeper confidently walking the
+wrong chain's nonces. There is no guard for this and none is added here, because
+a check the tool does not itself make is its own trap; **the endpoint is the
+thing to get right.**
 
 **Afterwards**, when a run says a pad `is LIVE and was NOT in the seed list`, that
 is the nonce walk working. Add it to `pads` so the next cold start is cheap, and
@@ -230,6 +239,12 @@ reason not to take it late.
 There is deliberately **no variable that is passed through to the tool as raw
 flags.** Every tuning value above is validated as digits before it becomes an
 argument, so `--send` cannot arrive as data through a value like `100 --send`.
+
+For the same reason **the entrypoint takes no arguments of its own and refuses if
+given any.** `/app/fee-keeper-entrypoint.sh --holders` in a start command would
+otherwise be discarded in silence, and a field that reads as configured while
+doing nothing is the failure this program exists to remove. Use
+`FEE_KEEPER_HOLDERS=1`.
 
 ---
 
