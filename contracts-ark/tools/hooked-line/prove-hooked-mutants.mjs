@@ -1,0 +1,312 @@
+#!/usr/bin/env node
+// EVERY GUARD ON THE HOOKED LINE, SHOWN RED FIRST.
+//
+// A test that has never been red is not a test. Each case below applies a
+// transient mutation to a guard, runs the suite, and asserts that the named
+// tests FAIL - and that at least one of them fails on the assertion that names
+// the property, not on an unrelated one and not by reverting somewhere else. It
+// also asserts the tests that MUST NOT move stay green in the same run, which is
+// what makes each red a statement about the mutation rather than about a broken
+// tree.
+//
+// ---------------------------------------------------------------------------
+// RESTORE SAFETY IS BUILT BEFORE THE FIRST MUTANT, NOT AFTER THE FIRST LOSS.
+// ---------------------------------------------------------------------------
+// This program has twice lost work to a mutation left applied - once to a stale
+// /tmp backup, once to a crash. So the restore path here is defended five ways,
+// and each defends against a different failure:
+//
+//   1. BACKUPS SIT BESIDE THE FILE, never in /tmp. A backup in a temp directory
+//      is one reboot or one cleanup job away from being the only copy of the
+//      original that no longer exists.
+//   2. A STALE `.mutbak` ANYWHERE IN THE MUTABLE TREE IS A HARD REFUSAL before
+//      any case runs. A leaked backup means a previous run did not restore, and
+//      continuing would compare a mutant against a mutant.
+//   3. THE UNDO IS DEFINED BEFORE THE FIRST EDIT and runs if an edit fails
+//      part-way. An anchor that stops matching must not leave the tree dirty.
+//   4. PROCESS-LEVEL TRAPS. `exit`, SIGINT, SIGTERM and an uncaught exception
+//      all run the same restore. This is the one the crash cost us: a harness
+//      that only restores on the happy path restores exactly when it did not
+//      need to.
+//   5. VERIFIED, NOT ASSUMED. Every file's sha256 is recorded before anything is
+//      touched and re-checked after every case AND at exit; the final check also
+//      asks git whether any tracked file is modified. A restore that silently did
+//      not happen is the failure mode being defended against, so it is measured
+//      rather than trusted.
+//
+// DO NOT RUN ANYTHING ELSE AGAINST THIS TREE WHILE IT IS RUNNING.
+import {execFileSync} from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const HOOK = "src/ArgusV4TaxHook.sol";
+const SPLITTER = "src/ArgusV4HookedSplitter.sol";
+const LOCKER = "src/ArgusV4HookedLocker.sol";
+const PORTAL = "src/ArgusV4HookedPortal.sol";
+
+const MUTABLE = [HOOK, SPLITTER, LOCKER, PORTAL];
+const SWEEP_DIRS = ["src", "test/unit", "test/fork"];
+
+const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+const short = (h) => h.slice(0, 16);
+
+// -- 2. stale-backup sweep, before anything -----------------------------------
+for (const dir of SWEEP_DIRS) {
+  if (!fs.existsSync(dir)) continue;
+  for (const f of fs.readdirSync(dir)) {
+    if (f.endsWith(".mutbak")) {
+      console.error(`\n*** STALE BACKUP ${path.join(dir, f)} - a previous run did not restore.`);
+      console.error(`*** Compare it against the working file, then delete it. Refusing to run.\n`);
+      process.exit(3);
+    }
+  }
+}
+
+// -- 5. pristine record --------------------------------------------------------
+const pristine = new Map(MUTABLE.map((p) => [p, sha(p)]));
+
+// -- 4. process-level traps ----------------------------------------------------
+// One restore function, reachable from every way this process can end.
+let liveUndo = null;
+function emergencyRestore(why) {
+  if (liveUndo) {
+    console.error(`\n*** ${why} WITH A MUTANT APPLIED - restoring.`);
+    try { liveUndo(); } catch (e) { console.error(`*** RESTORE FAILED: ${e.message}`); }
+    liveUndo = null;
+  }
+  // Belt and braces: any `.mutbak` still on disk is put back regardless of
+  // whether `liveUndo` knew about it.
+  for (const dir of SWEEP_DIRS) {
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith(".mutbak")) continue;
+      const bak = path.join(dir, f);
+      const orig = bak.slice(0, -".mutbak".length);
+      console.error(`*** sweeping ${bak} -> ${orig}`);
+      fs.copyFileSync(bak, orig);
+      fs.unlinkSync(bak);
+    }
+  }
+}
+process.on("SIGINT", () => { emergencyRestore("TRAP=SIGINT INTERRUPTED"); process.exit(130); });
+process.on("SIGTERM", () => { emergencyRestore("TRAP=SIGTERM TERMINATED"); process.exit(143); });
+process.on("uncaughtException", (e) => {
+  emergencyRestore(`TRAP=uncaughtException ${e && e.message}`);
+  console.error(e);
+  process.exit(1);
+});
+process.on("exit", () => emergencyRestore("TRAP=exit EXITING"));
+
+// ONE BACKUP PER FILE, NOT ONE PER EDIT. A case with two edits to the SAME
+// source used to refuse itself: the second edit found the first edit's own
+// `.mutbak` on disk and treated it as a leak from an earlier run. The refusal
+// is right - a stale backup IS a leak - and the bug was counting edits where
+// files were meant. Found by MS12, which is the first two-edit-one-file case in
+// the set; the guard it proves was reported as an anchor failure until this was
+// fixed, which is an instrument defect wearing a code defect's error message.
+function apply(edits) {
+  const backups = [];
+  const seen = new Set();
+  for (const [p] of edits) {
+    const bak = p + ".mutbak";
+    if (seen.has(p)) continue;
+    if (fs.existsSync(bak)) throw new Error(`REFUSING: ${bak} exists`);
+    fs.copyFileSync(p, bak);
+    backups.push([p, bak]);
+    seen.add(p);
+  }
+  // -- 3. undo defined BEFORE the first edit ----------------------------------
+  const undo = () => {
+    for (const [p, bak] of backups) {
+      if (fs.existsSync(bak)) { fs.copyFileSync(bak, p); fs.unlinkSync(bak); }
+    }
+  };
+  try {
+    for (const [p, from, to] of edits) {
+      const s = fs.readFileSync(p, "utf8");
+      const n = s.split(from).length - 1;
+      if (n !== 1) throw new Error(`MUTANT NOT APPLIED to ${p}: anchor matched ${n} times, expected 1`);
+      fs.writeFileSync(p, s.replace(from, to));
+    }
+  } catch (e) { undo(); throw e; }
+  return undo;
+}
+
+// 🔴 THE MUTANTS COMPILE SOMEWHERE ELSE. I-1, found by BOTH independent audits.
+//
+// `foundry.toml` sets no `paths.artifacts` and no `cache_path`, and this script
+// used to invoke `forge test` with no `--out` either - so every mutation compiled
+// into the SAME `out/` and `cache/` that the ordinary suite reads. Measured, in
+// both directions:
+//
+//   artifact BEFORE                     96911a9e9291ba48
+//   mutation applied, forge build       6964df1b8f46af15
+//   source restored (git status clean)  6964df1b8f46af15   <- poisoned, invisible
+//   next plain `forge build`            96911a9e9291ba48   <- self-healed
+//
+// SO THE WINDOW IS REAL AND IT IS ALSO BOUNDED, AND BOTH AUDITS SAID THE
+// ORIGINAL FRAMING WAS TOO STRONG. Foundry keys its cache on source CONTENT
+// HASH, so the very next compile of that file rewrites the artifact: `forge
+// build` dissents, not only a failing test. The one tool here that reads `out/`
+// WITHOUT compiling - the ordering census - already runs `forge build --ast
+// --force` first and was never exposed. Nothing was ever measured wrong because
+// of it. It is a hazard, not a blocker.
+//
+// It is still two lines, so it is closed rather than documented: this run gets
+// its own artifact and cache directories, and a killed run can leave nothing
+// behind that anything else reads.
+const MUT_ENV = {
+  ...process.env,
+  FOUNDRY_OUT: "out-mutants",
+  FOUNDRY_CACHE_PATH: "cache-mutants",
+};
+
+function runTests(matchContract, matchTest) {
+  const args = ["test", "--match-contract", matchContract, "--threads", "1", "-vv"];
+  if (matchTest) args.push("--match-test", matchTest);
+  try {
+    const out = execFileSync("forge", args, {
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      env: MUT_ENV,
+    });
+    return {failed: false, out};
+  } catch (e) {
+    return {failed: true, out: (e.stdout || "") + (e.stderr || "")};
+  }
+}
+
+// A COMPILE FAILURE IS NOT A DEAD MUTANT. A mutation that does not compile
+// proves nothing about the test - it proves the mutation was malformed. The old
+// harness in this repo counted `forge` exiting non-zero as red; that is exactly
+// the instrument defect this file exists to avoid, so it is checked for by name.
+function isCompileFailure(out) {
+  return /Compiler run failed|Error \(\d+\):|Stack too deep/.test(out);
+}
+
+function verifyPristine(label) {
+  let ok = true;
+  for (const [p, h] of pristine) {
+    const now = sha(p);
+    if (now !== h) {
+      console.error(`*** ${label}: ${p} DID NOT RESTORE (${short(h)} -> ${short(now)})`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+// ---------------------------------------------------------------------------
+// SELF-TEST: PROVE THE RESTORE PATH BEFORE TRUSTING IT.
+// ---------------------------------------------------------------------------
+// The five defences above are claims until something demonstrates them. These
+// modes apply a REAL mutation to a REAL file and then end the process the two
+// ways that have actually cost this program work - an uncaught exception and a
+// signal - so `prove-restore-safety.sh` can check the file came back. A restore
+// path that has never been exercised is the same kind of instrument as a test
+// that has never been red.
+const selfTest = (process.argv.find((a) => a.startsWith("--self-test=")) || "").split("=")[1];
+if (selfTest) {
+  const undo = apply([[HOOK,
+    "        if (taxBps == 0) return (this.afterSwap.selector, 0);",
+    "        if (taxBps == 99999) return (this.afterSwap.selector, 0);"]]);
+  liveUndo = undo;
+  if (sha(HOOK) === pristine.get(HOOK)) {
+    console.error("SELF-TEST BROKEN: the mutation did not change the file.");
+    process.exit(4);
+  }
+  console.log(`self-test ${selfTest}: mutation applied, ${HOOK} is now ${short(sha(HOOK))}`);
+  if (selfTest === "crash") throw new Error("deliberate crash with a mutant applied");
+  if (selfTest === "signal") {
+    // The signal is delivered asynchronously, so the process has to reach the
+    // event loop for the handler to run. Without this timer the script falls
+    // through to `process.exit`, the `exit` trap restores, and the run would
+    // report the SIGINT path proven when SIGINT never ran it - the exact shape
+    // of instrument defect this harness exists to catch.
+    process.kill(process.pid, "SIGINT");
+    setTimeout(() => { console.error("SELF-TEST BROKEN: SIGINT never arrived."); process.exit(5); }, 5000);
+    await new Promise(() => {});
+  }
+  if (selfTest === "exit") process.exit(7);
+  console.error(`unknown self-test mode ${selfTest}`);
+  process.exit(4);
+}
+
+const CASES = JSON.parse(fs.readFileSync(new URL("./mutants.json", import.meta.url), "utf8"));
+
+console.log(`hooked-line mutation prover: ${CASES.length} cases`);
+for (const [p, h] of pristine) console.log(`  pristine ${p} ${short(h)}`);
+console.log("");
+
+let failures = 0;
+for (const c of CASES) {
+  process.stdout.write(`[${c.id}] ${c.why}\n`);
+  let undo;
+  try {
+    undo = apply(c.edits.map((e) => [e[0], e[1], e[2]]));
+  } catch (e) {
+    console.error(`  ANCHOR FAILED: ${e.message}`);
+    failures++;
+    continue;
+  }
+  liveUndo = undo;
+
+  const r = runTests(c.contract, c.matchTest || null);
+
+  liveUndo = null;
+  undo();
+
+  if (!verifyPristine(c.id)) { failures++; continue; }
+
+  if (isCompileFailure(r.out)) {
+    console.error(`  DID NOT COMPILE - the mutant is malformed, not the test weak.`);
+    console.error(r.out.split("\n").filter((l) => /Error|-->/.test(l)).slice(0, 6).join("\n"));
+    failures++;
+    continue;
+  }
+
+  let bad = [];
+  for (const t of c.mustFail) {
+    if (!new RegExp(`\\[FAIL[^\\]]*\\][^\\n]*${t}\\b`).test(r.out)) bad.push(`${t} did not fail`);
+  }
+  for (const t of c.mustPass || []) {
+    if (!new RegExp(`\\[PASS\\][^\\n]*${t}\\b`).test(r.out)) bad.push(`${t} did not stay green`);
+  }
+  // RED FOR THE RIGHT REASON. At least one of the named messages has to appear,
+  // or the test failed for a reason that has nothing to do with the property.
+  if (c.mustSay && c.mustSay.length) {
+    if (!c.mustSay.some((m) => r.out.includes(m))) {
+      bad.push(`none of the expected assertion messages appeared`);
+    }
+  }
+
+  if (bad.length) {
+    console.error(`  WEAK: ${bad.join("; ")}`);
+    failures++;
+  } else {
+    console.log(`  ok - ${c.mustFail.length} red, ${(c.mustPass || []).length} held green\n`);
+  }
+}
+
+if (!verifyPristine("FINAL")) failures++;
+
+// The last word is git's, not this script's. A file restored to different bytes
+// that happen to hash the same is not a thing, but a file this harness never
+// knew about being modified is - and only git can see that.
+try {
+  const dirty = execFileSync("git", ["status", "--porcelain", "--", "src", "test", "tools"],
+    {encoding: "utf8"}).split("\n").filter((l) => l.trim() && !l.startsWith("??"));
+  if (dirty.length) {
+    console.error(`\n*** FINAL: git reports tracked files modified:\n${dirty.join("\n")}`);
+    failures++;
+  } else {
+    console.log("FINAL: git reports no tracked file modified.");
+  }
+} catch (e) {
+  console.error(`*** FINAL: could not ask git (${e.message})`);
+  failures++;
+}
+
+console.log(`\n${CASES.length - failures}/${CASES.length} cases proved the guard.`);
+process.exit(failures ? 1 : 0);

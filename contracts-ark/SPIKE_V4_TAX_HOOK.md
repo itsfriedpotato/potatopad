@@ -565,7 +565,7 @@ afterSwapReturnDelta` = **`0x00CC`**.
 [PASS] test_Q4_meanTriesOverTwentyRuns()
   Q4 runs                 : 20
   Q4 mean tries           : 13206
-  Q4 worst-case tries     : 57198
+  Q4 worst-case tries     : 57198      <- SAMPLE MAX OF 20 DRAWS, NOT A BOUND. See the correction below.
   Q4 total wall-clock ms  : 167
   Q4 ms per run (mean)    : 8
   Q4 theoretical mean     : 16384
@@ -578,6 +578,47 @@ afterSwapReturnDelta` = **`0x00CC`**.
 **A single sample of a geometric variable is not a cost estimate**, which is why the headline is
 the 20-run mean (13,206, against a theoretical 16,384) rather than the lucky 5,825 of the first
 draw. Worst case across 20 runs was 57,198 tries — still milliseconds.
+
+> ### 🔴 CORRECTION (remediation round, F-9): **57,198 IS NOT A CEILING, AND A FRONT END MUST NOT USE IT AS ONE.**
+>
+> The line above says "worst case across 20 runs was 57,198". That is true and it is a **sample
+> maximum of twenty draws**, not a bound — and the paragraph it sits in makes exactly the right
+> argument about the *mean* and then leaves the *maximum* to be misread. It has been.
+>
+> **The independent audit of `ArgusV4HookedPortal` drew 48 samples and measured 114,482 — twice
+> this number.** A sample maximum grows with the sample size; it does not converge to anything.
+> The arithmetic says the same thing more sharply: for a geometric variable with `p = 2**-14`, the
+> **expected** maximum of 20 draws is `(ln 20 + γ)/-ln(1-p) ≈ 58,537`. So **57,198 is not an
+> unlucky outlier at all — it is almost exactly the typical maximum of twenty draws.** Reading it
+> as a worst case reads a mid-point as an upper bound.
+>
+> **What it costs to believe it:** `P(X > 57,198) = (1-2**-14)**57198 = 3.05%`. A front end that
+> gives up after 57,198 tries **abandons about one launch in every thirty-three** — and the
+> creator sees a launch button that silently does nothing.
+>
+> **THE CEILING A FRONT END SHOULD USE IS ABOUT 151,000 TRIES.** Derived, not sampled:
+> `n = ln(miss rate) / ln(1 - 2**-14)`.
+>
+> | miss rate | ceiling (tries) |
+> |---|---|
+> | 1 in 10 | 37,724 |
+> | 1 in 100 | 75,449 |
+> | 1 in 1,000 | 113,173 |
+> | **1 in 10,000** | **150,898** |
+> | 1 in 100,000 | 188,622 |
+> | 1 in 1,000,000 | 226,346 |
+>
+> **150,898 rounds to 151,000 and is still milliseconds** — the search is keccak in a loop, and
+> §6's own measurement is ~8 ms for a mean-length run, so a ceiling nine times the mean is tens of
+> milliseconds. There is no reason to pick a tight one.
+>
+> **Two things this correction does NOT change.** (1) The distribution is unaffected by *which*
+> permissions are wanted — `validateHookPermissions` compares all fourteen flags with `!=`, so
+> every permission set is 1 in 2^14, and §6 proves that separately. The numbers above therefore
+> apply to the shipped hook's `0x2044` even though this section was measured against `0x00CC`.
+> (2) The failure mode at the ceiling is honest whatever the ceiling is: there is no fallback
+> anywhere, a front end that gives up simply does not submit a transaction, and a wrong salt that
+> IS submitted reverts. No path produces a pool with no tax.
 
 Controls: the miner must find a `0x0000` target (it does, 3,260 tries) and a mined address must
 **not** match a different target — otherwise the match test is vacuous and every number above is
