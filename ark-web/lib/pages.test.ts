@@ -714,10 +714,18 @@ test("/tokens prices the top row by value, so a 1e12 slip cannot pass", async (t
 
   // Columns are read by position, so a reorder must fail here with a message
   // that says so rather than silently comparing the cap against the liquidity.
+  //
+  // 🔴 PINNED WHOLE, NOT `slice(0, 5)`, AND THAT IS THE FIX RATHER THAN THE
+  // WORDING. This expected ["#", "Token", "Price", "Market cap", "Liquidity"]
+  // as the first five. Two columns, `24h` and `Last 24h`, were later INSERTED
+  // between Price and Market cap. The slice saw that and went red, correctly,
+  // but a window that stops before the columns the cell reads below use is not
+  // much of a guard. Pinning every header means a column added ANYWHERE fails
+  // here, which is what the message already claims this line does.
   const headers = (html.match(/<th\b[\s\S]*?<\/th>/gi) ?? []).map(visible);
   assert.deepEqual(
-    headers.slice(0, 5),
-    ["#", "Token", "Price", "Market cap", "Liquidity"],
+    headers,
+    ["#", "Token", "Price", "24h", "Last 24h", "Market cap", "Liquidity", "24h volume"],
     "the /tokens columns moved; the cell indices below are now pointing at the wrong figures",
   );
 
@@ -735,8 +743,8 @@ test("/tokens prices the top row by value, so a 1e12 slip cannot pass", async (t
   // both sides moved together. Mutating formatTokenPrice's scale by 100x and
   // formatCompactUsd's by 10x each left this test GREEN.
   assertPrice(cells![2], BigInt(top.priceUsdc6X18), `${top.symbol} price on /tokens`);
-  assertUsd(cells![3], BigInt(top.marketCapUsdc6), `${top.symbol} market cap on /tokens`);
-  assertUsd(cells![4], BigInt(top.liquidityUsdc6), `${top.symbol} liquidity on /tokens`);
+  assertUsd(cells![5], BigInt(top.marketCapUsdc6), `${top.symbol} market cap on /tokens`);
+  assertUsd(cells![6], BigInt(top.liquidityUsdc6), `${top.symbol} liquidity on /tokens`);
 });
 
 /* ---------------- 5. pagination states the total, not implies it ----------- */
@@ -1004,7 +1012,7 @@ test("a path that does not exist 404s and says so", async (t: TestContext) => {
   const {status, html} = await get("/no-such-page-at-all-xyz");
   const v = visible(html);
   assert.equal(status, 404);
-  assert.match(v, /You missed the boat/);
+  assert.match(v, /Nothing here to watch/);
   // The escape routes are the only load-bearing part of a 404.
   const hrefs = urlAttributes(html);
   assert.ok(hrefs.includes("/"), "the 404 offers no way back to the board");

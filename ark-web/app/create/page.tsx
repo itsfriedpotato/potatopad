@@ -944,14 +944,14 @@ export default function CreatePage() {
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         {/* 1 ---------------------------------------------------------- */}
-        <Section title="Token basics">
+        <Section>
           <div className="grid gap-5 sm:grid-cols-[1fr_180px]">
             <Field label="Name">
               <input
                 type="text"
                 value={form.name}
                 onChange={(e) => set("name", e.target.value)}
-                placeholder="Token name"
+                placeholder="Arcadia"
                 maxLength={32}
                 className={inputClass}
               />
@@ -964,7 +964,7 @@ export default function CreatePage() {
                 // shouted everywhere the site renders them, and a ticker
                 // containing a space is not a ticker.
                 onChange={(e) => set("ticker", e.target.value.toUpperCase().replace(/\s/g, ""))}
-                placeholder="SYMBOL"
+                placeholder="ARCADIA"
                 maxLength={10}
                 className={`${inputClass} font-display text-[17px] tracking-[0.04em]`}
               />
@@ -988,9 +988,8 @@ export default function CreatePage() {
               // grid it sits in.
               className={`${inputClass} resize-y leading-relaxed`}
             />
-            <p className="mt-1.5 flex justify-between text-[11px] text-muted">
-              <span>Optional. Shown on the token page.</span>
-              <span className="tabular-nums">{form.description.length}/280</span>
+            <p className="mt-1.5 text-right text-[11px] tabular-nums text-muted">
+              {form.description.length}/280
             </p>
           </Field>
 
@@ -1087,8 +1086,7 @@ export default function CreatePage() {
                 irreversible thing on this screen and at the tail of a paragraph
                 it reads as filler. */}
             <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-              Square, 400px or larger. PNG, JPG, GIF or WebP. Written into the token
-              at launch and cannot be changed afterwards.
+              Square, 400px or larger. PNG, JPG, GIF or WebP.
             </p>
           </Field>
 
@@ -1126,7 +1124,7 @@ export default function CreatePage() {
                 inputMode="url"
                 value={form.website}
                 onChange={(e) => set("website", e.target.value.trim())}
-                placeholder="https://"
+                placeholder="https://arcadia.com"
                 maxLength={100}
                 className={inputClass}
               />
@@ -1138,7 +1136,7 @@ export default function CreatePage() {
                 // Accepts @handle, a bare handle, or a full URL; normalising is
                 // left to submit so the field never fights the person typing.
                 onChange={(e) => set("x", e.target.value.trim())}
-                placeholder="x.com/"
+                placeholder="x.com/arcadia"
                 maxLength={100}
                 className={inputClass}
               />
@@ -1148,7 +1146,7 @@ export default function CreatePage() {
                 type="text"
                 value={form.telegram}
                 onChange={(e) => set("telegram", e.target.value.trim())}
-                placeholder="t.me/"
+                placeholder="t.me/arcadia"
                 maxLength={100}
                 className={inputClass}
               />
@@ -1610,10 +1608,16 @@ const ghostBtn =
 /// A REAL stepper would have to track which section the reader is in and say so,
 /// which is worth building for a long multi-page flow and is not what this is.
 /// Three headings on one page do not need a map.
-function Section({title, children}: {title: string; children: React.ReactNode}) {
+/// `title` is OPTIONAL, and the first card on /create has none. A heading earns
+/// its line by telling a reader something the fields below do not, and "Token
+/// basics" over a name and a ticker does not. The cards that follow still carry
+/// one, because "Tax (Fees)" is a claim about what the numbers under it mean.
+function Section({title, children}: {title?: string; children: React.ReactNode}) {
   return (
     <section className="rounded-card border border-line bg-card px-6 py-6">
-      <h2 className="mb-5 font-display text-[21px] leading-none text-bone">{title}</h2>
+      {title && (
+        <h2 className="mb-5 font-display text-[21px] leading-none text-bone">{title}</h2>
+      )}
       {children}
     </section>
   );
