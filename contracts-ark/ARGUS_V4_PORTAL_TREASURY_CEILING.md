@@ -129,12 +129,25 @@ launch has already decided never to fund. Measured on this fork, same launch sha
 
 | | transfer gas |
 |---|---|
-| with the stranded tracker | **13,702** |
-| without one | **4,184** |
-| **surcharge, paid forever** | **9,518 (3.3×)** |
+| with the stranded tracker | ~~**13,702**~~ |
+| without one | ~~**4,184**~~ |
+| **surcharge, paid forever** | ~~**9,518 (3.3×)**~~ |
 
-There is no setter for `rewardTracker` and no upgrade path on either contract, so it is permanent
-from the moment `launch()` returns.
+🔴 **WITHDRAWN, and struck out rather than deleted so the record stands.** `VERIFY_V4_PORTAL_TREASURY_CEILING.md`
+V-1 refutes this table and the instrument that produced it was never committed. Reproduced since against the
+committed rig, `test/fork/MeasureStaleConfigCost.t.sol` at commit `19190da`: with its `vm.cool` calls removed
+that rig prints 13,616 / 4,097 for a surcharge of 9,519, which is this table to within about ninety gas, so
+what was measured here was a repeat transfer between the same two parties inside one transaction, finding both
+balance slots already dirty. No standalone transfer is ever in that state, and the comment's word "warm" should
+have been "dirty". With `vm.cool` in place the same rig prints a surcharge of 29,519 under forge 1.5.1 against
+the 37,919 its own document records, so the standalone figure moves with the toolchain as well as with the
+transaction shape. The figures have therefore been removed from `ArgusV4HookedPortal.sol` and from
+`AuditV4HookedPortal.t.sol` rather than replaced: the claim that survives measurement is that a stranded
+tracker costs strictly more on every transfer, forever, and anyone who needs a number should take it from the
+committed rig.
+
+The qualitative half is unaffected and is what earns the bytes. There is no setter for `rewardTracker` and no
+upgrade path on either contract, so it is permanent from the moment `launch()` returns.
 
 ### Red first, then green
 

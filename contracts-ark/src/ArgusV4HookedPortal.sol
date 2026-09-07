@@ -694,8 +694,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         ) revert InvalidConfig();
 
         // 🔴 F-11. AND THE MIRROR, WHICH THE FIRST REMEDIATION LEFT OPEN. A
-        // LAUNCH THAT CLONES A TRACKER IT HAS JUST GUARANTEED WILL NEVER BE
-        // FUNDED IS ALSO REFUSED.
+        // LAUNCH THAT CLONES A TRACKER THE SPLITTER WILL NEVER FUND IS ALSO
+        // REFUSED.
         //
         // The check above refuses `dividendBps != 0` against no tracker. The
         // reverse sailed through: `dividendBps == 0` against a token that DID
@@ -703,30 +703,47 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // whose token and whose splitter disagree about whether this launch pays
         // holders, and only one of them was being caught.
         //
-        // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, by TWO paths,
-        // before this line existed:
+        // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, and it is ONE
+        // condition rather than two: `configOf[creator].mode != NONE` at launch
+        // time. {ArgusV4LaunchToken-_wireRewards} is the only writer of
+        // `rewardTracker` and it reads the registry ALONE - `dividendBps` never
+        // reaches the token, the frozen eight-argument seam having no slot for
+        // it. That single condition catches two POPULATIONS, and the second is
+        // the one worth naming:
         //
         //   A. THE STALE CONFIG. `ArgusV4LaunchConfig` PERSISTS by design - its
         //      own header says so: "a creator who launches twice and changes
         //      nothing gets the same reward mode both times." So a creator who
         //      launched once at `QUOTE` or `IN_KIND` and launches again at
         //      `dividendBps == 0`, touching nothing in between, lands here.
-        //   B. ONE TRANSACTION, NO PRIOR LAUNCH AT ALL. `dividendBps` never
-        //      reaches the token - the frozen eight-argument seam has no slot for
-        //      it, so {ArgusV4LaunchToken-_setupRewards} clones off the registry
-        //      mode ALONE. `setConfig(QUOTE)` then a FIRST launch at
-        //      `dividendBps == 0` reaches it too. The trap is therefore wider
-        //      than the stale-config framing that found it.
+        //   B. NO PRIOR LAUNCH AT ALL. `setConfig(QUOTE)` or
+        //      `setConfig(IN_KIND)`, either one, and then a FIRST launch at
+        //      `dividendBps == 0` reaches it just as well, both measured. A
+        //      creator needs no launch history to be caught by this line.
         //
         // AND THE STATE IS NOT INERT, WHICH IS WHAT EARNS THE BYTES. A cloned
         // tracker puts two gas-capped `setShare` calls into
         // {ArgusV4LaunchToken-_update}, so EVERY TRANSFER OF THE TOKEN PAYS FOR A
-        // REWARD STREAM THIS LAUNCH HAS ALREADY DECIDED NOT TO FUND. Measured on
-        // this fork, same launch shape, warm slots: 13,702 gas with the stranded
-        // tracker against 4,184 without - A 9,518-GAS SURCHARGE, 3.3x the base
-        // transfer, paid by every holder of the token forever. There is no setter
-        // for `rewardTracker` and no upgrade path on either contract, so it is
+        // REWARD STREAM THE SPLITTER WILL NEVER FUND, strictly more than the same
+        // transfer against a token that cloned none. There is no setter for
+        // `rewardTracker` and no upgrade path on either contract, so it is
         // permanent from the moment {launch} returns.
+        //
+        // NO GAS FIGURE IS QUOTED HERE, DELIBERATELY. The surcharge is fork gas,
+        // and the committed rig that measures it returns a different integer
+        // depending on how cold the tracker's slots are made before the reading,
+        // so no one digit is true of every transfer and none of them could be
+        // corrected once this source is verified. Measure it instead:
+        // `test/fork/MeasureStaleConfigCost.t.sol` at commit `19190da`.
+        //
+        // AND THE TRADE, STATED, BECAUSE IT IS A TRADE. `deposit()` and
+        // `syncDeposit()` on the tracker are permissionless, and `DEPLOY_V4.md`
+        // section 8.2 names them as THE funding model for this line, so a `QUOTE`
+        // tracker at `dividendBps == 0` is a working externally-funded rewards
+        // configuration and not a dead one. This check refuses it. A creator who
+        // wants that shape keeps it by launching at `dividendBps = 1`, one basis
+        // point, which is legal against the same tracker and is asserted by
+        // `test_F11c`.
         //
         // IT REVERTS RATHER THAN FOLDING, for the same reason the check above
         // does: nothing permanent exists yet, and the creator's remedy is the one

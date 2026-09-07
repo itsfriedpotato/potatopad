@@ -434,7 +434,7 @@ contract AuditHookedPortalSilenceTest is AuditBase {
     ///      treasury EXACTLY ZERO, in both currencies, forever, with no setter
     ///      anywhere to correct it.
     ///
-    ///      The bound is now `[1, 1000]`. RED-FIRST: against the pre-remediation
+    ///      The bound is now `[1, 3000]`. RED-FIRST: against the pre-remediation
     ///      constructor this `expectRevert` never fires.
     function test_F2_treasuryBpsZeroIsRefusedAtConstruction() public {
         (address ti, address li, address si) = _impls();
@@ -762,8 +762,8 @@ contract AuditHookedPortalDividendTest is AuditBase {
         );
     }
 
-    /// @notice F-11, THE MIRROR. A LAUNCH THAT CLONES A TRACKER IT HAS ALREADY
-    ///         DECIDED NOT TO FUND IS NOW REFUSED.
+    /// @notice F-11, THE MIRROR. A LAUNCH THAT CLONES A TRACKER THE SPLITTER
+    ///         WILL NEVER FUND IS NOW REFUSED.
     ///
     /// @dev PATH A - THE STALE CONFIG, which is the path that found it.
     ///      `ArgusV4LaunchConfig` PERSISTS by design; its own header says "a
@@ -776,11 +776,18 @@ contract AuditHookedPortalDividendTest is AuditBase {
     ///      WHAT THIS TEST MEASURED BEFORE THE FIX, AND IT PASSED GREEN: the
     ///      second launch returned a token, anchored `SUPPLY`, and carried a
     ///      cloned `rewardTracker` at a non-zero address while its splitter
-    ///      carried `dividendBps == 0`. The tracker could never be funded, and it
-    ///      is not inert - {ArgusV4LaunchToken-_update} calls `setShare` twice on
-    ///      every transfer, so on this fork the token cost 13,702 gas to transfer
-    ///      against 4,184 without one: a 9,518-gas surcharge on every holder,
-    ///      forever, for a dividend nobody would ever be paid.
+    ///      carried `dividendBps == 0`. The splitter would never fund that
+    ///      tracker, and it is not inert - {ArgusV4LaunchToken-_update} calls
+    ///      `setShare` twice on every transfer, so every holder pays, forever,
+    ///      for a dividend the splitter is not allocating.
+    ///
+    ///      NO GAS FIGURE IS QUOTED. The one that stood here measured a repeat
+    ///      transfer between the same two parties inside one transaction, whose
+    ///      balance slots are already dirty, which no standalone transfer ever
+    ///      is; and the standalone reading moves with how cold the rig makes the
+    ///      tracker's slots. `test/fork/MeasureStaleConfigCost.t.sol` at commit
+    ///      `19190da` is the committed instrument, and it is the place to take
+    ///      the number from.
     ///
     ///      RED-FIRST: against the pre-remediation source this `expectRevert`
     ///      never fires and `launch` returns an address.
