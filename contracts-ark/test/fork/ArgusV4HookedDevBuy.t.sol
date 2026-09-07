@@ -11,6 +11,7 @@ import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4LaunchToken} from "../../src/ArgusV4LaunchToken.sol";
 import {ArgusV4TaxHook} from "../../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
 import {ArcV4, PoolKey} from "../utils/ArcV4.sol";
 import {HookedLineBase, HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 
@@ -448,5 +449,29 @@ contract HookedDevBuyPriceCeilingTest is HookedDevBuyBase {
             "an ordinary buy was already near the ceiling, so D4 proves nothing"
         );
         assertEq(spent, 10e18, "an unbounded buy did not spend its whole offer");
+    }
+
+    /// @notice 🔴 THE BOUND THE TWO TESTS ABOVE USE IS THE ONE THE SWAP OBEYS.
+    ///
+    /// @dev Both of them read `portal.DEV_BUY_MAX_TICK_MOVE()` and compare the
+    ///      observed tick move against it, which makes the PUBLISHED number the
+    ///      instrument as well as the subject. That is fine only while the
+    ///      published number IS the enforced number, and for a while it was not:
+    ///      the Portal carried its own literal, the swap obeyed the library's,
+    ///      and raising the Portal's to 20,000 loosened D4's own bound rather
+    ///      than failing it. Green, in both tests above, with the published
+    ///      ceiling 44% wrong.
+    ///
+    ///      The Portal now defines its constant AS `ArgusV4DevBuy`'s, so this
+    ///      reads a DEPLOYED getter back against the constant the library
+    ///      actually enforces - the bytecode half of the same claim
+    ///      `HookedDevBuyTickCeilingTest` makes about the source, which is the
+    ///      half that runs with no RPC.
+    function test_D4_thePublishedCeilingIsTheEnforcedCeiling() public view {
+        assertEq(
+            int256(portal.DEV_BUY_MAX_TICK_MOVE()),
+            int256(ArgusV4DevBuy.DEV_BUY_MAX_TICK_MOVE),
+            "the deployed Portal publishes a tick ceiling ArgusV4DevBuy does not enforce: D4's own bound is wrong"
+        );
     }
 }

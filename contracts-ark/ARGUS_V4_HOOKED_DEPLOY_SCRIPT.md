@@ -177,6 +177,60 @@ them in the same run.
 immutable, and none has one deliberately: they are clone targets. If a future
 edit adds one, the script stops compiling, which is the right way to find out.
 
+### 🔴 The eleventh permanent value, and it is not a constructor argument
+
+**`ArgusV4DevBuy` is an external library reached by DELEGATECALL, so the code at
+its address runs with the Portal's storage, the Portal's balance, the Portal's
+`msg.sender` and the Portal's reentrancy slot.** The linker writes its address
+into the Portal's runtime as a `PUSH20` at each call site. No constructor takes
+it, no getter returns it, and until `P13` the ten-argument list above said
+nothing about it at all.
+
+**Measured, before the guard existed:** the full 73-test deploy rehearsal ran
+**green** under
+
+```bash
+--libraries src/libraries/ArgusV4DevBuy.sol:ArgusV4DevBuy:0x00000000000000000000000000000000DeaDBeef
+```
+
+and the control that the flag was not simply ignored is that the same decoy
+turned **27 of the 30 dev-buy tests red**. So the script would have accepted a
+Portal wired, permanently, to arbitrary code on its most dangerous path.
+
+`P13` is `_assertDevBuyLibrary(address(ArgusV4DevBuy))`, in the **preflight** —
+the last moment at which a wrong `--libraries` costs nothing, because a
+postflight fires when the Portal already exists and is already wired.
+
+**It is an identity check, not a length check**, for the same reason the four
+clone targets are: a wrong-but-*real* contract passes `code.length > 0`, and the
+failure that lets through is not "the dev buy does nothing", it is "an address
+somebody else chose executes inside the Portal". One wrinkle the clone targets do
+not have: **a public library rewrites its own first 21 bytes at deploy time.**
+The runtime begins `PUSH20 <its own address>` followed by the `ADDRESS EQ` guard
+that makes a plain CALL revert and a DELEGATECALL pass, and the compiler leaves
+those twenty bytes **zero** in `type(ArgusV4DevBuy).runtimeCode`. The guard
+splices the candidate's own address into the placeholder before hashing, which is
+stronger than skipping the prologue: it also requires the deployed guard to name
+the address it is deployed at, so a library relocated by a raw code copy fails.
+
+**What it does not catch, stated plainly.** It checks the address *this script* is
+linked against. It does not disassemble the deployed Portal and read the `PUSH20`
+back out. The two are equal because `forge` resolves every link reference in one
+build from one `--libraries` map and the Portal is created from creation code
+embedded in the script itself — a property of the linker, not something asserted.
+A Portal deployed by some other program is outside it. It also says nothing about
+whether the library's source is *correct*; `tools/v4-portal/mutate-hooked-devbuy.mjs`
+speaks to that.
+
+Both arms are in `test/unit/DeployHookedDevBuyLibrary.t.sol`, which is a **unit**
+file on purpose: `make verify` does not run fork tests, and a guard that only goes
+red where nobody looks is the same defect in a new place. `L1` accepts the real
+library; `L2` refuses the measured codeless decoy; `L3` refuses a real contract
+that is not this library; `L4` refuses the library's own bytes at another address;
+`L6`/`L7` drive the whole preflight to show the guard is **wired in** rather than
+merely present. `MP13` and `MP14` in `tools/v4-hooked-deploy/mutants.json` delete
+the call site and the identity half respectively.
+
 ---
 
 ## 3. 🔴 `treasuryBps`: the exact value, not the range
@@ -350,12 +404,23 @@ addresses, and concludes the wrong thing about a live deployment.
 
 ```
 hook creation code keccak256 (no constructor args)
-  0xb2af446399b157bafbd52085f73de82a8aba91a41966fb0a2a134d29c0d17125
+  0xc1d86d94708c4703c70654b7adfda55a51e8dca68d55c51aca8d43a0b63dc46a
 solc              0.8.24
 evm_version       cancun
 optimizer         true, runs=200
 bound to Portal   <the address this run deployed>
 ```
+
+🔴 **That hash has moved twice since this page was written and it will move
+again on any edit to `ArgusV4TaxHook`, comment-only edits included** — the CBOR
+metadata trailer hashes every source in the compilation unit. It was
+`0xb2af4463…` over 4,417 bytes here, and before that `0xeae11c89…` over 4,019.
+The value above is 4,899 bytes and is the one `test/HookCreationCodePin.t.sol`
+pins; `DEPLOYED.md`'s provenance block carries the same pair, and
+`test/fixtures/hook-salt-miner.json` carries salts mined against it. **Those
+four move together or not at all.** If a run prints something else, read
+`DEPLOYED.md` and the pin test before concluding anything about the deployment —
+this page is a build report and the pin test is the thing that goes red.
 
 Four independent things have to agree, and each check fails differently:
 
@@ -601,7 +666,9 @@ The deploy script's own runtime is **123,442 bytes**, far over EIP-170. That is
 expected and is how `DeployArgusV4.s.sol` already works: forge does not apply
 the contract size limit to a script, and a script is executed rather than
 deployed. It embeds the creation code of six contracts plus
-`type(ArgusV4TaxHook).creationCode` (4,417 B) for the provenance pin.
+`type(ArgusV4TaxHook).creationCode` (4,417 B at the time of this measurement,
+4,899 B now — see the note in §6) for the provenance pin, and, since the
+library guard below, `type(ArgusV4DevBuy).runtimeCode` as well.
 
 ### Fork parallelism
 

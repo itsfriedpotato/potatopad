@@ -255,7 +255,22 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      this bounds how far the buy may move the PRICE and stops the swap
     ///      instead, refunding the rest. A revert is the wrong instrument for a
     ///      creator who simply sent too much.
-    int24 public constant DEV_BUY_MAX_TICK_MOVE = 13_863;
+    ///
+    ///      🔴 READ OFF THE LIBRARY, NOT WRITTEN DOWN AGAIN, AND THAT IS A FIX
+    ///      RATHER THAN A TIDY-UP. This Portal does not enforce this bound - it
+    ///      does not even mention it outside this line. `ArgusV4DevBuy`
+    ///      `_priceLimit` does, under DELEGATECALL, from a constant of its own.
+    ///      While the two were separate literals this one was DECORATIVE:
+    ///      measured, raising it here to 20,000 left `HookedDevBuyPriceCeilingTest`
+    ///      green, and raising the library's copy instead turned it red. A
+    ///      published ceiling that is not the enforced ceiling is worse than no
+    ///      getter at all, because `DEPLOY_V4.md` tells an operator to read it.
+    ///
+    ///      A constant initialised from another constant is resolved by the
+    ///      compiler, so this is the same byte for byte as the literal it
+    ///      replaces - measured at +0 runtime bytes, which matters because this
+    ///      contract has 450 bytes of EIP-170 margin.
+    int24 public constant DEV_BUY_MAX_TICK_MOVE = ArgusV4DevBuy.DEV_BUY_MAX_TICK_MOVE;
 
     /// @dev Domain separator for the splitter's deterministic salt, so a
     ///      creator's splitter salt can never collide with their token salt.
