@@ -775,6 +775,59 @@ priced at, 6 decimals. There is no bond FDV and no milestone, so this is the onl
 valuation the Portal keeps. If your launch cards show "launched at $X", this is
 where X comes from.
 
+### 8.8 🔴 WHO SIGNS THE LAUNCH BECOMES THE CREATOR — and a contract that cannot receive native loses every fee it earns
+
+**The Portal does not ask who the creator is. It takes `msg.sender`.**
+`ArgusV4Portal._deployParts:618-622` initializes the locker with
+`(treasury, msg.sender, lockerTreasuryBps)` and `_record:911` stores
+`creator: msg.sender`; `V4LaunchParams` has four fields and **no address**. So
+whatever account or contract signs `launch()` is the creator, permanently —
+`ArgusV4FeeLocker.creator` is written once at `:388` and **there is no setter**.
+
+🔴 **If that is a contract with no `receive()` and no payable `fallback()`, its
+entire share of every fee harvest is destroyed, silently, forever.** The failure
+sequence:
+
+1. A harvest is cranked. The creator's share is pushed with
+   `to.call{value: …, gas: 100_000}("")` — `ArgusV4FeeLocker.sol:577`.
+2. The call finds no `receive()` and fails. **The push never reverts by design**
+   (`:574-584`): the share is parked in `claimableNative18[creator]` and the
+   crank carries on. **The treasury is paid normally and nothing reports a
+   problem** — which is what makes it quiet.
+3. The creator calls `claim()` to recover it. `claim()` (`:648-657`) pays
+   `msg.sender.call{value: …}` at full gas and reverts `NativeTransferFailed()`
+   **on the same absence**. The revert undoes the zeroing; the balance stays
+   parked; the caller has spent gas and recovered nothing.
+
+**Measured, not reasoned** — driven through `launch()` with no cheatcode
+(`MEASURE_IN_KIND_STRANDING.md` §5): a creator contract without `receive()`
+parked **1,172,286 usdc6** unrecoverably, and the control with `receive()` — same
+shape, same trades, same cranks — was paid **the identical 1,172,286 in full**.
+
+**There is no owner, no pause, no upgrade and no sweep on any contract in this
+system (§9), so this is not recoverable by you, by us, or by the creator.**
+
+**What to do about it, and it is not code:**
+
+- ✅ **Tell creators: launch from a wallet, or from a contract with a
+  `receive() external payable`.** Put it in the launch flow, not only in a doc.
+- ✅ **If your front end lets a contract sign the launch** — a multisig, a
+  factory, a vesting wrapper — **say this on the confirm screen.**
+- ❌ **Do not add a Portal-side guard for it.** A contract cannot be tested for
+  "will accept native later" without sending it value, and a launch has none to
+  send. It would be a check that cannot be written correctly.
+- ⚠️ **Never advise "just call `claim()`" on a parked contract creator.** On this
+  address `claim()` reverts. A rising `claimableNative18` there is the running
+  total of what is already lost, not a queue.
+
+🔴 **This is self-selected and no contract change is proposed.** The creator chose
+the address; it is their money going to their own contract at their own
+instruction. That makes it something the pad must **say**, clearly and early —
+not something the pad should forbid. The keeper does not refuse it either, and
+should not: the address is an ordinary contract and refusing every contract
+creator would stop legitimate launches without recovering a wei. Full write-up:
+`KEEPER.md` §9.8.
+
 ---
 
 ## 9. If something is wrong after the deploy
