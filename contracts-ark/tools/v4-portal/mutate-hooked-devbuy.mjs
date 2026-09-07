@@ -31,8 +31,42 @@ import {readFileSync, writeFileSync, copyFileSync, unlinkSync} from 'node:fs';
 
 const LIB = 'src/libraries/ArgusV4DevBuy.sol';
 const HOOK = 'src/ArgusV4TaxHook.sol';
+// The PORTAL itself. It joined this manifest when the callback guard on it was
+// measured to have no mutant at all - see the three M31h-M33h entries below.
+const PORTAL = 'src/ArgusV4HookedPortal.sol';
 
 const MUTANTS = [
+  {
+    id: 'M31h-hooked-callback-sender-check',
+    src: PORTAL,
+    why: 'THE HALF THAT HAD NO MUTANT AND NO TEST. `unlockCallback` stops caring WHO called it and trusts the guard flag alone, so anything the Portal hands control to while a launch is in flight - the token `safeTransfer` to the creator, the native refund `call` to the creator - can drive the callback as the address `ArgusV4TaxHook.afterSwap` EXEMPTS from a 9,900 bps opening tax.',
+    from: `        if (msg.sender != address(poolManager) || !_reentrancyGuardEntered()) {`,
+    to: `        if (!_reentrancyGuardEntered()) {`,
+    tests: 'HookedPortalCallbackGuard|HookedPortalPoolManagerReach',
+    note: 'MEASURED SURVIVING, 2026-09-07, BEFORE `test/unit/HookedPortalUnlockSurface.t.sol` EXISTED: all 579 unit tests AND all 885 fork tests stayed green with this half deleted. The sibling on the FROZEN Portal (M30 in mutate.mjs) has been killed since it was written, by `ArgusV4DevBuyCallbackGuardTest`, which drives a stranger in mid-unlock through a hostile venue. The hooked line had no counterpart: both of its callback tests call in with NEITHER condition holding, which is a cell both halves refuse.',
+  },
+  {
+    id: 'M32h-hooked-callback-reentrancy-flag',
+    src: PORTAL,
+    why: 'The other half. The callback stops caring WHETHER a launch is in flight and trusts the sender alone, so a PoolManager that unlocked for some other reason - or any future path that reaches this contract as the PoolManager - drives a swap as the exempt address.',
+    from: `        if (msg.sender != address(poolManager) || !_reentrancyGuardEntered()) {`,
+    to: `        if (msg.sender != address(poolManager)) {`,
+    tests: 'HookedPortalCallbackGuard|HookedPortalPoolManagerReach',
+    note: 'SEPARATE FROM M31h ON PURPOSE, AND THE FIRST DRAFT OF THIS MANIFEST HAD ONLY ONE. A single mutant that deletes the whole condition is killed by either half, so it proves neither: the surviving half rots behind the other one. `mutate.mjs` says so in M32\'s note and then does not do it, because on the frozen Portal the complementary case was argued to be covered elsewhere. Measured here rather than argued: before this suite existed, this half was killed by exactly ONE test in the tree, `test_D2_control_evenThePoolManagerIsRefusedOutsideALaunch`, which is a FORK test that `make verify` does not run - and it fails there on `ManagerLocked()` (0x54e3ca0d), which is Arc\'s PoolManager refusing a swap outside a lock rather than this Portal refusing a caller. The kill was borrowed from the venue.',
+  },
+  {
+    id: 'M33h-hooked-portal-second-unlock-entry-point',
+    src: PORTAL,
+    why: 'NOT A DELETED GUARD - AN ADDED DOOR, which is the shape the guard cannot defend against. A second `nonReentrant` entry point sets the flag `unlockCallback` reads, so a permissionless caller reaches `poolManager.unlock` and the callback then admits the PoolManager legitimately. Both halves of the guard hold throughout; the conjunction that makes them safe is what breaks.',
+    from: `    function unlockCallback(bytes calldata data) external returns (bytes memory) {`,
+    to: `    function sweepDust(address t) external nonReentrant returns (bytes memory) {
+        return poolManager.unlock(abi.encode(t, address(0), uint256(1)));
+    }
+
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {`,
+    tests: 'HookedPortalSurfacePin|HookedPortalPoolManagerReach',
+    note: 'THE ANCHOR IS THE FUNCTION DECLARATION AND THE MUTATION PREPENDS, so this is an insertion rather than a substitution. It is here because the three conditions that make the callback safe today - the tax floor, the two-condition guard, and there being no third-party route to `unlock` - are a CONJUNCTION that no test asserted. This mutant falsifies the third conjunct while leaving the other two intact, which no deletion mutant can do.',
+  },
   {
     id: 'M25h-devbuy-spend-reconciliation',
     src: LIB,
