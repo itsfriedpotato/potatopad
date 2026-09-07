@@ -157,7 +157,11 @@ contract StaleConfigPremiseTest is StaleConfigBase {
             address(tokenImpl),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            // UNCAPPED. This suite measures what a STALE REWARD CONFIG costs per
+            // transfer; it launches with no value, so the dev-buy ceiling is not
+            // one of its variables and 10000 keeps it measuring what it did.
+            10_000
         );
     }
 
@@ -195,7 +199,7 @@ contract StaleConfigPremiseTest is StaleConfigBase {
         vm.prank(creator);
         address first = p.launch(
             V4LaunchParams({name: "A", symbol: "A", totalSupply: SUPPLY, startFdvUsdc6: 2_500e6}),
-            V4TokenMeta({imageURI: "ipfs://a", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://a", website: "", twitter: "", telegram: "", description: ""}),
             s1
         );
         assertTrue(ArgusV4LaunchToken(first).rewardTracker() != address(0), "launch 1 has no tracker");
@@ -208,7 +212,7 @@ contract StaleConfigPremiseTest is StaleConfigBase {
         vm.prank(creator);
         address second = p.launch(
             V4LaunchParams({name: "B", symbol: "B", totalSupply: SUPPLY, startFdvUsdc6: 2_500e6}),
-            V4TokenMeta({imageURI: "ipfs://b", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://b", website: "", twitter: "", telegram: "", description: ""}),
             s2
         );
 
@@ -226,7 +230,7 @@ contract StaleConfigPremiseTest is StaleConfigBase {
         vm.prank(creator);
         address third = p.launch(
             V4LaunchParams({name: "C", symbol: "C", totalSupply: SUPPLY, startFdvUsdc6: 2_500e6}),
-            V4TokenMeta({imageURI: "ipfs://c", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://c", website: "", twitter: "", telegram: "", description: ""}),
             s3
         );
         assertEq(
@@ -254,7 +258,7 @@ contract StaleConfigPremiseTest is StaleConfigBase {
         uint256 g0 = gasleft();
         p1.launch(
             V4LaunchParams({name: "N", symbol: "N", totalSupply: SUPPLY, startFdvUsdc6: 2_500e6}),
-            V4TokenMeta({imageURI: "ipfs://n", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://n", website: "", twitter: "", telegram: "", description: ""}),
             sa
         );
         uint256 plain = g0 - gasleft();
@@ -266,7 +270,7 @@ contract StaleConfigPremiseTest is StaleConfigBase {
         uint256 g1 = gasleft();
         p2.launch(
             V4LaunchParams({name: "S", symbol: "S", totalSupply: SUPPLY, startFdvUsdc6: 2_500e6}),
-            V4TokenMeta({imageURI: "ipfs://s", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://s", website: "", twitter: "", telegram: "", description: ""}),
             sb
         );
         uint256 withTracker = g1 - gasleft();
@@ -295,7 +299,7 @@ contract StaleConfigPremiseTest is StaleConfigBase {
         vm.prank(creator);
         address launched = p.launch(
             V4LaunchParams({name: "A", symbol: "A", totalSupply: SUPPLY, startFdvUsdc6: 2_500e6}),
-            V4TokenMeta({imageURI: "ipfs://a", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://a", website: "", twitter: "", telegram: "", description: ""}),
             s
         );
 
