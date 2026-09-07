@@ -135,6 +135,41 @@ function readAddr(r, what) {
  * either line. A pad that answers both is a pad this table does not describe,
  * and reading its struct at either line's offsets is precisely the wrong-offset
  * read this file exists to prevent.
+ *
+ * ---------------------------------------------------------------------------
+ * 🔴 AND `splitterImpl()` IS NOT THE WHOLE ANSWER EITHER, BECAUSE THERE ARE TWO
+ * HOOKED LINES NOW. `0xa36c443A…` went live on 2026-09-07 with the same contract
+ * NAME as `0x7A17Ab01…` and a `Launch` struct one word longer - `tickBond`,
+ * appended. Measured on chain the same day, both directions:
+ *
+ *   0xa36c443A…  splitterImpl() 0x8557DF2c…  lockerTreasuryBps() reverts
+ *                LAUNCH_STRUCT_WORDS() -> 10, launches(0) returns TEN words
+ *   0x7A17Ab01…  splitterImpl() 0x0bf404b3…  lockerTreasuryBps() reverts
+ *                LAUNCH_STRUCT_WORDS() reverts, launches(0) returns NINE words
+ *
+ * So the second test alone answers `v4hooked` for the ten-word pad, and every
+ * launch on it is then REFUSED by {readLaunch}'s width guard. That refusal is
+ * the guard doing its job and it reaches an operator - `keeper.mjs` turns each
+ * one into `launch N on pad P: launches() returned 10 words; a v4hooked pad must
+ * return 9` and exits 1 - but a keeper that refuses every token on the newest
+ * line is a keeper that cannot crank it.
+ *
+ * WHY A DECLARED CONSTANT RATHER THAN THE RETURN'S OWN WIDTH. Because deriving
+ * the kind from the width is the read this file refuses everywhere else: `v3`
+ * ALSO returns ten words and means something different at every offset (`locker`
+ * at 8, a `bool bonded` at 4), so width is not an identity. The Portal publishes
+ * `LAUNCH_STRUCT_WORDS()` to be asked BEFORE anything is decoded, and the older
+ * hooked Portals revert on it, which makes this test two-sided like the others:
+ *
+ *   answers `LINES.v4bond.launchWords`  -> v4bond
+ *   reverts                             -> v4hooked
+ *   answers anything else               -> a hooked line with no row here
+ *
+ * THE NUMBER IS THE LINE TABLE'S, NOT A LITERAL. A second typed `10` here is a
+ * second place the struct width lives, and the two would drift the day the
+ * struct grows an eleventh word - which is how this exact family of bug has
+ * arrived four times in this repository. `LINES.v4bond.launchWords` is the same
+ * constant {readLaunch} guards against and the suite pins to the compiled ABI.
  */
 export async function padKind(rpc, address) {
   const tc = await rpc.call(address, SEL.tokenCount);
@@ -144,18 +179,52 @@ export async function padKind(rpc, address) {
   const pm = await rpc.call(address, SEL.poolManager);
   if (pm.ok && pm.ret.length >= 66) {
     const poolManager = addrWord(pm.ret, 0);
-    const [si, ltb] = await Promise.all([
+    // Destructured, one name per call, so there is no index arithmetic between
+    // what is pushed and what is read. The three probes are independent and the
+    // pad answers all three or refuses them individually; adding a fourth means
+    // adding a fourth name here and nowhere else.
+    const [si, ltb, lsw] = await Promise.all([
       rpc.call(address, SEL.splitterImpl),
       rpc.call(address, SEL.lockerTreasuryBps),
+      rpc.call(address, SEL.launchStructWords),
     ]);
     const hooked = si.ok && si.ret.length >= 66;
     const hookless = ltb.ok && ltb.ret.length >= 66;
     if (hooked && !hookless) {
+      const splitterImpl = addrWord(si.ret, 0);
+      // The struct width the Portal DECLARES, not the one a return happened to
+      // have. A short answer is not an answer, for the reason `readWord` gives.
+      if (lsw.ok && lsw.ret.length >= 66) {
+        const declared = Number(word(lsw.ret, 0));
+        if (declared !== LINES.v4bond.launchWords) {
+          return {
+            kind: "not-a-pad",
+            why:
+              `is hooked and declares LAUNCH_STRUCT_WORDS() = ${declared}, and this keeper has a struct ` +
+              `layout for ${LINES.v4bond.launchWords}-word hooked launches (v4bond) and for the nine-word ` +
+              `Portals that revert on that selector (v4hooked). A hooked line of a third width is one ` +
+              `nobody has written a row for, and decoding it at either line's offsets would be a guess.`,
+            poolManager,
+            splitterImpl,
+            launchStructWords: declared,
+          };
+        }
+        return {
+          kind: "v4bond",
+          why: `poolManager() and splitterImpl() answer, lockerTreasuryBps() does not, and LAUNCH_STRUCT_WORDS() is ${declared}`,
+          poolManager,
+          splitterImpl,
+          launchStructWords: declared,
+        };
+      }
       return {
         kind: "v4hooked",
-        why: "poolManager() and splitterImpl() answer, lockerTreasuryBps() does not",
+        why:
+          "poolManager() and splitterImpl() answer, lockerTreasuryBps() does not, and " +
+          "LAUNCH_STRUCT_WORDS() does not answer - the nine-word hooked Portal",
         poolManager,
-        splitterImpl: addrWord(si.ret, 0),
+        splitterImpl,
+        launchStructWords: null,
       };
     }
     if (hookless && !hooked) {
@@ -302,7 +371,7 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
  * report "this launch has no fees" forever. So the count is asserted BEFORE any
  * word is read.
  *
- * 🔴 THREE LINES NOW, AND THE OFFSETS COME FROM `lines.mjs` RATHER THAN FROM AN
+ * 🔴 FOUR LINES NOW, AND THE OFFSETS COME FROM `lines.mjs` RATHER THAN FROM AN
  * `if/else` ON THE KIND. The hooked struct is NINE words -
  * `(creator, tickStart, tokenIsToken0, locker, hook, splitter, buyTaxBps,
  * sellTaxBps, positionId)` - which shares the locker's offset with the hookless
@@ -310,6 +379,19 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
  * two-branch shape the hooked line fell into the `else`, matched neither width,
  * and every token on it was refused. Under a branch that had been "fixed" by
  * widening the `else` it would have read `positionId` out of `sellTaxBps`.
+ *
+ * AND THE FOURTH LINE IS THE HOOKED STRUCT PLUS AN APPENDED `tickBond`, TEN
+ * WORDS. It is the case this guard handles WELL and it is worth saying which
+ * way: because the new word is appended, the nine-word reader would not shift a
+ * field - it would refuse, right here, on the width. That is the correct
+ * outcome for a struct nobody had described yet, and it is also why the ten-word
+ * pad read nothing at all until `v4bond` existed. The refusal is not silent:
+ * `keeper.mjs` pushes each one into `problems` and exits 1.
+ *
+ * THE COLLISION THAT WOULD BE SILENT IS `v3` AGAINST `v4bond`, which are BOTH
+ * ten words and share not one field meaning. Nothing in either return separates
+ * them; `padKind` does it, first on `poolManager()` and then on the width the
+ * Portal DECLARES.
  *
  * The width was EIGHT words for about an hour on 2026-09-07, before the tax
  * split into a buy leg and a sell leg. That is why the number lives in a table
@@ -375,6 +457,9 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
       const st = await readSplitterTracker(rpc, kind, L);
       Object.assign(L, st.fields);
       if (st.problems.length) L.readProblems = [...(L.readProblems ?? []), ...st.problems];
+      const hb = await readHookBond(rpc, kind, L);
+      Object.assign(L, hb.fields);
+      if (hb.problems.length) L.readProblems = [...(L.readProblems ?? []), ...hb.problems];
     }
     launches.push(L);
   }
@@ -436,6 +521,68 @@ export async function readSplitterTracker(rpc, kind, launch) {
         `holders are paid through, and this keeper will not pick one. Cranking distribute() on the token's ` +
         `tracker pays out of an accumulator the splitter is not filling.`,
     ],
+  };
+}
+
+/**
+ * WHETHER THIS LAUNCH HAS REACHED ITS BOND MILESTONE, ASKED OF THE ONLY
+ * CONTRACT THAT KNOWS.
+ *
+ * 🔴 IT IS NOT IN THE PORTAL'S STRUCT AND `bondedWord` CANNOT REACH IT. On the
+ * v3 line `bonded` is word 4 of `launches` and one read gets it. On `v4bond` the
+ * Portal records the milestone's PRICE (`tickBond`, word 9) and nothing else:
+ * whether the price ever got there is latched by `ArgusV4TaxHook`, because the
+ * hook is the only contract in this system that runs on a trade. So this is a
+ * SECOND read, to the per-launch hook at word 4 - one hook per launch, mined to
+ * a salt inside `_deployParts`, holding its own `bonded`/`bondBound`/`bondTick`
+ * (`ArgusV4HookedPortal.sol:937`, read rather than assumed).
+ *
+ * 🔴 AND `bonded()` IS READ WITH `bondBound()`, NEVER ALONE. The hook's own
+ * source says why at `ArgusV4TaxHook.sol:471`: `bonded` is meaningless until
+ * `bondBound`, and a pool whose range was never bound answers `false` to a
+ * question it was never asked. Reporting that bare `false` as "has not bonded
+ * yet" is a value that could not be obtained wearing the costume of one that
+ * was - the same shape as `readTokenParts` collapsing a revert into `null`, and
+ * the reason every field here carries its read's outcome.
+ *
+ * GATED ON THE LINE TABLE, NOT ON `kind === "v4bond"`. The nine-word hooked line
+ * has a hook too and that hook has NO milestone - measured, not inferred from
+ * the commit: `0x586824bF…`, the hook behind `JOAN`, reverts on both selectors
+ * while answering `buyTaxBps()` with 100. Asking it anyway would turn "this hook
+ * predates the feature" into "this launch has not bonded".
+ *
+ * A REPORT FIELD. Nothing decides on it, and it is named `hookBonded` rather
+ * than `bonded` because the v3 line fills `bonded` from its own struct and this
+ * file does not put two provenances under one name.
+ */
+export async function readHookBond(rpc, kind, launch) {
+  const L = line(kind);
+  if (!L.hasHookBond) return {fields: {}, problems: []};
+  if (!launch.hook) return {fields: {}, problems: []}; // already a refusal elsewhere
+
+  const [b, bb] = await Promise.all([
+    rpc.call(launch.hook, SEL.bonded),
+    rpc.call(launch.hook, SEL.bondBound),
+  ]);
+  const rb = readWord(b, "hook.bonded()");
+  const rbb = readWord(bb, "hook.bondBound()");
+  if (!rb.ok || !rbb.ok) {
+    const why = (rb.ok ? rbb.why : rb.why);
+    return {
+      fields: {hookBonded: null, hookBondBound: null, hookBondUnreadable: why},
+      problems: [
+        `${launch.token}: ${why}, so whether this launch has reached its bond milestone is UNKNOWN. ` +
+          `The Portal's tickBond is the milestone's PRICE and not an answer to this question.`,
+      ],
+    };
+  }
+  const bound = rbb.value === 1n;
+  return {
+    // `hookBonded` is `null` - not `false` - while the range is unbound, because
+    // until then the hook has not been asked the question and `false` is its
+    // storage default rather than its answer.
+    fields: {hookBonded: bound ? rb.value === 1n : null, hookBondBound: bound, hookBondUnreadable: null},
+    problems: [],
   };
 }
 

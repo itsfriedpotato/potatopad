@@ -161,9 +161,20 @@ const REBIND = [
   ["collect-locker", '"collect-locker", "ArgusV4FeeLocker"', '"collect-locker", "ArgusPortal"',
    "refuses to plan a collect against a stranding route",
    "does NOT refuse a QUOTE tracker in the same slot"],
-  ["padkind-v4hooked", '"padkind-v4hooked", "ArgusV4HookedPortal"', '"padkind-v4hooked", "ArgusFeeLocker"',
+  // The hooked pad double is now the BONDED one - `ArgusV4HookedPortal` in this
+  // tree is the ten-word Portal, and the nine-word line's double had to become
+  // unbound when the source went (see the roster's UNBOUND note).
+  ["padkind-v4bond", '"padkind-v4bond", "ArgusV4HookedPortal"', '"padkind-v4bond", "ArgusFeeLocker"',
    "separates the two v4 lines, in both directions",
    "pins every line's launch struct offsets to the compiled ABI, by name"],
+  ["launch-v4bond-pad", '"launch-v4bond-pad", "ArgusV4HookedPortal"', '"launch-v4bond-pad", "ArgusFeeLocker"',
+   "reads the ten-word bonded struct at the SAME offsets, and refuses each width under the other kind",
+   "separates the two v4 lines, in both directions"],
+  // The hook is a contract this suite had never bound a double to before the
+  // bond milestone existed, so the plant is what shows the binding is real.
+  ["hookbond-reached", '"hookbond-reached", "ArgusV4TaxHook"', '"hookbond-reached", "ArgusV4FeeLocker"',
+   "reads the bond milestone off the hook, and will not call an unbound hook 'not bonded'",
+   "reports when the token and the splitter disagree about who pays the holders"],
   ["launch-v4hooked-pad", '"launch-v4hooked-pad", "ArgusV4HookedPortal"', '"launch-v4hooked-pad", "ArgusFeeLocker"',
    "reads the hooked locker from word 3, splitter from 5 and positionId from 8",
    "separates the two v4 lines, in both directions"],

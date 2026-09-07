@@ -331,6 +331,13 @@ async function main() {
       if (L.hook !== undefined) row.hook = L.hook;
       if (L.buyTaxBps !== undefined) row.buyTaxBps = L.buyTaxBps;
       if (L.sellTaxBps !== undefined) row.sellTaxBps = L.sellTaxBps;
+      // THE BOND MILESTONE, ON THE ONLY LINE THAT HAS ONE. Three states and not
+      // two: `true`, `false`, and `null` for a hook whose range was never bound
+      // - which is not "has not bonded", it is "has not been asked". See
+      // `readHookBond`. `undefined` on every other line, because they have no
+      // milestone at all, and that is a third fact again.
+      if (L.hookBonded !== undefined) row.hookBonded = L.hookBonded;
+      if (L.hookBondBound !== undefined) row.hookBondBound = L.hookBondBound;
 
       if (L.locker) {
         let lc;

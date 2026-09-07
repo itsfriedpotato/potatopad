@@ -385,8 +385,15 @@ const MUTANTS = [
   {
     id: "M28-hooked-struct-offsets-drift",
     file: F.lines,
-    from: "    positionIdWord: 8,",
-    to: "    positionIdWord: 4,",
+    // 🔴 THE WIDTH IS PART OF THE ANCHOR NOW, AND IT HAS TO BE.
+    // `positionIdWord: 8` alone matched once while there was one hooked line and
+    // matches TWICE now that there are two: the nine-word Portal and the
+    // ten-word bonded one put `positionId` at the SAME offset, which is exactly
+    // why they cannot be told apart by their contents. `apply` refuses an anchor
+    // that matches other than once, so this failed loudly rather than mutating
+    // whichever row came first.
+    from: "    launchWords: 9,\n    lockerWord: 3,\n    positionIdWord: 8,",
+    to: "    launchWords: 9,\n    lockerWord: 3,\n    positionIdWord: 4,",
     kills: "pins every line's launch struct offsets to the compiled ABI, by name",
     control: "separates the two v4 lines, in both directions",
     note: "positionId read at the hookless offset returns the HOOK address as a position id",
@@ -536,6 +543,45 @@ const MUTANTS = [
     kills: "refuses --send and --rehearse together rather than picking one",
     control: "parses the flags that decide whether anything is sent",
     note: "--send --rehearse is a sentence with two meanings and whoever typed it believes one of them",
+  },
+  // ---------------------------------------------------------------------
+  // M45-M47: THE FOURTH LINE, WHICH IS THE THIRD LINE PLUS ONE APPENDED WORD.
+  // `ArgusV4HookedPortal` was redeployed on 2026-09-07 with `tickBond` added at
+  // word 9, under the SAME CONTRACT NAME, so `splitterImpl()` answers on both
+  // and the two shapes are indistinguishable from their contents - a decoder for
+  // either succeeds against the other's bytes. The Portal publishes
+  // `LAUNCH_STRUCT_WORDS()` for that reason; these restore the states in which
+  // it is not asked, is asked and ignored, or is answered with a flag read out
+  // of a price.
+  // ---------------------------------------------------------------------
+  {
+    id: "M45-hooked-lines-not-separated",
+    file: F.discover,
+    from: "      if (lsw.ok && lsw.ret.length >= 66) {",
+    to: "      if (false) {",
+    kills: "separates the two HOOKED lines on the width the Portal declares, in both directions",
+    control: "refuses to call something a pad on one negative alone",
+    note: "the pre-fix state: one hooked verdict for two hooked lines, so readLaunch refuses every launch on the ten-word pad and the newest line cannot be cranked at all",
+  },
+  {
+    id: "M46-bonded-flag-read-out-of-the-tick",
+    file: F.lines,
+    // The trailing comment is what makes this anchor the BONDED row's rather
+    // than the nine-word row's: every field line above it appears in both.
+    from: "    bondedWord: null,\n    poolWord: null,\n    processorWord: null,\n    trackerWord: null,\n    hookWord: 4,\n    splitterWord: 5,\n    buyTaxWord: 6,\n    sellTaxWord: 7,\n    // SAME PARTS AS THE NINE-WORD HOOKED LINE",
+    to: "    bondedWord: 9,\n    poolWord: null,\n    processorWord: null,\n    trackerWord: null,\n    hookWord: 4,\n    splitterWord: 5,\n    buyTaxWord: 6,\n    sellTaxWord: 7,\n    // SAME PARTS AS THE NINE-WORD HOOKED LINE",
+    kills: "reads the ten-word bonded struct at the SAME offsets, and refuses each width under the other kind",
+    control: "separates the two v4 lines, in both directions",
+    note: "word 9 is tickBond, an int24 PRICE - 376,400 on the live CURVE - so `=== 1n` on it answers 'not bonded' for every token forever while looking like a read",
+  },
+  {
+    id: "M47-hook-bond-read-drops-bondbound",
+    file: F.discover,
+    from: "    fields: {hookBonded: bound ? rb.value === 1n : null, hookBondBound: bound, hookBondUnreadable: null},",
+    to: "    fields: {hookBonded: rb.value === 1n, hookBondBound: bound, hookBondUnreadable: null},",
+    kills: "reads the bond milestone off the hook, and will not call an unbound hook 'not bonded'",
+    control: "reports when the token and the splitter disagree about who pays the holders",
+    note: "ArgusV4TaxHook.sol:471 says `bonded` is meaningless until `bondBound`, so an unbound hook's storage default gets reported as the considered answer 'has not bonded yet'",
   },
 ];
 

@@ -21,7 +21,8 @@
     "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C",
     "0x056B278ebB887561249bb05315CEbbb1736CEadF",
     "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2",
-    "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338"
+    "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338",
+    "0xa36c443A797771Df82533B8B4A86F0AFfd970862"
   ],
   "provenance": {
     "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A": "DEPLOYED.md - ArgusPortal, deployed 2026-09-02 block 18,817,852",
@@ -30,6 +31,7 @@
     "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4": "The deployer of record in DEPLOYED.md. Walking its nonces is what finds a pad nobody wrote down.",
     "0x056B278ebB887561249bb05315CEbbb1736CEadF": "SUPERSEDED the same day by 0xfA6d6aB94D60e460e977eFD805d4b7912af607e2. Charged one tax rate on both sides; tokenCount() is 0 and nothing points at it. Seeded so the keeper says so out loud rather than being silent about a pad the deployer made.",
     "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2": "SUPERSEDED same day by 0x7A17Ab0106C46C0be30623F3EB7F299CC0058338. Creator tax ceiling was 9%. tokenCount() 0.",
-    "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338": "DEPLOYED.md - ArgusV4HookedPortal, the LIVE v4 HOOKED line, deployed 2026-09-07 block 19,674,154. Separate buy/sell tax legs, creator ceiling 10%. Read as kind `v4hooked`: NINE-word Launch struct, locker at word 3, splitter at 5, positionId at 8, and a SECOND crank stage - collect() only forwards to the splitter, and nothing is split, burned or paid until splitter.distribute() runs. Verified against this pad at head 19,676,281: launch JOAN, buy 100 bps / sell 300 bps, both cranks planned, exit 0."
+    "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338": "DEPLOYED.md - ArgusV4HookedPortal, the LIVE v4 HOOKED line, deployed 2026-09-07 block 19,674,154. Separate buy/sell tax legs, creator ceiling 10%. Read as kind `v4hooked`: NINE-word Launch struct, locker at word 3, splitter at 5, positionId at 8, and a SECOND crank stage - collect() only forwards to the splitter, and nothing is split, burned or paid until splitter.distribute() runs. Verified against this pad at head 19,676,281: launch JOAN, buy 100 bps / sell 300 bps, both cranks planned, exit 0. SUPERSEDED 2026-09-07 by 0xa36c443A797771Df82533B8B4A86F0AFfd970862; still live and still carrying JOAN, so it stays seeded and stays cranked.",
+    "0xa36c443A797771Df82533B8B4A86F0AFfd970862": "ArgusV4HookedPortal AGAIN - same contract name, TEN-word Launch struct with tickBond appended at word 9. Found by walking the deployer to nonce 393, not from any list. Read as kind `v4bond`, and it is told apart from the nine-word Portal by LAUNCH_STRUCT_WORDS() (0x0729d77d), which answers 10 here and REVERTS on 0x7A17Ab01 and 0xfA6d6aB9 - measured 2026-09-07, both directions. Everything else is the hooked line's: splitter holds the creator, parked payouts are 6dp quote, collect() is only the first of two crank stages. Verified at head 19,692,859: launches CURVE (buy 300 / sell 300, positionId 181, tickBond 376,400) and ARK (buy 100 / sell 100), both decoded field-for-field against a raw launches() call, and the per-launch hook read for the bond milestone (bondBound true, bonded false on both)."
   }
 }

@@ -213,6 +213,24 @@ export const SEL = {
   // the hookless Portal (and on the v3 pad) and NOT on the hooked one. Both
   // directions are checked, for the reason `padKind`'s own header gives.
   splitterImpl: sig4("splitterImpl()"),
+  // 🔴 THE THIRD DISCRIMINATOR, NEEDED BECAUSE `splitterImpl()` SEPARATES HOOKED
+  // FROM HOOKLESS AND NOTHING FURTHER. Two hooked Portals are live at once and
+  // BOTH answer it, so on its own it says "v4hooked" for a pad whose `launches`
+  // struct is TEN words rather than nine. The newer Portal publishes this
+  // constant precisely so a reader can learn the shape before it decodes
+  // anything, and the older hooked Portals REVERT on it - which is the other
+  // half of the test and the half that makes it two-sided.
+  //
+  // MEASURED ON CHAIN 2026-09-07, not taken from the natspec that promises it:
+  //
+  //   0xa36c443A…  answers 0x…0a,  `launches(0)` returns TEN words
+  //   0x7A17Ab01…  REVERTS,        `launches(0)` returns NINE words
+  //   0xfA6d6aB9…  REVERTS,        `launches(0)` returns NINE words
+  //
+  // The two hooked structs differ ONLY by an APPENDED `tickBond`, so words 0..8
+  // keep their meanings and a decoder for either shape decodes the other without
+  // complaint. Nothing but this selector tells them apart. See `padKind`.
+  launchStructWords: sig4("LAUNCH_STRUCT_WORDS()"),
 
   // --- fee locker, all three lines
   collect: sig4("collect()"),
@@ -260,6 +278,30 @@ export const SEL = {
   // tell that apart from "nothing to do"; see `planSplitterDistribute`.
   pendingPrincipalQuote6: sig4("pendingPrincipalQuote6()"),
   pendingPrincipalToken18: sig4("pendingPrincipalToken18()"),
+
+  // --- v4 HOOKED, the bonded line only: the hook's own bond milestone.
+  //
+  // 🔴 THE BOND FLAG IS NOT IN THE PORTAL'S STRUCT AND CANNOT BE. The Portal
+  // records the milestone as a TICK (`tickBond`, word 9); whether the price ever
+  // REACHED it is latched by the hook, because the hook is the only contract in
+  // the system that runs on a trade. So `bondedWord` - an index into `launches`
+  // - cannot reach it on this line and stays `null`; the read is a second call,
+  // to the per-launch hook named at word 4. See `readHookBond`.
+  //
+  // BOTH ARE READ, NEVER ONLY `bonded()`. `ArgusV4TaxHook.sol:471` says it in
+  // the source: `bonded` is meaningless until `bondBound`, and a pool whose
+  // range was never bound answers `false` to a question it was never asked.
+  // Printing that as "not bonded yet" is a value-that-could-not-be-obtained
+  // wearing the costume of a value that was, which is the defect this whole
+  // tool exists to refuse.
+  //
+  // ABSENT FROM THE OLDER HOOK, measured rather than inferred from the commit
+  // that added them: the hook behind `JOAN` on `0x7A17Ab01…`,
+  // `0x586824bF…`, REVERTS on both selectors while answering
+  // `buyTaxBps()` with 100. That is why `hasHookBond` is a line-table field and
+  // false on `v4hooked`.
+  bonded: sig4("bonded()"),
+  bondBound: sig4("bondBound()"),
 
   // --- v3 token / tracker
   dividendTracker: sig4("dividendTracker()"),
