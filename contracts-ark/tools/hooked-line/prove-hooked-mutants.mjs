@@ -233,9 +233,50 @@ if (selfTest) {
   process.exit(4);
 }
 
-const CASES = JSON.parse(fs.readFileSync(new URL("./mutants.json", import.meta.url), "utf8"));
+const ALL_CASES = JSON.parse(fs.readFileSync(new URL("./mutants.json", import.meta.url), "utf8"));
 
-console.log(`hooked-line mutation prover: ${CASES.length} cases`);
+// ---------------------------------------------------------------------------
+// --only=ID[,ID...] - RUN A SUBSET.
+// ---------------------------------------------------------------------------
+// The manifest is a several-hour job end to end, and the practical effect of
+// that was a merge round in which 47 of 52 entries were validated by READING
+// their anchors rather than by executing them. A subset is not a weaker run,
+// it is the only run anybody makes when they have changed two entries.
+//
+// It touches ONLY which entries iterate. The five restore defences, the stale
+// `.mutbak` sweep, the process traps and the closing `git status` check are all
+// upstream of this line and all still run, which is what makes a filtered run
+// as safe as a full one rather than merely faster.
+//
+// TWO PROPERTIES, AND BOTH ARE ABOUT THE INSTRUMENT RATHER THAN THE FILTER.
+//
+// AN UNKNOWN ID IS FATAL. Without this, `--only=MR11` selects nothing, prints
+// `0/0 cases proved the guard` and exits 0 - a green light for a run that did
+// nothing, which is exactly the class of defect the header of this file is
+// about. A typo in an id is the likeliest way anybody reaches that state.
+//
+// THE FILTER IS ECHOED, in the header and in the closing line. `10/10 cases
+// proved the guard` is true of a filtered run and reads, later and out of
+// context, as the whole manifest passing.
+const only = new Set(
+  (process.argv.find((a) => a.startsWith("--only=")) || "").split("=").slice(1).join("=")
+    .split(",").map((x) => x.trim()).filter(Boolean)
+);
+if (only.size) {
+  const known = new Set(ALL_CASES.map((c) => c.id));
+  const unknown = [...only].filter((id) => !known.has(id));
+  if (unknown.length) {
+    console.error(`*** --only names ${unknown.length} id(s) not in the manifest: ${unknown.join(", ")}`);
+    console.error("    Refusing to run. A filter that matches nothing exits 0 and reads as a pass.");
+    process.exit(3);
+  }
+}
+const CASES = only.size ? ALL_CASES.filter((c) => only.has(c.id)) : ALL_CASES;
+
+console.log(
+  `hooked-line mutation prover: ${CASES.length} cases`
+  + (only.size ? ` (SUBSET of ${ALL_CASES.length})` : "")
+);
 for (const [p, h] of pristine) console.log(`  pristine ${p} ${short(h)}`);
 console.log("");
 
@@ -308,5 +349,7 @@ try {
   failures++;
 }
 
-console.log(`\n${CASES.length - failures}/${CASES.length} cases proved the guard.`);
+console.log(`\n${CASES.length - failures}/${CASES.length} cases proved the guard`
+  + (only.size ? ` (SUBSET of ${ALL_CASES.length}: ${[...only].join(", ")}).` : ".")
+);
 process.exit(failures ? 1 : 0);
