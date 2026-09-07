@@ -1,4 +1,4 @@
-.PHONY: setup build test test-fork fmt clean census prove verify
+.PHONY: setup build test test-fork fmt clean census prove verify anchors
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
