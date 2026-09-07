@@ -261,7 +261,9 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///         currencies before the creator's allocation is applied.
     ///
     /// @dev 1000 = 10%, matching the hookless line's `lockerTreasuryBps` and the
-    ///      v3 line's protocol fee. A CONSTRUCTOR IMMUTABLE WITH NO SETTER, on
+    ///      v3 line's protocol fee. Bounded to `[1, 3000]` at construction - see
+    ///      the F-2 block there for why the ceiling is 3000 and not the 1000 this
+    ///      line ships at. A CONSTRUCTOR IMMUTABLE WITH NO SETTER, on
     ///      purpose: the same posture `ArgusV4Portal` takes, and it means the
     ///      protocol's share of every token this Portal ever launches was fixed
     ///      at deploy time by a transaction anyone can read.
@@ -349,6 +351,18 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     error TaxTooHigh();
     error InvalidAllocation();
 
+    /// @dev F-11's mirror, and it is NAMED rather than folded into
+    ///      {InvalidConfig} because the two dividend guards refuse OPPOSITE
+    ///      misconfigurations and need opposite fixes. F-1 fires when a launch
+    ///      allocates a dividend against no tracker, whose remedy is to set a
+    ///      reward mode; F-11, this one, fires when a launch allocates none
+    ///      against a tracker it just cloned, whose remedy is the opposite,
+    ///      `setConfig(RewardMode.NONE)`.
+    ///      Sharing four bytes made a front end guess between them after the
+    ///      creator had already paid for hook mining and a reverted launch.
+    ///      Measured at ZERO added runtime bytes rather than assumed.
+    error TrackerStranded();
+
     /// @dev The caller's mined salt did not produce an address carrying exactly
     ///      {ArgusV4HookFlags-REQUIRED}. See H-1.
     error HookSaltInvalid(address produced, uint160 mask);
@@ -405,7 +419,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0
                 || splitterImpl_.code.length == 0
         ) revert InvalidConfig();
-        // 🔴 F-2. THE BOUND IS `[1, 1000]`, NOT `[0, 10000]`, AND BOTH ENDS OF
+        // 🔴 F-2. THE BOUND IS `[1, 3000]`, NOT `[0, 10000]`, AND BOTH ENDS OF
         // THE OLD RANGE WERE MEASURED TO BE LEGAL AND PERMANENT.
         //
         // `0` deploys a Portal whose treasury is paid nothing by every token it
@@ -419,11 +433,32 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // "You would get a Portal whose treasury takes nothing, forever, with no
         // setter and no error at any point." It was never applied here.
         //
-        // 1000 is the specification's flat 10/90 and is the CEILING rather than a
-        // pin, so a promotional line may take less; `0` is refused because a
-        // protocol share of nothing is never what was meant and costs one
-        // redeploy to correct before anything is permanent.
-        if (treasuryBps_ == 0 || treasuryBps_ > 1_000) revert InvalidConfig();
+        // 🔴 THE CEILING WAS 1000 AND IS NOW 3000, BECAUSE 1000 FORBADE WHAT THE
+        // LINE IS PLANNING. The first remediation read the specification's flat
+        // 10/90 as a maximum. It is a FLOOR: the client has stated 10% is the
+        // least the protocol takes and 30% is a live possibility. A bound that
+        // refuses a value the operator intends to deploy is not a safety
+        // property, it is a defect that surfaces as a reverted deploy.
+        //
+        // AND WIDENING COSTS ALMOST NOTHING HERE, BECAUSE OF WHAT THIS FIELD IS.
+        // `treasuryBps` is a constructor immutable with no setter: Portal #1
+        // charges its deployed value for the life of every token it launches, so
+        // a 30% line is a SECOND PORTAL whichever number sits here. All the
+        // ceiling decides is whether that second Portal is a redeploy of
+        // already-audited code or a source change plus a fresh audit. `0` stays
+        // illegal for the same reason it always was - a protocol share of nothing
+        // is never what was meant, and it costs one redeploy to correct before
+        // anything is permanent.
+        //
+        // 🔴 WHAT IT DOES COST, STATED RATHER THAN BURIED: A WIDER GUARD CATCHES
+        // FEWER TYPOS. `[1, 1000]` would have stopped a deploy that meant 1000
+        // and typed 3000; `[1, 3000]` will not, and 3000 is exactly the shape a
+        // fat finger produces. THE MITIGATION IS NOT A TIGHTER BOUND - it is the
+        // deploy script asserting the EXACT intended value rather than the range,
+        // which `DEPLOY_V4.md` now requires of it. A range check cannot
+        // distinguish an intended 3000 from a mistyped one; only a script that
+        // was told which number was meant can.
+        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();
 
         // The address set is ONE deployment, not three plausible addresses. A
         // StateView pointed at a different PoolManager would make the salt loop's
@@ -669,6 +704,74 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             p.dividendBps != 0
                 && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)
         ) revert InvalidConfig();
+
+        // 🔴 F-11. AND THE MIRROR, WHICH THE FIRST REMEDIATION LEFT OPEN. A
+        // LAUNCH THAT CLONES A TRACKER THE SPLITTER WILL NEVER FUND IS ALSO
+        // REFUSED.
+        //
+        // The check above refuses `dividendBps != 0` against no tracker. The
+        // reverse sailed through: `dividendBps == 0` against a token that DID
+        // clone one. The two are not symmetric decorations - each is a launch
+        // whose token and whose splitter disagree about whether this launch pays
+        // holders, and only one of them was being caught.
+        //
+        // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, and it is ONE
+        // condition rather than two: `configOf[creator].mode != NONE` at launch
+        // time. {ArgusV4LaunchToken-_wireRewards} is the only writer of
+        // `rewardTracker` and it reads the registry ALONE - `dividendBps` never
+        // reaches the token, the frozen eight-argument seam having no slot for
+        // it. That single condition catches two POPULATIONS, and the second is
+        // the one worth naming:
+        //
+        //   A. THE STALE CONFIG. `ArgusV4LaunchConfig` PERSISTS by design - its
+        //      own header says so: "a creator who launches twice and changes
+        //      nothing gets the same reward mode both times." So a creator who
+        //      launched once at `QUOTE` or `IN_KIND` and launches again at
+        //      `dividendBps == 0`, touching nothing in between, lands here.
+        //   B. NO PRIOR LAUNCH AT ALL. `setConfig(QUOTE)` or
+        //      `setConfig(IN_KIND)`, either one, and then a FIRST launch at
+        //      `dividendBps == 0` reaches it just as well, both measured. A
+        //      creator needs no launch history to be caught by this line.
+        //
+        // AND THE STATE IS NOT INERT, WHICH IS WHAT EARNS THE BYTES. A cloned
+        // tracker puts two gas-capped `setShare` calls into
+        // {ArgusV4LaunchToken-_update}, so EVERY TRANSFER OF THE TOKEN PAYS FOR A
+        // REWARD STREAM THE SPLITTER WILL NEVER FUND, strictly more than the same
+        // transfer against a token that cloned none. There is no setter for
+        // `rewardTracker` and no upgrade path on either contract, so it is
+        // permanent from the moment {launch} returns.
+        //
+        // NO GAS FIGURE IS QUOTED HERE, DELIBERATELY. The surcharge is fork gas,
+        // and the committed rig that measures it returns a different integer
+        // depending on how cold the tracker's slots are made before the reading,
+        // so no one digit is true of every transfer and none of them could be
+        // corrected once this source is verified. Measure it instead:
+        // `test/fork/MeasureStaleConfigCost.t.sol` at commit `19190da`.
+        //
+        // AND THE TRADE, STATED, BECAUSE IT IS A TRADE. `deposit()` and
+        // `syncDeposit()` on the tracker are permissionless, and `DEPLOY_V4.md`
+        // section 8.2 names them as THE funding model for this line, so a `QUOTE`
+        // tracker at `dividendBps == 0` is a working externally-funded rewards
+        // configuration and not a dead one. This check refuses it. A creator who
+        // wants that shape keeps it by launching at `dividendBps = 1`, one basis
+        // point, which is legal against the same tracker and is asserted by
+        // `test_F11c`.
+        //
+        // IT REVERTS RATHER THAN FOLDING, for the same reason the check above
+        // does: nothing permanent exists yet, and the creator's remedy is the one
+        // transaction to `ArgusV4LaunchConfig` - `setConfig(RewardMode.NONE)` -
+        // that makes the token agree with the slider they actually chose.
+        //
+        // AND IT REVERTS UNDER ITS OWN NAME. {TrackerStranded} rather than
+        // {InvalidConfig}, because the check above refuses the OPPOSITE
+        // misconfiguration and the two remedies are opposite: raise the dividend
+        // there, clear the config here. On the shared selector a front end could
+        // not tell a creator which, and it learned the difference only after the
+        // launch had already reverted.
+        if (
+            p.dividendBps == 0
+                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)
+        ) revert TrackerStranded();
 
         // 5. SPLITTER.initialize, LAST, because it reads the token's reward
         //    tracker and that tracker is cloned inside the call above.

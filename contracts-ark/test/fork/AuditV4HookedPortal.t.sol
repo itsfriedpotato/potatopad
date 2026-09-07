@@ -434,7 +434,7 @@ contract AuditHookedPortalSilenceTest is AuditBase {
     ///      treasury EXACTLY ZERO, in both currencies, forever, with no setter
     ///      anywhere to correct it.
     ///
-    ///      The bound is now `[1, 1000]`. RED-FIRST: against the pre-remediation
+    ///      The bound is now `[1, 3000]`. RED-FIRST: against the pre-remediation
     ///      constructor this `expectRevert` never fires.
     function test_F2_treasuryBpsZeroIsRefusedAtConstruction() public {
         (address ti, address li, address si) = _impls();
@@ -456,18 +456,63 @@ contract AuditHookedPortalSilenceTest is AuditBase {
     }
 
     /// @notice F-2. THE EXACT EDGE OF THE NEW BOUND, BOTH SIDES.
+    ///
     /// @dev A bound asserted only at 0 and 10000 would be satisfied by any
-    ///      narrowing at all. 1000 is the specification's flat 10/90 and must be
-    ///      legal; 1001 is the first value that must not be.
-    function test_F2c_theBoundIsExactlyOneToOneThousand() public {
+    ///      narrowing at all. 1 is the floor; 3000 is the ceiling and must be
+    ///      legal; 3001 is the first value that must not be.
+    ///
+    ///      🔴 THE CEILING WAS 1000 AND THIS TEST ASSERTED IT. It was widened
+    ///      because 1000 was read as a maximum when the specification's 10/90 is
+    ///      a FLOOR - the operator has stated 10% is the least the protocol takes
+    ///      and 30% is a live possibility, so the old bound forbade a deploy the
+    ///      line intends to make. 1000 is still legal and is still what this line
+    ///      ships at, which is why it is asserted here beside the new edge rather
+    ///      than replaced by it.
+    function test_F2c_theBoundIsExactlyOneToThreeThousand() public {
         ArgusV4HookedPortal lo = _portalWith(1, ArgusUnits.USDC);
         assertEq(lo.treasuryBps(), 1, "1 bp was refused");
-        ArgusV4HookedPortal hi = _portalWith(1_000, ArgusUnits.USDC);
-        assertEq(hi.treasuryBps(), 1_000, "the specification's own 1000 was refused");
+        ArgusV4HookedPortal spec = _portalWith(1_000, ArgusUnits.USDC);
+        assertEq(spec.treasuryBps(), 1_000, "the value this line ships at was refused");
+        ArgusV4HookedPortal hi = _portalWith(3_000, ArgusUnits.USDC);
+        assertEq(hi.treasuryBps(), 3_000, "the new ceiling was refused");
 
         (address ti, address li, address si) = _impls();
         vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
-        _newPortal(ti, li, si, ArgusUnits.USDC, 1_001);
+        _newPortal(ti, li, si, ArgusUnits.USDC, 3_001);
+    }
+
+    /// @notice F-2, THE WIDENING. A 3000 PORTAL IS NOT MERELY CONSTRUCTIBLE -
+    ///         THE 30% REACHES THE PER-LAUNCH SPLITTER AND REACHES THE TREASURY.
+    ///
+    /// @dev A constructor that accepts 3000 and a line that PAYS 3000 are
+    ///      different claims. `treasuryBps` is copied into every launch's
+    ///      `SplitterConfig`, and the splitter is where the money is actually
+    ///      divided; the splitter's own `initialize` bounds the field
+    ///      independently (`InvalidTreasuryShare`, at `<= BPS`), so a Portal
+    ///      ceiling above what the splitter accepts would deploy and then revert
+    ///      on the first launch. Asserted end to end rather than at the immutable.
+    function test_F2d_aThirtyPercentPortalCarriesThirtyPercentToTheSplitterAndPays() public {
+        ArgusV4HookedPortal p = _portalWith(3_000, ArgusUnits.USDC);
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
+        vm.prank(creator);
+        address t = p.launch(_params(500, [uint16(10000), 0, 0, 0]), _meta(), s, hs);
+
+        Launched memory L = _readLaunch(p, t);
+        assertEq(
+            ArgusV4HookedSplitter(payable(L.splitter)).treasuryBps(),
+            3_000,
+            "the 30% did not reach the per-launch splitter"
+        );
+
+        _tradeBothWays(L);
+        uint256 treasuryBefore = IERC20(L.token).balanceOf(treasury);
+        uint256 creatorBefore = creator.balance;
+        assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
+        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+
+        assertGt(IERC20(L.token).balanceOf(treasury), treasuryBefore, "the treasury was paid nothing at 3000");
+        assertGt(creator.balance, creatorBefore, "CONTROL: the creator was paid, so the slider is not dead");
     }
 
     /// @notice F-2 control. A PORTAL AT THE SPEC'S 1000 STILL PAYS THE TREASURY.
@@ -715,6 +760,113 @@ contract AuditHookedPortalDividendTest is AuditBase {
         assertTrue(
             ArgusV4HookedSplitter(payable(L.splitter)).rewardTracker() != address(0), "splitter has no tracker"
         );
+    }
+
+    /// @notice F-11, THE MIRROR. A LAUNCH THAT CLONES A TRACKER THE SPLITTER
+    ///         WILL NEVER FUND IS NOW REFUSED.
+    ///
+    /// @dev PATH A - THE STALE CONFIG, which is the path that found it.
+    ///      `ArgusV4LaunchConfig` PERSISTS by design; its own header says "a
+    ///      creator who launches twice and changes nothing gets the same reward
+    ///      mode both times". So this creator writes `QUOTE` once, launches with
+    ///      a dividend, and then launches again at `dividendBps == 0` TOUCHING
+    ///      NOTHING IN BETWEEN - no `setConfig`, no cheatcode, no direct call to
+    ///      any token. The second launch is the state.
+    ///
+    ///      WHAT THIS TEST MEASURED BEFORE THE FIX, AND IT PASSED GREEN: the
+    ///      second launch returned a token, anchored `SUPPLY`, and carried a
+    ///      cloned `rewardTracker` at a non-zero address while its splitter
+    ///      carried `dividendBps == 0`. The splitter would never fund that
+    ///      tracker, and it is not inert - {ArgusV4LaunchToken-_update} calls
+    ///      `setShare` twice on every transfer, so every holder pays, forever,
+    ///      for a dividend the splitter is not allocating.
+    ///
+    ///      NO GAS FIGURE IS QUOTED. The one that stood here measured a repeat
+    ///      transfer between the same two parties inside one transaction, whose
+    ///      balance slots are already dirty, which no standalone transfer ever
+    ///      is; and the standalone reading moves with how cold the rig makes the
+    ///      tracker's slots. `test/fork/MeasureStaleConfigCost.t.sol` at commit
+    ///      `19190da` is the committed instrument, and it is the place to take
+    ///      the number from.
+    ///
+    ///      RED-FIRST: against the pre-remediation source this `expectRevert`
+    ///      never fires and `launch` returns an address.
+    function test_F11_dividendZeroAgainstAClonedTrackerIsRefused() public {
+        _setMode(RewardMode.QUOTE, 0);
+
+        // The first launch is legal and is not the subject - it is what leaves
+        // the config behind.
+        Launched memory L1 = _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
+        assertTrue(
+            ArgusV4LaunchToken(payable(L1.token)).rewardTracker() != address(0),
+            "fixture: the first launch got no tracker, so there is no stale config to inherit"
+        );
+
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
+        portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
+    }
+
+    /// @notice F-11. PATH B - ONE TRANSACTION, NO PRIOR LAUNCH AT ALL, AND IT IS
+    ///         WHY THE TRAP IS WIDER THAN THE STALE-CONFIG FRAMING.
+    ///
+    /// @dev `dividendBps` NEVER REACHES THE TOKEN. The frozen eight-argument seam
+    ///      has no slot for it, so {ArgusV4LaunchToken-_setupRewards} clones off
+    ///      the registry mode ALONE and cannot know what slider the Portal was
+    ///      handed. A creator whose very first act is `setConfig(IN_KIND)`
+    ///      followed by a FIRST launch at `dividendBps == 0` therefore reaches the
+    ///      same state with no second launch and nothing stale about it.
+    ///
+    ///      Measured reachable before the fix by this exact path.
+    function test_F11b_theSameRefusalOnAFirstLaunchWithNoPriorLaunch() public {
+        _setMode(RewardMode.IN_KIND, 0);
+
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
+        portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
+    }
+
+    /// @notice F-11. THE REFUSAL IS EXACTLY AT `dividendBps == 0`, NOT WIDER.
+    /// @dev ONE basis point of dividend against the same tracker LAUNCHES. Without
+    ///      this the two refusals above are equally consistent with a Portal that
+    ///      refuses every configured creator outright - which would delete the
+    ///      dividend feature rather than guard it. This is the mirror of
+    ///      `test_F1c`, which pins the other guard's edge from the other side.
+    function test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches() public {
+        _setMode(RewardMode.QUOTE, 0);
+
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 1, 3999], true);
+        assertTrue(ArgusV4LaunchToken(payable(L.token)).rewardTracker() != address(0), "no tracker");
+        assertEq(
+            ArgusV4HookedSplitter(payable(L.splitter)).dividendBps(),
+            1,
+            "the splitter did not take the one basis point it is allowed"
+        );
+    }
+
+    /// @notice F-11 control. THE CREATOR'S REMEDY REALLY WORKS.
+    /// @dev The refusal is only defensible if there is a way out of it. A creator
+    ///      who genuinely wants no dividend writes `RewardMode.NONE` and the same
+    ///      launch goes through - and the token it produces has no tracker, so it
+    ///      pays no per-transfer surcharge either.
+    function test_F11_control_settingModeNoneClearsTheRefusal() public {
+        _setMode(RewardMode.QUOTE, 0);
+        _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
+
+        // The one transaction the revert asks for.
+        _setMode(RewardMode.NONE, 0);
+
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 0, 4000], true);
+        assertEq(
+            ArgusV4LaunchToken(payable(L.token)).rewardTracker(),
+            address(0),
+            "the remedy did not clear the tracker"
+        );
+        assertEq(IERC20(L.token).totalSupply(), SUPPLY, "the remedied launch did not anchor supply");
     }
 
     /// @notice F-1, the seam itself. THE PORTAL CANNOT SEE THE REGISTRY AT ALL.

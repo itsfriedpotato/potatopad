@@ -545,8 +545,18 @@ contract HookedLaunchTest is HookedLineBase {
 
     /// @notice A REAL taxed swap, both directions, with the fee measured at the
     ///         splitter rather than inferred from the hook's own report.
+    ///
+    /// @dev THE ALLOCATION IS SPELLED OUT RATHER THAN TAKEN FROM `_launch`, AND
+    ///      ONLY BECAUSE OF THIS SUITE'S `setUp`. That `setUp` sets
+    ///      `RewardMode.QUOTE` for `test_L1`, so every launch in this contract
+    ///      gets a tracker - and the Portal now refuses a launch that clones a
+    ///      tracker while allocating the dividend bucket nothing (F-11).
+    ///      `_launch`'s default is `[3000, 2000, 0, 5000]`, which is exactly that
+    ///      shape. The weight this test measures is the TAX, taken by the hook
+    ///      before any split, so the four-way slider is not part of what it
+    ///      asserts and the numbers below do not move.
     function test_L2_aRealSwapPaysTheTaxToTheSplitter() public {
-        Launched memory L = _launch(500);
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 3000, 2000], true);
         PoolKey memory k = _key(L);
         bool buyZ4O = _buyIsZeroForOne(L);
 
@@ -1099,17 +1109,108 @@ contract HookedDistributionTest is HookedLineBase {
         assertGt(address(holder).balance, before, "the holder could not actually withdraw");
     }
 
-    /// @notice THE CONTROL. Same launch, same trades, dividend allocation ZERO.
+    /// @notice THE CONTROL FOR D2. Same token, same tracker, same real revenue,
+    ///         dividend allocation ZERO - and the tracker is never funded.
+    ///
+    /// @dev 🔴 THIS TEST NO LONGER LAUNCHES ITS SUBJECT THROUGH THE PORTAL, FOR
+    ///      THE SAME REASON `test_D4` DOES NOT, AND IT IS THE MIRROR OF THAT
+    ///      REASON. It used to launch under `RewardMode.QUOTE` with
+    ///      `dividendBps = 0`, which clones a tracker and then allocates it
+    ///      nothing. The Portal now REFUSES that launch (F-11): a launch may not
+    ///      clone a reward tracker it has already decided never to fund.
+    ///
+    ///      So, exactly as with F-1 and `test_D4`, the configuration has moved
+    ///      from "the behaviour of a legal launch" to "defence in depth against a
+    ///      configuration this Portal cannot produce" - and it is NOT deleted,
+    ///      because the splitter is `initialize`-permissionless and this Portal is
+    ///      not the only contract that may ever drive it.
+    ///
+    ///      WHAT IS PRESERVED, AND IT IS THE WHOLE POINT OF THE CONTROL: this is
+    ///      still a MONEY test. D2 showed a holder's claimable rising out of real
+    ///      tax revenue at `dividendBps = 6000`; without a control at zero, that
+    ///      is equally consistent with `distribute()` funding the tracker
+    ///      unconditionally. The token is real and really has a tracker, the
+    ///      revenue is real token-leg revenue taken by the hook out of a real
+    ///      swap and handed to this splitter, and `distribute()` really runs. The
+    ///      only synthetic part is the caller that initialized the splitter.
+    ///
+    ///      WHAT IS LOST, STATED PLAINLY: the quote leg. The hook pays the tax to
+    ///      the splitter NAMED IN THE POOL, which is the launch's own, so a second
+    ///      splitter over the same launch can only be given the token leg - by
+    ///      transfer, from the swapper that just bought it. The claim being
+    ///      controlled is "nothing reaches the tracker", and one leg reaching it
+    ///      would falsify that as surely as two.
     function test_D3_control_atZeroDividendAllocationTheTrackerIsNeverFunded() public {
         _setMode(RewardMode.QUOTE, 0);
-        Launched memory L = _launchWith(500, [uint16(5000), 2500, 0, 2500], true);
+
+        // A LEGAL launch: the tracker is allocated something, so the Portal
+        // permits it. The zero-allocation splitter is built beside it.
+        Launched memory L = _launchWith(500, [uint16(4000), 2000, 3000, 1000], true);
         address tracker = ArgusV4LaunchToken(L.token).rewardTracker();
+        assertTrue(tracker != address(0), "fixture: no tracker, so there is nothing to leave unfunded");
         ArgusV4RewardTracker T = ArgusV4RewardTracker(payable(tracker));
 
-        _tradeBothWays(L);
-        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        ArgusV4HookedSplitterHarness sp =
+            ArgusV4HookedSplitterHarness(payable(Clones.clone(address(new ArgusV4HookedSplitterHarness()))));
+        sp.initialize(
+            SplitterConfig({
+                token: L.token,
+                hook: L.hook,
+                locker: L.locker,
+                poolManager: ArcV4.POOL_MANAGER,
+                stateView: ArcV4.STATE_VIEW,
+                quoteAsset: ArgusUnits.USDC,
+                treasury: treasury,
+                creator: creator,
+                poolFee: 10_000,
+                tickSpacing: ArcV4.SPACING_1PCT,
+                quoteIsToken0: !L.tokenIsToken0,
+                treasuryBps: TREASURY_BPS,
+                allocation: [uint16(5000), 2500, 0, 2500]
+            })
+        );
+        assertEq(sp.dividendBps(), 0, "the control splitter took a dividend weight");
+        assertEq(sp.rewardTracker(), tracker, "the control splitter did not find the token's tracker");
 
-        assertEq(T.totalDeposited(), 0, "a zero dividend allocation still funded the tracker");
+        (int24 lo, int24 hi) =
+            L.tokenIsToken0 ? (L.tickStart, int24(887_200)) : (int24(-887_200), L.tickStart);
+        sp.bindRange(lo, hi);
+
+        // REAL revenue, moved to the control splitter by the swapper that just
+        // bought it out of a real taxed swap.
+        HookedSwapper s = _tradeBothWays(L);
+        uint256 held = IERC20(L.token).balanceOf(address(s));
+        assertGt(held, 0, "the swapper holds no token to fund the control splitter with");
+        vm.prank(address(s));
+        IERC20(L.token).transfer(address(sp), held);
+        assertGt(IERC20(L.token).balanceOf(address(sp)), 0, "the control splitter has no revenue");
+
+        uint256 depositedBefore = T.totalDeposited();
+        (, uint256 tokenMoved) = sp.distribute();
+
+        // 🔴 THE POSITIVE CONTROL, WITHOUT WHICH THIS TEST CANNOT FAIL. A
+        // `distribute()` that moved nothing at all would leave the tracker at
+        // zero for a reason that has nothing to do with the dividend weight, and
+        // the assertion below would pass over a dead instrument.
+        assertGt(tokenMoved, 0, "CONTROL: distribute() moved nothing, so the tracker check is vacuous");
+
+        assertEq(
+            T.totalDeposited(), depositedBefore, "a zero dividend allocation still funded the tracker"
+        );
+    }
+
+    /// @notice F-11 IN THE DISTRIBUTION SUITE. THE LAUNCH `test_D3_control` USED
+    ///         TO MAKE IS NOW REFUSED AT THE PORTAL.
+    /// @dev Without this, D3's move to a harness splitter is indistinguishable
+    ///      from a test that was quietly weakened. This is the assertion that the
+    ///      Portal really is what closed the path.
+    function test_D3b_thePortalRefusesTheLaunchD3ControlUsedToMake() public {
+        _setMode(RewardMode.QUOTE, 0);
+        bytes32 s = _saltFor(creator, true);
+        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
+        portal.launch(_params(500, [uint16(5000), 2500, 0, 2500]), _meta(), s, hs);
     }
 
     /// @notice A launch with NO tracker still distributes; the dividend

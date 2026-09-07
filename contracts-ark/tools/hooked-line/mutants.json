@@ -919,14 +919,14 @@
   "edits": [
    [
     "src/ArgusV4HookedPortal.sol",
-    "        if (treasuryBps_ == 0 || treasuryBps_ > 1_000) revert InvalidConfig();",
+    "        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();",
     "        if (treasuryBps_ > ArgusConstants.BPS) revert InvalidConfig();"
    ]
   ],
   "mustFail": [
    "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
    "test_F2b_treasuryBpsTenThousandIsRefusedAtConstruction",
-   "test_F2c_theBoundIsExactlyOneToOneThousand"
+   "test_F2c_theBoundIsExactlyOneToThreeThousand"
   ],
   "mustPass": [
    "test_F3_aWrongQuoteAssetIsRefusedAtConstruction"
@@ -1134,6 +1134,69 @@
   ],
   "mustPass": [
    "test_M3_control_theComparisonCanSeeADifference"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP14",
+  "contract": "AuditHookedPortalSilenceTest",
+  "matchTest": "test_F2c|test_F2_treasuryBpsZero|test_F2d",
+  "why": "F-2: the WIDENED treasuryBps ceiling moved off 3000. MP3 removes the bound entirely; this one keeps a bound and moves it, which is the failure a widening actually risks - the constructor still refuses something, so it still looks like a guard, while a value above the operator's stated maximum has become legal and permanent.",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();",
+    "        if (treasuryBps_ == 0 || treasuryBps_ > 4_000) revert InvalidConfig();"
+   ]
+  ],
+  "mustFail": [
+   "test_F2c_theBoundIsExactlyOneToThreeThousand"
+  ],
+  "mustPass": [
+   "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
+   "test_F2d_aThirtyPercentPortalCarriesThirtyPercentToTheSplitterAndPays"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP15",
+  "contract": "AuditHookedPortalDividendTest",
+  "matchTest": "test_F11|test_F1_dividendBps",
+  "why": "F-11: the mirror refusal removed - a launch again clones a reward tracker it has already allocated nothing, stranding it permanently and putting two setShare calls into every transfer of the token to sync a stream that is never funded",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert TrackerStranded();",
+    "        // mirror refusal removed"
+   ]
+  ],
+  "mustFail": [
+   "test_F11_dividendZeroAgainstAClonedTrackerIsRefused",
+   "test_F11b_theSameRefusalOnAFirstLaunchWithNoPriorLaunch"
+  ],
+  "mustPass": [
+   "test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches",
+   "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP16",
+  "contract": "HookedDistributionTest",
+  "matchTest": "test_D3",
+  "why": "F-11 from the distribution suite, and it is what keeps test_D3_control's move to a harness splitter honest: without the guard test_D3b goes red because the Portal really would build that launch again, while test_D3_control stays green because it no longer depends on the Portal at all",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert TrackerStranded();",
+    "        // mirror refusal removed"
+   ]
+  ],
+  "mustFail": [
+   "test_D3b_thePortalRefusesTheLaunchD3ControlUsedToMake"
+  ],
+  "mustPass": [
+   "test_D3_control_atZeroDividendAllocationTheTrackerIsNeverFunded"
   ],
   "mustSay": []
  }

@@ -116,6 +116,91 @@ raise it — do not edit it.
 
 ---
 
+## 2.1 🔴 The value you must not get wrong, and the assertion that is not optional
+
+**This section binds BOTH lines, and it is written before the hooked line's
+deploy script exists — which is the only useful time to write it.** The hooked
+Portal, `ArgusV4HookedPortal`, takes `treasuryBps` as its ninth constructor
+argument. The hookless line this page deploys takes the same quantity as
+`lockerTreasuryBps`, from `ARGUS_V4_LOCKER_TREASURY_BPS` in `.env` (§3).
+
+🔴 **The hookless line needs this MORE, not less.** `ArgusV4Portal` bounds
+`lockerTreasuryBps` at `<= 10000` and nothing else — no floor, and a ceiling that
+excludes nothing a `uint16` can usefully hold. The hooked Portal's `[1, 3000]` is
+strictly tighter even after the widening described below. So the line that is
+actually being deployed today is the one whose constructor will accept almost
+anything you hand it, and it reads that value from an environment variable.
+
+**`treasuryBps` is a constructor immutable with no setter, on either contract.**
+Whatever integer is in that transaction is the protocol's share of both revenue
+streams and both currencies, for every token that Portal ever launches, for as
+long as it exists. There is no correction that is not a redeploy.
+
+### The requirement
+
+🔴 **THE DEPLOY SCRIPT MUST ASSERT THE EXACT INTENDED VALUE OF `treasuryBps`
+BEFORE IT BROADCASTS, AGAINST A NUMBER WRITTEN DOWN SEPARATELY FROM THE ONE IT
+PASSES.** Not a range, not a bound, not a sanity check — the exact number.
+
+```solidity
+// In the hooked Portal's deploy script, in the preflight, before any broadcast.
+// INTENDED_TREASURY_BPS is a constant in the script, reviewed as source.
+// treasuryBps is whatever the run is actually about to pass to the constructor.
+require(treasuryBps == INTENDED_TREASURY_BPS, "treasuryBps is not the value this deploy was reviewed for");
+```
+
+If the value arrives from the environment, the script asserts the environment
+against the constant and **refuses**; it does not log a warning, and it does not
+proceed on a mismatch. A preflight that is expected to be red is not a control.
+
+### Why a range check is not enough, stated honestly
+
+The constructor bounds `treasuryBps` to `[1, 3000]`. **That bound was `[1, 1000]`
+and was widened deliberately, and widening it cost real typo coverage.** The
+specification's flat 10/90 was read as a maximum; it is a floor. 10% is the least
+the protocol takes and 30% is a live possibility, so the old ceiling forbade a
+deploy this line intends to make — and a bound that refuses a value the operator
+means to use is not a safety property, it is a defect that surfaces as a reverted
+deploy.
+
+**What the widening costs, stated rather than buried: a wider guard catches fewer
+typos.** `[1, 1000]` would have stopped a deploy that meant `1000` and typed
+`3000`. `[1, 3000]` will not, and `3000` is exactly the shape a fat finger
+produces from `1000` — one keystroke, and the result is a Portal that takes three
+times the intended share of every token it ever launches, permanently.
+
+**A range check cannot distinguish an intended 3000 from a mistyped one. Only a
+script that was told which number was meant can.** That is why the assertion
+above is a hard requirement on the script and not a note on this page: the
+constructor bound is deliberately not the last line of defence, and after the
+widening it is not a very good one.
+
+### What does not change
+
+`0` is still refused by the constructor. A Portal whose treasury is paid nothing
+by every token it ever launches is never what was meant, and it costs one
+redeploy to correct — but only if someone notices, and nothing on chain would
+say so. `10000` is still refused for the mirror reason: the creator's four-way
+slider would be arithmetically dead while `FeeConfigured` went on advertising it.
+
+### This does not replace the read-back in §6, and neither replaces the other
+
+§6 item 5 already requires you to read `lockerTreasuryBps()` back off chain and
+compare it to the digits you put in `.env`. Keep doing that. **The two checks are
+cheap and they fail differently:**
+
+- the **script assertion** here catches a bad transaction **before it is
+  broadcast**, when the remedy is editing a file;
+- the **read-back** in §6 catches a script that asserted against the *wrong
+  constant*, which no assertion inside that script can detect.
+
+§6 also records the one failure the range check genuinely cannot survive: **a
+`65536` in `.env` truncates to `0` in a `uint16`** and deploys a Portal whose
+treasury is paid nothing, forever, with every bound satisfied. An exact-value
+assertion catches that; a range check welcomes it.
+
+---
+
 ## 3. Before you start
 
 **You need:**
