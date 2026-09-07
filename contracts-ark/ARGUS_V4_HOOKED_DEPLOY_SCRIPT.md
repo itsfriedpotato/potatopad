@@ -355,42 +355,71 @@ expected"* to appear, which distinguishes *"the bad deploy passed"* from
 node tools/v4-hooked-deploy/prove-deploy-mutants.mjs
 ```
 
-| id | assertion deleted | must go RED | must stay GREEN |
+| id | assertion deleted | must go RED | what happens instead |
 |---|---|---|---|
-| `MP1` | the chain check deleted - the script would deploy to whatever chain it is pointed at | `test_B2_preflightRefusesTheWrongChain` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP6` | the StateView cross-link deleted - the four pinned addresses stop being one deployment | `test_B7_preflightRefusesAStateViewNamingAnotherPoolManager` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP7` | the PositionManager cross-link deleted - the ONLY check on it anywhere in this repository | `test_B8_preflightRefusesAPositionManagerNamingAnotherPoolManager` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP8` | the zero-treasury check deleted - the Portal's own ZeroAddress fires after five contracts exist | `test_B9_preflightRefusesAZeroTreasury` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP9` | the deployer balance floor deleted - five orphans and no Portal | `test_B10_preflightRefusesAnUnfundedDeployer` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP10` | 🔴 DEPLOY_V4.md 2.1 DELETED. The EXACT-VALUE treasuryBps assertion is the ONLY mitigation the widened [1, 3000] bound has, and without it a 3000 - one keystroke from 1000 - deploys silently and permanently | `test_B11_preflightRefusesEveryLegalValueThatIsNotTheReviewedOne, test_B16_arefusedPreflightDeploysNothing` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP11` | the reviewed 0x2044 literal moved to 0x2045 AND its check deleted - the miner would search for a permission set no contract on this line accepts | `test_B14_theReviewedHookPermissionSetIsTheOneTheContractsUse` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MP12` | the quote-asset decimals check deleted | `test_B15_preflightRefusesAQuoteAssetThatIsNotSixDecimals` | `test_B1_preflightAcceptsAGoodConfig` |
-| `MB1` | the bps truncation guard deleted - 65537 casts to 1 and the constructor accepts it | `test_B12_checkBpsRefusesEverythingAboveTheCeiling` | `test_B13_checkBpsAcceptsTheCeilingAndTheReviewedValue` |
-| `MQ1` | the read-back on argument 1, poolManager deleted | `test_C1_refusesAPortalWiredToTheOtherPoolManager` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ2` | the read-back on argument 2, positionManager - SILENT on chain: the constructor checks non-zero and nothing else deleted | `test_C2_refusesAPortalWiredToTheWrongPositionManager` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ3` | the read-back on argument 3, stateView deleted | `test_C3_refusesAPortalWiredToAnUnpinnedStateView` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ4` | the read-back on argument 4, tokenImpl deleted | `test_C4_refusesAPortalWiredToADifferentTokenImpl` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ5` | the read-back on argument 5, lockerImpl - half of the ONE permutation the compiler cannot see deleted | `test_C5_refusesTheSilentLockerSplitterSwap` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ6` | the read-back on argument 6, splitterImpl - the other half, and an argument the hookless line does not have deleted | `test_C6_refusesAPortalWiredToADifferentSplitterImpl` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ8` | the read-back on argument 8, treasury - SILENT on chain deleted | `test_C7_refusesAWrongTreasury` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ9` | the read-back on argument 9a, the split the Portal took deleted | `test_C8_refusesASplitThePortalDidNotTake` | `test_C0_theCorrectSetIsAccepted` |
-| `MQ10` | the read-back on 🔴 argument 9b, DEPLOY_V4.md 2.1's read-back half - what stands when the preflight is bypassed deleted | `test_C9_refusesAConsistentButUnreviewedSplit` | `test_C0_theCorrectSetIsAccepted` |
-| `MT1` | 🔴 the venue agreement deleted - the reward tracker would exclude an address that is not the venue, forever | `test_C10_refusesATokenWiredToTheOtherVenue` | `test_C0_theCorrectSetIsAccepted` |
-| `MT5` | the token/tracker binding deleted | `test_C11_refusesATokenBoundToATrackerThisRunDidNotDeploy` | `test_C0_theCorrectSetIsAccepted` |
-| `MT6` | the token/registry binding deleted | `test_C12_refusesATokenBoundToARegistryThisRunDidNotDeploy` | `test_C0_theCorrectSetIsAccepted` |
-| `MI1` | the tracker length check deleted | `test_C14_refusesACodelessTrackerImpl` | `test_C0_theCorrectSetIsAccepted` |
-| `MI2` | the tracker IDENTITY check deleted - an impostor with code that answers payoutAsset() passes both weaker checks | `test_C13_refusesATrackerImpostorThatPassesBothWeakerChecks` | `test_C0_theCorrectSetIsAccepted` |
-| `MI5` | the registry IDENTITY check deleted - and this is what makes the configFor probe under it reachable | `test_C15_refusesARegistryImpostor` | `test_C0_theCorrectSetIsAccepted` |
-| `MI8` | 🔴 the locker IDENTITY check deleted - the Portal's own F-5 fix closes length-0 and nothing else | `test_C17_refusesALockerImpostorThatPassesBothWeakerChecks` | `test_C0_theCorrectSetIsAccepted` |
-| `MI11` | 🔴 the splitter IDENTITY check deleted - the argument the hookless line does not have at all | `test_C18_refusesASplitterImpostorThatPassesBothWeakerChecks` | `test_C0_theCorrectSetIsAccepted` |
-| `MD1` | the six-address distinctness check deleted - the defence in depth under every identity check | `test_C20_theDistinctnessCheckFiresAndIsOtherwiseUnreachable` | `test_C0_theCorrectSetIsAccepted` |
-| `MR1` | 🔴 THE REGISTRY FRESHNESS CHECK DELETED - the deploy decision that nothing on any branch recorded | `test_R4_theRegistryFreshnessCheckFires` | `test_R1_ownRegistryMeansDividendZeroLaunchesWorkOnDayOne` |
-| `MH1` | 🔴 the hook PROVENANCE pin deleted - the Portal could carry any build of ArgusV4TaxHook | `test_F1_theDeployedPortalCarriesThisRepositorysHookCreationCode` | `` |
-| `MH2` | the miner/Portal address agreement deleted | `test_C25_refusesAPortalWhoseAddressDisagreesWithTheMiner` | `test_C23_refusesAPortalThatAcceptsEveryUnminedSalt` |
-| `MH3` | the predicate's POSITIVE half deleted | `test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor` | `test_C23_refusesAPortalThatAcceptsEveryUnminedSalt` |
-| `MH4` | the independent mask re-read deleted - the script would take the Portal's word for its own predicate | `test_C26_refusesAPortalThatCallsTheWrongMaskValid` | `test_C23_refusesAPortalThatAcceptsEveryUnminedSalt` |
-| `MH5` | the predicate's NEGATIVE half deleted - a predicate that only ever says yes | `test_C23_refusesAPortalThatAcceptsEveryUnminedSalt` | `test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor` |
-| `MH6` | the miner's pre-loop salt-formula probe deleted | `test_C27_theMinerRefusesAPortalWhoseSaltFormulaItDoesNotShare` | `test_C23_refusesAPortalThatAcceptsEveryUnminedSalt` |
+| `MP1` | the chain check deleted - the script would deploy to whatever chain it is pointed at | `test_B2_preflightRefusesTheWrongChain` | no revert at all |
+| `MP6` | the StateView cross-link deleted - the four pinned addresses stop being one deployment | `test_B7_preflightRefusesAStateViewNamingAnotherPoolManager` | no revert at all |
+| `MP7` | the PositionManager cross-link deleted - the ONLY check on it anywhere in this repository | `test_B8_preflightRefusesAPositionManagerNamingAnotherPoolManager` | no revert at all |
+| `MP8` | the zero-treasury check deleted - the Portal's own ZeroAddress fires after five contracts exist | `test_B9_preflightRefusesAZeroTreasury` | no revert at all |
+| `MP9` | the deployer balance floor deleted - five orphans and no Portal | `test_B10_preflightRefusesAnUnfundedDeployer` | no revert at all |
+| `MP10` | 🔴 DEPLOY_V4.md 2.1 DELETED. The EXACT-VALUE treasuryBps assertion is the ONLY mitigation the widened [1, 3000] bound has, and without it a 3000 - one keystroke from 1000 - deploys silently and permanently | `test_B11_preflightRefusesEveryLegalValueThatIsNotTheReviewedOne, test_B16_arefusedPreflightDeploysNothing` | no revert at all |
+| `MP11` | the reviewed 0x2044 literal moved to 0x2045 AND its check deleted - the miner would search for a permission set no contract on this line accepts | `test_B14_theReviewedHookPermissionSetIsTheOneTheContractsUse` | no revert at all |
+| `MP12` | the quote-asset decimals check deleted | `test_B15_preflightRefusesAQuoteAssetThatIsNotSixDecimals` | no revert at all |
+| `MB1` | the bps truncation guard deleted - 65537 casts to 1 and the constructor accepts it | `test_B12_checkBpsRefusesEverythingAboveTheCeiling` | no revert at all |
+| `MQ1` | the read-back on argument 1, poolManager deleted | `test_C1_refusesAPortalWiredToTheOtherPoolManager` | masked -> `portal.stateView() is not the pinned StateView` |
+| `MQ2` | the read-back on argument 2, positionManager - SILENT on chain: the constructor checks non-zero and nothing else deleted | `test_C2_refusesAPortalWiredToTheWrongPositionManager` | no revert at all |
+| `MQ3` | the read-back on argument 3, stateView deleted | `test_C3_refusesAPortalWiredToAnUnpinnedStateView` | no revert at all |
+| `MQ4` | the read-back on argument 4, tokenImpl deleted | `test_C4_refusesAPortalWiredToADifferentTokenImpl` | no revert at all |
+| `MQ5` | the read-back on argument 5, lockerImpl - half of the ONE permutation the compiler cannot see deleted | `test_C5_refusesTheSilentLockerSplitterSwap` | masked -> `portal.splitterImpl() is not the splitter this script deployed` |
+| `MQ6` | the read-back on argument 6, splitterImpl - the other half, and an argument the hookless line does not have deleted | `test_C6_refusesAPortalWiredToADifferentSplitterImpl` | no revert at all |
+| `MQ8` | the read-back on argument 8, treasury - SILENT on chain deleted | `test_C7_refusesAWrongTreasury` | no revert at all |
+| `MQ9` | the read-back on argument 9a, the split the Portal took deleted | `test_C8_refusesASplitThePortalDidNotTake` | masked -> `portal.treasuryBps() is not the value this deploy was reviewed for` |
+| `MQ10` | the read-back on 🔴 argument 9b, DEPLOY_V4.md 2.1's read-back half - what stands when the preflight is bypassed deleted | `test_C9_refusesAConsistentButUnreviewedSplit` | no revert at all |
+| `MT1` | 🔴 the venue agreement deleted - the reward tracker would exclude an address that is not the venue, forever | `test_C10_refusesATokenWiredToTheOtherVenue` | no revert at all |
+| `MT5` | the token/tracker binding deleted | `test_C11_refusesATokenBoundToATrackerThisRunDidNotDeploy` | no revert at all |
+| `MT6` | the token/registry binding deleted | `test_C12_refusesATokenBoundToARegistryThisRunDidNotDeploy` | no revert at all |
+| `MI1` | the tracker length check deleted | `test_C14_refusesACodelessTrackerImpl` | masked -> `trackerImpl is not this repository's ArgusV4RewardTracker` |
+| `MI2` | the tracker IDENTITY check deleted - an impostor with code that answers payoutAsset() passes both weaker checks | `test_C13_refusesATrackerImpostorThatPassesBothWeakerChecks` | no revert at all |
+| `MI5` | the registry IDENTITY check deleted - and this is what makes the configFor probe under it reachable | `test_C15_refusesARegistryImpostor` | masked -> `launchConfig does not answer configFor(address)` |
+| `MI8` | 🔴 the locker IDENTITY check deleted - the Portal's own F-5 fix closes length-0 and nothing else | `test_C17_refusesALockerImpostorThatPassesBothWeakerChecks` | no revert at all |
+| `MI11` | 🔴 the splitter IDENTITY check deleted - the argument the hookless line does not have at all | `test_C18_refusesASplitterImpostorThatPassesBothWeakerChecks` | no revert at all |
+| `MD1` | the six-address distinctness check deleted - the defence in depth under every identity check | `test_C20_theDistinctnessCheckFiresAndIsOtherwiseUnreachable` | no revert at all |
+| `MR1` | 🔴 THE REGISTRY FRESHNESS CHECK DELETED - the deploy decision that nothing on any branch recorded | `test_R4_theRegistryFreshnessCheckFires` | no revert at all |
+| `MH1` | 🔴 the hook PROVENANCE pin deleted - the Portal could carry any build of ArgusV4TaxHook | `test_F1_theDeployedPortalCarriesThisRepositorysHookCreationCode` | no revert at all |
+| `MH2` | the miner/Portal address agreement deleted | `test_C25_refusesAPortalWhoseAddressDisagreesWithTheMiner` | masked -> `the Portal's hook predicate accepted eight unmined salts: it cannot refuse` |
+| `MH3` | the predicate's POSITIVE half deleted | `test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor` | no revert at all |
+| `MH4` | the independent mask re-read deleted - the script would take the Portal's word for its own predicate | `test_C26_refusesAPortalThatCallsTheWrongMaskValid` | masked -> `the Portal's hook predicate accepted eight unmined salts: it cannot refuse` |
+| `MH5` | the predicate's NEGATIVE half deleted - a predicate that only ever says yes | `test_C23_refusesAPortalThatAcceptsEveryUnminedSalt` | no revert at all |
+| `MH6` | the miner's pre-loop salt-formula probe deleted | `test_C27_theMinerRefusesAPortalWhoseSaltFormulaItDoesNotShare` | no revert at all |
+
+### 🔴 Seven of the thirty-four are MASKED, and that is a finding rather than a footnote
+
+For seven cases, deleting the assertion does **not** make the bad deploy pass
+silently — a **different** layer refuses it, with a different message, and the
+aimed test goes red because the message changed rather than because nothing
+reverted. The `what happens instead` column names the layer that survives in
+each case, which is a stronger statement than the absence of a revert:
+
+- `MQ1` — the StateView pin two lines later. (`test_C1`'s Portal *has* to be built
+  on a lying StateView or the constructor refuses it, so the venue disagreement
+  never gets a chance to be the tell.)
+- `MQ5` — the `splitterImpl` read-back, i.e. the other half of the same swap.
+- `MQ9` — `DEPLOY_V4.md` §2.1's read-back half.
+- `MI1` — the tracker identity check (a codeless account's `codehash` is zero).
+- `MI5` — `_configForAnswers`, **exactly as §8 predicted**: this is what makes
+  that otherwise-unreachable probe reachable.
+- `MH2`, `MH4` — the predicate's negative half.
+
+The other twenty-seven produce no refusal at all when deleted. **Those are the
+ones where the assertion is the only thing standing between a miswired
+deployment and a green run** — including `MQ2` (`positionManager`), `MQ6`
+(`splitterImpl`), `MQ8` (`treasury`), `MQ10` and `MP10` (`treasuryBps`), `MT1`
+(the venue agreement), `MI8`/`MI11` (the locker and splitter identities), `MR1`
+(the registry decision) and `MH1` (the hook provenance pin).
+
+🔴 **The first guess at `MQ1`'s masking layer was wrong** — it was reasoned from
+the miswiring rather than measured, and the harness said so. Every entry in the
+column is now measured.
 
 ### The two instrument defects this table found in itself
 
@@ -398,7 +427,13 @@ node tools/v4-hooked-deploy/prove-deploy-mutants.mjs
   A deletion mutant's evidence of red-for-the-right-reason is that the refusal is
   *gone*, not that the refusal's own text appeared. It reported `WEAK` on the
   single most important assertion in the file while the assertion was in fact
-  perfectly load-bearing. Corrected, and the corrected form applied to all 34.
+  perfectly load-bearing.
+- 🔴 **The correction was then over-applied, and only a full run caught it.** The
+  fixed `mustSay` was pushed to all 34 cases after spot-checking five, and seven
+  cases went `WEAK` on the next full run — the seven that are masked. Both
+  defects are the same shape: a `mustSay` that asserts what the author expected
+  rather than what the instrument measures. **The lesson is the one already in
+  this repository: a spot check of five is not a run of thirty-four.**
 - **The harness's final `git status` check counts an unrelated tracked
   modification as a failure.** That is correct behaviour — it cannot tell a
   leaked mutation from a deliberate edit, and it should not try — so a run

@@ -222,8 +222,9 @@
    "test_C0_theCorrectSetIsAccepted"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "portal.stateView() is not the pinned StateView"
+  ],
+  "maskedBy": "portal.stateView() is not the pinned StateView"
  },
  {
   "id": "MQ2",
@@ -310,8 +311,9 @@
    "test_C0_theCorrectSetIsAccepted"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "portal.splitterImpl() is not the splitter this script deployed"
+  ],
+  "maskedBy": "portal.splitterImpl() is not the splitter this script deployed"
  },
  {
   "id": "MQ6",
@@ -376,8 +378,9 @@
    "test_C0_theCorrectSetIsAccepted"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "portal.treasuryBps() is not the value this deploy was reviewed for"
+  ],
+  "maskedBy": "portal.treasuryBps() is not the value this deploy was reviewed for"
  },
  {
   "id": "MQ10",
@@ -486,8 +489,9 @@
    "test_C0_theCorrectSetIsAccepted"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "trackerImpl is not this repository's ArgusV4RewardTracker"
+  ],
+  "maskedBy": "trackerImpl is not this repository's ArgusV4RewardTracker"
  },
  {
   "id": "MI2",
@@ -530,8 +534,9 @@
    "test_C0_theCorrectSetIsAccepted"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "launchConfig does not answer configFor(address)"
+  ],
+  "maskedBy": "launchConfig does not answer configFor(address)"
  },
  {
   "id": "MI8",
@@ -660,8 +665,9 @@
    "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
+  ],
+  "maskedBy": "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
  },
  {
   "id": "MH3",
@@ -704,8 +710,9 @@
    "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
   ],
   "mustSay": [
-   "next call did not revert as expected"
-  ]
+   "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
+  ],
+  "maskedBy": "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
  },
  {
   "id": "MH5",
