@@ -137,12 +137,12 @@ Six tests, each with a control that can fail:
 
 | test | what it establishes |
 |---|---|
-| `test_V1a` :1820 | the cooled surcharge, banded `(35,000, 41,000)`; and `clean > 10,000`, the assertion the retracted 4,184 fails |
-| `test_V1b` :1862 | the dirty-slot shape held where a reader can see it; `clean < 6,000`, `surcharge < 20,000` |
-| `test_V2` :1919 | the premise — §2 |
-| `test_V3` :1976 | the refusal's cost and its four bytes — §3 |
-| `test_V3_control` :2011 | the same launch succeeds after `setConfig(NONE)`, so V-3's number is the guard's cost and not a broken fixture |
-| `test_V1_control` :2033 | `dividendBps` never reaches the token, so the metered token *is* the one a refused launch would have produced |
+| `test_V1a` | the cooled surcharge, banded `(25,000, 41,000)`; and `clean > 6,000`, the assertion the retracted 4,184 fails. Both bounds were widened during integration onto `arc-chain` so the band admits both observed `vm.cool` implementations without admitting either wrong shape - see §1.3 |
+| `test_V1b` | the dirty-slot shape held where a reader can see it; `clean < 6,000`, `surcharge < 20,000` |
+| `test_V2` | the premise — §2 |
+| `test_V3` | the refusal's cost and its four bytes — §3 |
+| `test_V3_control` | the same launch succeeds after `setConfig(NONE)`, so V-3's number is the guard's cost and not a broken fixture |
+| `test_V1_control` | `dividendBps` never reaches the token, so the metered token *is* the one a refused launch would have produced |
 
 🔴 **`test_V1_control` is the one that keeps this honest.** The guard now forbids the exact shape being
 measured, so the metered token comes from a `dividendBps = 1` launch — the refused shape's nearest
@@ -268,6 +268,18 @@ is a deliberate reference to the old bound inside the argument about what wideni
 
 Both zero, and both were re-measured after every edit rather than at the end.
 
+🔴 **RE-MEASURED ON `arc-chain`, WHICH HAS 973 BYTES OF MARGIN AND NOT 2,819.** Every figure in this
+table was taken against `1d4f25e`, before the dev buy and the anti-snipe window landed, and "zero added
+bytes" measured with 2,819 bytes of slack is not evidence about what the optimizer does with 973. It
+does the same thing: on the integrated tree `ArgusV4HookedPortal` is **23,603 bytes at 973 of margin**,
+byte-identical to `arc-chain` before this merge, so the second selector still costs nothing at the
+headroom that actually binds. Launch gas there is 2,535,053 rather than 2,452,831, because `arc-chain`
+carries a dev buy this round was not measuring against.
+
+⚠️ `ArgusV4HookedPortalHarness`, a test-only contract, builds at **13 bytes** of EIP-170 margin on that
+tree. It compiles and every suite passes, but whoever adds the next thing to the hooked line should
+know it is there before they wonder why a harness stopped deploying.
+
 ---
 
 ## 6. Mutation table — 45 → 49, all four new ones load-bearing
@@ -303,14 +315,21 @@ and the run above confirms it fires: the file's hash moves during MP19/MP20 and 
 
 ## 7. Gates
 
-| gate | baseline | at this commit |
-|---|---|---|
-| `forge test --no-match-path 'test/fork/*'` | 576 / 0 | **576 / 0** |
-| `forge test --match-path 'test/fork/*'` | 522 / 0 | **528 / 0** (+6, the six new tests) |
-| `make census` | 0 violations, pins 14 / 41 | **0 violations, pins 14 / 41, both unmoved** |
-| `make verify` | exit 0 | **exit 0** |
-| `node tools/hooked-line/prove-hooked-mutants.mjs` | 45 cases | **49/49** |
-| `node tools/remediate-v4-token/prove-tests-go-red.mjs` | 12/12 | **12/12** |
+| gate | baseline | at this commit | **integrated onto `arc-chain`** |
+|---|---|---|---|
+| `forge test --no-match-path 'test/fork/*'` | 576 / 0 | **576 / 0** | **578 / 0** |
+| `forge test --match-path 'test/fork/*'` | 522 / 0 | **528 / 0** (+6, the six new tests) | **752 / 0** (746 + the same 6), `-j 1` |
+| `make census` | 0 violations, pins 14 / 41 | **0 violations, pins 14 / 41, both unmoved** | **0 violations; untested reads 42 against a pin of 41** |
+| `make verify` | exit 0 | **exit 0** | fails on that census pin |
+| `node tools/hooked-line/prove-hooked-mutants.mjs` | 45 cases | **49/49** | **7/7 on `--only=MP7,MP15,MP16,MP17,MP18,MP19,MP20`** |
+| `node tools/remediate-v4-token/prove-tests-go-red.mjs` | 12/12 | **12/12** | not re-run |
+
+🔴 **THE CENSUS ROW IS NOT THIS ROUND'S DOING AND WAS CHECKED RATHER THAN ASSUMED.** `arc-chain` at
+`c43d848`, the commit this branch was cut from and BEFORE any of #24 was applied, reports the same
+`REACHED 151 PATHS AND COULD NOT EXAMINE 42 OF THEM, EXPECTED 41` with zero violations. The extra path
+is `ArgusV4Portal.launch (via:_devBuy)`, which arrived with the dev buy. `make verify` therefore does
+not exit 0 on `arc-chain` today, for a reason that predates this merge, and whoever moves the pin should
+move it there rather than here.
 
 **The frozen set, by source hash rather than by bytecode** — a compiler or a build flag cannot fool it.
 All ten frozen contracts are **IDENTICAL to `origin/arc-chain`**: `ArgusV4Portal`, `ArgusV4FeeLocker`,

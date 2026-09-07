@@ -845,9 +845,10 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // {InvalidConfig}, which is the same four bytes the MIRROR guard below
         // returned and the same four bytes ELEVEN unrelated conditions return.
         // The two dividend guards need OPPOSITE fixes; a caller who cannot tell
-        // them apart guesses, and a wrong guess costs another ~1.75M gas -
-        // measured at 1,748,791 by `test_V3`, 71.3% of a successful launch. See
-        // {DividendWithoutRewardTracker} for the two remedies.
+        // them apart guesses, and a wrong guess costs most of a launch again -
+        // about 72% of a successful one, measured by `test_V3`. See
+        // {DividendWithoutRewardTracker} for the two remedies and for why that
+        // is a ratio rather than a digit.
         if (
             p.dividendBps != 0
                 && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)
@@ -924,8 +925,10 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         //       A SURCHARGE BETWEEN 29,519 AND 37,919 GAS, putting the transfer
         //       at 3.75x to 4.6x what the same token costs with no tracker,
         //       paid by every holder of the token forever. Two readings, on two
-        //       toolchains: 37,703 / 8,184 here, and 51,703 / 13,784 on the
-        //       machine that wrote this table.
+        //       toolchains: 37,703 / 8,184 under forge 1.5.1-stable (commit
+        //       `b0a9dd9`), and 51,703 / 13,784 on the machine that first wrote
+        //       this table, whose version is not recorded and is the reason the
+        //       one below insists on naming it.
         //
         //   REPEAT TRANSFER, same two parties, inside ONE transaction
         //   (`test_V1b`, no cool - EVERY SLOT ALREADY DIRTY at 100 gas per
@@ -942,11 +945,13 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // and at every holder count and both pins. So the disagreement is the
         // cheatcode's, not the phenomenon's: `measure/stale-config-cost` at
         // commit `19190da`, an entirely different rig with no Portal in the
-        // loop, records 37,919 and prints 29,519 when re-run here, which is the
-        // same pair of numbers `test_V1a` gives. TWO INDEPENDENT FIXTURES AGREE
-        // TO THE GAS ON WHICHEVER TOOLCHAIN MEASURES THEM, which is what makes
-        // the surcharge a property of {ArgusV4LaunchToken-_update} - and is also
-        // why only the band is stated.
+        // loop, records 37,919 and prints 29,519 when re-run under forge
+        // 1.5.1-stable, which is the same pair of numbers `test_V1a` gives. TWO
+        // INDEPENDENT FIXTURES AGREE TO THE GAS ON WHICHEVER TOOLCHAIN MEASURES
+        // THEM, which is what makes the surcharge a property of
+        // {ArgusV4LaunchToken-_update} - and is also why only the band is
+        // stated, and why ANY FIGURE ADDED HERE LATER MUST NAME THE FORGE
+        // VERSION THAT PRODUCED IT.
         //
         // 🔴 THE SECOND PAIR IS WHAT THIS COMMENT USED TO QUOTE, as
         // "13,702 against 4,184 - a 9,518-gas surcharge, 3.3x". It is reproduced
@@ -963,8 +968,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         //
         // ⚠️ FORK GAS, NOT LIVE GAS. `ArcNativeUsdcShim` is value-honest against
         // the real `0x3600` and diverges 2.67x on gas. The worst case for one
-        // `setShare` leg - a recipient's first touch - reads 38,458 here and
-        // 41,258 on the machine above, so it is a THIRD of
+        // `setShare` leg - a recipient's first touch - reads 38,458 under forge
+        // 1.5.1-stable and 41,258 on the machine above, so it is a THIRD of
         // {ArgusV4LaunchToken-SHARE_SYNC_GAS}'s 120,000 budget either way and
         // the cap is nowhere near binding.
         //
