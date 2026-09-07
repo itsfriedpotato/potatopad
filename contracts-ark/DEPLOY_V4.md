@@ -207,6 +207,38 @@ cheap and they fail differently:**
 treasury is paid nothing, forever, with every bound satisfied. An exact-value
 assertion catches that; a range check welcomes it.
 
+### 2.1.1 The hooked line's variables, which are not these ones
+
+The hooked line's deploy script now exists, `script/DeployArgusV4Hooked.s.sol`,
+and its runbook is `ARGUS_V4_HOOKED_DEPLOY_SCRIPT.md`. **This page does not
+deploy it.** The requirement above binds it and it satisfies it, for both
+`uint16`s; what it does not share is a single environment variable name.
+
+| the hookless line, this page | the hooked line |
+|---|---|
+| `ARGUS_V4_TREASURY` | `ARGUS_V4_HOOKED_TREASURY` |
+| `ARGUS_V4_LOCKER_TREASURY_BPS` | `ARGUS_V4_HOOKED_TREASURY_BPS` |
+| `ARGUS_V4_DEV_BUY_MAX_BPS` | `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS` |
+
+🔴 **The prefix is the whole point and is not tidiness.** Forge loads `.env`
+automatically and the two lines are meant to be deployed from the same machine,
+so a shared name would silently supply a value chosen for one product to a
+different Portal's permanent immutable. Set all six if you deploy both; setting
+three and running the other script fails by name rather than by default, because
+neither script uses `vm.envOr`.
+
+Two differences worth knowing before you read that runbook:
+
+- The hooked script asserts the exact reviewed value for **both** `uint16`s,
+  where this page's script asserts neither and relies on your read-back in §6.
+  It also reads both back off the deployed Portal; this page's script reads back
+  `lockerTreasuryBps` and does not read back `devBuyMaxBps` at all, which is why
+  §6 item 6 asks you to do it by hand.
+- `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS`'s reviewed constant in that script is
+  `2000`, carried across from §3's worked example on this page. **Nobody has
+  chosen that number for the hooked line.** Confirm or change it, in a commit
+  somebody reads, before the first broadcast.
+
 ---
 
 ## 3. Before you start

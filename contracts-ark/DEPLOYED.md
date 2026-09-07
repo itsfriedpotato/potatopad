@@ -155,7 +155,9 @@ Deployed at block `______` on chain **5042** by `0x______`.
 | `quoteAsset` | `0x` | `0x3600000000000000000000000000000000000000` |
 | `launchConfig` | `0x` | the ArgusV4LaunchConfig above |
 
-**The Portal's seven**, read back off chain:
+**The Portal's eight**, read back off chain. It was seven until the dev buy
+landed; `devBuyMaxBps` is the eighth, it is permanent like the rest, and
+`DEPLOY_V4.md` §6 item 6 already asks for it:
 
 | immutable | value |
 |---|---|
@@ -166,6 +168,7 @@ Deployed at block `______` on chain **5042** by `0x______`.
 | `feeLockerImpl` | `0x` |
 | `treasury` | `0x` |
 | `lockerTreasuryBps` | |
+| `devBuyMaxBps` | |
 
 **The rehearsal launch** (`DEPLOY_V4.md` §7), which is the only evidence that
 covers all three silent failures at once:
@@ -178,7 +181,7 @@ payoutAsset()                            <- must be 0x36000000000000000000000000
 payoutDecimals()                         <- must be 6
 ```
 
-🔴 **There is no setter for any of the eleven immutables above.** Correcting one
+🔴 **There is no setter for any of the twelve immutables above.** Correcting one
 means deploying a new set of five and abandoning every token launched from the
 old Portal.
 
@@ -202,16 +205,31 @@ settings are not recorded at deploy time, a later recompilation that produces
 different creation code — and therefore different hook addresses — cannot be
 told apart from a wrong deployment.
 
-Measured from this tree at `build/v4-hooked-deploy-script`:
+Measured from this tree on `integrate/hooked-deploy`, after the anti-snipe
+window landed on `ArgusV4TaxHook`:
 
 ```
 hook creation code keccak256 (no constructor args)
-  0xeae11c89800d11e11ae23609267f4a401b82f1784c342cbe70566603bc2633af
+  0xb2af446399b157bafbd52085f73de82a8aba91a41966fb0a2a134d29c0d17125
 solc              0.8.24+commit.e11b9ed9
 evm_version       cancun
 optimizer         enabled, runs = 200
-creation code     4,019 bytes
+creation code     4,417 bytes
 ```
+
+🔴 **THIS BLOCK HAS ALREADY GONE STALE ONCE, AND THAT IS THE POINT OF IT
+RATHER THAN AN ARGUMENT AGAINST IT.** It was first written on
+`build/v4-hooked-deploy-script` as
+`0xeae11c89800d11e11ae23609267f4a401b82f1784c342cbe70566603bc2633af`, over
+4,019 bytes of creation code. The anti-snipe window added 398 bytes to the hook
+and moved the hash to the value above, and it moved every hook address that
+every set of launch inputs produces along with it. Nothing failed to compile and
+no test in `src/` noticed, because the hook's bytecode is not a signature. What
+noticed was `test/fork/HookSaltMinerCrossCheck.t.sol`, whose fixture the change
+invalidated in exactly the way it was built to.
+
+So: **any edit to `ArgusV4TaxHook`, however small, moves this hash.** Re-measure
+this block and regenerate the miner fixture in the same commit.
 
 The hash is a property of this tree, **not of a chain** — it is valid before any
 deploy and it is what a future verifier re-derives. When the line is deployed,

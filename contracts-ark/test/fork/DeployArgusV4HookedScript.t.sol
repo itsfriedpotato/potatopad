@@ -1950,12 +1950,25 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
     ///
     ///      A creator who set `QUOTE` once on a SHARED registry - on the hookless
     ///      line, months ago, for a different token - launches here at
-    ///      `dividendBps == 0` and is refused, by F-11 at `:736`, with a bare
-    ///      `InvalidConfig()` that names nothing. They did not do anything wrong
-    ///      and nothing in the transaction tells them what to fix.
+    ///      `dividendBps == 0` and is refused by F-11. They did not do anything
+    ///      wrong.
     ///
-    ///      This is the whole argument for the fresh registry, and it is a
-    ///      measurement rather than a claim.
+    ///      🔴 AND HALF OF WHAT THIS TEST ORIGINALLY MEASURED HAS SINCE BEEN
+    ///      FIXED UNDERNEATH IT, WHICH IS WORTH RECORDING RATHER THAN QUIETLY
+    ///      RESTATING. It was written expecting `InvalidConfig()`, and its
+    ///      argument had two limbs: the launch is refused, and the refusal is a
+    ///      bare selector shared with the OPPOSITE misconfiguration, so nothing
+    ///      in the transaction tells the creator what to fix. PR #15 gave this
+    ///      revert its own name, {TrackerStranded}, at zero added runtime bytes,
+    ///      for exactly that reason. The second limb is therefore gone: a front
+    ///      end CAN now tell the creator to call `setConfig(RewardMode.NONE)`.
+    ///
+    ///      The first limb is untouched and is the one the registry decision
+    ///      rests on. A creator who has done nothing wrong still cannot make the
+    ///      default launch, still discovers it only after paying to mine a hook,
+    ///      and a better error message is not a launch. The expectation below is
+    ///      corrected to the error the contract actually throws; the finding is
+    ///      not weakened, it is narrowed to the half that is still true.
     function test_R2_aSharedRegistryBricksTheDefaultLaunchForEveryPriorCreator() public {
         // The world the shared choice produces: this registry already carries the
         // creator's mode, exactly as the hookless line's would.
@@ -1966,15 +1979,25 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
         (bytes32 hs,,) = harness.mineHookSalt(D.portal, creatorAddr, ts, TAX_BPS);
 
         vm.prank(creatorAddr);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
         D.portal.launch(_params(TAX_BPS), _meta(), ts, hs);
     }
 
     /// @dev THE MIRROR, and it is the failure the runbook is written for: a
     ///      creator at `NONE` who asks for a dividend is refused until they make
-    ///      the one `setConfig` transaction. Same error, and the front end is
-    ///      what has to tell them apart - which is why it is item 4 of the
-    ///      script's own by-hand list.
+    ///      the one `setConfig` transaction.
+    ///
+    ///      🔴 IT IS NO LONGER THE SAME ERROR, AND THIS COMMENT USED TO SAY IT
+    ///      WAS. This one is `InvalidConfig()` and `test_R2`'s is
+    ///      {TrackerStranded}, because the two guards refuse opposite
+    ///      misconfigurations and need opposite fixes: raise the dividend here,
+    ///      clear the reward config there. The pairing is asserted rather than
+    ///      described - the two `expectRevert`s below and in `test_R2` are
+    ///      different selectors, so folding them back together turns one of these
+    ///      tests red.
+    ///
+    ///      Item 4 of the script's by-hand list still stands, because a named
+    ///      error is only useful to a front end that reads it.
     function test_R3_theFreshRegistryStillRefusesADividendNobodyConfigured() public {
         bytes32 ts = _saltFor(D.portal, creatorAddr, true);
         (bytes32 hs,,) = harness.mineHookSalt(D.portal, creatorAddr, ts, TAX_BPS);

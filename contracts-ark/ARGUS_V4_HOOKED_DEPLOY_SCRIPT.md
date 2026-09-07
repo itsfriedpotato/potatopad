@@ -49,15 +49,17 @@ Six contracts. **The order is forced rather than chosen.**
 | 3 | `ArgusV4LaunchToken` impl | `(trackerImpl, POOL_MANAGER, QUOTE_ASSET, launchConfig)` | the Portal takes it **and reads `quoteAsset()` off it inside its own constructor** |
 | 4 | `ArgusV4HookedLocker` impl | none | independent |
 | 5 | `ArgusV4HookedSplitter` impl | none | independent; **the hookless script does not know this contract exists** |
-| 6 | `ArgusV4HookedPortal` | the nine below | takes 3, 4 and 5 |
+| 6 | `ArgusV4HookedPortal` | the ten below | takes 3, 4 and 5 |
 
 All six are deployed fresh. There is **no environment surface for any address in
 the v4 stack** — a half-supplied "reuse four, deploy two" env surface is a
 straightforward way to wire a Portal to an implementation nobody looked at, and
 on this line `lockerImpl` and `splitterImpl` are both completely silent.
 
-Exactly two values come from the environment, and neither is an address in the
-Uniswap stack: `ARGUS_V4_HOOKED_TREASURY` and `ARGUS_V4_HOOKED_TREASURY_BPS`.
+Exactly three values come from the environment, and none is an address in the
+Uniswap stack: `ARGUS_V4_HOOKED_TREASURY`, `ARGUS_V4_HOOKED_TREASURY_BPS` and
+`ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS`. The third arrived with the dev buy and is
+tabulated against the hookless line's names in `DEPLOY_V4.md` §2.1.1.
 The `ARGUS_V4_HOOKED_` prefix shares no name with `DeployArgus` (`ARK_*`),
 `DeployArgusInfra` (`ARK_PORTAL_*`) or `DeployArgusV4` (`ARGUS_V4_*`) — forge
 auto-loads `.env`, and the two v4 lines are meant to be deployed from the same
@@ -65,10 +67,10 @@ machine, so the collision is waiting rather than hypothetical.
 
 ---
 
-## 2. The nine arguments, and what each is asserted against
+## 2. The ten arguments, and what each is asserted against
 
-**Six of the nine are silent when miswired.** Measured against the constructor
-body (`ArgusV4HookedPortal.sol:363–517`), argument by argument:
+**Seven of the ten are silent when miswired.** Measured against the constructor
+body, argument by argument:
 
 | # | argument | what the **constructor** checks | script assertion, read back off the deployed Portal |
 |---|---|---|---|
@@ -81,6 +83,7 @@ body (`ArgusV4HookedPortal.sol:363–517`), argument by argument:
 | 7 | `quoteAsset_` | **LOUD** — pinned, `!= ArgusUnits.USDC` reverts | `p.quoteAsset() == QUOTE_ASSET` |
 | 8 | `treasury_` | 🔴 **SILENT** — non-zero, and nothing else | `p.treasury() == c.treasury` |
 | 9 | `treasuryBps_` | 🔴 **SILENT INSIDE `[1, 3000]`** | `p.treasuryBps() == c.treasuryBps` **and** `== INTENDED_TREASURY_BPS` |
+| 10 | `devBuyMaxBps_` | **HALF** — zero is refused by name; silent inside `[1, 10000]` | `p.devBuyMaxBps() == c.devBuyMaxBps` **and** `== INTENDED_DEV_BUY_MAX_BPS` |
 
 ### 🔴 The worst single typo is a pair swap the compiler cannot see
 
@@ -98,6 +101,47 @@ Portal launches — cloning a splitter where a locker belongs, putting the entir
 locked supply and the whole LP fee stream behind a contract that cannot reach
 them. That is `test_C5`, and it is why the postflight reads all six addresses
 back rather than the four the hookless script reads.
+
+### 🔴 The dev buy added a second such pair, and it is not an address one
+
+`treasuryBps_` and `devBuyMaxBps_` are two adjacent bare `uint16`s, so
+transposing them typechecks exactly as the address run does. It is worse than the
+address swap in one respect and better in another: worse, because both are
+plausible small numbers a reviewer's eye slides over in a diff, where a
+transposed address is at least visibly a different address; better, because most
+transpositions land outside `treasuryBps`'s `[1, 3000]` and revert at
+construction.
+
+**The survivors are the ones to fear.** At the reviewed values the swap is
+`(1000, 2000)` becoming `(2000, 1000)`, and both halves are inside every bound
+the constructor enforces. What deploys is a Portal taking twice the intended
+protocol cut of every token it ever launches, with a dev-buy ceiling half what
+was meant, permanently, with no setter.
+
+Neither the compiler nor the constructor can see it. What sees it is that the
+two reviewed values are asserted **separately**, by name, in the preflight and
+again read back off the deployed Portal - four `require`s over two values, so a
+swap fails by a message saying which one moved. `test_C9c` builds the transposed
+Portal, asserts that it constructs, and then watches the script refuse it.
+
+### 🔴 `INTENDED_DEV_BUY_MAX_BPS` is 2000 and nobody has reviewed that number
+
+`INTENDED_TREASURY_BPS` is 1000 because the client stated 10% as the floor.
+There is no equivalent statement for the dev-buy ceiling on this line. The 2000
+in the script is carried across from `DEPLOY_V4.md` §3's worked `.env` for the
+**hookless** line, and a value taken from a sibling product is not a decision
+anyone made about this one.
+
+It is set rather than left absent because both alternatives are worse: a script
+with no intended value cannot refuse a mistyped one, and a script defaulting to
+`10000` would ship the least conservative setting - a creator taking their entire
+supply before the pool is visible to anyone - as the thing that happens when
+nobody chooses.
+
+**Before the first broadcast, confirm 2000 or change it, in a commit somebody
+reads, and re-run the rehearsal.** An operator who means something else cannot
+proceed by editing `.env`; the preflight refuses any value that disagrees with
+the constant. That refusal is the review being asked for.
 
 ### The token implementation's four immutables
 
@@ -299,7 +343,7 @@ addresses, and concludes the wrong thing about a live deployment.
 
 ```
 hook creation code keccak256 (no constructor args)
-  0xeae11c89800d11e11ae23609267f4a401b82f1784c342cbe70566603bc2633af
+  0xb2af446399b157bafbd52085f73de82a8aba91a41966fb0a2a134d29c0d17125
 solc              0.8.24
 evm_version       cancun
 optimizer         true, runs=200
@@ -542,7 +586,7 @@ The deploy script's own runtime is **123,442 bytes**, far over EIP-170. That is
 expected and is how `DeployArgusV4.s.sol` already works: forge does not apply
 the contract size limit to a script, and a script is executed rather than
 deployed. It embeds the creation code of six contracts plus
-`type(ArgusV4TaxHook).creationCode` (4,019 B) for the provenance pin.
+`type(ArgusV4TaxHook).creationCode` (4,417 B) for the provenance pin.
 
 ### Fork parallelism
 
