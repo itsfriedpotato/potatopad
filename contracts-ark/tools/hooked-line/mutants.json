@@ -453,11 +453,11 @@
     "id": "MP1",
     "contract": "HookedDoSTest",
     "matchTest": "test_Z1|test_Z2",
-    "why": "the Portal's tax ceiling removed - the hook's own ceiling then fails the CREATE2 with a different error",
+    "why": "the Portal's tax ceiling removed - the hook's own ceiling then fails the CREATE2 with a different error. RE-ANCHORED: the check became per-leg when the buy and sell taxes were split, and the old single-`taxBps` anchor had stopped matching, so this mutant was silently not being applied.",
     "edits": [
       [
         "src/ArgusV4HookedPortal.sol",
-        "        if (p.taxBps > MAX_TAX_BPS) revert TaxTooHigh();",
+        "        if (p.buyTaxBps > MAX_TAX_BPS || p.sellTaxBps > MAX_TAX_BPS) revert TaxTooHigh();",
         "        // ceiling removed"
       ]
     ],
@@ -1190,10 +1190,10 @@
     "id": "MP13",
     "contract": "HookedMathParityTest",
     "matchTest": "testFuzz_M4b|test_M3",
-    "why": "F-7: the Q128 shift perturbed in the HOOKED Portal only - the exact class the seventeen restored comment lines warn about (Q128 vs Q192, and `mulDiv` never a raw shift), against the fuzz that now covers the third copied function. NOTE: a +1 perturbation of sqrtPriceX96 does NOT move the tick, so this differential's resolution is ONE TICK - measured, and stated in the remediation report.",
+    "why": "F-7: the Q128 shift perturbed in the HOOKED Portal only - the exact class the seventeen restored comment lines warn about (Q128 vs Q192, and `mulDiv` never a raw shift), against the fuzz that now covers the third copied function. NOTE: a +1 perturbation of sqrtPriceX96 does NOT move the tick, so this differential's resolution is ONE TICK - measured, and stated in the remediation report. RE-ANCHORED: the body moved to `ArgusV4Curve` for EIP-170 and the anchor still named the Portal. The differential it measures is unchanged - the FROZEN `ArgusV4Portal` keeps its own private copy, so perturbing the library still moves one side only.",
     "edits": [
       [
-        "src/ArgusV4HookedPortal.sol",
+        "src/libraries/ArgusV4Curve.sol",
         "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 32;",
         "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 31;"
       ]
@@ -1358,12 +1358,12 @@
     "id": "MW1",
     "contract": "AuditV4TaxHookAntiSnipeTest",
     "matchTest": "test_D1|test_F1",
-    "why": "the MAX_RATE_BPS clamp deleted - and this does not merely overcharge, it makes an in-window swap on a max-tax launch UNTRADEABLE: the hook asks the PoolManager to pay out 10,800 bps of a leg that holds 10,000 and the swap reverts ERC20InsufficientBalance",
+    "why": "the MAX_RATE_BPS clamp deleted - and this does not merely overcharge, it makes an in-window swap on a max-tax launch UNTRADEABLE: the hook asks the PoolManager to pay out 10,800 bps of a leg that holds 10,000 and the swap reverts ERC20InsufficientBalance RE-ANCHORED: the clamp was restructured to cap `snipeBps` against `rate` rather than clamping `rate` afterwards, and the old three-line anchor had stopped matching.",
     "edits": [
       [
         "src/ArgusV4TaxHook.sol",
-        "            if (rate > MAX_RATE_BPS) {\n                rate = MAX_RATE_BPS;\n                snipeBps = rate - taxBps;\n            }",
-        "            if (false) {\n                rate = MAX_RATE_BPS;\n                snipeBps = rate - taxBps;\n            }"
+        "            if (rate + snipeBps > MAX_RATE_BPS) snipeBps = MAX_RATE_BPS - rate;",
+        "            if (false) snipeBps = MAX_RATE_BPS - rate;"
       ]
     ],
     "mustFail": [
@@ -1556,5 +1556,145 @@
     "mustSay": [
       "ArgusV4HookedPortal no longer defines DEV_BUY_MAX_TICK_MOVE"
     ]
+  },
+  {
+    "id": "MN1",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B3|test_B2",
+    "why": "the tick-level ordering assertion removed. `bondFdv > startFdv` is NOT sufficient: two valuations inside one 200-tick spacing (~2%) snap to the SAME tick, so a launch reaches `_openPool` with `tickBond == tickStart` and is bondable in its own block. This is the guard the FDV check cannot stand in for.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        bool ordered = b.tokenIsToken0 ? b.tickBond > b.tickStart : b.tickBond < b.tickStart;\n        if (!ordered) revert TickRangeInvalid();",
+        "        bool ordered = b.tokenIsToken0 ? b.tickBond > b.tickStart : b.tickBond < b.tickStart;\n        ordered;"
+      ]
+    ],
+    "mustFail": [
+      "test_B3_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted"
+    ],
+    "mustPass": [
+      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN2",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B1|test_B2",
+    "why": "🔴 THE DIRECTION BUG, ON THE LAUNCH SIDE. The ordering assertion stops asking which way the pair sorts and always demands `tickBond > tickStart`. Two Arc pools in five sort the token as currency1, where a HIGHER valuation is a LOWER tick, so every reversed launch is refused. A one-orientation test suite cannot see this.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        bool ordered = b.tokenIsToken0 ? b.tickBond > b.tickStart : b.tickBond < b.tickStart;",
+        "        bool ordered = b.tickBond > b.tickStart;"
+      ]
+    ],
+    "mustFail": [
+      "test_B1_aFreshLaunchIsNotBondableAndTheMilestoneIsOnTheRightSide"
+    ],
+    "mustPass": [
+      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN3",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B1|test_B5",
+    "why": "🔴 THE SAME DIRECTION BUG ON THE READ SIDE, AND IT IS THE WORSE HALF. `_crossedBond` stops asking the orientation and always compares `tick >= tickBond`. On a reversed pair the opening tick sits ABOVE the milestone, so `bondable` answers TRUE in the launch block and a keeper bonds a token that has done nothing. `ArgusPortal`'s note names exactly this.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        return l.tokenIsToken0 ? tick >= l.tickBond : tick <= l.tickBond;",
+        "        return tick >= l.tickBond;"
+      ]
+    ],
+    "mustFail": [
+      "test_B1_aFreshLaunchIsNotBondableAndTheMilestoneIsOnTheRightSide"
+    ],
+    "mustPass": [
+      "test_B5_bondIsIdempotentAndEmitsAtMostOnce"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN4",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B4|test_B2",
+    "why": "the latch never written. `bond` still emits and still answers true, so a caller and an event listener both see success - and `launches(token).bonded` stays false forever, which is the field every integrator reads. The failure is silent from the crank's own point of view, which is why the flag is read back out of storage rather than taken from the return value.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        l.bonded = true;",
+        "        l.bonded = l.bonded;"
+      ]
+    ],
+    "mustFail": [
+      "test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt"
+    ],
+    "mustPass": [
+      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN5",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B2|test_B3",
+    "why": "the `bondFdv > startFdv` validation removed. A milestone at or below the opening valuation is met at block one, and a zero milestone means every launch is born bonded. The launch still dies - on the tick assertion, with a DIFFERENT error - so this mutant is killed by which refusal fires, not by whether one does.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (p.totalSupply == 0 || p.startFdvUsdc6 == 0 || p.bondFdvUsdc6 <= p.startFdvUsdc6) {",
+        "        if (p.totalSupply == 0 || p.startFdvUsdc6 == 0) {"
+      ]
+    ],
+    "mustFail": [
+      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+    ],
+    "mustPass": [
+      "test_B3_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN6",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B5|test_B4",
+    "why": "the already-bonded early return removed, so every later crank re-latches and RE-EMITS `Bonded`. Nothing reverts and no storage is wrong; an indexer simply sees a one-shot milestone happen repeatedly, and 'when did it bond' stops having an answer. This is the cost of the idempotent design being got half right.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (l.bonded) return true;",
+        "        if (false) return true;"
+      ]
+    ],
+    "mustFail": [
+      "test_B5_bondIsIdempotentAndEmitsAtMostOnce"
+    ],
+    "mustPass": [
+      "test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN7",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B7|test_B4",
+    "why": "the unknown-token refusal removed, which is the ONLY refusal `bond` has. The zero `Launch` reads `tickBond == 0`, `tokenIsToken0 == false` and an uninitialised pool reads `tick == 0`, so `0 <= 0` latches - and this Portal emits `Bonded` for an address it never launched. The comparison being satisfied by all-zeroes is why the check cannot be dropped as redundant.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (l.creator == address(0)) revert UnknownToken();",
+        "        if (false) revert UnknownToken();"
+      ]
+    ],
+    "mustFail": [
+      "test_B7_anUnknownTokenIsRefusedByBondAndFalseFromBondable"
+    ],
+    "mustPass": [
+      "test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt"
+    ],
+    "mustSay": []
   }
 ]
