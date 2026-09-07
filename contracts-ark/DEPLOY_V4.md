@@ -140,13 +140,15 @@ cd contracts-ark
 cp .env.example .env      # if you do not already have one
 ```
 
-Then edit `.env` and set exactly these four:
+Then edit `.env` and set exactly these five:
 
 ```bash
 ARC_RPC_URL=https://rpc.arc-scan.org
 ARGUS_V4_TREASURY=0x...              # your treasury. IMMUTABLE.
 ARGUS_V4_LOCKER_TREASURY_BPS=1000    # treasury's cut of LP fees, out of 10000.
                                      # 1000 = 10%; the creator gets the other 90%.
+ARGUS_V4_DEV_BUY_MAX_BPS=2000        # most of supply a creator may buy at launch.
+                                     # 2000 = 20%; 10000 means uncapped.
 ARK_DEPLOYER_KEY=0x...               # the key that signs. See the note below.
 ```
 
@@ -183,6 +185,15 @@ would silently pick up a value you set for a different contract months ago.
 `ARGUS_V4_LOCKER_TREASURY_BPS` is permanent and has no setter. It may be
 anything from 0 to 10000. Note that **0 is legal** — it means the treasury takes
 nothing from LP fees forever — so read it back in §6 rather than assuming.
+
+`ARGUS_V4_DEV_BUY_MAX_BPS` is permanent and has no setter either, and the two
+read their zeroes differently on purpose. A treasury share of 0 is a coherent
+policy: the treasury takes nothing. A dev-buy ceiling of 0 is not a policy but a
+feature switch — it would refuse every opening buy forever — so the Portal
+**rejects it at construction** and the deploy fails rather than producing a pad
+whose creators can never buy their own launch. Read it back in §6 as well: the
+ceiling is the only thing bounding how much of a supply a creator can take
+before the pool is visible to anyone else.
 
 ---
 
