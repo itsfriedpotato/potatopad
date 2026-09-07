@@ -117,7 +117,7 @@ export function resolve(d, prodIfaces, declByName, srcConcrete = new Set(), conc
     // not stand in for anything, so it cannot answer a selector "the real one
     // does not have" in any sense that could mislead a test.
     //
-    // 🔴 Without this, `ArgusV4HookedPortalHarness` on the hooked line resolved
+    // 🔴 Without this, the Portal harnesses on the hooked line resolved
     // by SLOT to `IArgusV4LaunchTokenView` and the census printed SIXTEEN name
     // collisions - `launch(...)`, `positionManager()`, `POOL_FEE()` - every one
     // of them the harness correctly inheriting the Portal it extends. Noise

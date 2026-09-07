@@ -19,7 +19,7 @@ import {console2} from "forge-std/console2.sol";
 import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {ArcV4, PoolKey} from "../utils/ArcV4.sol";
-import {ArgusV4HookedPortalHarness, ArgusV4HookedPortalUncheckedHookHarness}
+import {ArgusV4HookedPortalPositionHarness, ArgusV4HookedPortalUncheckedHookHarness}
     from "../utils/ArgusV4HookedPortalHarness.sol";
 import {HookedLineBase, HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 
@@ -1197,12 +1197,12 @@ contract AuditHookedPortalMiningTest is AuditBase {
     exactly ONE field perturbed. The control is the same struct unperturbed.
 //////////////////////////////////////////////////////////////////////////*/
 contract AuditHookedPortalRefusalReachTest is AuditBase {
-    ArgusV4HookedPortalHarness internal h;
+    ArgusV4HookedPortalPositionHarness internal h;
 
     function setUp() public {
         _fork();
         (address ti, address li, address si) = _impls();
-        h = new ArgusV4HookedPortalHarness(
+        h = new ArgusV4HookedPortalPositionHarness(
             IV4PoolManager(ArcV4.POOL_MANAGER),
             IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
             IV4StateView(ArcV4.STATE_VIEW),
