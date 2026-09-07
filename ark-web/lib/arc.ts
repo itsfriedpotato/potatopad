@@ -159,7 +159,11 @@ const DEPLOYED_PORTALS = [
   /// `TaxConfig`. A screen that sends the old shape here does not misprice a
   /// launch, it fails to encode one.
   ///
-  /// 🔴 THIS REPLACED A PORTAL DEPLOYED THE SAME DAY, at
+  /// 🔴 THE THIRD PORTAL DEPLOYED THIS DAY, and the two before it are
+  /// abandoned with `tokenCount() == 0`: `0x056B278e` charged one tax rate on
+  /// both sides, and `0xfA6d6aB9` capped the creator's tax at 9%. Each change
+  /// is a HOOK change, and the hook's creation code is frozen into the
+  /// Portal's runtime, so neither could be amended in place.
   /// `0x056B278e`. That one charged ONE rate on both sides of a trade; this
   /// one has separate buy and sell legs, which is a hook change and therefore
   /// a new Portal - the hook's creation code is frozen into the Portal's own
@@ -168,7 +172,7 @@ const DEPLOYED_PORTALS = [
   ///
   /// The older Portals stay in the list because reading is what the list is
   /// for: the tokens they launched are still live and still need their pages.
-  "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2",
+  "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338",
   ///
   /// Deployed 2026-09-04 at block 19,056,397, carrying the fixes from the
   /// audit of the same week: the crank's return-data griefing, the empty-pool

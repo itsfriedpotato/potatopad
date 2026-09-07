@@ -19,7 +19,7 @@ import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. `ArgusV4HookedPortal`, deployed 2026-09-07 at
-/// block 19,671,025. It REPLACED a Portal deployed hours earlier at
+/// block 19,674,154. It REPLACED a Portal deployed hours earlier at
 /// `0x056B278e`, which charged one rate on both sides of a trade rather than
 /// separate buy and sell legs; that is a hook change, and the hook's creation
 /// code is frozen into the Portal's runtime, so it needed a new Portal.
@@ -46,7 +46,7 @@ import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 /// is right, because these figures were recorded from the old one and no reading
 /// of the new one has happened yet. Recording the new Portal's terms here is a
 /// deliberate edit made against its deployment, never a copy of these.
-const RECORDED_PORTAL = "0xfa6d6ab94d60e460e977efd805d4b7912af607e2";
+const RECORDED_PORTAL = "0x7a17ab0106c46c0be30623f3eb7f299cc0058338";
 const RECORDED_TERMS = {poolFeeBps: 100, treasuryBps: 1000};
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
@@ -227,13 +227,27 @@ const BOND_FDV_USDC6 = 45_000n * 10n ** 6n; // $45,000
 /// the write path passes through, never a control on this screen.
 const TAX_DURATION_SECONDS = 0;
 
-const MAX_TAX = 9;
+/// 🔴 THESE ARE THE CREATOR'S OWN CUT, NOT WHAT A TRADER PAYS, and the
+/// distinction is the whole reason they read 1 and 10. The pool's own 1% LP
+/// fee is charged on every trade on TOP of this, so a trader pays 2% to 11%,
+/// and `ArgusV4HookedPortal.MAX_TAX_BPS` is 1000 to make the creator's own
+/// number reach 10.
+///
+/// The screen briefly showed the total instead, which made the floor read 2
+/// and meant 1 would have been no tax at all. What the creator sets is their
+/// own revenue, so that is what the slider holds and what goes to the chain
+/// unchanged.
+const MAX_TAX = 10;
 /// Every launch carries a tax. The contract only requires buy + sell > 0, so
 /// this floor is a product decision rather than a constraint: a token with a 0%
 /// leg is a plain token wearing the tax launch mode, and the mode should not
 /// offer that shape. Both legs therefore start AT the floor, so the default is
 /// the gentlest real configuration rather than the loudest one.
 const MIN_TAX = 1;
+
+/// The pool's own fee, in whole percent. Charged on every trade on top of the
+/// creator's tax, shared with liquidity, and never the creator's.
+const POOL_FEE_PCT = 1;
 
 /// `TaxConfig.minimumShareBalance` is a `uint96`. Past this the ABI encoder
 /// throws in the browser, which would read as a broken button rather than a bad
@@ -844,6 +858,7 @@ export default function CreatePage() {
 
   /* -- validation, mirrored from chain ----------------------------- */
 
+  // The sliders hold the creator's own cut, and the chain takes it unchanged.
   const buyTaxBps = Math.round(form.buyTax * 100);
   const sellTaxBps = Math.round(form.sellTax * 100);
   const creatorBps = form.alloc.creator * 100;
@@ -858,7 +873,7 @@ export default function CreatePage() {
   // which stands whatever the creator picks). So there is no "both legs zero"
   // error to raise here any more, and raising one would refuse a launch the
   // chain would have accepted.
-  const taxTooHigh = buyTaxBps > 900 || sellTaxBps > 900;
+  const taxTooHigh = buyTaxBps > 1_000 || sellTaxBps > 1_000;
   // 🔴 A UI FLOOR OVER A LEGAL VALUE, WHICH IS WHY IT IS CHECKED RATHER THAN
   // LEFT TO THE SLIDER'S `min`. The Portal accepts `taxBps == 0` deliberately -
   // it means no tax at all - so nothing on chain refuses it, and the number box
@@ -1576,13 +1591,7 @@ export default function CreatePage() {
             bounds
           />
           </div>
-          <p className="mt-3 text-[13px] text-muted">
-            Charged on top of the pool&rsquo;s 1% LP fee, and the two sides are set independently.
-            This is the only revenue the token earns you, and neither rate can be changed after
-            launch.
-          </p>
-          {taxTooZero && <ErrorLine>Each tax must be at least 1%.</ErrorLine>}
-          {taxTooHigh && <ErrorLine>Neither tax may exceed 9%.</ErrorLine>}
+          {taxTooHigh && <ErrorLine>Neither tax may exceed 10%.</ErrorLine>}
 
           <hr className="my-7 border-0 border-t border-gold-lo/20" />
 

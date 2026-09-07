@@ -45,6 +45,7 @@ import {NextRequest} from "next/server";
 // red the moment they differ. Two copies that agree only while somebody
 // remembers is the failure; two copies with a test between them is a mirror.
 import {diagnose, mineHookSalt, REQUIRED} from "@/lib/hookSalt/hook-salt-miner.mjs";
+import {ARC_RPCS, withArcRpc} from "@/lib/rpcEndpoints";
 import {hookInitCodeHash, predictHook, predictSplitter} from "@/lib/hookSalt/portal-reads.mjs";
 
 export const runtime = "nodejs";
@@ -64,8 +65,11 @@ const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
 const MAX_TRIES = 2_000_000;
 
 export async function POST(req: NextRequest) {
-    const rpcUrl = process.env.ARC_RPC_URL || process.env.NEXT_PUBLIC_ARC_RPC_URL;
-    if (!rpcUrl) {
+    // 🔴 EVERY ENDPOINT, NOT ONE, AND THIS ROUTE IS WHY THE LIST EXISTS.
+    // A launch cannot happen without a mined salt, and the private endpoint's
+    // quota running out produced exactly "could not reach Arc to read the
+    // Portal" here - a launch blocked for a reason the message did not name.
+    if (ARC_RPCS.length === 0) {
         return Response.json({error: "no Arc RPC configured on this deployment"}, {status: 503});
     }
 
@@ -96,8 +100,12 @@ export async function POST(req: NextRequest) {
     // so both enter the address this mines for. A request that omits one does
     // not mine a salt for a symmetric launch - it mines for `NaN`.
     for (const [name, v] of [["buyTaxBps", buyTaxBps], ["sellTaxBps", sellTaxBps]] as const) {
-        if (!Number.isInteger(v) || v < 0 || v > 900) {
-            return bad(`${name} must be a whole number from 0 to 900`);
+        // 1000, matching `ArgusV4HookedPortal.MAX_TAX_BPS`. The ceiling is the
+        // CREATOR'S cut; the pool's own 1% sits on top, so a trader pays up to
+        // 11%. This was 900 and is the kind of number that has to move with the
+        // contract - a stale ceiling here refuses a launch the chain accepts.
+        if (!Number.isInteger(v) || v < 0 || v > 1000) {
+            return bad(`${name} must be a whole number from 0 to 1000`);
         }
     }
     // The pad refuses a launch that taxes neither side. Refused here too, so the
@@ -111,9 +119,17 @@ export async function POST(req: NextRequest) {
         // The splitter's address enters the hook's init code, so it has to be
         // read before the hash, and the hash has to come from the Portal or the
         // salt is mined against a reconstruction.
-        const splitter = await predictSplitter(rpcUrl, portal, creator, tokenSalt);
-        const initCodeHash =
-            await hookInitCodeHash(rpcUrl, portal, splitter, buyTaxBps, sellTaxBps);
+        // The three reads travel TOGETHER on one endpoint. Splitting them across
+        // a fallback boundary would let the splitter come from one node and the
+        // init code hash from another, and a salt mined across two views of the
+        // chain is a salt for a hook neither of them would deploy.
+        const {splitter, initCodeHash} = await withArcRpc(async (rpcUrl) => {
+            const sp = await predictSplitter(rpcUrl, portal, creator, tokenSalt);
+            return {
+                splitter: sp,
+                initCodeHash: await hookInitCodeHash(rpcUrl, portal, sp, buyTaxBps, sellTaxBps),
+            };
+        });
 
         const startedAt = Date.now();
         const mined = mineHookSalt(
@@ -141,14 +157,8 @@ export async function POST(req: NextRequest) {
         // If they disagree, the salt is refused HERE, where the message can say
         // so, instead of on chain where all four salt mistakes revert
         // identically as a bare `HookDeployFailed()`.
-        const fromPortal = await predictHook(
-            rpcUrl,
-            portal,
-            creator,
-            tokenSalt,
-            mined.hookSalt,
-            buyTaxBps,
-            sellTaxBps,
+        const fromPortal = await withArcRpc((rpcUrl) =>
+            predictHook(rpcUrl, portal, creator, tokenSalt, mined.hookSalt, buyTaxBps, sellTaxBps),
         );
         // BOTH HALVES, AND THEY ANSWER DIFFERENT QUESTIONS. `valid` is the
         // Portal's own verdict on the mask, which is the check the hook's

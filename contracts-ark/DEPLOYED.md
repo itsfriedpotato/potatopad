@@ -373,7 +373,14 @@ refuses anything but `INTENDED_TREASURY_BPS = 1000`. The bound was widened from
 `[1, 1000]` deliberately and that cost typo coverage — `3000` is one keystroke
 from `1000`. **The script is the typo defence, not the contract.**
 
-## 🔴 THE LIVE v4 HOOKED LINE — DEPLOYED 2026-09-07, block 19,671,025
+## SUPERSEDED — the 9%-ceiling deploy, block 19,671,025
+
+🔴 **`0xfA6d6aB9` IS NOT THE LIVE PORTAL EITHER.** It capped the creator's tax
+at 900 bps, which made the create screen's slider read 9 where the product says
+10. Raising the ceiling changes `ArgusV4TaxHook`, and a hook change is a new
+Portal. `tokenCount()` is 0; nothing points at it. Kept for the record.
+
+### The superseded 9%-ceiling deploy, block 19,671,025
 
 Deployed by `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, the deployer of
 record, in seven transactions costing **0.472 USDC** at 32 gwei.
@@ -450,6 +457,69 @@ Locker: `initialize`, `bindPosition`, `addLiquidity`, `collect`. There is no
 owner, no pause, no upgrade path, and nothing that repoints a fee destination.
 `initialize` on the splitter and the locker is one-shot and runs in the same
 transaction as the launch.
+
+
+## 🔴 THE LIVE v4 HOOKED LINE — DEPLOYED 2026-09-07, block 19,674,154
+
+Third and current. Deployed by `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4` in
+six transactions costing **0.309 USDC** at 21.5 gwei. Six, not seven: the two
+delegatecall libraries were already on chain at the same CREATE2 addresses from
+the previous run, so forge linked rather than redeployed them.
+
+| contract | address |
+|---|---|
+| `ArgusV4LaunchConfig` | `0x6B661985cEC6eCdEbc226FE40d933AE98e130dCc` |
+| `ArgusV4RewardTracker` (impl) | `0xc13eC3f38bEECD328C5ffdFb9cbD2d07690916DF` |
+| `ArgusV4LaunchToken` (impl) | `0xF1d91a27caE1df584DE92C3Bf042f5B81AC505f5` |
+| `ArgusV4HookedLocker` (impl) | `0xa60D22074F79434EeF340d9D5f40Af7489a5773B` |
+| `ArgusV4HookedSplitter` (impl) | `0x0Bf404B3deB3209684227Ed47a2E9333a7b03f1C` |
+| **`ArgusV4HookedPortal`** | **`0x7A17Ab0106C46C0be30623F3EB7F299CC0058338`** |
+
+Runtime extcodehashes, in that order:
+`0x8a54129f…`, `0x010f60c5…`, `0x068639bb…`, `0x600118df…`, `0x1cb177e4…`,
+`0x4e6f7b21…` (full values in `broadcast/DeployArgusV4Hooked.s.sol/5042/`).
+
+### 🔴 HOOK PROVENANCE — the five lines that cannot be recovered
+
+```
+hook creation code keccak256 (no constructor args)
+  0xbe285d66e7f6235996d54f8a1c9ade2ddaf1864e3da35202f52f53bb9cca7e41
+solc              0.8.24
+evm_version       cancun
+optimizer         true, runs=200
+bound to Portal   0x7A17Ab0106C46C0be30623F3EB7F299CC0058338
+creation code     5,331 bytes
+```
+
+Checked, not transcribed: `test/HookCreationCodePin.t.sol` carried this hash
+before the broadcast, and the dry run and the broadcast both printed it.
+
+### Read back off chain after the deploy
+
+```
+treasury      0x934DEA9Ab179De155db10519aA89a8C418C50705
+treasuryBps   1000
+MAX_TAX_BPS   1000     <- the CREATOR's ceiling, 10%
+devBuyMaxBps  10000    <- supply cap disabled, deliberately
+registry      0x6B661985cEC6eCdEbc226FE40d933AE98e130dCc
+              (Portal.tokenImpl().launchConfig(), never hardcoded)
+```
+
+**A trader pays at most 11%:** the creator's 10% plus the pool's own 1% LP fee,
+which is charged on every trade and is not the creator's. `totalFeeBpsOf` tops
+out at 1100 and publishes both legs separately.
+
+### The three deploys of 2026-09-07, and why each needed a new Portal
+
+Every one is a change to `ArgusV4TaxHook`, whose creation code is spliced into
+the Portal's own runtime at the Portal's compile time. There is no route to
+amend a hook in place, so each is a new set.
+
+| Portal | what changed | tokenCount |
+|---|---|---|
+| `0x056B278e` | first deploy, ONE tax rate on both sides | 0 |
+| `0xfA6d6aB9` | separate buy and sell legs, creator ceiling 9% | 0 |
+| **`0x7A17Ab01`** | **creator ceiling 10%** | **live** |
 
 
 ## Still outstanding

@@ -21,7 +21,13 @@
 /// method a provider will add later.
 export const runtime = "nodejs";
 
-const UPSTREAM = process.env.ARC_RPC_URL || "https://rpc.arc-scan.org";
+import {ARC_RPCS, redactRpc} from "@/lib/rpcEndpoints";
+
+/// " + RED + " EVERY ENDPOINT, IN ORDER, NOT ONE. This was a single upstream, and
+/// when its quota ran out the proxy returned "upstream unreachable" for every
+/// call the whole site makes. The list and the reason it is ordered live in
+/// `lib/rpcEndpoints.ts`.
+const UPSTREAMS = ARC_RPCS;
 
 /// Reads only. `trace_call` is here because it is what `eth_call` falls back to
 /// when a provider meters the two separately; see lib/rpc.ts.
@@ -96,24 +102,46 @@ export async function POST(req: Request) {
 
   let res: Response;
   try {
-    res = await fetch(UPSTREAM, {
-      method: "POST",
-      headers: {"content-type": "application/json"},
-      body: JSON.stringify(body),
-      cache: "no-store",
-    });
+    // Tried in order. An endpoint is abandoned for a TRANSPORT fault, an HTML
+    // interstitial, a 5xx, or a body carrying a quota/rate-limit error - all of
+    // which mean "this node will not serve us". A well-formed JSON-RPC answer,
+    // INCLUDING a revert, is returned as-is: that is the chain's answer and
+    // asking a second node would produce the same one.
+    let text = "";
+    let lastWhy = "upstream unreachable";
+    for (const upstream of UPSTREAMS) {
+      try {
+        res = await fetch(upstream, {
+          method: "POST",
+          headers: {"content-type": "application/json"},
+          body: JSON.stringify(body),
+          cache: "no-store",
+        });
+      } catch {
+        lastWhy = `${redactRpc(upstream)} unreachable`;
+        continue;
+      }
+      text = await res.text();
+      if (text.trimStart().startsWith("<")) {
+        lastWhy = `${redactRpc(upstream)} returned HTML, not JSON`;
+        continue;
+      }
+      if (res.status >= 500) {
+        lastWhy = `${redactRpc(upstream)} answered ${res.status}`;
+        continue;
+      }
+      if (/quota|rate limit|too many requests|project id/i.test(text)) {
+        lastWhy = `${redactRpc(upstream)} is rate limited or out of quota`;
+        continue;
+      }
+      return new Response(text, {
+        status: res.status,
+        headers: {"content-type": "application/json", "cache-control": "no-store"},
+      });
+    }
+    console.error("arc rpc: every endpoint failed, last:", lastWhy);
+    return bad(null, -32603, "upstream unreachable", 502);
   } catch {
     return bad(null, -32603, "upstream unreachable", 502);
   }
-
-  const text = await res.text();
-  // A 200 carrying an HTML interstitial is an upstream failure like any other,
-  // and must not reach viem as unparseable "data".
-  if (text.trimStart().startsWith("<")) {
-    return bad(null, -32603, "upstream returned HTML, not JSON", 502);
-  }
-  return new Response(text, {
-    status: res.status,
-    headers: {"content-type": "application/json", "cache-control": "no-store"},
-  });
 }

@@ -20,7 +20,8 @@
     "0x31198FF00ADE358Ce533e8eA728e25E4810d5756",
     "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C",
     "0x056B278ebB887561249bb05315CEbbb1736CEadF",
-    "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2"
+    "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2",
+    "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338"
   ],
   "provenance": {
     "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A": "DEPLOYED.md - ArgusPortal, deployed 2026-09-02 block 18,817,852",
@@ -28,6 +29,7 @@
     "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C": "ARGUS_INTEGRATION.md and argus-abi.json ONLY. Absent from DEPLOYED.md, tools/checkup.mjs, tools/measure/*. Live, with one launch (ARCASH) and a live fee locker.",
     "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4": "The deployer of record in DEPLOYED.md. Walking its nonces is what finds a pad nobody wrote down.",
     "0x056B278ebB887561249bb05315CEbbb1736CEadF": "SUPERSEDED the same day by 0xfA6d6aB94D60e460e977eFD805d4b7912af607e2. Charged one tax rate on both sides; tokenCount() is 0 and nothing points at it. Seeded so the keeper says so out loud rather than being silent about a pad the deployer made.",
-    "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2": "DEPLOYED.md - ArgusV4HookedPortal, the LIVE v4 HOOKED line, deployed 2026-09-07 block 19,671,025. Separate buy and sell tax legs. NOTE: this keeper cannot yet READ its launches - the hooked Launch struct is NINE words (it gained sellTaxBps) against LAUNCH_WORDS = {v3: 10, v4: 5}, so readLaunch() refuses every token. That is one REPORTED problem per token and exit 1, not a silent omission."
+    "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2": "SUPERSEDED same day by 0x7A17Ab0106C46C0be30623F3EB7F299CC0058338. Creator tax ceiling was 9%. tokenCount() 0.",
+    "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338": "DEPLOYED.md - ArgusV4HookedPortal, the LIVE v4 HOOKED line, deployed 2026-09-07 block 19,674,154. Separate buy/sell tax legs, creator ceiling 10%. The hooked Launch struct is NINE words against LAUNCH_WORDS = {v3: 10, v4: 5}, so until discover.mjs learns this line readLaunch() refuses every token: one REPORTED problem per token and exit 1, never a silent omission."
   }
 }
