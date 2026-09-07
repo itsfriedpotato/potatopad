@@ -87,3 +87,10 @@ __pycache__/
 tools/keeper/state.json
 tools/keeper/*.mutbak
 tools/keeper/lib/*.mutbak
+
+# Mutation-harness scratch. mutate.mjs and mutate-hooked-devbuy.mjs write a
+# .mutbak beside the file they are mutating and delete it again on the way out,
+# so a commit taken while one is running would otherwise capture both the backup
+# and a MUTATED source. That happened once on this branch.
+*.mutbak
+forkrun.txt

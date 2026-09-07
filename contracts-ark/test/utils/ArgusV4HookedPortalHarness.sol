@@ -4,6 +4,7 @@ pragma solidity 0.8.24;
 import {IV4PoolManager, IV4PositionManagerPad, IV4StateView} from "../../src/ArgusV4Portal.sol";
 import {ArgusV4HookedPortal} from "../../src/ArgusV4HookedPortal.sol";
 import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
+import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
 
 /// @title ArgusV4HookedPortalHarness
 /// @notice Exposes the two `internal` curve functions {ArgusV4HookedPortal}
@@ -34,9 +35,12 @@ contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
         address splitterImpl_,
         address quoteAsset_,
         address treasury_,
-        uint16 treasuryBps_
+        uint16 treasuryBps_,
+        uint16 devBuyMaxBps_
     )
-        ArgusV4HookedPortal(pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_)
+        ArgusV4HookedPortal(
+            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+        )
     {}
 
     function alignToSpacing(int24 tick, int24 spacing) external pure returns (int24) {
@@ -105,9 +109,12 @@ contract ArgusV4HookedPortalUncheckedHookHarness is ArgusV4HookedPortal {
         address splitterImpl_,
         address quoteAsset_,
         address treasury_,
-        uint16 treasuryBps_
+        uint16 treasuryBps_,
+        uint16 devBuyMaxBps_
     )
-        ArgusV4HookedPortal(pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_)
+        ArgusV4HookedPortal(
+            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+        )
     {}
 
     /// @dev The ONE override. `hookInitCodeHash` and `predictHook` both route
@@ -150,4 +157,57 @@ contract ArgusV4HookedSplitterHarness is ArgusV4HookedSplitter {
     function swapLimitPpm() external pure returns (uint256) {
         return SWAP_LIMIT_PPM;
     }
+}
+
+/// @notice The opening buy on a bare Portal, and NOTHING else.
+///
+/// @dev 🔴 ITS OWN CONTRACT FOR A MEASURED REASON. This started life as one
+///      more method on {ArgusV4HookedPortalHarness}, and that harness was
+///      already within 200 bytes of EIP-170: adding it took the harness to
+///      24,714 and `forge build --sizes` began FAILING on a test contract, six
+///      hundred bytes before the Portal itself would have been in any trouble.
+///      That is a tripwire someone would trip and misdiagnose as the Portal
+///      being over, so the entry point lives on a contract that carries only
+///      the Portal plus this one function.
+contract ArgusV4HookedDevBuyHarness is ArgusV4HookedPortal {
+    constructor(
+        IV4PoolManager pm,
+        IV4PositionManagerPad posm,
+        IV4StateView sv,
+        address tokenImpl_,
+        address lockerImpl_,
+        address splitterImpl_,
+        address quoteAsset_,
+        address treasury_,
+        uint16 treasuryBps_,
+        uint16 devBuyMaxBps_
+    )
+        ArgusV4HookedPortal(
+            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+        )
+    {}
+
+    /// @dev THE OPENING BUY, WITHOUT A LAUNCH AROUND IT, so a hostile venue can
+    ///      stand in for the real PoolManager and this line's own `devBuy` and
+    ///      `unlockCallback` still run unmodified. Mirrors
+    ///      {ArgusV4PortalHarness-devBuy} on the frozen line, and exists for the
+    ///      same reason: the three checks it guards are refusals ARC'S REAL
+    ///      POOLMANAGER CANNOT TRIGGER, so a suite on the real venue reaches
+    ///      none of them. Measured - with all three destroyed in turn, every
+    ///      one of the 631 fork tests still passed.
+    ///
+    ///      `nonReentrant` is load-bearing rather than decorative: it is how
+    ///      `launch` takes the guard, and `unlockCallback`'s SECOND condition
+    ///      reads that flag. Without the modifier every dev buy in those tests
+    ///      would be refused by a guard doing its job, and the suite would prove
+    ///      nothing about anything else.
+    ///
+    ///      🔴 IT CALLS THE LIBRARY, NOT AN INTERNAL. Under the delegatecall
+    ///      split there is no `_devBuy` on this contract any more, so this is
+    ///      the same entry point the Portal itself uses, reached the same way,
+    ///      with `address(this)` and the guard slot still this contract's.
+    function devBuy(address token, address hook, uint256 supply) external payable nonReentrant {
+        ArgusV4DevBuy.devBuy(token, hook, supply, poolManager, devBuyMaxBps);
+    }
+
 }
