@@ -24,13 +24,35 @@
 #    only work from a branch whose HEAD predates the rework - a check that has
 #    to be run from the wrong commit to pass is not a check), and its ten-frozen
 #    half is a subset of what this does.
+#
+# 🔴 THE BASELINE IS PINNED TO A COMMIT, AND IT USED TO BE `origin/arc-chain`.
+#    A gate whose baseline is a moving ref has a verdict that is a function of
+#    WHEN it was run, and it is reported as a property of the branch. That is
+#    not hypothetical: the independent verification of rework 3 ran this script
+#    and got 9/10 and exit 1 on `ArgusV4Portal`, against a report that printed
+#    10/10, because arc-chain had gained four dev-buy commits touching that file
+#    on the same day the branch was cut. Nothing on the branch had moved. An
+#    auditor reading that transcript cannot tell "the branch broke a frozen
+#    contract" from "the baseline moved underneath it", which is the only
+#    question the gate exists to answer.
+#
+#    Override with FROZEN_BASE=<ref> when the baseline is deliberately advanced,
+#    and change the default here when it is advanced for good. The ref this
+#    prints is the ref it used.
 set -u
 cd "$(dirname "$0")/../.."          # contracts-ark
 ARK="$PWD"
 REPO=$(git rev-parse --show-toplevel)
+FROZEN_BASE="${FROZEN_BASE:-c43d848ae2c84c395af1ccee5405b8a28b5f9534}"
 WT=$(mktemp -d "${TMPDIR:-/tmp}/argus-audit-bytecode.XXXXXX")
 cleanup() {
   for d in arcchain taxhook prerework; do
+    # 🔴 UNLINK BEFORE REMOVING. `mkbase` links this repo's real `lib/` into the
+    #    worktree, and `git worktree remove --force` is an `rm -rf` that on a
+    #    platform where the link is a directory junction rather than a symlink
+    #    DELETES THROUGH IT - taking the forge deps every other tool here needs.
+    rm -f "$WT/$d/contracts-ark/lib" 2>/dev/null || true
+    rmdir "$WT/$d/contracts-ark/lib" 2>/dev/null || true
     git -C "$REPO" worktree remove --force "$WT/$d" >/dev/null 2>&1 || true
   done
   git -C "$REPO" worktree prune >/dev/null 2>&1 || true
@@ -57,14 +79,14 @@ echo "== building the CURRENT tree (F-7: never hash an out/ you did not build) =
 echo "built current @ $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- "$ARK/src" || echo ' +dirty src/')"
 echo
 
-mkbase arcchain  origin/arc-chain
+mkbase arcchain  "$FROZEN_BASE"
 mkbase taxhook   df5ddbb
 mkbase prerework 7dbed1b
 echo
 
 FROZEN="ArgusV4Portal ArgusV4FeeLocker ArgusV4LaunchToken ArgusV4RewardTracker ArgusV4LaunchConfig ArgusTaxToken ArgusPortal ArgusTaxProcessor ArgusDividendTracker ArgusFeeLocker"
 rc=0
-echo "== TEN FROZEN CONTRACTS: audit branch (3ab6929) vs origin/arc-chain =="
+echo "== TEN FROZEN CONTRACTS: $(git -C "$REPO" rev-parse --short HEAD) vs $(git -C "$REPO" rev-parse --short "$FROZEN_BASE") (pinned) =="
 n=0
 for c in $FROZEN; do
   a=$(h "$WT/arcchain/contracts-ark/out/$c.sol/$c.json")

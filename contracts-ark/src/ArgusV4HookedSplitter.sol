@@ -1078,15 +1078,77 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         returns (bool capped, uint256 allowed)
     {
         if (amountIn == 0) return (false, 0);
-        if (c.liquidity == 0) return (true, 0);
+        if (c.liquidity == 0) return _refuse(c);
 
         // The depth of the currency going IN. `quoteIsToken0` decides which of
         // the two the input is; `selling` decides whether the input is the token.
         bool inputIsCurrency0 = selling ? !quoteIsToken0 : quoteIsToken0;
-        uint256 depth = inputIsCurrency0
-            ? ArgusV4Liquidity.depth0(c.liquidity, c.sqrtPriceX96)
-            : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);
-        if (depth == 0) return (true, 0);
+
+        // 🔴 THE QUOTE LEG IS PRICED AT AN IMMUTABLE TICK, THE TOKEN LEG AT
+        //    SPOT, AND THE ASYMMETRY IS MEASURED RATHER THAN STYLISTIC.
+        //
+        //    The cap is a proportion OF DEPTH, so its denominator is a number
+        //    the attacker would like to move. Both depths move with the price -
+        //    `depth0 = L*Q96/sqrtP` falls as the price rises, `depth1 =
+        //    L*sqrtP/Q96` rises with it - so each has a CONSERVATIVE anchor at
+        //    one end of the position's range, and the range is bound once by
+        //    the Portal in the launch transaction ({bindRange}) and cannot be
+        //    moved by anyone afterwards.
+        //
+        //    THE TWO ENDS ARE NOT ALIKE HERE, because the curve is a
+        //    SINGLE-SIDED launch: `ArgusV4HookedPortal` sets the range to
+        //    `(tickStart, MAX_USABLE_TICK)` or `(MIN_USABLE_TICK, tickStart)`
+        //    depending on orientation. One end is the launch price and the
+        //    other is the extreme usable tick.
+        //
+        //      - QUOTE IN (the crank BUYS). Its conservative anchor is the
+        //        LAUNCH tick in both orientations, which is a real price.
+        //        Measured (`test_N7`): quote-side depth there is 0.893x spot on
+        //        a fresh launch, and a buy-side front-run inflates the spot
+        //        denominator 1.057x / 1.228x / 1.912x at 16x / 64x / 256x of an
+        //        honest trade WITH NOTHING TO STOP IT, because that side of the
+        //        range runs to the extreme tick. Anchoring removes that axis:
+        //        the denominator is then a function of the launch price and of
+        //        the position's own liquidity, and of nothing the attacker
+        //        touches.
+        //
+        //      - TOKEN IN (the crank SELLS). SPOT IS KEPT HERE, AND THAT IS A
+        //        CHOICE RATHER THAN A CONSTRAINT. Its CONSERVATIVE anchor is
+        //        the extreme tick, where this denominator prices at ZERO -
+        //        measured `depth0 at tickUpper = 0` against 8.93e26 at spot -
+        //        so that end is unusable. But it is not the only immutable end.
+        //        `depth0 = L*Q96/sqrtP` is MAXIMISED at the lowest in-range
+        //        price, so `depth0(L, sqrtLowerX96)` is equally immutable,
+        //        measures 1.119x spot on the launch fixture rather than zero,
+        //        and is exactly the ceiling an attacker can already reach,
+        //        because pushing spot below `tickLower` leaves the range and
+        //        the refusal below fires. The audit's supply-denominated cap is
+        //        a second such candidate.
+        //
+        //        BOTH ARE REJECTED FOR THE SAME MEASURED REASON: they are
+        //        LOOSER than spot, by `sqrtP_spot / sqrtStart`, and that ratio
+        //        grows without limit as a launch succeeds - a price up 100x
+        //        would carry a permanently 10x-oversized sell-side cap, for
+        //        ever, on a contract with no owner. The buy-side anchor is
+        //        TIGHTER than spot (0.893x) and that is why it is taken and
+        //        this one is not.
+        //
+        //        The residual on this leg is therefore disclosed rather than
+        //        papered over: it is bounded by `sqrtP_spot / sqrtStart`, and a
+        //        front-run large enough to realise it pushes the price out of
+        //        the range entirely, where the refusal below fires instead.
+        //        `test_N1` measured 1.057x at 16x and a REFUSAL at 64x.
+        uint256 depth;
+        if (selling) {
+            depth = inputIsCurrency0
+                ? ArgusV4Liquidity.depth0(c.liquidity, c.sqrtPriceX96)
+                : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);
+        } else {
+            depth = inputIsCurrency0
+                ? ArgusV4Liquidity.depth0(c.liquidity, sqrtUpperX96)
+                : ArgusV4Liquidity.depth1(c.liquidity, sqrtLowerX96);
+        }
+        if (depth == 0) return _refuse(c);
 
         // THE BUDGET IS CUMULATIVE OVER A WINDOW, NOT PER BLOCK. The window is
         // anchored on the FIRST spend rather than on a global grid of
@@ -1111,6 +1173,42 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         c.carriedToken18 = c.token18 - keepToken;
         c.quote6 = keepQuote;
         c.token18 = keepToken;
+    }
+
+
+    /// @dev THE REFUSAL, AND IT MUST CARRY THE ARRIVALS RATHER THAN LET THEM
+    ///      THROUGH UNNETTED. Both callers are states in which the cap has no
+    ///      denominator, so there is no bound to enforce and the swap cannot
+    ///      run (F-6).
+    ///
+    ///      🔴 THIS IS A FIX, NOT A REFACTOR, AND THE DEFECT IT CLOSES PAID THE
+    ///      CREATOR ZERO. Both sites returned `(true, 0)` and returned it
+    ///      BEFORE the arrival-scaling every other capped path performs, so
+    ///      `c.quote6` and `c.token18` reached `_allocate` at their FULL size
+    ///      with no netting swap having run. The treasury then took its whole
+    ///      10% in kind, the burn bucket took its whole share of a pot that had
+    ///      never been converted, and the creator - whose share is payable only
+    ///      in the currency the netting was supposed to produce - was paid
+    ///      NOTHING. The state is attacker-reachable: a front-run of 16x an
+    ///      honest trade pushes this pool out of its single-sided range and
+    ///      leaves zero in-range liquidity, and F-6's remediation routes into
+    ///      here deliberately.
+    ///
+    ///      The rule this restores is F-1's, unchanged: NOTHING IS TAKEN FROM A
+    ///      DISTRIBUTION THAT DID NOT COMPLETE. What is not processed is not
+    ///      parked either - it stays in this contract's balance, unaccounted,
+    ///      which is by definition the next crank's revenue.
+    ///
+    ///      REJECTED: reverting the crank. It would turn a bad allocation into
+    ///      a permanent freeze reachable by anyone willing to hold the price
+    ///      outside the range, on a contract with no owner and no pause - the
+    ///      same trade F-1 refused when it chose not to make the crank atomic.
+    function _refuse(Crank memory c) private pure returns (bool, uint256) {
+        c.carriedQuote6 += c.quote6;
+        c.carriedToken18 += c.token18;
+        c.quote6 = 0;
+        c.token18 = 0;
+        return (true, 0);
     }
 
     /// @dev Spend the planned budget. Reached ONLY from {_net}, and only after
@@ -1376,20 +1474,11 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      and revoked immediately after, so there is no standing spend
     ///      authority on a contract with no owner.
     ///
-    ///      🔴 THE RESIDUE IS MEASURED, NOT REPORTED. C-2 - a delta is an
-    ///      instruction, only a balance is a receipt - is the rule this repo
-    ///      enforces on the swap output and on the harvest, and
-    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-8 is that it was not enforced
-    ///      here: the locker's RETURNED `residue*` was parked as though it were
-    ///      money in hand. If the locker's forward-back ever failed, this
-    ///      contract would park - and account for - funds it does not hold, and
-    ///      `accounted > balance` is the one state that bricks {distribute} on
-    ///      its first line with no owner to unstick it.
-    ///
-    ///      What is parked is now `balanceAfter - balanceBefore` on each leg,
-    ///      bounded above by what was offered. The locker's report is used for
-    ///      nothing but the {PrincipalDelivered} event's `liquidityAdded`, which
-    ///      is a v4 quantity this contract cannot measure for itself.
+    ///      WHERE THE RESIDUE COMES FROM, AND WHAT BOUNDS IT, is documented at
+    ///      the call site below, in the block marked A-1. It is worth reading
+    ///      before this function is changed: the number is taken from the
+    ///      locker's report rather than from a balance delta, and the reason is
+    ///      that a balance delta cannot tell the locker's two forwards apart.
     function _deliverPrincipal(uint256 quote6, uint256 token18, uint160 sqrtPriceX96) private {
         if (quote6 == 0 && token18 == 0) return;
 
@@ -1410,43 +1499,73 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         _approve(quoteAsset, to, quote6);
         _approve(token, to, token18);
 
-        // The balances BEFORE the pull, so what comes back can be weighed
-        // rather than read off the locker's return value.
-        uint256 qBefore = IERC20(quoteAsset).balanceOf(address(this));
-        uint256 tBefore = IERC20(token).balanceOf(address(this));
-
         try IArgusV4HookedLockerMin(to).addLiquidity(quote6, token18, liquidity) returns (
-            uint128 added, uint256, uint256
+            uint128 added, uint256 rQuote6, uint256 rToken18
         ) {
-            // MEASURED AS CONSUMPTION, NOT AS RETURN. The locker PULLS and then
-            // forwards back what it could not use, so the only thing a balance
-            // can witness is the NET: `before - after` is what actually left
-            // this contract, and the residue is what was offered and did not.
+            // 🔴🔴 A-1. THE RESIDUE IS READ OFF THE LOCKER AND BOUNDED BY THIS
+            //     CONTRACT'S OWN SOLVENCY. IT CANNOT BE A BALANCE DELTA, AND
+            //     REWORK 2's WAS - WHICH SILENTLY CONVERTED REVENUE INTO
+            //     PRINCIPAL.
             //
-            // 🔴 THE FIRST DRAFT OF THIS FIX MEASURED `after - before` AND WAS
-            // WRONG IN THE EXPENSIVE DIRECTION. Because the locker pulls, that
-            // delta is ~zero on a normal add, so nothing was ever parked, the
-            // residue stayed in the balance as unaccounted revenue, and it was
-            // SPLIT AGAIN on the next crank. `test_Q2` measured 89.9% of revenue
-            // recirculating per generation against a 1% bar - the exact defect
-            // this rework's predecessor was commissioned to remove.
+            //     {ArgusV4HookedLocker-addLiquidity} calls `_forward()` TWICE:
+            //     once at STEP 1 to push its HARVEST to this contract before
+            //     the pull, and once at STEP 3 to push back the unused
+            //     PRINCIPAL. Its own natspec says step 1 exists so that "what
+            //     comes back at the end is unambiguously unused principal".
+            //     Both are plain transfers to this address, so
+            //     `before - after` sums them and cannot tell them apart:
             //
-            // A locker that returned MORE than it pulled - its own harvest,
-            // which it forwards separately and which is REVENUE, not principal -
-            // reads as `consumed == 0`, so the whole offer is parked and the
-            // extra stays revenue. It cannot be double-counted as principal.
-            uint256 qUsed;
-            uint256 tUsed;
+            //         measured consumption = pulled - harvest - residue
+            //         derived residue      = offered - measured = residue + HARVEST
+            //
+            //     and the harvest - which is REVENUE, owed to the creator, the
+            //     dividend tracker, the burn and the treasury - was parked as
+            //     PRINCIPAL, which by design never re-enters the revenue
+            //     stream. Measured by the independent audit of rework 2: parked
+            //     552,303,738,656,623,046,750,378 against a true residue of
+            //     12,259,364,631,203,893,956,003, the difference being the
+            //     harvest to the wei, with unaccounted token revenue after the
+            //     crank of ZERO. Over ten cranks the creator lost 11.03%, the
+            //     treasury 16.95%, and pending principal grew 547x. It is a
+            //     REGRESSION - on `d9ebb4f` the parked figure was the residue -
+            //     and it was introduced by the fix for F-8, the lowest-severity
+            //     finding in the audit that fix answers.
+            //
+            //     THE LOCKER'S REPORT IS THE ONLY NUMBER THAT SEPARATES THEM,
+            //     and on that contract it is a BALANCE READ rather than a
+            //     claim: `residueQuote6 = balanceOf(address(this))`, taken
+            //     after `_increase` and before the final `_forward`, on a
+            //     locker whose step-1 forward has already zeroed those same
+            //     balances. So for the locker this Portal actually clones it is
+            //     exact.
+            //
+            //     F-8's OBJECTION IS ANSWERED WITHOUT GOING BACK TO TRUSTING
+            //     IT. F-8 is that a locker which TAKES the principal and then
+            //     reports `type(uint128).max` returned would have this contract
+            //     account money it no longer holds - `accounted > balance` -
+            //     which underflows `distribute()`'s first line and freezes the
+            //     fee stream permanently with no owner to unstick it. So the
+            //     report is bounded twice, and the second bound is a receipt:
+            //     a residue can never exceed what was OFFERED, and can never
+            //     exceed what this contract actually holds that is not already
+            //     owed to somebody. A lying locker now mis-parks; it cannot
+            //     make this contract insolvent. `test_R6` drives exactly that.
+            if (rQuote6 > quote6) rQuote6 = quote6;
+            if (rToken18 > token18) rToken18 = token18;
             {
-                uint256 qAfter = IERC20(quoteAsset).balanceOf(address(this));
-                uint256 tAfter = IERC20(token).balanceOf(address(this));
-                qUsed = qBefore > qAfter ? qBefore - qAfter : 0;
-                tUsed = tBefore > tAfter ? tBefore - tAfter : 0;
-                if (qUsed > quote6) qUsed = quote6;
-                if (tUsed > token18) tUsed = token18;
+                uint256 bal = IERC20(quoteAsset).balanceOf(address(this));
+                uint256 owed = accountedQuote6;
+                uint256 free = bal > owed ? bal - owed : 0;
+                if (rQuote6 > free) rQuote6 = free;
+
+                bal = IERC20(token).balanceOf(address(this));
+                owed = accountedToken18;
+                free = bal > owed ? bal - owed : 0;
+                if (rToken18 > free) rToken18 = free;
             }
-            emit PrincipalDelivered(qUsed, tUsed, added);
-            _park(quote6 - qUsed, token18 - tUsed);
+
+            emit PrincipalDelivered(quote6 - rQuote6, token18 - rToken18, added);
+            _park(rQuote6, rToken18);
         } catch {
             _park(quote6, token18);
         }
