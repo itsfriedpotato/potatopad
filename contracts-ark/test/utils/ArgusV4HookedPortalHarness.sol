@@ -102,6 +102,27 @@ contract ArgusV4HookedPortalCurveHarness is ArgusV4HookedPortal {
         return _liquidityForWholeSupply(tokenIs0, lo, hi, supply);
     }
 
+    /// @dev 🔴 THE HOOK'S CREATION CODE IS NOT IN THIS HARNESS'S RUNTIME, AND
+    ///      THAT IS AN EIP-170 DECISION. `_deployHook` splices
+    ///      `type(ArgusV4TaxHook).creationCode` into the Portal's runtime, so
+    ///      every byte the hook gains is a byte on the Portal AND on every
+    ///      harness that inherits it. At 4,899 bytes the hook is a fifth of the
+    ///      limit, and this harness has no use for it: the two functions it exposes are `pure` and its
+    ///      suite never launches.
+    ///
+    ///      Overriding to a trivial constant drops all 4,899. The mined hook
+    ///      address moves, but it moves CONSISTENTLY, because `predictHook` and
+    ///      `hookInitCodeHash` route through this same override - which is the
+    ///      property {ArgusV4HookedPortalUncheckedHookHarness} already relies on.
+    ///
+    ///      NOT AVAILABLE TO {ArgusV4HookedPortalPositionHarness}, and that was
+    ///      measured rather than assumed: its `_built()` performs a REAL launch,
+    ///      the mined address still carries the required flag bits so the
+    ///      PoolManager calls `beforeInitialize` on it, and `NoSelfCheckHook`
+    ///      has no such function, so the launch reverts inside `initialize`.
+    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+        return type(NoSelfCheckHook).creationCode;
+    }
 }
 
 /// @title ArgusV4HookedPortalPositionHarness
@@ -339,6 +360,17 @@ contract ArgusV4HookedDevBuyHarness is ArgusV4HookedPortal {
     ///      with `address(this)` and the guard slot still this contract's.
     function devBuy(address token, address hook, uint256 supply) external payable nonReentrant {
         ArgusV4DevBuy.devBuy(token, hook, supply, poolManager, devBuyMaxBps);
+    }
+
+    /// @dev 🔴 THE HOOK'S CREATION CODE IS NOT IN THIS HARNESS'S RUNTIME, AND
+    ///      THAT IS AN EIP-170 DECISION. See the identical override on
+    ///      {ArgusV4HookedPortalCurveHarness} for the mechanism. This harness
+    ///      qualifies for the same reason: it takes the hook as an ADDRESS
+    ///      argument and swaps against a pool that already exists, so it never
+    ///      reaches `_deployHook`. Its own setUp says so - "nothing here ever
+    ///      clones it, no launch happens on this".
+    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+        return type(NoSelfCheckHook).creationCode;
     }
 
 }
