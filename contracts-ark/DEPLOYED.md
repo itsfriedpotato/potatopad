@@ -244,6 +244,21 @@ before is holding a dead one.
 So: **any edit to `ArgusV4TaxHook`, however small, moves this hash.** Re-measure
 this block and regenerate the miner fixture in the same commit.
 
+🔴 **AND SO DOES A BUILD FLAG THAT TOUCHES NO SOURCE AT ALL.** `--libraries`
+moves it. Measured on this tree: the same sources built with and without
+`--libraries src/libraries/ArgusV4DevBuy.sol:ArgusV4DevBuy:<any address>` give
+4,899 bytes both times — **identical to the byte** — and different creation code.
+The whole difference sits inside the CBOR trailer, because solc records the link
+map in `settings.libraries` and the trailer hashes the settings. `ArgusV4TaxHook`
+neither uses that library nor imports it; the flag alone is enough. So the three
+settings listed above are not the whole of what this hash depends on, and the
+byte count beside it is silent on this one, which is the second time the length
+has turned out to be the weaker half of the pin. `DEPLOY_V4.md` §2.1.2 says not
+to pass the flag; `test/HookCreationCodePin.t.sol` and `test_F3` in
+`test/fork/DeployArgusV4HookedScript.t.sol` are what go red when somebody does,
+and a `forge script` run does neither, so on a deploy the eye check is the hash
+the script prints against the one above.
+
 The hash is a property of this tree, **not of a chain** — it is valid before any
 deploy and it is what a future verifier re-derives. When the line is deployed,
 add the Portal address it is bound to; the deploy script prints all five lines

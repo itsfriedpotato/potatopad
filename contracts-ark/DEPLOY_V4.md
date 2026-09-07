@@ -253,6 +253,21 @@ used, which is the only path anybody has rehearsed. The flag exists to point a
 build at an *already deployed* library, and on this deploy there is no such
 library and no reason to reuse one.
 
+🔴 **And passing it moves the hook's creation-code hash, whatever address you
+give it.** Measured on this tree: `type(ArgusV4TaxHook).creationCode` is 4,899
+bytes with the flag and 4,899 bytes without it, **the same length to the byte**,
+and the bytes differ — entirely inside the CBOR metadata trailer, because solc
+records the link map in `settings.libraries` and the trailer hashes the settings.
+The hook does not use the library and does not import it; the flag alone is
+enough. So a run carrying `--libraries` deploys a Portal that CREATE2s a hook
+whose creation code is **not** the one pinned in `DEPLOYED.md`, every mined salt
+is dead, and the byte count that sits beside the hash in that block is identical
+and says nothing. `test/HookCreationCodePin.t.sol` catches this if the suite is
+run in the same configuration; a `forge script` run does not run tests, and the
+script's own provenance check compares the deployed Portal against the compiler
+in the same process, so both sides move together and it stays green. **The eye
+check is the hash the deploy prints against the one in `DEPLOYED.md`.**
+
 If you pass it anyway, **the address is not checkable by eye and a wrong one is
 not a failed deploy — it is a Portal permanently wired to somebody else's code on
 its most dangerous path.** Measured before the script checked it: the full 73-test
