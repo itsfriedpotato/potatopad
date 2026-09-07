@@ -34,6 +34,7 @@ const SUITE = path.relative(ROOT, path.join(HERE, "keeper.test.mjs"));
 
 const F = {
   abi: path.join(HERE, "lib", "abi.mjs"),
+  lines: path.join(HERE, "lib", "lines.mjs"),
   rpc: path.join(HERE, "lib", "rpc.mjs"),
   discover: path.join(HERE, "lib", "discover.mjs"),
   economics: path.join(HERE, "lib", "economics.mjs"),
@@ -240,8 +241,8 @@ const MUTANTS = [
   {
     id: "M15-assume-quote-is-token0",
     file: F.plan,
-    from: "export async function quoteSide(rpc, kind, locker) {\n  if (kind === \"v4\") {",
-    to: "export async function quoteSide(rpc, kind, locker) {\n  return {ok: true, quoteIsToken0: true, from: \"assumed\"};\n  if (kind === \"v4\") {",
+    from: "export async function quoteSide(rpc, kind, locker) {\n  if (line(kind).quoteSideFromLocker) {",
+    to: "export async function quoteSide(rpc, kind, locker) {\n  return {ok: true, quoteIsToken0: true, from: \"assumed\"};\n  if (line(kind).quoteSideFromLocker) {",
     kills: "reads the pair ordering rather than assuming it, on both lines",
     control: "corrects the fork figure by subtracting what the fork actually measured",
     note: "reads the 18dp token leg as a 6dp quote amount on roughly one launch in five",
@@ -371,6 +372,77 @@ const MUTANTS = [
     kills: "probes a getter the real tracker actually has",
     control: "calls an ordinary EOA creator an ordinary EOA creator",
     note: "proves the artifact check is live: point the probe at a selector the compiled tracker lacks and it must say so",
+  },
+  // ---------------------------------------------------------------------
+  // M28-M34: THE THIRD LINE. `ArgusV4HookedPortal` answers `poolManager()` just
+  // as the hookless Portal does, so it was classified `v4` and every token on it
+  // was refused for returning nine words instead of five. The mutants below
+  // restore each half of that - plus the two shapes the FIX could have taken and
+  // got wrong: a struct offset pinned to a comment, and a `kind` string with an
+  // else that is the v3 path.
+  // ---------------------------------------------------------------------
+  {
+    id: "M28-hooked-struct-offsets-drift",
+    file: F.lines,
+    from: "    positionIdWord: 8,",
+    to: "    positionIdWord: 4,",
+    kills: "pins every line's launch struct offsets to the compiled ABI, by name",
+    control: "separates the two v4 lines, in both directions",
+    note: "positionId read at the hookless offset returns the HOOK address as a position id",
+  },
+  {
+    id: "M29-unknown-line-defaults-to-v3",
+    file: F.lines,
+    from: "  const l = LINES[kind];\n  if (!l) {",
+    to: "  const l = LINES[kind];\n  if (false) {",
+    kills: "throws on a line it does not know rather than defaulting to one it does",
+    control: "pins every line's launch struct offsets to the compiled ABI, by name",
+    note: "a line nobody described answers undefined for every selector, and undefined is the other branch",
+  },
+  {
+    id: "M30-v4-lines-not-separated",
+    file: F.discover,
+    from: "    const poolManager = addrWord(pm.ret, 0);",
+    to: '    const poolManager = addrWord(pm.ret, 0);\n    return {kind: "v4", why: "poolManager() answers", poolManager};',
+    kills: "separates the two v4 lines, in both directions",
+    control: "refuses to call something a pad on one negative alone",
+    note: "the pre-fix line verbatim: one v4 verdict for two v4 lines, and readLaunch then refuses every hooked token",
+  },
+  {
+    id: "M31-hooked-owed-selector-falls-to-v3",
+    file: F.holders,
+    from: "  const sel = L.owedSel;",
+    to: '  const sel = kind === "v4" ? SEL.withdrawableOf : SEL.withdrawableDividendOf;',
+    kills: "asks the hooked tracker what it owes with the v4 selector, not the v3 one",
+    control: "takes both sides of every Transfer",
+    note: "THE SILENT ONE: withdrawableDividendOf reverts on a v4 tracker, every holder reads null, planDistribute filters nulls, and the row says 'no holder is owed anything' with exit 0",
+  },
+  {
+    id: "M32-creator-always-on-the-locker",
+    file: F.plan,
+    from: '  const subject = L.creatorSource === "splitter" ? (launch.splitter ?? null) : locker;',
+    to: "  const subject = locker;",
+    kills: "reads the hooked creator off the splitter, and the parked balance in 6dp",
+    control: "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+    note: "ArgusV4HookedLocker declares no creator(), so the stranding trap could never fire on the only line with a tax",
+  },
+  {
+    id: "M33-splitter-parked-principal-is-idleness",
+    file: F.plan,
+    from: "  const hasPrincipal = row.pendingPrincipalQuote6 > 0n || row.pendingPrincipalToken18 > 0n;",
+    to: "  const hasPrincipal = false;",
+    kills: "tells an unbound splitter, an idle one and a parked principal apart",
+    control: "is inert on the two lines that split inside collect()",
+    note: "distribute() returns (0,0) while retrying a parked add, so reading the return alone holds that harvest forever",
+  },
+  {
+    id: "M34-unbound-splitter-reads-as-idle",
+    file: F.plan,
+    from: "  if (!row.rangeBound) {",
+    to: "  if (false) {",
+    kills: "tells an unbound splitter, an idle one and a parked principal apart",
+    control: "is inert on the two lines that split inside collect()",
+    note: "an unbound splitter returns (0,0) too, and everything the locker forwards to it is stuck until bindRange()",
   },
 ];
 

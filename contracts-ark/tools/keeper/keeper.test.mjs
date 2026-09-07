@@ -1885,10 +1885,14 @@ describe("the hooked line", () => {
    * `M28-hooked-struct-offsets-drift` (the read).
    */
   it("reads the hooked locker from word 3, splitter from 5 and positionId from 8", async () => {
-    const padReturning = (id, words) =>
-      fakeRpc(chainOf([contractFake(id, "ArgusV4HookedPortal", PAD, {answers: {[SEL.launches]: {result: words}}})]));
+    // The contract ref is passed at each CALL SITE rather than closed over, so
+    // `"<id>", "<Contract>"` appears verbatim in this file - which is what
+    // `prove-rpc-fakes.mjs` rebinds to show the double can fail. A helper that
+    // hides the ref is a double nothing can plant a wrong binding into.
+    const padReturning = (id, contract, words) =>
+      fakeRpc(chainOf([contractFake(id, contract, PAD, {answers: {[SEL.launches]: {result: words}}})]));
 
-    const L = await readLaunch(padReturning("launch-v4hooked-pad", nineWords()), PAD, "v4hooked", TOKEN);
+    const L = await readLaunch(padReturning("launch-v4hooked-pad", "ArgusV4HookedPortal", nineWords()), PAD, "v4hooked", TOKEN);
     assert.equal(L.ok, true);
     assert.equal(L.locker, LOCKER);
     assert.equal(L.splitter, SPLITTER);
@@ -1901,7 +1905,12 @@ describe("the hooked line", () => {
     // THE CONTROL, and the failure this whole engagement began with: the exact
     // same return, classified `v4`, must be REFUSED rather than indexed into. At
     // the v4 offsets word 4 is `positionId` and it holds the HOOK address.
-    const misread = await readLaunch(padReturning("launch-v4hooked-misread", nineWords()), PAD, "v4", TOKEN);
+    const misread = await readLaunch(
+      padReturning("launch-v4hooked-misread", "ArgusV4HookedPortal", nineWords()),
+      PAD,
+      "v4",
+      TOKEN
+    );
     assert.equal(misread.ok, false);
     assert.match(misread.why, /9 words; a v4 pad must return 5/);
 
