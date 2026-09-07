@@ -16,6 +16,7 @@ import {
   type PricedSwap,
   type RawSwapLog,
 } from "@/lib/candles";
+import {rateLimited, tooMany} from "@/lib/apiGuard";
 
 /// OHLCV candles for one Arc token, built live from Uniswap v3 Swap logs.
 ///
@@ -532,6 +533,14 @@ function fail(status: number, error: string, detail?: Record<string, unknown>) {
 }
 
 export async function GET(request: Request) {
+    // 🔴 RATE LIMITED, because one request here is many upstream calls.
+    // See lib/apiGuard.ts: this route had no limit of any kind, and the
+    // walk behind it is paid for with our keyed RPC quota, not the
+    // caller's. The global cap is what bounds the bill.
+    if (rateLimited("candles", request, {globalPerWindow: 120, perIpPerWindow: 20})) {
+        return tooMany();
+    }
+
   const stats: Stats = {rpcCalls: 0, cacheHits: 0};
   const startedMs = Date.now();
   const q = new URL(request.url).searchParams;

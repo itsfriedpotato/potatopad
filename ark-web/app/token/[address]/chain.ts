@@ -5,6 +5,7 @@ import {parseAbi, type Address} from "viem";
 import {DEAD} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
+import {ARC_V4, poolIdFor} from "@/lib/v4";
 
 /* ------------------------------------------------------------------------- *
  * Every figure app/token/[address] renders, read from Arc at request time.
@@ -117,6 +118,19 @@ function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: n
 /// component, where a bigint cannot go, and the rest are formatted by helpers
 /// that take strings. Keeping one representation means no call site has to
 /// remember which is which.
+/// v4's price, read from the singleton by pool id rather than from a pool
+/// contract, because there is no pool contract. Same first two outputs as a
+/// v3 `slot0()`.
+const stateViewAbi = parseAbi([
+  "function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
+]);
+
+/// The Portal's own constants for every launch on this line. Read back from
+/// the chain would be better; these are the two the Portal declares `constant`
+/// and asserts against the pool at construction, so they cannot drift.
+const V4_POOL_FEE = 10_000;
+const V4_TICK_SPACING = 200;
+
 export type PoolRead =
   | {
       kind: "ok";
@@ -138,7 +152,16 @@ export type PoolRead =
       /// USDC actually sitting in the pool contract, in the 6dp view. A launch opens
       /// single-sided, so a token nobody has bought yet holds none of it, and that
       /// zero is a true reading rather than a failure.
-      liquidityUsdc6: string;
+      /// 🔴 NULL ON THE v4 LINE, AND THAT IS NOT A MISSING READ. This is
+      /// USDC sitting in the POOL CONTRACT, and v4 has no pool contract: the
+      /// singleton PoolManager holds every pool on the chain in one balance, so
+      /// this token's share of it is not a number anyone can read. Zero would be
+      /// a lie and the reserve of a different pool would be worse.
+      liquidityUsdc6: string | null;
+      /// The v4 pool's id, null on a v3 pool. Present so a caller that wants to
+      /// read the singleton - a chart, a swap walk - does not have to rebuild it
+      /// and risk rebuilding it differently.
+      poolId?: `0x${string}` | null;
     }
   /// `mainPool()` answered, and its answer was the zero address. WE LOOKED. The
   /// page must not print "we did not manage to look" over this, which is the
@@ -389,6 +412,81 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
   // a claim that the price has not moved off the opening price; null is the
   // truth, which is that nothing was read.
+  // 🔴 THE v4 POOL IS NOT A CONTRACT, so it is read a different way and
+  // this branch has to come BEFORE the zero-address one. On the hooked line
+  // `mainPool` is zero by construction rather than because nothing was set, and
+  // falling into "unset" is what printed "this token has no pool set" over a
+  // pool that had already taken twenty-nine swaps.
+  //
+  // Everything the page needs is still readable, just from elsewhere: the price
+  // from the singleton's StateView keyed by pool id, the orientation from the
+  // launch record rather than from `token0()`, and the fee from the Portal's own
+  // constant. The one figure that genuinely does not exist is the pool's USDC
+  // reserve - see `liquidityUsdc6`.
+  if (hooked) {
+    const poolId = poolIdFor(address, {
+      fee: V4_POOL_FEE,
+      tickSpacing: V4_TICK_SPACING,
+      hooks: hooked.hook,
+    }).id;
+
+    let v4;
+    try {
+      v4 = await pc.multicall({
+        allowFailure: true,
+        contracts: [
+          {
+            address: ARC_V4.stateView as Address,
+            abi: stateViewAbi,
+            functionName: "getSlot0" as const,
+            args: [poolId] as const,
+          },
+          {
+            address: pc.chain.contracts.multicall3.address,
+            abi: multicall3Abi,
+            functionName: "getBlockNumber" as const,
+          },
+        ],
+      });
+    } catch {
+      return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
+    }
+
+    const [slotR, blkR] = v4;
+    if (slotR.status !== "success") {
+      return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
+    }
+
+    const sqrt = slotR.result[0] as bigint;
+    // A pool that was never initialized reads zero here, which is a real state
+    // and not a failure - the same distinction the v3 branch draws below.
+    const tokenIsToken0 = launch[3] as boolean;
+    const price = sqrt === 0n ? null : priceUsdc6X18(sqrt, tokenIsToken0, decimals);
+
+    return {
+      ...base,
+      // No curve on this line, so there is no progress along one. Null rather
+      // than a number, and the card prints "No bonding curve".
+      boardingBps: null,
+      poolRead: {
+        kind: "ok",
+        // The singleton, because that IS where this pool lives. A caller that
+        // wants the pool itself wants `poolId`.
+        pool: ARC_V4.poolManager as Address,
+        poolId,
+        tokenIsToken0,
+        fee: V4_POOL_FEE,
+        priceUsdc6X18: price === null ? null : price.toString(),
+        marketCapUsdc6:
+          price === null
+            ? null
+            : ((price * supplyR.result) / 10n ** BigInt(decimals) / 10n ** 18n).toString(),
+        liquidityUsdc6: null,
+      },
+      block: blkR.status === "success" ? blkR.result.toString() : null,
+    };
+  }
+
   if (mainPool === ZERO) return {...base, boardingBps: null, poolRead: {kind: "unset"}, block: null};
 
   // Round 3. Price, depth and the block they were taken at, together in one

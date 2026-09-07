@@ -574,7 +574,17 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
     },
     {
       label: "Liquidity",
-      value: pool ? formatCompactUsd(BigInt(pool.liquidityUsdc6)) : "Unavailable",
+      // 🔴 NULL IS NOT "UNAVAILABLE" HERE. On the v4 line this figure does
+      // not exist to be read: the singleton PoolManager holds every pool on the
+      // chain in one balance, so a per-pool USDC reserve is not a quantity
+      // anyone can look up. "Unavailable" would claim we tried and failed. The
+      // dash says there is nothing of this kind to show.
+      value:
+        pool == null
+          ? "Unavailable"
+          : pool.liquidityUsdc6 === null
+            ? "-"
+            : formatCompactUsd(BigInt(pool.liquidityUsdc6)),
     },
     // SUPPLY IS NOT HERE. Every Argus launch mints the same 1,000,000,000, so
     // the figure was the same on every token page and told a reader nothing they

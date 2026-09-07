@@ -33,6 +33,7 @@ import {
   usdcPerTokenX18,
   usdFromX18,
 } from "@/lib/candles";
+import {rateLimited, tooMany} from "@/lib/apiGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -169,6 +170,14 @@ function fail(error: string, status: number) {
 }
 
 export async function GET(req: Request) {
+    // 🔴 RATE LIMITED, because one request here is many upstream calls.
+    // See lib/apiGuard.ts: this route had no limit of any kind, and the
+    // walk behind it is paid for with our keyed RPC quota, not the
+    // caller's. The global cap is what bounds the bill.
+    if (rateLimited("trades", req, {globalPerWindow: 120, perIpPerWindow: 20})) {
+        return tooMany();
+    }
+
   const url = new URL(req.url);
   const token = (url.searchParams.get("token") ?? "").toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(token)) {

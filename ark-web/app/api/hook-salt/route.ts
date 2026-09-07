@@ -47,6 +47,7 @@ import {NextRequest} from "next/server";
 import {diagnose, mineHookSalt, REQUIRED} from "@/lib/hookSalt/hook-salt-miner.mjs";
 import {ARC_RPCS, withArcRpc} from "@/lib/rpcEndpoints";
 import {hookInitCodeHash, predictHook, predictSplitter} from "@/lib/hookSalt/portal-reads.mjs";
+import {rateLimited, tooMany} from "@/lib/apiGuard";
 
 export const runtime = "nodejs";
 /// Never cached. The answer depends on chain state (`predictSplitter` walks the
@@ -65,6 +66,14 @@ const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
 const MAX_TRIES = 2_000_000;
 
 export async function POST(req: NextRequest) {
+    // 🔴 RATE LIMITED, because one request here is many upstream calls.
+    // See lib/apiGuard.ts: this route had no limit of any kind, and the
+    // walk behind it is paid for with our keyed RPC quota, not the
+    // caller's. The global cap is what bounds the bill.
+    if (rateLimited("hook-salt", req, {globalPerWindow: 60, perIpPerWindow: 10})) {
+        return tooMany();
+    }
+
     // 🔴 EVERY ENDPOINT, NOT ONE, AND THIS ROUTE IS WHY THE LIST EXISTS.
     // A launch cannot happen without a mined salt, and the private endpoint's
     // quota running out produced exactly "could not reach Arc to read the
