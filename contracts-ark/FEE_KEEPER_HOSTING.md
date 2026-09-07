@@ -371,8 +371,16 @@ one, because signing is delegated to `cast` and this process never sees a key.
 
 ## 5. THE KEY
 
-**A dedicated hot EOA. Not the deployer, not the treasury, not the creator.** It
-needs USDC for gas and nothing else.
+**A dedicated hot EOA. Not the deployer, not the treasury, not the creator, and
+🔴 NOT THE SWEEPER'S EITHER.** It needs USDC for gas and nothing else.
+
+The sweeper exclusion is new and it is about nonces, not about safety. Two
+services signing from ONE address race for the same nonce, and `cast send`
+resolves `pending` at broadcast time - so the loser gets `nonce too low`, the
+keeper reports a send that failed, and the crank is retried on the next pass for
+a reason that has nothing to do with the chain. Racing OTHER people's keepers is
+fine and needs no coordination (§8); racing YOURSELF from one key is a
+self-inflicted collision with a confusing error message. One EOA per service.
 
 Two ways to give it to the container, and neither puts key material in the node
 process:
@@ -545,18 +553,36 @@ bound-safe**, and nothing in this document touches batch sizing.
 
 **Do not merge the two programs.** §1.
 
-**Leave `--holders` off until there is something to distribute.** On Arc today
-both live launches report `tracker == address(0)`: neither cloned one, because
-both launched with `dividendBps = 0`. Turning it on buys a full Transfer-history
-scan and plans nothing.
+**`--holders` is no longer pointless, and this paragraph used to say it was.**
+It read: "leave it off until there is something to distribute - on Arc today both
+live launches report `tracker == address(0)`." That was true of the v3 line and
+is still true of it. It stopped being true of the pad on 2026-09-07.
+
+`JOAN`, on the v4 HOOKED pad, is the first launch in this system's history with a
+live reward tracker: `dividendBps` 2500, `mode` 1 (QUOTE), `payoutDecimals` 6,
+`totalShares` 2.689e26, **25 holders, all readable**. Its splitter allocates a
+dividend bucket on every crank and `_fundTracker` delivers it.
+
+So `FEE_KEEPER_HOLDERS=1` now plans real work on the hooked line - but **turn it
+on second, not first.** A cold scan pages the whole Transfer history of every
+token at 10,000 blocks a request, and on a rate-limited endpoint that is the one
+part of this program that fails for reasons of its own: measured on the public
+endpoint, a `--holders` run took 54 rate-limits and the holder scan gave up,
+which the keeper correctly reported as exit 1 rather than a clean board. Get
+`collect()` and `splitter-distribute` running first, then add it.
 
 **Running alongside other keepers is safe and does not need coordinating.** Every
 crank is idempotent: `collect()` on an already-harvested position succeeds and
 moves nothing, `distribute()` on already-paid holders pays zero at 3,375 gas each,
-and `_payOrPark` zeroes `pending` before it sends, so no double payment is
+`ArgusV4HookedSplitter.distribute()` succeeds on nothing and returns `(0,0)`, and
+`_payOrPark` zeroes `pending` before it sends, so no double payment is
 expressible. **The loser of a race wastes gas, not money.** To stop paying for
 races, raise `FEE_KEEPER_GAS_BUDGET` so ours only fires on harvests the others
 have left alone.
+
+That is about OTHER PEOPLE'S keepers and it does not extend to sharing a signing
+key with your own second service - see §5. Idempotence protects the chain state;
+it does nothing about two processes reaching for the same nonce.
 
 ---
 
