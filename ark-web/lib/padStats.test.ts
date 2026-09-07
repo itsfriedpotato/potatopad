@@ -373,6 +373,8 @@ describe("pricing a burn against the market cap it sits inside", () => {
     boardingBps: null,
     graduated: false,
     pool: "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02",
+    /// Hookless, so there is no v4 pool id to stand in for the pool above.
+    poolId: null,
     tokenIsToken0: false,
     logo: null,
     buyTaxBps: null,

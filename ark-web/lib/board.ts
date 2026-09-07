@@ -49,6 +49,27 @@ export type BoardEntry = {
   /// the factory or the orientation from an address comparison would be a
   /// second answer to a question the launch record already answers.
   pool: Address;
+  /// The v4 pool id, and NULL ON EVERY HOOKLESS LINE - which makes it the one
+  /// field on this type that also answers "which venue is this row on".
+  ///
+  /// A v4 launch has no pool CONTRACT: the price lives in the PoolManager
+  /// singleton and is addressed by a bytes32 id, so `pool` above is the zero
+  /// address on those rows and cannot be used to reach anything. This is what
+  /// stands in for it.
+  ///
+  /// EXPOSED RATHER THAN RE-DERIVED, for the same reason `pool` is. It is
+  /// already computed above to read the row's price - the hook is part of the
+  /// id, so the launch record answers it outright - and it was being thrown
+  /// away, which left every consumer re-resolving the venue from the Portal
+  /// itself (a probe, a `launches` read and a `poolIdFor`) purely to re-learn a
+  /// bytes32 this function already held. That is a second answer to a question
+  /// the launch record has already answered, and the two can disagree.
+  ///
+  /// It is deliberately NOT a boolean `hooked` flag. Anything that knows the
+  /// venue wants the id next - to read StateView, or to filter v4 Swap logs by
+  /// topic - so a flag would only be a smaller fact that forces the same work
+  /// again.
+  poolId: `0x${string}` | null;
   tokenIsToken0: boolean;
   /// A resolved https logo URL, or null. Null is the ordinary case: a creator
   /// may supply no art, and `logo()` is then the empty string.
@@ -521,6 +542,7 @@ async function readBoardWith(
       decimals: Number(decimals),
       marketCapUsdc6: capUsdc6.toString(),
       priceUsdc6X18: priceX18.toString(),
+      poolId: p.poolId,
       boardingBps,
       graduated: p.bonded,
       pool: p.pool,
