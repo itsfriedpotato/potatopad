@@ -2149,6 +2149,93 @@ describe("the hooked line", () => {
     assert.match(asTen.why, /9 words; a v4bond pad must return 10/);
   });
 
+  /**
+   * THE SAME READ AGAIN, AGAINST BYTES NOBODY IN THIS FILE CHOSE.
+   *
+   * 🔴 WHY A SECOND VERSION OF A TEST THAT ALREADY PASSES. Every fixture above
+   * is one somebody WROTE, and a decoder and its fixture written by the same
+   * hand agree with each other by construction - they can share a wrong belief
+   * about the struct and both be self-consistent. These are the literal 640 hex
+   * characters `0xa36c443A…` returned for `CURVE` at head 19,692,859, and every
+   * expected value below was read off the CONTRACT (`positionId()` on the
+   * locker, `bondTick()` on the hook), not off this decoder.
+   *
+   * 🔴 AND THE SECOND HALF IS THE CLAIM THAT WAS PUT TO ME AS A CORRECTION:
+   * that a nine-word reader "decodes a bonded record happily and is quietly
+   * wrong about positionId onward". It does not, HERE, on the real record: the
+   * width is asserted before any word is read, so it is refused. That is a
+   * property of `readLaunch` and not of these bytes, which is exactly why it is
+   * worth pinning against bytes that came off the chain - a client WITHOUT that
+   * guard (viem, the web app) does decode this record under the nine-word shape,
+   * silently drops word 9, and prints "Unavailable" over a live milestone.
+   *
+   * KILLED BY: `M46-bonded-flag-read-out-of-the-tick`, and by any change that
+   * drops the width guard.
+   */
+  it("decodes the LIVE CURVE record off 0xa36c443A, field for field, and still refuses it as nine words", async () => {
+    // Measured 2026-09-07 at head 19,692,859:
+    //   cast call 0xa36c443A797771Df82533B8B4A86F0AFfd970862 \
+    //     "launches(address)" 0xa4824d1927ccc6b562a2d3bd5f7fbec4ca045629
+    const CURVE = "0xa4824d1927ccc6b562a2d3bd5f7fbec4ca045629";
+    const live =
+      "0x" +
+      "000000000000000000000000ec57c01609cd12813f473e8cbef0e704b2a9fa62" + // 0 creator
+      "0000000000000000000000000000000000000000000000000000000000062f98" + // 1 tickStart   405400
+      "0000000000000000000000000000000000000000000000000000000000000000" + // 2 tokenIsToken0 false
+      "0000000000000000000000000c5a00ac8a885579d3b8ff89fd79e804a55d3f0e" + // 3 locker
+      "000000000000000000000000e6d9817363fc91cd15eb0e9ceeba038913e12044" + // 4 hook
+      "000000000000000000000000fe1373cdb71c8a34ea83d0f01c6fbd6d1bd131eb" + // 5 splitter
+      "000000000000000000000000000000000000000000000000000000000000012c" + // 6 buyTaxBps   300
+      "000000000000000000000000000000000000000000000000000000000000012c" + // 7 sellTaxBps  300
+      "00000000000000000000000000000000000000000000000000000000000000b5" + // 8 positionId  181
+      "000000000000000000000000000000000000000000000000000000000005be50"; //  9 tickBond    376400
+    assert.equal((live.length - 2) / 64, 10, "the live return is ten words; if this is not 10 the fixture was mangled");
+
+    const rpcFor = (id) =>
+      fakeRpc(chainOf([contractFake(id, "ArgusV4HookedPortal", PAD, {answers: {[SEL.launches]: {result: live}}})]));
+
+    const L = await readLaunch(rpcFor("launch-v4bond-live"), PAD, "v4bond", CURVE);
+    assert.equal(L.ok, true);
+    assert.equal(L.creator, "0xec57c01609cd12813f473e8cbef0e704b2a9fa62");
+    assert.equal(L.locker, "0x0c5a00ac8a885579d3b8ff89fd79e804a55d3f0e");
+    assert.equal(L.hook, "0xe6d9817363fc91cd15eb0e9ceeba038913e12044");
+    assert.equal(L.splitter, "0xfe1373cdb71c8a34ea83d0f01c6fbd6d1bd131eb");
+    assert.equal(L.buyTaxBps, 300);
+    assert.equal(L.sellTaxBps, 300);
+    assert.equal(L.positionId, 181n, "the locker's own positionId() answers 181");
+    // 🔴 THE PAIR THAT WOULD BOTH BE WRONG IF THE WORDS HAD SHIFTED. `CURVE` is
+    // currency1, so `tokenIsToken0` is FALSE - and false is the value a shifted
+    // read of an address word could never produce, while `positionId` 181 is a
+    // small number that a shifted read would turn into a tick or an address.
+    assert.equal(L.tokenIsToken0, false);
+    assert.equal(L.bonded, undefined, "word 9 is tickBond 376400 and must not become a bond FLAG");
+
+    // The refusal, on the real record rather than on a written one.
+    const asNine = await readLaunch(rpcFor("launch-v4bond-live-as-nine"), PAD, "v4hooked", CURVE);
+    assert.equal(asNine.ok, false, "a nine-word reader must REFUSE this record, not decode nine of its ten words");
+    assert.match(asNine.why, /10 words; a v4hooked pad must return 9/);
+
+    // And the hook the record names, with the milestone it actually held:
+    //   bondTick() 376400 - the SAME number as word 9 above, which is what makes
+    //   word 9 a price and not a flag - bondBound() true, bonded() false.
+    const hb = await readHookBond(
+      fakeRpc(
+        chainOf([
+          contractFake("hookbond-live", "ArgusV4TaxHook", "0xe6d9817363fc91cd15eb0e9ceeba038913e12044", {
+            answers: {
+              [SEL.bonded]: {result: ret(w(0))},
+              [SEL.bondBound]: {result: ret(w(1))},
+            },
+          }),
+        ])
+      ),
+      "v4bond",
+      L
+    );
+    assert.deepEqual(hb.fields, {hookBonded: false, hookBondBound: true, hookBondUnreadable: null});
+    assert.deepEqual(hb.problems, []);
+  });
+
   // --- the milestone, which is not in the Portal ----------------------------
 
   /**
@@ -2825,6 +2912,7 @@ describe("the RPC fake roster", () => {
     const BOUND = [
       "collect-locker",
       "distribute-tracker",
+      "hookbond-live",
       "hookbond-not-reached",
       "hookbond-reached",
       "hookbond-unbound",
@@ -2833,6 +2921,8 @@ describe("the RPC fake roster", () => {
       "launch-v4-pad",
       "launch-v4bond-as-nine",
       "launch-v4bond-as-ten",
+      "launch-v4bond-live",
+      "launch-v4bond-live-as-nine",
       "launch-v4bond-pad",
       "launch-v4hooked-misread",
       "launch-v4hooked-pad",

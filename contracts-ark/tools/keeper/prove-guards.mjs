@@ -599,6 +599,17 @@ const MUTANTS = [
     control: "reports when the token and the splitter disagree about who pays the holders",
     note: "ArgusV4TaxHook.sol:471 says `bonded` is meaningless until `bondBound`, so an unbound hook's storage default gets reported as the considered answer 'has not bonded yet'",
   },
+  {
+    id: "M48-tickbond-shifted-positionid",
+    file: F.lines,
+    // Unique to the BONDED row: the v3 line is ten words too, but puts the
+    // locker at word 8, so the first two lines of this anchor pick out one row.
+    from: "    launchWords: 10,\n    lockerWord: 3,\n    positionIdWord: 8,",
+    to: "    launchWords: 10,\n    lockerWord: 3,\n    positionIdWord: 9,",
+    kills: "decodes the LIVE CURVE record off 0xa36c443A, field for field, and still refuses it as nine words",
+    control: "reads the hooked locker from word 3, splitter from 5 and positionId from 8",
+    note: "THE BELIEF THIS ROUND STARTED FROM - that appending tickBond shifted positionId. It did not, and a table written on that belief reads the milestone TICK 376400 as CURVE's position id, where the locker itself answers 181",
+  },
 ];
 
 // ------------------------------------------------------------------- run --
