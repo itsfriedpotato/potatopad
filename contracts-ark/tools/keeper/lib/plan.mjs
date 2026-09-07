@@ -662,3 +662,180 @@ export async function planSync(rpc, launch, ctx) {
     calldata: SEL.syncDeposit,
   };
 }
+
+/**
+ * THE SECOND CRANK STAGE, WHICH EXISTS ONLY ON THE HOOKED LINE.
+ *
+ * 🔴 `collect()` DELIVERS NOTHING ON THIS LINE. `ArgusV4HookedLocker` harvests
+ * the position and then `_forward()`s its whole balance to the SPLITTER - and
+ * there it sits. Nothing is split, burned, paid to the creator, paid to the
+ * treasury, sent to the reward tracker or added back as liquidity until
+ * `ArgusV4HookedSplitter.distribute()` runs, and nothing calls it on its own. A
+ * keeper that cranked `collect()` and stopped would print a healthy harvest,
+ * with a gas cost and a value and `act: true`, having moved the money one hop
+ * and left it one hop short of everybody it is owed to. On the other two lines
+ * `collect()` splits and pays inside the same transaction, which is why there
+ * was no such stage to miss.
+ *
+ * 🔴 AND `(0, 0)` MEANS THREE DIFFERENT THINGS, WHICH IS THIS TOOL'S OWN DEFECT
+ * CLASS SITTING IN THE RETURN VALUE OF THE FUNCTION IT WANTS TO CALL. Read
+ * against `ArgusV4HookedSplitter.distribute()`:
+ *
+ *   1. `if (!rangeBound) return (0, 0);` - the splitter has never been bound to
+ *      a tick range, so it can do NOTHING, now or on any later tick. Everything
+ *      the locker forwards to it is stuck until somebody binds it.
+ *   2. nothing unaccounted and no parked principal - the ordinary "nothing to
+ *      do", and the only one of the three that is not a problem.
+ *   3. ONLY a parked principal to retry. `pendingPrincipal*` is spent by the
+ *      call while `c.quote6`/`c.token18` carry the NEW revenue, so a crank that
+ *      exists solely to re-attempt a liquidity add that failed earlier returns
+ *      `(0, 0)` AND DOES REAL WORK. It is the only thing that ever moves
+ *      undelivered principal.
+ *
+ * The simulation cannot tell those apart, so the two state reads that can are
+ * made FIRST and each outcome gets its own row and its own sentence. Deciding on
+ * the simulated return alone would hold case 3 forever - a harvest sitting in
+ * `pendingPrincipal` while every run printed "nothing to do" - which is the
+ * shape of the amnesiac deployer walk this tool already had once.
+ */
+export async function planSplitterDistribute(rpc, launch, ctx) {
+  const L = line(launch.kind);
+  const splitter = launch.splitter ?? null;
+  const row = {
+    kind: launch.kind,
+    symbol: launch.symbol,
+    token: launch.token,
+    splitter,
+    action: "splitter-distribute",
+  };
+  if (!L.hasSplitterStage) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      why: `a ${launch.kind} launch has no splitter; collect() splits and pays in the same transaction`,
+    };
+  }
+  // A hooked launch with no splitter address is not a hooked launch with nothing
+  // to do. `readLaunch` either read every word of the struct or refused the
+  // launch outright, so `null` here means `address(0)` ON CHAIN - and a Portal
+  // cannot have completed a launch without one.
+  if (!splitter) {
+    return {
+      ...row,
+      ok: false,
+      why:
+        `this is a ${launch.kind} launch and the pad's launches() struct gave splitter == address(0). ` +
+        `The locker forwards every fee this launch earns to that address, so where its revenue goes is ` +
+        `UNKNOWN and no crank can be planned for it.`,
+    };
+  }
+
+  const [rb, pq, pt] = await Promise.all([
+    rpc.call(splitter, SEL.rangeBound),
+    rpc.call(splitter, SEL.pendingPrincipalQuote6),
+    rpc.call(splitter, SEL.pendingPrincipalToken18),
+  ]);
+  if (!rb.ok || rb.ret.length < 66) {
+    return {
+      ...row,
+      ok: false,
+      why: `rangeBound() unreadable: ${rb.err ?? "short return"}. Whether this splitter can do anything at all is UNKNOWN.`,
+    };
+  }
+  row.rangeBound = word(rb.ret, 0) === 1n;
+  if (!row.rangeBound) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `🔴 THIS SPLITTER'S RANGE IS NOT BOUND. distribute() returns (0,0) immediately and does nothing - ` +
+        `the SAME return it gives when there is genuinely nothing to do, which is why this is a reported ` +
+        `problem rather than a quiet hold. Everything the locker forwards here accumulates and cannot be ` +
+        `split, paid or burned until bindRange() is called. A keeper cannot fix it: it is a launch whose ` +
+        `wiring did not finish.`,
+    };
+  }
+  if (!pq.ok || pq.ret.length < 66 || !pt.ok || pt.ret.length < 66) {
+    return {
+      ...row,
+      ok: false,
+      why:
+        `pendingPrincipal could not be read (quote6: ${pq.ok ? "short return" : pq.err}, ` +
+        `token18: ${pt.ok ? "short return" : pt.err}). A crank that only retries parked principal RETURNS ` +
+        `(0,0) while doing real work, so without these two a zero simulation cannot be told apart from ` +
+        `"nothing to do".`,
+    };
+  }
+  row.pendingPrincipalQuote6 = word(pq.ret, 0);
+  row.pendingPrincipalToken18 = word(pt.ret, 0);
+
+  const sim = await rpc.call(splitter, SEL.splitterDistribute, SIM_FROM);
+  if (!sim.ok) return {...row, ok: false, why: `distribute() simulation reverted: ${sim.err}`, revert: sim.data};
+  if (sim.ret.length < 2 + 64 * 2) {
+    return {...row, ok: false, why: `distribute() returned ${(sim.ret.length - 2) / 64} words, expected 2`};
+  }
+  // NAMED LEGS, NOT POOL-ORDERED. The splitter returns
+  // `(uint256 quoteUsdc6, uint256 tokenAmount18)`, so there is no
+  // `quoteIsToken0` question here - unlike `collect()`, whose `(amount0,
+  // amount1)` is the POOL's ordering and is wrong by 1e12 if the side is
+  // guessed. Two functions on the same launch, two different conventions.
+  row.quoteUsdc6 = word(sim.ret, 0);
+  row.tokenAmount18 = word(sim.ret, 1);
+  row.quoteNative18 = toNative18(row.quoteUsdc6, 6);
+
+  const est = await rpc.estimateGas(splitter, SEL.splitterDistribute, SIM_FROM);
+  if (!est.ok) return {...row, ok: false, why: `distribute() estimateGas failed: ${est.err}`};
+  row.gas = est.gas;
+
+  const hasPrincipal = row.pendingPrincipalQuote6 > 0n || row.pendingPrincipalToken18 > 0n;
+  if (row.quoteUsdc6 === 0n && row.tokenAmount18 === 0n) {
+    if (!hasPrincipal) {
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        cost: est.gas * BigInt(ctx.gasPriceWei),
+        why: "nothing unaccounted at this splitter, and no parked principal to retry",
+      };
+    }
+    // CASE 3, the one a return-value-only reading holds forever.
+    return {
+      ...row,
+      ok: true,
+      act: true,
+      cost: est.gas * BigInt(ctx.gasPriceWei),
+      why:
+        `no NEW revenue, but ${usdc(toNative18(row.pendingPrincipalQuote6, 6))} USDC and ` +
+        `${row.pendingPrincipalToken18} token units of PRINCIPAL are parked from a liquidity add that ` +
+        `failed earlier, and re-running distribute() is the only thing that ever moves them. It returns ` +
+        `(0,0) while doing so, which is why this row is not "nothing to do".`,
+      calldata: SEL.splitterDistribute,
+    };
+  }
+
+  const d = collectDecision({
+    quoteValueNative18: row.quoteNative18,
+    gasEstimate: est.gas,
+    gasPriceWei: ctx.gasPriceWei,
+    // 🔴 STALENESS IS DELIBERATELY NOT A TRIGGER HERE. `--max-idle` is derived
+    // from a locker's own `FeesCollected` history; the splitter emits
+    // `Distributed`, a different event whose cadence this tool has not measured.
+    // Passing `null` disables that branch rather than reusing a number measured
+    // somewhere else, which is the borrowed constant `economics.mjs` exists to
+    // refuse.
+    secondsSinceLastCollect: null,
+    gasBudgetMultiple: ctx.gasBudgetMultiple,
+  });
+  // The token leg is unpriced here exactly as it is for `collect()` - but it is
+  // NOT burned, it is allocated across burn, dividend and liquidity. So a
+  // splitter holding only tokens is real work this tool declines to value, and
+  // the row says that rather than reading as "nothing accrued".
+  const why =
+    row.quoteUsdc6 === 0n
+      ? `no QUOTE unaccounted, but ${row.tokenAmount18} token units are, and this tool has no price for ` +
+        `them. Not decided on value; distribute() would allocate them across burn, dividend and liquidity.`
+      : d.reason;
+  return {...row, ok: true, act: d.act, why, value: d.value, cost: d.cost, calldata: SEL.splitterDistribute};
+}

@@ -27,6 +27,7 @@ import {fileURLToPath} from "node:url";
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
 import {LAUNCH_WORDS, LOCKER_WORD, discover, padKind, readLaunch, readTokenParts} from "./lib/discover.mjs";
+import {KINDS, LINES, line} from "./lib/lines.mjs";
 import {
   GAS,
   batchPlan,
@@ -40,8 +41,8 @@ import {
   shimCorrection,
   usdc,
 } from "./lib/economics.mjs";
-import {scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
-import {NOTHING_DEPOSITED, accrualPerHour, inspectCreatorRoute, planCollect, planDistribute, planSync, quoteSide} from "./lib/plan.mjs";
+import {readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
+import {NOTHING_DEPOSITED, accrualPerHour, inspectCreatorRoute, planCollect, planDistribute, planSplitterDistribute, planSync, quoteSide} from "./lib/plan.mjs";
 import {broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
 import {armed, walletFlags} from "./lib/send.mjs";
 
@@ -529,7 +530,14 @@ describe("discover", () => {
           answers: {
             [SEL.tokenCount]: {result: ret(w(1))},
             [SEL.poolManager]: {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))},
+            // The hookless half of the second, two-sided probe. `poolManager()`
+            // stopped being a whole answer when `ArgusV4HookedPortal` shipped
+            // publishing it too; see `padKind` and `the hooked line` below.
+            [SEL.lockerTreasuryBps]: {result: ret(w(1000))},
           },
+          // And its other direction, asserted against the artifact rather than
+          // typed: `ArgusV4Portal` must NOT declare `splitterImpl()`.
+          reverts: [SEL.splitterImpl],
         }),
       ])
     );
@@ -1690,6 +1698,451 @@ describe("keeper entry point", () => {
  * `ROUTERS` fills as the tests above run, which is why this must stay at the
  * bottom of the file - `node --test` runs a file's suites in source order.
  */
+// ------------------------------------------------- the third line, hooked --
+
+/**
+ * THE HOOKED LINE IS A THIRD LINE AND NOT A VARIANT OF THE SECOND.
+ *
+ * `ArgusV4HookedPortal` answers `poolManager()` exactly as `ArgusV4Portal` does,
+ * so the discriminator that had separated v3 from v4 for this tool's whole life
+ * classified it `v4` - and `readLaunch` then refused every token on it, because
+ * its `Launch` struct is NINE words against the five a v4 pad must return. That
+ * refusal is the CORRECT behaviour of a guard doing its job, and it is also a
+ * keeper that cannot read the only line on this chain that has a tax.
+ *
+ * 🔴 AND THE OBVIOUS FIX WAS THE DANGEROUS ONE. Adding the string `"v4hooked"`
+ * routes every `kind === "v4"` site that was not visited onto its ELSE, and
+ * every one of those elses is the v3 path. `lib/lines.mjs` carries that argument
+ * in full; the tests below are the half of it that can fail.
+ */
+describe("the hooked line", () => {
+  const PAD = "0xfa6d6ab94d60e460e977efd805d4b7912af607e2";
+  const TOKEN = "0xece5ca8bf9220718e5727754026757512212cb3c";
+  const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
+  const SPLITTER = "0x1be0734cc27e85d4f0edf59d448b591216f212ee";
+  const HOOK = "0xaaaa000000000000000000000000000000000888";
+  const TRACKER = "0x4444444444444444444444444444444444444444";
+  const HOLDER = "0xb0b0000000000000000000000000000000000001";
+
+  /** The nine words a hooked pad returns, in the struct's own order. */
+  const nineWords = ({positionId = 6978n, splitter = SPLITTER, locker = LOCKER} = {}) =>
+    ret(
+      aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), // 0 creator
+      w(403400), //                                            1 tickStart
+      w(1), //                                                 2 tokenIsToken0
+      aWord(locker), //                                        3 locker
+      aWord(HOOK), //                                          4 hook
+      aWord(splitter), //                                      5 splitter
+      w(300), //                                               6 buyTaxBps
+      w(500), //                                               7 sellTaxBps
+      w(positionId) //                                         8 positionId
+    );
+
+  // --- the offsets, pinned to the compiled ABI rather than to a comment -----
+
+  /**
+   * 🔴 THE ANSWER TO "DO NOT HARDCODE 8". The hooked struct was EIGHT words for
+   * about an hour on 2026-09-07, carrying a single `taxBps`, before the buy and
+   * sell legs were split and it became nine. A keeper pinned to a number in a
+   * comment would have read `positionId` out of `sellTaxBps` and reported it as
+   * a position, with `ok: true`.
+   *
+   * So the table is not merely pinned to a width - every offset it names is
+   * checked against the ARTIFACT'S OUTPUT NAME at that index, for all three
+   * lines. The next struct change is then a named red test at build time rather
+   * than a wrong number at run time. A `null` offset asserts nothing, because
+   * `null` here means "this keeper does not read that field", which is a
+   * different fact from "the struct does not have it" - v3's `tokenIsToken0`
+   * really is at word 3 and really is not read, on purpose (`quoteSide` derives
+   * the ordering from the pool instead, and says why).
+   *
+   * KILLED BY: `M28-hooked-struct-offsets-drift`.
+   */
+  it("pins every line's launch struct offsets to the compiled ABI, by name", () => {
+    const PORTAL_OF = {v3: "ArgusPortal", v4: "ArgusV4Portal", v4hooked: "ArgusV4HookedPortal"};
+    const FIELD_OF = {
+      lockerWord: "locker",
+      positionIdWord: "positionId",
+      tokenIsToken0Word: "tokenIsToken0",
+      bondedWord: "bonded",
+      poolWord: "pool",
+      processorWord: "processor",
+      trackerWord: "tracker",
+      hookWord: "hook",
+      splitterWord: "splitter",
+      buyTaxWord: "buyTaxBps",
+      sellTaxWord: "sellTaxBps",
+    };
+
+    assert.deepEqual(Object.keys(PORTAL_OF).sort(), [...KINDS].sort(), "a line was added without pinning its struct");
+
+    for (const [kind, ref] of Object.entries(PORTAL_OF)) {
+      const fn = contractAbi(ref).find((e) => e.type === "function" && e.name === "launches");
+      assert.ok(fn, `${ref} must declare launches(address)`);
+      const outs = fn.outputs.map((o) => o.name);
+      const L = LINES[kind];
+
+      assert.equal(
+        outs.length,
+        L.launchWords,
+        `${ref}.launches returns ${outs.length} words and lines.mjs says ${L.launchWords}. ` +
+          `The struct changed; every offset below it is now a guess.`
+      );
+      for (const [field, name] of Object.entries(FIELD_OF)) {
+        const at = L[field];
+        if (at === null) continue;
+        assert.equal(
+          outs[at],
+          name,
+          `lines.mjs puts ${kind}.${field} at word ${at}, where ${ref} has "${outs[at]}" and not "${name}"`
+        );
+      }
+    }
+
+    // And the width the whole engagement turns on, stated as a number so a diff
+    // on this file shows it moving.
+    assert.equal(LAUNCH_WORDS.v4hooked, 9, "the hooked struct is nine words: it gained sellTaxBps");
+    assert.equal(LOCKER_WORD.v4hooked, 3);
+    assert.equal(LINES.v4hooked.positionIdWord, 8, "positionId is LAST on this line, not fourth");
+  });
+
+  // --- the table refuses what it does not know ------------------------------
+
+  /**
+   * KILLED BY: `M29-unknown-line-defaults-to-v3`, which is the shape every one
+   * of the nine `kind === "v4"` comparisons had: an else that is the v3 path.
+   */
+  it("throws on a line it does not know rather than defaulting to one it does", () => {
+    assert.throws(() => line("v5"), /unknown pad line "v5"/);
+    assert.throws(() => line(undefined), /unknown pad line/);
+    // The control: every kind it DOES know answers, and answers differently.
+    for (const k of KINDS) assert.equal(line(k).kind, k);
+    assert.notEqual(line("v4").owedSel, line("v3").owedSel);
+    assert.equal(line("v4hooked").owedSel, line("v4").owedSel, "the hooked tracker IS the v4 tracker");
+  });
+
+  // --- the discriminator ----------------------------------------------------
+
+  /**
+   * KILLED BY: `M30-v4-lines-not-separated`, which drops the second probe and
+   * calls every v4 pad `v4` - the state this engagement started in.
+   */
+  it("separates the two v4 lines, in both directions", async () => {
+    const hooked = fakeRpc(
+      chainOf([
+        contractFake("padkind-v4hooked", "ArgusV4HookedPortal", PAD, {
+          answers: {
+            [SEL.tokenCount]: {result: ret(w(1))},
+            [SEL.poolManager]: {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))},
+            [SEL.splitterImpl]: {result: ret(aWord(SPLITTER))},
+          },
+          // The other half of the verdict, asserted against the artifact: the
+          // hooked Portal must NOT declare `lockerTreasuryBps()`. If it grows
+          // one, this fake breaks rather than the discriminator quietly
+          // becoming ambiguous.
+          reverts: [SEL.lockerTreasuryBps],
+        }),
+      ])
+    );
+    const k = await padKind(hooked, PAD);
+    assert.equal(k.kind, "v4hooked");
+    assert.equal(k.splitterImpl, SPLITTER);
+
+    // 🔴 THE REFUSAL, AND IT CANNOT BE BOUND. No compiled contract in this tree
+    // declares BOTH getters - that is exactly the premise - so a pad answering
+    // both is a hypothetical future Portal, and binding this double to an
+    // artifact would assert the opposite of what it exists to show.
+    const ambiguous = fakeRpc(
+      chainOf([
+        unboundFake(
+          "padkind-v4-ambiguous",
+          PAD,
+          "stands in for a future v4 Portal that publishes splitterImpl() AND lockerTreasuryBps(); no compiled contract declares both, which is the premise under test",
+          (data) => {
+            const sel = data.slice(0, 10);
+            if (sel === SEL.tokenCount) return {result: ret(w(1))};
+            if (sel === SEL.poolManager) return {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))};
+            if (sel === SEL.splitterImpl) return {result: ret(aWord(SPLITTER))};
+            if (sel === SEL.lockerTreasuryBps) return {result: ret(w(1000))};
+            return {error: {code: 3, message: "execution reverted", data: "0x"}};
+          }
+        ),
+      ])
+    );
+    const amb = await padKind(ambiguous, PAD);
+    assert.equal(amb.kind, "not-a-pad", "a pad answering BOTH getters must be refused, not assigned to a line");
+    assert.match(amb.why, /BOTH/);
+  });
+
+  // --- the struct, read and refused ----------------------------------------
+
+  /**
+   * THE PAIRED CASE. The same nine words are READ under `v4hooked` and REFUSED
+   * under `v4`, so the guard cannot be passing because the double is broken -
+   * one transport, one return, two kinds, two outcomes.
+   *
+   * KILLED BY: `M5-launch-word-count-unchecked` (the refusal) and
+   * `M28-hooked-struct-offsets-drift` (the read).
+   */
+  it("reads the hooked locker from word 3, splitter from 5 and positionId from 8", async () => {
+    const padReturning = (id, words) =>
+      fakeRpc(chainOf([contractFake(id, "ArgusV4HookedPortal", PAD, {answers: {[SEL.launches]: {result: words}}})]));
+
+    const L = await readLaunch(padReturning("launch-v4hooked-pad", nineWords()), PAD, "v4hooked", TOKEN);
+    assert.equal(L.ok, true);
+    assert.equal(L.locker, LOCKER);
+    assert.equal(L.splitter, SPLITTER);
+    assert.equal(L.hook, HOOK);
+    assert.equal(L.positionId, 6978n, "positionId is word 8 here; word 4 is the hook");
+    assert.equal(L.buyTaxBps, 300);
+    assert.equal(L.sellTaxBps, 500, "the two tax legs are separate and neither is the other");
+    assert.equal(L.tokenIsToken0, true);
+
+    // THE CONTROL, and the failure this whole engagement began with: the exact
+    // same return, classified `v4`, must be REFUSED rather than indexed into. At
+    // the v4 offsets word 4 is `positionId` and it holds the HOOK address.
+    const misread = await readLaunch(padReturning("launch-v4hooked-misread", nineWords()), PAD, "v4", TOKEN);
+    assert.equal(misread.ok, false);
+    assert.match(misread.why, /9 words; a v4 pad must return 5/);
+
+    // And the mirror, so the refusal is not merely "nine is not five": five
+    // words on a hooked pad is refused too.
+    const fiveOnHooked = await readLaunch(
+      fakeRpc(
+        chainOf([
+          contractFake("launch-v4hooked-short", "ArgusV4HookedPortal", PAD, {
+            answers: {[SEL.launches]: {result: ret(aWord(TOKEN), w(0), w(1), aWord(LOCKER), w(7193))}},
+          }),
+        ])
+      ),
+      PAD,
+      "v4hooked",
+      TOKEN
+    );
+    assert.equal(fiveOnHooked.ok, false);
+    assert.match(fiveOnHooked.why, /5 words; a v4hooked pad must return 9/);
+  });
+
+  // --- the silent one -------------------------------------------------------
+
+  /**
+   * 🔴 THE DEFECT THE LINE TABLE EXISTS FOR, DEMONSTRATED END TO END.
+   *
+   * `readOwed` used to pick its selector with `kind === "v4"`. Under a third
+   * kind string that is the V3 selector, and `ArgusV4RewardTracker` does not
+   * declare `withdrawableDividendOf(address)` - so on chain the call reverts,
+   * every holder comes back `owedRaw: null`, `planDistribute` filters nulls, and
+   * the row reads "no holder is owed anything" with `ok: true` and exit 0.
+   *
+   * The fake is bound to the compiled tracker, so the wrong selector is not a
+   * quiet revert here either: it is a NAMED FIDELITY FAILURE that says which
+   * contract and which selector. That is the instrument, and it is why this test
+   * would have failed on the day the string was added rather than on the day
+   * somebody wondered where the rewards went.
+   *
+   * KILLED BY: `M31-hooked-owed-selector-falls-to-v3`.
+   */
+  it("asks the hooked tracker what it owes with the v4 selector, not the v3 one", async () => {
+    const owed = 1_234_567n;
+    const v4Tracker = fakeRpc(
+      chainOf([
+        contractFake("owed-v4-tracker", "ArgusV4RewardTracker", TRACKER, {
+          answers: {[SEL.withdrawableOf]: {result: ret(w(owed))}},
+        }),
+      ])
+    );
+    const hooked = await readOwed(v4Tracker, {kind: "v4hooked", tracker: TRACKER, rewardMode: 1, payoutDecimals: 6}, [HOLDER]);
+    assert.equal(hooked.holders[0].owedRaw, owed, "a hooked holder's balance must be READ, not lost to a reverting selector");
+    assert.equal(hooked.holders[0].unreadable, undefined);
+    assert.equal(hooked.scale, 6, "QUOTE payouts are in the payout asset's 6dp, not native 18dp");
+    assert.equal(hooked.comparableToGas, true);
+
+    // IN_KIND on the hooked line carries the v4 semantics too, not the v3 ones.
+    const inKind = await readOwed(
+      fakeRpc(
+        chainOf([
+          contractFake("owed-v4-tracker-inkind", "ArgusV4RewardTracker", TRACKER, {
+            answers: {[SEL.withdrawableOf]: {result: ret(w(owed))}},
+          }),
+        ])
+      ),
+      {kind: "v4hooked", tracker: TRACKER, rewardMode: 2, payoutDecimals: 6},
+      [HOLDER]
+    );
+    assert.equal(inKind.scale, 18, "an IN_KIND payout is the launch token's 18dp");
+    assert.equal(inKind.comparableToGas, false, "and it has no price, so it must not be compared against gas");
+
+    // THE CONTROL, disarmed by being genuinely v3: the same call against the v3
+    // tracker uses the v3 selector and works. So the assertion above is about
+    // the LINE and not about one of the two selectors being broken.
+    const v3Tracker = fakeRpc(
+      chainOf([
+        contractFake("owed-v3-tracker", "ArgusDividendTracker", TRACKER, {
+          answers: {[SEL.withdrawableDividendOf]: {result: ret(w(owed))}},
+        }),
+      ])
+    );
+    const v3 = await readOwed(v3Tracker, {kind: "v3", tracker: TRACKER, rewardMode: null, payoutDecimals: null}, [HOLDER]);
+    assert.equal(v3.holders[0].owedRaw, owed);
+    assert.equal(v3.scale, 18, "a v3 payout is a native call{value:}, always 18dp");
+  });
+
+  // --- the creator share, which is on a different contract here -------------
+
+  /**
+   * `ArgusV4HookedLocker` declares thirteen functions and `creator()` is not one
+   * of them. The creator address, the split, the parked payouts and `claim()`
+   * are all the SPLITTER's on this line. A keeper that kept asking the locker
+   * would get a revert and report "creator() unreadable" forever on a launch
+   * whose creator is one call away - and `planCollect` would then crank it with
+   * `ctx.creatorRoute.strands` never set, so the stranding trap could not fire
+   * on the only line that has a tax to strand.
+   *
+   * KILLED BY: `M32-creator-always-on-the-locker`.
+   */
+  it("reads the hooked creator off the splitter, and the parked balance in 6dp", async () => {
+    const CREATOR = TRACKER;
+    const parked6 = 7_000_000n; // 7 USDC, in the splitter's own units
+    const hookedRoute = (mode) =>
+      chainOf([
+        contractFake("route-hooked-splitter", "ArgusV4HookedSplitter", SPLITTER, {
+          answers: {
+            [SEL.creator]: {result: ret(aWord(CREATOR))},
+            [SEL.claimableQuote6]: {result: ret(w(parked6))},
+          },
+        }),
+        contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
+          answers: {
+            [SEL.trackerMode]: {result: ret(w(mode))},
+            [SEL.payoutAsset]: {result: ret(aWord(TRACKER))},
+          },
+        }),
+      ]);
+    const launch = {locker: LOCKER, splitter: SPLITTER, kind: "v4hooked", symbol: "HOOKED"};
+
+    const inKind = await inspectCreatorRoute(fakeRpc(hookedRoute(2)), launch);
+    assert.equal(inKind.creatorSource, "splitter", "the subject must be the splitter, not the locker");
+    assert.equal(inKind.creatorSubject, SPLITTER);
+    assert.equal(inKind.creator, CREATOR);
+    assert.equal(inKind.strands, true, "an IN_KIND tracker in the splitter's creator slot strands, as on the frozen locker");
+    assert.equal(inKind.ok, false);
+    // 🔴 THE SCALE. The splitter parks 6dp quote where the locker parks 18dp
+    // native, and the refusal's sentence is formatted from an 18dp figure. Read
+    // as 18dp this would print 0.000000000007 USDC instead of 7.
+    assert.equal(inKind.parkedRaw, parked6);
+    assert.equal(inKind.parkedDecimals, 6);
+    assert.equal(inKind.parkedNative18, 7n * 10n ** 18n, "7 USDC at 6dp is 7e18 native, not 7e6");
+    assert.match(inKind.why, /7\.0+ USDC|7 USDC/);
+
+    // THE CONTROL, same shape disarmed: a QUOTE tracker in the same slot on the
+    // same splitter is NOT refused. So the refusal turns on the mode and not on
+    // the subject having moved.
+    const quote = await inspectCreatorRoute(fakeRpc(hookedRoute(1)), launch);
+    assert.equal(quote.creatorSource, "splitter");
+    assert.equal(quote.strands, false);
+    assert.equal(quote.ok, true);
+
+    // And a hooked launch whose struct gave no splitter is a REFUSAL, never a
+    // fallback to the locker: where the creator share goes is unknown, which is
+    // not the same fact as "it goes to an EOA".
+    const noSplitter = await inspectCreatorRoute(fakeRpc(hookedRoute(1)), {...launch, splitter: null});
+    assert.equal(noSplitter.ok, false);
+    assert.equal(noSplitter.strands, null);
+    assert.match(noSplitter.why, /gave no splitter address/);
+  });
+
+  // --- the second crank stage ----------------------------------------------
+
+  /**
+   * 🔴 `collect()` DELIVERS NOTHING ON THIS LINE, AND (0,0) MEANS THREE THINGS.
+   *
+   * The locker forwards its whole balance to the splitter and stops; the split,
+   * the burn, the creator payment, the tracker funding and the liquidity add all
+   * happen in `splitter.distribute()`, which nothing calls on its own. And that
+   * function returns `(0, 0)` for an unbound range, for nothing-to-do, AND for a
+   * crank whose only work is retrying a parked principal - three facts, one
+   * return value, which is this tool's own defect class inside the contract it
+   * wants to call.
+   *
+   * KILLED BY: `M33-splitter-zero-is-nothing-to-do`.
+   */
+  it("tells an unbound splitter, an idle one and a parked principal apart", async () => {
+    const splitterFake = ({bound = 1n, pendingQ = 0n, pendingT = 0n, quote6 = 0n, token18 = 0n}) => {
+      const r = fakeRpc(
+        chainOf([
+          contractFake("splitter-stage", "ArgusV4HookedSplitter", SPLITTER, {
+            answers: {
+              [SEL.rangeBound]: {result: ret(w(bound))},
+              [SEL.pendingPrincipalQuote6]: {result: ret(w(pendingQ))},
+              [SEL.pendingPrincipalToken18]: {result: ret(w(pendingT))},
+              [SEL.splitterDistribute]: {result: ret(w(quote6), w(token18))},
+            },
+          }),
+        ])
+      );
+      r.estimateGas = async () => ({ok: true, gas: 250_000n});
+      return r;
+    };
+    const launch = {kind: "v4hooked", symbol: "HOOKED", token: TOKEN, splitter: SPLITTER};
+    const ctx = {gasPriceWei: 40n * 10n ** 9n, gasBudgetMultiple: 100n};
+
+    // 1. UNBOUND. A problem, not a hold: everything forwarded here is stuck.
+    const unbound = await planSplitterDistribute(splitterFake({bound: 0n}), launch, ctx);
+    assert.equal(unbound.ok, false, "an unbound splitter must be REPORTED, so the run exits non-zero");
+    assert.equal(unbound.act, false);
+    assert.equal(unbound.rangeBound, false);
+    assert.match(unbound.why, /RANGE IS NOT BOUND/);
+
+    // 2. IDLE. The control for 1 and for 3: the identical (0,0) return, bound,
+    // with nothing parked, is an ordinary hold with ok: true.
+    const idle = await planSplitterDistribute(splitterFake({}), launch, ctx);
+    assert.equal(idle.ok, true);
+    assert.equal(idle.act, false);
+    assert.match(idle.why, /nothing unaccounted/);
+
+    // 3. PARKED PRINCIPAL. Same (0,0) return as 2, and it MUST crank: re-running
+    // distribute() is the only thing that ever moves an add that failed.
+    const parked = await planSplitterDistribute(
+      splitterFake({pendingQ: 500n * 10n ** 6n, pendingT: 12n}),
+      launch,
+      ctx
+    );
+    assert.equal(parked.ok, true);
+    assert.equal(parked.act, true, "a (0,0) return with parked principal is WORK, not idleness");
+    assert.match(parked.why, /PRINCIPAL are parked/);
+    assert.equal(parked.calldata, SEL.splitterDistribute);
+
+    // 4. REVENUE. Decided on value against gas, like every other crank here.
+    const rich = await planSplitterDistribute(splitterFake({quote6: 500n * 10n ** 6n}), launch, ctx);
+    assert.equal(rich.ok, true);
+    assert.equal(rich.act, true);
+    assert.equal(rich.quoteNative18, 500n * 10n ** 18n);
+
+    // 5. And the value test is real: a harvest below its own gas cost holds.
+    const poor = await planSplitterDistribute(splitterFake({quote6: 1n}), launch, ctx);
+    assert.equal(poor.ok, true);
+    assert.equal(poor.act, false);
+  });
+
+  /**
+   * THE OTHER TWO LINES DO NOT ACQUIRE A STAGE THEY DO NOT HAVE. The control for
+   * the whole block: `planSplitterDistribute` is called for every launch rather
+   * than behind a branch on the kind, so it has to be inert on v3 and v4 - and
+   * inert with `ok: true`, because "this line has no splitter" is a fact and not
+   * a failure to measure.
+   */
+  it("is inert on the two lines that split inside collect()", async () => {
+    const nowhere = fakeRpc(chainOf([]));
+    for (const kind of ["v3", "v4"]) {
+      const r = await planSplitterDistribute(nowhere, {kind, symbol: "OLD", token: TOKEN}, {gasPriceWei: 1n, gasBudgetMultiple: 100n});
+      assert.equal(r.ok, true, `${kind} must not be reported as a problem for lacking a splitter`);
+      assert.equal(r.act, false);
+      assert.match(r.why, /has no splitter/);
+    }
+    assert.equal(nowhere.calls, 0, "and it must not have sent a single call to find that out");
+  });
+});
+
 describe("the RPC fake roster", () => {
   it("binds every RPC test double, and names the ones it cannot bind", () => {
     const BOUND = [
@@ -1697,23 +2150,45 @@ describe("the RPC fake roster", () => {
       "launch-v3-pad",
       "launch-v3-tenwords",
       "launch-v4-pad",
+      "launch-v4hooked-misread",
+      "launch-v4hooked-pad",
+      "launch-v4hooked-short",
+      "owed-v3-tracker",
+      "owed-v4-tracker",
+      "owed-v4-tracker-inkind",
       "padkind-v3",
       "padkind-v4",
+      "padkind-v4hooked",
       "quoteside-v3-locker",
       "quoteside-v3-pool",
       "quoteside-v4-locker",
+      "route-hooked-splitter",
+      "route-hooked-tracker",
       "route-locker",
       "route-tracker",
+      "splitter-stage",
       "sync-tracker",
       "token-tracker-unreadable",
       "token-tracker-zero",
       "walk-v3-pad",
     ];
-    /** Three kinds, and each one is a case where binding would assert the
+    /** Four kinds, and each one is a case where binding would assert the
      *  OPPOSITE of the premise: a transport test that never reads the address,
-     *  a stand-in for a contract that is deliberately not a pad, and the
-     *  arbitrary non-tracker creators the stranding controls turn on. */
-    const UNBOUND = ["padkind-not-a-pad", "route-eoa", "route-half", "route-plain", "rpc-rate-limited", "rpc-reverting"];
+     *  a stand-in for a contract that is deliberately not a pad, a stand-in for
+     *  a v4 Portal of a line that does not exist yet, and the arbitrary
+     *  non-tracker creators the stranding controls turn on. */
+    const UNBOUND = [
+      "padkind-not-a-pad",
+      // The fourth: a pad answering BOTH v4 sub-discriminators. No compiled
+      // contract declares both, which is the premise `padKind`'s refusal rests
+      // on, so binding it would assert the opposite of what it demonstrates.
+      "padkind-v4-ambiguous",
+      "route-eoa",
+      "route-half",
+      "route-plain",
+      "rpc-rate-limited",
+      "rpc-reverting",
+    ];
 
     const bound = [...ROUTERS].filter(([, b]) => !b.startsWith("(")).map(([id]) => id).sort();
     const unbound = [...ROUTERS].filter(([, b]) => b.startsWith("(")).map(([id]) => id).sort();

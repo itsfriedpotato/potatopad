@@ -254,6 +254,12 @@ export const SEL = {
   claimableQuote6: sig4("claimableQuote6(address)"),
   claimableToken18: sig4("claimableToken18(address)"),
   splitterLocker: sig4("locker()"),
+  // 🔴 THE THIRD MEANING OF `(0, 0)`. `distribute()` spends a parked principal
+  // and returns the NEW revenue, so a crank whose whole purpose is to retry a
+  // failed liquidity add returns zeros while doing real work. These two are what
+  // tell that apart from "nothing to do"; see `planSplitterDistribute`.
+  pendingPrincipalQuote6: sig4("pendingPrincipalQuote6()"),
+  pendingPrincipalToken18: sig4("pendingPrincipalToken18()"),
 
   // --- v3 token / tracker
   dividendTracker: sig4("dividendTracker()"),

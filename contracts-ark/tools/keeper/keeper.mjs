@@ -61,7 +61,7 @@ import {Rpc} from "./lib/rpc.mjs";
 import {discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
 import {birthBlock, readOwed, scanHolderCandidates, updateSkipLedger} from "./lib/holders.mjs";
-import {inspectCreatorRoute, planCollect, planDistribute, planSync} from "./lib/plan.mjs";
+import {inspectCreatorRoute, planCollect, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
 import {broadcast} from "./lib/broadcast.mjs";
 import {armed} from "./lib/send.mjs";
 import {TOPIC} from "./lib/abi.mjs";
@@ -299,6 +299,13 @@ async function main() {
         tracker: L.tracker ?? L.tokenTracker ?? null,
         rewardMode: L.rewardMode ?? null,
       };
+      // Hooked-line fields. `undefined` on the other two lines, which is the
+      // honest shape: they have no splitter, no hook and no transfer tax, and a
+      // zero would read as "a hook at address(0)" and "a tax of nothing".
+      if (L.splitter !== undefined) row.splitter = L.splitter;
+      if (L.hook !== undefined) row.hook = L.hook;
+      if (L.buyTaxBps !== undefined) row.buyTaxBps = L.buyTaxBps;
+      if (L.sellTaxBps !== undefined) row.sellTaxBps = L.sellTaxBps;
 
       if (L.locker) {
         let lc;
@@ -348,6 +355,26 @@ async function main() {
         out.actions.push(s);
       } catch (e) {
         problems.push(`${L.symbol ?? L.token} syncDeposit COULD NOT BE MEASURED: ${e.message}`);
+      }
+
+      // 🔴 THE SECOND HALF OF A HOOKED HARVEST. On the hooked line `collect()`
+      // only moves fees from the position to the SPLITTER; nothing is split,
+      // burned, paid or re-added as liquidity until `splitter.distribute()`
+      // runs. Cranking the first stage and not the second delivers a report that
+      // says the harvest succeeded and leaves the money one hop short of
+      // everybody it is owed to. `planSplitterDistribute` returns an ordinary
+      // `act: false` row on the two lines that have no splitter, so this is one
+      // call for every launch rather than a branch here on the kind.
+      try {
+        const sp = await planSplitterDistribute(rpc, L, ctx);
+        if (!sp.ok) problems.push(`${L.symbol ?? L.token} splitter distribute: ${sp.why}`);
+        // Only a line that HAS the stage gets a row, plus any row that is a
+        // problem. A hold reading "this line has no splitter" on every v3 launch
+        // is noise that buries the one row which means something.
+        if (L.splitter !== undefined || !sp.ok) out.actions.push(sp);
+      } catch (e) {
+        problems.push(`${L.symbol ?? L.token} splitter distribute COULD NOT BE MEASURED: ${e.message}`);
+        out.actions.push({action: "splitter-distribute", symbol: L.symbol, splitter: L.splitter ?? null, ok: false, why: e.message});
       }
 
       if (opts.holders) {
@@ -488,6 +515,16 @@ function printReport(o) {
       `      tracker ${L.tracker ?? "none - this launch pays no holder rewards"}` +
         (L.rewardMode !== null && L.rewardMode !== undefined ? `  mode=${L.rewardMode}` : "")
     );
+    // The hooked line only. Printed because `collect()` on this line delivers
+    // nothing on its own - the splitter is where every payout actually happens -
+    // and because the two tax legs are separate numbers that a single "tax"
+    // figure would misreport.
+    if (L.splitter !== undefined) {
+      line(`      splitter ${L.splitter ?? "none - NOTHING this launch earns can be split or paid"}`);
+    }
+    if (L.buyTaxBps !== undefined || L.sellTaxBps !== undefined) {
+      line(`      tax     buy ${L.buyTaxBps ?? "?"} bps / sell ${L.sellTaxBps ?? "?"} bps   hook ${L.hook ?? "none"}`);
+    }
     if (L.secondsSinceLastCollect !== undefined && L.secondsSinceLastCollect !== null) {
       line(`      last collect ${(L.secondsSinceLastCollect / 3600).toFixed(1)} h ago (block ${L.lastCollectBlock})`);
     } else if (L.locker) {
@@ -498,7 +535,8 @@ function printReport(o) {
   line("  actions:");
   for (const a of o.actions) {
     const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : "hold      ";
-    const where = a.action === "collect" ? a.locker : a.tracker;
+    const where =
+      a.action === "collect" ? a.locker : a.action === "splitter-distribute" ? a.splitter : a.tracker;
     line(`    ${tag} ${a.action.padEnd(13)} ${a.symbol ?? "?"} ${where ?? ""}`);
     if (a.quoteNative18 !== undefined) {
       line(
