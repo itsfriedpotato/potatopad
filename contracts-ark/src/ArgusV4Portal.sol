@@ -27,6 +27,49 @@ interface IV4PoolManager {
     ///      `initializePool`, which SWALLOWS the same failure and returns
     ///      `type(int24).max` (also measured, same test).
     function initialize(V4PoolKey memory key, uint160 sqrtPriceX96) external returns (int24 tick);
+
+    // ---- the dev buy's four, and no more -------------------------------------
+    //
+    // ONE SWAP NEEDS EXACTLY THESE. `modifyLiquidity` is deliberately absent:
+    // this Portal mints through the PositionManager and must never acquire a
+    // second way to move a position. Adding it here is how that would start.
+
+    /// @dev Opens the lock and calls `unlockCallback` back on ITS OWN CALLER.
+    ///      That is the whole of the callback's first guard - see
+    ///      {unlockCallback}.
+    function unlock(bytes calldata data) external returns (bytes memory);
+
+    /// @dev Returns a PACKED BalanceDelta, not a tuple: amount0 in the high 128
+    ///      bits, amount1 in the low. Decoding it as `(int256,int256)` reads one
+    ///      word as two and produces plausible-looking numbers, which is the
+    ///      worst kind of wrong.
+    function swap(V4PoolKey memory key, V4SwapParams memory params, bytes calldata hookData)
+        external
+        returns (int256);
+
+    /// @dev THE ERC-20 SETTLE IS THREE STEPS - `sync`, transfer, `settle` - and
+    ///      `sync` is not optional on Arc. v4's `settle()` reads the currency to
+    ///      settle out of transient storage and treats "nothing synced" as
+    ///      NATIVE. Arc's quote is the `0x3600` ERC-20 view, which v4 sees as an
+    ///      ordinary token, so settling it without syncing first would credit the
+    ///      wrong currency. The proven sequence is `test/fork/SpikeV4Custody.t.sol`'s
+    ///      `V4Swapper._resolve`, and this Portal follows it exactly.
+    function sync(address currency) external;
+
+    function settle() external payable returns (uint256 paid);
+
+    function take(address currency, address to, uint256 amount) external;
+}
+
+/// @notice v4's swap arguments.
+/// @dev `amountSpecified` NEGATIVE is exact-input. A positive value does not
+///      revert - it asks for an exact OUTPUT of that many tokens, a completely
+///      different trade that succeeds. That sign is the single easiest thing to
+///      get wrong here.
+struct V4SwapParams {
+    bool zeroForOne;
+    int256 amountSpecified;
+    uint160 sqrtPriceLimitX96;
 }
 
 /// @dev `PositionManager.permit2()` returns this address on Arc. It is the ONLY
@@ -137,15 +180,29 @@ interface IArgusV4LaunchToken {
     ) external;
 }
 
-/// @notice Socials and artwork for a launch. Same shape and the same reasoning
-///         as {ArgusPortal}'s: the three socials ride the event and are never
+/// @notice Socials, artwork and blurb for a launch. Same shape and the same
+///         reasoning as {ArgusPortal}'s: the socials ride the event and are never
 ///         stored; `imageURI` additionally goes into the token because explorers
 ///         staticcall for it and an event is invisible to them.
+///
+/// @dev    `description` RIDES THE EVENT AND IS NOT STORED, and that follows from
+///         the rule above rather than from wanting it cheap. `imageURI` is in the
+///         token because `logo()` is a convention explorers and wallets already
+///         staticcall for. There is no equivalent convention for a description -
+///         nothing would call a `description()` getter that does not already read
+///         our index - so storing it would buy a cold SSTORE per launch and one
+///         more entry on a frozen external surface, for a reader that does not
+///         exist.
+///
+///         It is deliberately NOT in {V4LaunchParams} either. That struct is what
+///         the launch is PRICED and BUILT from - every field in it changes the
+///         pool or the supply. A blurb changes neither.
 struct V4TokenMeta {
     string imageURI;
     string website;
     string twitter;
     string telegram;
+    string description;
 }
 
 /// @notice Everything a creator chooses for one v4 launch.
@@ -404,6 +461,62 @@ contract ArgusV4Portal is ReentrancyGuard {
     ///         locker at {ArgusV4FeeLocker-initialize}.
     uint16 public immutable lockerTreasuryBps;
 
+    /// @notice Ceiling on the creator's own opening buy, in basis points of
+    ///         supply. {ArgusConstants-BPS} disables it.
+    ///
+    /// @dev IT IS NOT ANTI-SNIPE AND MUST NOT BE MISTAKEN FOR IT. Anti-snipe was
+    ///      declined on the v3 token deliberately (`ArgusTaxToken.sol:442`),
+    ///      accepting that any wallet may take a large share in the opening
+    ///      blocks - by RACING everyone else for it. The dev buy is not that: it
+    ///      executes inside the launch transaction, at the opening tick, with no
+    ///      market to compete against. Uncapped, a creator takes a third of
+    ///      supply for a few hundred dollars before a single other buyer can
+    ///      exist, which is a different privilege from the one that was accepted.
+    ///
+    ///      A bound on ONE swap in ONE transaction. It restricts no transfer,
+    ///      affects no other buyer, and nothing it does survives the launch.
+    uint16 public immutable devBuyMaxBps;
+
+    /// @dev The widest price a dev-buy swap may move to, in each direction. v4
+    ///      requires the limit strictly INSIDE the domain, hence the +1 / -1.
+    ///
+    ///      DELIBERATELY NOT A TIGHT LIMIT, unlike the v3 pad which stops at its
+    ///      bond tick. There is no bond tick on v4 - graduation is a declared
+    ///      seam - so there is no meaningful price to stop at, and a limit
+    ///      invented here would be a constant this Portal could outgrow. What
+    ///      bounds the buy instead is {devBuyMaxBps} on the tokens actually
+    ///      received, which is a bound on the OUTCOME rather than a guess at the
+    ///      price, and cannot be outgrown by a differently-priced launch.
+    uint160 private constant MIN_SQRT_LIMIT = TickMath.MIN_SQRT_RATIO + 1;
+    uint160 private constant MAX_SQRT_LIMIT = TickMath.MAX_SQRT_RATIO - 1;
+
+    /// @notice How far the creator's opening buy may move the opening price,
+    ///         as a tick offset. `1.0001 ** 13863` is 4.00x, so a launch cannot
+    ///         open and immediately be revalued past four times the figure the
+    ///         creator asked for.
+    ///
+    /// @dev A SECOND BOUND, AND IT IS NOT THE SAME JOB AS {devBuyMaxBps}. The
+    ///      cap bounds how much SUPPLY one buy may take and REVERTS the launch
+    ///      when it is exceeded; this bounds how far the buy may move the PRICE
+    ///      and stops the swap instead, refunding the rest. A revert is the
+    ///      wrong instrument for a creator who simply sent too much: it fails
+    ///      the whole launch and leaves them guessing a smaller number.
+    ///
+    ///      MEASURED, WHICH IS WHY IT IS HERE. With the limit at the domain
+    ///      extreme, v4 does not partially fill - it absorbs the entire input.
+    ///      An offer of 50,000,000 quote against a 2,500 opening valuation
+    ///      bought 99.99% of supply and refunded NOTHING
+    ///      (`test_L4_anOversizedOfferIsBoundedAndTheRestRefunded`, which now
+    ///      asserts the bounded outcome this constant produces).
+    ///
+    ///      A CONSTANT RATHER THAN A CONSTRUCTOR VALUE, deliberately.
+    ///      `devBuyMaxBps` is an operator's policy dial - how much of a launch
+    ///      may its creator own - and belongs in a deployment. This is not a
+    ///      policy; it is the bound that keeps an opening price meaningful, and
+    ///      a number nobody can mistype is worth more here than a number
+    ///      somebody can tune.
+    int24 public constant DEV_BUY_MAX_TICK_MOVE = 13_863;
+
     // forge-lint: disable-end(screaming-snake-case-immutable)
 
     // -------------------------------------------------------------- storage --
@@ -444,7 +557,8 @@ contract ArgusV4Portal is ReentrancyGuard {
         string imageURI,
         string website,
         string twitter,
-        string telegram
+        string telegram,
+        string description
     );
     event CurveOpened(
         address indexed token,
@@ -465,6 +579,44 @@ contract ArgusV4Portal is ReentrancyGuard {
     error LaunchGriefed();
     error NotSingleSided();
     error SeedFailed();
+
+    /// @dev The creator's opening buy would leave them holding more than
+    ///      {devBuyMaxBps} of supply. Enforced at the PORTAL on a MEASURED
+    ///      balance delta, never delegated to the token: a v4 swapper may take
+    ///      output as an ERC-6909 claim against the PoolManager, in which case
+    ///      no ERC-20 transfer happens and a token-side cap never runs. The same
+    ///      measurement that put {ArgusV4LaunchToken}'s tax beyond reach puts a
+    ///      token-side cap beyond reach with it.
+    error DevBuyExceedsCap();
+    /// @notice The creator's opening buy, in the launch transaction.
+    /// @param quoteIn6 what the swap actually CONSUMED, in the 6dp view - not
+    ///        `msg.value`. The two differ whenever the creator sends more than
+    ///        the curve absorbs, or sends wei below the 1e12 grid, and the
+    ///        difference is refunded.
+    /// @param tokensOut what the creator received, measured as this Portal's own
+    ///        balance delta rather than taken from the venue's report.
+    event DevBuy(address indexed token, address indexed creator, uint256 quoteIn6, uint256 tokensOut);
+
+    /// @dev `unlockCallback` was reached other than by this Portal's own launch.
+    ///      Two independent conditions; see there.
+    error UnexpectedCallback();
+
+    /// @dev A launch consumed quote that was not the creator's, or the venue's
+    ///      account of what it spent disagrees with what actually left. Both are
+    ///      this error because both mean the same thing: the Portal can no
+    ///      longer vouch for the number it is about to refund and emit.
+    error QuoteConsumed();
+
+    /// @dev The creator's refund could not be delivered.
+    ///
+    ///      FATAL, and on Arc that is not the close call it is elsewhere. The
+    ///      refund is a NATIVE `call{value:}`, so a failure is the recipient's
+    ///      own code refusing it, not a token contract's blocklist - Arc's
+    ///      native leg runs no third-party logic. The only way to fail here is
+    ///      to be a contract with no payable fallback, or one that reverts on
+    ///      purpose, and in both cases the alternative to reverting is stranding
+    ///      the creator's own quote in a Portal with no function to move it.
+    error RefundFailed();
     error UnknownToken();
     error LiquidityOverflow();
     error SupplyTooLarge();
@@ -495,7 +647,8 @@ contract ArgusV4Portal is ReentrancyGuard {
         address tokenImpl_,
         address feeLockerImpl_,
         address treasury_,
-        uint16 lockerTreasuryBps_
+        uint16 lockerTreasuryBps_,
+        uint16 devBuyMaxBps_
     ) {
         if (
             address(poolManager_) == address(0) || address(positionManager_) == address(0)
@@ -503,6 +656,12 @@ contract ArgusV4Portal is ReentrancyGuard {
                 || feeLockerImpl_ == address(0) || treasury_ == address(0)
         ) revert ArgusErrors.ZeroAddress();
         if (lockerTreasuryBps_ > ArgusConstants.BPS) revert InvalidConfig();
+        // ZERO IS REJECTED, and that is not the same rule as the line above.
+        // Zero would mean "no dev buy may ever succeed", which is a launch
+        // feature switched off by a number that looks like a bound. A deployment
+        // that wants no dev buy says so by not sending value; one that wants no
+        // CAP passes BPS. There is no value that should silently brick it.
+        if (devBuyMaxBps_ == 0 || devBuyMaxBps_ > ArgusConstants.BPS) revert InvalidConfig();
 
         // THE ADDRESS SET IS ONE DEPLOYMENT, NOT THREE PLAUSIBLE ADDRESSES.
         // Both cross-links are checked, because a StateView pointed at a
@@ -530,6 +689,7 @@ contract ArgusV4Portal is ReentrancyGuard {
         feeLockerImpl = feeLockerImpl_;
         treasury = treasury_;
         lockerTreasuryBps = lockerTreasuryBps_;
+        devBuyMaxBps = devBuyMaxBps_;
     }
 
     // --------------------------------------------------------------- launch --
@@ -564,11 +724,24 @@ contract ArgusV4Portal is ReentrancyGuard {
     ///      `initialize` is claimable by whoever calls it first, and for the
     ///      locker that means claiming the Portal role over somebody's LP.
     ///
-    ///      NOT PAYABLE. See the SEAMS note - the dev buy is out of scope, and a
-    ///      payable entry point with nothing to spend the value on would be a
-    ///      balance this contract has no function to move.
+    ///      PAYABLE, AND THAT REPLACED A GUARD RATHER THAN REMOVING ONE. This
+    ///      used to be non-payable so the COMPILER emitted the callvalue check -
+    ///      a guard that cannot be forgotten or edited out of a branch. A dev buy
+    ///      spends quote, so that guard could not survive; what replaces it is
+    ///      {QuoteConsumed} and the three checks around {_devBuy}, which bound
+    ///      the SPEND instead of forbidding the RECEIPT. There is still no
+    ///      `receive` and no `fallback`, so this stays the only code-mediated way
+    ///      value enters this contract.
+    ///
+    ///      ON ARC, `msg.value` IS THE QUOTE. The gas token IS USDC: native at
+    ///      18 decimals and the `0x3600` ERC-20 view at 6 are ONE BALANCE, 1e12
+    ///      apart - see {ArgusUnits}. So callvalue credits `balanceOf` with no
+    ///      wrap step, and the Portal can hand the pool the ERC-20 view of money
+    ///      it received natively. There is no `deposit()` to call and none to
+    ///      forget.
     function launch(V4LaunchParams calldata p, V4TokenMeta calldata meta, bytes32 salt)
         external
+        payable
         nonReentrant
         returns (address token)
     {
@@ -593,12 +766,37 @@ contract ArgusV4Portal is ReentrancyGuard {
         b.supply = p.totalSupply;
         b.logoURI = meta.imageURI;
 
+        // THE FLOOR, taken before anything is spent and excluding the creator's
+        // own money. `balance - msg.value` is what this Portal held BEFORE the
+        // launch: callvalue is credited before the first opcode runs, so this
+        // cannot underflow, and a stranger who force-fed the address earlier
+        // appears on both sides of the comparison at the end and cancels.
+        //
+        // A FLOOR, NEVER AN EQUALITY. The v3 line learned this the hard way: an
+        // `assert(balance == 0)` was made permanently false by a one-wei
+        // SELFDESTRUCT, bricking an immutable pad with no receive, no withdraw
+        // and no rescue. Lowering this balance from outside is not expressible;
+        // raising it is. So the check tolerates a rise and refuses a fall.
+        uint256 quoteFloorNative18 = address(this).balance - msg.value;
+
         _deployParts(b, p, salt);
         _openPool(b, p);
         _mintCurve(b);
         _verifyPosition(b);
 
         ArgusV4FeeLocker(payable(b.locker)).bindPosition(b.positionId, b.token);
+
+        // AFTER the position is bound and BEFORE the launch is recorded, and
+        // both halves of that are forced. It cannot precede {_mintCurve} - until
+        // the mint lands the pool has no liquidity to trade against. It cannot
+        // sit INSIDE it either: `quoteUsed` there is a DELTA between snapshots,
+        // and a quote-spending buy between them trips {NotSingleSided}.
+        if (msg.value != 0) _devBuy(b);
+
+        // CHECK 3 OF 3. The launch must end holding at least what it started
+        // with. Reached after the refund, so the creator's own fallback has
+        // already run and cannot be the thing that breaks it.
+        if (address(this).balance < quoteFloorNative18) revert QuoteConsumed();
 
         _record(b);
         _emitCreated(b.token, b.poolId, p, meta);
@@ -919,11 +1117,17 @@ contract ArgusV4Portal is ReentrancyGuard {
         emit CurveOpened(b.token, b.poolId, b.locker, b.positionId, b.liquidity, b.tickLower, b.tickUpper);
     }
 
-    /// @dev Its own function purely for the stack: nine event arguments, four of
+    /// @dev Its own function purely for the stack: TEN event arguments, five of
     ///      them strings, is stack-too-deep on 0.8.24 without via-IR. `meta` is
     ///      `memory` here and `calldata` at the entry point for the same reason -
     ///      a `string calldata` costs TWO stack slots wherever the encoder touches
     ///      it and a `string memory` one.
+    ///
+    ///      `description` took this from nine arguments to ten and the margin is
+    ///      now thin. If a later field pushes it over, the fix is to emit `meta`
+    ///      as a struct rather than to widen this signature further - which would
+    ///      change the ABI for every indexer, so it is worth doing once and
+    ///      deliberately rather than under compiler pressure.
     function _emitCreated(address token, bytes32 poolId, V4LaunchParams calldata p, V4TokenMeta memory meta)
         private
     {
@@ -936,8 +1140,195 @@ contract ArgusV4Portal is ReentrancyGuard {
             meta.imageURI,
             meta.website,
             meta.twitter,
-            meta.telegram
+            meta.telegram,
+            meta.description
         );
+    }
+
+    // -------------------------------------------------------------- dev buy --
+
+    /// @dev The creator's opening buy, inside the launch transaction.
+    ///
+    ///      WHY IT IS ATOMIC RATHER THAN A SECOND TRANSACTION. Launching and then
+    ///      buying leaves a gap anyone watching the mempool can trade first, at
+    ///      the opening tick, against a curve holding the entire supply. Inside
+    ///      the launch there is no gap to take.
+    ///
+    ///      EVERY NUMBER HERE IS MEASURED, NOT REPORTED. `reportedSpend6` is what
+    ///      the callback says it settled; the balance delta is what actually
+    ///      left. They are required to be EQUAL rather than merely consistent,
+    ///      which is what makes the figure this emits and refunds a measurement
+    ///      of the chain rather than the venue's account of itself. It is the
+    ///      same discipline {_mintCurve} already applies to `tokenUsed`.
+    /// @dev `internal` rather than `private` ONLY so {ArgusV4PortalHarness} can
+    ///      reach it, for the same reason {_verifyPosition} is. The hostile
+    ///      cases below - a venue that over-reports its spend, that returns a
+    ///      flipped sign, that feeds this contract mid-swap - are unreachable
+    ///      through a real launch, because the real PoolManager does none of
+    ///      them. A refusal nothing can reach is a line whose mutant survives.
+    ///      It adds nothing to the deployed ABI: internal functions are not in
+    ///      it, and `test_U3_externalSurfaceIsExactlyThis` still holds.
+    function _devBuy(Built memory b) internal {
+        // 18dp, the finer of Arc's two views onto one balance, so a sub-1e12
+        // movement the ERC-20 view cannot represent is still visible here.
+        uint256 nativeBefore = address(this).balance;
+        uint256 tokenBefore = IERC20(b.token).balanceOf(address(this));
+
+        // FLOORED TO THE ERC-20 GRID, and the remainder is refunded with
+        // everything else. The pool trades the 0x3600 view, which cannot
+        // represent anything below 1e12 - so wei under that grid cannot be
+        // spent, and pretending otherwise would leave dust this Portal has no
+        // function to move.
+        uint256 offered6 = ArgusUnits.toUsdc6(msg.value);
+        if (offered6 == 0) revert QuoteConsumed();
+
+        bytes memory ret = poolManager.unlock(abi.encode(b.token, offered6));
+        uint256 reportedSpend6 = abi.decode(ret, (uint256));
+
+        // CHECK 1 OF 3. Written as an addition so neither direction can underflow
+        // into a Panic where a named error belongs, and as an equality so that a
+        // balance which GREW mid-swap fails it too - an unreachable branch would
+        // be a line whose mutant survives.
+        if (address(this).balance + ArgusUnits.toNative18(reportedSpend6) != nativeBefore) {
+            revert QuoteConsumed();
+        }
+        // CHECK 2 OF 3. A launch may spend at most what the creator sent.
+        // Anything this Portal held beforehand belongs to nobody and must not be
+        // reachable.
+        if (reportedSpend6 > offered6) revert QuoteConsumed();
+
+        // A DELTA, never a balance: the curve mint leaves a dust remainder inside
+        // its seed tolerance, and counting that as bought would overstate what
+        // the creator got and could trip the cap on a launch that never earned it.
+        uint256 tokensOut = IERC20(b.token).balanceOf(address(this)) - tokenBefore;
+
+        if (tokensOut > (b.supply * devBuyMaxBps) / ArgusConstants.BPS) revert DevBuyExceedsCap();
+
+        emit DevBuy(b.token, msg.sender, reportedSpend6, tokensOut);
+        IERC20(b.token).safeTransfer(msg.sender, tokensOut);
+
+        // LAST, after every state change and the emit, because the creator's own
+        // code runs here and must not observe a half-finished launch. The
+        // subtraction cannot underflow only because check 2 ran first;
+        // reordering them reintroduces a Panic.
+        uint256 refund = msg.value - ArgusUnits.toNative18(reportedSpend6);
+        if (refund != 0) {
+            (bool ok,) = msg.sender.call{value: refund}("");
+            if (!ok) revert RefundFailed();
+        }
+    }
+
+    /// @dev v4's lock callback. The Portal is inside its own {launch} when this
+    ///      runs, and nowhere else.
+    ///
+    ///      TWO INDEPENDENT CONDITIONS, and the first is complete on its own:
+    ///      `unlock` calls back on ITS OWN CALLER, so a stranger who calls
+    ///      `unlock` is called back at their address, not here. The guard flag is
+    ///      ANDed anyway because that first argument is a claim about a contract
+    ///      this repository did not write, and re-reading a slot already warm
+    ///      costs nothing.
+    ///
+    ///      THE PAYLOAD IS NOT TRUSTED. Only the token and the offered amount
+    ///      cross the frame; the {V4PoolKey} is re-derived here from the token. A
+    ///      hostile payload - were one deliverable at all - could still only name
+    ///      a pool this Portal would itself have opened.
+    ///
+    ///      NOT `nonReentrant`. It is reached from inside a `nonReentrant`
+    ///      function, so the modifier would revert every dev buy. The guard is
+    ///      READ here, not taken.
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        if (msg.sender != address(poolManager) || !_reentrancyGuardEntered()) {
+            revert UnexpectedCallback();
+        }
+
+        (address token, uint256 offered6) = abi.decode(data, (address, uint256));
+
+        bool tokenIsToken0 = uint160(token) < uint160(ArgusUnits.USDC);
+        (address c0, address c1) = tokenIsToken0 ? (token, ArgusUnits.USDC) : (ArgusUnits.USDC, token);
+        V4PoolKey memory key =
+            V4PoolKey({currency0: c0, currency1: c1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: HOOKS});
+
+        // BUYING THE TOKEN WITH QUOTE. Which direction that is depends on the
+        // orientation, which on Arc is decided by address ordering rather than
+        // being an invariant - see {_openPool}. Spending currency0 is
+        // zeroForOne; spending currency1 is not.
+        bool zeroForOne = !tokenIsToken0;
+
+        int256 delta = poolManager.swap(
+            key,
+            V4SwapParams({
+                zeroForOne: zeroForOne,
+                // NEGATIVE is exact-input. Positive would ask for an exact
+                // OUTPUT of this many units - a different trade that succeeds.
+                amountSpecified: -int256(offered6),
+                sqrtPriceLimitX96: _devBuyPriceLimit(zeroForOne, poolIdFor(token))
+            }),
+            // Empty, and it can never need to be otherwise: every pool this
+            // Portal opens carries a zero hook, so there is no hook to pass
+            // data to.
+            ""
+        );
+
+        int128 amount0 = int128(delta >> 128);
+        int128 amount1 = int128(delta);
+
+        // The quote leg must be a DEBT and the token leg a CREDIT. Any other
+        // combination is a venue this Portal does not understand, so it is a
+        // refusal rather than a branch - settling a credit or taking a debt
+        // would both be arithmetic on a sign that cannot occur.
+        (int128 quoteDelta, int128 tokenDelta) = tokenIsToken0 ? (amount1, amount0) : (amount0, amount1);
+        if (quoteDelta > 0 || tokenDelta < 0) revert NotSingleSided();
+
+        uint256 owed6 = uint256(uint128(-quoteDelta));
+
+        // THE THREE-STEP ERC-20 SETTLE. `sync` first is not optional: v4 reads
+        // the currency to settle from transient storage and treats "nothing
+        // synced" as native. Arc's quote is an ERC-20 view, so skipping it would
+        // settle the wrong currency. Proven sequence: SpikeV4Custody's
+        // V4Swapper._resolve.
+        poolManager.sync(ArgusUnits.USDC);
+        IERC20(ArgusUnits.USDC).safeTransfer(address(poolManager), owed6);
+        poolManager.settle();
+
+        // TO THIS CONTRACT, not to the creator, so the cap and the transfer both
+        // run on a number this Portal has measured itself. Taking straight to the
+        // creator would leave the cap to the token, which cannot enforce it.
+        poolManager.take(tokenIsToken0 ? c0 : c1, address(this), uint256(uint128(tokenDelta)));
+
+        return abi.encode(owed6);
+    }
+
+    /// @dev The price the dev buy may walk to and no further, from the pool's
+    ///      OWN opening tick rather than from the tick this Portal intended.
+    ///
+    ///      READ LIVE, and that is the point. The launch is still in flight and
+    ///      nothing has traded, so the tick here IS the opening tick - but it is
+    ///      the one the venue actually holds, which after the spacing alignment
+    ///      is not always the one `_tickForFdv` returned. Anchoring to the
+    ///      intended tick would put the ceiling a fraction off the price the
+    ///      pool really opened at, and pass a payload-supplied number into a
+    ///      safety bound.
+    ///
+    ///      CLAMPED, because `getSqrtRatioAtTick` reverts outside the domain and
+    ///      a launch near the edge of it would otherwise fail for a reason that
+    ///      has nothing to do with the creator.
+    function _devBuyPriceLimit(bool zeroForOne, bytes32 poolId) private view returns (uint160) {
+        (, int24 tickNow,,) = stateView.getSlot0(poolId);
+
+        int24 limitTick = zeroForOne
+            ? tickNow - DEV_BUY_MAX_TICK_MOVE
+            : tickNow + DEV_BUY_MAX_TICK_MOVE;
+        if (limitTick < TickMath.MIN_TICK) limitTick = TickMath.MIN_TICK;
+        if (limitTick > TickMath.MAX_TICK) limitTick = TickMath.MAX_TICK;
+
+        uint160 limit = TickMath.getSqrtRatioAtTick(limitTick);
+
+        // v4 requires the limit strictly INSIDE the domain, and strictly on the
+        // correct side of spot. The clamp above can land exactly on an endpoint;
+        // these two put it back inside.
+        if (limit < MIN_SQRT_LIMIT) return MIN_SQRT_LIMIT;
+        if (limit > MAX_SQRT_LIMIT) return MAX_SQRT_LIMIT;
+        return limit;
     }
 
     // ------------------------------------------------------------ approvals --

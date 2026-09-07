@@ -50,7 +50,8 @@ contract AuditV4PortalFixesTest is ArcPoolFixture {
             impl,
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
     }
 
@@ -72,7 +73,7 @@ contract AuditV4PortalFixesTest is ArcPoolFixture {
                 ArgusV4Portal.launch,
                 (
                     V4LaunchParams({name: "C", symbol: "C", totalSupply: sup, startFdvUsdc6: fdv}),
-                    V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+                    V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
                     s
                 )
             )

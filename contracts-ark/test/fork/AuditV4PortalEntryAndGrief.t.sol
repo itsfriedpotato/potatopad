@@ -58,7 +58,8 @@ contract AuditV4PortalEntryTest is ArcPoolFixture {
             tokenImpl,
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
     }
 
@@ -248,6 +249,6 @@ contract AuditV4PortalEntryTest is ArcPoolFixture {
     }
 
     function _m() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""});
     }
 }

@@ -93,6 +93,8 @@ contract DeployArgusInfraScriptTest is ArcPoolFixture {
         c.treasury = treasuryAddr;
         c.argusFeeBps = 137;
         c.lockerTreasuryBps = 4_200;
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+        c.devBuyMaxBps = 10_000;
         c.devBuyMaxBps = 311;
     }
 

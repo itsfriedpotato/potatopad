@@ -62,7 +62,8 @@ contract AuditForkBase is Test {
             tokenImpl,
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
     }
 
@@ -87,7 +88,7 @@ contract AuditForkBase is Test {
         vm.prank(creator);
         return p.launch(
             V4LaunchParams({name: "Argus", symbol: "ARG", totalSupply: SUPPLY, startFdvUsdc6: fdv}),
-            V4TokenMeta({imageURI: "ipfs://argus", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://argus", website: "", twitter: "", telegram: "", description: ""}),
             s
         );
     }

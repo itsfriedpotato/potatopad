@@ -47,7 +47,8 @@ contract AuditV4PortalShapesTest is ArcPoolFixture {
             address(new BaseLaunchToken()),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
     }
 
@@ -75,7 +76,7 @@ contract AuditV4PortalShapesTest is ArcPoolFixture {
                                     totalSupply: supplies[si],
                                     startFdvUsdc6: fdvs[fi]
                                 }),
-                                V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+                                V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
                                 s
                             )
                         )
@@ -190,6 +191,6 @@ contract AuditV4PortalShapesTest is ArcPoolFixture {
     }
 
     function _m() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""});
     }
 }

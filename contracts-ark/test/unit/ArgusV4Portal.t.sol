@@ -442,11 +442,26 @@ contract ArgusV4PortalUnitTest is Test {
         string memory json = vm.readFile("out/ArgusV4Portal.sol/ArgusV4Portal.json");
         string[] memory actual = vm.parseJsonKeys(json, ".methodIdentifiers");
 
-        // The entire intended external surface. EXACTLY ONE of these changes
-        // state - `launch` - and the other twenty-one are views or
-        // auto-generated getters. There is no path here to move a position, a
-        // token balance, or an immutable.
-        string[22] memory expected = [
+        // The entire intended external surface. TWO of these change state now,
+        // and the second one is the whole reason this list moved:
+        //
+        //   `launch`         - the only entry point, as before.
+        //   `unlockCallback` - v4 calls it back here during the dev buy. It is
+        //                      state-changing by signature and unguarded by
+        //                      type, which is exactly why it is guarded by two
+        //                      independent conditions at runtime and named
+        //                      explicitly here rather than being allowed to
+        //                      appear quietly.
+        //
+        // The other twenty-three are views or auto-generated getters, two of them
+        // the dev buy's: `devBuyMaxBps()` and `DEV_BUY_MAX_TICK_MOVE()`. Both
+        // are readable ON PURPOSE - they are the two bounds on how much of a
+        // launch its creator may take and how far they may move its price, and
+        // DEPLOY_V4.md tells an operator to read one of them back after a
+        // deploy. There is still no path here to move a position, a token
+        // balance, or an immutable.
+        string[25] memory expected = [
+            "DEV_BUY_MAX_TICK_MOVE()",
             "HOOKS()",
             "MAX_SALT_TRIES()",
             "MAX_USABLE_TICK()",
@@ -455,13 +470,19 @@ contract ArgusV4PortalUnitTest is Test {
             "POOL_FEE()",
             "TICK_SPACING()",
             "allTokens(uint256)",
+            "devBuyMaxBps()",
             "feeLockerImpl()",
             "getTokens(uint256,uint256)",
-            "launch((string,string,uint256,uint256),(string,string,string,string),bytes32)",
+            // FIVE strings in the meta tuple, not four: `description` was added to
+            // {V4TokenMeta}. The pin moves because the surface really did move -
+            // that is the test working, not the test being in the way. Anyone
+            // reading this line is entitled to know the count changed on purpose.
+            "launch((string,string,uint256,uint256),(string,string,string,string,string),bytes32)",
             "launchFdv(address)",
             "launches(address)",
             "lockerTreasuryBps()",
             "poolIdFor(address)",
+            "unlockCallback(bytes)",
             "poolManager()",
             "positionManager()",
             "predictToken(address,bytes32)",
@@ -530,8 +551,21 @@ contract ArgusV4PortalUnitTest is Test {
         // catching - so the broad net is kept and this one signature is
         // excluded by exact match. The net caught it on its first run, which is
         // the evidence that it works.
+        // A SECOND CARVE-OUT, AND IT COST SOMETHING TO ADD. This net exists so
+        // that a dev buy cannot arrive quietly - its own comment said
+        // `unlockCallback` "is also the function a dev-buy seam would have to
+        // add, which is exactly why it is named here". The seam is now closed,
+        // so the net has done its job and fires on the intended function.
+        //
+        // Excluded by EXACT MATCH, never by narrowing the net. "unlock" still
+        // catches `unlockAndTransfer`, `emergencyUnlock`, or any other function
+        // that grows here later; only this one signature passes, and only
+        // because two runtime conditions stand behind it. The positive control
+        // below still asserts the net matches `unlockcallback(bytes)`, so the
+        // net itself is proven intact rather than assumed.
         for (uint256 i; i < sigs.length; ++i) {
             if (keccak256(bytes(sigs[i])) == keccak256(bytes("PERMIT2()"))) continue;
+            if (keccak256(bytes(sigs[i])) == keccak256(bytes("unlockCallback(bytes)"))) continue;
             string memory lower = _lower(sigs[i]);
             for (uint256 j; j < forbidden.length; ++j) {
                 assertFalse(
@@ -552,10 +586,16 @@ contract ArgusV4PortalUnitTest is Test {
     /// @notice NO `receive()` AND NO `fallback()`.
     /// @dev Asserted behaviourally as well as from the ABI: a payable entry point
     ///      on a contract that never spends quote is a balance nothing can move.
-    function test_U3_portalIsNotPayableAndHasNoFallback() public {
+    /// @dev RENAMED WHEN `launch` BECAME PAYABLE. The Portal is no longer "not
+    ///      payable" - the dev buy needs value - and the property that survived
+    ///      is the sharper one: value gets in through `launch` AND NOWHERE ELSE.
+    ///      No `receive`, no `fallback`, so quote cannot arrive here except
+    ///      attached to a launch that is about to spend it and refund the rest.
+    ///      That is what makes `quoteFloorNative18` a floor rather than a hope.
+    function test_U3_valueOnlyEntersThroughLaunch() public {
         ArgusV4Portal p = _deployPortal();
         (bool okValue,) = address(p).call{value: 1 wei}("");
-        assertFalse(okValue, "the Portal accepted a native transfer");
+        assertFalse(okValue, "the Portal accepted a bare native transfer");
         (bool okFallback,) = address(p).call(abi.encodeWithSignature("definitelyNotAFunction()"));
         assertFalse(okFallback, "the Portal has a fallback");
     }
@@ -585,7 +625,8 @@ contract ArgusV4PortalUnitTest is Test {
             ti,
             li,
             address(0x7EA5),
-            3_000
+            3_000,
+            10_000
         );
 
         // POSITIVE CONTROL: the identical construction with a MATCHING StateView
@@ -598,7 +639,8 @@ contract ArgusV4PortalUnitTest is Test {
             ti,
             li,
             address(0x7EA5),
-            3_000
+            3_000,
+            10_000
         );
         assertEq(address(ok.stateView()), svOk, "control construction did not take");
     }
@@ -617,7 +659,8 @@ contract ArgusV4PortalUnitTest is Test {
             ti,
             li,
             address(0x7EA5),
-            10_001
+            10_001,
+            10_000
         );
 
         // POSITIVE CONTROL: 10,000 exactly is legal, so the refusal above is the
@@ -629,6 +672,7 @@ contract ArgusV4PortalUnitTest is Test {
             ti,
             li,
             address(0x7EA5),
+            10_000,
             10_000
         );
         assertEq(ok.lockerTreasuryBps(), 10_000, "control construction did not take");
@@ -663,7 +707,8 @@ contract ArgusV4PortalUnitTest is Test {
             address(new ArgusV4LaunchTokenMock()),
             address(new ArgusV4FeeLocker()),
             address(0x7EA5),
-            3_000
+            3_000,
+            10_000
         );
     }
 
@@ -676,7 +721,8 @@ contract ArgusV4PortalUnitTest is Test {
             address(new ArgusV4LaunchTokenMock()),
             address(new ArgusV4FeeLocker()),
             address(0x7EA5),
-            3_000
+            3_000,
+            10_000
         );
     }
 

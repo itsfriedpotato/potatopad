@@ -219,9 +219,95 @@ const MUTANTS = [
   {
     id: 'M19-key-fee-diverges-from-the-constant',
     why: 'The PoolKey is built at fee 3000 while poolIdFor still names POOL_FEE - the divergence the _openPool cross-check and _verifyPosition exist to catch.',
-    from: `            V4PoolKey({currency0: c0, currency1: c1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
-    to: `            V4PoolKey({currency0: c0, currency1: c1, fee: 3000, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
+    from: `        b.key =
+            V4PoolKey({currency0: c0, currency1: c1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
+    to: `        b.key =
+            V4PoolKey({currency0: c0, currency1: c1, fee: 3000, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
     tests: 'V4PortalLaunchTest',
+    note: 'THE ANCHOR CARRIES ITS ASSIGNMENT LINE, and that is not decoration. `unlockCallback` builds a second PoolKey from an identical expression, and `String.replace` takes the FIRST hit - so the bare expression silently stopped meaning "the launch key" the day the dev buy landed. M24 mutates the other one.',
+  },
+
+  // ---- the dev buy ---------------------------------------------------------
+  //
+  // ALL SIX ARE REACHED ONLY THROUGH A VENUE DOUBLE. Arc's real PoolManager
+  // never over-reports a spend, never flips a sign and never moves the Portal's
+  // balance behind its back, so every one of these mutants survives the twelve
+  // real-venue dev-buy tests untouched. `test/fork/ArgusV4DevBuyVenue.t.sol`
+  // is what kills them, and each names ONE suite so a kill attributes to one
+  // guard rather than to "something in the dev buy".
+  {
+    id: 'M24-callback-key-fee-diverges',
+    why: 'The dev buy swaps a PoolKey built at fee 3000 - a pool this Portal never opened, and on Arc one that does not exist.',
+    from: `        V4PoolKey memory key =
+            V4PoolKey({currency0: c0, currency1: c1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
+    to: `        V4PoolKey memory key =
+            V4PoolKey({currency0: c0, currency1: c1, fee: 3000, tickSpacing: TICK_SPACING, hooks: HOOKS});`,
+    tests: 'ArgusV4DevBuyTest',
+  },
+  {
+    id: 'M25-devbuy-spend-reconciliation-removed',
+    why: 'CHECK 1. The equality between what the venue SAID it spent and what actually left the Portal is deleted, so the refunded and emitted figure becomes the venue self-report the natspec says it is not.',
+    from: `        if (address(this).balance + ArgusUnits.toNative18(reportedSpend6) != nativeBefore) {
+            revert QuoteConsumed();
+        }`,
+    to: `        if (address(this).balance + ArgusUnits.toNative18(reportedSpend6) == type(uint256).max) {
+            revert QuoteConsumed();
+        }`,
+    tests: 'ArgusV4DevBuyMidSwapFeedTest',
+  },
+  {
+    id: 'M26-devbuy-offer-bound-removed',
+    why: 'CHECK 2. Without it a venue can spend past the offer into whatever the Portal happens to be holding, which belongs to nobody.',
+    from: `        if (reportedSpend6 > offered6) revert QuoteConsumed();`,
+    to: `        if (reportedSpend6 > type(uint256).max) revert QuoteConsumed();`,
+    tests: 'ArgusV4DevBuyOverspendTest',
+    note: 'Kills with a PANIC rather than a clean revert, because the refund subtraction underflows once this bound is gone. That is the ordering the natspec states, confirmed by the mutant rather than asserted.',
+  },
+  {
+    id: 'M27-devbuy-sign-check-removed',
+    why: 'The delta is no longer required to describe a purchase - a quote credit or a token debt is accepted and then settled as if it were the other sign.',
+    from: `        if (quoteDelta > 0 || tokenDelta < 0) revert NotSingleSided();`,
+    to: `        if (quoteDelta > 0 && tokenDelta < 0) revert NotSingleSided();`,
+    tests: 'ArgusV4DevBuySignTest',
+    note: 'AND rather than a deletion, so each leg has to be checked on its own. A deletion is killed by either test; this one is killed only if both are there.',
+  },
+  {
+    id: 'M28-devbuy-cap-removed',
+    why: 'The ceiling on measured tokens out stops binding, so a creator can take the whole supply at the opening tick before the pool is visible to anyone.',
+    from: `        if (tokensOut > (b.supply * devBuyMaxBps) / ArgusConstants.BPS) revert DevBuyExceedsCap();`,
+    to: `        if (tokensOut > type(uint256).max) revert DevBuyExceedsCap();`,
+    tests: 'ArgusV4DevBuyCapTest',
+  },
+  {
+    id: 'M29-devbuy-refund-failure-ignored',
+    why: 'A refund that could not be delivered is swallowed, and the unspent quote stays in a Portal with no function to move it.',
+    from: `            if (!ok) revert RefundFailed();`,
+    to: `            ok;`,
+    tests: 'ArgusV4DevBuyRefundTest',
+  },
+  {
+    id: 'M30-callback-sender-check-removed',
+    why: 'The callback stops caring WHO called it and trusts the guard flag alone - so anyone can drive the swap while a dev buy is in flight.',
+    from: `        if (msg.sender != address(poolManager) || !_reentrancyGuardEntered()) {`,
+    to: `        if (!_reentrancyGuardEntered()) {`,
+    tests: 'ArgusV4DevBuyCallbackGuardTest',
+  },
+  {
+    id: 'M31-devbuy-price-ceiling-removed',
+    why: 'The sqrt limit goes back to the domain extreme, which is where the dev buy shipped. v4 then absorbs the WHOLE offer rather than stopping at a price - measured at 99.99% of supply for an oversized offer, with nothing refunded.',
+    from: `                sqrtPriceLimitX96: _devBuyPriceLimit(zeroForOne, poolIdFor(token))`,
+    to: `                sqrtPriceLimitX96: zeroForOne ? MIN_SQRT_LIMIT : MAX_SQRT_LIMIT`,
+    tests: 'ArgusV4DevBuyPriceCeilingTest',
+  },
+  {
+    id: 'M32-devbuy-ceiling-direction-fixed-upward',
+    why: 'The ceiling stops following the orientation and always adds the offset. In the token1 ordering buys push the tick DOWN, so an upward limit is on the wrong side of spot and v4 refuses the swap outright.',
+    from: `        int24 limitTick = zeroForOne
+            ? tickNow - DEV_BUY_MAX_TICK_MOVE
+            : tickNow + DEV_BUY_MAX_TICK_MOVE;`,
+    to: `        int24 limitTick = tickNow + DEV_BUY_MAX_TICK_MOVE;`,
+    tests: 'ArgusV4DevBuyPriceCeilingTest',
+    note: 'The complementary half - the flag alone, with an honest sender - is not a mutant here because deleting it is what `unlockCallback` would do if it were `nonReentrant`, and that shape is covered by the stranger case in ArgusV4DevBuyTest.',
   },
 ];
 

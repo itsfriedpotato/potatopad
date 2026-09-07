@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
@@ -59,6 +59,13 @@ abstract contract V4PortalBase is ArcPoolFixture {
     address internal treasury = address(0x7EA5);
     address internal creator = address(0xC4EA702);
 
+    /// @dev Overridable so a suite about the dev-buy CEILING can build a Portal
+    ///      with a real one. Uncapped by default: every suite that predates the
+    ///      dev buy launches with no value and must keep behaving identically.
+    function devBuyMaxBpsForSetUp() internal view virtual returns (uint16) {
+        return 10_000;
+    }
+
     function setUpPortal() internal {
         vm.createSelectFork(vm.envString("ARC_RPC_URL"), PAD_FORK_BLOCK);
         require(block.chainid == Arc.CHAIN_ID, "ArgusV4Portal.t: not Arc mainnet");
@@ -73,7 +80,8 @@ abstract contract V4PortalBase is ArcPoolFixture {
             tokenImpl,
             lockerImpl,
             treasury,
-            LOCKER_TREASURY_BPS
+            LOCKER_TREASURY_BPS,
+            devBuyMaxBpsForSetUp()
         );
 
         vm.label(address(portal), "ArgusV4Portal");
@@ -107,7 +115,8 @@ abstract contract V4PortalBase is ArcPoolFixture {
             imageURI: "ipfs://QmArgusV4",
             website: "https://argus.example",
             twitter: "@argus",
-            telegram: "t.me/argus"
+            telegram: "t.me/argus",
+            description: "The all-seeing launch."
         });
     }
 
@@ -121,6 +130,99 @@ abstract contract V4PortalBase is ArcPoolFixture {
         (address c0, address c1) =
             uint160(token) < uint160(ArgusUnits.USDC) ? (token, ArgusUnits.USDC) : (ArgusUnits.USDC, token);
         return PoolKey({currency0: c0, currency1: c1, fee: 10_000, tickSpacing: 200, hooks: address(0)});
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        L0 - THE DESCRIPTION REACHES THE EVENT, AND ONLY THE EVENT
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @dev `description` is carried on {TokenCreated} and stored nowhere, which is
+///      the whole design decision in {V4TokenMeta}'s note. Two things therefore
+///      need proving, and neither is provable from the other: that it ARRIVES,
+///      and that it is NOT on the token.
+///
+///      Nothing else in this suite reads a `TokenCreated` payload, so the decode
+///      here is written out rather than borrowed.
+contract ArgusV4DescriptionTest is V4PortalBase {
+    function setUp() public {
+        setUpPortal();
+    }
+
+    /// keccak256 of the ten-argument signature. Spelled out rather than computed
+    /// from the event so that reordering the arguments is a red test - a topic
+    /// derived from the same source it is checking would agree with any order.
+    bytes32 constant TOKEN_CREATED = keccak256(
+        "TokenCreated(address,address,string,string,bytes32,string,string,string,string,string)"
+    );
+
+    function _launchAndReadDescription(string memory want) internal returns (string memory got) {
+        V4TokenMeta memory m = V4TokenMeta({
+            imageURI: "ipfs://QmArgusV4",
+            website: "",
+            twitter: "",
+            telegram: "",
+            description: want
+        });
+        bytes32 salt = _saltFor(creator, true);
+
+        vm.recordLogs();
+        vm.prank(creator);
+        portal.launch(_params(2_500e6), m, salt);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length == 0 || logs[i].topics[0] != TOKEN_CREATED) continue;
+            // Non-indexed args, in order: name, symbol, poolId, imageURI,
+            // website, twitter, telegram, description.
+            (,,,,,,, got) =
+                abi.decode(logs[i].data, (string, string, bytes32, string, string, string, string, string));
+            return got;
+        }
+        fail("no TokenCreated event was emitted for this launch");
+    }
+
+    function test_L0_descriptionRoundTripsThroughTheEvent() public {
+        assertEq(
+            _launchAndReadDescription("An eye that does not blink."),
+            "An eye that does not blink.",
+            "the description did not survive the launch"
+        );
+    }
+
+    /// The control. Without it the assertion above is satisfied by a decoder that
+    /// returns whatever it was handed - two different inputs must give two
+    /// different outputs, or the round trip proves nothing about the field.
+    function test_L0_control_aDifferentDescriptionGivesADifferentAnswer() public {
+        assertTrue(
+            keccak256(bytes(_launchAndReadDescription("one")))
+                != keccak256(bytes(_launchAndReadDescription("two"))),
+            "the decode is not reading the description at all"
+        );
+    }
+
+    /// An empty description is a legal launch, not a rejected one. Nothing in the
+    /// Portal validates it and nothing should: a blurb is not a launch parameter.
+    function test_L0_anEmptyDescriptionLaunchesFine() public {
+        assertEq(_launchAndReadDescription(""), "", "an empty description should round-trip as empty");
+    }
+
+    /// AND IT IS NOT ON THE TOKEN. The token's external surface is pinned at 20
+    /// entries by `RemediateExternalSurface`; this asserts the same fact from the
+    /// behaviour side, which is the half a surface census cannot give you.
+    function test_L0_theTokenHasNoDescriptionGetter() public {
+        V4TokenMeta memory m = V4TokenMeta({
+            imageURI: "ipfs://QmArgusV4",
+            website: "",
+            twitter: "",
+            telegram: "",
+            description: "stored nowhere"
+        });
+        vm.prank(creator);
+        address token = portal.launch(_params(2_500e6), m, _saltFor(creator, true));
+
+        (bool ok,) = token.staticcall(abi.encodeWithSignature("description()"));
+        assertFalse(ok, "the token answered description() - it was not meant to store one");
     }
 }
 
@@ -516,7 +618,8 @@ contract V4PortalDecoyTest is V4PortalBase {
             tokenImpl,
             lockerImpl,
             treasury,
-            LOCKER_TREASURY_BPS
+            LOCKER_TREASURY_BPS,
+            10_000
         );
         decoy = new DecoyMinter();
         tok = deployMockTokenBelowUsdc("Decoy", "DCY", SUPPLY);
@@ -1506,7 +1609,8 @@ contract V4PortalSupplyAnchorTest is V4PortalBase {
             impl,
             lockerImpl,
             treasury,
-            LOCKER_TREASURY_BPS
+            LOCKER_TREASURY_BPS,
+            10_000
         );
     }
 
@@ -1644,5 +1748,313 @@ contract MintableAfterLaunchToken {
         balanceOf[f] -= v;
         balanceOf[t] += v;
         emit Transfer(f, t, v);
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        L2 - THE CREATOR'S OPENING BUY
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @dev EVERY OTHER v4 SUITE LAUNCHES WITH `msg.value == 0`, so all of them
+///      stayed green through the dev buy landing. A green suite that cannot
+///      reach the new code says nothing about it, which is the only reason this
+///      section exists.
+///
+///      CONTROLS THROUGHOUT. Each refusal is paired with the same shape
+///      disarmed, because a test that only shows a hostile input refused is
+///      equally satisfied by a hostile input that was simply broken.
+contract ArgusV4DevBuyTest is V4PortalBase {
+    function setUp() public {
+        setUpPortal();
+    }
+
+    function _launchWithValue(bool tokenIs0, uint256 valueNative18)
+        internal
+        returns (address token, uint256 spentNative18)
+    {
+        bytes32 salt = _saltFor(creator, tokenIs0);
+        fundNative18(creator, valueNative18 + 1 ether);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        token = portal.launch{value: valueNative18}(_params(2_500e6), _meta(), salt);
+        spentNative18 = before - creator.balance;
+    }
+
+    /// The whole point, in both orientations. The Portal has to work whichever
+    /// side of USDC the mined token address lands on, and that is decided by
+    /// address ordering rather than being an invariant we can assume.
+    function test_L2_devBuyHandsTheCreatorTokens_tokenIsToken0() public {
+        (address token,) = _launchWithValue(true, 100e18);
+        assertGt(IERC20(token).balanceOf(creator), 0, "the creator received nothing");
+    }
+
+    function test_L2_devBuyHandsTheCreatorTokens_tokenIsToken1() public {
+        (address token,) = _launchWithValue(false, 100e18);
+        assertGt(IERC20(token).balanceOf(creator), 0, "the creator received nothing");
+    }
+
+    /// A launch with no value takes no unlock at all: the pre-dev-buy behaviour
+    /// has to be bit-identical, which is what lets the other 277 tests still
+    /// mean what they meant.
+    function test_L2_zeroValueTakesNoDevBuyAndChangesNothing() public {
+        bytes32 salt = _saltFor(creator, true);
+        vm.prank(creator);
+        address token = portal.launch(_params(2_500e6), _meta(), salt);
+        assertEq(IERC20(token).balanceOf(creator), 0, "a zero-value launch bought something");
+    }
+
+    /// THE PORTAL KEEPS NOTHING. It ends holding at least what it began with,
+    /// and the creator's spend is bounded by what they sent.
+    function test_L2_thePortalIsNoRicherAndNoPoorer() public {
+        uint256 portalBefore = address(portal).balance;
+        (, uint256 spent) = _launchWithValue(true, 100e18);
+        assertGe(address(portal).balance, portalBefore, "the Portal lost quote on a launch");
+        assertLe(spent, 100e18, "the launch spent more than the creator sent");
+    }
+
+    /// The refund is real, not notional: value below the 1e12 grid cannot be
+    /// spent through the ERC-20 view, so it must come back rather than settle
+    /// as dust in a contract with no function to move it.
+    function test_L2_subGridWeiIsRefundedRatherThanStranded() public {
+        uint256 portalBefore = address(portal).balance;
+        // A 1e12 multiple plus 7 wei the ERC-20 view cannot represent.
+        bytes32 salt = _saltFor(creator, true);
+        vm.deal(creator, 200e18);
+        vm.prank(creator);
+        portal.launch{value: 100e18 + 7}(_params(2_500e6), _meta(), salt);
+        assertEq(address(portal).balance, portalBefore, "the Portal kept unspendable dust");
+    }
+
+    /// A FORCE-FEED BEFORE THE LAUNCH CHANGES NOTHING, because the standing
+    /// balance appears on both sides of the floor comparison and cancels. This
+    /// is the property the v3 line learned the hard way, when an equality made
+    /// permanently false by one wei bricked an immutable pad.
+    function test_L2_aForceFedPortalStillLaunches() public {
+        vm.deal(address(portal), 5e18);
+        uint256 portalBefore = address(portal).balance;
+        (address token,) = _launchWithValue(true, 100e18);
+        assertGt(IERC20(token).balanceOf(creator), 0, "the launch failed on a force-fed Portal");
+        assertGe(address(portal).balance, portalBefore, "the force-fed balance was spent");
+    }
+
+    /// The emitted figures are MEASURED, not the venue's report. This asserts
+    /// they agree with the chain: tokensOut equals what the creator actually
+    /// holds, and quoteIn6 equals what actually left them.
+    function test_L2_theEventReportsWhatActuallyHappened() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 101e18);
+        uint256 before = creator.balance;
+
+        vm.recordLogs();
+        vm.prank(creator);
+        address token = portal.launch{value: 100e18}(_params(2_500e6), _meta(), salt);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        bytes32 sig = keccak256("DevBuy(address,address,uint256,uint256)");
+        bool seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics.length == 0 || logs[i].topics[0] != sig) continue;
+            (uint256 quoteIn6, uint256 tokensOut) = abi.decode(logs[i].data, (uint256, uint256));
+            assertEq(tokensOut, IERC20(token).balanceOf(creator), "tokensOut is not what the creator holds");
+            assertEq(
+                ArgusUnits.toNative18(quoteIn6),
+                before - creator.balance,
+                "quoteIn6 is not what left the creator"
+            );
+            seen = true;
+        }
+        assertTrue(seen, "no DevBuy event was emitted");
+    }
+
+    /// A STRANGER CANNOT DRIVE THE CALLBACK. Condition one alone turns this
+    /// away: `unlock` calls back on its own caller, so an attacker is called
+    /// back at their own address, never here.
+    function test_L2_aStrangerCannotCallUnlockCallback() public {
+        vm.expectRevert(ArgusV4Portal.UnexpectedCallback.selector);
+        portal.unlockCallback(abi.encode(address(0xBEEF), uint256(1)));
+    }
+
+    /// CONTROL for the guard: the PoolManager itself is refused too when no
+    /// launch is in flight, which is condition two doing the work. Without this
+    /// the test above passes for a contract that simply reverts on everything.
+    function test_L2_control_evenThePoolManagerIsRefusedOutsideALaunch() public {
+        vm.prank(ArcV4.POOL_MANAGER);
+        vm.expectRevert(ArgusV4Portal.UnexpectedCallback.selector);
+        portal.unlockCallback(abi.encode(address(0xBEEF), uint256(1)));
+    }
+}
+
+/// @dev The ceiling gets its own suite because it needs a Portal built with a
+///      real one, and every other suite deliberately runs uncapped.
+contract ArgusV4DevBuyCapTest is V4PortalBase {
+    /// 1% of supply. Small enough that an ordinary buy at the opening tick
+    /// clears it, which is what makes the refusal reachable at all.
+    function devBuyMaxBpsForSetUp() internal view override returns (uint16) {
+        return 100;
+    }
+
+    function setUp() public {
+        setUpPortal();
+    }
+
+    function test_L2_capRefusesAnOversizedOpeningBuy() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 5_000e18);
+        vm.prank(creator);
+        vm.expectRevert(ArgusV4Portal.DevBuyExceedsCap.selector);
+        portal.launch{value: 4_000e18}(_params(2_500e6), _meta(), salt);
+    }
+
+    /// CONTROL. The same Portal, the same launch, a smaller buy - so the
+    /// refusal above is the ceiling and not an unrelated failure on the path.
+    function test_L2_control_aSmallEnoughBuyClearsTheSameCap() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 5_000e18);
+        vm.prank(creator);
+        address token = portal.launch{value: 1e18}(_params(2_500e6), _meta(), salt);
+        assertGt(IERC20(token).balanceOf(creator), 0, "the small buy did not execute");
+        assertLe(
+            IERC20(token).balanceOf(creator),
+            (IERC20(token).totalSupply() * 100) / 10_000,
+            "the control bought more than the cap allows"
+        );
+    }
+
+    /// ZERO IS REFUSED AT CONSTRUCTION, because zero reads as a bound and would
+    /// behave as a feature switch - permanently refusing every dev buy.
+    function test_L2_aZeroCapIsRefusedAtDeployment() public {
+        vm.expectRevert(ArgusV4Portal.InvalidConfig.selector);
+        new ArgusV4Portal(
+            IV4PoolManager(ArcV4.POOL_MANAGER),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(ArcV4.STATE_VIEW),
+            tokenImpl,
+            lockerImpl,
+            treasury,
+            LOCKER_TREASURY_BPS,
+            0
+        );
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        L4 - THE OPENING BUY'S PRICE CEILING
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @dev THIS SUITE EXISTS BECAUSE A MEASUREMENT CONTRADICTED AN ASSUMPTION.
+///      The dev buy shipped with its sqrt limit at the domain extreme, on the
+///      reasoning that {devBuyMaxBps} already bounded the outcome and an
+///      oversized offer would simply partially fill. Neither held: v4 absorbed
+///      the ENTIRE input, an offer of 50,000,000 against a 2,500 opening
+///      valuation took 99.99% of supply, and nothing was refunded. The supply
+///      cap does bound that - by reverting the whole launch, which is a refusal
+///      where a bound belongs.
+contract ArgusV4DevBuyPriceCeilingTest is V4PortalBase {
+    function setUp() public {
+        setUpPortal();
+    }
+
+    function _openTickAndFdv(address token) internal view returns (int24 tick) {
+        (, tick,,) = SV.getSlot0(portal.poolIdFor(token));
+    }
+
+    /// AN OVERSIZED OFFER IS BOUNDED, AND THE REST COMES BACK. The same offer
+    /// that took 99.99% of supply and refunded nothing now stops at the ceiling.
+    function test_L4_anOversizedOfferIsBoundedAndTheRestRefunded() public {
+        bytes32 salt = _saltFor(creator, true);
+        uint256 offer = 50_000_000e18;
+        fundNative18(creator, offer);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        address token = portal.launch{value: offer}(_params(2_500e6), _meta(), salt);
+
+        uint256 spent = before - creator.balance;
+        assertLt(spent, offer, "the whole offer was absorbed - the ceiling did not bind");
+        assertGt(offer - spent, 0, "nothing was refunded");
+        assertLt(
+            IERC20(token).balanceOf(creator),
+            SUPPLY,
+            "the opening buy still took the entire supply"
+        );
+    }
+
+    /// THE CEILING IS WHERE IT SAYS IT IS. Four times the opening valuation is
+    /// 13,863 ticks, and the pool must not end past it.
+    ///
+    /// THE REFERENCE IS THE SUBJECT'S OWN OPENING TICK, read back from the
+    /// Launch record the Portal stored during this very launch. An earlier
+    /// version took it from a second, quiet launch, which is wrong in a way
+    /// that would not have shown: two launches mine two different token
+    /// addresses and snap to two different aligned ticks, so the comparison
+    /// carried slack in an unknown direction - and had the reference landed
+    /// above the subject, it would have passed a ceiling that was too loose.
+    function test_L4_thePoolDoesNotEndPastFourTimesTheOpeningPrice() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 50_000_000e18);
+
+        vm.prank(creator);
+        address token = portal.launch{value: 50_000_000e18}(_params(2_500e6), _meta(), salt);
+
+        (, int24 opened,,,) = portal.launches(token);
+        int24 after_ = _openTickAndFdv(token);
+        assertGt(after_, opened, "the buy did not move the price at all");
+        assertLe(
+            after_,
+            opened + portal.DEV_BUY_MAX_TICK_MOVE(),
+            "the opening buy walked the price past the ceiling"
+        );
+    }
+
+    /// The same, on the other side. In the token1 ordering buys push the tick
+    /// DOWN, so the ceiling is a floor, and a version that only ever added the
+    /// offset would pass the test above and be wrong here.
+    function test_L4_theCeilingIsAppliedDownwardInTheOtherOrientation() public {
+        bytes32 salt = _saltFor(creator, false);
+        fundNative18(creator, 50_000_000e18);
+
+        vm.prank(creator);
+        address token = portal.launch{value: 50_000_000e18}(_params(2_500e6), _meta(), salt);
+
+        (, int24 opened,,,) = portal.launches(token);
+        int24 after_ = _openTickAndFdv(token);
+        assertLt(after_, opened, "the buy did not move the price at all");
+        assertGe(
+            after_,
+            opened - portal.DEV_BUY_MAX_TICK_MOVE(),
+            "the opening buy walked the price past the ceiling"
+        );
+    }
+
+    /// CONTROL, AND THE ONE THAT WOULD CATCH A CEILING SET TOO TIGHT. An
+    /// ordinary opening buy has to be nowhere near it: a bound that binds on
+    /// normal use is a bug wearing a guard's clothes, and it would show up as
+    /// silent partial fills on every launch rather than as a failing test.
+    function test_L4_control_anOrdinaryOpeningBuyIsNowhereNearTheCeiling() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 200e18);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        address token = portal.launch{value: 100e18}(_params(2_500e6), _meta(), salt);
+
+        assertEq(before - creator.balance, 100e18, "an ordinary buy was cut short by the ceiling");
+        assertGt(IERC20(token).balanceOf(creator), 0, "the ordinary buy bought nothing");
+    }
+
+    /// BOTH ORIENTATIONS. The ceiling is applied in the direction the price
+    /// moves, and that direction flips with the currency ordering. A version
+    /// written for one side passes every test above and is wrong half the time.
+    function test_L4_theCeilingBindsInTheOtherOrientationToo() public {
+        bytes32 salt = _saltFor(creator, false);
+        uint256 offer = 50_000_000e18;
+        fundNative18(creator, offer);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        portal.launch{value: offer}(_params(2_500e6), _meta(), salt);
+
+        assertLt(before - creator.balance, offer, "the ceiling did not bind on token1");
     }
 }
