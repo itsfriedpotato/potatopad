@@ -182,6 +182,45 @@ function countAll(records, overrides = new Map()) {
       findings.push({ ...r, kind: "AMBIGUOUS", n });
     }
   }
+
+  // -------------------------------------------------------------------------
+  // A FOURTH VERDICT: THE SAME ANCHOR IN TWO MANIFESTS.
+  // -------------------------------------------------------------------------
+  // 🔴 EVERY CHECK ABOVE IS PER-MANIFEST. "Exactly once in its target file" is
+  // satisfied by two DIFFERENT manifests pointing at the SAME line, and both
+  // pass, silently, forever. That is not hypothetical: `MP21`/`MP22` in
+  // `tools/hooked-line/mutants.json` and `M31h`/`M32h` in
+  // `tools/v4-portal/mutate-hooked-devbuy.mjs` were written independently
+  // against the same two lines of `ArgusV4HookedPortal.unlockCallback`, and this
+  // tool called all four healthy.
+  //
+  // Duplicates are not merely waste. Two entries at one site drift apart, and
+  // then a run that proves one and skips the other reads as covering both -
+  // which is the same "green while measuring nothing" shape the rest of this
+  // file exists to refuse. It is reported rather than fatal, because a duplicate
+  // is a decision to make and not always a defect: two harnesses may
+  // legitimately mutate one line if they assert different things about it.
+  const bySite = new Map();
+  for (const r of records) {
+    const key = `${r.src}
+>>>ANCHOR<<<
+${r.anchor}`;
+    if (!bySite.has(key)) bySite.set(key, []);
+    bySite.get(key).push(r);
+  }
+  for (const [, group] of bySite) {
+    const manifests = new Set(group.map((g) => g.manifest ?? "?"));
+    if (group.length > 1 && manifests.size > 1) {
+      findings.push({
+        ...group[0],
+        kind: "DUPLICATE ACROSS MANIFESTS",
+        n: group.length,
+        also: group.map((g) => `${g.manifest ?? "?"}:${g.id}`).join(", "),
+      });
+    }
+  }
+
+
   return findings;
 }
 
@@ -205,6 +244,15 @@ function describe(f) {
   }
   if (f.kind === "CRLF") {
     return `*** LINE ENDINGS  ${where}\n      anchor occurs zero times as written but ${f.lf} time(s) after normalising\n      CRLF to LF. The FILE has Windows line endings and every anchor in\n      every manifest is authored LF. Fix the file, not the anchor.`;
+  }
+  if (f.kind === "DUPLICATE ACROSS MANIFESTS") {
+    return `*** DUPLICATE     ${where}
+      the SAME anchor in the SAME file is claimed by ${f.n} manifest entries:
+        ${f.also}
+      Every other check here is per-manifest, so two manifests pointing at one
+      line both pass "exactly once in its target file" and neither notices the
+      other. Two entries at one site drift apart, and then a run that proves
+      one and skips the other reads as covering both. Decide which owns it.`;
   }
   return `*** AMBIGUOUS     ${where}\n      anchor OCCURS ${f.n} TIMES. Both harnesses mutate with String.replace,\n      which takes the FIRST match, so this mutant silently narrows to\n      whichever hit comes first and no longer tests what it names.\n      Lengthen the anchor until it is unique.`;
 }
@@ -303,7 +351,9 @@ try {
       console.error(`*** manifest missing: ${m.file}`);
       process.exit(2);
     }
-    const got = m.read(abs);
+    // Tagged with its manifest so the cross-manifest duplicate check below can
+    // tell "one entry, read twice" from "two entries at one site".
+    const got = m.read(abs).map((r) => ({...r, manifest: m.file}));
     records.push(...got);
     console.log(`  ${String(got.length).padStart(4)} anchors  ${m.file}`);
   }

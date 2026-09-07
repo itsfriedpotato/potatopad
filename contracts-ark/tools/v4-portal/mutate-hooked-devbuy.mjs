@@ -136,14 +136,45 @@ function run(matchContract) {
                  {stdio: 'pipe', encoding: 'utf8'});
   } catch (e) {
     const out = (e.stdout || '') + (e.stderr || '');
-    if (/Compiler run failed|Compilation failed/.test(out)) return 'NOT_APPLIED';
+    if (/Compiler run failed|Compilation failed/.test(out)) return {v: 'NOT_APPLIED', names: [], out};
     const names = [...out.matchAll(/\[FAIL[^\]]*\]\s*(\S+?)\(/g)].map(m => m[1]);
-    return names.length
-      ? `KILLED by ${names[0]}${names.length > 1 ? ` +${names.length - 1} more` : ''}`
-      : 'KILLED';
+    return {
+      v: names.length
+        ? `KILLED by ${names[0]}${names.length > 1 ? ` +${names.length - 1} more` : ''}`
+        : 'KILLED',
+      names,
+      out,
+    };
   }
-  return 'SURVIVED';
+  return {v: 'SURVIVED', names: [], out: ''};
 }
+
+// ---------------------------------------------------------------------------
+// A PRE-CONTROL PER MUTANT, AND WHY THIS HARNESS DID NOT HAVE ONE.
+// ---------------------------------------------------------------------------
+// 🔴 THIS PROGRAM USED TO TREAT ANY `[FAIL]` AS A KILL. No pre-control, no
+// `mustSay`, no `mustPass`, and no exit code. That is not a small omission: a
+// mutant is only evidence if the suite was GREEN before it was applied, and
+// nothing here established that.
+//
+// Measured rather than imagined, on 2026-09-07. `AnsweringPoolManager.swap`, the
+// double these suites drive, was made to revert unconditionally - a merely
+// broken double, committed to `test/unit/`, which this harness does not treat as
+// mutable and therefore never restores or checks. `M31h` then reported
+// `KILLED by test_HP5... +5 more`, an unqualified pass. On the UNMUTATED tree
+// the same double made `test_HP7_control_thePoolManagerINWindowIsNOTRefused` and
+// `test_HP10_control_theSameProbeSEESTheInWindowSwap` report CONTROL FAILED.
+//
+// So the suite HAS the controls that detect a broken double and the harness
+// never read them. The pre-control below is what reads them: if the named suite
+// is red before the mutation, this is not a measurement and it says so instead
+// of scoring one.
+//
+// `mustSay` is the second half. A mutant that dies because a payload stopped
+// decoding is red for a reason that has nothing to do with the guard, and only
+// naming the expected killer separates the two.
+let failures = 0;
+let unmeasured = 0;
 
 for (const m of MUTANTS) {
   if (only && m.id !== only) continue;
@@ -151,12 +182,43 @@ for (const m of MUTANTS) {
   copyFileSync(m.src, bak);
   const orig = readFileSync(m.src, 'utf8');
   if (!orig.includes(m.from)) {
-    console.log(`${m.id.padEnd(38)} NOT_APPLIED (anchor did not match ${m.src})`);
+    console.log(`${m.id.padEnd(38)} NOT_APPLIED (anchor did not match ${m.src}) *** NOT MEASURED ***`);
     unlinkSync(bak);
+    unmeasured++;
     continue;
   }
+
+  // BEFORE the mutation, on the tree as committed.
+  const pre = run(m.tests);
+  if (pre.v !== 'SURVIVED') {
+    console.log(
+      `${m.id.padEnd(38)} *** PRE-CONTROL RED: ${m.tests} does not pass unmutated ` +
+      `(${pre.names.slice(0, 3).join(', ') || pre.v}). NOT A MEASUREMENT ***`,
+    );
+    unlinkSync(bak);
+    unmeasured++;
+    continue;
+  }
+
   writeFileSync(m.src, orig.replace(m.from, m.to));
-  let verdict;
-  try { verdict = run(m.tests); } finally { copyFileSync(bak, m.src); unlinkSync(bak); }
+  let post;
+  try { post = run(m.tests); } finally { copyFileSync(bak, m.src); unlinkSync(bak); }
+
+  let verdict = post.v;
+  if (post.v === 'SURVIVED' && !m.expectSurvive) {
+    failures++;
+  } else if (m.mustSay && post.names.length) {
+    const said = m.mustSay.every((want) => post.names.some((n) => n.includes(want)));
+    if (!said) {
+      verdict += `  *** RED FOR THE WRONG REASON: expected ${m.mustSay.join(', ')} ***`;
+      failures++;
+    }
+  }
   console.log(`${m.id.padEnd(38)} ${verdict}`);
 }
+
+if (unmeasured) {
+  console.error(`
+*** ${unmeasured} mutant(s) were NOT MEASURED. This run is incomplete. ***`);
+}
+if (failures || unmeasured) process.exit(1);
