@@ -20,8 +20,13 @@ import {ArgusV4TaxHook} from "../src/ArgusV4TaxHook.sol";
 ///      inputs produces moves with it.
 ///
 ///      When the anti-snipe window was added to the hook, the creation code went
-///      from 4,019 bytes to 4,417 and the hash went from `0xeae11c89...` to the
-///      value below. Nothing failed to compile, no test in `src/` noticed, and
+///      from 4,019 bytes to 4,417 and the hash from `0xeae11c89...`. Routing the
+///      opening tax to the treasury rather than into the splitter's four buckets,
+///      which is `AUDIT_TAX_HOOK_ANTISNIPE.md` F-1, then took it to 4,899 and the
+///      hash through `0xb2af4463...` to the value below. That second move added a
+///      constructor argument, so it also moved `hookInitCodeHash` for every
+///      `(splitter, taxBps)` pair a miner could ask about.
+///      Nothing failed to compile, no test in `src/` noticed, and
 ///      the provenance block in `DEPLOYED.md` and the mining fixture in
 ///      `test/fixtures/hook-salt-miner.json` were both left describing a hook
 ///      that no longer existed. A creator mining against the stale hash gets
@@ -88,12 +93,19 @@ contract HookCreationCodePinTest is Test {
     ///      cancun, optimizer on at 200 runs. `test_F2` pins those settings
     ///      separately, so a red here at unchanged sources means the SOURCES
     ///      moved and a red there means the SETTINGS did.
-    bytes32 internal constant PINNED = 0xb2af446399b157bafbd52085f73de82a8aba91a41966fb0a2a134d29c0d17125;
+    bytes32 internal constant PINNED = 0xc1d86d94708c4703c70654b7adfda55a51e8dca68d55c51aca8d43a0b63dc46a;
 
     /// @dev The byte count is pinned beside the hash because it is the half a
     ///      human can act on. A changed hash says only "something moved"; a
     ///      changed length says how much, and 4,019 to 4,417 was the anti-snipe.
-    uint256 internal constant PINNED_LENGTH = 4_417;
+    ///
+    ///      🔴 THE LENGTH IS THE WEAKER HALF AND THIS TREE PROVED IT. Recording
+    ///      the Pons distinction and the window's block-time decision was a
+    ///      COMMENT-ONLY edit: the creation code stayed at 4,899 bytes to the
+    ///      byte and the hash still moved, because the CBOR metadata trailer
+    ///      hashes the sources. A pin on the length alone would have been green
+    ///      while every mined salt was dead.
+    uint256 internal constant PINNED_LENGTH = 4_899;
 
     function test_theHookCreationCodeIsTheOneWrittenDownInDeployedMd() public pure {
         bytes memory code = type(ArgusV4TaxHook).creationCode;

@@ -276,8 +276,7 @@ contract ArgusV4TaxHook {
     ///      deployed by any other route.
     address public immutable portal;
 
-    /// @notice Where every unit of tax this hook takes is delivered, inside the
-    ///         swap frame.
+    /// @notice Where the CREATOR'S tax is delivered, inside the swap frame.
     ///
     /// @dev NOT a mutable recipient and not a registry lookup. A shared hook
     ///      would need `mapping(bytes32 => address)`, a registrar and a rule for
@@ -286,6 +285,75 @@ contract ArgusV4TaxHook {
     ///      unregistered pool naming the shared hook is UNTRADEABLE. An immutable
     ///      recipient has no unregistered state to be in.
     address public immutable splitter;
+
+    /// @notice Where the OPENING tax goes, and it is deliberately NOT the
+    ///         splitter.
+    ///
+    /// @dev 🔴 THE SEPARATION IS THE POINT, AND IT IS A RESTORED DECISION
+    ///      RATHER THAN A NEW ONE. Folding the opening tax into the splitter's
+    ///      stream cost no immutable and no second transfer, and it was wrong.
+    ///      The splitter divides what it holds between four buckets, two of
+    ///      which pay out in the launched token, and the dividend bucket pays
+    ///      pro rata to whoever holds shares AT THE MOMENT OF THE DEPOSIT.
+    ///      `distribute()` is permissionless, so the person who PAID the opening
+    ///      tax chooses when it is divided, and a sniper who waits for the window
+    ///      to shut, buys the position they wanted anyway, and only THEN cranks
+    ///      is the dominant claimant of the dividend they themselves funded.
+    ///
+    ///      🔴 THE GENERAL RULE, BECAUSE THE DECISION ON ITS OWN CANNOT BE
+    ///      CHECKED BY A LATER ROUND AND THE MECHANISM CAN:
+    ///
+    ///        ROUTING THE OPENING TAX BACK INTO THE LAUNCH IS REFUNDABLE TO THE
+    ///        PAYER WHENEVER ANY BUCKET PAYS TOKEN HOLDERS, BECAUSE A SNIPER IS
+    ///        A TOKEN HOLDER.
+    ///
+    ///      That is the whole of it. The size of the refund is the payer's share
+    ///      of the holder-paying bucket at the instant of the deposit, and
+    ///      `distribute()` being permissionless lets them pick the instant.
+    ///
+    ///      WHY PONS DOES THIS SAFELY AND WE COULD NOT. Their docs say the snipe
+    ///      tax "joins the launch's trading fee and is distributed the same way,
+    ///      so the value a sniper gives up flows back to the launch rather than
+    ///      out of it". True for them, and safe for them, for a reason that is
+    ///      about OUR design and not theirs: PONS HAS NO HOLDER-DIVIDEND BUCKET.
+    ///      Their splits are protocol, buyback and creator, none of which a
+    ///      sniper can claim against. Ours has {dividendBps}, which pays holders.
+    ///      So the citation was sound and the analogy was not, and a future round
+    ///      that removes the dividend bucket, or that copies another pad's
+    ///      routing, can re-derive whether this applies to them from the rule
+    ///      above rather than having to take this comment's word for it.
+    ///
+    ///      MEASURED, in `AUDIT_TAX_HOOK_ANTISNIPE.md` F-1: 8,989 bps of the tax
+    ///      paid came back on an all-dividend `IN_KIND` launch, 2,696 bps at this
+    ///      line's default allocation, and `RewardMode.QUOTE` handed back MORE
+    ///      quote than the sniped buy had spent, so paying out in cash was not a
+    ///      mitigation either.
+    ///
+    ///      🔴 AND THE TWO CONTROLS, which are what make those numbers a
+    ///      measurement rather than a suspicion. They live in
+    ///      `test/fork/AuditV4TaxHookAntiSnipe.t.sol` and they are the first
+    ///      thing that would go quiet if a later change reopened this:
+    ///
+    ///        - THE SAME SNIPE WITH THE TAX BURNED RETURNS 0 BPS. Rules out
+    ///          "the tax was never taken in the first place".
+    ///        - THE SAME LAUNCH CRANKED IMMEDIATELY RETURNS 917 BPS, not 8,989.
+    ///          Isolates the mechanism as the payer's freedom to choose the
+    ///          block: cranked at once they are diluted by the treasury's own
+    ///          in-kind cut, which is ten times their holding.
+    ///
+    ///      The treasury has no buckets, no claimants and no crank, so THE TAX
+    ///      ITSELF cannot flow back to the payer. That is narrower than "the
+    ///      payer never sees value again", and the difference was F-6: quote
+    ///      donated to the splitter and cranked while the window ran bought at
+    ///      the untaxed price, because this contract exempts the splitter's own
+    ///      swap. That is closed in
+    ///      {ArgusV4HookedSplitter-_net} rather than here, since the splitter is
+    ///      cloned and its bytes do not come out of the Portal's EIP-170 budget.
+    ///
+    ///      Passed through from {ArgusV4HookedPortal-treasury}, which already
+    ///      refuses zero, so this is a new argument rather than a new
+    ///      configuration surface.
+    address public immutable treasury;
 
     /// @notice Arc's `0x3600` ERC-20 view of USDC - the quote leg.
     /// @dev Passed in rather than hardcoded so the constant lives in one place
@@ -343,10 +411,34 @@ contract ArgusV4TaxHook {
     /// @dev How long the opening tax runs. THREE SECONDS, and that number came
     ///      off the chain rather than out of a document: Pons' docs say five,
     ///      their source default is fifteen, and their live factory returns
-    ///      three. Arc produces a block roughly every three seconds, so this is
-    ///      the launch block and its immediate successor - long enough to price
-    ///      a bot that is already waiting, short enough that a person clicking
-    ///      buy does not pay it.
+    ///      three.
+    ///
+    ///      🔴 ARC DOES NOT PRODUCE A BLOCK EVERY THREE SECONDS AND AN EARLIER
+    ///      VERSION OF THIS COMMENT SAID IT DID. Measured over 20,000 real
+    ///      blocks ending at 19,594,320: 10,125 seconds, so 0.50625 s per block.
+    ///      Two or three blocks share each one-second timestamp. The window is
+    ///      therefore about 5.93 BLOCKS, not the "launch block and its immediate
+    ///      successor" the old rationale claimed, and anyone retuning
+    ///      {SNIPE_WINDOW} off that sentence would have retuned it sixfold wrong.
+    ///
+    ///      WHAT THE TIERS ACTUALLY BUY, stated in blocks rather than in
+    ///      seconds: roughly two blocks at 9,900 bps, then two at 618, then two
+    ///      at 19. So the window is a hard wall for about two blocks and a
+    ///      formality after that.
+    ///
+    ///      🔴 THREE SECONDS IS KEPT, KNOWING THAT, AND IT IS A DECISION RATHER
+    ///      THAN AN OVERSIGHT. The two blocks the wall covers are the ones a
+    ///      sniper actually wants: a bot watching for `Initialize` bids in the
+    ///      launch block or the one after it, and by the third it is racing
+    ///      ordinary buyers rather than beating them. Widening the window to make
+    ///      the later tiers bite would tax early humans who are not bots, which
+    ///      costs a launch the buyers it most wants to keep. The client took that
+    ///      trade deliberately.
+    ///
+    ///      WHAT A LATER ROUND NEEDS IN ORDER TO REVISIT IT is above rather than
+    ///      in a report: the block time, the sample size and the block it was
+    ///      taken at. If Arc's cadence moves, re-derive from those three rather
+    ///      than from this paragraph's conclusion.
     uint256 internal constant SNIPE_WINDOW = 3;
 
     /// @dev What the opening tax starts at, in bps. 99%, leaving 1% so the fee
@@ -369,6 +461,13 @@ contract ArgusV4TaxHook {
     ///      magnitude` strictly. `taxBps` alone is at most 900 and could never
     ///      threaten that; `taxBps + 9900` can. Capping here keeps the original
     ///      proof intact rather than replacing it with a wider one.
+    ///
+    ///      IT IS ALSO WHAT KEEPS THE POOL TRADEABLE, WHICH IS STRONGER THAN THE
+    ///      CAST ARGUMENT AND WAS MEASURED RATHER THAN ASSUMED. Deleting this
+    ///      clamp does not merely overcharge a `taxBps = 900` launch inside the
+    ///      window: the hook asks the PoolManager to pay out 10,800 bps of a leg
+    ///      that holds 10,000, and the swap reverts `ERC20InsufficientBalance`.
+    ///      The mutant is M1 in `tools/audit-antisnipe-mutants.sh`.
     uint256 internal constant MAX_RATE_BPS = 9_900;
 
     // --------------------------------------------------------------- events --
@@ -376,11 +475,23 @@ contract ArgusV4TaxHook {
     event PoolBound(bytes32 indexed poolId, address indexed token, bool quoteIsToken0);
 
     /// @notice Emitted when a swap paid the opening tax on top of the creator's.
-    /// @dev Separate from {TaxTaken} rather than a field on it, so the existing
-    ///      event's shape - and everything reading it - is undisturbed.
-    event SnipeTaxApplied(uint256 snipeBps, uint256 secondsElapsed);
+    ///
+    /// @dev Separate from {TaxTaken} rather than a field on it, because the two
+    ///      now report money that went to DIFFERENT ADDRESSES and an indexer that
+    ///      summed them would attribute the treasury's opening tax to the
+    ///      splitter. `amount` is what reached {treasury}; {TaxTaken}'s is what
+    ///      reached {splitter}; they never overlap and they sum to the hook delta.
+    event SnipeTaxApplied(uint256 snipeBps, uint256 secondsElapsed, uint256 amount);
 
-    /// @notice One per taxed swap.
+    /// @notice One per swap that paid the CREATOR'S tax, reporting what reached
+    ///         {splitter} and nothing else.
+    ///
+    /// @dev A swap inside the opening window on a `taxBps == 0` launch emits no
+    ///      `TaxTaken` at all, because the splitter received nothing: the whole
+    ///      fee was the opening tax and it went to {treasury}. That is the
+    ///      reading an indexer reconciling against
+    ///      {ArgusV4HookedLocker-FeesCollected} needs, and the reason the amount
+    ///      here is `toSplitter` rather than the hook delta.
     ///
     /// @dev 🔴 THE EVENT IS THE ACCOUNTING AND THAT IS A DELIBERATE GAS DECISION.
     ///      Two running totals in storage would let the splitter attribute its
@@ -413,14 +524,21 @@ contract ArgusV4TaxHook {
         address poolManager_,
         address portal_,
         address splitter_,
+        address treasury_,
         address quoteAsset_,
         uint24 poolFee_,
         int24 tickSpacing_,
         uint16 taxBps_
     ) {
+        // A ZERO TREASURY IS REFUSED HERE AS WELL AS AT THE PORTAL. The Portal
+        // already refuses it, so on the shipped path this is unreachable; it is
+        // asserted anyway because a hook deployed by any other route would
+        // otherwise `take` the opening tax to address zero, which on an ERC-20
+        // is a burn the payer cannot be refunded from and the treasury never
+        // receives. Refusing to exist is the same answer the address check gives.
         if (
             poolManager_ == address(0) || portal_ == address(0) || splitter_ == address(0)
-                || quoteAsset_ == address(0)
+                || treasury_ == address(0) || quoteAsset_ == address(0)
         ) revert ZeroAddress();
 
         // 🔴 THE ADDRESS IS THE AUTHORITY, ASSERTED BY THE HOOK ITSELF. C-5: a
@@ -439,6 +557,7 @@ contract ArgusV4TaxHook {
         poolManager = poolManager_;
         portal = portal_;
         splitter = splitter_;
+        treasury = treasury_;
         quoteAsset = quoteAsset_;
         poolFee = poolFee_;
         tickSpacing = tickSpacing_;
@@ -547,44 +666,115 @@ contract ArgusV4TaxHook {
         // deposit it into this launch's reward tracker - every one of those a
         // silent accounting poisoning rather than a loud failure. One warm
         // SLOAD and one comparison is the price of the whole class.
-        bytes32 want = poolId;
-        if (want == bytes32(0)) revert NotBound();
-        bytes32 got = keccak256(abi.encode(key));
-        if (got != want) revert WrongPool(got, want);
+        //
+        // BRACED SO THE TWO HASHES DIE HERE. `afterSwap` is at the 0.8.24
+        // non-via-IR stack limit and `via_ir` is OFF repo-wide, so the scope is
+        // load bearing rather than tidiness: splitting the fee two ways needs
+        // the slots these were holding.
+        {
+            bytes32 want = poolId;
+            if (want == bytes32(0)) revert NotBound();
+            bytes32 got = keccak256(abi.encode(key));
+            if (got != want) revert WrongPool(got, want);
+        }
 
         // THE CREATOR'S TAX PLUS THE OPENING ONE, and the early return is on
         // the TOTAL rather than on `taxBps`. Testing `taxBps == 0` here would
         // leave a zero-tax launch with no anti-snipe at all, which is the launch
         // most worth sniping - nothing else is taking a cut of the bot's entry.
+        //
+        // 🔴 THE SPLITTER IS EXEMPT FROM THE OPENING TAX TOO, AND IT HAS TO BE
+        // ONCE THAT TAX STOPS COMING BACK. Its netting swap in `distribute()`
+        // is `sender == splitter`, so it was always charged like anyone else -
+        // and that was HARMLESS while the fee was `take`n straight back to it,
+        // because it measures its output by balance rather than by the delta and
+        // the round trip cancelled exactly. Routing the opening share to the
+        // treasury breaks that cancellation: a crank inside the window would
+        // hand 99% of whatever it was processing to the treasury and deliver a
+        // hundredth of it to the buckets. `distribute()` is permissionless, so
+        // a stranger could fire one in the launch block and do that on purpose.
+        //
+        // Measured: without this clause `test_A3` sees the in-window crank
+        // deliver 22,172 against the control's 2,217,192, which is the 1% that
+        // survived. It is exempt rather than refunded because a refund is the
+        // arrangement F-1 was about.
         uint256 rate = taxBps;
         uint256 snipeBps;
-        if (sender != portal) {
+        if (sender != portal && sender != splitter) {
             snipeBps = _snipeTaxBps();
             rate += snipeBps;
-            if (rate > MAX_RATE_BPS) rate = MAX_RATE_BPS;
+            // THE CAP IS TAKEN OUT OF THE OPENING TAX, NEVER OUT OF THE
+            // CREATOR'S. `taxBps <= MAX_TAX_BPS` is 900 and the ceiling is
+            // 9,900, so this cannot underflow, and it keeps the identity
+            // `rate == taxBps + snipeBps` true after the clamp - which is what
+            // the split below divides by.
+            if (rate > MAX_RATE_BPS) {
+                rate = MAX_RATE_BPS;
+                snipeBps = rate - taxBps;
+            }
         }
         if (rate == 0) return (this.afterSwap.selector, 0);
 
         (address unspecCurrency, uint256 fee) = _feeOn(key, params, delta, rate);
         if (fee == 0) return (this.afterSwap.selector, 0);
 
-        // STRAIGHT TO THE SPLITTER, INSIDE THE SWAP FRAME. There is no custody
-        // here between transactions and no sweep to forget to run - the keeper
-        // that silently withheld creator fees on the v3 line is the failure this
-        // removes. C-19/C-20: this is safe only because the fee is settled in an
-        // ERC-20 view, and the splitter has no `receive()` for the quote leg to
-        // land in.
-        IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, fee);
+        // 🔴 THE OPENING TAX AND THE CREATOR'S TAX PART COMPANY HERE. See
+        // {treasury} for why they must.
+        //
+        // ROUNDING FAVOURS THE SPLITTER, DELIBERATELY AND IN ONE DIRECTION.
+        // The treasury's share is FLOORED and the splitter takes the remainder,
+        // so the creator's stream is never a wei short of its exact entitlement
+        // and any dust from the division lands with them. Doing it the other way
+        // round would let a swap sized to leave a remainder shave the creator's
+        // revenue by up to `rate - 1` units, every swap, forever.
+        //
+        // The division is skipped entirely when the window is shut, which is the
+        // overwhelming majority of this hook's life: steady state pays one
+        // comparison and is otherwise byte-for-byte the behaviour it had before
+        // the opening tax existed.
+        // `fee` is REUSED as the splitter's share rather than given a second
+        // name, for the stack reason above. After this line it means "what the
+        // splitter is owed", and the hook delta is reconstructed from the sum.
+        uint256 toTreasury = snipeBps == 0 ? 0 : (fee * snipeBps) / rate;
+        fee -= toTreasury;
 
-        emit TaxTaken(unspecCurrency, fee, params.amountSpecified < 0, params.zeroForOne);
-        if (snipeBps != 0) emit SnipeTaxApplied(snipeBps, block.timestamp - launchedAt);
+        // STRAIGHT TO BOTH RECIPIENTS, INSIDE THE SWAP FRAME. There is no
+        // custody here between transactions and no sweep to forget to run - the
+        // keeper that silently withheld creator fees on the v3 line is the
+        // failure this removes.
+        //
+        // C-19/C-20: this is safe because the fee is settled in an ERC-20 view.
+        // An earlier version of this comment added "and the splitter has no
+        // `receive()` for the quote leg to land in", which named the wrong
+        // contract: {ArgusV4HookedSplitter} HAS one and says it is required,
+        // and it is the LOCKERS that deliberately have none. The conclusion was
+        // right for the wrong reason. What actually carries it is that
+        // `PoolManager.take` moves `0x3600` as an ERC-20 transfer and never as a
+        // native send, which C-19 measured, so no recipient's `receive()` is
+        // reached either way and neither recipient needs one.
+        if (fee != 0) {
+            IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, fee);
+            emit TaxTaken(unspecCurrency, fee, params.amountSpecified < 0, params.zeroForOne);
+        }
+        if (toTreasury != 0) {
+            IV4PoolManagerTake(poolManager).take(unspecCurrency, treasury, toTreasury);
+            emit SnipeTaxApplied(snipeBps, block.timestamp - launchedAt, toTreasury);
+        }
 
         // A POSITIVE hook delta is the hook saying it is OWED that much.
         // `Hooks.afterSwap` then does `swapDelta = swapDelta - hookDelta`, which
         // reduces the swapper's credit on an exact-input swap and increases
         // their debt on an exact-output one. Both are the intended economics and
         // both are measured.
-        return (this.afterSwap.selector, int128(uint128(fee)));
+        //
+        // 🔴 THE SUM, NOT THE SPLITTER'S SHARE. The hook has just `take`n twice
+        // and the delta it claims must cover BOTH, or the PoolManager's
+        // currency-delta accounting closes short by the treasury's share and the
+        // whole unlock reverts. `fee + toTreasury` reconstructs the number
+        // {_feeOn} returned, which the cap already proved is `< magnitude` and
+        // therefore in `int128` range; the split moved money between two
+        // recipients and did not change the total.
+        return (this.afterSwap.selector, int128(uint128(fee + toTreasury)));
     }
 
     // ---------------------------------------------------------------- views --

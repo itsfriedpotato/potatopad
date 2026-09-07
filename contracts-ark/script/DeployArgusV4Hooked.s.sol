@@ -989,6 +989,7 @@ contract DeployArgusV4Hooked is Script {
                     address(p.poolManager()),
                     address(p),
                     splitter,
+                    p.treasury(),
                     p.quoteAsset(),
                     p.POOL_FEE(),
                     p.TICK_SPACING(),

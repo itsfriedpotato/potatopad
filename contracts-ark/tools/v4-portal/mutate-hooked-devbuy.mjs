@@ -83,9 +83,10 @@ const MUTANTS = [
     id: 'M30h-snipe-exemption-inverted',
     src: HOOK,
     why: 'THE ONE THAT MATTERS MOST, AND IT IS IN THE HOOK RATHER THAN THE LIBRARY. Inverting the test makes the OPENING BUY pay the 9900 bps opening tax and exempts everyone else. Nothing reverts and the launch still succeeds; the creator simply receives a hundredth of what they paid for. This is also the mutant that proves the delegatecall keeps address(this) as the Portal, because the exemption is decided on afterSwap.sender.',
-    from: `        if (sender != portal) {`,
+    from: `        if (sender != portal && sender != splitter) {`,
     to: `        if (sender == portal) {`,
     tests: 'HookedDevBuySnipeExemptionTest',
+    note: 'RE-ANCHORED when the splitter joined the exemption. The old anchor read `if (sender != portal) {`, stopped matching, and prove-mutant-anchors.mjs called it ROT: the mutant was not being applied at all, so it could not have failed anything. The replacement deliberately drops the splitter clause too, which keeps this the mutant that inverts the WHOLE exemption rather than one that half-edits it.',
   },
 ];
 

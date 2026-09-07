@@ -2309,6 +2309,7 @@ contract DeployV4HookedProvenanceTest is DeployV4HookedForkBase {
                         pmConst,
                         address(d.portal),
                         sp,
+                        d.portal.treasury(),
                         quoteConst,
                         d.portal.POOL_FEE(),
                         d.portal.TICK_SPACING(),

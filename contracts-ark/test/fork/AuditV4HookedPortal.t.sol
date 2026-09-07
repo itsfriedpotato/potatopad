@@ -1237,13 +1237,24 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         b.liquidity = IV4PositionManagerPad(ArcV4.POSITION_MANAGER).getPositionLiquidity(L.positionId);
     }
 
+    /// @dev The last hop into the Portal, which takes the seven fields
+    ///      `_verifyPosition` reads rather than the whole struct. See the
+    ///      harness for why the shape is that and not `Built`. Every test below
+    ///      still builds and perturbs a real `Built`, so nothing about what they
+    ///      measure changes here.
+    function _verify(ArgusV4HookedPortal.Built memory b) internal view {
+        h.verifyPosition(
+            b.token, b.locker, b.hook, b.positionId, b.tickStart, b.tokenIsToken0, b.liquidity
+        );
+    }
+
     /// @notice F-10 CONTROL, and it comes first on purpose. THE UNPERTURBED
     ///         STRUCT PASSES ALL FOUR CHECKS.
     /// @dev Without this every refusal below is equally consistent with
     ///      `verifyPosition` reverting on everything.
     function test_H0_control_theRealPositionPassesEveryCheck() public {
         ArgusV4HookedPortal.Built memory b = _built();
-        h.verifyPosition(b);
+        _verify(b);
         assertGt(b.liquidity, 0, "fixture: the launch minted no liquidity");
         assertEq(
             IV4PositionManagerPad(ArcV4.POSITION_MANAGER).ownerOf(b.positionId),
@@ -1259,7 +1270,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         ArgusV4HookedPortal.Built memory b = _built();
         b.locker = address(0xBEEF);
         vm.expectRevert(ArgusV4HookedPortal.PositionNotDelivered.selector);
-        h.verifyPosition(b);
+        _verify(b);
     }
 
     /// @notice F-10. `PositionPoolMismatch` FIRES, AND IT FIRES ON THE HOOK.
@@ -1276,7 +1287,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         b.hook = address(0x2044); // a different address, same low bits
         assertTrue(b.hook != realHook, "fixture: the hook did not move");
         vm.expectRevert(ArgusV4HookedPortal.PositionPoolMismatch.selector);
-        h.verifyPosition(b);
+        _verify(b);
     }
 
     /// @notice F-10. `PositionPoolMismatch` ALSO FIRES ON A WRONG TOKEN.
@@ -1287,7 +1298,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         ArgusV4HookedPortal.Built memory b = _built();
         b.token = address(0xCAFE);
         vm.expectRevert(ArgusV4HookedPortal.PositionPoolMismatch.selector);
-        h.verifyPosition(b);
+        _verify(b);
     }
 
     /// @notice F-10. `PositionRangeMismatch` FIRES.
@@ -1298,7 +1309,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         ArgusV4HookedPortal.Built memory b = _built();
         b.tickStart = b.tickStart + 200;
         vm.expectRevert(ArgusV4HookedPortal.PositionRangeMismatch.selector);
-        h.verifyPosition(b);
+        _verify(b);
     }
 
     /// @notice F-10. `PositionLiquidityMismatch` FIRES.
@@ -1308,7 +1319,7 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
         ArgusV4HookedPortal.Built memory b = _built();
         b.liquidity = b.liquidity - 1;
         vm.expectRevert(ArgusV4HookedPortal.PositionLiquidityMismatch.selector);
-        h.verifyPosition(b);
+        _verify(b);
     }
 
     /// @notice F-6, REMEDIATED. `HookSaltInvalid` IS NOW REACHABLE, AND IT FIRES.

@@ -1353,5 +1353,185 @@
       "test_V1_control_theDividendSliderNeverReachesTheToken"
     ],
     "mustSay": []
+  },
+  {
+    "id": "MW1",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_D1|test_F1",
+    "why": "the MAX_RATE_BPS clamp deleted - and this does not merely overcharge, it makes an in-window swap on a max-tax launch UNTRADEABLE: the hook asks the PoolManager to pay out 10,800 bps of a leg that holds 10,000 and the swap reverts ERC20InsufficientBalance",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "            if (rate > MAX_RATE_BPS) {\n                rate = MAX_RATE_BPS;\n                snipeBps = rate - taxBps;\n            }",
+        "            if (false) {\n                rate = MAX_RATE_BPS;\n                snipeBps = rate - taxBps;\n            }"
+      ]
+    ],
+    "mustFail": [
+      "test_D1_theCapBindsAtExactly9900"
+    ],
+    "mustPass": [
+      "test_D1_control_theSameLaunchOutsideTheWindowPays900"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW2",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_B1",
+    "why": "the Portal's exemption from the opening tax deleted - the launch's own dev buy is charged 9,900 bps instead of the creator's 500",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "if (sender != portal && sender != splitter) {",
+        "if (sender != address(0) && sender != splitter) {"
+      ]
+    ],
+    "mustFail": [
+      "test_B1_control_thePortalsOwnBuyIsAcceptedAndExempt"
+    ],
+    "mustPass": [
+      "test_B1_thePortalsCallbackCannotBeDrivenFromOutsideALaunch"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW3",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_A3|test_F3",
+    "why": "the SPLITTER's exemption deleted - its netting swap is charged 99% inside the window and, since the opening tax now leaves for the treasury rather than coming back, a permissionless crank in the launch block delivers a hundredth of what it was processing",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "if (sender != portal && sender != splitter) {",
+        "if (sender != portal && sender != address(0)) {"
+      ]
+    ],
+    "mustFail": [
+      "test_A3_theCrankIsTaxNeutralInsideTheWindow"
+    ],
+    "mustPass": [
+      "test_F3_outsideTheWindowTheTreasuryTakesNothing"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW4",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_A1|test_A4|test_F1",
+    "why": "the opening tax routed back into the splitter, which is AUDIT_TAX_HOOK_ANTISNIPE.md F-1 exactly as it was measured: the payer cranks last and recovers it through the dividend bucket",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "IV4PoolManagerTake(poolManager).take(unspecCurrency, treasury, toTreasury);",
+        "IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, toTreasury);"
+      ]
+    ],
+    "mustFail": [
+      "test_A4_crankingLastNoLongerRecoversTheOpeningTax"
+    ],
+    "mustPass": [
+      "test_A4_control_theSameSequenceWithTheTaxBurned"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW5",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_F1|test_F2|test_F3",
+    "why": "the split rounded the other way, so the TREASURY takes the remainder and the creator is shorted by up to rate-1 units on every swap inside the window. The totals still reconcile, which is what makes it invisible without a boundary assertion",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "uint256 toTreasury = snipeBps == 0 ? 0 : (fee * snipeBps) / rate;\n        fee -= toTreasury;",
+        "uint256 toTreasury = snipeBps == 0 ? 0 : fee - (fee * taxBps) / rate;\n        fee -= toTreasury;"
+      ]
+    ],
+    "mustFail": [
+      "test_F1_theSplitIsExactAndSumsToTheFee"
+    ],
+    "mustPass": [
+      "test_F3_outsideTheWindowTheTreasuryTakesNothing"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW6",
+    "contract": "ArgusV4SnipeWindowTest",
+    "matchTest": "test_S3",
+    "why": "the early return moved back to taxBps == 0 - a zero-tax launch gets no anti-snipe at all, which is the launch most worth sniping",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "if (rate == 0) return (this.afterSwap.selector, 0);",
+        "if (taxBps == 0) return (this.afterSwap.selector, 0);"
+      ]
+    ],
+    "mustFail": [
+      "test_S3_aZeroTaxLaunchStillChargesTheOpeningTax"
+    ],
+    "mustPass": [
+      "test_S3_control_theSameZeroTaxLaunchTakesNothingAfterwards"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW7",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_C1|test_B2",
+    "why": "the one-shot bind deleted - beforeInitialize may be replayed, restamping launchedAt and reopening the window on a live pool",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "if (poolId != bytes32(0)) revert AlreadyBound();",
+        "if (false) revert AlreadyBound();"
+      ]
+    ],
+    "mustFail": [
+      "test_C1_theWindowCannotBeRestarted"
+    ],
+    "mustPass": [
+      "test_B2_theHookRefusesAPoolItDidNotBind"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW8",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_F4|test_F3",
+    "why": "the hook delta names only the splitter share, so the PoolManager closes short by the treasury share and every in-window swap reverts. The window becomes a denial of service rather than a tax",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "return (this.afterSwap.selector, int128(uint128(fee + toTreasury)));",
+        "return (this.afterSwap.selector, int128(uint128(fee)));"
+      ]
+    ],
+    "mustFail": [
+      "test_F4_theHookDeltaCoversBothTakes"
+    ],
+    "mustPass": [
+      "test_F3_outsideTheWindowTheTreasuryTakesNothing"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MW9",
+    "contract": "AuditV4TaxHookAntiSnipeTest",
+    "matchTest": "test_A8|test_A3",
+    "why": "AUDIT_TAX_HOOK_ANTISNIPE.md F-6: the netting-buy deferral deleted, so the splitter buys token with donated quote while the opening window runs. Its swap is exempt, so this is an untaxed way to acquire in the launch block - measured at 90x an ordinary in-window buy, and it walks around devBuyMaxBps as well as the tax. Nothing reverts and no accounting is wrong, which is why only a paired in/out-of-window measurement can see it.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "if (amountIn != 0 && !selling && _openingWindowIsRunning()) {",
+        "if (amountIn != 0 && !selling && false) {"
+      ]
+    ],
+    "mustFail": [
+      "test_A8_donatedQuoteNoLongerBuysInsideTheWindow"
+    ],
+    "mustPass": [
+      "test_A3_theCrankIsTaxNeutralInsideTheWindow"
+    ],
+    "mustSay": []
   }
 ]

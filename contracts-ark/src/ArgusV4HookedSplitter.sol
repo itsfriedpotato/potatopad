@@ -105,6 +105,17 @@ interface IArgusV4HookedLockerMin {
         returns (uint128 added, uint256 residueQuote6, uint256 residueToken18);
 }
 
+/// @notice The one thing this contract asks its own hook, and nothing else.
+///
+/// @dev Declared here rather than importing {ArgusV4TaxHook} for the reason the
+///      other five minimal interfaces in this file exist: the import would pull
+///      the hook's whole compilation unit into this one, and this contract is
+///      CLONED per launch, so its bytes are its own to spend. A one-selector
+///      interface costs nothing.
+interface IArgusSnipeWindowMin {
+    function currentSnipeTaxBps() external view returns (uint256);
+}
+
 /// @notice Everything one launch's splitter is configured with, in one struct.
 ///
 /// @dev A STRUCT RATHER THAN THIRTEEN ARGUMENTS, and the reason is mechanical
@@ -539,6 +550,15 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     );
     event NettingSwapFailed(bool sellingToken, uint256 amountIn);
 
+    /// @notice A netting BUY refused because this launch's opening window is
+    ///         still running. The arrivals are carried whole to the next crank.
+    ///
+    /// @dev `AUDIT_TAX_HOOK_ANTISNIPE.md` F-6. Disclosed rather than silent, for
+    ///      the same reason {UnclaimedLegCarried} is: a crank that processes
+    ///      nothing and says nothing is indistinguishable from a crank that is
+    ///      broken, and F-1's bleed stayed invisible exactly that long.
+    event NettingBuyDeferred(uint256 amountIn, uint256 quoteCarried6);
+
     /// @notice A leg whose currency has NO claimant under this launch's
     ///         allocation, carried to the next crank UNTAXED instead of being
     ///         taxed into a pot nobody can be paid out of.
@@ -904,6 +924,43 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             amountIn = qn;
         }
 
+        // 🔴 F-6. NO NETTING BUY WHILE THE OPENING WINDOW IS RUNNING.
+        //
+        // This contract's own swap is exempt from the opening tax, which it has
+        // to be: the tax no longer comes back to it, so a crank inside the window
+        // would hand the treasury 99% of whatever it was processing. But an
+        // exemption on a BUY is an untaxed way to acquire the launched token in
+        // the launch block, and `receive()` plus a permissionless `distribute()`
+        // is all it takes to reach it. `AUDIT_TAX_HOOK_ANTISNIPE.md` F-6 measured
+        // donated quote acquiring 90x what the same quote buys an ordinary buyer
+        // in the same block, which also walks around `devBuyMaxBps`.
+        //
+        // ONLY THE BUY. Selling the token leg inside the window is not an
+        // acquisition and stays available, so a launch whose allocation wants
+        // quote is not delayed at all.
+        //
+        // CARRIED WHOLE, TAKING NOTHING, which is the shape {NettingSwapFailed}
+        // above already uses: no treasury cut, no payout, no budget spent, and
+        // the arrivals stay in this contract's balance as the next crank's
+        // revenue. The delay is bounded by the window - three seconds - and the
+        // crank cannot freeze, because the condition is a function of the clock
+        // and nothing else.
+        //
+        // AN UNREADABLE HOOK COUNTS AS SHUT, deliberately. The hook is deployed
+        // by the same Portal in the same transaction, is immutable, and answers
+        // from immutables plus one storage word, so this read cannot be made to
+        // fail by anyone whose buy this is guarding against. Failing the other
+        // way would let an unreadable hook refuse every netting buy forever,
+        // which is a permanent freeze traded against a three-second window.
+        if (amountIn != 0 && !selling && _openingWindowIsRunning()) {
+            emit NettingBuyDeferred(amountIn, c.quote6);
+            c.carriedQuote6 += c.quote6;
+            c.carriedToken18 += c.token18;
+            c.quote6 = 0;
+            c.token18 = 0;
+            return;
+        }
+
         uint256 spent;
         uint256 got;
         if (amountIn != 0) {
@@ -1039,6 +1096,19 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             c.quote6 = engaged;
         }
         emit UnclaimedLegCarried(tokenLeg, arrived - engaged);
+    }
+
+    /// @dev Whether this launch's opening tax is still running. See F-6 in
+    ///      {_net} for why a failed read answers false rather than true.
+    ///
+    ///      A low-level `staticcall` rather than a typed call so that a hook
+    ///      which does not answer at all is a `false` instead of a revert that
+    ///      would take the whole crank down with it.
+    function _openingWindowIsRunning() private view returns (bool) {
+        (bool ok, bytes memory ret) =
+            hook.staticcall(abi.encodeCall(IArgusSnipeWindowMin.currentSnipeTaxBps, ()));
+        if (!ok || ret.length < 32) return false;
+        return abi.decode(ret, (uint256)) != 0;
     }
 
     /// @dev The per-block sandwich cap, PLANNED but not committed. Returns
