@@ -241,6 +241,9 @@ function PriceNote({heading, children}: {heading: string; children: React.ReactN
 /// panel. The fallback holds the card's height so nothing below it jumps.
 async function PriceLine(props: {
   pool: string;
+  /// Non-null on the v4 line. Its pool is a row in the singleton, so the walk
+  /// filters the PoolManager by this id rather than reading a contract's logs.
+  poolId?: `0x${string}` | null;
   tokenIsToken0: boolean;
   decimals: number;
   symbol: string;
@@ -261,6 +264,9 @@ async function PriceLine(props: {
   // same integer.
   const series = await buildPriceSeries({
     pool: props.pool,
+    // Non-null on the v4 line, where the pool is a row in the singleton and
+    // there is no contract whose logs could be walked.
+    poolId: props.poolId ?? null,
     usdcIsToken0: !props.tokenIsToken0,
     decimals: props.decimals,
     windowBlocks: props.range.blocks,
@@ -355,6 +361,7 @@ function PriceCard({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range
           range={range}
           supply={supply}
           pool={pool.pool}
+          poolId={pool.poolId ?? null}
           tokenIsToken0={pool.tokenIsToken0}
           decimals={read.decimals}
           symbol={read.symbol}

@@ -332,6 +332,7 @@ type RangeResult = {logs: RawSwapLog[]; gaps: Gap[]};
 async function readRange(
   stats: Stats,
   pool: string,
+  poolId: string | null,
   lo: bigint,
   hi: bigint,
   depth: number
@@ -346,10 +347,23 @@ async function readRange(
         // once; app/api/candles/route.ts measured the difference for a
         // single-token walk at roughly 24x the payload, and it is the same walk
         // here.
-        address: pool,
-        topics: [SWAP_TOPIC],
+        // 🔴 A v4 POOL IS NOT A CONTRACT. Its swaps are the singleton
+        // PoolManager's logs filtered by the pool id in topic 1; filtering by
+        // address there returns every swap on Arc. The body is v3's five words
+        // plus a sixth (`fee`), and the amounts arrive sign-extended, so
+        // truncating to five gives the existing decoder something it reads
+        // correctly - one decoder, not two that could disagree about a sign.
+        address: poolId ? V4_POOL_MANAGER : pool,
+        topics: poolId ? [V4_SWAP_TOPIC, poolId] : [SWAP_TOPIC],
       },
     ]);
+    // v4 bodies carry a sixth word (`fee`) the v3 decoder does not expect.
+    if (poolId) {
+      for (const l of logs) {
+        const hex = (l.data ?? "").startsWith("0x") ? (l.data as string).slice(2) : (l.data ?? "");
+        l.data = "0x" + hex.slice(0, 5 * 64);
+      }
+    }
     return {logs: Array.isArray(logs) ? logs : [], gaps: []};
   } catch {
     if (depth >= MAX_SPLIT_DEPTH || hi - lo < 500n) {
@@ -357,16 +371,20 @@ async function readRange(
     }
     const mid = lo + (hi - lo) / 2n;
     const [a, b] = await Promise.all([
-      readRange(stats, pool, lo, mid, depth + 1),
-      readRange(stats, pool, mid + 1n, hi, depth + 1),
+      readRange(stats, pool, poolId, lo, mid, depth + 1),
+      readRange(stats, pool, poolId, mid + 1n, hi, depth + 1),
     ]);
     return {logs: [...a.logs, ...b.logs], gaps: [...a.gaps, ...b.gaps]};
   }
 }
 
+const V4_SWAP_TOPIC = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f";
+const V4_POOL_MANAGER = "0x8366a39CC670B4001A1121B8F6A443A643e40951";
+
 async function fetchPage(
   stats: Stats,
   pool: string,
+  poolId: string | null,
   page: bigint,
   head: bigint
 ): Promise<RangeResult> {
@@ -384,7 +402,7 @@ async function fetchPage(
   const hi = hiGrid > head ? head : hiGrid;
   if (hi < lo) return {logs: [], gaps: []};
 
-  const res = await readRange(stats, pool, lo, hi, 0);
+  const res = await readRange(stats, pool, poolId, lo, hi, 0);
   // A partially refused page is never cached. Caching it would make one
   // transient failure permanent for as long as the process lives.
   if (res.gaps.length === 0) {
@@ -408,6 +426,9 @@ async function fetchPage(
 /// "we could not read this" is worse than one that shows a hole.
 export async function buildPriceSeries(opts: {
   pool: string;
+  /// Non-null for the v4 line, whose pool is a row in a singleton rather than a
+  /// contract. See the filter in `readRange`.
+  poolId?: string | null;
   usdcIsToken0: boolean;
   decimals: number;
   /// How far back to walk. Defaults to {WINDOW_BLOCKS}, the 24 hours this
@@ -417,6 +438,7 @@ export async function buildPriceSeries(opts: {
 }): Promise<PriceSeries> {
   const stats: Stats = {rpcCalls: 0};
   const pool = opts.pool.toLowerCase();
+  const poolId = opts.poolId ?? null;
 
   const empty = (): PriceSeries => ({
     points: [],
@@ -448,7 +470,7 @@ export async function buildPriceSeries(opts: {
       const i = next++;
       if (i >= pages.length) return;
       try {
-        results[i] = await fetchPage(stats, pool, pages[i], head);
+        results[i] = await fetchPage(stats, pool, poolId, pages[i], head);
       } catch {
         // readRange already converts a refusal into a gap, so reaching here
         // means something outside the request itself failed. Same treatment:
