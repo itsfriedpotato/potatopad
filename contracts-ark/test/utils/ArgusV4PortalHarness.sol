@@ -35,6 +35,22 @@ contract ArgusV4PortalHarness is ArgusV4Portal {
         uint16 devBuyMaxBps_
     ) ArgusV4Portal(pm, posm, sv, tokenImpl_, feeLockerImpl_, treasury_, lockerTreasuryBps_, devBuyMaxBps_) {}
 
+    /// @dev The dev buy, WITHOUT a launch around it, so a hostile venue can be
+    ///      wired in place of the real PoolManager and the Portal's own
+    ///      `_devBuy` and `unlockCallback` still run unmodified.
+    ///
+    ///      `nonReentrant` is load-bearing rather than decorative: it is how
+    ///      `launch` takes the guard, and `unlockCallback`'s SECOND condition
+    ///      reads that flag. Without the modifier here every dev buy in these
+    ///      tests would be refused by a guard that is doing its job, and the
+    ///      suite would prove nothing about anything else.
+    function devBuy(address token, uint256 supply) external payable nonReentrant {
+        Built memory b;
+        b.token = token;
+        b.supply = supply;
+        _devBuy(b);
+    }
+
     function verify(Built memory b) external view {
         _verifyPosition(b);
     }

@@ -581,6 +581,14 @@ contract ArgusV4Portal is ReentrancyGuard {
     error QuoteConsumed();
 
     /// @dev The creator's refund could not be delivered.
+    ///
+    ///      FATAL, and on Arc that is not the close call it is elsewhere. The
+    ///      refund is a NATIVE `call{value:}`, so a failure is the recipient's
+    ///      own code refusing it, not a token contract's blocklist - Arc's
+    ///      native leg runs no third-party logic. The only way to fail here is
+    ///      to be a contract with no payable fallback, or one that reverts on
+    ///      purpose, and in both cases the alternative to reverting is stranding
+    ///      the creator's own quote in a Portal with no function to move it.
     error RefundFailed();
     error UnknownToken();
     error LiquidityOverflow();
@@ -1125,7 +1133,15 @@ contract ArgusV4Portal is ReentrancyGuard {
     ///      which is what makes the figure this emits and refunds a measurement
     ///      of the chain rather than the venue's account of itself. It is the
     ///      same discipline {_mintCurve} already applies to `tokenUsed`.
-    function _devBuy(Built memory b) private {
+    /// @dev `internal` rather than `private` ONLY so {ArgusV4PortalHarness} can
+    ///      reach it, for the same reason {_verifyPosition} is. The hostile
+    ///      cases below - a venue that over-reports its spend, that returns a
+    ///      flipped sign, that feeds this contract mid-swap - are unreachable
+    ///      through a real launch, because the real PoolManager does none of
+    ///      them. A refusal nothing can reach is a line whose mutant survives.
+    ///      It adds nothing to the deployed ABI: internal functions are not in
+    ///      it, and `test_U3_externalSurfaceIsExactlyThis` still holds.
+    function _devBuy(Built memory b) internal {
         // 18dp, the finer of Arc's two views onto one balance, so a sub-1e12
         // movement the ERC-20 view cannot represent is still visible here.
         uint256 nativeBefore = address(this).balance;
