@@ -39,6 +39,27 @@
 //   4. PROCESS-LEVEL TRAPS. `exit`, SIGINT, SIGTERM and an uncaught exception
 //      all run the same restore. A trap cannot answer SIGKILL, which is why
 //      defence 5 exists and why the artifacts live somewhere else.
+//
+//      🔴 AND ON WINDOWS THE SIGNAL HALF OF DEFENCE 4 DOES NOT WORK. MEASURED,
+//      not inferred: `prove-restore-safety.sh` was run on win32 and its `signal`
+//      mode fails. Windows has no POSIX signals, so `process.kill(pid, "SIGINT")`
+//      against your own pid terminates the process rather than delivering
+//      anything JavaScript can catch. No trap runs - not the SIGINT handler and
+//      not the `exit` one - so BOTH the mutation and its `.mutbak` are left on
+//      disk. The mutation left behind in that run was
+//      `INTENDED_TREASURY_BPS = 1_000` edited to `1_001`, which is exactly the
+//      silent permanent value this whole script exists to defend, so the hazard
+//      is not academic.
+//
+//      WHAT STILL HOLDS, and it is why this is a note rather than a stop: the
+//      leak is LOUD on the next run. Defence 2 finds the `.mutbak` and refuses
+//      before mutating anything, confirmed on the same machine. The `crash` and
+//      `exit` modes both pass on Windows, and a run that ENDS NORMALLY restores
+//      through defence 4's `exit` trap and reports defence 5's git check, which
+//      is what both full runs on this branch did.
+//
+//      SO, ON WINDOWS: do not Ctrl+C this program. If you do, run `git status`
+//      before anything else and restore the script from git.
 //   5. VERIFIED, NOT ASSUMED. Every file's sha256 is recorded before anything is
 //      touched and re-checked after every case AND at exit; the final check also
 //      asks git whether any tracked file is modified.

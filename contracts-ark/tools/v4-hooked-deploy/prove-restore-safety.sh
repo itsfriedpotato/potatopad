@@ -5,6 +5,25 @@
 # Each mode applies a real mutation to script/DeployArgusV4Hooked.s.sol and then
 # dies. The check is not "the script said it restored" - it is the file's own
 # sha256, taken here, outside the process being tested.
+#
+# ---------------------------------------------------------------------------
+# THIS SCRIPT IS EXPECTED TO FAIL ON WINDOWS, AND THE FAILURE IS REAL
+# ---------------------------------------------------------------------------
+# Measured on win32/Git Bash: `crash` and `exit` pass, `signal` FAILS with an
+# empty TRAP, and it leaves the mutation and a leaked .mutbak on disk. That is
+# not a defect in this script - it is this script doing its job. Windows has no
+# POSIX signals, so the `process.kill(self, "SIGINT")` in the prover's self-test
+# terminates the process instead of delivering a catchable signal, and no trap
+# runs at all.
+#
+# So on Windows: a Ctrl+C during a real mutation run leaves the deploy script
+# mutated. The backstop is defence 2, which refuses the NEXT run on the leaked
+# backup rather than comparing a mutant against a mutant, and it was confirmed
+# firing on the same machine. After a red `signal` line here, or after any
+# Ctrl+C, delete the .mutbak and `git checkout` the script before doing anything
+# else - the negative control at the bottom of this file will also report that
+# it could not clean up, because the file it compares against was never
+# restored.
 set -u
 cd "$(dirname "$0")/../.."
 S=script/DeployArgusV4Hooked.s.sol
