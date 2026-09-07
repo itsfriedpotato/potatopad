@@ -349,6 +349,10 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
         ? "Ready to bond"
         : stage === "unknown"
           ? "No bonding curve"
+          : stage === "curve"
+            ? `On the curve, ${boardingLabel(bps).spoken} to the milestone`
+            : stage === "curve-complete"
+              ? "Past the milestone"
           : `Boarding, ${boardingLabel(bps).spoken}`;
 
   return (
@@ -569,6 +573,10 @@ function TokenListRow({
           ? "Left the curve"
           : stage === "bondable"
             ? "Ready to bond"
+            : stage === "curve"
+              ? `${Math.min(100, Math.round((token.boardingBps ?? 0) / 100))}%`
+              : stage === "curve-complete"
+                ? "Past milestone"
             : stage === "unknown"
               ? // 🔴 NOT A DASH. This column's dash is its mark for "not
                 // readable", and that is the wrong claim here: the v4 hooked line

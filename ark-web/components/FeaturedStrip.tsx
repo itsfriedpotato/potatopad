@@ -141,7 +141,9 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                     ? "Ready to bond"
                     : launchStage(t) === "unknown"
                       ? "On the curve"
-                      : `${Math.min(100, Math.round((t.boardingBps ?? 0) / 100))}% boarded`}
+                      : launchStage(t) === "curve-complete"
+                        ? "Past milestone"
+                        : `${Math.min(100, Math.round((t.boardingBps ?? 0) / 100))}% of milestone`}
               </p>
             </Link>
           </li>

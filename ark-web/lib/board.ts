@@ -7,6 +7,7 @@ import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
 import {ARC_V4, poolIdFor} from "@/lib/v4";
 import {hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
+import {curveProgressBps} from "@/lib/v4Curve";
 
 /// One card on the board, built ENTIRELY from chain reads.
 ///
@@ -525,7 +526,15 @@ async function readBoardWith(
     // Clamped at both ends. 10000 therefore means genuinely at or past the bond
     // tick, which is what lets a caller tell "ready" from "nearly".
     let boardingBps: number | null = null;
-    if (p.tickBond !== null && p.tickBond !== p.tickStart) {
+    // 🔴 THE HOOKED LINE'S FIGURE IS A MARKET-CAP MILESTONE, not a tick
+    // ratio, because it has no bond tick to be a ratio against. It is a true
+    // statement - the price really is this far from the opening valuation
+    // toward the target - and it is NOT a claim that anything happens at the
+    // top. See lib/v4Curve.ts, and note `launchStage` still returns "unknown"
+    // for these rows so nothing calls them bondable.
+    if (p.poolId !== null) {
+      boardingBps = curveProgressBps(capUsdc6);
+    } else if (p.tickBond !== null && p.tickBond !== p.tickStart) {
       boardingBps = Math.max(
         0,
         Math.min(
@@ -594,6 +603,15 @@ export type LaunchStage =
   | "bondable"
   /// The Portal's bond flag is set. The token trades on Uniswap now.
   | "bonded"
+  /// 🔴 THE v4 HOOKED LINE, TRAVELLING. The percentage is real - the
+  /// price is genuinely that far from the opening valuation toward the
+  /// milestone - but there is no bond tick, no flag and no `bond()` on this
+  /// line today, so it must not be called "boarding" or "bondable". Those words
+  /// promise a transaction. This one names a position.
+  | "curve"
+  /// The same line, past the milestone. Nothing happened on chain when it
+  /// crossed, and the copy must not imply that anything did.
+  | "curve-complete"
   /// The launch recorded no bond tick, so there is nothing to measure against
   /// and no honest percentage to print. Distinct from 0%.
   | "unknown";
@@ -602,8 +620,25 @@ export type LaunchStage =
 /// hero's crown cannot end up disagreeing about which of the four a token is in.
 /// Every one of those surfaces printed its own ternary over the same two fields
 /// before this existed, which is how the same bug came to be in four places.
-export function launchStage(e: {boardingBps: number | null; graduated: boolean}): LaunchStage {
+export function launchStage(e: {
+  boardingBps: number | null;
+  graduated: boolean;
+  /// Non-null means the v4 hooked line. Present on `BoardEntry`; optional so a
+  /// caller passing a bare shape still typechecks.
+  poolId?: `0x${string}` | null;
+}): LaunchStage {
   if (e.graduated) return "bonded";
+  // 🔴 THE HOOKED LINE GETS ITS OWN TWO STATES, and the reason is a word
+  // rather than a number. Its progress figure is REAL - the price really is
+  // that far from the opening valuation toward the milestone - but nothing
+  // happens at the top: there is no bond tick, no flag and no `bond()`, and the
+  // token is already a live pool with nowhere to migrate to. Returning
+  // "boarding" or "bondable" here would put "ready to bond" on screen and
+  // promise a transaction that will never appear.
+  if (e.poolId != null) {
+    if (e.boardingBps === null) return "unknown";
+    return e.boardingBps >= 10_000 ? "curve-complete" : "curve";
+  }
   if (e.boardingBps === null) return "unknown";
   return e.boardingBps >= 10_000 ? "bondable" : "boarding";
 }
