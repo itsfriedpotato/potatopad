@@ -11,6 +11,7 @@ import {strict as assert} from "node:assert";
 import {test} from "node:test";
 
 import {
+    decodeSwapLog,
     fdvUsdc6,
     orderCurrencies,
     poolExists,
@@ -18,7 +19,9 @@ import {
     poolIdFor,
     priceFromSqrtX96,
     readSwapLegs,
+    swapLogFilter,
     USDC_6,
+    V4_SWAP_TOPIC,
 } from "./v4";
 
 /// A live 1% pool on Arc: `(0x3600…, 0x936df335…b665, fee 10000, spacing 200,
@@ -148,4 +151,93 @@ test("poolId hashes the struct, not a packed concatenation", () => {
     assert.notEqual(a, b);
     // And the first is still the live pool, so the padding is the RIGHT padding.
     assert.equal(a, LIVE.id);
+});
+
+/// A REAL `Swap` log, taken off Arc mainnet at block 0x12b0402 from the live
+/// PoolManager. Every field below was produced by the chain, not by me, which
+/// is the only reason the decode test means anything: a fixture I encoded
+/// myself would only prove the decoder inverts my own encoder.
+const REAL_SWAP = {
+    topics: [
+        V4_SWAP_TOPIC,
+        "0x29d552bac6b992aff0da540b1d5241d9fc5d597801d3ffd4967631fe7a4c6132",
+        "0x00000000000000000000000038a006cc0c8c9eb4669280145e40cade99e1b3db",
+    ],
+    // Six ABI words, split programmatically from the raw log rather than
+    // retyped. The first attempt at this fixture was hand-transcribed and
+    // dropped a character, which moved the tick from 343,362 to 5,493,792 -
+    // outside v4's range, and the only reason it was caught is that the test
+    // asserts the range. A fixture typed by hand is a fixture I authored.
+    data:
+        "0x" +
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff5da572" +
+        "00000000000000000000000000000000000000000000019206b4fe2457854277" +
+        "0000000000000000000000000000000001b3ad907059c98fccc4b1eca2ae81d5" +
+        "000000000000000000000000000000000000000000000000009e7253cbcaad20" +
+        "0000000000000000000000000000000000000000000000000000000000053d42" +
+        "00000000000000000000000000000000000000000000000000000000000249f0",
+};
+
+test("decodes a REAL Arc v4 swap, and the negative leg is actually negative", () => {
+    const s = decodeSwapLog(REAL_SWAP);
+    assert.ok(s, "a real Swap log failed to decode");
+
+    // 🔴 THE SIGN IS THE WHOLE TEST. `amount0` arrives sign-extended across the
+    // full 32-byte word, so reading it as unsigned gives a number near 2**256 -
+    // which does not throw, it plots. My own hand-decode of this exact log got
+    // it wrong, which is why the arithmetic lives in tested code.
+    assert.ok(s.amount0 < 0n, "amount0 should be negative on this swap");
+    assert.ok(s.amount1 > 0n, "amount1 should be positive on this swap");
+    assert.ok(
+        s.amount0 > -(2n ** 127n) && s.amount1 < 2n ** 127n,
+        "amounts must land inside int128",
+    );
+
+    // Every remaining field has a range the protocol guarantees. A decoder that
+    // read the words in the wrong ORDER would still produce numbers, and these
+    // are what catch that.
+    assert.ok(s.sqrtPriceX96 > 0n, "a live pool cannot have a zero price");
+    assert.ok(s.liquidity > 0n, "a swap needs liquidity to happen");
+    assert.ok(s.tick > -887272 && s.tick < 887272, `tick out of v4 range: ${s.tick}`);
+    assert.ok(s.fee <= 1_000_000, `fee out of range: ${s.fee}`);
+    assert.equal(s.sender, "0x38a006cc0c8c9eb4669280145e40cade99e1b3db");
+});
+
+test("the decoder refuses what is not a v4 swap, rather than guessing", () => {
+    assert.equal(decodeSwapLog({topics: [], data: "0x"}), null);
+    // A v3 Swap topic. Same event NAME, different shape entirely.
+    assert.equal(
+        decodeSwapLog({
+            topics: ["0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"],
+            data: REAL_SWAP.data,
+        }),
+        null,
+    );
+    // Right topic, truncated body: a page that lost bytes must lose the log,
+    // not silently decode a short one.
+    assert.equal(decodeSwapLog({topics: REAL_SWAP.topics, data: "0x00"}), null);
+});
+
+test("the log filter selects one pool by topic, not by sifting the chain", () => {
+    const {id} = poolIdFor(LIVE.token, {fee: LIVE.fee, tickSpacing: LIVE.tickSpacing});
+    const f = swapLogFilter(id, 100n, 200n);
+    // The address is the singleton every pool shares, so the POOL has to be a
+    // topic or the node returns every swap on the chain.
+    assert.equal(f.address, "0x8366a39CC670B4001A1121B8F6A443A643e40951");
+    assert.deepEqual(f.topics, [V4_SWAP_TOPIC, id]);
+    assert.equal(f.fromBlock, "0x64");
+    assert.equal(f.toBlock, "0xc8");
+});
+
+test("a real swap's legs read as a trade in both orientations", () => {
+    const s = decodeSwapLog(REAL_SWAP)!;
+    // amount0 is negative, so currency0 left the pool. Whoever holds currency0
+    // as "the token" was bought; whoever holds currency1 as the token was sold.
+    assert.equal(readSwapLegs(s.amount0, s.amount1, true).isBuy, true);
+    assert.equal(readSwapLegs(s.amount0, s.amount1, false).isBuy, false);
+    // The magnitudes are the same trade either way round.
+    const a = readSwapLegs(s.amount0, s.amount1, true);
+    const b = readSwapLegs(s.amount0, s.amount1, false);
+    assert.equal(a.tokenAmount, b.quoteAmount);
+    assert.equal(a.quoteAmount, b.tokenAmount);
 });

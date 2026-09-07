@@ -218,3 +218,95 @@ export function readSwapLegs(
         quoteAmount: abs(quoteRaw),
     };
 }
+
+// ---------------------------------------------------------------------------
+// Replaying trades
+// ---------------------------------------------------------------------------
+
+/// `Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)`.
+///
+/// Computed from the signature and pinned, then checked against a real Arc log
+/// in `v4.test.ts`. Pinned rather than derived at runtime because it is a
+/// constant of somebody else's contract: deriving it every call would spend
+/// work to re-answer a question that cannot change, and hide a typo in the
+/// signature behind a hash that looks fine.
+export const V4_SWAP_TOPIC =
+    "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f" as const;
+
+/// `Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)`.
+export const V4_INITIALIZE_TOPIC =
+    "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438" as const;
+
+/// The `eth_getLogs` filter for one pool's swaps.
+///
+/// THE FILTER INVERTS FROM v3 AND IT INVERTS IN OUR FAVOUR. In v3 the address
+/// selects the pool and the topic selects the event. In v4 the address is the
+/// one PoolManager every pool shares and the POOL IS A TOPIC, so the node does
+/// the filtering rather than handing back every swap on the chain for us to
+/// sift. Sifting client-side is not merely slower, it is a different failure:
+/// under Arc's block cap a chain-wide sweep returns a page of other pools'
+/// swaps and silently truncates before reaching this pool's.
+///
+/// Arc caps `eth_getLogs` at 10,000 blocks on the REQUEST and refuses the whole
+/// call rather than truncating, so callers must page. `BLOCK_SECONDS` on Arc is
+/// 0.506, measured, so 10,000 blocks is about 84 minutes of chain.
+export function swapLogFilter(poolIdHex: Hex, fromBlock: bigint, toBlock: bigint) {
+    return {
+        fromBlock: `0x${fromBlock.toString(16)}` as Hex,
+        toBlock: `0x${toBlock.toString(16)}` as Hex,
+        address: ARC_V4.poolManager,
+        topics: [V4_SWAP_TOPIC, poolIdHex] as [Hex, Hex],
+    };
+}
+
+/// One decoded `Swap`.
+export type V4Swap = {
+    poolId: Hex;
+    sender: Address;
+    amount0: bigint;
+    amount1: bigint;
+    sqrtPriceX96: bigint;
+    liquidity: bigint;
+    tick: number;
+    fee: number;
+};
+
+/// Read a signed integer of `bits` out of one 32-byte ABI word.
+///
+/// The word is SIGN EXTENDED to 32 bytes, so an `int128` of -1 arrives as
+/// sixty-four `f`s and reading it as unsigned gives a number near 2**256 rather
+/// than a small negative. Getting this wrong does not throw; it produces a
+/// swap of astronomical size that a chart will happily plot.
+function signedFromWord(word: string, bits: number): bigint {
+    const v = BigInt(`0x${word}`);
+    const span = 1n << BigInt(bits);
+    // The sign lives in the value's OWN width, not the word's, so mask first.
+    const narrowed = v & (span - 1n);
+    return narrowed >= span >> 1n ? narrowed - span : narrowed;
+}
+
+/// Decode a raw `Swap` log. Hand-decoded rather than routed through a full ABI
+/// decoder because this runs over every swap in a chart's window and the shape
+/// is fixed: two indexed topics and six words, in a known order.
+///
+/// Returns `null` for anything that is not this event, rather than throwing, so
+/// one malformed log in a page cannot lose the page.
+export function decodeSwapLog(log: {topics?: string[]; data?: string}): V4Swap | null {
+    const topics = log.topics ?? [];
+    if (topics.length < 3 || topics[0]?.toLowerCase() !== V4_SWAP_TOPIC) return null;
+    const data = (log.data ?? "").replace(/^0x/, "");
+    if (data.length < 64 * 6) return null;
+
+    const word = (i: number) => data.slice(i * 64, (i + 1) * 64);
+    return {
+        poolId: topics[1] as Hex,
+        // An indexed address is a 32-byte topic with the address in the low 20.
+        sender: `0x${topics[2].slice(-40)}` as Address,
+        amount0: signedFromWord(word(0), 128),
+        amount1: signedFromWord(word(1), 128),
+        sqrtPriceX96: BigInt(`0x${word(2)}`),
+        liquidity: BigInt(`0x${word(3)}`),
+        tick: Number(signedFromWord(word(4), 24)),
+        fee: Number(BigInt(`0x${word(5)}`)),
+    };
+}
