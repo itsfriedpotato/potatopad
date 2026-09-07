@@ -59,6 +59,26 @@ const processorAbi = parseAbi([
 /// `ArgusPortal.launches(token).locker` is the only authoritative answer to which
 /// locker belongs to which token, which is why this card resolves through the
 /// Portal instead of taking a locker address from anywhere else.
+///  + RED +  THE HOOKED LINE'S FEE VAULT IS THE SPLITTER, NOT THE LOCKER, and
+/// the locker there cannot answer for it. `ArgusV4HookedLocker` exposes only
+/// hook, poolId, portal, positionId, positionManager, quoteAsset, quoteIsToken0,
+/// splitter and token - it has no `creator`, no `treasury`, no `treasuryBps` and
+/// no `claim`. Asking it for them reverts, the Promise.all rejects, and this
+/// card told a creator we could not reach the network to read fees that were
+/// sitting there the whole time.
+///
+/// The parked figure is `claimableQuote6` and it is SIX DECIMALS, where the v3
+/// locker's `claimableNative18` is eighteen. On Arc the two are one balance
+/// exactly 1e12 apart, so the conversion below is exact - but reading one as the
+/// other is the 1e12 error this codebase names in three other places.
+const splitterFeeAbi = parseAbi([
+  "function creator() view returns (address)",
+  "function treasury() view returns (address)",
+  "function treasuryBps() view returns (uint16)",
+  "function claimableQuote6(address) view returns (uint256)",
+  "function claim() returns (uint256)",
+]);
+
 const lockerAbi = parseAbi([
   "function collect() returns (uint256 amount0, uint256 amount1)",
   "function claim() returns (uint256 amountNative18)",
@@ -261,10 +281,14 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
         return;
       }
 
+      // Which contract answers depends on the line. The positionId is the
+      // locker's on both.
+      const vault = found.hooked ? found.hooked.splitter : locker;
+      const vaultAbi = found.hooked ? splitterFeeAbi : lockerAbi;
       const [creator, treasury, treasuryBps, positionId] = await Promise.all([
-        pc.readContract({address: locker, abi: lockerAbi, functionName: "creator"}),
-        pc.readContract({address: locker, abi: lockerAbi, functionName: "treasury"}),
-        pc.readContract({address: locker, abi: lockerAbi, functionName: "treasuryBps"}),
+        pc.readContract({address: vault, abi: vaultAbi, functionName: "creator"}),
+        pc.readContract({address: vault, abi: vaultAbi, functionName: "treasury"}),
+        pc.readContract({address: vault, abi: vaultAbi, functionName: "treasuryBps"}),
         pc.readContract({address: locker, abi: lockerAbi, functionName: "positionId"}),
       ]);
 
@@ -274,20 +298,43 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       // belong to.
       const processor = found.launch[6] === ZERO ? null : found.launch[6];
 
-      const [parkedCreatorNative18, parkedTreasuryNative18] = await Promise.all([
-        pc.readContract({
-          address: locker,
-          abi: lockerAbi,
-          functionName: "claimableNative18",
-          args: [creator],
-        }),
-        pc.readContract({
-          address: locker,
-          abi: lockerAbi,
-          functionName: "claimableNative18",
-          args: [treasury],
-        }),
-      ]);
+      // SCALED TO NATIVE 18dp SO ONE VIEW SERVES BOTH LINES. `lib/fees.ts` does
+      // every split, threshold and button decision in native units; handing it a
+      // 6-decimal figure would understate a creator's parked fees by 1e12 and
+      // the card would say they have nothing.
+      const [parkedCreatorNative18, parkedTreasuryNative18] = found.hooked
+        ? await Promise.all([
+            pc
+              .readContract({
+                address: found.hooked.splitter,
+                abi: splitterFeeAbi,
+                functionName: "claimableQuote6",
+                args: [creator],
+              })
+              .then((v) => (v as bigint) * 1_000_000_000_000n),
+            pc
+              .readContract({
+                address: found.hooked.splitter,
+                abi: splitterFeeAbi,
+                functionName: "claimableQuote6",
+                args: [treasury],
+              })
+              .then((v) => (v as bigint) * 1_000_000_000_000n),
+          ])
+        : await Promise.all([
+            pc.readContract({
+              address: locker,
+              abi: lockerAbi,
+              functionName: "claimableNative18",
+              args: [creator],
+            }),
+            pc.readContract({
+              address: locker,
+              abi: lockerAbi,
+              functionName: "claimableNative18",
+              args: [treasury],
+            }),
+          ]);
 
       // The creator's swept tax, waiting to be claimed - on the builds that
       // park it.

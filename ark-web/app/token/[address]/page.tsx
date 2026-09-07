@@ -312,7 +312,13 @@ function PriceCard({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range
     );
   }
 
-  if (!read.graduated) {
+  // 🔴 `=== false`, NOT `!`. Three values, three meanings: true is
+  // graduated, false is a v3 launch still on its curve where every transfer
+  // touching the pool really does revert, and NULL is the v4 hooked line, which
+  // has no such gate at all - its pool is live from the launch block. `!null` is
+  // true, so the loose test put "nothing has traded yet" over a token that had
+  // taken twenty-nine swaps, and disabled its Trade button.
+  if (read.graduated === false) {
     return (
       <>
         <PriceHead title={title} />
@@ -781,7 +787,7 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
           means. In this Portal's lineage the two calls happen inside the launch
           transaction, so this banner is not expected to appear - which is
           exactly why it must not be assumed away. */}
-      {read.graduated ? null : (
+      {read.graduated !== false ? null : (
         <p className="mt-8 rounded-[8px] border border-line bg-[var(--surface-2)] px-5 py-4 text-[13px] leading-relaxed text-muted">
           Trading is not open yet. Until the Portal graduates this token, every transfer touching
           its pool reverts, so the price beside it is the pool&apos;s opening price and nothing has
@@ -974,7 +980,11 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
               // "not graduated" is the right copy for a pool that is simply
               // live - so null collapses to false HERE rather than widening
               // a prop that has one consumer.
-              graduated={read.graduated ?? false}
+              // Null means the v4 line, which has no graduation gate: trading
+              // is open from the launch block. Collapsing it to FALSE - which
+              // this line did - told the panel the token could not be traded and
+              // greyed out the button on a live pool.
+              graduated={read.graduated !== false}
             />
           ) : (
             <div className="rounded-card border border-line bg-card p-6">
