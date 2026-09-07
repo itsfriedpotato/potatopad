@@ -383,8 +383,8 @@ nearest one to the ceiling is what fails first:
 | | before this fix | after |
 |---|---|---|
 | `ArgusV4HookedPortalPositionHarness` | 24,811, margin **-235** | 24,468, margin **108** |
-| `ArgusV4HookedDevBuyHarness` | 24,466, margin 110 | 24,466, margin 110 |
-| `ArgusV4HookedPortalCurveHarness` | 24,410, margin 166 | 24,410, margin 166 |
+| `ArgusV4HookedDevBuyHarness` | 24,466, margin 110 | 18,631, margin 5,945 |
+| `ArgusV4HookedPortalCurveHarness` | 24,410, margin 166 | 18,563, margin 6,013 |
 | `ArgusV4HookedPortal` | 24,126, margin 450 | 24,126, margin 450 |
 
 The Position harness exposes `_verifyPosition`, whose cost is the ABI decoder for
@@ -405,6 +405,44 @@ Portal is narrowed.
 asserted: all eight `test_H*` cases still pass including the control that the
 unperturbed struct passes every check, and MP10, MP11 and MP12, the three
 mutants that delete the F-10 checks this harness exists to reach, all still kill.
+
+### The durable half: the hook's creation code leaves two of the three harnesses
+
+Shrinking the wrapper got the build to exit 0, but it left the Position harness
+at 108 bytes, which the next hook change would spend. The repo already contained
+the better pattern: `ArgusV4HookedPortalUncheckedHookHarness` is 18,307 where the
+Portal is 24,126, because it overrides `_hookInitCode` to return a trivial
+constant and so never carries `type(ArgusV4TaxHook).creationCode` at all.
+
+Two of the three harnesses qualify, and both now take that override:
+
+| | before | after |
+|---|---|---|
+| `ArgusV4HookedDevBuyHarness` | 24,466, margin 110 | 18,631, margin **5,945** |
+| `ArgusV4HookedPortalCurveHarness` | 24,410, margin 166 | 18,563, margin **6,013** |
+
+The Curve harness exposes two `pure` functions and its suite never launches. The
+DevBuy harness takes the hook as an ADDRESS and swaps against a pool that already
+exists, so it never reaches `_deployHook`; its own setUp says "nothing here ever
+clones it, no launch happens on this". The mined hook address moves for both, but
+consistently, because `predictHook` and `hookInitCodeHash` route through the same
+override.
+
+**The Position harness cannot take it, and that was measured rather than
+assumed.** Its `_built()` performs a real launch. With the override applied,
+`test_H0` fails: the mined address still carries the required flag bits (the
+revert data names a hook ending `...2044`), so the PoolManager calls
+`beforeInitialize` on it, and `NoSelfCheckHook` has no such function, so the
+launch reverts inside `initialize`. The tree was restored afterwards.
+
+So the Position harness remains the binding constraint at 108 bytes. If a future
+hook change needs more, the option that has not been spent is to let `_built()`
+launch through a plain `ArgusV4HookedPortal` and verify through the harness:
+`_verifyPosition` reads the passed struct and the PositionManager, and derives
+the pool id from Portal constants that two instances with the same constructor
+arguments share. That would free the override here too, worth about 4,900 bytes.
+I have not done it, because it changes a test's setup and the build is green
+without it.
 
 `forge build --sizes; echo $?` is now part of what I run before reporting done.
 
