@@ -345,6 +345,7 @@ cast call $P "tokenImpl()(address)"         --rpc-url $ARC_RPC_URL
 cast call $P "feeLockerImpl()(address)"     --rpc-url $ARC_RPC_URL
 cast call $P "treasury()(address)"          --rpc-url $ARC_RPC_URL
 cast call $P "lockerTreasuryBps()(uint16)"  --rpc-url $ARC_RPC_URL
+cast call $P "devBuyMaxBps()(uint16)"        --rpc-url $ARC_RPC_URL
 
 # runtime code hashes, for the record
 for A in $C $TR $T $L $P; do
@@ -355,7 +356,7 @@ done
 cast block-number --rpc-url $ARC_RPC_URL
 ```
 
-**Check, by eye, all five of these:**
+**Check, by eye, all six of these:**
 
 1. `token.poolManager()` and `portal.poolManager()` are **the same address**, and
    it is `0x8366a39CC670B4001A1121B8F6A443A643e40951`.
@@ -366,12 +367,17 @@ cast block-number --rpc-url $ARC_RPC_URL
 5. 🔴 `portal.lockerTreasuryBps()` is **the number you put in `.env`** — the same
    digits, not "about right". §3 told you to read this back rather than assume,
    and this is that step.
+6. `portal.devBuyMaxBps()` is the number you put in `.env`. It cannot be zero -
+   the constructor refuses that - so a wrong value here is a wrong *ceiling*
+   rather than a silently disabled one, and the failure mode is a creator able
+   to take more of their own supply at launch than you intended.
 
 **Why item 5 is on this list and why it is the one most easily skipped.** Of the
-eleven permanent values across the two contracts, ten are addresses, and **every
+twelve permanent values across the two contracts, ten are addresses, and **every
 one of those ten is refused at zero by its own constructor** — `ArgusV4Portal`
 reverts `ZeroAddress()` on any of its six, and `ArgusV4LaunchToken` reverts on any
-of its four. `lockerTreasuryBps` is the **only permanent value on the deployed
+of its four. Of the two numbers, `devBuyMaxBps` is refused at zero as well,
+which leaves `lockerTreasuryBps` as the **only permanent value on the deployed
 set for which zero is a legal, silent, permanent answer**: it means the treasury
 takes nothing from LP fees, forever. Anything can *read* the value — it is a
 public getter — but **nothing anywhere flags it as wrong**, because to the
