@@ -185,7 +185,20 @@ payoutDecimals()                         <- must be 6
 means deploying a new set of five and abandoning every token launched from the
 old Portal.
 
-## The v4 HOOKED line — DEPLOYED 2026-09-07, blocks 19,663,687-19,663,707
+## The v4 HOOKED line — SUPERSEDED SAME DAY. Read the section below it.
+
+🔴 **`0x056B278e` IS NOT THE LIVE PORTAL.** It was deployed at block
+19,663,707 and replaced hours later, at block 19,671,025, by a Portal with
+SEPARATE BUY AND SELL TAX LEGS. The first one charged a single rate on both
+sides of a trade, which was not what the product wanted; separating them
+changes `ArgusV4TaxHook`, and a hook change is a new Portal because the hook's
+creation code is frozen into the Portal's own runtime and cannot be replaced.
+
+**Nothing was ever launched on it** — `tokenCount()` reads 0 — so it is
+abandoned rather than supported, and no token points at it. The 0.617 USDC it
+cost is spent. Everything below describes it and is kept for the record.
+
+### The superseded deploy, 2026-09-07, blocks 19,663,687-19,663,707
 
 **This is live on Arc mainnet.** Deployed by
 `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, the deployer of record, in seven
@@ -359,6 +372,85 @@ unable to launch here at `dividendBps = 0`. Full argument and the measurement:
 refuses anything but `INTENDED_TREASURY_BPS = 1000`. The bound was widened from
 `[1, 1000]` deliberately and that cost typo coverage — `3000` is one keystroke
 from `1000`. **The script is the typo defence, not the contract.**
+
+## 🔴 THE LIVE v4 HOOKED LINE — DEPLOYED 2026-09-07, block 19,671,025
+
+Deployed by `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, the deployer of
+record, in seven transactions costing **0.472 USDC** at 32 gwei.
+
+### The addresses
+
+| contract | address | runtime extcodehash |
+|---|---|---|
+| `ArgusV4LaunchConfig` | `0xAA3F5048f72ECB6168A396d12cCd702e167deDaB` | `0x8a54129fd839ee81050e9ee37b3c135dcf3150b22be1eed33d2acb767e51628f` |
+| `ArgusV4RewardTracker` (impl) | `0xe227FDf6CA090aaCaB653c3742413b5922c6E8ba` | `0x010f60c54e17ed11d3476328cc14a594cc927a5307bde24d236a92cf6e559142` |
+| `ArgusV4LaunchToken` (impl) | `0xfb4acd4a56226FdD340E98E8efd7c714F3508a9c` | `0x737f71c47c330afb6cf699dac735315f7ba22e9808952ee8f5842b6e10c14081` |
+| `ArgusV4HookedLocker` (impl) | `0xfb61b177f1D753f341Fcb01750E4896eC8275267` | `0x10c51f9f34f301f0cd48793f8a6494078ea01cc95a091d0de953cf839b09a146` |
+| `ArgusV4HookedSplitter` (impl) | `0x1bE0734cc27E85D4F0edF59D448B591216f212EE` | `0xa60a4b090d17bfa5350c51f9845767e978f5e6c2fc382cfb8915ccb160c0eb03` |
+| **`ArgusV4HookedPortal`** | **`0xfA6d6aB94D60e460e977eFD805d4b7912af607e2`** | `0x0ed292b815b922e3bf3834b2db1decb59bc681aa4bee3b47f6dcf2c524b9b763` |
+
+`ArgusV4DevBuy` and `ArgusV4Curve` are delegatecall libraries, deployed and
+linked by forge in the same run. **`ArgusV4Curve` is new to this deploy** and
+exists for EIP-170: separating the tax legs cost the Portal 810 bytes and put
+it 360 OVER the 24,576 limit, so the two largest pure functions on the launch
+path were moved out. Portal runtime on chain is **24,202 bytes**, margin 374.
+
+### 🔴 THE HOOK PROVENANCE — the five lines that cannot be recovered
+
+```
+hook creation code keccak256 (no constructor args)
+  0x5de150b92afe572bf40250ac1466b593d94cafaf0bf0274ce0a915685a50ad32
+solc              0.8.24
+evm_version       cancun
+optimizer         true, runs=200
+bound to Portal   0xfA6d6aB94D60e460e977eFD805d4b7912af607e2
+creation code     5,331 bytes
+```
+
+The hash was CHECKED rather than transcribed: `test/HookCreationCodePin.t.sol`
+already carried it before the broadcast, and the dry run and the broadcast both
+printed it. Arc cannot verify source, so this is the hook line's only identity.
+
+### The Portal's ten immutables, read back off chain after the deploy
+
+```
+1  poolManager      0x8366a39CC670B4001A1121B8F6A443A643e40951
+2  positionManager  0x6049c9a0e26405C0985f9E3685C87d0aE917f82B
+3  stateView        0xF3334192D15450CdD385c8B70e03f9A6bD9E673b
+4  tokenImpl        0xfb4acd4a56226FdD340E98E8efd7c714F3508a9c
+5  lockerImpl       0xfb61b177f1D753f341Fcb01750E4896eC8275267
+6  splitterImpl     0x1bE0734cc27E85D4F0edF59D448B591216f212EE
+7  quoteAsset       0x3600000000000000000000000000000000000000
+8  treasury         0x934DEA9Ab179De155db10519aA89a8C418C50705
+9  treasuryBps      1000
+10 devBuyMaxBps     10000
+```
+
+The reward registry is reachable without being written down anywhere:
+`Portal.tokenImpl().launchConfig()` answers `0xAA3F5048f72ECB6168A396d12cCd702e167deDaB`,
+which is how the front end finds it and why it cannot point at the hookless
+line's registry by mistake.
+
+### What changed from the superseded line
+
+- **Two tax legs.** `buyTaxBps` and `sellTaxBps` are separate immutables on the
+  hook. Direction is read off the pool key against `quoteAsset`, so it is
+  correct in both currency orderings.
+- **A launch may not tax neither side.** `ZeroTaxNotAllowed`, refused by the
+  hook and again by the Portal. ONE leg may be zero; both may not.
+- **`launch` and the params moved.** Params gained `sellTaxBps`;
+  `hookInitCodeHash` and `predictHook` each take both legs. A miner holding the
+  old two-argument shape mines addresses this Portal will not accept.
+
+### The whole state-changing surface, for the record
+
+Portal: `launch`, `unlockCallback`. Hook: `afterSwap`, `beforeInitialize`.
+Splitter: `initialize`, `bindRange`, `distribute`, `claim`, `unlockCallback`.
+Locker: `initialize`, `bindPosition`, `addLiquidity`, `collect`. There is no
+owner, no pause, no upgrade path, and nothing that repoints a fee destination.
+`initialize` on the splitter and the locker is one-shot and runs in the same
+transaction as the launch.
+
 
 ## Still outstanding
 

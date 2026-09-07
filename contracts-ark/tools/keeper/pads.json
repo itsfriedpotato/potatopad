@@ -19,13 +19,15 @@
     "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A",
     "0x31198FF00ADE358Ce533e8eA728e25E4810d5756",
     "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C",
-    "0x056B278ebB887561249bb05315CEbbb1736CEadF"
+    "0x056B278ebB887561249bb05315CEbbb1736CEadF",
+    "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2"
   ],
   "provenance": {
     "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A": "DEPLOYED.md - ArgusPortal, deployed 2026-09-02 block 18,817,852",
     "0x31198FF00ADE358Ce533e8eA728e25E4810d5756": "DEPLOYED.md - ArkPortal, retired 2026-09-02, tokenCount 0",
     "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C": "ARGUS_INTEGRATION.md and argus-abi.json ONLY. Absent from DEPLOYED.md, tools/checkup.mjs, tools/measure/*. Live, with one launch (ARCASH) and a live fee locker.",
     "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4": "The deployer of record in DEPLOYED.md. Walking its nonces is what finds a pad nobody wrote down.",
-    "0x056B278ebB887561249bb05315CEbbb1736CEadF": "DEPLOYED.md - ArgusV4HookedPortal, the v4 HOOKED line, deployed 2026-09-07 block 19,663,707 by the deployer of record. NOTE: this keeper cannot yet READ its launches. The hooked Launch struct is 8 words and lib/discover.mjs pins LAUNCH_WORDS = {v3: 10, v4: 5}, so padKind() classifies it v4 on poolManager() and readLaunch() then refuses every token with 'launches() returned 8 words'. That is one REPORTED problem per token and exit 1, not a silent omission, which is why the pad is seeded anyway: loud beats invisible."
+    "0x056B278ebB887561249bb05315CEbbb1736CEadF": "SUPERSEDED the same day by 0xfA6d6aB94D60e460e977eFD805d4b7912af607e2. Charged one tax rate on both sides; tokenCount() is 0 and nothing points at it. Seeded so the keeper says so out loud rather than being silent about a pad the deployer made.",
+    "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2": "DEPLOYED.md - ArgusV4HookedPortal, the LIVE v4 HOOKED line, deployed 2026-09-07 block 19,671,025. Separate buy and sell tax legs. NOTE: this keeper cannot yet READ its launches - the hooked Launch struct is NINE words (it gained sellTaxBps) against LAUNCH_WORDS = {v3: 10, v4: 5}, so readLaunch() refuses every token. That is one REPORTED problem per token and exit 1, not a silent omission."
   }
 }
