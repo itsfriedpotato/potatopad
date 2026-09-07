@@ -805,7 +805,7 @@ contract AuditHookedPortalDividendTest is AuditBase {
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
         portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
     }
 
@@ -826,7 +826,7 @@ contract AuditHookedPortalDividendTest is AuditBase {
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
         portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs);
     }
 

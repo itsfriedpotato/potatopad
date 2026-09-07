@@ -1179,7 +1179,7 @@ contract HookedDistributionTest is HookedLineBase {
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
         portal.launch(_params(500, [uint16(5000), 2500, 0, 2500]), _meta(), s, hs);
     }
 

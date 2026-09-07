@@ -351,6 +351,18 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     error TaxTooHigh();
     error InvalidAllocation();
 
+    /// @dev F-11's mirror, and it is NAMED rather than folded into
+    ///      {InvalidConfig} because the two dividend guards refuse OPPOSITE
+    ///      misconfigurations and need opposite fixes. F-1 fires when a launch
+    ///      allocates a dividend against no tracker, whose remedy is to set a
+    ///      reward mode; F-11, this one, fires when a launch allocates none
+    ///      against a tracker it just cloned, whose remedy is the opposite,
+    ///      `setConfig(RewardMode.NONE)`.
+    ///      Sharing four bytes made a front end guess between them after the
+    ///      creator had already paid for hook mining and a reverted launch.
+    ///      Measured at ZERO added runtime bytes rather than assumed.
+    error TrackerStranded();
+
     /// @dev The caller's mined salt did not produce an address carrying exactly
     ///      {ArgusV4HookFlags-REQUIRED}. See H-1.
     error HookSaltInvalid(address produced, uint160 mask);
@@ -749,10 +761,17 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // does: nothing permanent exists yet, and the creator's remedy is the one
         // transaction to `ArgusV4LaunchConfig` - `setConfig(RewardMode.NONE)` -
         // that makes the token agree with the slider they actually chose.
+        //
+        // AND IT REVERTS UNDER ITS OWN NAME. {TrackerStranded} rather than
+        // {InvalidConfig}, because the check above refuses the OPPOSITE
+        // misconfiguration and the two remedies are opposite: raise the dividend
+        // there, clear the config here. On the shared selector a front end could
+        // not tell a creator which, and it learned the difference only after the
+        // launch had already reverted.
         if (
             p.dividendBps == 0
                 && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)
-        ) revert InvalidConfig();
+        ) revert TrackerStranded();
 
         // 5. SPLITTER.initialize, LAST, because it reads the token's reward
         //    tracker and that tracker is cloned inside the call above.

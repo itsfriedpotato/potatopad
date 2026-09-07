@@ -931,7 +931,7 @@
   "edits": [
    [
     "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert InvalidConfig();",
+    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert TrackerStranded();",
     "        // mirror refusal removed"
    ]
   ],
@@ -953,7 +953,7 @@
   "edits": [
    [
     "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert InvalidConfig();",
+    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert TrackerStranded();",
     "        // mirror refusal removed"
    ]
   ],
