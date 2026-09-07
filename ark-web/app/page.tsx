@@ -196,13 +196,13 @@ function CardArt({
           unreadable one. The bar keeps the at-a-glance comparison BETWEEN
           cards; the label makes one card legible on its own. */}
       {progressLabel ? (
-        <span className="absolute bottom-2 left-2 rounded-[4px] bg-black/60 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-bone">
+        <span className="absolute bottom-[10px] left-2 rounded-[4px] bg-black/60 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-bone">
           {progressLabel}
         </span>
       ) : null}
 
       <div
-        className="absolute inset-x-0 bottom-0 h-[3px] bg-black/45"
+        className="absolute inset-x-0 bottom-0 h-[6px] bg-black/55"
         role="img"
         aria-label={spoken}
       >
