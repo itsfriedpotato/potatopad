@@ -211,6 +211,15 @@ const CASES = [
     say: "ARGUS_V4_TREASURY is the zero address",
   },
   {
+    id: "P6a", contract: PRE,
+    why: "the zero DEV-BUY refusal deleted. _checkBps has no floor because 0 is legal for lockerTreasuryBps; devBuyMaxBps inherits that and the Portal refuses 0 only mid-broadcast, four contracts too late",
+    edits: [del(`require(c.devBuyMaxBps != 0, "ARGUS_V4_DEV_BUY_MAX_BPS is zero: the Portal refuses that");`)],
+    mustFail: ["test_B7a_preflightRefusesAZeroDevBuyCeiling"],
+    mustPass: ["test_B7_preflightRefusesAZeroTreasury", "test_B1_preflightAcceptsAGoodConfig"],
+    mustSay: ["test_B7a_preflightRefusesAZeroDevBuyCeiling"],
+    say: "ARGUS_V4_DEV_BUY_MAX_BPS is zero: the Portal refuses that",
+  },
+  {
     id: "P7", contract: PRE, why: "the deployer-funding floor deleted",
     edits: [del(`require(msg.sender.balance >= MIN_DEPLOYER_BALANCE, "deployer underfunded for gas");`)],
     mustFail: ["test_B8_preflightRefusesAnUnfundedDeployer"],
@@ -424,10 +433,26 @@ const CASES = [
         );`,
       `        // MUTANT: assertion deleted`]],
     mustFail: ["test_C15_postflightRefusesAConfiguredSplitThePortalDidNotTake",
-      "test_C16_postflightRefusesAPortalThatTookZeroWhenASplitWasConfigured"],
+      "test_C16_postflightRefusesAPortalThatTookZeroWhenASplitWasConfigured",
+      "test_C15b_postflightRefusesTheTransposedUint16Pair"],
     mustPass: ["test_C10_postflightRefusesAWrongTreasury"],
     mustSay: ["test_C16_postflightRefusesAPortalThatTookZeroWhenASplitWasConfigured"],
     say: "portal.lockerTreasuryBps() is not the configured split",
+  },
+  {
+    id: "N7a", contract: POST,
+    why: "the devBuyMaxBps read-back deleted. It arrived with the dev buy and its read-back did not, so of the constructor's two adjacent uint16s one was verified after deployment and one was not",
+    edits: [[SCRIPT,
+      `        require(
+            p.devBuyMaxBps() == c.devBuyMaxBps,
+            "portal.devBuyMaxBps() is not the configured dev-buy ceiling"
+        );`,
+      `        // MUTANT: assertion deleted`]],
+    mustFail: ["test_C15a_postflightRefusesADevBuyCeilingThePortalDidNotTake"],
+    mustPass: ["test_C15_postflightRefusesAConfiguredSplitThePortalDidNotTake",
+      "test_C15b_postflightRefusesTheTransposedUint16Pair"],
+    mustSay: ["test_C15a_postflightRefusesADevBuyCeilingThePortalDidNotTake"],
+    say: "portal.devBuyMaxBps() is not the configured dev-buy ceiling",
   },
   {
     id: "N8", contract: POST, why: "the pinned-StateView check deleted - the Portal's own constructor cannot catch this one",

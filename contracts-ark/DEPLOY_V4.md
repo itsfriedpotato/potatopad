@@ -462,7 +462,7 @@ cast call $T "poolManager()(address)"   --rpc-url $ARC_RPC_URL
 cast call $T "quoteAsset()(address)"    --rpc-url $ARC_RPC_URL
 cast call $T "launchConfig()(address)"  --rpc-url $ARC_RPC_URL
 
-# the Portal's seven
+# the Portal's eight
 cast call $P "poolManager()(address)"       --rpc-url $ARC_RPC_URL
 cast call $P "positionManager()(address)"   --rpc-url $ARC_RPC_URL
 cast call $P "stateView()(address)"         --rpc-url $ARC_RPC_URL
@@ -489,13 +489,46 @@ cast block-number --rpc-url $ARC_RPC_URL
 3. `token.trackerImpl()` is the tracker address printed by §5, and
    `token.launchConfig()` is the config address printed by §5.
 4. `portal.treasury()` is **your** treasury. Read it twice.
-5. 🔴 `portal.lockerTreasuryBps()` is **the number you put in `.env`** — the same
+5. 🔴 `portal.lockerTreasuryBps()` is **the number you MEANT** — the same
    digits, not "about right". §3 told you to read this back rather than assume,
    and this is that step.
-6. `portal.devBuyMaxBps()` is the number you put in `.env`. It cannot be zero -
+6. 🔴 `portal.devBuyMaxBps()` is **the number you MEANT.** It cannot be zero -
    the constructor refuses that - so a wrong value here is a wrong *ceiling*
    rather than a silently disabled one, and the failure mode is a creator able
    to take more of their own supply at launch than you intended.
+
+🔴 **Items 5 and 6 say "meant" rather than "put in `.env`", and the change is
+the whole point of them.** These two are the only check that exists against one
+particular mistake, and comparing the chain against `.env` does not make it.
+
+`ArgusV4Portal`'s constructor ends `..., uint16 lockerTreasuryBps_, uint16
+devBuyMaxBps_`. Two adjacent arguments of the same type, so **swapping them
+compiles and, at any pair of plausible values, deploys.** Both are bounded above
+by 10000 and nothing relates them. What you get is a Portal taking the dev-buy
+number as its permanent share of every LP fee stream it ever earns, and the
+treasury number as the most of their own supply a creator may take at launch.
+Neither has a setter.
+
+The deploy script catches this **only** when the swap happens at its own call
+site, because then the Portal and the config disagree and two assertions fire by
+name (`test_C15b` builds that Portal and watches). **It cannot catch the swap
+that happens in `.env`** — the two numbers typed into each other's variables. The
+Portal then agrees with the config perfectly and every assertion in the script
+passes. You are the only instrument against that one, which is why these two
+items ask what you meant rather than what you typed.
+
+One asymmetry is worth knowing because it decides whether you are exposed at
+all: `lockerTreasuryBps` is `[0, 10000]` and **0 is legal** (the treasury takes
+nothing from LP fees), while `devBuyMaxBps` is `[1, 10000]` and **0 is refused**.
+So a deployment that meant `lockerTreasuryBps = 0` is protected from the swap by
+accident — it puts a `0` where the constructor rejects it. **Every non-zero
+intent is unprotected.**
+
+The hooked line closes this inside its script, with an exact-value constant
+reviewed as source (§2.1.1). This line has no such constant, because §2.1 records
+that `0` is a legal and meaningful choice here and no number has been fixed on.
+That is a real difference between the two lines and not an oversight in one of
+them; it is why these two eye-checks matter more here.
 
 `portal.DEV_BUY_MAX_TICK_MOVE()` is worth reading once as well, though it is a
 constant rather than a setting and so cannot be got wrong in `.env`. It is the
