@@ -261,7 +261,9 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///         currencies before the creator's allocation is applied.
     ///
     /// @dev 1000 = 10%, matching the hookless line's `lockerTreasuryBps` and the
-    ///      v3 line's protocol fee. A CONSTRUCTOR IMMUTABLE WITH NO SETTER, on
+    ///      v3 line's protocol fee. Bounded to `[1, 3000]` at construction - see
+    ///      the F-2 block there for why the ceiling is 3000 and not the 1000 this
+    ///      line ships at. A CONSTRUCTOR IMMUTABLE WITH NO SETTER, on
     ///      purpose: the same posture `ArgusV4Portal` takes, and it means the
     ///      protocol's share of every token this Portal ever launches was fixed
     ///      at deploy time by a transaction anyone can read.
@@ -405,7 +407,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0
                 || splitterImpl_.code.length == 0
         ) revert InvalidConfig();
-        // 🔴 F-2. THE BOUND IS `[1, 1000]`, NOT `[0, 10000]`, AND BOTH ENDS OF
+        // 🔴 F-2. THE BOUND IS `[1, 3000]`, NOT `[0, 10000]`, AND BOTH ENDS OF
         // THE OLD RANGE WERE MEASURED TO BE LEGAL AND PERMANENT.
         //
         // `0` deploys a Portal whose treasury is paid nothing by every token it
@@ -419,11 +421,32 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // "You would get a Portal whose treasury takes nothing, forever, with no
         // setter and no error at any point." It was never applied here.
         //
-        // 1000 is the specification's flat 10/90 and is the CEILING rather than a
-        // pin, so a promotional line may take less; `0` is refused because a
-        // protocol share of nothing is never what was meant and costs one
-        // redeploy to correct before anything is permanent.
-        if (treasuryBps_ == 0 || treasuryBps_ > 1_000) revert InvalidConfig();
+        // 🔴 THE CEILING WAS 1000 AND IS NOW 3000, BECAUSE 1000 FORBADE WHAT THE
+        // LINE IS PLANNING. The first remediation read the specification's flat
+        // 10/90 as a maximum. It is a FLOOR: the client has stated 10% is the
+        // least the protocol takes and 30% is a live possibility. A bound that
+        // refuses a value the operator intends to deploy is not a safety
+        // property, it is a defect that surfaces as a reverted deploy.
+        //
+        // AND WIDENING COSTS ALMOST NOTHING HERE, BECAUSE OF WHAT THIS FIELD IS.
+        // `treasuryBps` is a constructor immutable with no setter: Portal #1
+        // charges its deployed value for the life of every token it launches, so
+        // a 30% line is a SECOND PORTAL whichever number sits here. All the
+        // ceiling decides is whether that second Portal is a redeploy of
+        // already-audited code or a source change plus a fresh audit. `0` stays
+        // illegal for the same reason it always was - a protocol share of nothing
+        // is never what was meant, and it costs one redeploy to correct before
+        // anything is permanent.
+        //
+        // 🔴 WHAT IT DOES COST, STATED RATHER THAN BURIED: A WIDER GUARD CATCHES
+        // FEWER TYPOS. `[1, 1000]` would have stopped a deploy that meant 1000
+        // and typed 3000; `[1, 3000]` will not, and 3000 is exactly the shape a
+        // fat finger produces. THE MITIGATION IS NOT A TIGHTER BOUND - it is the
+        // deploy script asserting the EXACT intended value rather than the range,
+        // which `DEPLOY_V4.md` now requires of it. A range check cannot
+        // distinguish an intended 3000 from a mistyped one; only a script that
+        // was told which number was meant can.
+        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();
 
         // The address set is ONE deployment, not three plausible addresses. A
         // StateView pointed at a different PoolManager would make the salt loop's
@@ -668,6 +691,50 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         if (
             p.dividendBps != 0
                 && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)
+        ) revert InvalidConfig();
+
+        // 🔴 F-11. AND THE MIRROR, WHICH THE FIRST REMEDIATION LEFT OPEN. A
+        // LAUNCH THAT CLONES A TRACKER IT HAS JUST GUARANTEED WILL NEVER BE
+        // FUNDED IS ALSO REFUSED.
+        //
+        // The check above refuses `dividendBps != 0` against no tracker. The
+        // reverse sailed through: `dividendBps == 0` against a token that DID
+        // clone one. The two are not symmetric decorations - each is a launch
+        // whose token and whose splitter disagree about whether this launch pays
+        // holders, and only one of them was being caught.
+        //
+        // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, by TWO paths,
+        // before this line existed:
+        //
+        //   A. THE STALE CONFIG. `ArgusV4LaunchConfig` PERSISTS by design - its
+        //      own header says so: "a creator who launches twice and changes
+        //      nothing gets the same reward mode both times." So a creator who
+        //      launched once at `QUOTE` or `IN_KIND` and launches again at
+        //      `dividendBps == 0`, touching nothing in between, lands here.
+        //   B. ONE TRANSACTION, NO PRIOR LAUNCH AT ALL. `dividendBps` never
+        //      reaches the token - the frozen eight-argument seam has no slot for
+        //      it, so {ArgusV4LaunchToken-_setupRewards} clones off the registry
+        //      mode ALONE. `setConfig(QUOTE)` then a FIRST launch at
+        //      `dividendBps == 0` reaches it too. The trap is therefore wider
+        //      than the stale-config framing that found it.
+        //
+        // AND THE STATE IS NOT INERT, WHICH IS WHAT EARNS THE BYTES. A cloned
+        // tracker puts two gas-capped `setShare` calls into
+        // {ArgusV4LaunchToken-_update}, so EVERY TRANSFER OF THE TOKEN PAYS FOR A
+        // REWARD STREAM THIS LAUNCH HAS ALREADY DECIDED NOT TO FUND. Measured on
+        // this fork, same launch shape, warm slots: 13,702 gas with the stranded
+        // tracker against 4,184 without - A 9,518-GAS SURCHARGE, 3.3x the base
+        // transfer, paid by every holder of the token forever. There is no setter
+        // for `rewardTracker` and no upgrade path on either contract, so it is
+        // permanent from the moment {launch} returns.
+        //
+        // IT REVERTS RATHER THAN FOLDING, for the same reason the check above
+        // does: nothing permanent exists yet, and the creator's remedy is the one
+        // transaction to `ArgusV4LaunchConfig` - `setConfig(RewardMode.NONE)` -
+        // that makes the token agree with the slider they actually chose.
+        if (
+            p.dividendBps == 0
+                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)
         ) revert InvalidConfig();
 
         // 5. SPLITTER.initialize, LAST, because it reads the token's reward
