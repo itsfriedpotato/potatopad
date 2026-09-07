@@ -172,7 +172,10 @@ export type TokenRead =
       creator: Address;
       /// Struct index 4. The bond milestone is a latched flag: `bond()` sets it
       /// once the price crosses the bond tick, and it moves no funds.
-      bonded: boolean;
+      /// 🔴 NULL ON THE HOOKED LINE, which has no bonding curve, so
+      /// "has not graduated" would be a claim about a process that does not
+      /// exist. Consumers must not read null as false.
+      bonded: boolean | null;
       /// Struct index 7. Zero when the launch configured no dividend share, and
       /// the ONLY thing that makes "holders are paid automatically" a true
       /// sentence about this token.
@@ -189,7 +192,7 @@ export type TokenRead =
       sellTaxBps: number;
       /// False only before ArgusPortal calls graduate(). While false, every
       /// transfer touching the pool reverts, so trading is not open.
-      graduated: boolean;
+      graduated: boolean | null;
       /// Tax collected and waiting for a swap-back. DENOMINATED IN TOKENS, in
       /// base units - not USDC, and never to be handed to formatUsd.
       /// Unix seconds after which currentTaxes() returns (0, 0). Zero means the
@@ -264,6 +267,15 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   if (found.kind === "none") return {kind: "not-a-launch", address};
   const launch = found.launch;
   const creator = launch[0];
+  /// 🔴 NON-NULL MEANS THE HOOKED LINE, AND THE TOKEN CANNOT ANSWER FOR
+  /// ITSELF. `ArgusV4LaunchToken` has no `currentTaxes()`, no `graduated()`,
+  /// no `mainPool()` and no `taxExpiry()` - four of the seven reads the gate
+  /// below used to require - because on that line the rates are immutables on
+  /// the HOOK, there is no bonding curve to graduate from, and v4 has no pool
+  /// CONTRACT to name. Every one of those reverts, so a hooked token failed the
+  /// gate and its own page said we could not read it, while the board beside it
+  /// rendered the same token correctly from the same launch record.
+  const hooked = found.hooked;
 
   // Round 2. One eth_call through Multicall3, so the eleven answers describe one
   // block rather than eleven moments. The clock is APPENDED rather than slotted
@@ -306,15 +318,24 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   // The required seven. A launch that cannot answer these is not something to
   // render half of: without decimals and supply there is no price and no market
   // cap, and inventing either is the defect being removed.
+  // THE REQUIRED READS, AND THREE OF THEM ARE REQUIRED ONLY OF THE LEGACY LINE.
+  // `name`, `symbol`, `decimals` and `totalSupply` are ERC-20 and every line
+  // answers them; without decimals and supply there is no price and no market
+  // cap, and inventing either is the defect this gate exists to prevent.
+  //
+  // `currentTaxes`, `graduated` and `mainPool` are a different matter: they do
+  // not exist on the hooked token AT ALL, so requiring them there is requiring a
+  // token to answer a question its line does not have. The launch record already
+  // carries the answers.
   if (
     nameR.status !== "success" ||
     symbolR.status !== "success" ||
     decimalsR.status !== "success" ||
-    supplyR.status !== "success" ||
-    taxesR.status !== "success" ||
-    graduatedR.status !== "success" ||
-    mainPoolR.status !== "success"
+    supplyR.status !== "success"
   ) {
+    return {kind: "unreadable", address};
+  }
+  if (!hooked && (taxesR.status !== "success" || graduatedR.status !== "success" || mainPoolR.status !== "success")) {
     return {kind: "unreadable", address};
   }
 
@@ -325,8 +346,12 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     return {kind: "unreadable", address};
   }
 
-  const [buyTaxBps, sellTaxBps] = taxesR.result;
-  const mainPool = mainPoolR.result;
+  // From the HOOK's immutables where the token has no getter, and from the
+  // token where it does. Both are chain facts; only the source differs.
+  const [buyTaxBps, sellTaxBps] = hooked
+    ? ([hooked.buyTaxBps, hooked.sellTaxBps] as const)
+    : (taxesR.result as readonly [number, number]);
+  const mainPool = hooked ? ZERO : (mainPoolR.result as Address);
 
   // logo() is optional for a real reason, not defensively: the live tokenImpl is
   // an immutable on the Portal, and the getter was added after that Portal went
@@ -344,7 +369,9 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     kind: "ok" as const,
     address,
     creator,
-    bonded: launch[4],
+    // Null rather than false on the hooked line: it has no bonding curve, so
+    // "has not graduated" would be a claim about a process that does not exist.
+    bonded: hooked ? null : launch[4],
     tracker: launch[7],
     name: nameR.result,
     symbol: symbolR.result,
@@ -353,7 +380,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     logo,
     buyTaxBps: Number(buyTaxBps),
     sellTaxBps: Number(sellTaxBps),
-    graduated: graduatedR.result,
+    graduated: hooked ? null : (graduatedR.result as boolean),
     taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
     burnedRaw: burnedR.status === "success" ? burnedR.result.toString() : null,
     chainTime: nowR.status === "success" ? nowR.result.toString() : null,

@@ -1999,7 +1999,7 @@ export default function CreatePage() {
               configuring how money moves later, and the only one that can be
               left alone with no consequence at all. */}
           <h3 className="mb-4 mt-8 text-[11px] uppercase tracking-[0.09em] text-gold">
-            Opening buy
+            Dev buy
           </h3>
 
           <Field label="Amount (optional)">

@@ -85,7 +85,26 @@ export type LaunchRecord = readonly [
 
 export type LaunchLookup =
   /// A Portal claims this token, and `portal` is which one.
-  | {kind: "found"; portal: Address; launch: LaunchRecord}
+  | {
+      kind: "found";
+      portal: Address;
+      launch: LaunchRecord;
+      /// 🔴 WHICH LINE LAUNCHED IT, and the fields only that line has.
+      /// `launch` is normalised to the ten-field legacy shape so existing
+      /// callers keep working, but normalising LOSES things: the hooked record
+      /// carries its hook, its splitter and its two tax legs, and the hooked
+      /// TOKEN has no `currentTaxes()`, `graduated()` or `mainPool()` to read
+      /// them back from. A page that needs the tax rate for a hooked launch can
+      /// only get it from here.
+      ///
+      /// `null` on the legacy line, where the token answers for itself.
+      hooked: {
+        hook: Address;
+        splitter: Address;
+        buyTaxBps: number;
+        sellTaxBps: number;
+      } | null;
+    }
   /// EVERY Portal answered, and none of them has ever launched this token. This
   /// is the only branch that is a claim about the token itself.
   | {kind: "none"}
@@ -176,8 +195,18 @@ export async function resolveLaunch(
   }
 
   let unreadable = false;
-  const claimants: {portal: Address; launch: LaunchRecord}[] = [];
+  const claimants: {
+    portal: Address;
+    launch: LaunchRecord;
+    hooked: {hook: Address; splitter: Address; buyTaxBps: number; sellTaxBps: number} | null;
+  }[] = [];
   portals.forEach((portal, i) => {
+    let hookedExtras: {
+      hook: Address;
+      splitter: Address;
+      buyTaxBps: number;
+      sellTaxBps: number;
+    } | null = null;
     // Two answers per Portal: the ten-output shape, then the nine-output one.
     const flat = answers[i * 2];
     const hooked = answers[i * 2 + 1];
@@ -210,13 +239,19 @@ export async function resolveLaunch(
               const h = hooked.result as unknown as readonly [
                 Address, number, boolean, Address, Address, Address, number, number, bigint,
               ];
+              hookedExtras = {
+                hook: h[4],
+                splitter: h[5],
+                buyTaxBps: Number(h[6]),
+                sellTaxBps: Number(h[7]),
+              };
               return [
                 h[0], h[1], 0, h[2], false, ZERO, ZERO, ZERO, h[3], h[8],
               ] as unknown as LaunchRecord;
             })()
           : null;
 
-    if (claim) claimants.push({portal, launch: claim});
+    if (claim) claimants.push({portal, launch: claim, hooked: hookedExtras});
   });
 
   if (claimants.length > 1) {

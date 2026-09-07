@@ -959,7 +959,12 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
               decimals={read.decimals}
               buyTaxBps={read.buyTaxBps}
               sellTaxBps={read.sellTaxBps}
-              graduated={read.graduated}
+              // Null means the hooked line, which has no curve to graduate
+              // from. The trade card only uses this to pick its copy, and
+              // "not graduated" is the right copy for a pool that is simply
+              // live - so null collapses to false HERE rather than widening
+              // a prop that has one consumer.
+              graduated={read.graduated ?? false}
             />
           ) : (
             <div className="rounded-card border border-line bg-card p-6">
