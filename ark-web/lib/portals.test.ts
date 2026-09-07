@@ -68,21 +68,30 @@ const failed: Answer = {status: "failure", error: new Error("no code at address"
 /// throws - it has to, since a failed read is one of its answers - so an
 /// assertion raised inside this fake would be swallowed and reported as a clean
 /// `unreadable`, turning the check into decoration.
+/// 🔴 THE SAME STRIDE THE LOOKUP USES, stated once. A double that
+/// hardcodes its own copy of this number agrees with the implementation only
+/// until somebody changes one of them, and a stride disagreement does not
+/// throw: viem decodes multicall results positionally, so the test would go on
+/// passing over answers belonging to a different Portal.
+const SHAPES_PER_PORTAL = 3;
+
 function launchReader(answers: Answer[]): LaunchReader & {asked: () => number} {
   let asked = -1;
   return {
     // The number of PORTALS asked, not the number of contracts. The lookup asks
-    // each Portal in two shapes, so `contracts.length` is twice this.
+    // each Portal in THREE shapes, so `contracts.length` is three times this.
     asked: () => asked,
     async multicall({contracts}) {
-      asked = contracts.length / 2;
-      // 🔴 EACH ANSWER IS RETURNED TWICE, once for each shape, because
-      // that is what the chain does. The hooked line's `launches` has nine
-      // static outputs and the older one has ten, so on a hookless Portal BOTH
-      // decodes succeed - the nine-output one simply reads fewer words. The
-      // lookup is written to prefer the ten, and a double that failed the second
-      // entry would never exercise that preference.
-      return contracts.map((_c, i) => answers[Math.floor(i / 2)]);
+      asked = contracts.length / SHAPES_PER_PORTAL;
+      // 🔴 EACH ANSWER IS RETURNED ONCE PER SHAPE, because that is what
+      // the chain does. Every one of the three decodes succeeds against a
+      // ten-word record - the legacy and bonded ABIs are both ten outputs, and
+      // the nine-output hooked one simply reads fewer words and ignores the
+      // tenth. The lookup is written to prefer them in a specific order, and a
+      // double that failed the later entries would never exercise that
+      // preference - it would pass over exactly the ambiguity the ordering
+      // exists to resolve.
+      return contracts.map((_c, i) => answers[Math.floor(i / SHAPES_PER_PORTAL)]);
     },
   };
 }

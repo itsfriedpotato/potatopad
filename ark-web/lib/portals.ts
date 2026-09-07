@@ -72,6 +72,10 @@ const launchesAbi = parseAbi([
 /// So the line is decided by `LAUNCH_STRUCT_WORDS()`, a constant this Portal
 /// declares and the older two revert on. Confirmed against the live chain, not
 /// read from source.
+/// How many launch shapes are asked of every Portal, in ONE place so the
+/// builder and the consumer cannot drift apart. See the note at the consumer.
+const SHAPES_PER_PORTAL = 3;
+
 export const bondedLaunchesAbi = parseAbi([
   "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId, int24 tickBond)",
 ]);
@@ -147,7 +151,7 @@ export type LaunchReader = {
     allowFailure: true;
     contracts: readonly {
       address: Address;
-      abi: typeof launchesAbi | typeof hookedLaunchesAbi;
+      abi: typeof launchesAbi | typeof bondedLaunchesAbi | typeof hookedLaunchesAbi;
       functionName: "launches";
       args: readonly [Address];
     }[];
@@ -199,6 +203,7 @@ export async function resolveLaunch(
       allowFailure: true,
       contracts: portals.flatMap((address) => [
         {address, abi: launchesAbi, functionName: "launches" as const, args: [token] as const},
+        {address, abi: bondedLaunchesAbi, functionName: "launches" as const, args: [token] as const},
         {
           address,
           abi: hookedLaunchesAbi,
@@ -226,13 +231,23 @@ export async function resolveLaunch(
       buyTaxBps: number;
       sellTaxBps: number;
     } | null = null;
-    // Two answers per Portal: the ten-output shape, then the nine-output one.
-    const flat = answers[i * 2];
-    const hooked = answers[i * 2 + 1];
+    // 🔴 THREE ANSWERS PER PORTAL, AND `SHAPES_PER_PORTAL` IS WHY THIS
+    // READS FROM A CONSTANT RATHER THAN A TYPED LITERAL. A builder above and a
+    // consumer here disagreeing about the stride has broken this codebase FOUR
+    // separate times, and it never throws: viem decodes multicall results
+    // POSITIONALLY, so an off-by-one stride hands back a different Portal's
+    // answer, fully decoded and entirely wrong.
+    const flat = answers[i * SHAPES_PER_PORTAL];
+    const bonded = answers[i * SHAPES_PER_PORTAL + 1];
+    const hooked = answers[i * SHAPES_PER_PORTAL + 2];
 
     // Neither shape answered, so this Portal was not asked successfully at all.
     // NOT evidence about the token - see the note on the `unreadable` branch.
-    if (flat?.status !== "success" && hooked?.status !== "success") {
+    if (
+      flat?.status !== "success" &&
+      bonded?.status !== "success" &&
+      hooked?.status !== "success"
+    ) {
       unreadable = true;
       return;
     }
@@ -241,34 +256,77 @@ export async function resolveLaunch(
     // reads back as an all-zero struct, and the Portal's own views use the same
     // test. The TEN-output decode is preferred where it succeeded; a Portal
     // speaks one shape, so the two cannot both be a real claim.
+    // creator is the struct's existence flag: a token the Portal never launched
+    // reads back as an all-zero struct, and the Portal's own views use the same
+    // test. A Portal speaks exactly ONE shape, so at most one of these is a
+    // real claim - the ordering below decides which is believed when more than
+    // one decode happens to succeed.
+    //
+    // 🔴 THE ORDER IS LOAD-BEARING AND THE BONDED SHAPE MUST PRECEDE THE
+    // HOOKED ONE. The hooked ABI is NINE outputs and the bonded return is TEN
+    // words, and a nine-output decode of a ten-word return SUCCEEDS - it reads
+    // words 0-8 and ignores the tenth. That is not hypothetical: it is what was
+    // happening, and it is why `tickBond` normalised to 0 and the token page
+    // printed "Unavailable" for a launch whose bond tick is recorded on chain.
+    // Asking the bonded shape second means the tenth word is read wherever it
+    // exists, and the nine-output decode is reached only by the older hooked
+    // Portal, whose return genuinely has nine words.
+    //
+    // The LEGACY shape stays first because it is also ten outputs, so the
+    // bonded ABI would decode a legacy record without complaint and hand back a
+    // `locker` read out of `tickBond`'s slot - plausible, wrong, and silent.
+    // Against the older nine-word Portal the bonded decode FAILS rather than
+    // guessing, which is what makes it a discriminator and not a coin flip.
     const claim =
       flat?.status === "success" && flat.result[0] !== ZERO
         ? (flat.result as unknown as LaunchRecord)
-        : hooked?.status === "success" &&
-            (hooked.result as unknown as readonly unknown[])[0] !== ZERO
-          ? // 🔴 NORMALISED TO THE TEN-FIELD SHAPE THE CALLERS READ. The
-            // hooked record is creator, tickStart, tokenIsToken0, locker, hook,
-            // splitter, buyTaxBps, sellTaxBps, positionId - so `locker` is at 3
-            // where callers look for it at 8, and there is no `pool`,
-            // `processor`, `tracker`, `tickBond` or `bonded` at all. Mapping it
-            // here rather than at each call site means a caller reading
-            // `launch[8]` for the locker keeps working; the fields v4 does not
-            // have are zeroed, which every consumer already treats as absent.
-            (() => {
-              const h = hooked.result as unknown as readonly [
+        : bonded?.status === "success" &&
+            (bonded.result as unknown as readonly unknown[])[0] !== ZERO
+          ? (() => {
+              const b = bonded.result as unknown as readonly [
                 Address, number, boolean, Address, Address, Address, number, number, bigint,
+                number,
               ];
               hookedExtras = {
-                hook: h[4],
-                splitter: h[5],
-                buyTaxBps: Number(h[6]),
-                sellTaxBps: Number(h[7]),
+                hook: b[4],
+                splitter: b[5],
+                buyTaxBps: Number(b[6]),
+                sellTaxBps: Number(b[7]),
               };
+              // Normalised to the ten-field legacy shape callers read, with the
+              // real `tickBond` in slot 2 where the milestone is looked for.
+              // `bonded` stays false because the flag is NOT in this struct -
+              // it lives on the hook, and nothing here reads the hook.
               return [
-                h[0], h[1], 0, h[2], false, ZERO, ZERO, ZERO, h[3], h[8],
+                b[0], b[1], b[9], b[2], false, ZERO, ZERO, ZERO, b[3], b[8],
               ] as unknown as LaunchRecord;
             })()
-          : null;
+          : hooked?.status === "success" &&
+              (hooked.result as unknown as readonly unknown[])[0] !== ZERO
+            ? // 🔴 NORMALISED TO THE TEN-FIELD SHAPE THE CALLERS READ. The
+              // hooked record is creator, tickStart, tokenIsToken0, locker,
+              // hook, splitter, buyTaxBps, sellTaxBps, positionId - so `locker`
+              // is at 3 where callers look for it at 8, and there is no `pool`,
+              // `processor`, `tracker`, `tickBond` or `bonded` at all. Mapping
+              // it here rather than at each call site means a caller reading
+              // `launch[8]` for the locker keeps working; the fields this line
+              // does not have are zeroed, which every consumer already treats
+              // as absent.
+              (() => {
+                const h = hooked.result as unknown as readonly [
+                  Address, number, boolean, Address, Address, Address, number, number, bigint,
+                ];
+                hookedExtras = {
+                  hook: h[4],
+                  splitter: h[5],
+                  buyTaxBps: Number(h[6]),
+                  sellTaxBps: Number(h[7]),
+                };
+                return [
+                  h[0], h[1], 0, h[2], false, ZERO, ZERO, ZERO, h[3], h[8],
+                ] as unknown as LaunchRecord;
+              })()
+            : null;
 
     if (claim) claimants.push({portal, launch: claim, hooked: hookedExtras});
   });

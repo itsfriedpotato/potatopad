@@ -522,11 +522,41 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     const tokenIsToken0 = launch[3] as boolean;
     const price = sqrt === 0n ? null : priceUsdc6X18(sqrt, tokenIsToken0, decimals);
 
+    // 🔴 THE MILESTONE IS READ, NOT ASSUMED ABSENT, AND THAT IS THE FIX.
+    // This returned a flat null with a comment saying "no curve on this line",
+    // which was true while the only hooked Portal had no bond tick anywhere on
+    // chain. The bonded Portal records `tickBond` per launch and its hook
+    // latches on it, so a null here printed "Unavailable" over a milestone the
+    // chain knows - which is what the page was doing.
+    //
+    // `launch[2]` is the milestone in the normalised ten-field shape, and it is
+    // 0 for the older hooked line, which has none. Zero is not a legal bond
+    // tick here: `ArgusV4HookedPortal:1244` refuses a launch whose bond tick
+    // equals its start tick, so `tickBond === tickStart` is exactly the "no
+    // milestone" case and is reported as null rather than as 0%.
+    //
+    // The expression is character-for-character the one lib/board.ts uses, so
+    // this page and the board card cannot disagree about the same token. It is
+    // direction-agnostic for the same reason: the Portal refuses a launch whose
+    // ticks are not ordered the way the token's side implies, so numerator and
+    // denominator carry the same sign either way.
+    const tickStartV4 = launch[1] as number;
+    const tickBondV4 = launch[2] as number;
+    const tickNowV4 = slotR.result[1] as number;
+    const boardingV4 =
+      tickBondV4 === tickStartV4
+        ? null
+        : Math.max(
+            0,
+            Math.min(
+              10_000,
+              Math.round(((tickNowV4 - tickStartV4) / (tickBondV4 - tickStartV4)) * 10_000)
+            )
+          );
+
     return {
       ...base,
-      // No curve on this line, so there is no progress along one. Null rather
-      // than a number, and the card prints "No bonding curve".
-      boardingBps: null,
+      boardingBps: boardingV4,
       poolRead: {
         kind: "ok",
         // The singleton, because that IS where this pool lives. A caller that
