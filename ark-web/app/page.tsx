@@ -253,7 +253,7 @@ function taxSplitSpoken(split: BoardEntry["taxSplitBps"]): string {
   if (!split) return "";
   const rows = taxSplitRows(split);
   if (rows.length === 0) return "";
-  return `Split: ${rows.map((r) => `${r.value} ${r.label.toLowerCase()}`).join(", ")}.`;
+  return `Where the tax goes: ${rows.map((r) => `${r.value} ${r.label.toLowerCase()}`).join(", ")}.`;
 }
 
 /// The tax rates, with where they go on hover.
@@ -324,6 +324,14 @@ function TaxWithSplit({
             align === "right" ? "right-0" : "left-0",
           ].join(" ")}
         >
+          {/* A CAPTION, because a bare "100%" beside a "1%/1%" badge is
+              ambiguous in exactly the direction that matters: it could be read
+              as the creator taking 100% of a trade. Four words remove the
+              reading, and they cost one line in a panel that is otherwise two
+              or three. */}
+          <span className="mb-1 block border-b border-line pb-1 text-[9px] uppercase tracking-[0.08em] text-muted">
+            Where the tax goes
+          </span>
           {taxSplitRows(split).map((r) => (
             <span key={r.label} className="flex justify-between gap-3 text-[10px] leading-[1.7]">
               <span className="font-normal text-muted">{r.label}</span>

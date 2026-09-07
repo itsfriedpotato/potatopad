@@ -810,14 +810,33 @@ export function pickKing(entries: BoardEntry[]): KingToken | null {
 /// dividend or a burn. "Creator 2.97%, Argus 0.03%" spends the card's smallest
 /// surface on a platform fee two orders of magnitude below everything near it.
 ///
-/// So the shares here are `creatorBps`, `dividendBps` and `burnBps` applied to
-/// the whole tax - which is exactly the split the create form collects and
-/// enforces to sum to 10,000 - and the Argus fee is not a row. It is not hidden
-/// either: it is a Portal immutable, stated on /create where the decision is
-/// made and in the docs.
+/// So the shares here are `creatorBps`, `dividendBps` and `burnBps` - exactly
+/// the split the create form collects and enforces to sum to 10,000 - and the
+/// Argus fee is not a row. It is not hidden either: it is a Portal immutable,
+/// stated on /create where the decision is made and in the docs.
+///
+/// 🔴 THESE ARE SHARES OF THE TAX, NOT OF A TRADE, AND THEY USED TO BE THE
+/// OTHER THING. This function multiplied each allocation by the tax rate, so a
+/// token taking 1% and sending all of it to its creator reported `creator: 100`
+/// and the card rendered "Creator 1%". Every number in that sentence is
+/// arithmetically true and the panel still read wrong: beside a "1%/1%" tax
+/// badge, "Creator 1%" invites the reading that the creator's share is one
+/// percent OF THE TAX, when it is the whole of it. A 1% tax split evenly
+/// between dividends and burn was worse - it printed "0.50%" twice, two numbers
+/// that look like small independent fees rather than the two halves they are.
+///
+/// The rate already sits next to the panel, in the badge that opens it. So the
+/// panel's job is the SPLIT, and a split is a proportion: "Creator 100%",
+/// "Dividends 50%, Burn 50%". Multiplying back out to trade percentages
+/// answered a question the badge had already answered, and lost the proportion
+/// doing it.
+///
+/// `taxBps` is still taken and still gates the result, because a split with no
+/// rate beside it is not renderable - the panel is only ever opened from the
+/// badge - but it no longer scales the shares.
 ///
 /// Returns null unless every part was read. A partial split would render as a
-/// breakdown that does not add up to the rate printed beside it.
+/// breakdown that does not add up.
 export function taxSplit(
   taxBps: number | null,
   creatorBps: number | null,
@@ -827,9 +846,5 @@ export function taxSplit(
   if (taxBps === null || creatorBps === null || dividendBps === null || burnBps === null) {
     return null;
   }
-  return {
-    creator: (taxBps * creatorBps) / 10_000,
-    dividends: (taxBps * dividendBps) / 10_000,
-    burn: (taxBps * burnBps) / 10_000,
-  };
+  return {creator: creatorBps, dividends: dividendBps, burn: burnBps};
 }

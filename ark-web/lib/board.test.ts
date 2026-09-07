@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
-import {launchStage, pickKing, type BoardEntry} from "./board";
+import {launchStage, pickKing, taxSplit, type BoardEntry} from "./board";
 
 describe("which stage of the curve a launch is on", () => {
   it("calls a token below the bond tick boarding", () => {
@@ -155,5 +155,42 @@ describe("pickKing", () => {
 
   it("has no king on an empty board", () => {
     assert.equal(pickKing([]), null);
+  });
+});
+
+describe("taxSplit", () => {
+  // 🔴 THE PANEL REPORTS SHARES OF THE TAX, NOT SHARES OF A TRADE, and
+  // this test exists because the change between those two is INVISIBLE to every
+  // other test in this file. It shipped once as the other thing and nothing
+  // went red.
+  it("reports the creator's whole-tax share as 100%, not as the tax rate", () => {
+    // The live shape of gARC: a 1% tax, all of it to the creator. The old
+    // arithmetic multiplied through and returned 100 bps, which the card
+    // rendered as "Creator 1%" - true of a trade, and read by everyone as the
+    // creator taking one percent OF THE TAX.
+    assert.deepEqual(taxSplit(100, 10_000, 0, 0), {creator: 10_000, dividends: 0, burn: 0});
+  });
+
+  it("splits a tax evenly as 50/50, which is the reading the old numbers lost", () => {
+    // The live shape of ARK: 1% tax, half to dividends and half to burn. This
+    // used to print "0.50%" twice - two figures that read as small independent
+    // fees rather than as the two halves of one tax.
+    assert.deepEqual(taxSplit(100, 0, 5_000, 5_000), {creator: 0, dividends: 5_000, burn: 5_000});
+  });
+
+  it("does not scale with the rate, so the same split reads the same at any tax", () => {
+    // The whole point: the badge beside the panel already states the rate, so
+    // the panel must answer a different question. A 1% token and a 10% token
+    // that both send everything to their creator have the SAME split.
+    assert.deepEqual(taxSplit(100, 10_000, 0, 0), taxSplit(1_000, 10_000, 0, 0));
+  });
+
+  it("returns null when any part is unread, rather than a breakdown that lies", () => {
+    // A partial split renders as a breakdown that does not add up. Null is the
+    // honest state and the panel simply does not open.
+    assert.equal(taxSplit(100, null, 0, 0), null);
+    assert.equal(taxSplit(null, 10_000, 0, 0), null);
+    assert.equal(taxSplit(100, 10_000, null, 0), null);
+    assert.equal(taxSplit(100, 10_000, 0, null), null);
   });
 });
