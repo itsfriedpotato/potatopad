@@ -271,17 +271,26 @@ check is the hash the deploy prints against the one in `DEPLOYED.md`.**
 If you pass it anyway, **the address is not checkable by eye and a wrong one is
 not a failed deploy — it is a Portal permanently wired to somebody else's code on
 its most dangerous path.** Measured before the script checked it: the full 73-test
-deploy rehearsal ran green against
+deploy rehearsal ran **green** against
 `--libraries src/libraries/ArgusV4DevBuy.sol:ArgusV4DevBuy:0x00000000000000000000000000000000DeaDBeef`.
 
-The script now refuses this, in the **preflight**, before anything is deployed:
+The script now refuses it in the **preflight**, before anything is deployed, and
+the two ways to be wrong say different things. A codeless address:
+
+```
+the ArgusV4DevBuy library address has no code
+```
+
+and an address that holds *somebody else's* code — which is the one a
+`code.length` check would wave through, and the dangerous one:
 
 ```
 the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy
 ```
 
-That check hashes the code at the linked address against the library this tree
-compiles, so a *wrong-but-real* contract is refused as well as a codeless one.
+Both were measured on a fork: the rehearsal goes from 73 green to **68 of 73**
+either way, four of the five reds being this refusal. The check hashes the code
+at the linked address against the library this tree compiles.
 What it cannot do is read the address back out of the deployed Portal's runtime;
 it checks the address the **script** is linked against, and the two are the same
 only because `forge` resolves every link reference in one build from one map.
