@@ -39,6 +39,7 @@ import type {Address} from "viem";
 import {BLOCK_SECONDS, SWAP_TOPIC} from "@/lib/candles";
 import type {BoardEntry} from "@/lib/board";
 import {decodePage} from "@/lib/padStats";
+import {ARC_V4, decodeSwapLog, readSwapLegs, swapLogFilter} from "@/lib/v4";
 import {rpcUrl} from "@/lib/rpc";
 
 /// The same 9,000-block grid as lib/padStats.ts and the candles and trades
@@ -134,6 +135,9 @@ type RawLog = {
   data: string;
   blockNumber: string;
   blockTimestamp?: string;
+  /// v4 only. The pool is a TOPIC rather than the emitting address there, so
+  /// this is what tells one pool's swaps from another's in a shared answer.
+  topics?: string[];
 };
 
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
@@ -196,16 +200,82 @@ export function newestTrades(
   return out;
 }
 
-/// Order two board rows by how recently each was bought, newest first.
+/// WHICH VENUE A ROW'S TRADES LIVE ON, as one string.
+///
+/// THE WALK AND THE PAGE MUST AGREE ON THIS OR THE FEATURE SILENTLY INVERTS, so
+/// it is derived here once rather than written out at each call site - the same
+/// discipline, and the same reason, as `launchStage` in lib/board.ts.
+///
+/// A v3 launch is keyed by its own pool address, which is what the logs are
+/// addressed to. A v4 launch has NO POOL CONTRACT - every one of them emits from
+/// the single PoolManager, and `pool` on the row is the zero address - so the
+/// pool id is the only thing that tells them apart. Keying those by `pool` would
+/// collapse every hooked launch on the board onto one entry, and the symptom
+/// would be several tokens all quoting whichever of them traded last.
+export function venueKey(e: {pool: string; poolId: string | null}): string {
+  return (e.poolId ?? e.pool).toLowerCase();
+}
+
+/// The newest trade per pool out of one page of v4 logs.
+///
+/// PURE AND EXPORTED for the same reason `newestTrades` is: the orientation is
+/// where this goes silently wrong, and a chain read cannot exercise it.
+///
+/// BUCKETED BY TOPIC, NOT BY ADDRESS, which is the whole difference from the v3
+/// path. Every log in this answer comes from the same PoolManager, so
+/// `log.address` identifies nothing; `decodeSwapLog` lifts the pool id out of
+/// topics[1] and that is the key.
+///
+/// `readSwapLegs` owns the sign convention rather than this function reading the
+/// words itself. v4 signs from the POOL's perspective - negative is leaving the
+/// pool - and lib/v4.ts carries a test against a real Arc log for it because a
+/// hand-decode of that same log had it backwards. A zero quote leg is skipped,
+/// matching the v3 rule: a swap that moved no dollars is the pool's own internal
+/// move, not a trade.
+export function newestV4Trades(
+  logs: RawLog[],
+  tokenIsToken0: (poolId: string) => boolean | undefined
+): Map<string, LastTrade> {
+  const out = new Map<string, LastTrade>();
+  for (const lg of logs) {
+    const d = decodeSwapLog(lg);
+    if (!d) continue;
+    const key = d.poolId.toLowerCase();
+    // A pool the caller did not ask about is DROPPED rather than counted. The
+    // topic filter already narrows this, but topic0 is unauthenticated and the
+    // filter is only as good as the request; this is that filter restated over
+    // the answer, exactly as decodePage does for the v3 side.
+    const side = tokenIsToken0(key);
+    if (side === undefined) continue;
+    if (readSwapLegs(d.amount0, d.amount1, side).quoteAmount === 0n) continue;
+    const block = Number(BigInt(lg.blockNumber));
+    const held = out.get(key);
+    if (!held || block >= held.block) {
+      out.set(key, {
+        block,
+        tsSec: lg.blockTimestamp ? Number(BigInt(lg.blockTimestamp)) : null,
+      });
+    }
+  }
+  return out;
+}
+
+/// Order two board rows by how recently each was TRADED, newest first.
+///
+/// The wording matters and used to be wrong here. This file once ranked buys
+/// only; it ranks every trade now - `newestTrades` skips a swap whose quote leg
+/// is zero and keeps the rest - and this comment was the last place still saying
+/// "bought", which is how a reader ends up concluding the filter is the thing
+/// that drifted rather than the prose.
 ///
 /// PURE AND EXPORTED because it is the half of this feature a chain read cannot
-/// exercise: the comparator has to put a token nobody has bought LAST rather
+/// exercise: the comparator has to put a token that has not traded LAST rather
 /// than first, and a null block sorted naively does exactly the wrong thing -
 /// read as a zero it lands at the back by luck, and subtracted against a number
 /// it yields NaN and leaves the array in whatever order the engine's sort
 /// happened to touch it in.
 ///
-/// A null is "no buy inside the lookback", never "never traded": this walk did
+/// A null is "no trade inside the lookback", never "never traded": this walk did
 /// not look further back, so it has no opinion about earlier. It sorts last
 /// because a board ordered by recency has to end somewhere.
 ///
@@ -250,9 +320,12 @@ export function formatAge(tsSec: number, nowSec: number): string {
 
 /// The board's last-buy reading, or the fact that there is not one.
 export type LastTrades = {
-  /// Keyed by POOL, lowercased. A pool absent from the map had no buy inside
-  /// the lookback; it is not a claim that the token has never traded.
-  byPool: Map<string, LastTrade>;
+  /// Keyed by VENUE, lowercased - see `venueKey`. A v3 launch keys on its pool
+  /// address and a v4 launch on its pool id, because every v4 launch shares one
+  /// PoolManager and keying those by address would collapse them onto a single
+  /// entry. A venue absent from the map had no trade inside the lookback; it is
+  /// not a claim that the token has never traded.
+  byVenue: Map<string, LastTrade>;
   /// The head block's timestamp, so ages are measured against the chain rather
   /// than against whatever the render server thinks the time is.
   nowSec: number;
@@ -284,17 +357,40 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
   /// sorting the two addresses agrees today and stops agreeing the day the quote
   /// asset moves, and the failure is silent: the token leg would be read as the
   /// dollar leg and every buy would classify as a sell.
-  const orientation = new Map<string, boolean>();
+  /// TWO ORIENTATION MAPS, AND THEY ARE INVERSES OF EACH OTHER ON PURPOSE.
+  /// `decodePage` on the v3 side wants to know whether USDC is token0;
+  /// `readSwapLegs` on the v4 side wants to know whether the TOKEN is. Storing
+  /// one and negating it at the far call site is exactly how the two paths would
+  /// end up disagreeing, and neither failure throws: each simply reads the token
+  /// leg as the dollar leg and back again.
+  const usdcIsToken0 = new Map<string, boolean>();
+  const tokenIsToken0 = new Map<string, boolean>();
+  /// v3 only: the pool contract the logs are addressed to.
   const address = new Map<string, Address>();
+  /// v4 only: the pool id that identifies the row inside the PoolManager's logs.
+  const poolIds = new Map<string, `0x${string}`>();
+
   for (const e of entries) {
-    // A launch whose pool came back as the zero address is not a pool. Asking an
-    // endpoint for logs at 0x0 gets the whole request refused rather than an
-    // empty answer, which would null this reading for every other token too -
-    // the same filter lib/padStats.ts applies before its own walk.
+    const key = venueKey(e);
+    if (e.poolId) {
+      // HOOKED. There is no pool contract to address logs to - `e.pool` is the
+      // zero address by construction - so this row is reached by topic on the
+      // PoolManager instead. Skipping it, which is what this function used to do
+      // by falling through the zero-address guard below, is what made every v4
+      // launch report "no trade" however much it was trading.
+      poolIds.set(key, e.poolId);
+      tokenIsToken0.set(key, e.tokenIsToken0);
+      continue;
+    }
+    // A hookless launch whose pool came back as the zero address is not a pool.
+    // Asking an endpoint for logs at 0x0 gets the whole request refused rather
+    // than an empty answer, which would null this reading for every other token
+    // too - the same filter lib/padStats.ts applies before its own walk. It is
+    // reached only when `poolId` is null, so it no longer swallows the v4 rows
+    // it was never meant to judge.
     if (/^0x0{40}$/i.test(e.pool)) continue;
-    const pool = e.pool.toLowerCase();
-    orientation.set(pool, !e.tokenIsToken0);
-    address.set(pool, e.pool);
+    usdcIsToken0.set(key, !e.tokenIsToken0);
+    address.set(key, e.pool);
   }
 
   let head: {block: bigint; tsSec: number};
@@ -308,10 +404,10 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
     return null;
   }
 
-  const byPool = new Map<string, LastTrade>();
+  const byVenue = new Map<string, LastTrade>();
   // No pools to ask is not a failure. An empty board is an empty answer, and the
   // head read above is what makes even that carry a real `nowSec`.
-  let pending = [...orientation.keys()];
+  let pending = [...usdcIsToken0.keys(), ...poolIds.keys()];
 
   const topPage = head.block / PAGE_BLOCKS;
   for (let i = 0; i < MAX_PAGES && pending.length > 0; i++) {
@@ -328,22 +424,52 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
 
     const missing = pending.filter((p) => !cacheGet(`${p}:${page}`));
     if (missing.length > 0) {
-      let logs: RawLog[];
+      // TWO REQUESTS AT MOST, AND ONLY THE ONES THAT HAVE WORK. The two venues
+      // cannot share a filter: a v3 swap is emitted BY the pool and found by
+      // address, a v4 swap is emitted by the one PoolManager and found by topic,
+      // and the two events do not even share a topic0. So a board of only
+      // hookless launches still costs exactly one request per page, as before,
+      // and a mixed board costs two. Both are addressed to every unanswered pool
+      // of their kind at once, so neither grows with the number of tokens.
+      const missingV3 = missing.filter((p) => address.has(p));
+      const missingV4 = missing.filter((p) => poolIds.has(p));
+      const found = new Map<string, LastTrade>();
       try {
-        logs = await rpc<RawLog[]>("eth_getLogs", [
-          {
-            fromBlock: hex(lo),
-            toBlock: hex(hi),
-            // Every pool still unanswered in ONE request, so the cost is set by
-            // how far back this has to look and not by how many tokens exist.
-            address: missing.map((p) => address.get(p) ?? p),
-            topics: [SWAP_TOPIC],
-          },
-        ]);
+        if (missingV3.length > 0) {
+          const logs = await rpc<RawLog[]>("eth_getLogs", [
+            {
+              fromBlock: hex(lo),
+              toBlock: hex(hi),
+              address: missingV3.map((p) => address.get(p) ?? p),
+              topics: [SWAP_TOPIC],
+            },
+          ]);
+          for (const [k, v] of newestTrades(decodePage(logs, (pool) => usdcIsToken0.get(pool)))) {
+            found.set(k, v);
+          }
+        }
+        if (missingV4.length > 0) {
+          // `swapLogFilter` builds this, rather than the topic being written out
+          // here. The topic0 is a constant of somebody else's contract and the
+          // two Portal lines have already diverged once on an event signature -
+          // `TokenCreated` carries `bytes32 poolId` on the hooked line where the
+          // older one carries `address pool` - which produced zero matches and
+          // no error at all. One place owns each topic, and it has a test
+          // against a real Arc log.
+          const logs = await rpc<RawLog[]>("eth_getLogs", [
+            swapLogFilter(
+              missingV4.map((p) => poolIds.get(p)!),
+              lo,
+              hi
+            ),
+          ]);
+          for (const [k, v] of newestV4Trades(logs, (id) => tokenIsToken0.get(id))) {
+            found.set(k, v);
+          }
+        }
       } catch {
         return null;
       }
-      const found = newestTrades(decodePage(logs, (pool) => orientation.get(pool)));
       const sealed = hiGrid + REORG_MARGIN <= head.block;
       // EVERY pool asked about gets an entry, including the ones with no logs.
       // Caching only the pools that traded would re-fetch a quiet pool's page on
@@ -356,14 +482,14 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
     const stillPending: string[] = [];
     for (const p of pending) {
       const entry = cacheGet(`${p}:${page}`);
-      if (entry?.buy) byPool.set(p, entry.buy);
+      if (entry?.buy) byVenue.set(p, entry.buy);
       else stillPending.push(p);
     }
     pending = stillPending;
   }
 
   return {
-    byPool,
+    byVenue,
     nowSec: head.tsSec,
     nowBlock: Number(head.block),
     lookbackLabel: LOOKBACK_LABEL,

@@ -3,7 +3,7 @@ import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
 import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
-import {lastTradeLabel, readLastTrades, type LastTrades} from "@/lib/lastTrade";
+import {lastTradeLabel, readLastTrades, venueKey, type LastTrades} from "@/lib/lastTrade";
 import {boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {hasRenderableLogo, logoMonogram, logoTint} from "@/lib/logo";
@@ -595,7 +595,7 @@ const toRow = (t: BoardEntry, i: number, buys: LastTrades | null): BoardRow => (
   boardingBps: t.boardingBps ?? 0,
   graduated: t.graduated,
   order: i,
-  lastTradeBlock: buys?.byPool.get(t.pool.toLowerCase())?.block ?? null,
+  lastTradeBlock: buys?.byVenue.get(venueKey(t))?.block ?? null,
 });
 
 /// The board had no metadata of its own, so its tab read plainly "Argus" while
@@ -631,7 +631,7 @@ export default async function BoardPage() {
   // way to the control that would otherwise silently reorder.
   const buys = entries.length > 0 ? await readLastTrades(entries) : null;
   const tradeText = (t: BoardEntry): string | null =>
-    buys === null ? null : lastTradeLabel(buys.byPool.get(t.pool.toLowerCase()), buys);
+    buys === null ? null : lastTradeLabel(buys.byVenue.get(venueKey(t)), buys);
 
   // Creation dates, for the age in each card's corner. Beside the last-trade
   // walk rather than inside it: different event, different contract, and this

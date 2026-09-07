@@ -18,7 +18,16 @@ import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
 import {decodePage} from "./padStats";
-import {LOOKBACK_LABEL, byLastTrade, formatAge, lastTradeLabel, newestTrades} from "./lastTrade";
+import {
+  LOOKBACK_LABEL,
+  byLastTrade,
+  formatAge,
+  lastTradeLabel,
+  newestTrades,
+  newestV4Trades,
+  venueKey,
+} from "./lastTrade";
+import {V4_SWAP_TOPIC} from "./v4";
 
 const POOL = "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
 const OTHER = "0x0069cb6f70e2f848405f4483f232274c720ce6f9";
@@ -217,5 +226,102 @@ describe("the sentence for a token with no trade", () => {
     // word "about" is what separates it from a figure read off the chain.
     const said = lastTradeLabel({block: 0x1204600 - 0x9b, tsSec: null}, at);
     assert.equal(said, "Last trade about 1m ago");
+  });
+});
+
+/// The v4 half, which is a different chain fact reached a different way: one
+/// shared PoolManager, the pool as a TOPIC rather than as the emitting address,
+/// and amounts signed from the pool's perspective.
+///
+/// The log below is REAL, lifted verbatim from lib/v4.test.ts rather than
+/// authored here, and that is the only reason these assertions mean anything: a
+/// fixture I encoded myself would prove the decoder inverts my own encoder and
+/// nothing else. Its `amount0` is negative - token0 leaving the pool - and its
+/// pool id sits in topics[1].
+const V4_POOL = "0x29d552bac6b992aff0da540b1d5241d9fc5d597801d3ffd4967631fe7a4c6132";
+
+const V4_LOG = {
+  address: "0x8366a39cc670b4001a1121b8f6a443a643e40951",
+  blockNumber: "0x1204565",
+  blockTimestamp: "0x6a98fa8b", // 1788410507
+  topics: [
+    V4_SWAP_TOPIC,
+    V4_POOL,
+    "0x00000000000000000000000038a006cc0c8c9eb4669280145e40cade99e1b3db",
+  ],
+  data:
+    "0x" +
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff5da572" +
+    "00000000000000000000000000000000000000000000019206b4fe2457854277" +
+    "0000000000000000000000000000000001b3ad907059c98fccc4b1eca2ae81d5" +
+    "000000000000000000000000000000000000000000000000009e7253cbcaad20" +
+    "0000000000000000000000000000000000000000000000000000000000053d42" +
+    "00000000000000000000000000000000000000000000000000000000000249f0",
+};
+
+describe("which venue a row's trades live on", () => {
+  it("keys a hookless launch on its pool address", () => {
+    assert.equal(
+      venueKey({pool: "0x6A3BACAA6493734C1AC221EBF42CF530A96C1E02", poolId: null}),
+      "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"
+    );
+  });
+
+  it("keys a hooked launch on its pool id, never on its zero pool", () => {
+    // THE TRAP. Every v4 launch carries the same zero pool by construction, so
+    // keying on `pool` would collapse the whole hooked line onto one entry and
+    // each of those tokens would quote whichever of them traded last. Asserted
+    // as two DIFFERENT keys for two launches that share a pool address.
+    const a = venueKey({pool: "0x0000000000000000000000000000000000000000", poolId: V4_POOL});
+    const b = venueKey({
+      pool: "0x0000000000000000000000000000000000000000",
+      poolId: "0x11d552bac6b992aff0da540b1d5241d9fc5d597801d3ffd4967631fe7a4c6132",
+    });
+    assert.notEqual(a, b);
+    assert.equal(a, V4_POOL);
+  });
+});
+
+describe("picking the newest v4 trade out of a page", () => {
+  // token0 is the one leaving the pool in this log, so `tokenIsToken0: true`
+  // makes it a buy and either way the quote leg is non-zero, which is all this
+  // function needs to count it as a trade.
+  const tokenIsToken0 = (id: string) => (id === V4_POOL ? true : undefined);
+
+  it("finds the trade and carries the log's own timestamp", () => {
+    const found = newestV4Trades([V4_LOG], tokenIsToken0);
+    assert.deepEqual(found.get(V4_POOL), {block: 0x1204565, tsSec: 1788410507});
+  });
+
+  it("buckets by TOPIC, so two pools sharing the PoolManager do not merge", () => {
+    // The v3 path buckets on `log.address` and every log here carries the same
+    // one. If this bucketed the same way, the second pool's trade would
+    // overwrite the first's and one of the two would vanish.
+    const other = "0x11d552bac6b992aff0da540b1d5241d9fc5d597801d3ffd4967631fe7a4c6132";
+    const second = {...V4_LOG, blockNumber: "0x1204999", topics: [V4_SWAP_TOPIC, other, V4_LOG.topics[2]]};
+    const found = newestV4Trades([V4_LOG, second], (id) =>
+      id === V4_POOL || id === other ? true : undefined
+    );
+    assert.equal(found.size, 2);
+    assert.equal(found.get(V4_POOL)?.block, 0x1204565);
+    assert.equal(found.get(other)?.block, 0x1204999);
+  });
+
+  it("drops a pool the caller did not ask about", () => {
+    // topic0 is unauthenticated and the filter is only as good as the request,
+    // so the answer is filtered again. A stranger's pool must not become
+    // somebody's last trade.
+    assert.equal(newestV4Trades([V4_LOG], () => undefined).size, 0);
+  });
+
+  it("ignores a log that is not a v4 Swap", () => {
+    const notSwap = {...V4_LOG, topics: ["0xdeadbeef", V4_POOL]};
+    assert.equal(newestV4Trades([notSwap], tokenIsToken0).size, 0);
+  });
+
+  it("keeps the highest block when a pool traded more than once", () => {
+    const later = {...V4_LOG, blockNumber: "0x1204999", blockTimestamp: "0x6a98fd00"};
+    const found = newestV4Trades([later, V4_LOG], tokenIsToken0);
+    assert.equal(found.get(V4_POOL)?.block, 0x1204999);
   });
 });

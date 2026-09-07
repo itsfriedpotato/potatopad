@@ -250,12 +250,26 @@ export const V4_INITIALIZE_TOPIC =
 /// Arc caps `eth_getLogs` at 10,000 blocks on the REQUEST and refuses the whole
 /// call rather than truncating, so callers must page. `BLOCK_SECONDS` on Arc is
 /// 0.506, measured, so 10,000 blocks is about 84 minutes of chain.
-export function swapLogFilter(poolIdHex: Hex, fromBlock: bigint, toBlock: bigint) {
+/// ONE ID OR MANY. A topic slot holding an ARRAY is an OR across those values,
+/// so several pools can be asked for in a single request - which is what lets a
+/// caller sweeping the whole board pay one request per page rather than one per
+/// pool. A single id still behaves exactly as it did; the array is an addition,
+/// not a change.
+///
+/// Every pool in one request is only safe because the id comes back in the log:
+/// `decodeSwapLog` reads `topics[1]`, so the answers can be bucketed by pool
+/// afterwards. A filter that could not be un-mixed would be worse than several
+/// requests, not better.
+export function swapLogFilter(
+    poolIdHex: Hex | readonly Hex[],
+    fromBlock: bigint,
+    toBlock: bigint,
+) {
     return {
         fromBlock: `0x${fromBlock.toString(16)}` as Hex,
         toBlock: `0x${toBlock.toString(16)}` as Hex,
         address: ARC_V4.poolManager,
-        topics: [V4_SWAP_TOPIC, poolIdHex] as [Hex, Hex],
+        topics: [V4_SWAP_TOPIC, poolIdHex] as [Hex, Hex | readonly Hex[]],
     };
 }
 
