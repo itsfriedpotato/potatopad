@@ -132,7 +132,7 @@ export async function scanHolderCandidates(rpc, token, fromBlock, toBlock, onPag
  */
 export async function readOwed(rpc, {kind, tracker, rewardMode, payoutDecimals}, addresses, {concurrency = 1} = {}) {
   const L = line(kind);
-  const sel = kind === "v4" ? SEL.withdrawableOf : SEL.withdrawableDividendOf;
+  const sel = L.owedSel;
   const out = [];
   for (let i = 0; i < addresses.length; i += concurrency) {
     const slice = addresses.slice(i, i + concurrency);
