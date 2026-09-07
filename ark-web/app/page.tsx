@@ -453,11 +453,23 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
               until the tax moved up beside the ticker; on its own line it is
               the last thing on the card, which is the right weight for the
               least important thing on it. */}
-          {age && (
-            <p className="mt-3 text-right text-[10px] tabular-nums leading-none text-muted">
-              {age}
-            </p>
-          )}
+          {/* 🔴 THE ROW IS ALWAYS THERE; ONLY ITS TEXT IS CONDITIONAL. It
+              used to be omitted entirely when the age was unknown, which made
+              that card SHORTER than every other card in the row - so a token
+              whose launch block could not be read did not look undated, it
+              looked like a broken layout. That is exactly what happened when the
+              hooked line's `TokenCreated` topic was not in the filter: one card
+              in three lost its last line and the grid stopped lining up.
+
+              An empty paragraph holds the same height, so an unreadable date
+              costs a missing figure and nothing else. `&nbsp;` rather than "" -
+              an empty text node collapses to zero height. */}
+          <p
+            className="mt-3 text-right text-[10px] tabular-nums leading-none text-muted"
+            aria-hidden={age ? undefined : true}
+          >
+            {age ?? " "}
+          </p>
 
           {/* WHY THIS IS ON THE CARD AT ALL. The board can be ordered by last
               buy and opens that way; a sort whose value appears nowhere is a

@@ -40,8 +40,26 @@ const CONCURRENCY = 3;
 /// 18,819,901, topics[1] the ARGUS token, topics[2] its creator, and the data
 /// carrying "Argus", "ARGUS" and the pool. That block is also exactly what a
 /// binary search on eth_getCode for the token returns, from two directions.
-const TOKEN_CREATED_TOPIC =
-  "0x875522b092d9e19a1de359e4bd218090d582fa521c9733889acf1a5ff1941255";
+///
+/// 🔴 TWO TOPICS, BECAUSE THE EVENT CHANGED SHAPE WITH THE LINE. The
+/// hooked Portal's `TokenCreated` carries a `bytes32 poolId` where the older
+/// one carries an `address pool` - v4 has no pool contract to name - and it
+/// gained a `description`. Different parameter types are a different signature
+/// and therefore a different topic0, so a filter holding only the old one
+/// matches none of the new line's launches.
+///
+/// The symptom was not an error. `eth_getLogs` returned fewer rows, every
+/// hooked token came back undated, and the card simply omitted its age line -
+/// which made it SHORTER than its neighbours. A row of cards that would not
+/// line up was the only thing on screen saying anything was wrong.
+///
+/// Both are computed from the compiled ABIs rather than transcribed:
+///   ArgusPortal          TokenCreated(address,address,string,string,address,string,string,string,string)
+///   ArgusV4HookedPortal  TokenCreated(address,address,string,string,bytes32,string,string,string,string)
+const TOKEN_CREATED_TOPICS = [
+  "0x875522b092d9e19a1de359e4bd218090d582fa521c9733889acf1a5ff1941255",
+  "0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a",
+];
 /// Arc mines about one block every 0.506s. Only used when a log arrives without
 /// its own timestamp, which neither known Arc endpoint does.
 const BLOCK_SECONDS = 0.506;
@@ -115,7 +133,7 @@ export async function readLaunchDates(): Promise<Map<string, Created>> {
             fromBlock: "0x" + lo.toString(16),
             toBlock: "0x" + (hi > head ? head : hi).toString(16),
             address: portals,
-            topics: [TOKEN_CREATED_TOPIC],
+            topics: [TOKEN_CREATED_TOPICS],
           },
         ]);
         for (const lg of logs) {
