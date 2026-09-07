@@ -338,7 +338,12 @@ async function readBoardWith(
   type Pending = {
     address: Address;
     tickStart: number;
-    tickBond: number;
+    /// NULL on a line with no bonding curve. Not zero: zero is a real tick, and
+    /// the boarding percentage below is computed whenever `tickBond` differs
+    /// from `tickStart` - so a placeholder zero against a start of -405,400
+    /// produces a confident percentage for a token that has no curve to be a
+    /// percentage of.
+    tickBond: number | null;
     tokenIsToken0: boolean;
     bonded: boolean;
     pool: Address;
@@ -394,9 +399,13 @@ async function readBoardWith(
       pending.push({
         address,
         tickStart,
-        // No bonding on this line: there is no bond tick and nothing graduates.
-        // Said rather than left as a zero inherited from the other shape.
-        tickBond: 0,
+        // 🔴 NULL, NOT ZERO, AND THE DIFFERENCE IS VISIBLE ON THE CARD.
+        // This line has no bonding curve at all. A zero here is not inert: the
+        // percentage below fires whenever `tickBond !== tickStart`, so 0 against
+        // a start of -405,400 rendered JOAN as "Boarding 1%" - a progress bar
+        // towards an event that cannot happen. Null routes it to `launchStage`'s
+        // "unknown", which the card and the table already print as a dash.
+        tickBond: null,
         tokenIsToken0,
         bonded: false,
         // 🔴 v4 HAS NO POOL CONTRACT. The price lives in the singleton and
@@ -495,7 +504,7 @@ async function readBoardWith(
     // Clamped at both ends. 10000 therefore means genuinely at or past the bond
     // tick, which is what lets a caller tell "ready" from "nearly".
     let boardingBps: number | null = null;
-    if (p.tickBond !== p.tickStart) {
+    if (p.tickBond !== null && p.tickBond !== p.tickStart) {
       boardingBps = Math.max(
         0,
         Math.min(

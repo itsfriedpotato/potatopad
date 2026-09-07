@@ -335,12 +335,21 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
   // rather than from rounding the percentage: 99.6 rounds to 100 and then reads
   // as done on a token whose flag is still false, the state $ARCASH was in while
   // the Portal's own bondable() said no.
+  //
+  // 🔴 "unknown" IS ITS OWN BRANCH, and leaving it out is how this card
+  // announced "Boarding, 0%" for a token with no bonding curve at all. The v4
+  // hooked line does not bond: there is no bond tick, `boardingBps` is null
+  // rather than zero, and a progress reading of any kind is a claim about an
+  // event that cannot happen. The table beside it already prints a dash for
+  // this; the card now says the same thing in words.
   const spoken =
     stage === "bonded"
       ? "Left the curve"
       : stage === "bondable"
         ? "Ready to bond"
-        : `Boarding, ${boardingLabel(bps).spoken}`;
+        : stage === "unknown"
+          ? "No bonding curve"
+          : `Boarding, ${boardingLabel(bps).spoken}`;
 
   return (
     // The whole card is one link, per the design system: a board of cards that
