@@ -21,7 +21,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {describe, it} from "node:test";
+import {afterEach, describe, it} from "node:test";
 import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
@@ -83,6 +83,283 @@ function require_topics() {
 }
 const aWord = (a) => a.slice(2).toLowerCase().padStart(64, "0");
 const ret = (...words) => "0x" + words.join("");
+
+// ------------------------------------------- artifact-derived test doubles --
+
+/**
+ * 🔴 EVERY RPC FAKE IN THIS FILE IS BOUND TO A COMPILED ARTIFACT, AND THE REASON
+ * IS A DEFECT THAT SURVIVED FOUR TESTS, ONE MUTANT AND ONE HUMAN REVIEW.
+ *
+ * `inspectCreatorRoute` probed `rewardMode()` on a reward tracker.
+ * `ArgusV4RewardTracker` declares `mode()` and has no `rewardMode()`. On chain
+ * that probe REVERTS, and the keeper read the revert as "this creator is not a
+ * tracker" - the branch that does NOT refuse - so the guard could never fire on
+ * a real tracker. The suite passed the whole time because the hand-written fake
+ * answered `rewardMode()` on the creator address. A fake that answers a selector
+ * its subject does not have is not a weak test; it is a FALSE WITNESS.
+ *
+ * WHY THIS CLASS EXISTS IN JAVASCRIPT AND NOT IN SOLIDITY. A census of both
+ * trees found 206 Solidity doubles on the mainline and 219 on the hooked line
+ * with ZERO accidental divergences, because a Solidity double reaches production
+ * through a DECLARED INTERFACE and that same interface constrains the real
+ * contract. A double cannot answer what the real contract lacks unless the
+ * interface is wrong first. There is no compiler and no interface between these
+ * fakes and `lib/*.mjs`. That absence is the entire defect class, so the
+ * artifact is imported to play the part the interface plays over there.
+ *
+ * THE TWO SIDES, BOTH CHECKED:
+ *
+ *   AT CONSTRUCTION - every selector a fake declares an ANSWER for must exist on
+ *   the artifact, and every selector it declares a REFUSAL for must NOT. An
+ *   author cannot write `rewardMode()` into a tracker fake any more.
+ *
+ *   AT ANSWER TIME - a selector that is neither answered nor declared-refused is
+ *   a NAMED FAILURE carrying the contract and the selector, never a bare revert.
+ *   That distinction is the bug: the keeper read a revert as "no such mode"
+ *   rather than as "I could not ask", and a fake that reverts on an unknown
+ *   selector reproduces exactly the ambiguity the defect lived in.
+ *
+ * A DELIBERATE CAPABILITY PROBE IS NOT A DEFECT and must not be swept up in
+ * this. `padKind` sends `poolManager()` to a v3 pad ON PURPOSE and reads the
+ * revert as the answer. Those go in `reverts:`, where the artifact check runs in
+ * the OPPOSITE direction: the contract must genuinely lack the selector, so a
+ * pad that grows a `poolManager()` breaks the fake that assumed it could not.
+ */
+
+/** `fileURLToPath`, never `.pathname`: this tree lives under a directory with a
+ *  space in its name and `.pathname` percent-encodes it into an ENOENT. */
+const OUT_DIR = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "..", "out");
+
+/** `"Name"` -> `out/Name.sol/Name.json`; `"File.sol:Name"` -> `out/File.sol/Name.json`. */
+function artifactPath(ref) {
+  const [file, name] = ref.includes(":") ? ref.split(":") : [`${ref}.sol`, ref];
+  return path.join(OUT_DIR, file, `${name}.json`);
+}
+
+/**
+ * A HARD REQUIREMENT, NOT A SKIP. A skip here is how the tracker defect
+ * survived: the question "does this fake resemble the contract" has to be
+ * ANSWERED, and a suite that answers it with "could not check" while printing
+ * green is the same dead instrument in a new costume. `make build` writes these.
+ */
+const abiCache = new Map();
+function contractAbi(ref) {
+  if (abiCache.has(ref)) return abiCache.get(ref);
+  const p = artifactPath(ref);
+  if (!fs.existsSync(p)) {
+    assert.fail(
+      `the compiled artifact for ${ref} is missing (${p}).\n` +
+        `Every RPC fake in this suite derives its answerable selector set from the REAL ` +
+        `contract's ABI and will not fall back to a hand-written list. ` +
+        `Run \`make build\` (or \`forge build\`) first.`
+    );
+  }
+  const abi = JSON.parse(fs.readFileSync(p, "utf8")).abi;
+  abiCache.set(ref, abi);
+  return abi;
+}
+
+/** Canonical Solidity signature for one ABI input, tuples included. */
+const canon = (i) =>
+  i.type === "tuple" || i.type.startsWith("tuple")
+    ? `(${(i.components ?? []).map(canon).join(",")})${i.type.slice(5)}`
+    : i.type;
+
+/** Every selector the compiled `ref` answers, mapped to its signature. */
+function surfaceOf(ref) {
+  const abi = contractAbi(ref);
+  const sels = new Map();
+  for (const e of abi.filter((e) => e.type === "function")) {
+    const sig = `${e.name}(${(e.inputs ?? []).map(canon).join(",")})`;
+    sels.set(sig4(sig), sig);
+  }
+  return {sels, hasFallback: abi.some((e) => e.type === "fallback")};
+}
+
+/**
+ * THE LEDGER, AND WHY A THROW ALONE IS NOT ENOUGH.
+ *
+ * `walkDeployer` wraps every probe in `.catch((e) => ({thrown: e}))` and records
+ * it as an unreadable nonce, so a named failure raised inside that walk would be
+ * SWALLOWED into a data structure and the test would go green. A fidelity
+ * failure that a caller can catch is the same silent-failure shape this whole
+ * suite exists to close, so every one is recorded here as well as thrown, and
+ * the `afterEach` below fails the test that produced it whatever the caller did
+ * with the exception.
+ */
+const FIDELITY = [];
+afterEach(() => {
+  if (FIDELITY.length === 0) return;
+  const lines = FIDELITY.splice(0, FIDELITY.length);
+  assert.fail(`RPC FAKE FIDELITY (${lines.length}):\n  ` + lines.join("\n  "));
+});
+
+/**
+ * 🔴 PRINTED AT THE MOMENT IT HAPPENS, NOT ONLY AT THE END.
+ *
+ * A fidelity failure is a CAUSE, and the assertion it goes on to break is a
+ * SYMPTOM. `node --test` reports only the first error a test produces, so when
+ * the keeper's own code swallows the exception and the test then fails on its
+ * own assertion - "run 1 did not find the pad" - the `afterEach` message is
+ * dropped and the reader is told the effect and not the reason. That is the same
+ * shape as the defect this whole facility exists for: the keeper read a revert
+ * as "no such mode" rather than as "I could not ask". So this is written out
+ * immediately, and the ledger below still FAILS the test.
+ */
+function fidelityFailure(message) {
+  FIDELITY.push(message);
+  console.error(`RPC FAKE FIDELITY: ${message}`);
+  return new Error(`RPC FAKE FIDELITY: ${message}`);
+}
+
+const REVERT_NO_DATA = {error: {code: 3, message: "execution reverted", data: "0x"}};
+
+/**
+ * THE ROSTER, so the count is VISIBLE rather than asserted.
+ *
+ * The finding this round answers put the number of hand-written routers at 15
+ * and nothing in the tree could confirm or refute it - the number came from a
+ * reading, not from a measurement. Every double now registers itself under an
+ * id, `the RPC fake roster` below prints the inventory with its bindings, and
+ * `tools/keeper/prove-rpc-fakes.mjs` plants one wrong selector per id. A count
+ * nobody can reproduce is how the last one drifted.
+ */
+const ROUTERS = new Map();
+function registerRouter(id, binding) {
+  assert.ok(typeof id === "string" && /^[a-z0-9-]{3,}$/.test(id), `a fake needs a kebab-case id, got ${id}`);
+  const seen = ROUTERS.get(id);
+  assert.ok(!seen || seen === binding, `router id ${id} is bound to two different subjects: ${seen} and ${binding}`);
+  ROUTERS.set(id, binding);
+}
+
+/**
+ * A fake bound to ONE compiled contract sitting at ONE address.
+ *
+ * @param ref      artifact reference, `"ArgusV4FeeLocker"` or `"File.sol:Name"`
+ * @param address  where it sits on the fake chain
+ * @param answers  selector -> step, or `(data) => step`. Every key must exist on
+ *                 the artifact.
+ * @param reverts  selectors the keeper probes DELIBERATELY and the contract
+ *                 genuinely lacks. Every entry must be ABSENT from the artifact.
+ * @param code     `eth_getCode` for this address; defaults to a short body.
+ *
+ * THERE IS NO CATCH-ALL, and that is deliberate rather than an omission. Every
+ * hand-written router this replaced ended in one - `return {result: ret(ZEROW)}`,
+ * a zero word for any selector at all - and a catch-all is how a fake answers a
+ * probe nobody thought about. A selector the contract really does declare but
+ * this fake was not told about is a named failure too, so the keeper cannot
+ * start sending a new probe and have a double quietly agree with it. A version
+ * of this facility with an `otherwise` escape hatch was written and then removed
+ * when every one of the fifteen doubles turned out not to need it.
+ */
+function contractFake(id, ref, address, {answers = {}, reverts = [], code = "0x60006000"} = {}) {
+  registerRouter(id, ref);
+  const {sels, hasFallback} = surfaceOf(ref);
+  assert.ok(
+    !hasFallback,
+    `${ref} has gained a fallback(); an unknown selector no longer reverts on chain and every fake bound to it is now wrong`
+  );
+  for (const sel of Object.keys(answers)) {
+    if (!sels.has(sel)) {
+      assert.fail(
+        `this fake answers ${sel} on ${ref}, which does not declare it. ` +
+          `That is the tracker defect verbatim: on chain the call reverts, and a fake that answers it ` +
+          `vouches for a probe the keeper cannot actually make.`
+      );
+    }
+  }
+  for (const sel of reverts) {
+    if (sels.has(sel)) {
+      assert.fail(
+        `this fake reverts ${sel} on ${ref}, which DOES declare it (${sels.get(sel)}). ` +
+          `A refusal the real contract would not make is as much a false witness as an answer it cannot give.`
+      );
+    }
+  }
+  const at = String(address).toLowerCase();
+  return {
+    ref,
+    address: at,
+    code,
+    answer(data) {
+      const sel = String(data ?? "").slice(0, 10);
+      if (Object.hasOwn(answers, sel)) {
+        const a = answers[sel];
+        return typeof a === "function" ? a(data) : a;
+      }
+      if (reverts.includes(sel)) return REVERT_NO_DATA;
+      if (sels.has(sel)) {
+        throw fidelityFailure(
+          `${ref} at ${at} declares ${sel} (${sels.get(sel)}) and this fake has no answer for it. ` +
+            `The keeper has started sending a probe this double was never told about.`
+        );
+      }
+      throw fidelityFailure(
+        `${ref} at ${at} does NOT declare ${sel}. The keeper sent a selector the real contract cannot answer, ` +
+          `and this fake refuses to turn that into a revert the caller would read as the contract's considered answer.`
+      );
+    },
+  };
+}
+
+/**
+ * A fake NOT bound to any artifact, with the reason written down.
+ *
+ * Three of these are legitimate and none of them can be bound: a stand-in for a
+ * contract that is deliberately NOT one of ours (the case under test in
+ * `padKind`), a third-party contract with no source in this repository, and the
+ * address the transport tests point at, where neither the address nor the
+ * selector is ever read. Requiring the reason keeps the count of unbound doubles
+ * VISIBLE rather than silent - an unbound fake is the state the whole file just
+ * moved away from, so it has to justify itself in one sentence.
+ */
+function unboundFake(id, address, why, answer, {code = "0x60006000"} = {}) {
+  assert.ok(typeof why === "string" && why.length > 20, "an unbound fake must say why it cannot be bound");
+  registerRouter(id, `(unbound) ${why}`);
+  return {ref: `(unbound: ${why})`, address: String(address).toLowerCase(), code, answer};
+}
+
+/** An address with no contract at it. `eth_call` to one returns `0x` on a node. */
+function noCodeAt(id, address) {
+  registerRouter(id, "(no code at this address)");
+  return {ref: "(no code)", address: String(address).toLowerCase(), code: "0x", answer: () => ({result: "0x"})};
+}
+
+/**
+ * A chain assembled from bound fakes.
+ *
+ * `noCodeDefault` says what an address with no fake at it is: `false` (the
+ * default) makes it a named failure, so a call to somewhere nobody modelled
+ * cannot pass for an empty answer. The deployer walk sets it `true`, because
+ * probing addresses that hold no contract is precisely what a nonce walk does.
+ */
+function chainOf(fakes, {nonce = {}, logs = null, noCodeDefault = false} = {}) {
+  const byAddr = new Map(fakes.map((f) => [f.address, f]));
+  return (method, params) => {
+    if (method === "eth_getCode") {
+      const a = String(params[0]).toLowerCase();
+      const f = byAddr.get(a);
+      if (f) return {result: f.code};
+      if (noCodeDefault) return {result: "0x"};
+      throw fidelityFailure(`eth_getCode for ${a}, where no fake is bound`);
+    }
+    if (method === "eth_getTransactionCount") {
+      const a = String(params[0]).toLowerCase();
+      if (Object.hasOwn(nonce, a)) return {result: "0x" + Number(nonce[a]).toString(16)};
+      throw fidelityFailure(`eth_getTransactionCount for ${a}, whose nonce this chain does not declare`);
+    }
+    if (method === "eth_getLogs") {
+      if (logs) return {result: logs};
+      throw fidelityFailure("eth_getLogs against a chain that declares no logs");
+    }
+    if (method !== "eth_call") throw fidelityFailure(`unmodelled JSON-RPC method ${method}`);
+    const to = String(params?.[0]?.to ?? "").toLowerCase();
+    const f = byAddr.get(to);
+    if (f) return f.answer(params?.[0]?.data ?? "");
+    if (noCodeDefault) return {result: "0x"};
+    throw fidelityFailure(`eth_call to ${to}, where no fake is bound`);
+  };
+}
 
 // --------------------------------------------------------------------- abi --
 
@@ -151,6 +428,9 @@ describe("abi", () => {
 // --------------------------------------------------------------------- rpc --
 
 describe("rpc", () => {
+  /** Not a contract and never meant to be: these tests drive `Rpc` itself. */
+  const DEAD = "0xdead";
+
   /**
    * 🔴 THE ONE THAT ALREADY BIT. `rpc.arc-scan.org` answers an over-rate client
    * with `-32005`, which arrives in the JSON-RPC `error` slot exactly like a
@@ -180,13 +460,26 @@ describe("rpc", () => {
    * `{ok:false}` and this assertion fails.
    */
   it("raises rather than answering when a call could not be made", async () => {
-    const r = fakeRpc(() => ({error: {code: -32005, message: "rate limiting"}}), {retries: 0});
-    await assert.rejects(() => r.call("0xdead", "0x1234"), /-32005/);
+    const r = fakeRpc(
+      chainOf([
+        unboundFake("rpc-rate-limited", DEAD, "the transport classifier under test never reads the address or the selector", () => ({
+          error: {code: -32005, message: "rate limiting"},
+        })),
+      ]),
+      {retries: 0}
+    );
+    await assert.rejects(() => r.call(DEAD, "0x1234"), /-32005/);
   });
 
   it("returns a revert as an answer, not as an exception", async () => {
-    const r = fakeRpc([{error: {code: 3, message: "execution reverted", data: "0x08c379a0"}}]);
-    const out = await r.call("0xdead", "0x1234");
+    const r = fakeRpc(
+      chainOf([
+        unboundFake("rpc-reverting", DEAD, "the transport classifier under test never reads the address or the selector", () => ({
+          error: {code: 3, message: "execution reverted", data: "0x08c379a0"},
+        })),
+      ])
+    );
+    const out = await r.call(DEAD, "0x1234");
     assert.equal(out.ok, false);
     assert.equal(out.code, 3);
   });
@@ -212,24 +505,51 @@ describe("discover", () => {
    */
   it("refuses to call something a pad on one negative alone", async () => {
     // tokenCount answers, poolManager reverts, lockerTreasuryBps reverts.
-    const r = fakeRpc([
-      {result: ret(w(1))},
-      {error: {code: 3, message: "execution reverted"}},
-      {error: {code: 3, message: "execution reverted"}},
-    ]);
+    //
+    // DELIBERATELY UNBOUND, and this is the one case where that is the RIGHT
+    // answer rather than a gap: the subject is a contract that is NOT a pad,
+    // which is precisely what is under test. Binding it to a pad artifact would
+    // assert the opposite of the premise.
+    const r = fakeRpc(
+      chainOf([
+        unboundFake("padkind-not-a-pad", PAD, "stands in for a contract that answers tokenCount() and is NOT a pad - the case under test", (data) => {
+          if (data.startsWith(SEL.tokenCount)) return {result: ret(w(1))};
+          return {error: {code: 3, message: "execution reverted"}};
+        }),
+      ])
+    );
     const k = await padKind(r, PAD);
     assert.equal(k.kind, "not-a-pad");
   });
 
   it("calls it v4 when poolManager answers and v3 when the split does", async () => {
-    const v4 = fakeRpc([{result: ret(w(1))}, {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))}]);
+    const v4 = fakeRpc(
+      chainOf([
+        contractFake("padkind-v4", "ArgusV4Portal", PAD, {
+          answers: {
+            [SEL.tokenCount]: {result: ret(w(1))},
+            [SEL.poolManager]: {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))},
+          },
+        }),
+      ])
+    );
     assert.equal((await padKind(v4, PAD)).kind, "v4");
 
-    const v3 = fakeRpc([
-      {result: ret(w(1))},
-      {error: {code: 3, message: "execution reverted"}},
-      {result: ret(w(1000))},
-    ]);
+    // `poolManager()` sits in `reverts:` rather than being written as a revert
+    // step, so the artifact check runs the other way: `ArgusPortal` must NOT
+    // declare it. The v3 verdict is the ABSENCE of that function, and this is
+    // now the compiled statement of it rather than a hand-typed one.
+    const v3 = fakeRpc(
+      chainOf([
+        contractFake("padkind-v3", "ArgusPortal", PAD, {
+          answers: {
+            [SEL.tokenCount]: {result: ret(w(1))},
+            [SEL.lockerTreasuryBps]: {result: ret(w(1000))},
+          },
+          reverts: [SEL.poolManager],
+        }),
+      ])
+    );
     assert.equal((await padKind(v3, PAD)).kind, "v3");
   });
 
@@ -245,11 +565,14 @@ describe("discover", () => {
    */
   it("refuses a launch struct whose word count does not match the line", async () => {
     const fiveWords = ret(aWord(TOKEN), w(0), w(1), aWord(LOCKER), w(7193));
-    const asV3 = await readLaunch(fakeRpc([{result: fiveWords}]), PAD, "v3", TOKEN);
+    const padReturning = (id, contract, words) =>
+      fakeRpc(chainOf([contractFake(id, contract, PAD, {answers: {[SEL.launches]: {result: words}}})]));
+
+    const asV3 = await readLaunch(padReturning("launch-v3-pad", "ArgusPortal", fiveWords), PAD, "v3", TOKEN);
     assert.equal(asV3.ok, false);
     assert.match(asV3.why, /5 words/);
 
-    const asV4 = await readLaunch(fakeRpc([{result: fiveWords}]), PAD, "v4", TOKEN);
+    const asV4 = await readLaunch(padReturning("launch-v4-pad", "ArgusV4Portal", fiveWords), PAD, "v4", TOKEN);
     assert.equal(asV4.ok, true);
     assert.equal(asV4.locker, LOCKER);
   });
@@ -264,7 +587,12 @@ describe("discover", () => {
       aWord("0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"),
       aWord("0x863a810de5d1b9ab8e853dbb6218fabfa5fc6d61"), w(0), aWord(LOCKER), w(6978)
     );
-    const L = await readLaunch(fakeRpc([{result: tenWords}]), PAD, "v3", TOKEN);
+    const L = await readLaunch(
+      fakeRpc(chainOf([contractFake("launch-v3-tenwords", "ArgusPortal", PAD, {answers: {[SEL.launches]: {result: tenWords}}})])),
+      PAD,
+      "v3",
+      TOKEN
+    );
     assert.equal(L.ok, true);
     assert.equal(L.locker, LOCKER);
     assert.equal(L.tracker, null, "a zero tracker must read as null, not as 0x0");
@@ -451,14 +779,17 @@ describe("holders", () => {
   it("takes both sides of every Transfer", async () => {
     const A = "0x1111111111111111111111111111111111111111";
     const B = "0x2222222222222222222222222222222222222222";
-    const r = fakeRpc([
-      {
-        result: [
+    // No contract is bound, deliberately: the scan reads LOGS and must make no
+    // `eth_call` at all. `chainOf` fails by name if it ever starts making one,
+    // which is a statement the positional script it replaces could not make.
+    const r = fakeRpc(
+      chainOf([], {
+        logs: [
           {topics: ["0xt", "0x" + aWord(A), "0x" + aWord(B)], data: "0x"},
           {topics: ["0xt", "0x" + aWord(B), "0x" + "0".repeat(64)], data: "0x"},
         ],
-      },
-    ]);
+      })
+    );
     const {candidates} = await scanHolderCandidates(r, "0xtoken", 0n, 100n);
     assert.deepEqual(candidates.sort(), [A, B].sort());
     // The zero address is never a holder.
@@ -514,29 +845,35 @@ describe("plan", () => {
    * KILLED BY: `M15-assume-quote-is-token0`.
    */
   it("reads the pair ordering rather than assuming it, on both lines", async () => {
-    const v4true = fakeRpc([{result: ret(w(1))}]);
-    assert.deepEqual(
-      (await quoteSide(v4true, "v4", "0xlocker")).quoteIsToken0,
-      true
-    );
-    const v4false = fakeRpc([{result: ret(w(0))}]);
-    assert.equal((await quoteSide(v4false, "v4", "0xlocker")).quoteIsToken0, false);
+    const LOCKER = "0x1cc0000000000000000000000000000000000001";
+    const v4Locker = (v) =>
+      fakeRpc(chainOf([contractFake("quoteside-v4-locker", "ArgusV4FeeLocker", LOCKER, {answers: {[SEL.quoteIsToken0]: {result: ret(w(v))}}})]));
 
-    // v3 goes locker -> pool -> token0().
+    assert.deepEqual((await quoteSide(v4Locker(1), "v4", LOCKER)).quoteIsToken0, true);
+    assert.equal((await quoteSide(v4Locker(0), "v4", LOCKER)).quoteIsToken0, false);
+
+    // v3 goes locker -> pool -> token0(). TWO subjects, and the second one is
+    // third-party: `IUniswapV3Pool` is an INTERFACE this repository declares, so
+    // binding to it is the same constraint the Solidity side gets from a
+    // declared interface - weaker than binding to an implementation we compile,
+    // and said out loud rather than left to be assumed.
     const USDC = "0x3600000000000000000000000000000000000000";
-    const v3 = fakeRpc([
-      {result: ret(aWord("0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"))},
-      {result: ret(aWord(USDC))},
-    ]);
-    const s = await quoteSide(v3, "v3", "0xlocker");
+    const v3Chain = (pool, token0) =>
+      fakeRpc(
+        chainOf([
+          contractFake("quoteside-v3-locker", "ArgusFeeLocker", LOCKER, {answers: {[SEL.lockerPool]: {result: ret(aWord(pool))}}}),
+          contractFake("quoteside-v3-pool", "IUniswapV3.sol:IUniswapV3Pool", pool, {
+            answers: {[sig4("token0()")]: {result: ret(aWord(token0))}},
+          }),
+        ])
+      );
+
+    const s = await quoteSide(v3Chain("0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02", USDC), "v3", LOCKER);
     assert.equal(s.quoteIsToken0, true);
     assert.match(s.from, /token0/);
 
-    const v3rev = fakeRpc([
-      {result: ret(aWord("0x7dbcec05f12b14e21a79a0dc15ea9859322a4ab2"))},
-      {result: ret(aWord("0x0bffa97f774824e9da843699aedd2835cb1b8022"))},
-    ]);
-    assert.equal((await quoteSide(v3rev, "v3", "0xlocker")).quoteIsToken0, false);
+    const v3rev = v3Chain("0x7dbcec05f12b14e21a79a0dc15ea9859322a4ab2", "0x0bffa97f774824e9da843699aedd2835cb1b8022");
+    assert.equal((await quoteSide(v3rev, "v3", LOCKER)).quoteIsToken0, false);
   });
 });
 
@@ -594,7 +931,15 @@ describe("send", () => {
  */
 describe("silent failure - the discovery layer", () => {
   const TRACKER = "0x4444444444444444444444444444444444444444";
+  const TOKEN = "0x70ce000000000000000000000000000000000001";
   const ZEROW = "0x" + "0".repeat(64);
+
+  /** The three ERC-20 reads `readTokenParts` makes on either line. */
+  const TOKEN_BASICS = {
+    [SEL.symbol]: {result: ret(w(32), w(4), Buffer.from("KEEP").toString("hex").padEnd(64, "0"))},
+    [SEL.decimals]: {result: ret(w(18))},
+    [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+  };
 
   /**
    * F-3. A `rewardTracker()` that REVERTS used to be indistinguishable from one
@@ -607,21 +952,28 @@ describe("silent failure - the discovery layer", () => {
    */
   it("refuses to call a failed rewardTracker() read an address(0)", async () => {
     // symbol, decimals, totalSupply answer; rewardTracker() REVERTS; rewardMode answers.
-    const rpc = fakeRpc((method, params, i) => {
-      const data = params?.[0]?.data ?? "";
-      if (data.startsWith(SEL.rewardTracker)) return {error: {code: 3, message: "execution reverted", data: "0x"}};
-      if (data.startsWith(SEL.symbol)) return {result: ret(w(32), w(4), Buffer.from("KEEP").toString("hex").padEnd(64, "0"))};
-      if (data.startsWith(SEL.decimals)) return {result: ret(w(18))};
-      if (data.startsWith(SEL.totalSupply)) return {result: ret(w(10n ** 27n))};
-      if (data.startsWith(SEL.rewardMode)) return {result: ret(w(1))};
-      return {result: ret(ZEROW.slice(2))};
-    });
-    const parts = await readTokenParts(rpc, "v4", "0xtoken");
+    //
+    // `rewardTracker()` is in `answers:` and not in `reverts:` on purpose: the
+    // real token DOES declare it, and the fact under test is a call that reverts
+    // on a function that exists. The two are different chain states and the
+    // artifact check keeps them apart.
+    const rpc = fakeRpc(
+      chainOf([
+        contractFake("token-tracker-unreadable", "ArgusV4LaunchToken", TOKEN, {
+          answers: {
+            ...TOKEN_BASICS,
+            [SEL.rewardTracker]: {error: {code: 3, message: "execution reverted", data: "0x"}},
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+      ])
+    );
+    const parts = await readTokenParts(rpc, "v4", TOKEN);
     assert.equal(parts.tracker, null, "the value is still null");
     assert.ok(parts.trackerUnreadable, "but the row must carry WHY it is null");
     assert.equal(parts.readProblems.length, 1);
 
-    const plan = await planDistribute(fakeRpc([]), {kind: "v4", token: "0xtoken", ...parts}, {}, async () => {
+    const plan = await planDistribute(fakeRpc(chainOf([])), {kind: "v4", token: TOKEN, ...parts}, {}, async () => {
       throw new Error("planDistribute must refuse before it reads holders");
     });
     assert.equal(plan.ok, false, "an unread tracker must be a PROBLEM, not a clean 'no tracker'");
@@ -633,20 +985,23 @@ describe("silent failure - the discovery layer", () => {
    *  as "no tracker" and must still be `ok: true` - otherwise the fix has merely
    *  swapped which of the two facts is unreachable. */
   it("still reports a genuine address(0) tracker as an ordinary absence", async () => {
-    const rpc = fakeRpc((method, params) => {
-      const data = params?.[0]?.data ?? "";
-      if (data.startsWith(SEL.symbol)) return {result: ret(w(32), w(4), Buffer.from("KEEP").toString("hex").padEnd(64, "0"))};
-      if (data.startsWith(SEL.decimals)) return {result: ret(w(18))};
-      if (data.startsWith(SEL.totalSupply)) return {result: ret(w(10n ** 27n))};
-      if (data.startsWith(SEL.rewardMode)) return {result: ret(w(1))};
-      return {result: ret(ZEROW.slice(2))}; // rewardTracker() -> address(0)
-    });
-    const parts = await readTokenParts(rpc, "v4", "0xtoken");
+    const rpc = fakeRpc(
+      chainOf([
+        contractFake("token-tracker-zero", "ArgusV4LaunchToken", TOKEN, {
+          answers: {
+            ...TOKEN_BASICS,
+            [SEL.rewardTracker]: {result: ret(ZEROW.slice(2))}, // a GENUINE address(0)
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+      ])
+    );
+    const parts = await readTokenParts(rpc, "v4", TOKEN);
     assert.equal(parts.tracker, null);
     assert.equal(parts.trackerUnreadable, null, "address(0) is an ANSWER and must not carry a why");
     assert.equal(parts.readProblems.length, 0);
 
-    const plan = await planDistribute(fakeRpc([]), {kind: "v4", token: "0xtoken", ...parts}, {}, async () => {
+    const plan = await planDistribute(fakeRpc(chainOf([])), {kind: "v4", token: TOKEN, ...parts}, {}, async () => {
       throw new Error("must not read holders when there is no tracker");
     });
     assert.equal(plan.ok, true);
@@ -663,7 +1018,14 @@ describe("silent failure - the discovery layer", () => {
    */
   it("tells NothingDeposited() apart from every other revert", async () => {
     const launch = {kind: "v4", symbol: "KEEP", tracker: TRACKER};
-    const rev = (data) => fakeRpc([{error: {code: 3, message: "execution reverted", data}}]);
+    const rev = (data) =>
+      fakeRpc(
+        chainOf([
+          contractFake("sync-tracker", "ArgusV4RewardTracker", TRACKER, {
+            answers: {[SEL.syncDeposit]: {error: {code: 3, message: "execution reverted", data}}},
+          }),
+        ])
+      );
 
     const ok = await planSync(rev(NOTHING_DEPOSITED), launch, {});
     assert.equal(ok.ok, true, "the ordinary answer must stay ordinary");
@@ -699,18 +1061,24 @@ describe("silent failure - the discovery layer", () => {
     const DEPLOYER = "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4";
     const PAD = contractAddress(DEPLOYER, 2);
     // A chain with exactly one pad, at nonce 2 of a deployer whose nonce is 3.
-    const chain = (method, params) => {
-      if (method === "eth_getTransactionCount") return {result: "0x3"};
-      if (method === "eth_getCode") return {result: params[0].toLowerCase() === PAD ? "0x60006000" : "0x"};
-      const to = (params?.[0]?.to ?? "").toLowerCase();
-      const data = params?.[0]?.data ?? "";
-      if (to !== PAD) return {result: "0x"};
-      if (data.startsWith(SEL.tokenCount)) return {result: ret(w(0))};
-      if (data.startsWith(SEL.poolManager)) return {error: {code: 3, message: "execution reverted", data: "0x"}};
-      if (data.startsWith(SEL.lockerTreasuryBps)) return {result: ret(w(100))};
-      if (data.startsWith(SEL.argusFeeBps)) return {result: ret(w(100))};
-      return {result: "0x"};
-    };
+    //
+    // `noCodeDefault: true` is the ONE place it is set, and it is the walk's own
+    // premise rather than a convenience: probing addresses that hold no contract
+    // is exactly what a nonce walk does, so an unbound address here means "no
+    // contract" and not "nobody modelled this".
+    const chain = chainOf(
+      [
+        contractFake("walk-v3-pad", "ArgusPortal", PAD, {
+          answers: {
+            [SEL.tokenCount]: {result: ret(w(0))},
+            [SEL.lockerTreasuryBps]: {result: ret(w(100))},
+            [SEL.argusFeeBps]: {result: ret(w(100))},
+          },
+          reverts: [SEL.poolManager],
+        }),
+      ],
+      {nonce: {[DEPLOYER.toLowerCase()]: 3}, noCodeDefault: true}
+    );
     const seed = {pads: [], deployers: [DEPLOYER]};
 
     const state = {};
@@ -754,11 +1122,17 @@ describe("silent failure - the discovery layer", () => {
  * weak test; it is a false witness, and it vouched for a dead instrument through
  * one prover, one mutation and one review.
  *
- * So `answerableByRealTracker` reads `out/ArgusV4RewardTracker.sol/…json` and
- * lets the fake answer ONLY the selectors the real contract answers. Everything
- * else REVERTS, which is what the real contract does: its ABI carries exactly
- * one `constructor` and one `receive` and NO `fallback`, so an unknown selector
- * has nowhere to land.
+ * So `contractFake("ArgusV4RewardTracker", ...)` reads
+ * `out/ArgusV4RewardTracker.sol/…json` and refuses at CONSTRUCTION to answer a
+ * selector the real contract does not declare, and refuses at ANSWER TIME to
+ * turn one into a revert - it raises a NAMED FAILURE carrying the contract and
+ * the selector instead. The named failure is the part that changed in this
+ * round: a revert is what the chain does, but it is also exactly the ambiguity
+ * the defect lived in, and a test double is allowed to be louder than the chain.
+ *
+ * That the chain reverts at all rests on one artifact fact `contractFake`
+ * asserts for every subject: the ABI carries no `fallback`, so an unknown
+ * selector has nowhere to land.
  */
 describe("the IN_KIND stranding trap", () => {
   const LOCKER = "0x1cc0000000000000000000000000000000000001";
@@ -767,85 +1141,65 @@ describe("the IN_KIND stranding trap", () => {
   const PLAIN = "0xc0de000000000000000000000000000000000001";
   const HALF = "0xbabe000000000000000000000000000000000001";
 
-  // `fileURLToPath`, never `.pathname`: this tree lives under a directory with a
-  // space in its name and `.pathname` percent-encodes it into an ENOENT.
-  const ART = path.join(
-    path.dirname(path.dirname(fileURLToPath(import.meta.url))),
-    "..",
-    "out",
-    "ArgusV4RewardTracker.sol",
-    "ArgusV4RewardTracker.json"
-  );
-
-  /** A HARD REQUIREMENT, NOT A SKIP. A skip here is how this defect survived:
-   *  the question "does the mock resemble the contract" has to be answered, and
-   *  a suite that answers it with "could not check" while printing green is the
-   *  same dead instrument in a new costume. `make build` writes this file. */
-  function trackerAbi() {
-    if (!fs.existsSync(ART)) {
-      assert.fail(
-        `the compiled tracker artifact is missing (${ART}).\n` +
-          `These tests derive their fake from the REAL contract's ABI and will not ` +
-          `fall back to a hand-written selector list. Run \`make build\` (or \`forge build\`) first.`
-      );
-    }
-    return JSON.parse(fs.readFileSync(ART, "utf8")).abi;
-  }
-
-  /** Canonical Solidity signature for one ABI entry, tuples included. */
-  const canon = (i) =>
-    i.type === "tuple" || i.type.startsWith("tuple")
-      ? `(${(i.components ?? []).map(canon).join(",")})${i.type.slice(5)}`
-      : i.type;
-
-  /** Every selector the REAL `ArgusV4RewardTracker` answers. */
-  function answerableByRealTracker() {
-    return new Set(
-      trackerAbi()
-        .filter((e) => e.type === "function")
-        .map((e) => sig4(`${e.name}(${(e.inputs ?? []).map(canon).join(",")})`))
-    );
-  }
-
   const REVERT = {error: {code: 3, message: "execution reverted", data: "0x"}};
 
   /**
    * The chain under test. `creator` is the locker's creator slot; `shape` says
    * what sort of thing sits there.
    *
-   *   "tracker" - answers exactly what the real tracker answers, and reverts on
-   *               everything else, INCLUDING `rewardMode()`
+   *   "tracker" - BOUND to `ArgusV4RewardTracker`. A selector the compiled
+   *               contract does not declare - `rewardMode()` above all - is a
+   *               NAMED FAILURE, not a revert, so a probe that cannot be made
+   *               can no longer pass for a contract that answered no.
    *   "plain"   - a contract that is not a tracker: reverts on both getters
    *   "half"    - answers `mode()` and nothing else. The two-sidedness control:
    *               refusing this one would brick a healthy launch
    *   "eoa"     - no code at all
+   *
+   * 🔴 THE LOCKER SIDE IS NOW BOUND TOO. Before this round only the creator
+   * side was, so `creator()` and `claimableNative18()` were still hand-written
+   * against `ArgusV4FeeLocker` and nothing checked them - half a fix wearing the
+   * whole fix's comment.
+   *
+   * The three non-tracker shapes are DELIBERATELY unbound and each says why:
+   * they stand in for contracts that are not ours, which is the entire content
+   * of the controls they serve. Binding them to an artifact would assert the
+   * opposite of what they exist to show.
    */
   const routeChain = (creator, mode, shape) => {
-    const answerable = shape === "tracker" ? answerableByRealTracker() : null;
-    return (method, params) => {
-      if (method === "eth_getCode") {
-        const hit = params[0].toLowerCase() === creator.toLowerCase();
-        return {result: hit && shape !== "eoa" ? "0x60006000" : "0x"};
-      }
-      const to = (params?.[0]?.to ?? "").toLowerCase();
-      const data = params?.[0]?.data ?? "";
-      if (to === LOCKER && data.startsWith(SEL.creator)) return {result: ret(aWord(creator))};
-      if (to === LOCKER && data.startsWith(SEL.claimableNative18)) return {result: ret(w(7n * 10n ** 18n))};
-      if (to === creator.toLowerCase()) {
-        const sel = data.slice(0, 10);
-        if (shape === "tracker") {
-          // 🔴 The whole fix, expressed as a fake: a selector the real contract
-          // does not have is a REVERT, not an answer.
-          if (!answerable.has(sel)) return REVERT;
-          if (sel === SEL.trackerMode) return {result: ret(w(mode))};
-          if (sel === SEL.payoutAsset) return {result: ret(aWord(TRACKER))};
-          return {result: ret(w(0))};
-        }
-        if (shape === "half") return sel === SEL.trackerMode ? {result: ret(w(mode))} : REVERT;
-        return REVERT; // "plain"
-      }
-      return {result: "0x"};
-    };
+    const locker = contractFake("route-locker", "ArgusV4FeeLocker", LOCKER, {
+      answers: {
+        [SEL.creator]: {result: ret(aWord(creator))},
+        [SEL.claimableNative18]: {result: ret(w(7n * 10n ** 18n))},
+      },
+    });
+
+    let slot;
+    if (shape === "tracker") {
+      slot = contractFake("route-tracker", "ArgusV4RewardTracker", creator, {
+        answers: {
+          [SEL.trackerMode]: {result: ret(w(mode))},
+          [SEL.payoutAsset]: {result: ret(aWord(TRACKER))},
+        },
+      });
+    } else if (shape === "half") {
+      slot = unboundFake(
+        "route-half",
+        creator,
+        "an arbitrary contract that answers mode() and nothing else; no contract in src/ has that shape and that is the point",
+        (data) => (data.slice(0, 10) === SEL.trackerMode ? {result: ret(w(mode))} : REVERT)
+      );
+    } else if (shape === "eoa") {
+      slot = noCodeAt("route-eoa", creator);
+    } else {
+      slot = unboundFake(
+        "route-plain",
+        creator,
+        "an arbitrary contract creator - a multisig, a treasury, a splitter - that is not a reward tracker",
+        () => REVERT
+      );
+    }
+    return chainOf([locker, slot]);
   };
 
   // --- the mock's own honesty, checked against the artifact -----------------
@@ -858,16 +1212,23 @@ describe("the IN_KIND stranding trap", () => {
    * says so instead of the probe quietly starting to work for a new reason.
    */
   it("probes a getter the real tracker actually has", () => {
-    const abi = trackerAbi();
+    const abi = contractAbi("ArgusV4RewardTracker");
     const fns = new Set(abi.filter((e) => e.type === "function").map((e) => e.name));
 
     assert.ok(fns.has("mode"), "ArgusV4RewardTracker must declare mode()");
     assert.ok(fns.has("payoutAsset"), "ArgusV4RewardTracker must declare payoutAsset()");
     assert.ok(!fns.has("rewardMode"), "the tracker has grown a rewardMode(); this probe's premise has changed");
 
-    const answerable = answerableByRealTracker();
+    const answerable = surfaceOf("ArgusV4RewardTracker").sels;
     assert.ok(answerable.has(SEL.trackerMode), "the probe must send a selector the tracker answers");
     assert.ok(!answerable.has(SEL.rewardMode), "rewardMode() is the TOKEN's getter and the tracker cannot answer it");
+    // And the other half of the same fact, from the token's side: `rewardMode()`
+    // is real, it just lives somewhere else. An absence is only a finding if the
+    // measurement could have detected a presence.
+    assert.ok(
+      surfaceOf("ArgusV4LaunchToken").sels.has(SEL.rewardMode),
+      "rewardMode() must exist on ArgusV4LaunchToken, or this is not a misdirected probe but a dead selector"
+    );
     assert.notEqual(SEL.trackerMode, SEL.rewardMode, "two different getters, two different selectors");
 
     // And the reason an unanswerable selector is a REVERT rather than empty
@@ -940,13 +1301,22 @@ describe("the IN_KIND stranding trap", () => {
 
   /** The refusal must reach the DECISION, not merely the report. */
   it("refuses to plan a collect against a stranding route", async () => {
-    const rpc = fakeRpc((method, params) => {
-      const data = params?.[0]?.data ?? "";
-      if (data.startsWith(SEL.quoteIsToken0)) return {result: ret(w(1))};
-      if (data.startsWith(SEL.collect)) return {result: ret(w(500n * 10n ** 6n), w(0))};
-      return {result: ret(w(0))};
-    });
-    rpc.estimateGas = async () => ({ok: true, gas: 200_000n});
+    const harvestingLocker = () => {
+      const r = fakeRpc(
+        chainOf([
+          contractFake("collect-locker", "ArgusV4FeeLocker", LOCKER, {
+            answers: {
+              [SEL.quoteIsToken0]: {result: ret(w(1))},
+              [SEL.collect]: {result: ret(w(500n * 10n ** 6n), w(0))},
+            },
+          }),
+        ])
+      );
+      r.estimateGas = async () => ({ok: true, gas: 200_000n});
+      return r;
+    };
+
+    const rpc = harvestingLocker();
     const launch = {locker: LOCKER, kind: "v4", symbol: "KEEP", token: "0xtoken"};
     const ctx = {gasPriceWei: 40n * 10n ** 9n, maxIdleSeconds: 21600, gasBudgetMultiple: 100n};
 
@@ -955,14 +1325,10 @@ describe("the IN_KIND stranding trap", () => {
     assert.equal(refused.ok, false);
 
     // The control: identical harvest, non-stranding route, and it cranks.
-    const rpc2 = fakeRpc((method, params) => {
-      const data = params?.[0]?.data ?? "";
-      if (data.startsWith(SEL.quoteIsToken0)) return {result: ret(w(1))};
-      if (data.startsWith(SEL.collect)) return {result: ret(w(500n * 10n ** 6n), w(0))};
-      return {result: ret(w(0))};
+    const allowed = await planCollect(harvestingLocker(), launch, {
+      ...ctx,
+      creatorRoute: {strands: false, route: "eoa", why: "eoa"},
     });
-    rpc2.estimateGas = async () => ({ok: true, gas: 200_000n});
-    const allowed = await planCollect(rpc2, launch, {...ctx, creatorRoute: {strands: false, route: "eoa", why: "eoa"}});
     assert.equal(allowed.ok, true);
     assert.equal(allowed.act, true, "the identical harvest on a safe route must still crank");
   });
@@ -1303,5 +1669,61 @@ describe("keeper entry point", () => {
     assert.equal(parseArgs(["--key", "MY_VAR"]).keyEnv, "MY_VAR");
     assert.equal(parseArgs(["--gas-budget", "250"]).gasBudgetMultiple, 250n);
     assert.deepEqual(parseArgs(["--nope"]), {bad: "--nope"});
+  });
+});
+
+// --------------------------------------------------- the roster, measured --
+
+/**
+ * WHY THIS BLOCK IS LAST AND WHY IT ASSERTS AN EXACT SET.
+ *
+ * The finding that produced this round put the number of hand-written RPC
+ * routers at fifteen. Nothing in the tree could confirm or refute that: the
+ * number came from reading the file, the file has no roster, and one grep of it
+ * returns seven. A count nobody can reproduce drifts, and a count that drifts
+ * silently is how a fake ends up standing in for a contract nobody checked.
+ *
+ * So every double registers itself, this asserts the whole inventory, and adding
+ * one without listing it here fails. The set is deliberately spelled out rather
+ * than counted: a number tells you something changed, a set tells you what.
+ *
+ * `ROUTERS` fills as the tests above run, which is why this must stay at the
+ * bottom of the file - `node --test` runs a file's suites in source order.
+ */
+describe("the RPC fake roster", () => {
+  it("binds every RPC test double, and names the ones it cannot bind", () => {
+    const BOUND = [
+      "collect-locker",
+      "launch-v3-pad",
+      "launch-v3-tenwords",
+      "launch-v4-pad",
+      "padkind-v3",
+      "padkind-v4",
+      "quoteside-v3-locker",
+      "quoteside-v3-pool",
+      "quoteside-v4-locker",
+      "route-locker",
+      "route-tracker",
+      "sync-tracker",
+      "token-tracker-unreadable",
+      "token-tracker-zero",
+      "walk-v3-pad",
+    ];
+    /** Three kinds, and each one is a case where binding would assert the
+     *  OPPOSITE of the premise: a transport test that never reads the address,
+     *  a stand-in for a contract that is deliberately not a pad, and the
+     *  arbitrary non-tracker creators the stranding controls turn on. */
+    const UNBOUND = ["padkind-not-a-pad", "route-eoa", "route-half", "route-plain", "rpc-rate-limited", "rpc-reverting"];
+
+    const bound = [...ROUTERS].filter(([, b]) => !b.startsWith("(")).map(([id]) => id).sort();
+    const unbound = [...ROUTERS].filter(([, b]) => b.startsWith("(")).map(([id]) => id).sort();
+
+    assert.deepEqual(bound, BOUND, "a bound RPC fake was added or removed without updating this roster");
+    assert.deepEqual(unbound, UNBOUND, "an UNBOUND RPC fake was added or removed; every one of these needs a stated reason");
+
+    // The load-bearing statement, and the one the finding could not make: every
+    // double in this suite is accounted for, and each unbound one is unbound on
+    // purpose rather than by omission.
+    assert.equal(ROUTERS.size, BOUND.length + UNBOUND.length);
   });
 });

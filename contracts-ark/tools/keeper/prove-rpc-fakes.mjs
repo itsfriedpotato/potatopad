@@ -1,0 +1,357 @@
+#!/usr/bin/env node
+/**
+ * EVERY RPC TEST DOUBLE IN THE KEEPER SUITE, SHOWN TO FAIL ON A WRONG SELECTOR.
+ *
+ *   node tools/keeper/prove-rpc-fakes.mjs        (from contracts-ark/)
+ *
+ * `prove-guards.mjs` proves the keeper's GUARDS. This proves the INSTRUMENTS
+ * those guards are measured with, which is a different question and the one that
+ * went unanswered: `inspectCreatorRoute` probed `rewardMode()` on a contract
+ * that declares `mode()`, the probe reverted on chain, the keeper took the
+ * branch that does NOT refuse - and four tests, one mutant and one human review
+ * all passed, because the hand-written fake answered `rewardMode()`.
+ *
+ * A conversion that cannot be shown to fail has converted nothing, so each case
+ * below plants ONE wrong selector, requires the NAMED failure, removes it, and
+ * requires the failure to clear. There is one case per bound double, not a
+ * sample, and the pass line names the double.
+ *
+ * TWO DIRECTIONS, BOTH PLANTED, because the defect was both at once:
+ *
+ *   DECLARATION  rebind one double to a contract that does not declare what it
+ *                answers. Catches an author writing `rewardMode()` into a
+ *                tracker fake - the half that would have caught it at the time.
+ *   TRANSMISSION mutate `lib/*.mjs` so the keeper SENDS a selector its subject
+ *                does not have. Catches the keeper drifting away from a contract
+ *                that did not move. `M26` in `prove-guards.mjs` is the same
+ *                mutation; here it must produce a NAMED FAILURE naming the
+ *                contract and the selector, not a revert.
+ *
+ * 🔴 DO NOT RUN ANYTHING ELSE AGAINST THIS TREE WHILE THIS IS RUNNING.
+ */
+
+import {execFileSync} from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+
+// `fileURLToPath`, never `.pathname` - this tree lives under a directory with a
+// space in its name and `.pathname` percent-encodes it.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..", "..");
+const SUITE = path.relative(ROOT, path.join(HERE, "keeper.test.mjs"));
+
+const F = {
+  suite: path.join(HERE, "keeper.test.mjs"),
+  discover: path.join(HERE, "lib", "discover.mjs"),
+  plan: path.join(HERE, "lib", "plan.mjs"),
+};
+const TRACKER_ARTIFACT = path.join(ROOT, "out", "ArgusV4RewardTracker.sol", "ArgusV4RewardTracker.json");
+
+const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+const pristine = new Map(Object.values(F).map((p) => [p, sha(p)]));
+
+for (const p of Object.values(F)) {
+  if (fs.existsSync(p + ".mutbak")) {
+    console.error(`\n*** STALE BACKUP ${p}.mutbak - a previous run did not restore.`);
+    console.error(`*** Compare it against the working file, then delete it. Refusing to run.\n`);
+    process.exit(3);
+  }
+}
+
+function apply(file, from, to) {
+  const bak = file + ".mutbak";
+  fs.copyFileSync(file, bak);
+  const undo = () => {
+    if (fs.existsSync(bak)) {
+      fs.copyFileSync(bak, file);
+      fs.unlinkSync(bak);
+    }
+  };
+  try {
+    const s = fs.readFileSync(file, "utf8");
+    const n = s.split(from).length - 1;
+    if (n !== 1) throw new Error(`PLANT NOT APPLIED: anchor matched ${n} times in ${path.basename(file)}, expected 1`);
+    fs.writeFileSync(file, s.replace(from, to));
+  } catch (e) {
+    undo();
+    throw e;
+  }
+  return undo;
+}
+
+function runSuite() {
+  let out;
+  let failed = false;
+  try {
+    out = execFileSync("node", ["--test", "--test-reporter=tap", SUITE], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch (e) {
+    failed = true;
+    out = (e.stdout || "") + (e.stderr || "");
+  }
+  const passed = new Set();
+  const broke = new Set();
+  for (const line of out.split("\n")) {
+    let m = line.match(/^\s*ok \d+ - (.+?)\s*$/);
+    if (m) passed.add(m[1].trim());
+    m = line.match(/^\s*not ok \d+ - (.+?)\s*$/);
+    if (m) broke.add(m[1].trim());
+  }
+  return {failed, passed, broke, out};
+}
+
+// ------------------------------------------------------- the wrong bindings --
+
+/**
+ * DECLARATION-SIDE. Each double is rebound to a real contract that does not
+ * declare what it answers, so the construction check has to say which contract
+ * and which selector. `padkind-v3` is rebound the OTHER way on purpose: it
+ * declares `poolManager()` in `reverts:`, and `ArgusV4Portal` HAS a
+ * `poolManager()`, so a refusal the real contract would not make must fail too.
+ */
+const REBIND = [
+  ["padkind-v4", '"padkind-v4", "ArgusV4Portal"', '"padkind-v4", "ArgusFeeLocker"',
+   "calls it v4 when poolManager answers and v3 when the split does",
+   "reads the v3 locker from word 8 and the v4 locker from word 3"],
+  ["padkind-v3", '"padkind-v3", "ArgusPortal"', '"padkind-v3", "ArgusV4Portal"',
+   "calls it v4 when poolManager answers and v3 when the split does",
+   "reads the v3 locker from word 8 and the v4 locker from word 3"],
+  ["launch-v3-pad", '"launch-v3-pad", "ArgusPortal"', '"launch-v3-pad", "ArgusFeeLocker"',
+   "refuses a launch struct whose word count does not match the line",
+   "refuses to call something a pad on one negative alone"],
+  ["launch-v4-pad", '"launch-v4-pad", "ArgusV4Portal"', '"launch-v4-pad", "ArgusFeeLocker"',
+   "refuses a launch struct whose word count does not match the line",
+   "refuses to call something a pad on one negative alone"],
+  ["launch-v3-tenwords", '"launch-v3-tenwords", "ArgusPortal"', '"launch-v3-tenwords", "ArgusFeeLocker"',
+   "reads the v3 locker from word 8 and the v4 locker from word 3",
+   "refuses a launch struct whose word count does not match the line"],
+  ["quoteside-v4-locker", '"quoteside-v4-locker", "ArgusV4FeeLocker"', '"quoteside-v4-locker", "ArgusPortal"',
+   "reads the pair ordering rather than assuming it, on both lines",
+   "corrects the fork figure by subtracting what the fork actually measured"],
+  ["quoteside-v3-locker", '"quoteside-v3-locker", "ArgusFeeLocker"', '"quoteside-v3-locker", "ArgusV4FeeLocker"',
+   "reads the pair ordering rather than assuming it, on both lines",
+   "corrects the fork figure by subtracting what the fork actually measured"],
+  ["quoteside-v3-pool", '"quoteside-v3-pool", "IUniswapV3.sol:IUniswapV3Pool"', '"quoteside-v3-pool", "ArgusPortal"',
+   "reads the pair ordering rather than assuming it, on both lines",
+   "corrects the fork figure by subtracting what the fork actually measured"],
+  ["token-tracker-unreadable", '"token-tracker-unreadable", "ArgusV4LaunchToken"', '"token-tracker-unreadable", "ArgusV4RewardTracker"',
+   "refuses to call a failed rewardTracker() read an address(0)",
+   "still reports a genuine address(0) tracker as an ordinary absence"],
+  ["token-tracker-zero", '"token-tracker-zero", "ArgusV4LaunchToken"', '"token-tracker-zero", "ArgusV4RewardTracker"',
+   "still reports a genuine address(0) tracker as an ordinary absence",
+   "refuses to call a failed rewardTracker() read an address(0)"],
+  ["sync-tracker", '"sync-tracker", "ArgusV4RewardTracker"', '"sync-tracker", "ArgusV4LaunchToken"',
+   "tells NothingDeposited() apart from every other revert",
+   "refuses to call a failed rewardTracker() read an address(0)"],
+  ["walk-v3-pad", '"walk-v3-pad", "ArgusPortal"', '"walk-v3-pad", "ArgusFeeLocker"',
+   "still reports a discovered pad on the SECOND run, with nothing changed on chain",
+   "refuses a launch struct whose word count does not match the line"],
+  ["route-locker", '"route-locker", "ArgusV4FeeLocker"', '"route-locker", "ArgusV4RewardTracker"',
+   "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+   "sees a lost collect race, which an ok-only recheck cannot"],
+  ["route-tracker", '"route-tracker", "ArgusV4RewardTracker"', '"route-tracker", "ArgusV4LaunchToken"',
+   "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+   "calls an ordinary EOA creator an ordinary EOA creator"],
+  ["collect-locker", '"collect-locker", "ArgusV4FeeLocker"', '"collect-locker", "ArgusPortal"',
+   "refuses to plan a collect against a stranding route",
+   "does NOT refuse a QUOTE tracker in the same slot"],
+];
+
+const DECLARATION = REBIND.map(([router, from, to, kills, control]) => ({
+  router,
+  direction: "declaration",
+  file: F.suite,
+  from,
+  to,
+  kills,
+  control,
+  expect: /RPC FAKE FIDELITY|which does not declare it|which DOES declare it/,
+}));
+
+/**
+ * TRANSMISSION-SIDE. The keeper is made to send a selector its subject does not
+ * have, on each path a bound double sits on.
+ */
+const TRANSMISSION = [
+  {
+    router: "padkind-v4 / padkind-v3 / walk-v3-pad",
+    file: F.discover,
+    from: "  const pm = await rpc.call(address, SEL.poolManager);",
+    to: "  const pm = await rpc.call(address, SEL.payoutAsset);",
+    kills: "calls it v4 when poolManager answers and v3 when the split does",
+    control: "reads the v3 locker from word 8 and the v4 locker from word 3",
+    note: "the pad discriminator pointed at a tracker getter",
+  },
+  {
+    router: "launch-v3-pad / launch-v4-pad / launch-v3-tenwords",
+    file: F.discover,
+    from: "  const r = await rpc.call(pad, SEL.launches + encAddr(token));",
+    to: "  const r = await rpc.call(pad, SEL.payoutAsset + encAddr(token));",
+    kills: "refuses a launch struct whose word count does not match the line",
+    control: "refuses to call something a pad on one negative alone",
+    note: "the launch struct read pointed at a selector no pad has",
+  },
+  {
+    router: "token-tracker-unreadable / token-tracker-zero",
+    file: F.discover,
+    from: "      rpc.call(token, SEL.rewardMode),",
+    to: "      rpc.call(token, SEL.trackerMode),",
+    kills: "refuses to call a failed rewardTracker() read an address(0)",
+    control: "takes both sides of every Transfer",
+    note: "🔴 the tracker/token getter confusion, pointed the OTHER way: mode() sent to the token",
+  },
+  {
+    router: "walk-v3-pad (through a caller that SWALLOWS the exception)",
+    file: F.discover,
+    from: "      slice.map((c) => rpc.call(c.addr, SEL.tokenCount).catch((e) => ({thrown: e})))",
+    to: "      slice.map((c) => rpc.call(c.addr, SEL.payoutAsset).catch((e) => ({thrown: e})))",
+    kills: "still reports a discovered pad on the SECOND run, with nothing changed on chain",
+    control: "refuses a launch struct whose word count does not match the line",
+    note: "the walk catches every exception into `unreadable`, so this is the case the FIDELITY ledger exists for",
+  },
+  {
+    router: "quoteside-v4-locker / collect-locker",
+    file: F.plan,
+    from: "    const r = await rpc.call(locker, SEL.quoteIsToken0);",
+    to: "    const r = await rpc.call(locker, SEL.rewardMode);",
+    kills: "reads the pair ordering rather than assuming it, on both lines",
+    control: "corrects the fork figure by subtracting what the fork actually measured",
+    note: "the v4 ordering read pointed at the token's getter",
+  },
+  {
+    router: "quoteside-v3-locker / quoteside-v3-pool",
+    file: F.plan,
+    from: "  const p = await rpc.call(locker, SEL.lockerPool);",
+    to: "  const p = await rpc.call(locker, SEL.payoutDecimals);",
+    kills: "reads the pair ordering rather than assuming it, on both lines",
+    control: "corrects the fork figure by subtracting what the fork actually measured",
+    note: "the v3 ordering read pointed at a tracker getter",
+  },
+  {
+    router: "sync-tracker",
+    file: F.plan,
+    from: "  const sim = await rpc.call(tracker, SEL.syncDeposit, SIM_FROM);",
+    to: "  const sim = await rpc.call(tracker, SEL.rewardMode, SIM_FROM);",
+    kills: "tells NothingDeposited() apart from every other revert",
+    control: "refuses to call a failed rewardTracker() read an address(0)",
+    note: "the sync simulation pointed at the token's getter",
+  },
+  {
+    router: "route-locker",
+    file: F.plan,
+    from: "  const c = await rpc.call(locker, SEL.creator);",
+    to: "  const c = await rpc.call(locker, SEL.rewardMode);",
+    kills: "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+    control: "sees a lost collect race, which an ok-only recheck cannot",
+    note: "the creator slot read pointed at the token's getter",
+  },
+  {
+    router: "route-tracker",
+    file: F.plan,
+    from: "  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.trackerMode), rpc.call(creator, SEL.payoutAsset)]);",
+    to: "  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.rewardMode), rpc.call(creator, SEL.payoutAsset)]);",
+    kills: "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "🔴 THE ORIGINAL DEFECT, VERBATIM (`M26` in prove-guards). It must now be a NAMED FAILURE, not a revert",
+  },
+  {
+    router: "collect-locker",
+    file: F.plan,
+    from: "  const sim = await rpc.call(locker, SEL.collect, SIM_FROM);",
+    to: "  const sim = await rpc.call(locker, SEL.rewardMode, SIM_FROM);",
+    kills: "refuses to plan a collect against a stranding route",
+    control: "does NOT refuse a QUOTE tracker in the same slot",
+    note: "the harvest simulation pointed at the token's getter",
+  },
+].map((c) => ({...c, direction: "transmission", expect: /RPC FAKE FIDELITY/}));
+
+const CASES = [...DECLARATION, ...TRANSMISSION];
+
+// ------------------------------------------------------------------- run --
+
+let bad = 0;
+console.log(`\nPROVING ${CASES.length} RPC TEST DOUBLES IN ${SUITE}\n`);
+
+const clean = runSuite();
+if (clean.failed) {
+  console.error("*** THE UNMUTATED SUITE IS ALREADY RED. Nothing below would mean anything.\n");
+  console.error(clean.out.slice(-4000));
+  process.exit(2);
+}
+console.log(`  baseline: ${clean.passed.size} tests green\n`);
+
+for (const c of CASES) {
+  let undo;
+  try {
+    undo = apply(c.file, c.from, c.to);
+  } catch (e) {
+    console.log(`  ✗ ${c.direction.padEnd(12)} ${c.router.padEnd(52)} ${e.message}`);
+    bad++;
+    continue;
+  }
+  const r = runSuite();
+  undo();
+
+  const killed = r.broke.has(c.kills);
+  const controlHeld = r.passed.has(c.control);
+  const named = c.expect.test(r.out);
+  if (killed && controlHeld && named) {
+    console.log(`  ✓ ${c.direction.padEnd(12)} ${c.router.padEnd(52)} named failure, control green`);
+  } else {
+    bad++;
+    console.log(`  ✗ ${c.direction.padEnd(12)} ${c.router.padEnd(52)} ` +
+      `${killed ? "" : "DID NOT KILL " + JSON.stringify(c.kills) + " "}` +
+      `${controlHeld ? "" : "CONTROL FELL " + JSON.stringify(c.control) + " "}` +
+      `${named ? "" : "NO NAMED FAILURE IN OUTPUT"}`);
+  }
+}
+
+// ---------------------------------------------- the missing-artifact case --
+
+/**
+ * `out/` IS GITIGNORED, so a fresh clone has no artifacts at all. The question a
+ * suite like this has to answer out loud is what it does then, because "could
+ * not check" printing green is the same dead instrument in a new costume.
+ */
+{
+  const hidden = TRACKER_ARTIFACT + ".hidden";
+  let ok = false;
+  let out = "";
+  try {
+    fs.renameSync(TRACKER_ARTIFACT, hidden);
+    const r = runSuite();
+    out = r.out;
+    ok = r.failed && /make build|forge build/.test(r.out);
+  } finally {
+    if (fs.existsSync(hidden)) fs.renameSync(hidden, TRACKER_ARTIFACT);
+  }
+  if (ok) {
+    console.log(`  ✓ ${"missing-artifact".padEnd(12)} ${"out/ArgusV4RewardTracker.sol/… removed".padEnd(52)} suite refuses and says to build`);
+  } else {
+    bad++;
+    console.log(`  ✗ ${"missing-artifact".padEnd(12)} ${"out/ArgusV4RewardTracker.sol/… removed".padEnd(52)} THE SUITE DID NOT REFUSE`);
+    console.log(out.slice(-1500));
+  }
+}
+
+// --------------------------------------------------------------- restore --
+
+for (const [p, h] of pristine) {
+  if (sha(p) !== h) {
+    console.error(`\n*** ${p} WAS NOT RESTORED. Compare against git before running anything else.`);
+    bad++;
+  }
+}
+const after = runSuite();
+if (after.failed) {
+  console.error("\n*** THE SUITE IS RED AFTER RESTORING. The tree is damaged.\n");
+  bad++;
+}
+
+console.log(bad === 0 ? `\nALL ${CASES.length} DOUBLES PROVED, PLUS THE MISSING-ARTIFACT CASE.\n` : `\n${bad} FAILED.\n`);
+process.exit(bad === 0 ? 0 : 1);

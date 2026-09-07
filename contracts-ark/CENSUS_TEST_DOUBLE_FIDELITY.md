@@ -199,6 +199,14 @@ The two rows worth naming:
 
 ### What the JS side still looks like, which is the reason the defect survived
 
+> ⚠️ **CORRECTED 2026-09-07 by `AUDIT_KEEPER_RPC_FAKE_FIDELITY.md`, which also LANDED this item.**
+> The count below is wrong. Under a stated definition — a script function that dispatches on the
+> method or the selector — there were **six** routers, not fifteen, one of them already half-derived;
+> "15" is the number of positional ARRAY scripts, which have the same defect in a stronger form
+> because they never look at the selector at all. 22 fake transports in total, all now bound. The
+> substance of the paragraph stands and the arithmetic does not; the count drifted because nothing in
+> the tree could reproduce it, which is why the converted suite now carries a self-asserting roster.
+
 `keeper.test.mjs` builds **15 hand-written RPC routers. Exactly one is derived from a compiled
 artifact** — the IN_KIND block fixed at `a7ef5bf`, which reverts on any selector
 `ArgusV4RewardTracker` does not have. The other fourteen answer whatever they are asked, several of
@@ -386,11 +394,16 @@ broadcast.
 
 **Not landed, described only, per the brief:**
 
-1. **The fourteen hand-written RPC routers in `keeper.test.mjs`.** Extend the artifact-derived
+1. ✅ **DONE 2026-09-07 — `AUDIT_KEEPER_RPC_FAKE_FIDELITY.md`.** All 22 fake transports are bound
+   (15 to an artifact, 6 unbound with a stated reason, and the count is wrong here — see the
+   correction above). `tools/keeper/prove-rpc-fakes.mjs` plants one wrong selector per double, 25
+   cases plus the missing-artifact case, all green; `prove-guards.mjs` still 27/27. **No divergence
+   was found: nothing in the suite was being misled, which this round verified rather than assumed.**
+   ~~**The fourteen hand-written RPC routers in `keeper.test.mjs`.** Extend the artifact-derived
    pattern from the IN_KIND block to the rest: read the subject's ABI from `out/`, answer only what it
    answers, revert on everything else, and fail loudly rather than skip when the artifact is missing.
    The IN_KIND block is the worked example. This removes the property that let the defect survive
-   review, rather than only detecting it from the production side as Lane B does now.
+   review, rather than only detecting it from the production side as Lane B does now.~~
 2. **`MockArcUsdc`'s missing ERC-20 surface.** It answers 3 of the 8 functions real `0x3600` has. Add
    `totalSupply()`, `name()`, `symbol()`, `allowance(address,address)` and `owner()`, or add an
    explicit reverting fallback so an unmodelled call stops a test instead of returning empty success —
