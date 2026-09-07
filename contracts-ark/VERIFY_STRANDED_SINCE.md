@@ -1,5 +1,17 @@
 # Verification — round two, of the `strandedSince` remediation
 
+> 🔴 **CORRECTION 2026-09-07 - THE CEILING FIGURES BELOW ARE TOOLCHAIN-DEPENDENT.**
+> `18,114,739` (the marked ceiling), `+1,359,022`, `+8.111%`, `60.38%` and the `4,541`-gas clear are
+> real readings that do not reproduce on forge 1.5.1-stable, which prints **17,554,739** and **1,741**
+> from identical source at the same pinned solc. The whole gap is one number multiplied out:
+> `(4,541 - 1,741) x 200 = 560,000`. The *unmarked* arms in the same suite - `17,408,189` and
+> `17,204,382` - reproduce **to the gas**, and the cold-EOA route (`16,606,195`, `+449,622`, `+2.783%`)
+> uses no `vm.cool` and reproduces exactly, so **no conclusion of this round changes**: only the
+> precision claimed for the marked ceiling does. Cause, evidence and scope in
+> **`STRANDED_SINCE_GAS_CORRECTION.md`**. Figures below are left standing rather than replaced,
+> because the record is worth more with its correction beside it than quietly amended.
+
+
 **Branch:** `verify/stranded-since`, cut from `remediate/stranded-since` (`09c0b82`).
 **Subject:** the REPAIR — did it do what it says, does the machinery now work, did it break anything.
 Not the underlying fix: the audit established the code change is correct and could not be broken, and
@@ -77,8 +89,8 @@ argued.** Two things were checked:
     share of a 30M block, x1000: 60382
 ```
 
-**18,114,739 gas, 90,573 per holder, 60.382% of a 30M Arc block.** Reproduces the report to the gas.
-So do (a) 17,408,189, (b) 17,204,382, (d) 86,892 / 82,351 / **4,541**.
+~~**18,114,739 gas, 90,573 per holder, 60.382% of a 30M Arc block.**~~ **17,554,739 to 18,114,739 gas, 87,773 to 90,573 per holder, 58.52% to 60.382%.** Reproduced the report to the gas on the binary that took it; forge 1.5.1-stable prints the lower column.
+So do (a) 17,408,189 and (b) 17,204,382, which reproduce on forge 1.5.1-stable as well; (d) 86,892 / 82,351 / **4,541** does not, printing 75,692 / 73,951 / **1,741** there.
 
 ### 1b. `test/unit/AuditStrandedSinceAdversarial.t.sol` — the audit's own instrument
 

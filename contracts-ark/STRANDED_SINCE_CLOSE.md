@@ -1,5 +1,17 @@
 # Closing pass — the `strandedSince` chain
 
+> 🔴 **CORRECTION 2026-09-07 - THE CEILING FIGURES BELOW ARE TOOLCHAIN-DEPENDENT.**
+> `18,114,739` (the marked ceiling), `+1,359,022`, `+8.111%`, `60.38%` and the `4,541`-gas clear are
+> real readings that do not reproduce on forge 1.5.1-stable, which prints **17,554,739** and **1,741**
+> from identical source at the same pinned solc. The whole gap is one number multiplied out:
+> `(4,541 - 1,741) x 200 = 560,000`. The *unmarked* arms in the same suite - `17,408,189` and
+> `17,204,382` - reproduce **to the gas**, and the cold-EOA route (`16,606,195`, `+449,622`, `+2.783%`)
+> uses no `vm.cool` and reproduces exactly, so **no conclusion of this round changes**: only the
+> precision claimed for the marked ceiling does. Cause, evidence and scope in
+> **`STRANDED_SINCE_GAS_CORRECTION.md`**. Figures below are left standing rather than replaced,
+> because the record is worth more with its correction beside it than quietly amended.
+
+
 **Branch:** `close/stranded-since`, cut from `remediate/stranded-since` (`09c0b82`).
 **Subject:** V-1, the one defect the verification left open, plus the eight lows. Nothing else in the
 chain was re-litigated — the verification confirmed the `foundry.toml` change is inert under
@@ -287,7 +299,7 @@ already carried three false natspec sentences. Re-measured here, not copied:
     MEASURED distributeDividend(200) gas: 16606195   DELTA total: 449622
 ```
 
-The natspec now carries **90,573 / 18,114,739 / 60.38%** with `{ArgusBatchGasCeilingTest}` named, the
+The natspec now carries ~~**90,573 / 18,114,739 / 60.38%**~~ - since 2026-09-07 a band, **17,554,739 to 18,114,739 / 58.52% to 60.38%** - with `{ArgusBatchGasCeilingTest}` named, the
 cheap end (**16,606,195** for 200 cold EOAs, `{ArgusBatchGasProbeTest}`) so the range is visible, and
 a record of what it used to say. Comment-only, like everything else in `src/` on this chain.
 

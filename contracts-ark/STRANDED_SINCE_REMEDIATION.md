@@ -1,5 +1,17 @@
 # Remediation — the independent adversarial audit of the `strandedSince` fix
 
+> 🔴 **CORRECTION 2026-09-07 - THE CEILING FIGURES BELOW ARE TOOLCHAIN-DEPENDENT.**
+> `18,114,739` (the marked ceiling), `+1,359,022`, `+8.111%`, `60.38%` and the `4,541`-gas clear are
+> real readings that do not reproduce on forge 1.5.1-stable, which prints **17,554,739** and **1,741**
+> from identical source at the same pinned solc. The whole gap is one number multiplied out:
+> `(4,541 - 1,741) x 200 = 560,000`. The *unmarked* arms in the same suite - `17,408,189` and
+> `17,204,382` - reproduce **to the gas**, and the cold-EOA route (`16,606,195`, `+449,622`, `+2.783%`)
+> uses no `vm.cool` and reproduces exactly, so **no conclusion of this round changes**: only the
+> precision claimed for the marked ceiling does. Cause, evidence and scope in
+> **`STRANDED_SINCE_GAS_CORRECTION.md`**. Figures below are left standing rather than replaced,
+> because the record is worth more with its correction beside it than quietly amended.
+
+
 **Branch:** `remediate/stranded-since`, cut from `fix/stranded-since` (`f7af48e`).
 **Answers:** [`AUDIT_STRANDED_SINCE_FIX.md`](./AUDIT_STRANDED_SINCE_FIX.md) on branch
 `audit/stranded-since-fix` (`9bdb48c`).
@@ -260,7 +272,7 @@ Two sites in `src/ArgusDividendTracker.sol`, both corrected:
   quotes **420,000 gas / +2.60% / 53.9%→55.3%** — the arithmetic estimate this commit's own §5
   records as 6.6% low. It now carries two measured cases with their instruments named: the cold-EOA
   batch (**16,156,573 → 16,606,195, +449,622, +2.783%, 53.86%→55.35%**) and the reachable ceiling
-  (**16,755,717 → 18,114,739, +1,359,022, +8.111%, 55.85%→60.38%**).
+  (~~**16,755,717 → 18,114,739, +1,359,022, +8.111%, 55.85%→60.38%**~~ **16,755,717 → 17,554,739-18,114,739, +4.77% to +8.111%, 55.85%→58.52-60.38%**).
 - **`_withdrawFor`'s clear site**, *"measured at +2.60% on a full 200-holder batch"*. It now states
   +2.783% for the unmarked case and the 4,541-gas `SSTORE`+`LOG2` for marked holders, which at 200 is
   the +8.111% ceiling.
@@ -339,7 +351,7 @@ and the clear are always in different transactions:
 |---|---|
 | clean cold slot, MARKED | 86,892 |
 | clean cold slot, UNMARKED control | 82,351 |
-| **cost of the clear** | **4,541** |
+| **cost of the clear** | ~~**4,541**~~ **1,741 to 4,541** |
 
 The fix report's **790** is the same-transaction shape, where the slot is EIP-2200 *dirty* and writing
 it back to its transaction-original zero is ~100 gas. **4,541 is 5.75× that.** It cross-checks against

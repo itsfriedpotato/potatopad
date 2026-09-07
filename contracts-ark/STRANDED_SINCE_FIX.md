@@ -1,5 +1,17 @@
 # `strandedSince` — the fix
 
+> 🔴 **CORRECTION 2026-09-07 - THE CEILING FIGURES BELOW ARE TOOLCHAIN-DEPENDENT.**
+> `18,114,739` (the marked ceiling), `+1,359,022`, `+8.111%`, `60.38%` and the `4,541`-gas clear are
+> real readings that do not reproduce on forge 1.5.1-stable, which prints **17,554,739** and **1,741**
+> from identical source at the same pinned solc. The whole gap is one number multiplied out:
+> `(4,541 - 1,741) x 200 = 560,000`. The *unmarked* arms in the same suite - `17,408,189` and
+> `17,204,382` - reproduce **to the gas**, and the cold-EOA route (`16,606,195`, `+449,622`, `+2.783%`)
+> uses no `vm.cool` and reproduces exactly, so **no conclusion of this round changes**: only the
+> precision claimed for the marked ceiling does. Cause, evidence and scope in
+> **`STRANDED_SINCE_GAS_CORRECTION.md`**. Figures below are left standing rather than replaced,
+> because the record is worth more with its correction beside it than quietly amended.
+
+
 **Branch:** `fix/stranded-since`, cut from `measure/stranded-since` (`f4fa945`).
 **Fixes:** the defect established in [`STRANDED_SINCE_MEASUREMENT.md`](./STRANDED_SINCE_MEASUREMENT.md).
 **Chain touched:** none. Read-only RPC (`https://rpc.arc-scan.org`) was used to re-verify the
@@ -37,7 +49,7 @@ carries its own history, and now names the test that proves it.
 | unit suite | green | **green** |
 | fork suite vs live Arc 5042 | 266 green | **266 green** |
 | `distributeDividend(200)` gas, 200 cold EOAs | 16,156,573 | **16,606,195** (+449,622, **+2.783%**) |
-| the same, at the REACHABLE CEILING *(added F-4)* | 16,755,717 | **18,114,739** (+1,359,022, **+8.111%**) — **60.4% of a 30M block** |
+| the same, at the REACHABLE CEILING *(added F-4)* | 16,755,717 | ~~**18,114,739** (+1,359,022, **+8.111%**) — **60.4% of a 30M block**~~ **17,554,739 to 18,114,739** (+799,022 to +1,359,022, **+4.77% to +8.111%**) — **58.5% to 60.4% of a 30M block** |
 | storage layout | 17 entries in 14 slots *(corrected F-3/E.1: "17 slots" was a mislabel)* | **byte-identical** |
 
 **Nobody was harmed and nobody could have been.** That is unchanged from the measurement and was
@@ -200,7 +212,7 @@ the probe's shape: `test_measure_theClearItselfOnAMarkedHolder` stamps the marke
 `reclaimStranded` and clears it in the **same** Foundry transaction, so under EIP-2200 the slot is
 *dirty* and writing it back to its transaction-original zero is priced at ~100 gas. In production the
 stamp and the clear are always in different transactions and the slot is clean, cold and non-zero.
-Re-measured on that shape in `test_ceiling_d_theClearOnACleanColdSlot`: **4,541 gas** — 5.75× the
+Re-measured on that shape in `test_ceiling_d_theClearOnACleanColdSlot`: ~~**4,541 gas**~~ **1,741 to 4,541 gas** — 2.2x to 5.75x the
 figure this paragraph carried. It cross-checks against the 200-holder derivation to eleven gas
 ((18,114,739 − 17,204,382)/200 = 4,552). Still only on holders that actually have a marker.
 

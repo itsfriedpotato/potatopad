@@ -1,5 +1,17 @@
 # Independent adversarial audit — `strandedSince` fix (`f7af48e`)
 
+> 🔴 **CORRECTION 2026-09-07 - THE CEILING FIGURES BELOW ARE TOOLCHAIN-DEPENDENT.**
+> `18,114,739` (the marked ceiling), `+1,359,022`, `+8.111%`, `60.38%` and the `4,541`-gas clear are
+> real readings that do not reproduce on forge 1.5.1-stable, which prints **17,554,739** and **1,741**
+> from identical source at the same pinned solc. The whole gap is one number multiplied out:
+> `(4,541 - 1,741) x 200 = 560,000`. The *unmarked* arms in the same suite - `17,408,189` and
+> `17,204,382` - reproduce **to the gas**, and the cold-EOA route (`16,606,195`, `+449,622`, `+2.783%`)
+> uses no `vm.cool` and reproduces exactly, so **no conclusion of this round changes**: only the
+> precision claimed for the marked ceiling does. Cause, evidence and scope in
+> **`STRANDED_SINCE_GAS_CORRECTION.md`**. Figures below are left standing rather than replaced,
+> because the record is worth more with its correction beside it than quietly amended.
+
+
 **Subject:** `src/ArgusDividendTracker.sol` on `fix/stranded-since` (`f7af48e`), against its parent
 `f4fa945`.
 **Claim documents under audit:** `contracts-ark/STRANDED_SINCE_FIX.md` (the fix report) and
@@ -49,7 +61,7 @@ would have caught.
 | **F-1** | **High (claim, not code)** | The completeness claim is false. `test_fix_docstring_everyPathThatEndsTheConditionClearsTheMarker` is a hardcoded list; the natspec that names it says a seventh payout path added later "fails that test". It does not — 419/419 green with the defect reintroduced. | A.3 |
 | **F-2** | **Medium** | The `StrandedCleared` event and its three reason codes have zero test coverage. Swapping the reason codes survives 419 tests; deleting the emit is caught only by an unrelated gas probe's subtraction underflowing. | D.4 |
 | **F-3** | **Medium** | The shipped source calls the *retracted arithmetic estimate* "measured", twice, in the commit whose §5 exists to draw that distinction. | E.3 |
-| **F-4** | **Medium-low** | The gas headline understates the reachable ceiling. Measured ceiling for a 200-batch is **18,114,739 (60.4% of a block)**, not 16,606,195 (55.4%); the fix's delta there is **+8.11%**, not +2.78%. The "790 gas" clear cost is a same-transaction dirty-slot artefact — production cost is **4,550**. | C.1 |
+| **F-4** | **Medium-low** | The gas headline understates the reachable ceiling. Measured ceiling for a 200-batch is ~~**18,114,739 (60.4% of a block)**~~ **17,554,739 to 18,114,739 (58.5-60.4%)**, not 16,606,195 (55.4%); the fix's delta there is **+8.11%**, not +2.78%. The "790 gas" clear cost is a same-transaction dirty-slot artefact — production cost is **4,550**. | C.1 |
 | **F-5** | **Medium-low** | The mutant set is thinner than "M2 and M5 are the load-bearing ones" implies. Five sibling mutants in exactly those two classes survive all 419 tests. | D.3, D.4 |
 | **F-6** | **Low** | The natspec's "anything payable at 30k is payable at full gas" is a false universal. Counter-example constructed and run. | A.1 |
 | **F-7** | **Low** | "The sequences each test drives are byte-for-byte unchanged" is inaccurate for two of the five flipped controls; both gained new driving steps. | D.1 |
@@ -296,14 +308,14 @@ the set-up loop. Measured against reachable recipients:
 | cold EOAs — **the fix's probe** | 16,606,195 | 83,030 | 55.35% |
 | cold EOAs, re-cooled (mine) | 17,408,191 | 87,041 | 58.03% |
 | contracts that burn the whole stipend | 17,204,382 | 86,021 | 57.35% |
-| **the same, each carrying a live marker — the ceiling** | **18,114,739** | **90,573** | **60.38%** |
+| **the same, each carrying a live marker — the ceiling** | ~~**18,114,739**~~ **17,554,739-18,114,739** | ~~**90,573**~~ **87,773-90,573** | ~~**60.38%**~~ **58.52-60.38%** |
 
 The delta against the pre-fix source, measured on the same instrument in a `f4fa945` worktree:
 
 | | pre-fix | post-fix | delta |
 |---|---|---|---|
 | 200 stipend-burners, unmarked | 16,754,760 | 17,204,382 | **+449,622 (+2.68%)** |
-| 200 stipend-burners, marked (ceiling) | 16,755,717 | 18,114,739 | **+1,359,022 (+8.11%)** |
+| 200 stipend-burners, marked (ceiling) | 16,755,717 | ~~18,114,739~~ **17,554,739-18,114,739** | ~~**+1,359,022 (+8.11%)**~~ **+799,022 to +1,359,022 (+4.77% to +8.11%)** |
 
 The unmarked delta is **exactly** the report's +449,622 — a clean independent cross-check of its
 headline number. The marked case is nowhere in either document, and it is the case the fix
