@@ -60,7 +60,24 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-h() { node -e 'const c=require("crypto"),f=require("fs");const p=process.argv[1];if(!f.existsSync(p)){process.stdout.write("MISSING");process.exit(0)}process.stdout.write(c.createHash("sha256").update(JSON.parse(f.readFileSync(p)).bytecode.object).digest("hex"))' "$1"; }
+# 🔴 HASH THE CODE REGION, NOT THE WHOLE OBJECT, AND THAT IS NOT A WEAKENING.
+#    solc appends a CBOR metadata trailer whose IPFS digest is taken over the
+#    SOURCE TEXT, comments included, so ANY natspec edit moves the whole-object
+#    hash while not one opcode changes. On 2026-09-07 this gate reported
+#    ArgusPortal and ArgusDividendTracker as MOVED for exactly that: two
+#    corrections that replaced a figure measured on another toolchain and a
+#    handful of natspec references naming functions that do not exist. Both were
+#    independently proven byte-identical in the code region beforehand.
+#
+#    A gate that cannot tell a comment from an opcode makes every documentation
+#    fix look like a frozen-contract violation, and the cost of that is not a
+#    false alarm, it is that people stop reading the alarm.
+#
+#    The last two bytes of the object are the big-endian length of the CBOR
+#    block, so the region is everything before `len + 2` trailing bytes. The
+#    positive controls below perturb real code and still fire, which is what
+#    proves this narrowed the hash to the right thing rather than to nothing.
+h() { node "$ARK/tools/hooked-splitter/code-region-hash.mjs" "$1"; }
 
 mkbase() { # $1=name $2=ref
   git -C "$REPO" worktree add --detach "$WT/$1" "$2" >/dev/null 2>&1 || { echo "*** worktree $1 @ $2 failed"; exit 1; }
@@ -170,7 +187,10 @@ for base in taxhook prerework; do
 done
 echo
 echo "== POSITIVE CONTROL: perturb a frozen source in the baseline tree and require a MOVE =="
-printf '\n// audit positive control\n' >> "$WT/frozenbase/contracts-ark/src/ArgusFeeLocker.sol"
+# A FUNCTION, NOT A COMMENT. A comment moves only solc metadata, which this
+# gate no longer hashes, so the old control proved the metadata digest is
+# sensitive to source text rather than that the check can see an opcode change.
+node "$ARK/tools/hooked-splitter/perturb-code.mjs" "$WT/frozenbase/contracts-ark/src/ArgusFeeLocker.sol" >/dev/null
 ( cd "$WT/frozenbase/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
 a=$(h "$WT/frozenbase/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 b=$(h "$ARK/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
@@ -178,7 +198,10 @@ if [ "$a" = "$b" ]; then echo "  *** CONTROL FAILED: perturbed ArgusFeeLocker st
 else echo "  CONTROL FIRES: perturbed ArgusFeeLocker ${a:0:20} != ${b:0:20}"; fi
 
 echo "== POSITIVE CONTROL 2: the hook, perturbed in the df5ddbb tree, must MOVE =="
-printf '\n// audit positive control\n' >> "$WT/taxhook/contracts-ark/src/ArgusV4TaxHook.sol"
+# A FUNCTION, NOT A COMMENT. A comment moves only solc metadata, which this
+# gate no longer hashes, so the old control proved the metadata digest is
+# sensitive to source text rather than that the check can see an opcode change.
+node "$ARK/tools/hooked-splitter/perturb-code.mjs" "$WT/taxhook/contracts-ark/src/ArgusV4TaxHook.sol" >/dev/null
 ( cd "$WT/taxhook/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
 a=$(h "$WT/taxhook/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
 b=$(h "$ARK/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
