@@ -151,6 +151,33 @@ const DEPLOYED_PORTALS = [
   /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
   /// every new launch goes.
   ///
+  /// 🔴 THE BONDED v4 HOOKED PORTAL, deployed 2026-09-07 at block
+  /// 19,690,658, tx 0x1cedd8c2. Every new launch goes here.
+  ///
+  /// WHAT IS NEW, AND IT IS NOT A NEWER BUILD OF THE ONE BELOW. This Portal
+  /// records a BOND MILESTONE per launch - `tickBond`, word 9 of `launches` -
+  /// and its hook latches a `bonded` flag inside `afterSwap` the moment the
+  /// price crosses it. There is NO `bond()` and no `bondable()` on this
+  /// Portal: keeping them alongside the latch measured 25,044 bytes against
+  /// an EIP-170 limit of 24,576, because the hook's creation code is spliced
+  /// into the Portal's own runtime byte for byte. So the milestone is reached
+  /// in the SAME TRANSACTION as the swap that crosses it, by the hook, and
+  /// there is no crank for a keeper to miss.
+  ///
+  /// INTEGRATORS READ THE HOOK, NOT THE PORTAL: `bonded()`, `bondTick()` and
+  /// `bondBound()` are public getters on the launch's hook address.
+  ///
+  /// 🔴 ITS `launches` RETURNS TEN WORDS AND SO DOES THE LEGACY SHAPE, which
+  /// is why `LAUNCH_STRUCT_WORDS()` exists and why `lib/portals.ts` asks for
+  /// it rather than inferring the shape. The two returns differ only in their
+  /// TYPES, so BOTH decoders succeed against EITHER record and hand back
+  /// plausible garbage - a `locker` read out of `tickBond`'s slot. A wrong
+  /// answer here does not throw, it renders.
+  ///
+  /// Verified on chain before this line was written: `LAUNCH_STRUCT_WORDS()`
+  /// answers 10, `treasury()` is 0x934DEA9A at 1000 bps, `tokenCount()` is 0.
+  "0xa36c443A797771Df82533B8B4A86F0AFfd970862",
+  ///
   /// 🔴 THE v4 HOOKED PORTAL, deployed 2026-09-07 at block 19,663,707.
   /// Every new launch goes here. It is a DIFFERENT PRODUCT from the three
   /// below, not a newer build of them: `launch` takes FOUR arguments rather

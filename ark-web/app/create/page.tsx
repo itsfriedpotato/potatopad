@@ -1915,6 +1915,20 @@ export default function CreatePage() {
               whether THIS wallet can be paid, which is a real question: the
               splitter pushes the creator's quote with a 100,000 gas stipend and
               parks it to `claimableQuote6` when the push fails. */}
+          {/* 🔴 THE WHOLE WALLET BLOCK IS HIDDEN AT A 0% CREATOR SHARE, not
+              just annotated. It used to render the address, the permanence
+              warning and a note saying "Not required while the creator share is
+              0%" - three pieces of furniture explaining why the thing above
+              them does not apply. Nothing is paid to this wallet at 0%, so
+              there is nothing to decide and nothing to warn about.
+
+              🔴 THE GATE STOPS HERE AND DOES NOT WRAP THE SECTION. The opening
+              buy lives in this same card, deliberately - it is the same
+              decision as the wallet being paid - and it is available at ANY
+              creator share, including zero. Hiding the Section would take the
+              dev buy with it. */}
+          {walletRequired && (
+          <>
           <Field label="Address">
             <input
               type="text"
@@ -1983,10 +1997,7 @@ export default function CreatePage() {
               hold USDC before you launch.
             </p>
           )}
-          {!walletRequired && (
-            <p className="mt-2 text-[12px] text-muted">
-              Not required while the creator share is 0%.
-            </p>
+          </>
           )}
 
           {/* THE OPENING BUY LIVES HERE, in the same card as the wallet that

@@ -406,8 +406,8 @@ async function readBoardWith(
     if (r?.status !== "success") return;
     const isHooked = hookedPortals.has(portal.toLowerCase());
     // Both hooked shapes share words 0-8, so the hooked branch below reads them
-    // identically; only `tickBond` at word 9 is new, and nothing here wants it.
-    void bondedPortals;
+    // identically. Word 9 is `tickBond`, and it exists ONLY on the bonded shape.
+    const isBonded = bondedPortals.has(portal.toLowerCase());
     const flat = isHooked ? undefined : r;
     const hooked = isHooked ? r : undefined;
 
@@ -444,12 +444,23 @@ async function readBoardWith(
         address,
         tickStart,
         // 🔴 NULL, NOT ZERO, AND THE DIFFERENCE IS VISIBLE ON THE CARD.
-        // This line has no bonding curve at all. A zero here is not inert: the
-        // percentage below fires whenever `tickBond !== tickStart`, so 0 against
-        // a start of -405,400 rendered JOAN as "Boarding 1%" - a progress bar
-        // towards an event that cannot happen. Null routes it to `launchStage`'s
-        // "unknown", which the card and the table already print as a dash.
-        tickBond: null,
+        // A zero here is not inert: the percentage below fires whenever
+        // `tickBond !== tickStart`, so 0 against a start of -405,400 rendered
+        // JOAN as "Boarding 1%" - a progress bar towards an event that could
+        // not happen. Null routes it to `launchStage`'s "unknown", which the
+        // card and the table already print as a dash.
+        //
+        // WHICH IT IS DEPENDS ON THE PORTAL, and that is why this reads the
+        // probe rather than a constant. The FIRST hooked Portal had no bond
+        // milestone anywhere on chain and null is the honest answer for it.
+        // The bonded Portal records a real `tickBond` per launch and its hook
+        // latches on that tick, so for those rows the milestone is a chain
+        // fact and the progress below is a measurement rather than a product
+        // number. Reading word 9 off the older shape would be reading past the
+        // end of its return.
+        tickBond: isBonded
+          ? Number((hooked.result as unknown as readonly unknown[])[9] as number)
+          : null,
         tokenIsToken0,
         bonded: false,
         // 🔴 v4 HAS NO POOL CONTRACT. The price lives in the singleton and
@@ -548,15 +559,27 @@ async function readBoardWith(
     // Clamped at both ends. 10000 therefore means genuinely at or past the bond
     // tick, which is what lets a caller tell "ready" from "nearly".
     let boardingBps: number | null = null;
-    // 🔴 THE HOOKED LINE'S FIGURE IS A MARKET-CAP MILESTONE, not a tick
-    // ratio, because it has no bond tick to be a ratio against. It is a true
-    // statement - the price really is this far from the opening valuation
-    // toward the target - and it is NOT a claim that anything happens at the
-    // top. See lib/v4Curve.ts, and note `launchStage` still returns "unknown"
-    // for these rows so nothing calls them bondable.
-    if (p.poolId !== null) {
-      boardingBps = curveProgressBps(capUsdc6);
-    } else if (p.tickBond !== null && p.tickBond !== p.tickStart) {
+    // 🔴 THE TICK RATIO WINS WHENEVER THERE IS A REAL MILESTONE TO MEASURE
+    // AGAINST, AND THE ORDER OF THESE BRANCHES IS THE WHOLE POINT.
+    //
+    // It used to test `poolId` first, which sent EVERY hooked row to the
+    // market-cap figure. That was right when the only hooked Portal had no
+    // bond tick anywhere on chain; it is wrong now, and silently so - the
+    // bonded Portal publishes a real `tickBond` per launch and the row would
+    // still have rendered a hardcoded 2,500 -> 45,000 guess over the top of it.
+    //
+    // So: a real `tickBond` is used wherever one exists, which is the v3 line
+    // AND the bonded hooked line. The market-cap figure survives only for the
+    // FIRST hooked Portal, whose launches genuinely have no milestone - there
+    // the number is a product statement, not a chain fact, and `launchStage`
+    // still returns "unknown" for those rows so nothing calls them bondable.
+    //
+    // The ratio is direction-agnostic on purpose. `tickBond` sits ABOVE
+    // `tickStart` when the token is currency0 and BELOW it when it is not, and
+    // ArgusV4HookedPortal:1244 refuses a launch where they are not ordered that
+    // way - so the numerator and denominator carry the same sign and the
+    // fraction is positive as price moves toward the milestone either way.
+    if (p.tickBond !== null && p.tickBond !== p.tickStart) {
       boardingBps = Math.max(
         0,
         Math.min(
@@ -564,6 +587,8 @@ async function readBoardWith(
           Math.round(((tickNow - p.tickStart) / (p.tickBond - p.tickStart)) * 10_000)
         )
       );
+    } else if (p.poolId !== null) {
+      boardingBps = curveProgressBps(capUsdc6);
     }
 
     return {
