@@ -684,7 +684,7 @@ contract DeployArgusV4Hooked is Script {
         _assertPortalArguments(d, c);
         _assertTokenImplementation(d);
         _assertImplementations(d);
-        _assertOwnRegistry(d);
+        _assertOwnRegistry(d, c);
         _assertHookProvenance(d);
         _assertHookPredicate(d);
     }
@@ -1033,8 +1033,21 @@ contract DeployArgusV4Hooked is Script {
     ///      registry would most likely already carry, which is a smoke check and
     ///      is labelled as one; the guarantee is the absent env surface, and this
     ///      is what would notice if somebody added one.
-    function _assertOwnRegistry(Deployed memory d) internal view {
-        address[2] memory sample = [msg.sender, address(this)];
+    ///
+    ///      THE TWO SAMPLED ARE THE DEPLOYER AND THE TREASURY, and the second one
+    ///      used to be `address(this)`. That was wrong twice over. `forge script`
+    ///      REFUSES to run a script that reads its own address - "script contracts
+    ///      are ephemeral and their addresses should not be relied upon" - so the
+    ///      whole postflight reverted the first time this was pointed at live Arc,
+    ///      after every contract had already constructed. The fork tests did not
+    ///      catch it because they drive this as a CONTRACT INSIDE A TEST, where
+    ///      `address(this)` is an ordinary address and the guard does not apply.
+    ///      And forge is right on the substance: a one-shot ephemeral address is
+    ///      the LEAST likely address for a handed-over registry to carry, so the
+    ///      old sample was a slot that could never fire. The treasury is an
+    ///      address that plausibly appears in a registry somebody else populated.
+    function _assertOwnRegistry(Deployed memory d, Config memory c) internal view {
+        address[2] memory sample = [msg.sender, c.treasury];
         for (uint256 i; i < sample.length; ++i) {
             (RewardMode mode, uint96 minShare) = d.launchConfig.configFor(sample[i]);
             require(

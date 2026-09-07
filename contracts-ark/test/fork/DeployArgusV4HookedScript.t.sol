@@ -2026,8 +2026,9 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
     }
 
     /// @dev THE SCRIPT'S OWN SMOKE CHECK, SHOWN TO FIRE. It samples the deployer
-    ///      and the script contract, which are the two addresses a handed-over
-    ///      registry would most likely already carry.
+    ///      and the treasury, which are the two addresses a handed-over registry
+    ///      would most likely already carry. This test covers the DEPLOYER slot;
+    ///      `test_R5` covers the other one, separately and for a reason.
     ///
     ///      🔴 AND ITS LIMIT, STATED: `ArgusV4LaunchConfig` has no enumeration, so
     ///      NOTHING can ask it how many creators it carries. This check cannot
@@ -2039,6 +2040,37 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
 
         // Pre-load the registry against the address the postflight will see as
         // `msg.sender` - this test contract, because it is what calls the harness.
+        ArgusV4LaunchConfig(address(d.launchConfig)).setConfig(
+            RewardConfig({mode: RewardMode.IN_KIND, minimumShareBalance: 1})
+        );
+
+        vm.expectRevert("the launch registry already carries a reward config: is it the hookless line's?");
+        harness.postflight(d, _config());
+    }
+
+    /// @dev THE SECOND SLOT, PROVEN ON ITS OWN. `test_R4` pre-loads against
+    ///      `msg.sender`, so it passes just as well against a loop that only ever
+    ///      reads `sample[0]` - and that is not a hypothetical. The second slot
+    ///      held `address(this)`, the script's own ephemeral address, which is the
+    ///      one address a handed-over registry can never carry. It was a slot that
+    ///      could not fire, for the entire life of that version, with a green test
+    ///      beside it. `forge script` then refused to run the script at all for
+    ///      reading its own address, which is how it was found: on live Arc, after
+    ///      all seven contracts had constructed.
+    ///
+    ///      🔴 SO THIS TEST EXISTS TO MAKE SLOT 1 SPEAK. It loads the registry
+    ///      against the TREASURY ONLY, leaving `msg.sender` clean, so the revert
+    ///      below can come from nowhere else.
+    function test_R5_theRegistryCheckAlsoSamplesTheTreasury() public {
+        DeployArgusV4Hooked.Deployed memory d = _deployed();
+
+        // THE CONTROL, and it is the half that makes the rest a measurement: the
+        // same call on the same set passes right now. Without it, a `postflight`
+        // that reverted for any of its other twenty-odd reasons would look like
+        // this check firing.
+        harness.postflight(d, _config());
+
+        vm.prank(treasuryAddr);
         ArgusV4LaunchConfig(address(d.launchConfig)).setConfig(
             RewardConfig({mode: RewardMode.IN_KIND, minimumShareBalance: 1})
         );
