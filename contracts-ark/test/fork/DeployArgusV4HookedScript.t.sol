@@ -1954,14 +1954,18 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
     ///      wrong.
     ///
     ///      🔴 AND HALF OF WHAT THIS TEST ORIGINALLY MEASURED HAS SINCE BEEN
-    ///      FIXED UNDERNEATH IT, WHICH IS WORTH RECORDING RATHER THAN QUIETLY
-    ///      RESTATING. It was written expecting `InvalidConfig()`, and its
-    ///      argument had two limbs: the launch is refused, and the refusal is a
-    ///      bare selector shared with the OPPOSITE misconfiguration, so nothing
-    ///      in the transaction tells the creator what to fix. PR #15 gave this
-    ///      revert its own name, {TrackerStranded}, at zero added runtime bytes,
-    ///      for exactly that reason. The second limb is therefore gone: a front
-    ///      end CAN now tell the creator to call `setConfig(RewardMode.NONE)`.
+    ///      FIXED UNDERNEATH IT, TWICE, WHICH IS WORTH RECORDING RATHER THAN
+    ///      QUIETLY RESTATING. It was written expecting `InvalidConfig()`, and
+    ///      its argument had two limbs: the launch is refused, and the refusal
+    ///      is a bare selector shared with the OPPOSITE misconfiguration, so
+    ///      nothing in the transaction tells the creator what to fix.
+    ///
+    ///      PR #15 named this side {TrackerStranded}. A later round renamed it
+    ///      again to {RewardTrackerWithoutDividend} AND named the other side
+    ///      {DividendWithoutRewardTracker}, so the two are now a matched pair
+    ///      whose names say which remedy each needs. The second limb is
+    ///      therefore fully gone: a front end can tell this creator to call
+    ///      `setConfig(RewardMode.NONE)` or allocate one basis point.
     ///
     ///      The first limb is untouched and is the one the registry decision
     ///      rests on. A creator who has done nothing wrong still cannot make the
@@ -1979,7 +1983,7 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
         (bytes32 hs,,) = harness.mineHookSalt(D.portal, creatorAddr, ts, TAX_BPS);
 
         vm.prank(creatorAddr);
-        vm.expectRevert(ArgusV4HookedPortal.TrackerStranded.selector);
+        vm.expectRevert(ArgusV4HookedPortal.RewardTrackerWithoutDividend.selector);
         D.portal.launch(_params(TAX_BPS), _meta(), ts, hs);
     }
 
@@ -1988,13 +1992,14 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
     ///      the one `setConfig` transaction.
     ///
     ///      🔴 IT IS NO LONGER THE SAME ERROR, AND THIS COMMENT USED TO SAY IT
-    ///      WAS. This one is `InvalidConfig()` and `test_R2`'s is
-    ///      {TrackerStranded}, because the two guards refuse opposite
-    ///      misconfigurations and need opposite fixes: raise the dividend here,
-    ///      clear the reward config there. The pairing is asserted rather than
-    ///      described - the two `expectRevert`s below and in `test_R2` are
-    ///      different selectors, so folding them back together turns one of these
-    ///      tests red.
+    ///      WAS. This one is {DividendWithoutRewardTracker} and `test_R2`'s is
+    ///      {RewardTrackerWithoutDividend}, because the two guards refuse
+    ///      opposite misconfigurations and need opposite fixes: raise the
+    ///      dividend here, clear the reward config there. Both were
+    ///      `InvalidConfig` when this file was written and neither is now. The
+    ///      pairing is asserted rather than described - the two `expectRevert`s
+    ///      below and in `test_R2` are different selectors, so folding them back
+    ///      together turns one of these tests red.
     ///
     ///      Item 4 of the script's by-hand list still stands, because a named
     ///      error is only useful to a front end that reads it.
@@ -2007,7 +2012,7 @@ contract DeployV4HookedRegistryDecisionTest is DeployV4HookedLaunchBase {
         p.liquidityBps = 2_000;
 
         vm.prank(creatorAddr);
-        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        vm.expectRevert(ArgusV4HookedPortal.DividendWithoutRewardTracker.selector);
         D.portal.launch(p, _meta(), ts, hs);
 
         // POSITIVE CONTROL: with the one transaction made, the same launch works.

@@ -532,12 +532,13 @@ below is something no assertion in it can reach.
 5. **The front end points at *this* registry.** A creator configured on the
    hookless line's `ArgusV4LaunchConfig` is **not** configured here (§4).
 6. **A creator at `RewardMode.NONE` launching with `dividendBps != 0` reverts
-   `InvalidConfig`; a configured creator launching with `dividendBps == 0`
-   reverts `TrackerStranded`.** Opposite causes needing opposite fixes - raise
-   the dividend, or clear the reward config - and since PR #15 they are two
-   selectors rather than one, so the front end can now say which. It still has to
-   decode them: a named error nobody reads is a bare one. `test_R2` and
-   `test_R3` assert the pairing.
+   `DividendWithoutRewardTracker`; a configured creator launching with
+   `dividendBps == 0` reverts `RewardTrackerWithoutDividend`.** Opposite causes
+   needing opposite fixes - raise the dividend, or clear the reward config - and
+   both now carry their own selector where both were once `InvalidConfig`, so
+   the front end can say which. It still has to decode them: a named error
+   nobody reads is a bare one. `test_R2` and `test_R3` assert the pairing, so
+   folding the two back together turns one of them red.
 7. **The treasury can receive, and is not on Arc's node-level blocklist.** Every
    payout on this line is a native call. **No fork test covers this at all** —
    Arc blocks native transfers below the EVM and neither revm nor the harness
