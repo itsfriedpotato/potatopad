@@ -31,8 +31,9 @@ contract ArgusV4PortalHarness is ArgusV4Portal {
         address tokenImpl_,
         address feeLockerImpl_,
         address treasury_,
-        uint16 lockerTreasuryBps_
-    ) ArgusV4Portal(pm, posm, sv, tokenImpl_, feeLockerImpl_, treasury_, lockerTreasuryBps_) {}
+        uint16 lockerTreasuryBps_,
+        uint16 devBuyMaxBps_
+    ) ArgusV4Portal(pm, posm, sv, tokenImpl_, feeLockerImpl_, treasury_, lockerTreasuryBps_, devBuyMaxBps_) {}
 
     function verify(Built memory b) external view {
         _verifyPosition(b);

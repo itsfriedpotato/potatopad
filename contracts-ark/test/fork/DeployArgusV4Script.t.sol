@@ -233,6 +233,8 @@ abstract contract DeployV4ForkBase is Test {
     function _config() internal view returns (DeployArgusV4.Config memory c) {
         c.treasury = treasuryAddr;
         c.lockerTreasuryBps = 2_750;
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+        c.devBuyMaxBps = 10_000;
     }
 
     function _deployed() internal returns (DeployArgusV4.Deployed memory) {
@@ -275,7 +277,8 @@ abstract contract DeployV4ForkBase is Test {
             d.tokenImpl,
             d.lockerImpl,
             treasuryAddr,
-            2_750
+            2_750,
+            10_000
         );
     }
 
@@ -877,6 +880,10 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
         DeployArgusV4.Deployed memory d = harness.deploy(c);
 
         c.lockerTreasuryBps = c.lockerTreasuryBps - 1;
+
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+
+        c.devBuyMaxBps = 10_000;
         vm.expectRevert(bytes("portal.lockerTreasuryBps() is not the configured split"));
         harness.postflight(d, c);
     }
@@ -898,7 +905,8 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
             d.tokenImpl,
             d.lockerImpl,
             c.treasury,
-            0
+            0,
+            10_000
         );
         assertEq(uint256(d.portal.lockerTreasuryBps()), 0, "setup failed: the Portal did not take 0");
 
@@ -924,7 +932,8 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
             d.tokenImpl,
             d.lockerImpl,
             c.treasury,
-            c.lockerTreasuryBps
+            c.lockerTreasuryBps,
+            10_000
         );
         assertTrue(address(d.portal.stateView()) != harness.stateViewConst(), "setup failed");
 
@@ -948,7 +957,8 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
             d.tokenImpl,
             d.lockerImpl,
             c.treasury,
-            c.lockerTreasuryBps
+            c.lockerTreasuryBps,
+            10_000
         );
 
         vm.expectRevert(bytes("portal.positionManager() is not the pinned PositionManager"));
@@ -972,7 +982,8 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
             d.tokenImpl,
             d.tokenImpl,
             c.treasury,
-            c.lockerTreasuryBps
+            c.lockerTreasuryBps,
+            10_000
         );
 
         vm.expectRevert(bytes("token and locker implementations collide"));
@@ -994,7 +1005,8 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
             d.tokenImpl,
             d.trackerImpl,
             c.treasury,
-            c.lockerTreasuryBps
+            c.lockerTreasuryBps,
+            10_000
         );
 
         vm.expectRevert(bytes("tracker and locker implementations collide"));
@@ -1063,7 +1075,8 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
             d.tokenImpl,
             d.lockerImpl,
             c.treasury,
-            c.lockerTreasuryBps
+            c.lockerTreasuryBps,
+            10_000
         );
 
         vm.expectRevert(bytes("token.launchConfig() does not answer configFor(address)"));

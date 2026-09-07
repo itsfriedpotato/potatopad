@@ -209,6 +209,7 @@ contract DeployArgusV4 is Script {
     struct Config {
         address treasury;
         uint16 lockerTreasuryBps;
+        uint16 devBuyMaxBps;
     }
 
     struct Deployed {
@@ -249,6 +250,18 @@ contract DeployArgusV4 is Script {
     ///      refused.
     function _readConfig() internal view returns (Config memory c) {
         c.treasury = vm.envAddress("ARGUS_V4_TREASURY");
+        // CEILING ON THE CREATOR'S OWN OPENING BUY, in basis points of supply.
+        // Required rather than defaulted, for the reason every permanent value
+        // here is: a default is a number nobody chose, written into a contract
+        // with no setter.
+        //
+        // The Portal REJECTS ZERO. Zero would read as a bound and behave as a
+        // feature switch, refusing every dev buy forever; a deployment that
+        // wants no cap passes 10000.
+        c.devBuyMaxBps = _checkBps(
+            "ARGUS_V4_DEV_BUY_MAX_BPS", vm.envUint("ARGUS_V4_DEV_BUY_MAX_BPS"), ArgusConstants.BPS
+        );
+
         c.lockerTreasuryBps = _checkBps(
             "ARGUS_V4_LOCKER_TREASURY_BPS", vm.envUint("ARGUS_V4_LOCKER_TREASURY_BPS"), ArgusConstants.BPS
         );
@@ -386,7 +399,8 @@ contract DeployArgusV4 is Script {
             d.tokenImpl,
             d.lockerImpl,
             c.treasury,
-            c.lockerTreasuryBps
+            c.lockerTreasuryBps,
+            c.devBuyMaxBps
         );
     }
 

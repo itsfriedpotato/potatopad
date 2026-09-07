@@ -68,6 +68,8 @@ contract VerifyV4DeployScriptSplitTest is Test {
         DeployArgusV4.Config memory c;
         c.treasury = treasuryAddr;
         c.lockerTreasuryBps = bps;
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+        c.devBuyMaxBps = 10_000;
 
         d = harness.deploy(c);
         assertEq(d.portal.lockerTreasuryBps(), bps, "the Portal did not take the configured split");
@@ -198,6 +200,8 @@ contract VerifyV4DeployScriptSplitTest is Test {
         DeployArgusV4.Config memory c;
         c.treasury = treasuryAddr;
         c.lockerTreasuryBps = 1_000;
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+        c.devBuyMaxBps = 10_000;
         DeployArgusV4.Deployed memory d = harness.deploy(c);
         d.tokenImpl = d.trackerImpl;
 
@@ -222,6 +226,8 @@ contract VerifyV4DeployScriptSplitTest is Test {
         DeployArgusV4.Config memory c;
         c.treasury = treasuryAddr;
         c.lockerTreasuryBps = 1_000;
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+        c.devBuyMaxBps = 10_000;
         DeployArgusV4.Deployed memory d = harness.deploy(c);
         ArgusV4LaunchConfig cfg = d.launchConfig;
 
@@ -245,7 +251,8 @@ contract VerifyV4DeployScriptSplitTest is Test {
             address tr = i == 5 ? address(0) : treasuryAddr;
             vm.expectRevert(ArgusErrors.ZeroAddress.selector);
             new ArgusV4Portal(
-                IV4PoolManager(pm), IV4PositionManagerPad(posm), IV4StateView(sv), ti, li, tr, 1_000
+                IV4PoolManager(pm), IV4PositionManagerPad(posm), IV4StateView(sv), ti, li, tr, 1_000,
+                10_000
             );
         }
 
@@ -257,7 +264,8 @@ contract VerifyV4DeployScriptSplitTest is Test {
             d.tokenImpl,
             d.lockerImpl,
             treasuryAddr,
-            0
+            0,
+            10_000
         );
         assertEq(zeroSplit.lockerTreasuryBps(), 0, "0 bps was refused after all");
         console2.log("SURVEY: 10 of 11 permanent values refused at zero; lockerTreasuryBps accepted 0");

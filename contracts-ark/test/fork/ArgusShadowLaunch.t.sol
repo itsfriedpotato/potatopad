@@ -867,6 +867,8 @@ contract ArgusShadowLaunchTest is ArcPoolFixture {
         c.treasury = TREASURY;
         c.argusFeeBps = ARK_FEE_BPS;
         c.lockerTreasuryBps = LOCKER_TREASURY_BPS;
+        // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
+        c.devBuyMaxBps = 10_000;
         c.devBuyMaxBps = DEV_BUY_MAX_BPS;
     }
 

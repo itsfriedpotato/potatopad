@@ -206,7 +206,8 @@ contract VerifyV4PortalAnchorClassTest is V4PortalBase {
             impl,
             lockerImpl,
             treasury,
-            LOCKER_TREASURY_BPS
+            LOCKER_TREASURY_BPS,
+            10_000
         );
     }
 

@@ -51,7 +51,8 @@ contract AuditV4PortalEnvelopeTest is ArcPoolFixture {
             address(new BaseLaunchToken()),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
     }
 

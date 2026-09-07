@@ -62,7 +62,8 @@ contract AuditForkBase is Test {
             tokenImpl,
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
     }
 
