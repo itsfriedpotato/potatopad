@@ -298,6 +298,15 @@ const MUTANTS = [
     from: `                sqrtPriceLimitX96: _devBuyPriceLimit(zeroForOne, poolIdFor(token))`,
     to: `                sqrtPriceLimitX96: zeroForOne ? MIN_SQRT_LIMIT : MAX_SQRT_LIMIT`,
     tests: 'ArgusV4DevBuyPriceCeilingTest',
+  },
+  {
+    id: 'M32-devbuy-ceiling-direction-fixed-upward',
+    why: 'The ceiling stops following the orientation and always adds the offset. In the token1 ordering buys push the tick DOWN, so an upward limit is on the wrong side of spot and v4 refuses the swap outright.',
+    from: `        int24 limitTick = zeroForOne
+            ? tickNow - DEV_BUY_MAX_TICK_MOVE
+            : tickNow + DEV_BUY_MAX_TICK_MOVE;`,
+    to: `        int24 limitTick = tickNow + DEV_BUY_MAX_TICK_MOVE;`,
+    tests: 'ArgusV4DevBuyPriceCeilingTest',
     note: 'The complementary half - the flag alone, with an honest sender - is not a mutant here because deleting it is what `unlockCallback` would do if it were `nonReentrant`, and that shape is covered by the stranger case in ArgusV4DevBuyTest.',
   },
 ];

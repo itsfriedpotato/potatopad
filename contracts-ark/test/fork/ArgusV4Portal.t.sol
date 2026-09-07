@@ -1981,25 +1981,48 @@ contract ArgusV4DevBuyPriceCeilingTest is V4PortalBase {
     }
 
     /// THE CEILING IS WHERE IT SAYS IT IS. Four times the opening valuation is
-    /// 13,863 ticks, and the pool must not end past it. Asserted on the tick
-    /// rather than on a derived valuation, because the tick is what the venue
-    /// actually holds.
+    /// 13,863 ticks, and the pool must not end past it.
+    ///
+    /// THE REFERENCE IS THE SUBJECT'S OWN OPENING TICK, read back from the
+    /// Launch record the Portal stored during this very launch. An earlier
+    /// version took it from a second, quiet launch, which is wrong in a way
+    /// that would not have shown: two launches mine two different token
+    /// addresses and snap to two different aligned ticks, so the comparison
+    /// carried slack in an unknown direction - and had the reference landed
+    /// above the subject, it would have passed a ceiling that was too loose.
     function test_L4_thePoolDoesNotEndPastFourTimesTheOpeningPrice() public {
         bytes32 salt = _saltFor(creator, true);
         fundNative18(creator, 50_000_000e18);
 
-        // The opening tick, taken from a launch that buys nothing.
-        bytes32 quiet = _saltFor(address(0xDEAD), true);
-        vm.prank(address(0xDEAD));
-        int24 opened = _openTickAndFdv(portal.launch(_params(2_500e6), _meta(), quiet));
+        vm.prank(creator);
+        address token = portal.launch{value: 50_000_000e18}(_params(2_500e6), _meta(), salt);
+
+        (, int24 opened,,,) = portal.launches(token);
+        int24 after_ = _openTickAndFdv(token);
+        assertGt(after_, opened, "the buy did not move the price at all");
+        assertLe(
+            after_,
+            opened + portal.DEV_BUY_MAX_TICK_MOVE(),
+            "the opening buy walked the price past the ceiling"
+        );
+    }
+
+    /// The same, on the other side. In the token1 ordering buys push the tick
+    /// DOWN, so the ceiling is a floor, and a version that only ever added the
+    /// offset would pass the test above and be wrong here.
+    function test_L4_theCeilingIsAppliedDownwardInTheOtherOrientation() public {
+        bytes32 salt = _saltFor(creator, false);
+        fundNative18(creator, 50_000_000e18);
 
         vm.prank(creator);
         address token = portal.launch{value: 50_000_000e18}(_params(2_500e6), _meta(), salt);
 
+        (, int24 opened,,,) = portal.launches(token);
         int24 after_ = _openTickAndFdv(token);
-        assertLe(
+        assertLt(after_, opened, "the buy did not move the price at all");
+        assertGe(
             after_,
-            opened + portal.DEV_BUY_MAX_TICK_MOVE(),
+            opened - portal.DEV_BUY_MAX_TICK_MOVE(),
             "the opening buy walked the price past the ceiling"
         );
     }
