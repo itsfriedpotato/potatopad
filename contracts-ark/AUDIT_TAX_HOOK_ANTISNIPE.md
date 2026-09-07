@@ -428,21 +428,42 @@ clones it, no launch happens on this". The mined hook address moves for both, bu
 consistently, because `predictHook` and `hookInitCodeHash` route through the same
 override.
 
-**The Position harness cannot take it, and that was measured rather than
-assumed.** Its `_built()` performs a real launch. With the override applied,
-`test_H0` fails: the mined address still carries the required flag bits (the
-revert data names a hook ending `...2044`), so the PoolManager calls
-`beforeInitialize` on it, and `NoSelfCheckHook` has no such function, so the
-launch reverts inside `initialize`. The tree was restored afterwards.
+**The Position harness could not take it while it still launched**, and that was
+measured rather than assumed. With the override applied, `test_H0` failed: the
+mined address still carries the required flag bits (the revert data names a hook
+ending `...2044`), so the PoolManager calls `beforeInitialize` on it, and
+`NoSelfCheckHook` has no such function, so the launch reverted inside
+`initialize`.
 
-So the Position harness remains the binding constraint at 108 bytes. If a future
-hook change needs more, the option that has not been spent is to let `_built()`
-launch through a plain `ArgusV4HookedPortal` and verify through the harness:
-`_verifyPosition` reads the passed struct and the PositionManager, and derives
-the pool id from Portal constants that two instances with the same constructor
-arguments share. That would free the override here too, worth about 4,900 bytes.
-I have not done it, because it changes a test's setup and the build is green
-without it.
+So the launch moved off it. `_built()` now launches through a PLAIN
+`ArgusV4HookedPortal` built with byte-identical constructor arguments, and only
+`_verifyPosition` is reached through the harness, which frees the override there
+too:
+
+| | before | after |
+|---|---|---|
+| `ArgusV4HookedPortalPositionHarness` | 24,468, margin 108 | 18,623, margin **5,953** |
+
+That is the same question asked of the same state rather than a weaker one.
+`_verifyPosition` reads the struct it is passed and the PositionManager, and
+derives the pool id from Portal CONSTANTS - `POOL_FEE`, `TICK_SPACING`,
+`quoteAsset` - which two instances with the same arguments share.
+
+**The agreement is asserted rather than relied upon.** `_built()` now checks that
+the harness and the launching Portal derive the same pool id for the launched
+token before anything else runs, so if that ever stops holding the suite says so
+at the seam instead of failing eight tests downstream with a message about a pool
+mismatch that would read as a real finding.
+
+**The checks still kill.** MP10, MP11 and MP12, which delete the three F-10
+checks this harness exists to reach, all still fail their named test with their
+control held green, and all eight `test_H*` cases pass including the control that
+the unperturbed struct passes every check.
+
+**Size is no longer a live constraint from test infrastructure.** All three
+harnesses now sit near 6,000 bytes of margin, and the contract nearest EIP-170 is
+`ArgusV4HookedPortal` itself at 450, which is the shipped contract and the right
+place for the ceiling to bind.
 
 `forge build --sizes; echo $?` is now part of what I run before reporting done.
 

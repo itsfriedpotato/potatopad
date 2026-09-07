@@ -1197,12 +1197,51 @@ contract AuditHookedPortalMiningTest is AuditBase {
     exactly ONE field perturbed. The control is the same struct unperturbed.
 //////////////////////////////////////////////////////////////////////////*/
 contract AuditHookedPortalRefusalReachTest is AuditBase {
+    /// @dev THE HARNESS VERIFIES. IT NO LONGER LAUNCHES, and the split is about
+    ///      EIP-170 rather than about the tests.
+    ///
+    ///      `_deployHook` splices `type(ArgusV4TaxHook).creationCode` into the
+    ///      Portal's runtime, so the 4,899 bytes of hook land on every harness
+    ///      that inherits it at 1:1. This harness was the contract nearest the
+    ///      ceiling and had 108 bytes left, which the next change to the hook
+    ///      would have spent - and it would have looked like that change's
+    ///      fault. Overriding `_hookInitCode` drops all 4,899, but a Portal with
+    ///      that override cannot LAUNCH: the mined address still carries the
+    ///      required flag bits, so the PoolManager calls `beforeInitialize` on
+    ///      it, and the stand-in hook has no such function.
+    ///
+    ///      So the launch moves to a PLAIN Portal, built with byte-identical
+    ///      constructor arguments, and only `_verifyPosition` is reached through
+    ///      the harness. That is the same question asked of the same state
+    ///      rather than a weaker one: `_verifyPosition` reads the struct it is
+    ///      passed and the PositionManager, and derives the pool id from Portal
+    ///      CONSTANTS - `POOL_FEE`, `TICK_SPACING`, `quoteAsset` - which two
+    ///      instances with the same arguments share.
+    ///
+    ///      That agreement is ASSERTED in {_built} rather than relied upon. If
+    ///      it ever stops holding, the suite says so at the seam instead of
+    ///      failing eight tests downstream with a confusing message.
     ArgusV4HookedPortalPositionHarness internal h;
+
+    /// @dev The plain Portal the launches go through. Same arguments as `h`.
+    ArgusV4HookedPortal internal p;
 
     function setUp() public {
         _fork();
         (address ti, address li, address si) = _impls();
         h = new ArgusV4HookedPortalPositionHarness(
+            IV4PoolManager(ArcV4.POOL_MANAGER),
+            IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
+            IV4StateView(ArcV4.STATE_VIEW),
+            ti,
+            li,
+            si,
+            ArgusUnits.USDC,
+            treasury,
+            1_000,
+            10_000
+        );
+        p = new ArgusV4HookedPortal(
             IV4PoolManager(ArcV4.POOL_MANAGER),
             IV4PositionManagerPad(ArcV4.POSITION_MANAGER),
             IV4StateView(ArcV4.STATE_VIEW),
@@ -1220,12 +1259,26 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
     ///      `_verifyPosition` consumes. Every field here is a fact the chain
     ///      produced, not a fixture.
     function _built() internal returns (ArgusV4HookedPortal.Built memory b) {
-        bytes32 s = _saltForOn(h, creator, ArgusUnits.USDC, true);
-        bytes32 hs = _mineHookOn(h, creator, s, 500);
+        bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
+        bytes32 hs = _mineHookOn(p, creator, s, 500);
         vm.prank(creator);
-        address t = h.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        address t = p.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
 
-        Launched memory L = _readLaunch(h, t);
+        Launched memory L = _readLaunch(p, t);
+
+        // 🔴 THE SEAM, ASSERTED RATHER THAN ASSUMED. Everything below depends on
+        // the harness deriving the SAME pool id for this launch as the Portal
+        // that produced it, because `_verifyPosition` hashes `poolIdFor(token,
+        // hook)` and compares it with the key read off the PositionManager. The
+        // two instances share `POOL_FEE`, `TICK_SPACING` and `quoteAsset`, so
+        // they agree - and if that ever stops being true this is where it says
+        // so, rather than eight tests down with a message about a pool mismatch
+        // that would look like a real finding.
+        assertEq(
+            h.poolIdFor(t, L.hook),
+            p.poolIdFor(t, L.hook),
+            "the harness and the launching Portal disagree on this launch's pool id"
+        );
         b.token = L.token;
         b.locker = L.locker;
         b.hook = L.hook;
