@@ -127,9 +127,19 @@ export async function quoteSide(rpc, kind, locker) {
  * THE PROBE IS TWO-SIDED, for the reason `padKind` gives about the pad
  * discriminator. An address with no code is an ordinary EOA creator and the
  * common case; an address WITH code is only called a reward tracker if it answers
- * BOTH `rewardMode()` and `payoutAsset()`. A one-sided test would classify any
+ * BOTH `mode()` and `payoutAsset()`. A one-sided test would classify any
  * contract that happens to answer one getter, and the consequence of a false
  * positive here is refusing to crank a healthy locker.
+ *
+ * 🔴 IT PROBES `mode()`, NOT `rewardMode()`, AND THE DIFFERENCE IS THE WHOLE
+ * INSTRUMENT. Until 2026-09-06 this sent `rewardMode()` - which is a getter on
+ * `ArgusV4LaunchToken` (`:183`), not on the tracker, whose getter is `mode()`
+ * (`ArgusV4RewardTracker.sol:211`). The tracker has a `receive()` and no
+ * `fallback()`, so the unknown selector REVERTED, the two-sided test failed on
+ * every REAL tracker, and this function returned `route: "contract", strands:
+ * false, "is not a reward tracker"` about the exact address it exists to catch.
+ * The refusal below could not fire. See `SEL.trackerMode` in `lib/abi.mjs` for
+ * the two declarations and their selectors.
  */
 export async function inspectCreatorRoute(rpc, launch) {
   const {locker, kind} = launch;
@@ -149,7 +159,7 @@ export async function inspectCreatorRoute(rpc, launch) {
   }
   row.creatorCodeBytes = (code.length - 2) / 2;
 
-  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.rewardMode), rpc.call(creator, SEL.payoutAsset)]);
+  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.trackerMode), rpc.call(creator, SEL.payoutAsset)]);
   const answersMode = rm.ok && rm.ret.length >= 66;
   const answersAsset = pa.ok && pa.ret.length >= 66;
   if (!answersMode || !answersAsset) {
@@ -160,7 +170,7 @@ export async function inspectCreatorRoute(rpc, launch) {
       strands: false,
       why:
         `creator ${creator} is a contract (${row.creatorCodeBytes} bytes) but is not a reward tracker ` +
-        `(rewardMode() ${answersMode ? "answers" : "does not answer"}, payoutAsset() ` +
+        `(mode() ${answersMode ? "answers" : "does not answer"}, payoutAsset() ` +
         `${answersAsset ? "answers" : "does not answer"}). Whether it can receive native is NOT checked here.`,
     };
   }
@@ -183,7 +193,7 @@ export async function inspectCreatorRoute(rpc, launch) {
       route: "tracker-in-kind",
       strands: true,
       why:
-        `🔴 THE CREATOR OF THIS LOCKER IS AN IN_KIND REWARD TRACKER (${creator}, rewardMode=2). Its ` +
+        `🔴 THE CREATOR OF THIS LOCKER IS AN IN_KIND REWARD TRACKER (${creator}, mode=2). Its ` +
         `receive() REVERTS on native, the locker's _push never reverts, so every creator share of every ` +
         `harvest parks in claimableNative18 and NOTHING CAN EVER CLAIM IT - claim() pays msg.sender and ` +
         `the tracker cannot call it. Already parked: ${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
@@ -203,13 +213,20 @@ export async function inspectCreatorRoute(rpc, launch) {
         `Already parked at this locker: ${usdc(row.parkedNative18 ?? 0n)} USDC (should be 0).`,
     };
   }
+  // KEPT DELIBERATELY, AND IT IS UNREACHABLE ON A LIVE TRACKER.
+  // `ArgusV4RewardTracker.initialize:342` reverts `RewardsDisabled()` on
+  // `RewardMode.NONE`, so no initialized tracker can answer `mode() == 0`. What
+  // CAN answer it is a tracker-shaped contract that is not an initialized
+  // tracker - and `receive()` refuses native for anything but QUOTE, so refusing
+  // is the conservative answer there too. A refusal is not deleted because its
+  // subject is rare; it is annotated.
   return {
     ...row,
     ok: false,
     route: "tracker-none",
     strands: true,
     why:
-      `the creator of this locker is a reward tracker in RewardMode.NONE (${creator}, rewardMode=${mode}). ` +
+      `the creator of this locker is a reward tracker in RewardMode.NONE (${creator}, mode=${mode}). ` +
       `Its receive() reverts on anything but QUOTE, so the creator share parks unreachably, as for IN_KIND.`,
   };
 }

@@ -358,6 +358,47 @@ after the fact. It is a choice made once, at launch configuration, that cannot b
 undone by anybody, ever.** It is written here rather than only in a report because
 this is the file somebody reads before they configure a launch.
 
+### 9.0 🔴 WHICH LINE THIS SECTION IS ABOUT — the scope, stated, because it was not
+
+**Everything from §9.1 to §9.7 is about the HOOKLESS line: `ArgusV4Portal`,
+`ArgusV4FeeLocker`, `ArgusV4RewardTracker`.** That is the line whose locker holds
+a `creator` field and splits a quote harvest between two addresses. It was
+written when that was the only line there was, and it does not say so anywhere —
+which is how a reader on the hooked line ends up asking whether it applies to
+them.
+
+⚠️ **The hooked sources are not on this branch.** `arc-chain`'s `src/` holds ten
+contracts and none of them is `ArgusV4Hooked*` — that line lives on
+`feat/v4-hooked-line` and its descendants. Every hooked line number below is
+cited at `e714387` (`measure/in-kind-stranding`), which is the commit the
+measurement was taken at; check them there, not here, and re-check them if that
+file moves.
+
+**On the HOOKED line the state §9.1 describes is not merely absent — it is
+unreachable through `launch()`, and the reason is structural rather than a check
+somebody added.** Three facts, each read off the source:
+
+| | evidence |
+|---|---|
+| the caller cannot name a creator | `V4HookedLaunchParams` has **nine** fields — two strings, a supply, an FDV, a tax and the four slider weights (`ArgusV4HookedPortal.sol:32-49`). **Not one of them is an address.** |
+| there is one write to the field | `creator = cfg.creator`, `ArgusV4HookedSplitter.sol:563`. The only other mention of `cfg.creator` in that file is the zero-address check at `:542`. There is no setter and no re-initialize |
+| and the struct that feeds it is hardcoded | `SplitterConfig` is constructed in exactly one place, `ArgusV4HookedPortal._initSplitter`, with `creator: msg.sender` (`:763`). The `Launch` record at `:927` takes `msg.sender` too |
+
+So the hooked creator is **derived, never supplied**, and a reward tracker cannot
+be `msg.sender` of anything: it is a `Clones.clone` address with no key, its
+whole external surface takes no call target, and the launch's own tracker does
+not exist until midway through the transaction whose caller it would have to have
+been. **Measured as well as read** — `MEASURE_IN_KIND_STRANDING.md` drives it
+through `launch()` in tests `A1`–`A4` and `B1`–`B3`, with `A2` pranking a
+contract caller so the result is a statement about `msg.sender` and not about
+`tx.origin`, and constructs the state deliberately in `C1`/`C2` to show the
+instrument works. Its verdict — **UNREACHABLE ON THE HOOKED LINE** — is about
+this trap and this trap only.
+
+🔴 **That is not a claim that the hooked line cannot destroy a creator share.**
+It can, today, with no cheatcode, by a different route and a different mechanism.
+**See §9.8, which applies to BOTH lines.**
+
 ### 9.1 The one-sentence version
 
 > **A fee locker whose `creator` is a reward tracker funds holder rewards in
@@ -418,7 +459,7 @@ being paid, and one of the two recipients silently receives nothing.
 ### 9.6 What the keeper does about it
 
 **It refuses, loudly, and it names the amount.** On every locker it reads
-`creator()`; if that address has code it probes it for `rewardMode()` **and**
+`creator()`; if that address has code it probes it for `mode()` **and**
 `payoutAsset()` (two-sided, so an ordinary contract is not misread as a tracker).
 Then:
 
@@ -435,6 +476,39 @@ so anyone can still do it by hand — each crank pays the treasury and destroys 
 creator share. **That trade belongs to an operator, not to a keeper**, so the
 keeper stops and names it rather than quietly choosing either way.
 
+⚠️ **CORRECTION, 2026-09-06 — until this date the refusal above could not fire,
+and this paragraph said it could.** The probe sent **`rewardMode()`**, which is a
+getter on `ArgusV4LaunchToken` (`:183`) and **does not exist on the tracker** —
+the tracker declares `RewardMode public mode` (`ArgusV4RewardTracker.sol:211`),
+so its getter is `mode()`. Selectors, off the compiled artifacts:
+
+```
+ArgusV4RewardTracker : mode() 0x295a5212 · payoutAsset() 0x3eac5251 · NO rewardMode()
+ArgusV4LaunchToken   : rewardMode() 0x978c51a5 · NO payoutAsset() · NO mode()
+```
+
+The tracker has a `receive()` and **no `fallback()`**, so an unknown selector
+**reverts**. The two-sided test therefore failed on every *real* tracker and the
+keeper took the branch that does **not** refuse — `route: "contract"`,
+`strands: false`, *"is not a reward tracker"*. **A guard that answers "no" about
+its own subject is worse than an absent guard, because the runbook promised it.**
+
+**Fixed** in `lib/plan.mjs` (`SEL.trackerMode`, `lib/abi.mjs`), and the reason it
+survived is worth more than the fix: **the test suite exercised this path against
+a hand-written mock that answered `rewardMode()`** — a fake standing for a
+contract it did not resemble, which kept four tests, one mutant and one review
+green over a dead instrument. The mock is now **derived from
+`out/ArgusV4RewardTracker.sol/ArgusV4RewardTracker.json`** and can only answer
+selectors the real contract answers. Two mutants restore the pre-fix line and are
+required to turn the refusal red (`M26`, `M27` in `tools/keeper/prove-guards.mjs`).
+Full account: `REMEDIATE_KEEPER_IN_KIND_REFUSAL.md`.
+
+⚠️ **`RewardMode.NONE` in the table above cannot occur on an initialized
+tracker** — `ArgusV4RewardTracker.initialize:342` reverts `RewardsDisabled()`. The
+branch is kept, and annotated in the source, because what *can* answer `mode() == 0`
+is a tracker-shaped contract that is not an initialized tracker, and refusing
+there is the conservative answer as well.
+
 ### 9.7 The client decision this leaves open
 
 **Nothing in this repository can fix this, and nothing needs to be fixed for the
@@ -448,3 +522,75 @@ finding **F-2** in the audit, is the fix the v3 line already shipped on
 made, **the QUOTE-only gate belongs in the Portal, in the same edit, not in this
 runbook.** A constraint that depends on somebody having read a markdown file is
 not a constraint.
+
+---
+
+### 9.8 🔴 A CREATOR CONTRACT WITH NO `receive()` LOSES ITS SHARE PERMANENTLY — and this one IS reachable today
+
+**Different trap, same money, and every mitigation above misses it.** §9.1–§9.7
+are about a tracker in the creator slot, which nobody can reach on either line.
+**This one needs no tracker, no cheatcode and no unusual configuration: it is a
+creator who launches from a contract that cannot accept native.** A multisig
+without a payable fallback, a factory, a vesting wrapper, a bot — anything whose
+Solidity has no `receive()` and no payable `fallback()`.
+
+**The sequence, and each step is a line you can go and read:**
+
+1. The creator launches from a contract. Both Portals derive the creator from
+   `msg.sender` (§9.0), so **the contract becomes the creator** — that is not a
+   mistake in the pad, it is the pad doing exactly what it was asked.
+2. A harvest is cranked. The creator's share is pushed with a stipended
+   `to.call{value: …, gas: 100_000}("")` — `ArgusV4FeeLocker.sol:577`,
+   `PUSH_GAS_STIPEND` at `:237`.
+3. **The call finds no `receive()` and fails.** The push **never reverts, by
+   design** (`:574-584`): the whole creator share is written to
+   `claimableNative18[creator]` and the crank carries on. The treasury is paid
+   normally. Nothing anywhere reports a problem.
+4. **`claim()` does not rescue it.** `ArgusV4FeeLocker.claim()` (`:648-657`) pays
+   `msg.sender.call{value: …}` at **full gas** and reverts `NativeTransferFailed()`
+   on the *same absence*. The revert undoes the zeroing, so the balance stays
+   parked and the caller has bought nothing but gas.
+
+**The pull-only exit that rescues every other parked balance on this contract
+does not rescue this one.** There is no owner, no sweep and no setter, so once
+this creator is in the field, nothing recovers it. This is the same shape on the
+hooked line — its `claim()` is the same full-gas `msg.sender.call{value:}` and
+reverts `TransferFailed()`.
+
+**MEASURED, on the hooked line, through `launch()` with no cheatcode**
+(`MEASURE_IN_KIND_STRANDING.md` §5, tests `F1`/`F2`):
+
+| | usdc6 |
+|---|---|
+| `F1` — creator contract with **no** `receive()`: parked, unrecoverable | **1,172,286** |
+| `F2` — the control, identical shape **with** a `receive()`: paid in full | **1,172,286** |
+
+Same pot to the wei, the whole of it lost on one side and the whole of it
+delivered on the other, with `claim()`'s revert selector asserted rather than
+assumed. On the hookless locker the parking half is driven too (`C3`), and step 4
+above is read from `ArgusV4FeeLocker.claim():653` rather than driven — stated
+here so the difference is not glossed.
+
+🔴 **NO CONTRACT CHANGE IS PROPOSED, AND THAT IS A POSITION, NOT AN OMISSION.**
+A Portal cannot tell a creator contract that will never be able to receive from
+one that can without **sending it value**, which a launch transaction has none of
+to send. And unlike §9.1's trap, **this is self-selected: the creator chose the
+address.** It is the creator's own money, going to the creator's own contract, at
+the creator's own instruction. That makes it a thing to *say* to creators, not a
+thing to forbid them.
+
+**So it is copy, in three places, and this is one of them:**
+
+- ✅ **Launch from a wallet, or from a contract with a `receive() external payable`.**
+- ❌ **Never launch from a contract you have not checked can accept native.** Not a
+  multisig you have not read, not a proxy, not a script's helper.
+- ⚠️ **A rising `claimableNative18[creator]` on a contract creator is not a queue —
+  it is the running total of what has already been lost.** Do not tell a creator
+  to "just call `claim()`"; on this address it reverts.
+
+**The keeper does not refuse this and should not be asked to.** Its creator-route
+probe (§9.6) answers a *tracker-shaped* question, and a tracker-shaped predicate
+cannot see this at all — the address is an ordinary contract, correctly reported
+as `route: "contract"`, which the probe explicitly says is not a check on whether
+it can receive native. Refusing every contract creator would stop the keeper on
+legitimate launches, and it would still not recover a wei.
