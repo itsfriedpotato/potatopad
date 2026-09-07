@@ -1,0 +1,1604 @@
+{
+  "results": [
+    {
+      "contract": "ArgusDividendTracker",
+      "source": "src/ArgusDividendTracker.sol",
+      "markers": [
+        "pending",
+        "strandedSince"
+      ],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "withdrawDividends",
+          "sendKind": "via:_withdrawFor",
+          "sendAt": 44518,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "withdrawDividendsFor",
+          "sendKind": "via:_withdrawFor",
+          "sendAt": 44713,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "claim",
+          "sendKind": "lowlevel:call",
+          "sendAt": 46462,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "claimTo",
+          "sendKind": "lowlevel:call",
+          "sendAt": 48435,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "reclaimStranded",
+          "sendKind": "yul:call",
+          "sendAt": 56618,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [
+            "pending"
+          ],
+          "restoredOnFailure": [
+            "pending",
+            "strandedSince",
+            "accPerShareX128",
+            "heldSince",
+            "heldNative18",
+            "_excluded",
+            "_share",
+            "totalShares",
+            "_debtX128"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and every field committed before the send is restored)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "distributeDividend",
+          "sendKind": "via:_withdrawFor",
+          "sendAt": 61690,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusDividendTracker",
+          "fn": "_withdrawFor",
+          "sendKind": "yul:call",
+          "sendAt": 64668,
+          "branch": "if-failure-true",
+          "reverts": false,
+          "writtenBefore": [
+            "totalPaidNative18",
+            "pending"
+          ],
+          "restoredOnFailure": [
+            "pending",
+            "totalPaidNative18"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and every field committed before the send is restored)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusFeeLocker",
+      "source": "src/ArgusFeeLocker.sol",
+      "markers": [
+        "claimableNative18"
+      ],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "collect",
+          "sendKind": "external:collect",
+          "sendAt": 16533,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "collect",
+          "sendKind": "via:_splitQuote",
+          "sendAt": 17165,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "collect",
+          "sendKind": "via:_burnTokenSide",
+          "sendAt": 17198,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "_splitQuote",
+          "sendKind": "via:_push",
+          "sendAt": 18745,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "_splitQuote",
+          "sendKind": "via:_push",
+          "sendAt": 18808,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "_push",
+          "sendKind": "lowlevel:call",
+          "sendAt": 19366,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [
+            "claimableNative18"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "_burnTokenSide",
+          "sendKind": "lowlevel:call",
+          "sendAt": 22138,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusFeeLocker",
+          "fn": "claim",
+          "sendKind": "lowlevel:call",
+          "sendAt": 23615,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusPortal",
+      "source": "src/ArgusPortal.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "launch",
+          "sendKind": "via:_devBuy",
+          "sendAt": 20395,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_deployClones",
+          "sendKind": "external:initialize",
+          "sendAt": 23499,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_deployClones",
+          "sendKind": "external:initialize",
+          "sendAt": 24329,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_deployClones",
+          "sendKind": "external:initialize",
+          "sendAt": 24987,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_initToken",
+          "sendKind": "external:initialize",
+          "sendAt": 25976,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_openPool",
+          "sendKind": "external:createPool",
+          "sendAt": 29295,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_openPool",
+          "sendKind": "external:initialize",
+          "sendAt": 29445,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_openPool",
+          "sendKind": "external:setMainPool",
+          "sendAt": 30638,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_openPool",
+          "sendKind": "external:graduate",
+          "sendAt": 31154,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:forceApprove",
+          "sendAt": 31448,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:mint",
+          "sendAt": 31722,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:forceApprove",
+          "sendAt": 32513,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 33543,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:bindPosition",
+          "sendAt": 33612,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_devBuy",
+          "sendKind": "external:swap",
+          "sendAt": 37387,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_devBuy",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 39863,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "_devBuy",
+          "sendKind": "lowlevel:call",
+          "sendAt": 40527,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusPortal",
+          "fn": "uniswapV3SwapCallback",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 41834,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusTaxProcessor",
+      "source": "src/ArgusTaxProcessor.sol",
+      "markers": [
+        "claimable"
+      ],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "dispatch",
+          "sendKind": "lowlevel:call",
+          "sendAt": 14729,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [
+            "dividendBucket"
+          ],
+          "restoredOnFailure": [
+            "dividendBucket"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and every field committed before the send is restored)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "dispatch",
+          "sendKind": "external:executeBurn",
+          "sendAt": 15439,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "dispatch",
+          "sendKind": "via:_push",
+          "sendAt": 15895,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "_push",
+          "sendKind": "lowlevel:call",
+          "sendAt": 16222,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [
+            "claimable",
+            "totalClaimable"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "claimTo",
+          "sendKind": "lowlevel:call",
+          "sendAt": 19224,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "claim",
+          "sendKind": "lowlevel:call",
+          "sendAt": 19946,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "executeBurn",
+          "sendKind": "external:swap",
+          "sendAt": 23993,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "burnSlice",
+          "sendKind": "external:executeBurn",
+          "sendAt": 26660,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxProcessor",
+          "fn": "uniswapV3SwapCallback",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 28721,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusTaxToken",
+      "source": "src/ArgusTaxToken.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusTaxToken",
+          "fn": "_syncPool",
+          "sendKind": "external:syncPool",
+          "sendAt": 14678,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxToken",
+          "fn": "swapBack",
+          "sendKind": "via:_swapBack",
+          "sendAt": 24544,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxToken",
+          "fn": "swapBack",
+          "sendKind": "via:_swapBack",
+          "sendAt": 26634,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxToken",
+          "fn": "_swapBack",
+          "sendKind": "lowlevel:call",
+          "sendAt": 28565,
+          "branch": "if-failure-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxToken",
+          "fn": "_swapBack",
+          "sendKind": "external:dispatch",
+          "sendAt": 30213,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusTaxToken",
+          "fn": "_sellAccumulated",
+          "sendKind": "external:swap",
+          "sendAt": 33543,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4FeeLocker",
+      "source": "src/ArgusV4FeeLocker.sol",
+      "markers": [
+        "claimableNative18"
+      ],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "collect",
+          "sendKind": "external:modifyLiquidities",
+          "sendAt": 30093,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "collect",
+          "sendKind": "via:_splitQuote",
+          "sendAt": 30520,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "collect",
+          "sendKind": "via:_burnTokenSide",
+          "sendAt": 30553,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "_splitQuote",
+          "sendKind": "via:_push",
+          "sendAt": 31427,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "_splitQuote",
+          "sendKind": "via:_push",
+          "sendAt": 31490,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "_push",
+          "sendKind": "lowlevel:call",
+          "sendAt": 32055,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [
+            "claimableNative18"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "_burnTokenSide",
+          "sendKind": "lowlevel:call",
+          "sendAt": 34577,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4FeeLocker",
+          "fn": "claim",
+          "sendKind": "lowlevel:call",
+          "sendAt": 36062,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4HookedLocker",
+      "source": "src/ArgusV4HookedLocker.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "collect",
+          "sendKind": "via:_forward",
+          "sendAt": 21747,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_forward",
+          "sendKind": "via:_transfer",
+          "sendAt": 23735,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_forward",
+          "sendKind": "via:_transfer",
+          "sendAt": 24008,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_harvest",
+          "sendKind": "external:modifyLiquidities",
+          "sendAt": 24974,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "addLiquidity",
+          "sendKind": "via:_forward",
+          "sendAt": 30851,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "addLiquidity",
+          "sendKind": "via:_pull",
+          "sendAt": 31209,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "addLiquidity",
+          "sendKind": "via:_pull",
+          "sendAt": 31286,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "addLiquidity",
+          "sendKind": "via:_increase",
+          "sendAt": 31347,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "addLiquidity",
+          "sendKind": "via:_forward",
+          "sendAt": 31702,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_increase",
+          "sendKind": "via:_arm",
+          "sendAt": 32268,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_increase",
+          "sendKind": "external:modifyLiquidities",
+          "sendAt": 33048,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_increase",
+          "sendKind": "via:_disarm",
+          "sendAt": 33241,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_arm",
+          "sendKind": "via:_approve",
+          "sendAt": 34084,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_arm",
+          "sendKind": "via:_approve",
+          "sendAt": 34141,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_arm",
+          "sendKind": "external:approve",
+          "sendAt": 34198,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_arm",
+          "sendKind": "external:approve",
+          "sendAt": 34336,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_disarm",
+          "sendKind": "external:approve",
+          "sendAt": 34550,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_disarm",
+          "sendKind": "external:approve",
+          "sendAt": 34635,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_disarm",
+          "sendKind": "via:_approve",
+          "sendAt": 34720,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_disarm",
+          "sendKind": "via:_approve",
+          "sendAt": 34761,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_pull",
+          "sendKind": "lowlevel:call",
+          "sendAt": 34914,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_approve",
+          "sendKind": "lowlevel:call",
+          "sendAt": 35239,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedLocker",
+          "fn": "_transfer",
+          "sendKind": "lowlevel:call",
+          "sendAt": 36361,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4HookedPortal",
+      "source": "src/ArgusV4HookedPortal.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "launch",
+          "sendKind": "external:bindPosition",
+          "sendAt": 37407,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "launch",
+          "sendKind": "external:bindRange",
+          "sendAt": 38236,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_deployParts",
+          "sendKind": "external:initialize",
+          "sendAt": 40913,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_deployParts",
+          "sendKind": "external:initialize",
+          "sendAt": 42006,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_initSplitter",
+          "sendKind": "external:initialize",
+          "sendAt": 54776,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_openPool",
+          "sendKind": "external:initialize",
+          "sendAt": 58418,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:modifyLiquidities",
+          "sendAt": 60334,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_mintCurve",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 61090,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_armApprovals",
+          "sendKind": "external:forceApprove",
+          "sendAt": 68019,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_armApprovals",
+          "sendKind": "external:approve",
+          "sendAt": 68130,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_disarmApprovals",
+          "sendKind": "external:approve",
+          "sendAt": 68295,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedPortal",
+          "fn": "_disarmApprovals",
+          "sendKind": "external:forceApprove",
+          "sendAt": 68369,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4HookedSplitter",
+      "source": "src/ArgusV4HookedSplitter.sol",
+      "markers": [
+        "claimableQuote6",
+        "claimableToken18"
+      ],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "distribute",
+          "sendKind": "via:_net",
+          "sendAt": 40861,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "distribute",
+          "sendKind": "via:_allocate",
+          "sendAt": 41004,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "distribute",
+          "sendKind": "via:_deliverPrincipal",
+          "sendAt": 41026,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_net",
+          "sendKind": "via:_pushQuote",
+          "sendAt": 52824,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_net",
+          "sendKind": "via:_pushToken",
+          "sendAt": 52869,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_swap",
+          "sendKind": "external:unlock",
+          "sendAt": 70855,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "unlockCallback",
+          "sendKind": "external:swap",
+          "sendAt": 72852,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "unlockCallback",
+          "sendKind": "via:_resolve",
+          "sendAt": 73145,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "unlockCallback",
+          "sendKind": "via:_resolve",
+          "sendAt": 73195,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_resolve",
+          "sendKind": "external:sync",
+          "sendAt": 73623,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_resolve",
+          "sendKind": "via:_transfer",
+          "sendAt": 73688,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_resolve",
+          "sendKind": "external:settle",
+          "sendAt": 73765,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_resolve",
+          "sendKind": "external:take",
+          "sendAt": 73851,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_allocate",
+          "sendKind": "via:_fundTracker",
+          "sendAt": 78584,
+          "branch": "if-failure-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_allocate",
+          "sendKind": "via:_pushQuote",
+          "sendAt": 78657,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_allocate",
+          "sendKind": "via:_transfer",
+          "sendAt": 78985,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_allocate",
+          "sendKind": "via:_fundTracker",
+          "sendAt": 79236,
+          "branch": "if-failure-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_deliverPrincipal",
+          "sendKind": "via:_approve",
+          "sendAt": 85593,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_deliverPrincipal",
+          "sendKind": "via:_approve",
+          "sendAt": 85635,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_deliverPrincipal",
+          "sendKind": "external:addLiquidity",
+          "sendAt": 85678,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_deliverPrincipal",
+          "sendKind": "via:_approve",
+          "sendAt": 89908,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_deliverPrincipal",
+          "sendKind": "via:_approve",
+          "sendAt": 89945,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_pushQuote",
+          "sendKind": "lowlevel:call",
+          "sendAt": 90885,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [
+            "claimableQuote6",
+            "accountedQuote6"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_pushToken",
+          "sendKind": "via:_transfer",
+          "sendAt": 91351,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [
+            "claimableToken18",
+            "accountedToken18"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_fundTracker",
+          "sendKind": "via:_transfer",
+          "sendAt": 92104,
+          "branch": "if-failure-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_fundTracker",
+          "sendKind": "external:syncDeposit",
+          "sendAt": 92241,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "claim",
+          "sendKind": "lowlevel:call",
+          "sendAt": 94103,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "claim",
+          "sendKind": "via:_transfer",
+          "sendAt": 94421,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_transfer",
+          "sendKind": "lowlevel:call",
+          "sendAt": 96805,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4HookedSplitter",
+          "fn": "_approve",
+          "sendKind": "lowlevel:call",
+          "sendAt": 97392,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4LaunchConfig",
+      "source": "src/ArgusV4LaunchConfig.sol",
+      "markers": [],
+      "sites": [],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4LaunchToken",
+      "source": "src/ArgusV4LaunchToken.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4LaunchToken",
+          "fn": "_wireRewards",
+          "sendKind": "external:initialize",
+          "sendAt": 17140,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4Portal",
+      "source": "src/ArgusV4Portal.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "launch",
+          "sendKind": "external:bindPosition",
+          "sendAt": 42662,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "launch",
+          "sendKind": "via:_devBuy",
+          "sendAt": 43158,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_deployParts",
+          "sendKind": "external:initialize",
+          "sendAt": 44331,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_deployParts",
+          "sendKind": "external:initialize",
+          "sendAt": 44960,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_openPool",
+          "sendKind": "external:initialize",
+          "sendAt": 48162,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_mintCurve",
+          "sendKind": "external:modifyLiquidities",
+          "sendAt": 50512,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_mintCurve",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 52169,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_devBuy",
+          "sendKind": "external:unlock",
+          "sendAt": 64974,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_devBuy",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 66269,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_devBuy",
+          "sendKind": "lowlevel:call",
+          "sendAt": 66729,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "unlockCallback",
+          "sendKind": "external:swap",
+          "sendAt": 68852,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "unlockCallback",
+          "sendKind": "external:sync",
+          "sendAt": 70436,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "unlockCallback",
+          "sendKind": "external:safeTransfer",
+          "sendAt": 70479,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "unlockCallback",
+          "sendKind": "external:settle",
+          "sendAt": 70554,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "unlockCallback",
+          "sendKind": "external:take",
+          "sendAt": 70828,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_armApprovals",
+          "sendKind": "external:forceApprove",
+          "sendAt": 73094,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_armApprovals",
+          "sendKind": "external:approve",
+          "sendAt": 73677,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_disarmApprovals",
+          "sendKind": "external:approve",
+          "sendAt": 73915,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4Portal",
+          "fn": "_disarmApprovals",
+          "sendKind": "external:forceApprove",
+          "sendAt": 73989,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4RewardTracker",
+      "source": "src/ArgusV4RewardTracker.sol",
+      "markers": [
+        "pending",
+        "strandedSince"
+      ],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "deposit",
+          "sendKind": "lowlevel:call",
+          "sendAt": 26012,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "withdraw",
+          "sendKind": "via:_payOrPark",
+          "sendAt": 30198,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "withdrawFor",
+          "sendKind": "via:_payOrPark",
+          "sendAt": 30472,
+          "verdict": "UNTESTED (low-level send whose success is never read)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "claim",
+          "sendKind": "via:_transfer",
+          "sendAt": 31116,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "claimTo",
+          "sendKind": "via:_transfer",
+          "sendAt": 31959,
+          "branch": "if-failure-true",
+          "verdict": "SAFE (failure reverts; the EVM rolls the writes back)",
+          "reverts": true
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "distribute",
+          "sendKind": "via:_payOrPark",
+          "sendAt": 32433,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "_payOrPark",
+          "sendKind": "via:_transfer",
+          "sendAt": 33685,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [
+            "accountedBalance",
+            "totalPaid",
+            "pending"
+          ],
+          "restoredOnFailure": [
+            "pending",
+            "totalPaid",
+            "accountedBalance"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and every field committed before the send is restored)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "_transfer",
+          "sendKind": "yul:call",
+          "sendAt": 36425,
+          "branch": "if-failure-true",
+          "reverts": false,
+          "writtenBefore": [],
+          "restoredOnFailure": [],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and nothing was committed before the send)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4RewardTracker",
+          "fn": "reclaimStranded",
+          "sendKind": "via:_transfer",
+          "sendAt": 39707,
+          "branch": "if-success-true",
+          "reverts": false,
+          "writtenBefore": [
+            "pending"
+          ],
+          "restoredOnFailure": [
+            "pending",
+            "strandedSince",
+            "accPerShareX128",
+            "heldSince",
+            "heldPayout",
+            "_excluded",
+            "_share",
+            "totalShares",
+            "_debtX128"
+          ],
+          "unrestored": [],
+          "verdict": "SAFE (parks, and every field committed before the send is restored)"
+        }
+      ],
+      "violations": []
+    },
+    {
+      "contract": "ArgusV4TaxHook",
+      "source": "src/ArgusV4TaxHook.sol",
+      "markers": [],
+      "sites": [
+        {
+          "rule": 1,
+          "contract": "ArgusV4TaxHook",
+          "fn": "afterSwap",
+          "sendKind": "external:take",
+          "sendAt": 42982,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        },
+        {
+          "rule": 1,
+          "contract": "ArgusV4TaxHook",
+          "fn": "afterSwap",
+          "sendKind": "external:take",
+          "sendAt": 43199,
+          "verdict": "SAFE (high-level external call; a failure reverts)"
+        }
+      ],
+      "violations": []
+    }
+  ],
+  "violations": 0,
+  "paths": 152,
+  "untested": 42,
+  "untestedPaths": [
+    "ArgusDividendTracker.withdrawDividends",
+    "ArgusDividendTracker.withdrawDividendsFor",
+    "ArgusFeeLocker.collect",
+    "ArgusFeeLocker.collect",
+    "ArgusFeeLocker._splitQuote",
+    "ArgusFeeLocker._splitQuote",
+    "ArgusPortal.launch",
+    "ArgusTaxProcessor.dispatch",
+    "ArgusTaxToken.swapBack",
+    "ArgusTaxToken.swapBack",
+    "ArgusV4FeeLocker.collect",
+    "ArgusV4FeeLocker.collect",
+    "ArgusV4FeeLocker._splitQuote",
+    "ArgusV4FeeLocker._splitQuote",
+    "ArgusV4HookedLocker.collect",
+    "ArgusV4HookedLocker.addLiquidity",
+    "ArgusV4HookedLocker.addLiquidity",
+    "ArgusV4HookedLocker.addLiquidity",
+    "ArgusV4HookedLocker._increase",
+    "ArgusV4HookedLocker._increase",
+    "ArgusV4HookedLocker._arm",
+    "ArgusV4HookedLocker._arm",
+    "ArgusV4HookedLocker._disarm",
+    "ArgusV4HookedLocker._disarm",
+    "ArgusV4HookedLocker._pull",
+    "ArgusV4HookedLocker._transfer",
+    "ArgusV4HookedSplitter.distribute",
+    "ArgusV4HookedSplitter.distribute",
+    "ArgusV4HookedSplitter.distribute",
+    "ArgusV4HookedSplitter._net",
+    "ArgusV4HookedSplitter._net",
+    "ArgusV4HookedSplitter.unlockCallback",
+    "ArgusV4HookedSplitter.unlockCallback",
+    "ArgusV4HookedSplitter._allocate",
+    "ArgusV4HookedSplitter._deliverPrincipal",
+    "ArgusV4HookedSplitter._deliverPrincipal",
+    "ArgusV4HookedSplitter._deliverPrincipal",
+    "ArgusV4HookedSplitter._deliverPrincipal",
+    "ArgusV4HookedSplitter._transfer",
+    "ArgusV4Portal.launch",
+    "ArgusV4RewardTracker.withdraw",
+    "ArgusV4RewardTracker.withdrawFor"
+  ]
+}
