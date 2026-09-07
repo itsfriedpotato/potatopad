@@ -1,0 +1,312 @@
+#!/usr/bin/env node
+// PROVE THAT EVERY MUTANT IS STILL POINTED AT SOMETHING.
+//
+// A mutation harness proves that the guards KILL. It cannot prove that the
+// mutants are still AIMED, because a mutant whose anchor no longer matches its
+// source does not fail: it is simply not there, and the total quietly gets
+// smaller. Nothing goes red. Nobody is told.
+//
+// 🔴 THE GUARD FOR THIS ALREADY EXISTS AND THAT IS THE POINT.
+// `prove-hooked-mutants.mjs` does `if (n !== 1) throw`, counts the case and
+// exits 1. It has never caught an instance, because catching one requires
+// running the full manifest, and the full manifest is a several-hour fork job
+// that nobody runs after an ordinary source edit. A guard that only fires
+// inside a run nobody makes is a guard in name. This file is the same
+// assertion, extracted from the run it was trapped inside: no `forge`, no
+// fork, no RPC, no network. It reads text and counts substrings, so it costs
+// seconds and can live in `make verify`, where the several-hour job never can.
+//
+// FOUR INSTANCES OF THIS ON THIS REPO IN ONE DAY, and each is a check below:
+//
+//   1. ROT - zero occurrences. An anti-snipe window renamed a local from
+//      `taxBps` to `rate` inside `ArgusV4TaxHook._feeOn`, and MH7's anchor
+//      still named `taxBps`. The mutant stopped being applied and the manifest
+//      still counted it. Caught here as OCCURS ZERO TIMES.
+//
+//   2. AMBIGUITY - more than one occurrence. A new `unlockCallback` made M19's
+//      anchor non-unique, and since both harnesses mutate with
+//      `String.prototype.replace`, which replaces the FIRST match only, the
+//      mutant silently narrowed to whichever hit came first in the file. It
+//      still ran, still went red, and was no longer testing what it names.
+//      That is worse than rot, because rot at least leaves a hole a count can
+//      see. Caught here as OCCURS 2 TIMES.
+//
+//   3. LINE ENDINGS - a library written CRLF matched no multi-line anchor at
+//      all, because every anchor in every manifest is authored LF. This reads
+//      identically to rot and has a completely different fix, so when an
+//      anchor misses, this file retries it against a CRLF-normalised copy and
+//      says which of the two it is rather than making somebody find out.
+//
+//   4. A miss that was counted nowhere, so a run that mutated nothing exited
+//      0. Everything here is counted, and the exit code is the count.
+//
+// WHAT THIS DOES NOT DO, said plainly: it does not prove a mutant is
+// MEANINGFUL. An anchor can match exactly once and still sit on a line whose
+// mutation no test can observe. Only the full harness answers that. This
+// answers the cheaper question that was going unasked, which is whether the
+// expensive answer is still about the code in front of you.
+//
+// Nothing is broadcast, on any network. Nothing is written. The working tree
+// is never modified, including by `--self-test`.
+
+import { readFileSync, existsSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ARK = path.resolve(HERE, "../..");
+
+// ---------------------------------------------------------------- manifests --
+//
+// Three manifests, three shapes, one assertion. They are listed rather than
+// discovered on purpose: a glob that silently stops matching a manifest is the
+// same defect one level up, and this file exists because of that class.
+//
+//   - `tools/hooked-line/mutants.json` is JSON. Each mutant carries
+//     `edits: [[file, from, to], ...]`, so the target is per EDIT.
+//   - `tools/v4-portal/mutate.mjs` is a script with `const MUTANTS = [...]`.
+//     Entries carry `from`/`to` and sometimes `from2`/`to2`, and the target is
+//     the module's own `SRC` constant, the same for every entry.
+//   - `tools/v4-portal/mutate-hooked-devbuy.mjs` has the same shape but names
+//     its target per entry, as `src: LIB` or `src: HOOK`.
+const MANIFESTS = [
+  { file: "tools/hooked-line/mutants.json", read: readJsonManifest },
+  { file: "tools/v4-portal/mutate.mjs", read: readMjsManifest },
+  { file: "tools/v4-portal/mutate-hooked-devbuy.mjs", read: readMjsManifest },
+];
+
+/// A JSON manifest. One record per (mutant, edit, anchor).
+function readJsonManifest(abs) {
+  const mutants = JSON.parse(readFileSync(abs, "utf8"));
+  const out = [];
+  for (const m of mutants) {
+    for (const [i, e] of (m.edits ?? []).entries()) {
+      out.push({ id: m.id, slot: `edits[${i}]`, src: e[0], anchor: e[1] });
+    }
+  }
+  return out;
+}
+
+/// A `.mjs` manifest.
+///
+/// 🔴 THE ARRAY IS EXTRACTED AND EVALUATED, NEVER IMPORTED. Both of these
+/// modules run their mutation at the top level: importing one would check the
+/// old source in over the working tree and start a fork suite. So the literal
+/// is sliced out by its delimiters and evaluated in a `node:vm` context whose
+/// globals are ONLY the module's own top-level string constants, which is what
+/// lets `src: LIB` resolve. The entries are pure data, verified by the fact
+/// that this context has nothing else in it: any manifest that grows a
+/// function call, a template interpolation or an import will throw here rather
+/// than be quietly half-read.
+function readMjsManifest(abs) {
+  const text = readFileSync(abs, "utf8");
+
+  const consts = Object.create(null);
+  for (const m of text.matchAll(/^const\s+([A-Za-z_$][\w$]*)\s*=\s*['"]([^'"]*)['"]\s*;/gm)) {
+    consts[m[1]] = m[2];
+  }
+
+  const head = text.indexOf("const MUTANTS = [");
+  if (head < 0) throw new Error(`${abs}: no 'const MUTANTS = [' to read`);
+  const open = text.indexOf("[", head);
+  const close = text.indexOf("\n];", open);
+  if (close < 0) throw new Error(`${abs}: the MUTANTS array has no '\\n];' terminator`);
+
+  const literal = text.slice(open, close + 2);
+  const mutants = runInContext(`(${literal})`, createContext({ ...consts }), { timeout: 5000 });
+
+  const out = [];
+  for (const m of mutants) {
+    const src = m.src ?? consts.SRC;
+    if (!src) throw new Error(`${abs}: mutant ${m.id} names no src and the module has no SRC`);
+    if (m.from) out.push({ id: m.id, slot: "from", src, anchor: m.from });
+    if (m.from2) out.push({ id: m.id, slot: "from2", src, anchor: m.from2 });
+  }
+  return out;
+}
+
+// -------------------------------------------------------------------- check --
+//
+// EXACTLY ONCE, which is the harness's own rule (`if (n !== 1) throw`) and not
+// a stricter one invented here. Zero is rot; more than one is a mutation that
+// lands on whichever hit `String.replace` reaches first.
+//
+// `overrides` exists for `--self-test` alone. It is consulted in place of the
+// disk so that a positive control can plant a broken anchor without writing a
+// tracked file, which is the failure mode two provers in this directory have
+// already had.
+function countAll(records, overrides = new Map()) {
+  const cache = new Map();
+  const findings = [];
+
+  for (const r of records) {
+    const abs = path.join(ARK, r.src);
+    if (!cache.has(r.src)) {
+      if (overrides.has(r.src)) cache.set(r.src, overrides.get(r.src));
+      else if (!existsSync(abs)) cache.set(r.src, null);
+      else cache.set(r.src, readFileSync(abs, "utf8"));
+    }
+    const text = cache.get(r.src);
+
+    if (text === null) {
+      findings.push({ ...r, kind: "MISSING FILE", n: 0 });
+      continue;
+    }
+
+    const n = occurrences(text, r.anchor);
+    if (n === 1) continue;
+
+    if (n === 0) {
+      // Is it rot, or is it line endings? These read identically and have
+      // completely different fixes, so answer it here rather than leaving it.
+      const lf = occurrences(text.replace(/\r\n/g, "\n"), r.anchor.replace(/\r\n/g, "\n"));
+      findings.push({ ...r, kind: lf > 0 ? "CRLF" : "ROT", n, lf });
+    } else {
+      findings.push({ ...r, kind: "AMBIGUOUS", n });
+    }
+  }
+  return findings;
+}
+
+/// Non-overlapping occurrences. `indexOf` in a loop rather than a regex,
+/// because every anchor here is Solidity source full of characters a regex
+/// would read as syntax.
+function occurrences(haystack, needle) {
+  if (!needle) return 0;
+  let n = 0;
+  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + needle.length)) {
+    n++;
+  }
+  return n;
+}
+
+function describe(f) {
+  const where = `${f.id} (${f.slot}) -> ${f.src}`;
+  if (f.kind === "MISSING FILE") return `*** MISSING FILE  ${where}\n      the target file does not exist`;
+  if (f.kind === "ROT") {
+    return `*** ROT           ${where}\n      anchor OCCURS ZERO TIMES: the mutation is never applied and this\n      mutant is not being run at all. Re-anchor it on the surviving text.`;
+  }
+  if (f.kind === "CRLF") {
+    return `*** LINE ENDINGS  ${where}\n      anchor occurs zero times as written but ${f.lf} time(s) after normalising\n      CRLF to LF. The FILE has Windows line endings and every anchor in\n      every manifest is authored LF. Fix the file, not the anchor.`;
+  }
+  return `*** AMBIGUOUS     ${where}\n      anchor OCCURS ${f.n} TIMES. Both harnesses mutate with String.replace,\n      which takes the FIRST match, so this mutant silently narrows to\n      whichever hit comes first and no longer tests what it names.\n      Lengthen the anchor until it is unique.`;
+}
+
+// ---------------------------------------------------------------- self-test --
+//
+// A checker with no positive control is the instrument defect this engagement
+// keeps finding, so this one falsifies itself before it is believed. It plants
+// each of the two failure modes into an in-memory copy of a real source file
+// and requires the check to go red on each, then requires the untouched tree to
+// come back green. Nothing is written to disk at any point.
+function selfTest(records) {
+  let bad = 0;
+  const ok = (label, cond) => {
+    console.log(`  ${cond ? "CONTROL FIRES" : "*** CONTROL FAILED"}: ${label}`);
+    if (!cond) bad++;
+  };
+
+  const subject = records.find((r) => existsSync(path.join(ARK, r.src)));
+  if (!subject) {
+    console.error("*** self-test found no readable manifest record to work with");
+    return 1;
+  }
+  const real = readFileSync(path.join(ARK, subject.src), "utf8");
+
+  // ROT: delete the anchor from the copy and require the check to notice.
+  const deleted = new Map([[subject.src, real.split(subject.anchor).join("// anchor removed by self-test")]]);
+  const rot = countAll([subject], deleted);
+  ok(
+    `a deleted anchor is reported as ROT (${subject.id})`,
+    rot.length === 1 && rot[0].kind === "ROT",
+  );
+
+  // AMBIGUITY: duplicate the anchor and require the check to notice. This is
+  // the mode `String.replace` hides, so it is the one worth proving.
+  const doubled = new Map([[subject.src, real + "\n" + subject.anchor + "\n"]]);
+  const amb = countAll([subject], doubled);
+  ok(
+    `a duplicated anchor is reported as AMBIGUOUS (${subject.id})`,
+    amb.length === 1 && amb[0].kind === "AMBIGUOUS" && amb[0].n === 2,
+  );
+
+  // CRLF: rewrite the copy with Windows line endings. Only meaningful for a
+  // multi-line anchor, so this arm is skipped rather than faked when the
+  // subject is a single line.
+  if (subject.anchor.includes("\n")) {
+    const crlf = new Map([[subject.src, real.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n")]]);
+    const c = countAll([subject], crlf);
+    ok(
+      `a CRLF source is reported as LINE ENDINGS, not as ROT (${subject.id})`,
+      c.length === 1 && c[0].kind === "CRLF",
+    );
+  } else {
+    const multi = records.find((r) => r.anchor.includes("\n") && existsSync(path.join(ARK, r.src)));
+    if (multi) {
+      const src = readFileSync(path.join(ARK, multi.src), "utf8");
+      const crlf = new Map([[multi.src, src.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n")]]);
+      const c = countAll([multi], crlf);
+      ok(
+        `a CRLF source is reported as LINE ENDINGS, not as ROT (${multi.id})`,
+        c.length === 1 && c[0].kind === "CRLF",
+      );
+    }
+  }
+
+  // AND THE NEGATIVE CONTROL. Three reds prove nothing if the check is red on
+  // everything, so the untouched tree must come back clean.
+  ok("the untouched tree comes back GREEN", countAll(records).length === 0);
+
+  console.log();
+  console.log(bad === 0 ? "SELF-TEST PASSED: the check fires on rot, on ambiguity and on CRLF, and only then." : `*** SELF-TEST FAILED: ${bad} control(s) did not behave`);
+  return bad === 0 ? 0 : 1;
+}
+
+// --------------------------------------------------------------------- main --
+
+const ARGS = process.argv.slice(2);
+const UNKNOWN = ARGS.filter((a) => a !== "--self-test" && a !== "--help" && a !== "-h");
+if (ARGS.includes("--help") || ARGS.includes("-h") || UNKNOWN.length) {
+  if (UNKNOWN.length) console.error(`*** unknown argument(s): ${UNKNOWN.join(", ")}\n`);
+  console.log("prove-mutant-anchors - assert every mutant anchor occurs EXACTLY ONCE.");
+  console.log();
+  console.log("  --self-test   plant rot, ambiguity and CRLF in memory and require a red");
+  console.log("  --help, -h    this text");
+  console.log();
+  console.log("Reads text and counts substrings. No forge, no fork, no RPC, and it");
+  console.log("never writes. Exit 0 clean, 1 with findings, 2 if a manifest is unreadable.");
+  process.exit(UNKNOWN.length ? 2 : 0);
+}
+
+let records = [];
+try {
+  for (const m of MANIFESTS) {
+    const abs = path.join(ARK, m.file);
+    if (!existsSync(abs)) {
+      console.error(`*** manifest missing: ${m.file}`);
+      process.exit(2);
+    }
+    const got = m.read(abs);
+    records.push(...got);
+    console.log(`  ${String(got.length).padStart(4)} anchors  ${m.file}`);
+  }
+} catch (e) {
+  console.error(`*** a manifest could not be read, which is itself a finding: ${e.message}`);
+  process.exit(2);
+}
+console.log(`  ${String(records.length).padStart(4)} anchors  TOTAL, across ${MANIFESTS.length} manifests`);
+console.log();
+
+if (ARGS.includes("--self-test")) process.exit(selfTest(records));
+
+const findings = countAll(records);
+for (const f of findings) console.log(describe(f));
+if (findings.length) {
+  console.log();
+  console.log(`*** ${findings.length} of ${records.length} anchors are not pointed at exactly one place.`);
+  console.log("    Every one of these is a mutant that is not testing what it says it tests,");
+  console.log("    and none of them would have failed anything.");
+  process.exit(1);
+}
+console.log(`all ${records.length} anchors occur exactly once.`);

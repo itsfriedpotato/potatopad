@@ -353,6 +353,41 @@ them; what is unbounded is how many it may have.
 renamed local. It was not: `MS9` is byte-identical between `f3969f8` and `76804be`, and the
 independent verification checked it. The claim is deleted.)*
 
+### 🔴 AND ONE OF THE MUTANTS THIS REGISTRY COUNTED WAS NOT RUNNING AT ALL
+
+`MH7` mutates the hook's fee rounding. Its anchor read
+`fee = (magnitude * uint256(taxBps)) / BPS;` and arc-chain's anti-snipe window renamed that local to
+`rate`, so the string stopped matching, the mutation stopped being applied, and the manifest went on
+counting it. **Nothing failed. The total just quietly got smaller.** It is re-anchored on the
+surviving text with the mutation unchanged, and it goes red on `test_G3` and holds `test_G2` green,
+so the rounding guard is under test again.
+
+**The harness would have caught this** — `prove-hooked-mutants.mjs` does `if (n !== 1) throw`, counts
+the case and exits 1. It did not catch it because **nobody ran it**, the full manifest being a
+several-hour fork job. A guard that only fires inside a run nobody makes is a guard in name, and this
+was the fourth anchor to rot on this repo in one day.
+
+So the assertion is now extracted from the run it was trapped inside.
+**`tools/hooked-line/prove-mutant-anchors.mjs`** reads all three mutation manifests — this one, plus
+`tools/v4-portal/mutate.mjs` and `tools/v4-portal/mutate-hooked-devbuy.mjs` — and requires every
+anchor to occur **EXACTLY ONCE** in its target file. **106 anchors, all exactly once.** It uses no
+`forge`, no fork and no RPC, and it never writes, so it costs seconds and sits in `make verify` where
+the several-hour job never can. It distinguishes the three ways an anchor stops working, because they
+read alike and their fixes do not:
+
+| verdict | what it means |
+|---|---|
+| **ROT** | zero occurrences. The mutant is not applied and is not being run. |
+| **AMBIGUOUS** | more than one. Both harnesses mutate with `String.replace`, which takes the FIRST match, so the mutant still runs, still goes red, and silently narrows to whichever hit comes first. Worse than rot, which at least leaves a hole a count can see. |
+| **LINE ENDINGS** | zero as written, non-zero after normalising CRLF to LF. The file has Windows line endings and every anchor in every manifest is authored LF. Fix the file, not the anchor. |
+
+`--self-test` plants all three into in-memory copies and requires a red on each, then requires the
+untouched tree to come back green. **It was also run against the real historical instance**: MH7's
+dead anchor put back, the check reports `*** ROT MH7 (edits[0]) -> src/ArgusV4TaxHook.sol` and exits
+1. It does **not** prove a mutant is meaningful — an anchor can match exactly once and sit on a line
+no test observes, and only the full harness answers that. It proves the expensive answer is still
+about the code in front of you.
+
 **On integration into `arc-chain` the registry is 58, not 44.** arc-chain carries fourteen Portal
 mutants of its own, `MP3` through `MP16`, which this round never saw. They are disjoint from these
 by construction: every mutant added here edits `ArgusV4HookedSplitter.sol` and every one of theirs
@@ -496,10 +531,12 @@ make verify                                                     # TOTAL VIOLATIO
                                                                 #   untested-path tripwire, which
                                                                 #   arc-chain already trips at 42/41
 
+node tools/hooked-line/prove-mutant-anchors.mjs                 # 106 anchors, seconds, no RPC
+node tools/hooked-line/prove-mutant-anchors.mjs --self-test     # its own positive controls
 bash tools/hooked-line/prove-restore-safety.sh                  # BEFORE the mutants
 node tools/hooked-line/prove-hooked-mutants.mjs                 # run it ALONE - hours
 node tools/hooked-line/prove-hooked-mutants.mjs \
-     --only=MA1,MA2,MB1,MB2,MR7,MS9                             # this round's five, plus MS9
+     --only=MH7,MA1,MA2,MB1,MB2,MR7,MS9                         # this round's five, plus MH7 and MS9
 bash tools/hooked-splitter/audit-frozen-bytecode.sh             # the frozen seam, PINNED baseline
 bash tools/hooked-splitter/prove-immutable-anchor.sh            # A-1 + S1 + R5 RED on f3969f8
 bash tools/hooked-splitter/prove-q2-numerator.sh                # exit 2 INCONCLUSIVE - see below
