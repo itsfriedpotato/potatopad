@@ -3,12 +3,10 @@
 import {usePathname, useSearchParams} from "next/navigation";
 import {Suspense, useEffect} from "react";
 
-/// Google Analytics measurement id for arguspad.io.
-///
-/// This is NOT the other Argus front end property (G-QPM05F3X2H). They are
-/// separate sites with separate audiences and the user supplied this one
-/// specifically for this build, so the two do not share a stream.
-export const GA_ID = "G-H19SYPK54B";
+import {GA_ID} from "@/lib/gaId";
+
+export {GA_ID};
+
 
 declare global {
   interface Window {

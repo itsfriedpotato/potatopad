@@ -5,7 +5,8 @@ import {Nav} from "@/components/Nav";
 import {RiskGate} from "@/components/RiskGate";
 import Script from "next/script";
 
-import {Analytics, GA_ID} from "@/components/Analytics";
+import {Analytics} from "@/components/Analytics";
+import {GA_ID} from "@/lib/gaId";
 import {WalletProvider} from "@/lib/wallet";
 
 /// THE DISPLAY FACE IS A SANS NOW. It was Playfair Display, a book serif, and
