@@ -994,16 +994,57 @@ test("/create states the launch terms it commits the operator to", async (t: Tes
 
 /* -------------------------- the docs and the 404 -------------------------- */
 
-test("/docs explains graduation and the USDC gas token", async (t: TestContext) => {
+test("/docs explains bonding, the trade-only tax, and the USDC gas token", async (t: TestContext) => {
   if (SKIP) return t.skip(SKIP);
 
   const v = visible((await get("/docs")).html);
-  assert.match(v, /bonding curve/i);
-  assert.match(v, /graduate/i);
+
+  // 🔴 THIS TEST USED TO ASSERT /bonding curve/i AND /graduate/i, AND BOTH WERE
+  // WRONG THE DAY THE HOOKED LINE SHIPPED. There is no curve to fill and
+  // nothing migrates: the pool is a single-sided v4 position from block one, and
+  // bonding is a flag the hook latches when the price crosses `tickBond`.
+  //
+  // The `graduate` assertion is the instructive one. It kept PASSING after the
+  // rewrite, against the sentence "treating it as a graduation to somewhere else
+  // is the most common way to read it wrongly" - a substring match cannot tell a
+  // claim from its denial, so the test went green on prose that says the
+  // opposite of what the test was written to protect. Assert the mechanism.
+  assert.match(v, /bond/i);
+  assert.match(v, /migrates nothing|no migration|nothing migrates/i);
+
+  // The change most likely to be carried over wrongly from a v3 Argus token,
+  // where the tax was in the token and every transfer paid it.
+  assert.match(v, /only to trades/i);
+  assert.match(v, /wallet to another is untaxed|transfers are untaxed/i);
+
   // The single fact most likely to be assumed away by anyone porting code from
   // the potato.fm side of this repo, where the gas token is not the quote
   // token.
   assert.match(v, /on Arc the gas token itself is USDC/i);
+});
+
+test("/docs hands integrators the generated bundle", async (t: TestContext) => {
+  if (SKIP) return t.skip(SKIP);
+
+  // The bundle is the deliverable for a terminal or an indexer, and a docs page
+  // that stops linking it is a silent regression: the prose still reads fine.
+  const {html} = await get("/docs");
+  const hrefs = urlAttributes(html);
+  for (const file of ["/argus-v4.json", "/argus-v4-example.mjs"]) {
+    assert.ok(hrefs.includes(file), `/docs does not link ${file}`);
+  }
+
+  // And the file has to actually be served, not merely linked. `public/` is
+  // static, so a rename that misses the docs page 404s only for the integrator.
+  const bundle = await get("/argus-v4.json");
+  assert.equal(bundle.status, 200);
+  const parsed = JSON.parse(bundle.html);
+  assert.equal(parsed.portalDeployBlock, 19_690_658);
+  // The trap the bundle exists to close, pinned so a regenerated bundle that
+  // loses it fails here rather than in somebody's indexer.
+  assert.equal(parsed.decoding.launchesCurrent.length, 10);
+  assert.equal(parsed.decoding.launchesCurrent.at(-1), "int24 tickBond");
+  assert.ok(parsed.contracts.ArgusV4TaxHook.abi.some((i: {name?: string}) => i.name === "bonded"));
 });
 
 test("a path that does not exist 404s and says so", async (t: TestContext) => {

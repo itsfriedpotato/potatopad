@@ -81,14 +81,21 @@ export type BoardEntry = {
   /// else's token that this board cannot support.
   buyTaxBps: number | null;
   sellTaxBps: number | null;
-  /// Where the tax GOES, as shares of the trade rather than of the tax, using
-  /// the allocation the creator set at launch.
+  /// Where the tax GOES, as shares OF THE TAX, using the allocation the creator
+  /// set at launch. A token taking 1% and sending all of it to its creator
+  /// carries `creator: 10_000` here, and the card prints "Creator 100%".
+  ///
+  /// 🔴 THIS COMMENT SAID THE OPPOSITE UNTIL THE BEHAVIOUR CHANGED UNDER IT.
+  /// It read "as shares of the trade rather than of the tax", which was true of
+  /// the old {taxSplit} and false the moment that function stopped multiplying
+  /// by the rate. It also claimed the three add up to `buyTaxBps`, which was
+  /// wrong on its own terms even then: the allocation is FOUR-way, and
+  /// `liquidityBps` is the part not carried here, so these three sum to 10,000
+  /// only while the create form pins liquidity at zero.
   ///
   /// Null when the processor could not be read, which is the same rule the two
   /// rates above follow: a split this board did not read is not printed as
-  /// zeros. The three add up to `buyTaxBps` exactly - the create form enforces
-  /// creator + dividends + burn == 10,000 - which is why they are carried as
-  /// bps rather than as percentages.
+  /// zeros.
   taxSplitBps: {creator: number; dividends: number; burn: number} | null;
 };
 
