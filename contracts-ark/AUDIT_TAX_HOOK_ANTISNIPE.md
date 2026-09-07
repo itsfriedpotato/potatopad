@@ -368,6 +368,46 @@ runtime, so every byte added to the hook is a byte added to the Portal.
 
 It fits, with 450 bytes to spare. No guard was trimmed to make it fit.
 
+### F-7. The real ceiling was a HARNESS, and a green suite could not see it
+
+**`forge test` does not enforce EIP-170.** An oversize contract deploys happily
+inside the test EVM, so 579 non-fork and 885 fork tests were green while
+`forge build --sizes` exited 1. I had run that command repeatedly and never seen
+it, because I piped it into a `grep` every time and read grep's status instead of
+forge's. That is the whole defect and it was mine.
+
+The Portal is not the binding constraint. Three test harnesses INHERIT it, so
+every byte the hook gains is a byte on the Portal and on all three, and the
+nearest one to the ceiling is what fails first:
+
+| | before this fix | after |
+|---|---|---|
+| `ArgusV4HookedPortalPositionHarness` | 24,811, margin **-235** | 24,468, margin **108** |
+| `ArgusV4HookedDevBuyHarness` | 24,466, margin 110 | 24,466, margin 110 |
+| `ArgusV4HookedPortalCurveHarness` | 24,410, margin 166 | 24,410, margin 166 |
+| `ArgusV4HookedPortal` | 24,126, margin 450 | 24,126, margin 450 |
+
+The Position harness exposes `_verifyPosition`, whose cost is the ABI decoder for
+a fifteen-field `Built` carrying a nested `V4PoolKey` and a dynamic `string`.
+`_verifyPosition` reads SEVEN of those fifteen and all seven are static, so the
+wrapper now takes the seven directly and assembles the struct itself. That
+deletes the decoder rather than any behaviour, and saves 343 bytes.
+(`Built calldata` was measured 17 bytes worse in an earlier round and is not the
+answer.)
+
+The eight fields left zero are the point rather than a shortcut: nothing in
+`_verifyPosition` reads them, so a wrapper that accepted them would be claiming
+they can change the answer. The tests still build a whole `Built` from a real
+launch and still perturb exactly one field of it; only the last hop into the
+Portal is narrowed.
+
+**No coverage was traded for the bytes**, and that is measured rather than
+asserted: all eight `test_H*` cases still pass including the control that the
+unperturbed struct passes every check, and MP10, MP11 and MP12, the three
+mutants that delete the F-10 checks this harness exists to reach, all still kill.
+
+`forge build --sizes; echo $?` is now part of what I run before reporting done.
+
 The hook hit the 0.8.24 non-via-IR stack limit on the first attempt, which the
 `_feeOn` natspec had warned about. Two slots were freed rather than turning on
 `via_ir`, which is off repo-wide and is not this branch's to change: the pool-id

@@ -146,7 +146,53 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
         )
     {}
 
-    function verifyPosition(Built memory b) external view {
+    /// @notice The SEVEN FIELDS {ArgusV4HookedPortal-_verifyPosition} ACTUALLY
+    ///         READS, rather than the whole `Built`.
+    ///
+    /// @dev 🔴 THIS SHAPE IS ABOUT EIP-170, AND THE LIMIT BINDS ON THIS HARNESS
+    ///      RATHER THAN ON THE PORTAL. `_deployHook` splices the hook's creation
+    ///      code into the Portal's runtime, so every byte added to the hook is a
+    ///      byte added to the Portal AND to the three harnesses that inherit it.
+    ///      Routing the opening tax to the treasury added 482 to the hook, which
+    ///      left the Portal at 450 bytes of margin and put THIS contract 235
+    ///      bytes OVER, because it was nearest the ceiling.
+    ///
+    ///      `forge test` DOES NOT ENFORCE EIP-170 - an oversize contract deploys
+    ///      happily inside the test EVM - so the whole suite stayed green while
+    ///      `forge build --sizes` exited 1. Only the build command sees this, and
+    ///      only if its exit code is read rather than piped into a grep.
+    ///
+    ///      A `Built memory` parameter needs a full ABI decoder for a
+    ///      fifteen-field struct carrying a nested `V4PoolKey` and a dynamic
+    ///      `string`. `_verifyPosition` reads SEVEN of those fifteen and all
+    ///      seven are static, so accepting them directly deletes the decoder
+    ///      rather than any behaviour. `Built calldata` was measured 17 bytes
+    ///      WORSE in an earlier round and is not the answer.
+    ///
+    ///      THE EIGHT FIELDS LEFT ZERO ARE THE POINT, NOT A SHORTCUT. Nothing in
+    ///      `_verifyPosition` reads `splitter`, `supply`, `key`, `poolId`,
+    ///      `tokenUsed`, `logoURI`, `tickLower` or `tickUpper`, so a wrapper that
+    ///      accepted them would be claiming they can change the answer. The
+    ///      callers still build a whole `Built` from a real launch and still
+    ///      perturb one field of it; only the last hop into the Portal is
+    ///      narrowed, so no test's meaning moves.
+    function verifyPosition(
+        address token_,
+        address locker_,
+        address hook_,
+        uint256 positionId_,
+        int24 tickStart_,
+        bool tokenIsToken0_,
+        uint128 liquidity_
+    ) external view {
+        Built memory b;
+        b.token = token_;
+        b.locker = locker_;
+        b.hook = hook_;
+        b.positionId = positionId_;
+        b.tickStart = tickStart_;
+        b.tokenIsToken0 = tokenIsToken0_;
+        b.liquidity = liquidity_;
         _verifyPosition(b);
     }
 }
