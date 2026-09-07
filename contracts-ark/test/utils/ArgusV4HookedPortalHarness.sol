@@ -197,6 +197,25 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
     ///      callers still build a whole `Built` from a real launch and still
     ///      perturb one field of it; only the last hop into the Portal is
     ///      narrowed, so no test's meaning moves.
+    /// @dev 🔴 THIS HARNESS NO LONGER LAUNCHES, SO IT NO LONGER CARRIES THE
+    ///      HOOK. `_deployHook` splices `type(ArgusV4TaxHook).creationCode` into
+    ///      the Portal's runtime at 1:1, and at 4,899 bytes that was leaving this
+    ///      contract - the nearest of the three to EIP-170 - with 108 bytes. The
+    ///      next change to the hook would have spent them and would have looked
+    ///      like that change's fault.
+    ///
+    ///      A Portal with this override CANNOT LAUNCH, which was measured rather
+    ///      than assumed: the mined address still carries the required flag bits,
+    ///      so the PoolManager calls `beforeInitialize` on it and
+    ///      {NoSelfCheckHook} has no such function, so `initialize` reverts. That
+    ///      is why the launches in `AuditHookedPortalRefusalReachTest` moved to a
+    ///      plain `ArgusV4HookedPortal` built with identical arguments, and why
+    ///      that test asserts the two agree on the pool id before it does
+    ///      anything else. Only `_verifyPosition` is reached through here.
+    function _hookInitCode(address, uint16) internal pure override returns (bytes memory) {
+        return type(NoSelfCheckHook).creationCode;
+    }
+
     function verifyPosition(
         address token_,
         address locker_,
