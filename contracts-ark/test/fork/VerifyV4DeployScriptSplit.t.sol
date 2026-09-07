@@ -78,7 +78,7 @@ contract VerifyV4DeployScriptSplitTest is Test {
         vm.prank(creatorAddr);
         token = d.portal.launch(
             V4LaunchParams({name: "REHEARSAL", symbol: "RHRSL", totalSupply: SUPPLY, startFdvUsdc6: FDV}),
-            V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
             bytes32(0)
         );
     }
@@ -279,7 +279,7 @@ contract VerifyV4DeployScriptSplitTest is Test {
         vm.prank(creatorB);
         address tokenB = d.portal.launch(
             V4LaunchParams({name: "REHEARSAL2", symbol: "RHRS2", totalSupply: SUPPLY, startFdvUsdc6: FDV}),
-            V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
             bytes32(uint256(1))
         );
 

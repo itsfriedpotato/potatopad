@@ -137,15 +137,29 @@ interface IArgusV4LaunchToken {
     ) external;
 }
 
-/// @notice Socials and artwork for a launch. Same shape and the same reasoning
-///         as {ArgusPortal}'s: the three socials ride the event and are never
+/// @notice Socials, artwork and blurb for a launch. Same shape and the same
+///         reasoning as {ArgusPortal}'s: the socials ride the event and are never
 ///         stored; `imageURI` additionally goes into the token because explorers
 ///         staticcall for it and an event is invisible to them.
+///
+/// @dev    `description` RIDES THE EVENT AND IS NOT STORED, and that follows from
+///         the rule above rather than from wanting it cheap. `imageURI` is in the
+///         token because `logo()` is a convention explorers and wallets already
+///         staticcall for. There is no equivalent convention for a description -
+///         nothing would call a `description()` getter that does not already read
+///         our index - so storing it would buy a cold SSTORE per launch and one
+///         more entry on a frozen external surface, for a reader that does not
+///         exist.
+///
+///         It is deliberately NOT in {V4LaunchParams} either. That struct is what
+///         the launch is PRICED and BUILT from - every field in it changes the
+///         pool or the supply. A blurb changes neither.
 struct V4TokenMeta {
     string imageURI;
     string website;
     string twitter;
     string telegram;
+    string description;
 }
 
 /// @notice Everything a creator chooses for one v4 launch.
@@ -444,7 +458,8 @@ contract ArgusV4Portal is ReentrancyGuard {
         string imageURI,
         string website,
         string twitter,
-        string telegram
+        string telegram,
+        string description
     );
     event CurveOpened(
         address indexed token,
@@ -919,11 +934,17 @@ contract ArgusV4Portal is ReentrancyGuard {
         emit CurveOpened(b.token, b.poolId, b.locker, b.positionId, b.liquidity, b.tickLower, b.tickUpper);
     }
 
-    /// @dev Its own function purely for the stack: nine event arguments, four of
+    /// @dev Its own function purely for the stack: TEN event arguments, five of
     ///      them strings, is stack-too-deep on 0.8.24 without via-IR. `meta` is
     ///      `memory` here and `calldata` at the entry point for the same reason -
     ///      a `string calldata` costs TWO stack slots wherever the encoder touches
     ///      it and a `string memory` one.
+    ///
+    ///      `description` took this from nine arguments to ten and the margin is
+    ///      now thin. If a later field pushes it over, the fix is to emit `meta`
+    ///      as a struct rather than to widen this signature further - which would
+    ///      change the ABI for every indexer, so it is worth doing once and
+    ///      deliberately rather than under compiler pressure.
     function _emitCreated(address token, bytes32 poolId, V4LaunchParams calldata p, V4TokenMeta memory meta)
         private
     {
@@ -936,7 +957,8 @@ contract ArgusV4Portal is ReentrancyGuard {
             meta.imageURI,
             meta.website,
             meta.twitter,
-            meta.telegram
+            meta.telegram,
+            meta.description
         );
     }
 

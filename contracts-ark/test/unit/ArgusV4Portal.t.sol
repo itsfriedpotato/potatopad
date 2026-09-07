@@ -457,7 +457,11 @@ contract ArgusV4PortalUnitTest is Test {
             "allTokens(uint256)",
             "feeLockerImpl()",
             "getTokens(uint256,uint256)",
-            "launch((string,string,uint256,uint256),(string,string,string,string),bytes32)",
+            // FIVE strings in the meta tuple, not four: `description` was added to
+            // {V4TokenMeta}. The pin moves because the surface really did move -
+            // that is the test working, not the test being in the way. Anyone
+            // reading this line is entitled to know the count changed on purpose.
+            "launch((string,string,uint256,uint256),(string,string,string,string,string),bytes32)",
             "launchFdv(address)",
             "launches(address)",
             "lockerTreasuryBps()",

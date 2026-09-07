@@ -297,7 +297,7 @@ abstract contract DeployV4ForkBase is Test {
     }
 
     function _meta() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "ipfs://rehearsal", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "ipfs://rehearsal", website: "", twitter: "", telegram: "", description: ""});
     }
 
     /// @dev Writes the creator's reward mode BEFORE the launch, which is the

@@ -87,7 +87,7 @@ contract AuditForkBase is Test {
         vm.prank(creator);
         return p.launch(
             V4LaunchParams({name: "Argus", symbol: "ARG", totalSupply: SUPPLY, startFdvUsdc6: fdv}),
-            V4TokenMeta({imageURI: "ipfs://argus", website: "", twitter: "", telegram: ""}),
+            V4TokenMeta({imageURI: "ipfs://argus", website: "", twitter: "", telegram: "", description: ""}),
             s
         );
     }

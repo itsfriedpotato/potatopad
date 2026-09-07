@@ -415,7 +415,7 @@ abstract contract AuditSeamBase is ArcPoolFixture {
     }
 
     function _meta() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""});
     }
 
     /// @dev Launch and report the raw failure, never a boolean. A test that only

@@ -166,7 +166,7 @@ contract ReentrantInitToken is BaseSeamToken {
     function _extra(uint256, address) internal override {
         V4LaunchParams memory p =
             V4LaunchParams({name: "re", symbol: "RE", totalSupply: 1e27, startFdvUsdc6: 2_500e6});
-        V4TokenMeta memory m = V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+        V4TokenMeta memory m = V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""});
         ArgusV4Portal(portal).launch(p, m, bytes32(uint256(0xBEEF)));
     }
 }

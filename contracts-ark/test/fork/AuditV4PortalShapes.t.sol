@@ -75,7 +75,7 @@ contract AuditV4PortalShapesTest is ArcPoolFixture {
                                     totalSupply: supplies[si],
                                     startFdvUsdc6: fdvs[fi]
                                 }),
-                                V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+                                V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
                                 s
                             )
                         )
@@ -190,6 +190,6 @@ contract AuditV4PortalShapesTest is ArcPoolFixture {
     }
 
     function _m() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""});
     }
 }

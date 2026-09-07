@@ -72,7 +72,7 @@ contract AuditV4PortalFixesTest is ArcPoolFixture {
                 ArgusV4Portal.launch,
                 (
                     V4LaunchParams({name: "C", symbol: "C", totalSupply: sup, startFdvUsdc6: fdv}),
-                    V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+                    V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
                     s
                 )
             )

@@ -248,6 +248,6 @@ contract AuditV4PortalEntryTest is ArcPoolFixture {
     }
 
     function _m() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""});
     }
 }

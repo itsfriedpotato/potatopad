@@ -292,7 +292,7 @@ abstract contract V4LaunchForkBase is ArcPoolFixture {
     }
 
     function _meta() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "ipfs://argus", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({imageURI: "ipfs://argus", website: "", twitter: "", telegram: "", description: ""});
     }
 
     function _launch(ArgusV4Portal p, bool token0) internal returns (address token) {

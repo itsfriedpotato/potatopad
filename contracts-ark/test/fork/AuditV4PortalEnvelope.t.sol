@@ -74,7 +74,7 @@ contract AuditV4PortalEnvelopeTest is ArcPoolFixture {
                 ArgusV4Portal.launch,
                 (
                     V4LaunchParams({name: "E", symbol: "E", totalSupply: supply, startFdvUsdc6: fdv6}),
-                    V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: ""}),
+                    V4TokenMeta({imageURI: "", website: "", twitter: "", telegram: "", description: ""}),
                     s
                 )
             )

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
@@ -107,7 +107,8 @@ abstract contract V4PortalBase is ArcPoolFixture {
             imageURI: "ipfs://QmArgusV4",
             website: "https://argus.example",
             twitter: "@argus",
-            telegram: "t.me/argus"
+            telegram: "t.me/argus",
+            description: "The all-seeing launch."
         });
     }
 
@@ -121,6 +122,99 @@ abstract contract V4PortalBase is ArcPoolFixture {
         (address c0, address c1) =
             uint160(token) < uint160(ArgusUnits.USDC) ? (token, ArgusUnits.USDC) : (ArgusUnits.USDC, token);
         return PoolKey({currency0: c0, currency1: c1, fee: 10_000, tickSpacing: 200, hooks: address(0)});
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        L0 - THE DESCRIPTION REACHES THE EVENT, AND ONLY THE EVENT
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @dev `description` is carried on {TokenCreated} and stored nowhere, which is
+///      the whole design decision in {V4TokenMeta}'s note. Two things therefore
+///      need proving, and neither is provable from the other: that it ARRIVES,
+///      and that it is NOT on the token.
+///
+///      Nothing else in this suite reads a `TokenCreated` payload, so the decode
+///      here is written out rather than borrowed.
+contract ArgusV4DescriptionTest is V4PortalBase {
+    function setUp() public {
+        setUpPortal();
+    }
+
+    /// keccak256 of the ten-argument signature. Spelled out rather than computed
+    /// from the event so that reordering the arguments is a red test - a topic
+    /// derived from the same source it is checking would agree with any order.
+    bytes32 constant TOKEN_CREATED = keccak256(
+        "TokenCreated(address,address,string,string,bytes32,string,string,string,string,string)"
+    );
+
+    function _launchAndReadDescription(string memory want) internal returns (string memory got) {
+        V4TokenMeta memory m = V4TokenMeta({
+            imageURI: "ipfs://QmArgusV4",
+            website: "",
+            twitter: "",
+            telegram: "",
+            description: want
+        });
+        bytes32 salt = _saltFor(creator, true);
+
+        vm.recordLogs();
+        vm.prank(creator);
+        portal.launch(_params(2_500e6), m, salt);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length == 0 || logs[i].topics[0] != TOKEN_CREATED) continue;
+            // Non-indexed args, in order: name, symbol, poolId, imageURI,
+            // website, twitter, telegram, description.
+            (,,,,,,, got) =
+                abi.decode(logs[i].data, (string, string, bytes32, string, string, string, string, string));
+            return got;
+        }
+        fail("no TokenCreated event was emitted for this launch");
+    }
+
+    function test_L0_descriptionRoundTripsThroughTheEvent() public {
+        assertEq(
+            _launchAndReadDescription("An eye that does not blink."),
+            "An eye that does not blink.",
+            "the description did not survive the launch"
+        );
+    }
+
+    /// The control. Without it the assertion above is satisfied by a decoder that
+    /// returns whatever it was handed - two different inputs must give two
+    /// different outputs, or the round trip proves nothing about the field.
+    function test_L0_control_aDifferentDescriptionGivesADifferentAnswer() public {
+        assertTrue(
+            keccak256(bytes(_launchAndReadDescription("one")))
+                != keccak256(bytes(_launchAndReadDescription("two"))),
+            "the decode is not reading the description at all"
+        );
+    }
+
+    /// An empty description is a legal launch, not a rejected one. Nothing in the
+    /// Portal validates it and nothing should: a blurb is not a launch parameter.
+    function test_L0_anEmptyDescriptionLaunchesFine() public {
+        assertEq(_launchAndReadDescription(""), "", "an empty description should round-trip as empty");
+    }
+
+    /// AND IT IS NOT ON THE TOKEN. The token's external surface is pinned at 20
+    /// entries by `RemediateExternalSurface`; this asserts the same fact from the
+    /// behaviour side, which is the half a surface census cannot give you.
+    function test_L0_theTokenHasNoDescriptionGetter() public {
+        V4TokenMeta memory m = V4TokenMeta({
+            imageURI: "ipfs://QmArgusV4",
+            website: "",
+            twitter: "",
+            telegram: "",
+            description: "stored nowhere"
+        });
+        vm.prank(creator);
+        address token = portal.launch(_params(2_500e6), m, _saltFor(creator, true));
+
+        (bool ok,) = token.staticcall(abi.encodeWithSignature("description()"));
+        assertFalse(ok, "the token answered description() - it was not meant to store one");
     }
 }
 
