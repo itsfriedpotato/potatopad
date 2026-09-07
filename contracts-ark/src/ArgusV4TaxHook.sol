@@ -318,15 +318,67 @@ contract ArgusV4TaxHook {
     ///      this hook's init code hash. See §4.2 of the report.
     address public token;
 
+    /// @notice When the pool was opened, and therefore when the anti-snipe
+    ///         window started. Zero until bound; written once.
+    ///
+    /// @dev SET IN {beforeInitialize}, WHICH IS INSIDE THE LAUNCH TRANSACTION.
+    ///      That is the property, not an implementation detail: the window's
+    ///      terms are fixed at the moment the pool exists, so nothing can retune
+    ///      an in-flight launch, and a launch cannot be opened with its window
+    ///      already spent.
+    ///
+    ///      `uint40` because it packs into the same slot as {token} and
+    ///      {quoteIsToken0} - 20 + 1 + 5 bytes - so the window costs no
+    ///      additional SLOAD on the swap path. It overflows in the year 36812.
+    uint40 public launchedAt;
+
     /// @notice Whether the quote asset sorted as `currency0` in the bound pool.
     /// @dev `0x3600...0000` is an ordinary address, so a launched token sorts
     ///      either side of it - measured at 40.2% below over the full history of
     ///      v4 on Arc. Nothing here may assume an ordering.
     bool public quoteIsToken0;
 
+    // ------------------------------------------------------- the snipe window --
+
+    /// @dev How long the opening tax runs. THREE SECONDS, and that number came
+    ///      off the chain rather than out of a document: Pons' docs say five,
+    ///      their source default is fifteen, and their live factory returns
+    ///      three. Arc produces a block roughly every three seconds, so this is
+    ///      the launch block and its immediate successor - long enough to price
+    ///      a bot that is already waiting, short enough that a person clicking
+    ///      buy does not pay it.
+    uint256 internal constant SNIPE_WINDOW = 3;
+
+    /// @dev What the opening tax starts at, in bps. 99%, leaving 1% so the fee
+    ///      is never the whole leg - see {_snipeTaxBps} on why that bound is
+    ///      arithmetic rather than generosity.
+    uint256 internal constant SNIPE_START_BPS = 9_900;
+
+    /// @dev FOURTEEN RIGHT-SHIFTS SPREAD EVENLY ACROSS THE WINDOW, not an
+    ///      exponential. Fourteen because `2**14 > 9900`, so the schedule always
+    ///      reaches zero strictly inside the window rather than being clipped by
+    ///      the window check. At three seconds that is 9900, 618, 19, then off.
+    uint256 internal constant SNIPE_SHIFTS = 14;
+
+    /// @dev The most the hook may ever take, combining the creator's permanent
+    ///      tax with the opening one.
+    ///
+    ///      🔴 THIS IS AN ARITHMETIC BOUND BEFORE IT IS A POLICY ONE.
+    ///      {_feeOn} computes `magnitude * rate / BPS`, and the argument that
+    ///      its `int128` cast cannot truncate is `rate < BPS`, so `fee <
+    ///      magnitude` strictly. `taxBps` alone is at most 900 and could never
+    ///      threaten that; `taxBps + 9900` can. Capping here keeps the original
+    ///      proof intact rather than replacing it with a wider one.
+    uint256 internal constant MAX_RATE_BPS = 9_900;
+
     // --------------------------------------------------------------- events --
 
     event PoolBound(bytes32 indexed poolId, address indexed token, bool quoteIsToken0);
+
+    /// @notice Emitted when a swap paid the opening tax on top of the creator's.
+    /// @dev Separate from {TaxTaken} rather than a field on it, so the existing
+    ///      event's shape - and everything reading it - is undisturbed.
+    event SnipeTaxApplied(uint256 snipeBps, uint256 secondsElapsed);
 
     /// @notice One per taxed swap.
     ///
@@ -440,6 +492,8 @@ contract ArgusV4TaxHook {
         poolId = id;
         token = token_;
         quoteIsToken0 = quoteIs0;
+        // The window starts when the pool does, in this same transaction.
+        launchedAt = uint40(block.timestamp);
 
         emit PoolBound(id, token_, quoteIs0);
 
@@ -478,7 +532,7 @@ contract ArgusV4TaxHook {
     ///      and `HookedFeeCalcTest` fuzzes it against the boundary rather than
     ///      taking this paragraph's word for it.
     function afterSwap(
-        address, /* sender */
+        address sender,
         V4PoolKey calldata key,
         V4SwapParams calldata params,
         int256 delta,
@@ -498,9 +552,20 @@ contract ArgusV4TaxHook {
         bytes32 got = keccak256(abi.encode(key));
         if (got != want) revert WrongPool(got, want);
 
-        if (taxBps == 0) return (this.afterSwap.selector, 0);
+        // THE CREATOR'S TAX PLUS THE OPENING ONE, and the early return is on
+        // the TOTAL rather than on `taxBps`. Testing `taxBps == 0` here would
+        // leave a zero-tax launch with no anti-snipe at all, which is the launch
+        // most worth sniping - nothing else is taking a cut of the bot's entry.
+        uint256 rate = taxBps;
+        uint256 snipeBps;
+        if (sender != portal) {
+            snipeBps = _snipeTaxBps();
+            rate += snipeBps;
+            if (rate > MAX_RATE_BPS) rate = MAX_RATE_BPS;
+        }
+        if (rate == 0) return (this.afterSwap.selector, 0);
 
-        (address unspecCurrency, uint256 fee) = _feeOn(key, params, delta);
+        (address unspecCurrency, uint256 fee) = _feeOn(key, params, delta, rate);
         if (fee == 0) return (this.afterSwap.selector, 0);
 
         // STRAIGHT TO THE SPLITTER, INSIDE THE SWAP FRAME. There is no custody
@@ -512,6 +577,7 @@ contract ArgusV4TaxHook {
         IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, fee);
 
         emit TaxTaken(unspecCurrency, fee, params.amountSpecified < 0, params.zeroForOne);
+        if (snipeBps != 0) emit SnipeTaxApplied(snipeBps, block.timestamp - launchedAt);
 
         // A POSITIVE hook delta is the hook saying it is OWED that much.
         // `Hooks.afterSwap` then does `swapDelta = swapDelta - hookDelta`, which
@@ -531,6 +597,17 @@ contract ArgusV4TaxHook {
     ///      that the reader does not have to take that on trust.
     function hookFlags() external view returns (uint160) {
         return uint160(address(this)) & ArgusV4HookFlags.ALL_MASK;
+    }
+
+    /// @notice The opening tax a swap would pay right now, in bps, on top of
+    ///         everything {totalFeeBps} reports. Zero once the window closes.
+    ///
+    /// @dev EXPOSED FOR THE FRONT END, which has to be able to say "wait N
+    ///      seconds" rather than let someone buy into 99% and find out
+    ///      afterwards. It answers for an ordinary trader; the Portal's own
+    ///      opening buy is exempt and pays none of it.
+    function currentSnipeTaxBps() external view returns (uint256) {
+        return _snipeTaxBps();
     }
 
     /// @notice The total fee a trader pays, in bps, INCLUDING the pool's own LP
@@ -557,9 +634,26 @@ contract ArgusV4TaxHook {
     ///
     ///      Returns `(currency, 0)` for a zero fee; the caller treats that as
     ///      "take nothing" rather than reverting. See {afterSwap}.
-    function _feeOn(V4PoolKey calldata key, V4SwapParams calldata params, int256 delta)
+    /// @dev The opening tax right now, in bps. Zero before the pool is bound and
+    ///      zero once the window has passed, which is the overwhelming majority
+    ///      of this hook's life.
+    ///
+    ///      INTEGER SHIFTS, NOT AN EXPONENTIAL. `start >> (elapsed * 14 /
+    ///      window)` is the shape Pons' live factory runs, and it is chosen for
+    ///      what it cannot do: there is no fixed-point arithmetic to round the
+    ///      wrong way, no unbounded loop, and the schedule reaches exactly zero
+    ///      rather than approaching it.
+    function _snipeTaxBps() private view returns (uint256) {
+        uint256 startedAt = launchedAt;
+        if (startedAt == 0) return 0;
+        uint256 elapsed = block.timestamp - startedAt;
+        if (elapsed >= SNIPE_WINDOW) return 0;
+        return SNIPE_START_BPS >> ((elapsed * SNIPE_SHIFTS) / SNIPE_WINDOW);
+    }
+
+    function _feeOn(V4PoolKey calldata key, V4SwapParams calldata params, int256 delta, uint256 rate)
         internal
-        view
+        pure
         returns (address unspecCurrency, uint256 fee)
     {
         bool specifiedIsCurrency0 = (params.amountSpecified < 0) == params.zeroForOne;
@@ -568,7 +662,7 @@ contract ArgusV4TaxHook {
 
         uint256 magnitude =
             unspecAmount >= 0 ? uint256(uint128(unspecAmount)) : uint256(uint128(-unspecAmount));
-        fee = (magnitude * uint256(taxBps)) / BPS;
+        fee = (magnitude * rate) / BPS;
     }
 
     /// @dev Unpack v4's `BalanceDelta`: two `int128` packed into one `int256`.

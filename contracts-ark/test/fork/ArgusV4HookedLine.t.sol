@@ -360,7 +360,31 @@ abstract contract HookedLineBase is ArcPoolFixture {
         return _launchWith(taxBps, [uint16(3000), 2000, 0, 5000], true);
     }
 
+    /// @dev A launch, PLUS A WARP PAST THE ANTI-SNIPE WINDOW, and the warp is
+    ///      why this wrapper exists.
+    ///
+    ///      🔴 EVERY SUITE BELOW MEASURES STEADY-STATE ECONOMICS - what a swap
+    ///      costs, where the fee lands, how the splitter divides it. All of them
+    ///      swapped in the launch's own block, which was invisible until the
+    ///      opening tax existed and then made fifteen of them fail at once, all
+    ///      of them correctly: at `elapsed == 0` an ordinary trader pays 99%.
+    ///      Warping here keeps every one of those tests measuring the thing it
+    ///      was written to measure.
+    ///
+    ///      A test ABOUT the window calls {_launchInsideTheSnipeWindow} instead
+    ///      and gets the un-warped launch.
     function _launchWith(uint16 taxBps, uint16[4] memory alloc, bool tokenIs0)
+        internal
+        returns (Launched memory L)
+    {
+        L = _launchInsideTheSnipeWindow(taxBps, alloc, tokenIs0);
+        vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
+    }
+
+    /// @dev The launch itself, with the clock left where the launch put it.
+    uint256 internal constant SNIPE_WINDOW_SECONDS = 3;
+
+    function _launchInsideTheSnipeWindow(uint16 taxBps, uint16[4] memory alloc, bool tokenIs0)
         internal
         returns (Launched memory L)
     {

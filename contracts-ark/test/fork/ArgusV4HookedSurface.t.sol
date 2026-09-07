@@ -436,7 +436,7 @@ contract HookedC7ExemptionTest is HookedLineBase {
         string[] memory sigs =
             vm.parseJsonKeys(vm.readFile("out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json"), ".methodIdentifiers");
 
-        string[13] memory expected = [
+        string[15] memory expected = [
             "MAX_TAX_BPS()",
             "REQUIRED_FLAGS()",
             "afterSwap(address,(address,address,uint24,int24,address),(bool,int256,uint160),int256,bytes)",
@@ -449,10 +449,18 @@ contract HookedC7ExemptionTest is HookedLineBase {
             "quoteAsset()",
             "quoteIsToken0()",
             "splitter()",
-            "taxBps()"
+            "taxBps()",
+            // THE ANTI-SNIPE'S TWO, AND BOTH ARE READS. `launchedAt()` is the
+            // auto getter on the one new storage word; `currentSnipeTaxBps()`
+            // answers "what would a swap pay right now", which a front end has
+            // to be able to ask before someone buys into 99% and finds out
+            // afterwards. Neither can move value, and the eight forbidden names
+            // below are unchanged.
+            "currentSnipeTaxBps()",
+            "launchedAt()"
         ];
         // `tickSpacing()`, `token()` and `totalFeeBps()` are the remaining three.
-        assertEq(sigs.length, 16, "the hook's external surface CHANGED - count");
+        assertEq(sigs.length, 18, "the hook's external surface CHANGED - count");
 
         for (uint256 i; i < expected.length; ++i) {
             assertTrue(_has(sigs, expected[i]), string.concat("missing from the hook's ABI: ", expected[i]));
