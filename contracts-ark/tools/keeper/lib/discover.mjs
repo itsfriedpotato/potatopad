@@ -38,12 +38,27 @@
  */
 
 import {SEL, ZERO, addrWord, contractAddress, decodeString, encAddr, encUint, word} from "./abi.mjs";
+import {LINES, line} from "./lines.mjs";
 
-/** How many words each line's `launches(address)` getter returns. */
-export const LAUNCH_WORDS = {v3: 10, v4: 5};
+/**
+ * How many words each line's `launches(address)` getter returns.
+ *
+ * DERIVED FROM `lines.mjs` RATHER THAN DECLARED HERE. These two constants used
+ * to be the whole of what this keeper knew about the difference between the
+ * lines, written as object literals - so adding a third line looked like editing
+ * them and nothing else, while nine `kind === "v4"` comparisons in other modules
+ * quietly routed the new line onto the V3 path. `lines.mjs` states that defect
+ * in full. They stay exported because a word count is the thing a reader of
+ * {readLaunch} wants named at the top of the file.
+ */
+export const LAUNCH_WORDS = Object.freeze(
+  Object.fromEntries(Object.values(LINES).map((l) => [l.kind, l.launchWords]))
+);
 
 /** Where the locker sits in each line's `launches` tuple. */
-export const LOCKER_WORD = {v3: 8, v4: 3};
+export const LOCKER_WORD = Object.freeze(
+  Object.fromEntries(Object.values(LINES).map((l) => [l.kind, l.lockerWord]))
+);
 
 /**
  * 🔴 A READ THAT DID NOT ANSWER IS NOT AN ANSWER OF ZERO.
@@ -97,6 +112,29 @@ function readAddr(r, what) {
  * address that is not a contract. {readLaunch} therefore re-checks the returned
  * WORD COUNT against the kind and refuses a mismatch rather than indexing into
  * it, so a wrong verdict here fails loudly one call later.
+ *
+ * ---------------------------------------------------------------------------
+ * 🔴 AND `poolManager()` IS NO LONGER THE WHOLE ANSWER, BECAUSE THERE ARE TWO v4
+ * LINES NOW. `ArgusV4HookedPortal` publishes the PoolManager singleton exactly
+ * as `ArgusV4Portal` does, so the test above answers "v4" for a pad whose
+ * `launches` struct is NINE words - and `readLaunch` then refuses every token on
+ * it. Measured on the live pad `0xfA6d…` on 2026-09-07: `poolManager()` answers
+ * `0x8366a39C…`, and `lockerTreasuryBps()` reverts.
+ *
+ * THE SECOND TEST IS TWO-SIDED FOR THE SAME REASON THE FIRST IS. Not "answers
+ * `splitterImpl()`, therefore hooked": both directions are asserted, because a
+ * hookless Portal that grew a `splitterImpl()` and a hooked one that grew a
+ * `lockerTreasuryBps()` are both changes a future deploy can make, and each
+ * would silently move a pad onto the other line's struct offsets. So:
+ *
+ *   splitterImpl() answers, lockerTreasuryBps() reverts   -> v4hooked
+ *   lockerTreasuryBps() answers, splitterImpl() reverts   -> v4
+ *   BOTH or NEITHER                                       -> not a pad we know
+ *
+ * The last row is the one that matters and it is a REFUSAL, not a default to
+ * either line. A pad that answers both is a pad this table does not describe,
+ * and reading its struct at either line's offsets is precisely the wrong-offset
+ * read this file exists to prevent.
  */
 export async function padKind(rpc, address) {
   const tc = await rpc.call(address, SEL.tokenCount);
@@ -105,7 +143,36 @@ export async function padKind(rpc, address) {
   }
   const pm = await rpc.call(address, SEL.poolManager);
   if (pm.ok && pm.ret.length >= 66) {
-    return {kind: "v4", why: "poolManager() answers", poolManager: addrWord(pm.ret, 0)};
+    const poolManager = addrWord(pm.ret, 0);
+    const [si, ltb] = await Promise.all([
+      rpc.call(address, SEL.splitterImpl),
+      rpc.call(address, SEL.lockerTreasuryBps),
+    ]);
+    const hooked = si.ok && si.ret.length >= 66;
+    const hookless = ltb.ok && ltb.ret.length >= 66;
+    if (hooked && !hookless) {
+      return {
+        kind: "v4hooked",
+        why: "poolManager() and splitterImpl() answer, lockerTreasuryBps() does not",
+        poolManager,
+        splitterImpl: addrWord(si.ret, 0),
+      };
+    }
+    if (hookless && !hooked) {
+      return {
+        kind: "v4",
+        why: "poolManager() and lockerTreasuryBps() answer, splitterImpl() does not",
+        poolManager,
+      };
+    }
+    return {
+      kind: "not-a-pad",
+      why:
+        `answers poolManager() but ${hooked ? "BOTH" : "NEITHER"} of splitterImpl() and ` +
+        `lockerTreasuryBps() - so it is a v4 pad of a line this keeper does not have a ` +
+        `struct layout for. Reading its launches() at either line's offsets would be a guess.`,
+      poolManager,
+    };
   }
   // Positive control for the v3 verdict: it is not merely "not v4". A pad on
   // either line publishes its locker split; a contract that answers
@@ -120,12 +187,33 @@ export async function padKind(rpc, address) {
 /**
  * The pad's own branding, which is how two live pads on the same line are told
  * apart in a report.
+ *
+ * A LABEL, AND NOTHING DECIDES ON IT. Said plainly because the fallback below
+ * reads a DIFFERENT QUANTITY under the same field name, and a number that means
+ * two things is worth a sentence: `argusFeeBps()` and `arkFeeBps()` are the
+ * per-swap protocol fee, while the hooked line's `treasuryBps()` is the
+ * protocol's share of a HARVEST. Both are "the protocol's cut in bps" and
+ * neither feeds a decision - `feeBps` appears in exactly one place, the pad line
+ * of the printed report.
+ *
+ * 🔴 THE FALLBACK IS GATED ON `kind`, NOT TRIED BLIND. `treasuryBps()` is
+ * declared by the hooked Portal AND by its splitter, and a blind third probe
+ * would relabel anything else that happens to publish it. So the selector comes
+ * from the line table, which has it for `v4hooked` and `null` for the two lines
+ * that answer one of the two brand getters properly.
  */
-export async function padBranding(rpc, address) {
+export async function padBranding(rpc, address, kind) {
   const a = await rpc.call(address, SEL.argusFeeBps);
   if (a.ok && a.ret.length >= 66) return {brand: "argus", feeBps: Number(word(a.ret, 0))};
   const k = await rpc.call(address, SEL.arkFeeBps);
   if (k.ok && k.ret.length >= 66) return {brand: "ark", feeBps: Number(word(k.ret, 0))};
+  const fallback = kind ? line(kind).fallbackFeeSel : null;
+  if (fallback) {
+    const f = await rpc.call(address, fallback);
+    if (f.ok && f.ret.length >= 66) {
+      return {brand: "argus", feeBps: Number(word(f.ret, 0)), feeBpsIsTreasuryShare: true};
+    }
+  }
   return {brand: "unknown", feeBps: null};
 }
 
@@ -140,7 +228,7 @@ export async function verifySeedPad(rpc, address) {
   if (code === "0x") return {address, ok: false, why: "no code at this address"};
   const k = await padKind(rpc, address);
   if (k.kind === "not-a-pad") return {address, ok: false, why: k.why, codeBytes: (code.length - 2) / 2};
-  const b = await padBranding(rpc, address);
+  const b = await padBranding(rpc, address, k.kind);
   return {address, ok: true, kind: k.kind, why: k.why, ...b, codeBytes: (code.length - 2) / 2, source: "seed"};
 }
 
@@ -188,7 +276,7 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
   for (const f of found) {
     const k = await padKind(rpc, f.addr);
     if (k.kind === "not-a-pad") continue;
-    const b = await padBranding(rpc, f.addr);
+    const b = await padBranding(rpc, f.addr, k.kind);
     pads.push({
       address: f.addr,
       ok: true,
@@ -213,8 +301,23 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
  * a contract, and the keeper would then simulate `collect()` against it and
  * report "this launch has no fees" forever. So the count is asserted BEFORE any
  * word is read.
+ *
+ * 🔴 THREE LINES NOW, AND THE OFFSETS COME FROM `lines.mjs` RATHER THAN FROM AN
+ * `if/else` ON THE KIND. The hooked struct is NINE words -
+ * `(creator, tickStart, tokenIsToken0, locker, hook, splitter, buyTaxBps,
+ * sellTaxBps, positionId)` - which shares the locker's offset with the hookless
+ * five-word struct and puts `positionId` at 8 instead of 4. Under the old
+ * two-branch shape the hooked line fell into the `else`, matched neither width,
+ * and every token on it was refused. Under a branch that had been "fixed" by
+ * widening the `else` it would have read `positionId` out of `sellTaxBps`.
+ *
+ * The width was EIGHT words for about an hour on 2026-09-07, before the tax
+ * split into a buy leg and a sell leg. That is why the number lives in a table
+ * the test suite pins against the compiled ABI, offset by offset and by NAME,
+ * rather than in the branch below.
  */
 export async function readLaunch(rpc, pad, kind, token) {
+  const L = line(kind);
   const r = await rpc.call(pad, SEL.launches + encAddr(token));
   if (!r.ok) return {token, ok: false, why: `launches() reverted: ${r.err}`};
   const words = (r.ret.length - 2) / 64;
@@ -225,18 +328,21 @@ export async function readLaunch(rpc, pad, kind, token) {
       why: `launches() returned ${words} words; a ${kind} pad must return ${LAUNCH_WORDS[kind]}`,
     };
   }
-  const locker = addrWord(r.ret, LOCKER_WORD[kind]);
-  const out = {token, ok: true, kind, creator: addrWord(r.ret, 0), locker: locker === ZERO ? null : locker};
-  if (kind === "v3") {
-    out.pool = addrWord(r.ret, 5) === ZERO ? null : addrWord(r.ret, 5);
-    out.processor = addrWord(r.ret, 6) === ZERO ? null : addrWord(r.ret, 6);
-    out.tracker = addrWord(r.ret, 7) === ZERO ? null : addrWord(r.ret, 7);
-    out.bonded = word(r.ret, 4) === 1n;
-    out.positionId = word(r.ret, 9);
-  } else {
-    out.tokenIsToken0 = word(r.ret, 2) === 1n;
-    out.positionId = word(r.ret, 4);
-  }
+  const at = (i) => (addrWord(r.ret, i) === ZERO ? null : addrWord(r.ret, i));
+  const out = {token, ok: true, kind, creator: addrWord(r.ret, 0), locker: at(L.lockerWord)};
+  out.positionId = word(r.ret, L.positionIdWord);
+  if (L.tokenIsToken0Word !== null) out.tokenIsToken0 = word(r.ret, L.tokenIsToken0Word) === 1n;
+  if (L.bondedWord !== null) out.bonded = word(r.ret, L.bondedWord) === 1n;
+  if (L.poolWord !== null) out.pool = at(L.poolWord);
+  if (L.processorWord !== null) out.processor = at(L.processorWord);
+  if (L.trackerWord !== null) out.tracker = at(L.trackerWord);
+  // Hooked only. The hook is the pool key's fifth field on this line, so the
+  // launch cannot be located in the PoolManager without it; the splitter is
+  // where the creator, the parked payouts and the second crank stage live.
+  if (L.hookWord !== null) out.hook = at(L.hookWord);
+  if (L.splitterWord !== null) out.splitter = at(L.splitterWord);
+  if (L.buyTaxWord !== null) out.buyTaxBps = Number(word(r.ret, L.buyTaxWord));
+  if (L.sellTaxWord !== null) out.sellTaxBps = Number(word(r.ret, L.sellTaxWord));
   return out;
 }
 
@@ -322,7 +428,13 @@ export async function readTokenParts(rpc, kind, token) {
   out.totalSupply = t.ok ? t.value : null;
   out.totalSupplyUnreadable = t.ok ? null : fail(t.why);
 
-  if (kind === "v4") {
+  // BOTH v4 LINES TAKE THIS BRANCH, and it is a table lookup rather than
+  // `kind === "v4"` so that saying so is a decision somebody recorded. The
+  // hooked Portal clones the SAME `ArgusV4LaunchToken`, which clones the SAME
+  // `ArgusV4RewardTracker` - checked against the compiled ABIs, not assumed - so
+  // `rewardTracker()` and `rewardMode()` are its getters too. `lines.mjs` holds
+  // the two selectors; if a fourth line ever disagrees, it disagrees there.
+  if (line(kind).hasRewardMode) {
     const [rt, rm] = await Promise.all([
       rpc.call(token, SEL.rewardTracker),
       rpc.call(token, SEL.rewardMode),

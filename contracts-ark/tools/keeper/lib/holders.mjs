@@ -25,6 +25,7 @@
  */
 
 import {SEL, TOPIC, ZERO, addrWord, encAddr, word} from "./abi.mjs";
+import {line} from "./lines.mjs";
 
 /**
  * The block a contract first had code, by bisection.
@@ -100,9 +101,27 @@ export async function scanHolderCandidates(rpc, token, fromBlock, toBlock, onPag
  *                            pretend to have one.
  *
  * So the return carries the raw figure AND its scale, and the caller converts.
+ *
+ * 🔴 THE SELECTOR COMES FROM `lines.mjs`, AND THIS IS THE SITE THAT MADE THE
+ * TABLE NECESSARY. It used to read `kind === "v4" ? withdrawableOf :
+ * withdrawableDividendOf`, so ANY kind that was not the literal string `"v4"`
+ * got the v3 selector - including, the moment the hooked line was named, every
+ * launch on it. `ArgusV4RewardTracker` does not declare
+ * `withdrawableDividendOf(address)`, so on chain that call REVERTS; the loop
+ * below correctly records `owedRaw: null` for each holder; and `planDistribute`
+ * then filters `owedRaw !== null` before it counts anything, so the whole holder
+ * set vanishes and the row reads "no holder is owed anything", `ok: true`, exit
+ * 0. Every step is individually reasonable and the result is a false statement
+ * about who is owed money.
+ *
+ * The hooked line takes the v4 values here - same tracker contract, same
+ * selectors, same scales - and that is written down in the table rather than
+ * inherited from a string comparison, because the two facts "hooked is like v4
+ * here" and "hooked was never considered here" used to look identical.
  */
 export async function readOwed(rpc, {kind, tracker, rewardMode, payoutDecimals}, addresses, {concurrency = 1} = {}) {
-  const sel = kind === "v4" ? SEL.withdrawableOf : SEL.withdrawableDividendOf;
+  const L = line(kind);
+  const sel = L.owedSel;
   const out = [];
   for (let i = 0; i < addresses.length; i += concurrency) {
     const slice = addresses.slice(i, i + concurrency);
@@ -118,8 +137,8 @@ export async function readOwed(rpc, {kind, tracker, rewardMode, payoutDecimals},
   }
   return {
     holders: out,
-    scale: kind === "v4" ? (rewardMode === 2 ? 18 : (payoutDecimals ?? 6)) : 18,
-    comparableToGas: !(kind === "v4" && rewardMode === 2),
+    scale: L.owedIsNative18 ? 18 : rewardMode === 2 ? 18 : (payoutDecimals ?? 6),
+    comparableToGas: !(L.hasRewardMode && rewardMode === 2),
   };
 }
 

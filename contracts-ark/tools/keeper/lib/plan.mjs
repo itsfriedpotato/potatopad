@@ -32,6 +32,7 @@
 import {SEL, addrWord, describeRevert, encAddr, encAddrArray, sig4, word} from "./abi.mjs";
 import {ARC_BLOCK_TIME_S, GAS, batchPlan, collectDecision, maxIdleBand, perHolderGasV4, perHolderSizingGasV4, selectPayable, usdc} from "./economics.mjs";
 import {toNative18} from "./holders.mjs";
+import {line} from "./lines.mjs";
 
 const USDC = "0x3600000000000000000000000000000000000000";
 /** A neutral `from` for simulations. Holds nothing, signs nothing, exists nowhere. */
@@ -67,11 +68,18 @@ export const NOTHING_DEPOSITED = sig4("NothingDeposited()");
  * wrong pick reads a token amount as a quote amount.
  */
 export async function quoteSide(rpc, kind, locker) {
-  if (kind === "v4") {
+  if (line(kind).quoteSideFromLocker) {
     const r = await rpc.call(locker, SEL.quoteIsToken0);
     if (!r.ok || r.ret.length < 66) return {ok: false, why: `quoteIsToken0() unreadable: ${r.err}`};
     return {ok: true, quoteIsToken0: word(r.ret, 0) === 1n, from: "locker.quoteIsToken0()"};
   }
+  // 🔴 BOTH v4 LINES TAKE THE BRANCH ABOVE, ON A TABLE FIELD RATHER THAN ON
+  // `kind === "v4"`. `ArgusV4HookedLocker` declares `quoteIsToken0()` - checked
+  // against the compiled artifact, which is also what this suite's fake for it
+  // is bound to. Had the hooked line fallen through to the v3 route here it
+  // would have sent `pool()` to a locker that has none, and the plan would have
+  // read "pool() unreadable" on a launch whose ordering is one call away.
+  //
   // v3: the locker names its pool; the pool names its token0.
   //
   // ⚠️ TWO CALLS WHERE ONE WOULD DO, KEPT DELIBERATELY AND WITH THE REASON
@@ -143,12 +151,38 @@ export async function quoteSide(rpc, kind, locker) {
  */
 export async function inspectCreatorRoute(rpc, launch) {
   const {locker, kind} = launch;
+  const L = line(kind);
   const row = {action: "creator-route", kind, symbol: launch.symbol, locker};
-  if (!locker) return {...row, ok: true, route: "no-locker", strands: false, why: "this launch has no fee locker"};
 
-  const c = await rpc.call(locker, SEL.creator);
+  // 🔴 THE CREATOR IS NOT ON THE SAME CONTRACT ON EVERY LINE, AND ASKING THE
+  // WRONG ONE IS NOT A SOFT MISS. `ArgusV4HookedLocker` declares thirteen
+  // functions and `creator()` is not among them - it harvests and forwards and
+  // holds nobody's share. On that line the creator address, the split, the
+  // parked payouts and `claim()` are all the SPLITTER's. Sending `creator()` to
+  // the hooked locker reverts, and a keeper that read that revert as "no
+  // creator" would skip the stranding check on the only line that has a tax.
+  //
+  // So the subject comes from the table, and a line whose subject the launch
+  // struct did not yield is a REFUSAL rather than a fallback to the locker.
+  const subject = L.creatorSource === "splitter" ? (launch.splitter ?? null) : locker;
+  row.creatorSource = L.creatorSource;
+  row.creatorSubject = subject;
+  if (!locker) return {...row, ok: true, route: "no-locker", strands: false, why: "this launch has no fee locker"};
+  if (!subject) {
+    return {
+      ...row,
+      ok: false,
+      strands: null,
+      why:
+        `this ${kind} launch keeps its creator share on a ${L.creatorSource}, and the pad's launches() ` +
+        `struct gave no ${L.creatorSource} address for it. Where the creator share goes is UNKNOWN, ` +
+        `which is not the same fact as "it goes to an EOA".`,
+    };
+  }
+
+  const c = await rpc.call(subject, SEL.creator);
   if (!c.ok || c.ret.length < 66) {
-    return {...row, ok: false, strands: null, why: `creator() unreadable: ${c.err ?? "short return"}`};
+    return {...row, ok: false, strands: null, why: `${L.creatorSource}.creator() unreadable: ${c.err ?? "short return"}`};
   }
   const creator = addrWord(c.ret, 0);
   row.creator = creator;
@@ -180,12 +214,44 @@ export async function inspectCreatorRoute(rpc, launch) {
   row.creatorRewardMode = mode;
   row.creatorPayoutAsset = addrWord(pa.ret, 0);
 
-  // How much is ALREADY parked at that address on this locker. A number, not an
-  // adjective: "permanently unreachable" is easier to act on with a figure beside it.
-  const p = await rpc.call(locker, SEL.claimableNative18 + encAddr(creator));
-  row.parkedNative18 = p.ok && p.ret.length >= 66 ? word(p.ret, 0) : null;
-  row.parkedUnreadable = p.ok && p.ret.length >= 66 ? null : `claimableNative18(creator) unreadable: ${p.err ?? "short return"}`;
+  // How much is ALREADY parked at that address. A number, not an adjective:
+  // "permanently unreachable" is easier to act on with a figure beside it.
+  //
+  // 🔴 THE TWO LINES PARK IN DIFFERENT UNITS AND THE DIFFERENCE IS 1e12. The
+  // frozen locker keeps `claimableNative18` - 18dp native. The hooked splitter
+  // keeps `claimableQuote6` - 6dp USDC. Same money on Arc, and `usdc()` below
+  // formats an 18dp figure, so reading one as the other would print a parked
+  // balance a trillion times too small or too large in the sentence an operator
+  // acts on. The raw figure and its scale are both kept; the normalised one is
+  // what the messages use.
+  const p = await rpc.call(subject, L.parkedSel + encAddr(creator));
+  const parkedOk = p.ok && p.ret.length >= 66;
+  row.parkedRaw = parkedOk ? word(p.ret, 0) : null;
+  row.parkedDecimals = L.parkedIsQuote6 ? 6 : 18;
+  row.parkedNative18 = parkedOk ? toNative18(row.parkedRaw, row.parkedDecimals) : null;
+  row.parkedUnreadable = parkedOk
+    ? null
+    : `${L.creatorSource}.${L.parkedIsQuote6 ? "claimableQuote6" : "claimableNative18"}(creator) ` +
+      `unreadable: ${p.err ?? "short return"}`;
 
+  // 🔴 THE VERDICTS BELOW ARE THE SAME ON ALL THREE LINES, AND THAT IS A FINDING
+  // RATHER THAN A CONVENIENCE. The hooked splitter pushes the creator share with
+  // `to.call{value:}` under a 100,000 gas stipend and parks to `claimableQuote6`
+  // when that call fails, and its `claim()` pays `msg.sender` at FULL gas -
+  // which is the frozen locker's shape exactly. So the trap transfers whole: a
+  // reward tracker in the creator slot cannot claim, because `claim()` pays its
+  // caller and the tracker's only external calls are `transfer`/`transferFrom`
+  // against its own `payoutAsset` plus a `totalSupply` staticcall. There is no
+  // path from a tracker to either contract's `claim()`.
+  //
+  // WHAT DOES NOT TRANSFER, AND IS THEREFORE NOT REFUSED: an ORDINARY contract
+  // creator whose `receive()` merely costs more than the stipend. That parks
+  // too, on both lines, and it is NOT stranded - the creator can call `claim()`
+  // themselves and be paid at full gas. That case falls into the "is not a
+  // reward tracker" branch above, which is why that branch says in terms that
+  // whether the address can receive native is not checked here.
+  const where = `${L.creatorSource} ${subject}`;
+  const parkedField = L.parkedIsQuote6 ? "claimableQuote6" : "claimableNative18";
   if (mode === 2) {
     return {
       ...row,
@@ -193,10 +259,11 @@ export async function inspectCreatorRoute(rpc, launch) {
       route: "tracker-in-kind",
       strands: true,
       why:
-        `🔴 THE CREATOR OF THIS LOCKER IS AN IN_KIND REWARD TRACKER (${creator}, mode=2). Its ` +
-        `receive() REVERTS on native, the locker's _push never reverts, so every creator share of every ` +
-        `harvest parks in claimableNative18 and NOTHING CAN EVER CLAIM IT - claim() pays msg.sender and ` +
-        `the tracker cannot call it. Already parked: ${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
+        `🔴 THE CREATOR ON THIS ${L.creatorSource.toUpperCase()} IS AN IN_KIND REWARD TRACKER ` +
+        `(${creator}, mode=2, ${where}). Its receive() REVERTS on native, the push never reverts, so ` +
+        `every creator share of every harvest parks in ${parkedField} and NOTHING CAN EVER CLAIM IT - ` +
+        `claim() pays msg.sender and the tracker cannot call it. Already parked: ` +
+        `${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
         `The keeper will NOT crank collect() on this locker. Cranking is permissionless, so anybody can ` +
         `still do it by hand; each crank delivers the treasury share and destroys the creator share.`,
     };
@@ -208,9 +275,9 @@ export async function inspectCreatorRoute(rpc, launch) {
       route: "tracker-quote",
       strands: false,
       why:
-        `the creator of this locker is a QUOTE reward tracker (${creator}); the creator share of each ` +
-        `harvest funds holder rewards, and becomes payable once syncDeposit() accounts it. ` +
-        `Already parked at this locker: ${usdc(row.parkedNative18 ?? 0n)} USDC (should be 0).`,
+        `the creator on this ${L.creatorSource} is a QUOTE reward tracker (${creator}); the creator ` +
+        `share of each harvest funds holder rewards, and becomes payable once syncDeposit() accounts it. ` +
+        `Already parked at ${where}: ${usdc(row.parkedNative18 ?? 0n)} USDC (should be 0).`,
     };
   }
   // KEPT DELIBERATELY, AND IT IS UNREACHABLE ON A LIVE TRACKER.
@@ -226,8 +293,9 @@ export async function inspectCreatorRoute(rpc, launch) {
     route: "tracker-none",
     strands: true,
     why:
-      `the creator of this locker is a reward tracker in RewardMode.NONE (${creator}, mode=${mode}). ` +
-      `Its receive() reverts on anything but QUOTE, so the creator share parks unreachably, as for IN_KIND.`,
+      `the creator on this ${L.creatorSource} is a reward tracker in RewardMode.NONE (${creator}, ` +
+      `mode=${mode}, ${where}). Its receive() reverts on anything but QUOTE, so the creator share parks ` +
+      `unreachably, as for IN_KIND.`,
   };
 }
 
@@ -384,7 +452,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
         `tracker is UNKNOWN. This is not "no tracker".`,
     };
   }
-  if (launch.kind === "v4" && launch.rewardModeUnreadable) {
+  if (line(launch.kind).hasRewardMode && launch.rewardModeUnreadable) {
     return {
       ...row,
       ok: false,
@@ -447,13 +515,18 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     .map((h) => ({...h, owedNative18: toNative18(h.owedRaw, holders.scale)}));
 
   // Reached only when the payout is comparable to gas, i.e. v3 or v4 QUOTE.
-  const perHolder =
-    launch.kind === "v4"
-      ? perHolderGasV4("QUOTE", true)
-      : GAS.v3.distributePerHolder;
+  //
+  // 🔴 THE GAS LINE IS A TABLE FIELD, AND THE HOOKED LINE IS ON THE v4 ONE
+  // BECAUSE IT PAYS THROUGH THE SAME CONTRACT. `ArgusV4HookedPortal` clones the
+  // same `ArgusV4LaunchToken`, which clones the same `ArgusV4RewardTracker`, so
+  // `distribute(address[])` on a hooked launch executes the identical code these
+  // figures were measured against. Under the old string test it would have been
+  // priced at the v3 per-holder cost and batched against the wrong ceiling.
+  const gasLine = line(launch.kind).perHolderGasLine;
+  const perHolder = gasLine === "v4" ? perHolderGasV4("QUOTE", true) : GAS.v3.distributePerHolder;
   // For these two the sizing figure and the price coincide, and that is a
   // measured property rather than a convenience - see `perHolderSizingGasV4`.
-  const sizingGas = launch.kind === "v4" ? perHolderSizingGasV4("QUOTE", true) : GAS.v3.distributePerHolder;
+  const sizingGas = gasLine === "v4" ? perHolderSizingGasV4("QUOTE", true) : GAS.v3.distributePerHolder;
 
   const {pay, skip, costPerHolder} = selectPayable(withNative, {
     perHolderGas: perHolder,
@@ -465,7 +538,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     holderCount: pay.length,
     perHolderGas: perHolder,
     sizingGas,
-    fixedGas: launch.kind === "v4" ? GAS.v4.distributeFixedFork : 21_000n,
+    fixedGas: gasLine === "v4" ? GAS.v4.distributeFixedFork : 21_000n,
     maxBatch: 200,
   });
 
@@ -493,7 +566,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   for (let i = 0; i < pay.length; i += plan.size) {
     batches.push(pay.slice(i, i + plan.size).map((h) => h.address));
   }
-  const sel = launch.kind === "v4" ? SEL.distribute : SEL.distributeDividend;
+  const sel = line(launch.kind).distributeSel;
   const first = sel + encAddrArray(batches[0]);
   const sim = await rpc.call(row.tracker, first, SIM_FROM);
   if (!sim.ok) return {...row, ok: false, why: `the first batch reverts in simulation: ${sim.err}`};
@@ -524,7 +597,9 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
 export async function planSync(rpc, launch, ctx) {
   const tracker = launch.tracker ?? launch.tokenTracker ?? null;
   const row = {kind: launch.kind, symbol: launch.symbol, tracker, action: "syncDeposit"};
-  if (launch.kind !== "v4") return {...row, ok: true, act: false, why: "v3 trackers have no syncDeposit()"};
+  if (!line(launch.kind).hasSyncDeposit) {
+    return {...row, ok: true, act: false, why: "v3 trackers have no syncDeposit()"};
+  }
   // Same refusal as `planDistribute`, for the same reason: an unread tracker is
   // not an absent tracker.
   if (launch.trackerUnreadable) {

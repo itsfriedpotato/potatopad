@@ -242,7 +242,12 @@ contract ArgusV4TaxHook {
     ///
     /// @dev THE POOL'S OWN 1% IS NOT INCLUDED IN THIS NUMBER AND THE DIFFERENCE
     ///      MATTERS TO A CREATOR. 900 here plus the pool's 10,000-ppm (1%) LP fee
-    ///      is the 10% maximum TOTAL the product promises. A creator who picks
+    ///      is an 11% maximum TOTAL. 🔴 RAISED FROM 900 DELIBERATELY: the
+    ///      create screen shows the CREATOR'S OWN CUT, and a ceiling of 900 made
+    ///      that number read 9 where the product says 10. The choice was between
+    ///      a slider that says 9 and a total that says 11; 10-to-the-creator is
+    ///      the one wanted. The pool's 1% is unchanged and is still NOT included
+    ///      in this number. A creator who picks
     ///      `taxBps = 0` is charged the 1% LP fee and NO TAX WHATEVER - see §6 of
     ///      the report, which exists because "minimum 1%" reads like "there is
     ///      always at least 1% of tax" and there is not.
@@ -250,7 +255,7 @@ contract ArgusV4TaxHook {
     ///      Enforced in the constructor, so a hook configured above it does not
     ///      exist to be launched against. There is no setter to enforce it in
     ///      twice.
-    uint16 public constant MAX_TAX_BPS = 900;
+    uint16 public constant MAX_TAX_BPS = 1_000;
 
     uint16 internal constant BPS = 10_000;
 
@@ -850,7 +855,7 @@ contract ArgusV4TaxHook {
 
     /// @notice The total fee a trader pays, in bps, INCLUDING the pool's own LP
     ///         fee.
-    /// @dev Exists so that "10% maximum total" is a number this contract
+    /// @dev Exists so that the ceiling is a number this contract
     ///      publishes rather than a claim in a document. `poolFee` is in
     ///      hundredths of a bip, so 10,000 there is 100 bps.
     function totalFeeBps() external view returns (uint256 onBuy, uint256 onSell) {

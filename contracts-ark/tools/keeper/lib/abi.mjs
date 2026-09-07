@@ -202,10 +202,19 @@ export const SEL = {
   arkFeeBps: sig4("arkFeeBps()"),
   lockerTreasuryBps: sig4("lockerTreasuryBps()"),
   treasury: sig4("treasury()"),
-  // --- ONLY on the v4 pad. The discriminator; see `padKind` in discover.mjs.
+  // --- ONLY on a v4 pad, EITHER v4 line. The first discriminator; see `padKind`.
   poolManager: sig4("poolManager()"),
+  // 🔴 THE SECOND DISCRIMINATOR, NEEDED BECAUSE `poolManager()` STOPPED BEING ONE.
+  // It separated v3 from v4 while there was exactly one v4 line. There are two
+  // now - `ArgusV4Portal` and `ArgusV4HookedPortal` - and BOTH publish the
+  // PoolManager singleton, so on its own it answers "v4" for a pad whose
+  // `launches` struct is NINE words rather than five. `splitterImpl()` is on the
+  // hooked Portal and on nothing else in this tree; `lockerTreasuryBps()` is on
+  // the hookless Portal (and on the v3 pad) and NOT on the hooked one. Both
+  // directions are checked, for the reason `padKind`'s own header gives.
+  splitterImpl: sig4("splitterImpl()"),
 
-  // --- fee locker, both lines
+  // --- fee locker, all three lines
   collect: sig4("collect()"),
   positionId: sig4("positionId()"),
   lockerToken: sig4("token()"),
@@ -223,6 +232,28 @@ export const SEL = {
   quoteIsToken0: sig4("quoteIsToken0()"),
   // ONLY on the v3 locker.
   lockerPool: sig4("pool()"),
+
+  // --- v4 HOOKED: the splitter, which is where this line keeps everything the
+  //     other two keep on the locker.
+  //
+  // 🔴 `distribute()` AND `distribute(address[])` ARE DIFFERENT FUNCTIONS ON
+  // DIFFERENT CONTRACTS AND THEY DO NOT MEAN THE SAME THING. The array form is
+  // the reward tracker's, and pays a named list of holders. This one is the
+  // SPLITTER's, takes nothing, and moves one launch's whole harvest through the
+  // treasury / creator / burn / dividend / liquidity split. Their selectors
+  // differ, so a mix-up reverts rather than misfiring - but they are named apart
+  // here anyway, because "distribute" appearing twice in a plan row is how an
+  // operator comes to believe one crank did the other's job.
+  splitterDistribute: sig4("distribute()"),
+  // The splitter refuses to do anything at all until its range is bound, and it
+  // refuses by RETURNING (0,0) rather than reverting - the same shape as
+  // "nothing accrued". Read separately so the two do not print the same way.
+  rangeBound: sig4("rangeBound()"),
+  // Where a failed creator push parks on this line. 6dp QUOTE, where the frozen
+  // locker parks 18dp native in `claimableNative18`.
+  claimableQuote6: sig4("claimableQuote6(address)"),
+  claimableToken18: sig4("claimableToken18(address)"),
+  splitterLocker: sig4("locker()"),
 
   // --- v3 token / tracker
   dividendTracker: sig4("dividendTracker()"),

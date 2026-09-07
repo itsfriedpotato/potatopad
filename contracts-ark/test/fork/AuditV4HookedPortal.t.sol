@@ -1046,17 +1046,25 @@ contract AuditHookedPortalRefusalTest is AuditBase {
         _fork();
     }
 
-    function test_E1_taxCeilingIsExactlyNineHundred() public {
+    /// @dev EXACT, and it is a pair on purpose: one over is refused and the
+    ///      ceiling itself is accepted. Either half alone would pass against a
+    ///      Portal with the wrong bound - refuse-only passes if everything is
+    ///      refused, accept-only passes if nothing is.
+    ///
+    ///      The numbers moved from 901/900 to 1001/1000 when the creator's
+    ///      ceiling was raised to 10%. What a TRADER pays is 11% at that point:
+    ///      the creator's 10% plus the pool's own 1%.
+    function test_E1_taxCeilingIsExactlyOneThousand() public {
         _setMode(RewardMode.NONE, 0);
         bytes32 s = _saltFor(creator, true);
-        (bytes32 hs,,) = _mineHook(creator, s, 901);
+        (bytes32 hs,,) = _mineHook(creator, s, 1_001);
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.TaxTooHigh.selector);
-        portal.launch(_params(901, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        portal.launch(_params(1_001, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
 
-        (bytes32 hs2,,) = _mineHook(creator, s, 900);
+        (bytes32 hs2,,) = _mineHook(creator, s, 1_000);
         vm.prank(creator);
-        portal.launch(_params(900, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs2);
+        portal.launch(_params(1_000, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs2);
     }
 
     /// @dev The rule this pinned was INVERTED on purpose: a launch taxing

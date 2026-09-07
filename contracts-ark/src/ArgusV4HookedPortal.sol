@@ -225,7 +225,9 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     /// @notice The pool's own LP fee expressed in bps: 100, i.e. 1%.
     ///
     /// @dev 🔴 PUBLIC, AND IT EXISTS TO STOP ONE SPECIFIC MISREADING. The product
-    ///      promises "1% minimum, 10% maximum total". A creator reads "minimum
+    ///      promises "1% minimum". The creator's own cut tops out at 10% and
+    ///      the pool's 1% sits on top of it, so a trader pays at most 11%.
+    ///      A creator reads "minimum
     ///      1%" as "there is always at least 1% of TAX" and there is not: a total
     ///      of 1% is this constant and `taxBps == 0`, which is NO TAX WHATEVER.
     ///      The two numbers are different things travelling different paths - the
@@ -235,7 +237,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     uint16 public constant TOTAL_FEE_FLOOR_BPS = 100;
 
     /// @notice The creator's tax ceiling, 9%, so the TOTAL tops out at 10%.
-    uint16 public constant MAX_TAX_BPS = 900;
+    uint16 public constant MAX_TAX_BPS = 1_000;
 
     int24 public constant MIN_USABLE_TICK = -887_200;
     int24 public constant MAX_USABLE_TICK = 887_200;
@@ -1419,7 +1421,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     }
 
     /// @notice The total a trader pays on a launched token, in bps.
-    /// @dev {TOTAL_FEE_FLOOR_BPS} plus the tax. Published so "10% maximum" is a
+    /// @dev {TOTAL_FEE_FLOOR_BPS} plus the tax. Published so the ceiling is a
     ///      number the chain answers rather than a claim in a document.
     function totalFeeBpsOf(address token) external view returns (uint256 onBuy, uint256 onSell) {
         Launch storage l = launches[token];

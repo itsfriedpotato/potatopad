@@ -93,7 +93,7 @@ contract HookCreationCodePinTest is Test {
     ///      cancun, optimizer on at 200 runs. `test_F2` pins those settings
     ///      separately, so a red here at unchanged sources means the SOURCES
     ///      moved and a red there means the SETTINGS did.
-    bytes32 internal constant PINNED = 0x5de150b92afe572bf40250ac1466b593d94cafaf0bf0274ce0a915685a50ad32;
+    bytes32 internal constant PINNED = 0xbe285d66e7f6235996d54f8a1c9ade2ddaf1864e3da35202f52f53bb9cca7e41;
 
     /// @dev The byte count is pinned beside the hash because it is the half a
     ///      human can act on. A changed hash says only "something moved"; a

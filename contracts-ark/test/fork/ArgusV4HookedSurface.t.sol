@@ -1169,12 +1169,26 @@ contract HookedDoSTest is HookedLineBase {
         _setMode(RewardMode.NONE, 0);
     }
 
-    function test_Z1_aTaxAbove900BpsIsRefusedAtThePortal() public {
+    /// @dev THE CEILING MOVED FROM 900 TO 1000, so this feeds 1001. It used to
+    ///      feed 901, which is now a legal launch - and the test did not simply
+    ///      go green on it, it failed with a DIFFERENT error, which is the
+    ///      behaviour worth having: a refusal test whose input became legal
+    ///      reports that rather than passing for a new reason.
+    function test_Z1_aTaxAbove1000BpsIsRefusedAtThePortal() public {
         bytes32 s = _saltFor(creator, true);
-        (bytes32 hs,,) = _mineHook(creator, s, 901);
+        (bytes32 hs,,) = _mineHook(creator, s, 1_001);
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.TaxTooHigh.selector);
-        portal.launch(_params(901, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+        portal.launch(_params(1_001, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+    }
+
+    /// @dev THE CONTROL the one above needs: 1000 exactly is ACCEPTED. Without
+    ///      it, a Portal that refused every tax would pass the refusal test.
+    function test_Z1b_control_exactlyTenPercentIsAccepted() public {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(1_000, [uint16(3000), 2000, 0, 5000], true);
+        assertEq(ArgusV4TaxHook(L.hook).buyTaxBps(), 1_000, "the ceiling itself was refused");
+        assertEq(ArgusV4TaxHook(L.hook).sellTaxBps(), 1_000, "the ceiling itself was refused");
     }
 
     function test_Z2_anAllocationThatDoesNotSumTo10000IsRefused() public {
@@ -1557,12 +1571,19 @@ contract HookedFeeMathTest is HookedLineBase {
         assertGt(a0 + a1, 0, "CONTROL FAILED: the pool charged no LP fee either");
     }
 
-    function test_G2_theMaximumTotalIsTenPercent() public {
-        Launched memory L = _launch(900);
+    /// @dev THE CEILING IS THE CREATOR'S CUT, AND IT IS 10%. It was 900, which
+    ///      made the create screen's slider read 9 where the product says 10.
+    ///      Raising it to 1000 moves what a TRADER pays to 11%: the creator's
+    ///      10% plus the pool's own 1%, which is charged on every trade and is
+    ///      not the creator's. Both numbers are asserted, because the failure
+    ///      this catches is the two being confused for each other.
+    function test_G2_theCreatorsCeilingIsTenPercent() public {
+        Launched memory L = _launch(1_000);
         (uint256 onBuy, uint256 onSell) = portal.totalFeeBpsOf(L.token);
-        assertEq(onBuy, 1000, "the maximum total is not 10% on a buy");
-        assertEq(onSell, 1000, "the maximum total is not 10% on a sell");
-        assertEq(ArgusV4TaxHook(L.hook).MAX_TAX_BPS(), 900, "MAX_TAX_BPS");
+        assertEq(onBuy, 1100, "a trader's maximum on a buy is not 11%");
+        assertEq(onSell, 1100, "a trader's maximum on a sell is not 11%");
+        assertEq(ArgusV4TaxHook(L.hook).MAX_TAX_BPS(), 1_000, "MAX_TAX_BPS");
+        assertEq(portal.TOTAL_FEE_FLOOR_BPS(), 100, "the pool's own fee moved");
     }
 
     /// @notice Rounding is DOWN, in the trader's favour, and it is measured.
