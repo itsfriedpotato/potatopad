@@ -317,7 +317,55 @@ if (args.includes('--list')) {
   for (const m of MUTANTS) console.log(`${m.id}\t${m.tests}\t${m.why}`);
   process.exit(0);
 }
-const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
+// ---------------------------------------------------------------------------
+// ARGUMENT PARSING, AND WHY IT IS THIS DEFENSIVE FOR TWO FLAGS.
+// ---------------------------------------------------------------------------
+// 🔴 `--only=M28` USED TO RUN THE ENTIRE MANIFEST, SILENTLY. This file took
+// `--only <id>` with a SPACE; the sibling harness
+// `tools/hooked-line/prove-hooked-mutants.mjs` takes `--only=<id>` with an
+// EQUALS. Two tools, one flag name, two syntaxes. Handed the wrong one, this
+// script did not complain: `args.includes('--only')` was simply false, `only`
+// stayed null, and it swept the whole manifest over a couple of hours while the
+// operator believed they had asked for one mutant. That happened on 2026-09-07,
+// and it is the same defect class as everything else in this directory, a tool
+// whose failure mode is looking like it worked.
+//
+// Both spellings are accepted now, because refusing one of two plausible ones
+// helps nobody, and anything else is fatal before a single file is touched.
+//
+// 🔴 DO NOT PIPE THIS INTO `head`. The sweep is synchronous, so it cannot be
+// interrupted safely (see the note above `restore`), and `head` closing the
+// pipe SIGPIPEs the process. On one run that landed between a mutation and its
+// restore and left `src/ArgusV4Portal.sol` mutated on disk; the `existsSync`
+// refusal is what caught it on the next run. Redirect to a file instead.
+function argValue(name) {
+  const eq = args.find((a) => a.startsWith(name + '='));
+  if (eq) return eq.slice(name.length + 1);
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : null;
+}
+
+const KNOWN = ['--only', '--list'];
+const unknown = args.filter((a, i) => {
+  if (KNOWN.some((k) => a === k || a.startsWith(k + '='))) return false;
+  // The value after a space-form flag is not itself an argument.
+  return !(i > 0 && KNOWN.includes(args[i - 1]));
+});
+if (unknown.length) {
+  console.error('*** unrecognised argument(s): ' + unknown.join(', '));
+  console.error('    Refusing to run. This script edits a tracked source file, so an');
+  console.error('    argument it does not understand must not fall through to a sweep.');
+  console.error('    Usage: mutate.mjs [--only <id>|--only=<id>] [--list]');
+  process.exit(3);
+}
+
+const only = argValue('--only');
+if (only !== null && !MUTANTS.some((m) => m.id === only)) {
+  console.error('*** --only names an id that is not in the manifest: ' + only);
+  console.error('    Refusing to run. Selecting nothing and sweeping everything are');
+  console.error('    the two worst answers to a typo. Use --list to see the ids.');
+  process.exit(3);
+}
 
 // ---------------------------------------------------------------------------
 // THE PER-MUTANT POSITIVE CONTROL. READ test/fork/V4PortalMutationCanary.t.sol
