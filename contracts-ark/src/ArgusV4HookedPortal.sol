@@ -687,7 +687,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // and whose {LaunchGriefed} was reachable by nobody. The address is
         // deterministic and readable, so the condition is checked where it can be
         // named, before anything is deployed.
-        if (predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();
+        if (_predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();
 
         // 1. SPLITTER, deterministic, salted off the TOKEN salt. See H-2.
         b.splitter = Clones.cloneDeterministic(splitterImpl, _splitterSalt(msg.sender, salt));
@@ -1217,35 +1217,10 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      Mean 16,384 tries; Q2.1 measured 2,795-41,508 over n = 8, and the
     ///      mining itself is 8ms of keccak.
-    function hookInitCodeHash(address splitter_, uint16 taxBps) public view returns (bytes32) {
-        return keccak256(_hookInitCode(splitter_, taxBps));
-    }
-
-    /// @notice The CREATE2 salt this Portal will actually use.
-    /// @dev `msg.sender` is mixed in here rather than at the miner. See H-1.
-    function hookCreate2Salt(address creator, bytes32 hookSalt) public pure returns (bytes32) {
-        return _hookCreate2Salt(creator, hookSalt);
-    }
-
     /// @notice The splitter address a launch by `creator` with token salt `salt`
     ///         will produce. Independent of `hookSalt` - see H-2.
-    function predictSplitter(address creator, bytes32 salt) public view returns (address) {
+    function _predictSplitter(address creator, bytes32 salt) private view returns (address) {
         return Clones.predictDeterministicAddress(splitterImpl, _splitterSalt(creator, salt), address(this));
-    }
-
-    /// @notice The hook address a launch will produce for these four inputs.
-    /// @dev The whole miner-facing chain in one call, so a front end can verify
-    ///      a candidate salt against THIS contract rather than against its own
-    ///      reconstruction of the CREATE2 preimage.
-    function predictHook(address creator, bytes32 salt, bytes32 hookSalt, uint16 taxBps)
-        external
-        view
-        returns (address hook, uint160 mask, bool valid)
-    {
-        bytes32 h = hookInitCodeHash(predictSplitter(creator, salt), taxBps);
-        hook = _create2Address(h, _hookCreate2Salt(creator, hookSalt));
-        mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
-        valid = mask == ArgusV4HookFlags.REQUIRED;
     }
 
     // ---------------------------------------------------------------- views --
@@ -1254,14 +1229,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     /// @dev The grind's pool predicate depends on the hook, so unlike
     ///      `ArgusV4Portal.predictToken` this one needs it. A front end calls
     ///      {predictHook} first.
-    function predictToken(address creator, bytes32 salt, address hook)
-        external
-        view
-        returns (address token)
-    {
-        (token,) = _grindSalt(creator, salt, hook);
-    }
-
     /// @notice The `PoolId` a launch of `token` behind `hook` uses.
     /// @dev NOT a pure function of the token, which is the one place this diverges
     ///      from `ArgusV4Portal.poolIdFor`: the hook is the key's fifth field, so
@@ -1337,11 +1304,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
     function _splitterSalt(address creator, bytes32 salt) private pure returns (bytes32) {
         return keccak256(abi.encode(creator, salt, SPLITTER_SALT_DOMAIN));
-    }
-
-    function _create2Address(bytes32 initCodeHash, bytes32 salt) private view returns (address) {
-        // forge-lint: disable-next-line(unsafe-typecast)
-        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, initCodeHash)))));
     }
 
     /// @dev 🔴 F-4. THERE IS NO LOOP HERE ANY MORE, AND THERE NEVER WAS ONE IN
