@@ -206,6 +206,44 @@ function verifyPristine(label) {
 // signal - so `prove-restore-safety.sh` can check the file came back. A restore
 // path that has never been exercised is the same kind of instrument as a test
 // that has never been red.
+// ---------------------------------------------------------------------------
+// AN UNRECOGNISED ARGUMENT IS FATAL, BEFORE ANY MUTATION IS APPLIED.
+// ---------------------------------------------------------------------------
+// This was reported from a real incident rather than imagined. Someone typed
+// `--help`, which this program does not accept and therefore IGNORED, so it
+// started a genuine several-hour mutation run. They killed it mid-case, and
+// that left a mutation applied to a source file with a `.mutbak` beside it.
+// The tree was recovered from the backup, but a program whose response to "what
+// are your options" is to start editing contracts is a hazard, and the person
+// most likely to type it is the one who has never run it before.
+//
+// The five restore defences downstream all assume the run was INTENDED. None of
+// them can help with a run that should never have started, which is why this
+// check sits above every one of them and exits before `apply` is ever reached.
+//
+// Bare `--help` and `-h` are answered rather than refused, since a program that
+// refuses to explain itself is how the incident started.
+const ARGS = process.argv.slice(2);
+if (ARGS.some((a) => a === "--help" || a === "-h")) {
+  console.log("prove-hooked-mutants - apply each mutant in mutants.json and prove a test catches it.");
+  console.log("");
+  console.log("  --only=ID[,ID...]   run only these cases. An unknown id is fatal.");
+  console.log("  --self-test=MODE    exercise the restore path: crash | signal | exit");
+  console.log("  --help, -h          this text");
+  console.log("");
+  console.log("With no arguments it runs the WHOLE manifest, which takes hours and edits");
+  console.log("tracked source files while it does. It restores them, including on SIGINT.");
+  process.exit(0);
+}
+const UNKNOWN = ARGS.filter((a) => !a.startsWith("--only=") && !a.startsWith("--self-test="));
+if (UNKNOWN.length) {
+  console.error(`*** unrecognised argument(s): ${UNKNOWN.join(", ")}`);
+  console.error("    Refusing to run. This program edits tracked source files, so an");
+  console.error("    argument it does not understand must not fall through to a real run.");
+  console.error("    Try --help.");
+  process.exit(3);
+}
+
 const selfTest = (process.argv.find((a) => a.startsWith("--self-test=")) || "").split("=")[1];
 if (selfTest) {
   const undo = apply([[HOOK,
