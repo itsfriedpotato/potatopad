@@ -1,5 +1,17 @@
 # `strandedSince` — live-state measurement
 
+> 🔴 **CORRECTION 2026-09-07 - THE CEILING FIGURES BELOW ARE TOOLCHAIN-DEPENDENT.**
+> `18,114,739` (the marked ceiling), `+1,359,022`, `+8.111%`, `60.38%` and the `4,541`-gas clear are
+> real readings that do not reproduce on forge 1.5.1-stable, which prints **17,554,739** and **1,741**
+> from identical source at the same pinned solc. The whole gap is one number multiplied out:
+> `(4,541 - 1,741) x 200 = 560,000`. The *unmarked* arms in the same suite - `17,408,189` and
+> `17,204,382` - reproduce **to the gas**, and the cold-EOA route (`16,606,195`, `+449,622`, `+2.783%`)
+> uses no `vm.cool` and reproduces exactly, so **no conclusion of this round changes**: only the
+> precision claimed for the marked ceiling does. Cause, evidence and scope in
+> **`STRANDED_SINCE_GAS_CORRECTION.md`**. Figures below are left standing rather than replaced,
+> because the record is worth more with its correction beside it than quietly amended.
+
+
 **Chain:** Arc mainnet, chain id 5042 (read live from `eth_chainId`).
 **RPC:** `https://rpc.arc-scan.org` (read-only; no transaction was sent and no contract under `src/` was changed).
 **Pinned head:** block **19,325,000**, timestamp 1788629789 = **2026-09-05T17:36:29Z**. Every count below is at that block unless it says otherwise.
@@ -585,7 +597,7 @@ EIP-2929 cold-`SLOAD` prices. Measured instead:
 | **the same, each carrying a live marker — the CEILING** | **16,755,717** | **18,114,739** | **+1,359,022 (+8.111%)** | **60.38%** |
 
 So §4.2's **+420,000 / +2.59%** is **+449,622 / +2.783%** on its own recipient shape — the projection
-is 29,622 gas, or 6.6%, low on the delta — and **+1,359,022 / +8.111%** at the reachable ceiling.
+is 29,622 gas, or 6.6%, low on the delta — and ~~**+1,359,022 / +8.111%**~~ **+799,022 to +1,359,022 / +4.77% to +8.111%** at the reachable ceiling.
 The gap on the first is the internal call itself: a `JUMP`/`JUMPDEST` pair, the stack traffic and the
 `uint8` push, ~148 gas per holder that opcode-price arithmetic does not see. **Worth carrying to every
 other hand-computed gas argument in this repo: arithmetic over opcode prices systematically

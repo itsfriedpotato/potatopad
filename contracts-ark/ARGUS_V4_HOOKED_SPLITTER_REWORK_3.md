@@ -127,6 +127,7 @@ solvency clamp and turns it red on `INSOLVENT`.
 
 ### ⚠️ The `assertGt(used, 0)` control is what stands between this detector and a false pass
 
+<<<<<<< HEAD
 `test_A1` compares `parked` against the residue. In a run where the principal add consumes nothing,
 the whole offer comes back and `parked == residue` holds for a degenerate reason that is true on both
 contracts and distinguishes nothing. `assertGt(used, 0)` is the control that refuses such a run.
@@ -144,6 +145,35 @@ into `test_A1` that forwards twice and consumes nothing, and the control **fired
 `CONTROL: the add consumed no token, so a parked==offered run proves nothing: 0 <= 0`. See
 `VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §1.2 and §1.3. **The control is live; the story about how it
 was found is not evidence and is gone.**
+=======
+The first version of `test_A1` passed on both trees — `parked == residue` held for the degenerate
+reason that **nothing was consumed**, which distinguishes nothing — and the `assertGt(used, 0)`
+control is what caught it. The fixture was changed to `[2000, 0, 0, 8000]`, the allocation `test_Q1`
+measures as producing a real add. Without that control this section would have reported a fix that
+had never been tested.
+
+🔴 **CORRECTED — THIS PARAGRAPH BLAMED THE WRONG VARIABLE**
+(`VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §1.3). It previously said the allocation
+`[5000, 0, 0, 5000]` was the cause: that the principal add **reverted** there with
+`PrincipalAddFailed` and the whole offer came back. **It does not.** The verification set the shipped
+`test_A1` back to that allocation, changed nothing else, and ran it on both trees: the add SUCCEEDS
+on both, `used` is 777,252,271,344,023,660,155,331 on `f3969f8` and 891,555,420,597,984,686,522,058
+here, and the detector works correctly at that allocation — RED on `f3969f8`, GREEN here. Removing
+`_prime(L)` does not produce the described state either. **The cause of the original degenerate state
+was NOT the allocation, and it has not been established.**
+
+What WAS established is the thing this box exists to support: **the control is live and it fires.**
+The verification installed a locker that forwards twice — announcing a real 1e23 harvest and then the
+whole offer — parks, and consumes nothing, which is exactly the degenerate state, and
+`assertGt(used, 0)` stopped it:
+
+```
+[FAIL: CONTROL: the add consumed no token, so a parked==offered run proves nothing: 0 <= 0]
+```
+
+So this section's conclusion rests on a control that was independently shown to work, not on the
+account of the near-miss, which was wrong.
+>>>>>>> origin/fix/handoff-prose-and-frozen-pin
 
 ### ⚠️ `test_Q2` does NOT detect A-1 on this fixture
 
@@ -425,6 +455,7 @@ is a successor round's decision rather than an integration's:
 
 ## 6. THE FROZEN SEAM
 
+<<<<<<< HEAD
 **This section previously printed a transcript reading
 `== TEN FROZEN CONTRACTS: vs origin/arc-chain ==   10/10 identical`. That transcript has been
 DELETED, because the independent verification re-ran the same gate and got `9/10` and exit 1.** It
@@ -448,6 +479,38 @@ IDENTICAL   ArgusV4HookedPortal      8b028785cdb513c3f306941a
 IDENTICAL   ArgusV4HookedLocker      6bd10bceee368c80139449fb
 IDENTICAL   ArgusV4TaxHook           246bc14bcebcd57405e50fb1   (= df5ddbb = 7dbed1b)
 *** MOVED   ArgusV4HookedSplitter    8295e817c2fd4e1d8a2dc356 -> 057e3f67ae19afed1721a115
+=======
+🔴 **CORRECTED — THIS SECTION REPORTED THE GATE GREEN AND IT WAS RED**
+(`VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §6). It printed
+`== TEN FROZEN CONTRACTS: vs origin/arc-chain ==   10/10 identical`. Run on 2026-09-06 that gate
+returned **9/10 and exit 1** — `ArgusV4Portal` MOVED — **and the cause is external to this branch.**
+`origin/arc-chain` gained four commits touching `src/ArgusV4Portal.sol` that day (`7005d92`,
+`5efe9c0`, `8b180f3`, `f4a3889` — the creator's dev buy). This branch's copy of all ten frozen
+sources is byte-identical to the merge-base `637207a`. **The baseline moved; the branch did not.**
+
+The gate compared against `origin/arc-chain`, a MOVING ref, so its verdict was a function of the day
+it ran while being read as a property of the branch — and a client auditor running §9's reproduce
+block would have got a red gate with nothing to tell them which of the two it meant.
+`tools/hooked-splitter/audit-frozen-bytecode.sh` is now **pinned to the merge-base `637207a`** and
+prints what it is pinned to and how far `origin/arc-chain` has moved past it; it still goes red on a
+real perturbation of a frozen source. Details and the control transcript are in
+`FIX_HANDOFF_PROSE_AND_FROZEN_PIN.md`. Against the pin:
+
+```
+== BASELINE PIN ==
+  frozen baseline : 637207a  2026-09-06  /create: drop the LP fee qualifier
+  why this commit : the merge-base of this branch and arc-chain - the commit
+                    these ten sources were frozen against. Pinned because
+                    origin/arc-chain MOVES and this gate is about the branch.
+  NOTE (not a failure): origin/arc-chain is 22 commits ahead of the pin (0eadf0a).
+
+== TEN FROZEN CONTRACTS: this tree (<your HEAD>) vs pinned baseline (637207a) ==
+  10/10 identical
+IDENTICAL  ArgusV4TaxHook vs df5ddbb (audited)    ba747ce3ff55c0eeec5b9641
+IDENTICAL  ArgusV4TaxHook vs 7dbed1b (pre-rework) ba747ce3ff55c0eeec5b9641
+CONTROL FIRES: perturbed ArgusFeeLocker  4108fb3b7846 != eed954b52027
+CONTROL FIRES: perturbed ArgusV4TaxHook  0d318dd1b921 != ba747ce3ff55
+>>>>>>> origin/fix/handoff-prose-and-frozen-pin
 ```
 
 **`ArgusV4TaxHook` is untouched. `ArgusV4HookedPortal` is untouched. `ArgusV4HookedSplitter.sol` is

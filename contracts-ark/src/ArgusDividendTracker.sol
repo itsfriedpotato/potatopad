@@ -356,12 +356,31 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
     ///        * 200 COLD EOAs - the cheapest recipient this function can have -
     ///          16,156,573 -> 16,606,195 gas, +449,622, **+2.783%**, taking a
     ///          full batch from 53.86% to 55.35% of Arc's 30M block limit.
-    ///          {ArgusBatchGasProbeTest}.
+    ///          {ArgusBatchGasProbeTest}. This route uses no `vm.cool` and
+    ///          reproduces to the gas on every toolchain tried.
     ///        * THE REACHABLE CEILING - 200 contract recipients that each burn
     ///          the whole 30,000-gas stipend, each carrying a live marker, every
-    ///          account re-cooled - 16,755,717 -> 18,114,739 gas, +1,359,022,
-    ///          **+8.111%**, 55.85% -> **60.38%** of a block.
-    ///          {ArgusBatchGasCeilingTest}.
+    ///          account re-cooled - **between 17,554,739 and 18,114,739 gas**
+    ///          against a 16,755,717 baseline, so **+4.77% to +8.111%**, taking
+    ///          a full batch from 55.85% to between **58.52%** and **60.38%** of
+    ///          a block. {ArgusBatchGasCeilingTest}.
+    ///
+    ///      🔴 THAT SECOND FIGURE IS A BAND AND NOT A DIGIT, AND THE REASON IS
+    ///      WORTH THE FOUR LINES. It is re-cooled with `vm.cool`, and a
+    ///      `vm.cool`-derived gas reading is a property of the forge binary as
+    ///      well as of this contract. Under **forge 1.5.1-stable** (commit
+    ///      `b0a9dd9`) the ceiling measures **17,554,739**; the machine that
+    ///      first recorded it measured **18,114,739**. Both are real readings of
+    ///      the same source at the same pinned solc 0.8.24. The whole difference
+    ///      is downstream of ONE number - see {_clearStranded}'s note on the
+    ///      per-marker clear - and it multiplies out exactly:
+    ///      `(4,541 - 1,741) x 200 = 560,000 = 18,114,739 - 17,554,739`. One
+    ///      root cause, not two disagreeing measurements, and a later reader who
+    ///      reproduces either figure should not conclude the other was wrong.
+    ///
+    ///      WHAT IS NOT AT STAKE: the batch still fits an Arc block on both
+    ///      readings, with margin, and the cliff below is quoted from the higher
+    ///      one so it stays the conservative statement.
     ///
     ///      It does not change whether a 200-batch fits, and the two cliffs must
     ///      be quoted with the route that produced them, because the previous
@@ -1171,9 +1190,25 @@ contract ArgusDividendTracker is IArgusDividendTracker, ReentrancyGuard {
         //
         // The cost is one cold `SLOAD` per paid holder - +2.783% on a 200-holder
         // batch of cold EOAs, measured, not projected - plus an `SSTORE` and a
-        // `LOG2` on the holders that actually carry a marker, measured at 4,541
-        // gas each on a clean cold slot, which at 200 of them is the +8.111%
-        // ceiling in the `strandedSince` natspec. AFTER the send, never before:
+        // `LOG2` on the holders that actually carry a marker, measured on a
+        // clean cold slot at BETWEEN 1,741 AND 4,541 GAS EACH, which at 200 of
+        // them is the banded ceiling in the `strandedSince` natspec.
+        //
+        // 🔴 A BAND BECAUSE THIS ONE READING IS TOOLCHAIN-DEPENDENT, AND IT IS
+        // THE ONLY NUMBER IN THIS FILE THAT IS. `test_ceiling_d` in
+        // {ArgusBatchGasCeilingTest} prints 4,541 on the machine that first took
+        // it and 1,741 under forge 1.5.1-stable (commit `b0a9dd9`), from
+        // identical source at the same pinned solc. That test's own comment
+        // carries both readings and the reason its floor was widened from 2,000
+        // to 500: the clear's `SSTORE` goes non-zero to zero and earns a refund,
+        // and `gasleft()` does not model refunds, so how much of one surfaces is
+        // a property of the revm build. Everything else here is measured without
+        // `vm.cool` and reproduces to the gas.
+        //
+        // The 2.6x spread does not reach any decision this contract makes. It is
+        // 560,000 gas across a full 200-batch against a 30M block, the batch fits
+        // on both readings, and {MAX_BATCH} is pinned at 200 regardless. AFTER
+        // the send, never before:
         // this function does not revert on failure, so a pre-call clear would
         // survive one. {_clearStranded} carries that argument in full.
         _clearStranded(user, CLEAR_PAID_OWN_ADDRESS);

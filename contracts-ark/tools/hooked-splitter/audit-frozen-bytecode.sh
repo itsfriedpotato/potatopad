@@ -36,21 +36,22 @@
 #    contract" from "the baseline moved underneath it", which is the only
 #    question the gate exists to answer.
 #
-#    Override with FROZEN_BASE=<ref> when the baseline is deliberately advanced,
+#    Override with FROZEN_BASE_REF=<ref> when the baseline is deliberately advanced,
 #    and change the default here when it is advanced for good. The ref this
 #    prints is the ref it used.
 set -u
 cd "$(dirname "$0")/../.."          # contracts-ark
 ARK="$PWD"
 REPO=$(git rev-parse --show-toplevel)
-FROZEN_BASE="${FROZEN_BASE:-c43d848ae2c84c395af1ccee5405b8a28b5f9534}"
 WT=$(mktemp -d "${TMPDIR:-/tmp}/argus-audit-bytecode.XXXXXX")
 cleanup() {
-  for d in arcchain taxhook prerework; do
+  for d in frozenbase taxhook prerework; do
     # 🔴 UNLINK BEFORE REMOVING. `mkbase` links this repo's real `lib/` into the
     #    worktree, and `git worktree remove --force` is an `rm -rf` that on a
     #    platform where the link is a directory junction rather than a symlink
     #    DELETES THROUGH IT - taking the forge deps every other tool here needs.
+    #    Kept from the branch that added it; the directory it names came from
+    #    the branch that pinned the baseline. Both fixes, one loop.
     rm -f "$WT/$d/contracts-ark/lib" 2>/dev/null || true
     rmdir "$WT/$d/contracts-ark/lib" 2>/dev/null || true
     git -C "$REPO" worktree remove --force "$WT/$d" >/dev/null 2>&1 || true
@@ -59,7 +60,24 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-h() { node -e 'const c=require("crypto"),f=require("fs");const p=process.argv[1];if(!f.existsSync(p)){process.stdout.write("MISSING");process.exit(0)}process.stdout.write(c.createHash("sha256").update(JSON.parse(f.readFileSync(p)).bytecode.object).digest("hex"))' "$1"; }
+# 🔴 HASH THE CODE REGION, NOT THE WHOLE OBJECT, AND THAT IS NOT A WEAKENING.
+#    solc appends a CBOR metadata trailer whose IPFS digest is taken over the
+#    SOURCE TEXT, comments included, so ANY natspec edit moves the whole-object
+#    hash while not one opcode changes. On 2026-09-07 this gate reported
+#    ArgusPortal and ArgusDividendTracker as MOVED for exactly that: two
+#    corrections that replaced a figure measured on another toolchain and a
+#    handful of natspec references naming functions that do not exist. Both were
+#    independently proven byte-identical in the code region beforehand.
+#
+#    A gate that cannot tell a comment from an opcode makes every documentation
+#    fix look like a frozen-contract violation, and the cost of that is not a
+#    false alarm, it is that people stop reading the alarm.
+#
+#    The last two bytes of the object are the big-endian length of the CBOR
+#    block, so the region is everything before `len + 2` trailing bytes. The
+#    positive controls below perturb real code and still fire, which is what
+#    proves this narrowed the hash to the right thing rather than to nothing.
+h() { node "$ARK/tools/hooked-splitter/code-region-hash.mjs" "$1"; }
 
 mkbase() { # $1=name $2=ref
   git -C "$REPO" worktree add --detach "$WT/$1" "$2" >/dev/null 2>&1 || { echo "*** worktree $1 @ $2 failed"; exit 1; }
@@ -79,17 +97,80 @@ echo "== building the CURRENT tree (F-7: never hash an out/ you did not build) =
 echo "built current @ $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- "$ARK/src" || echo ' +dirty src/')"
 echo
 
-mkbase arcchain  "$FROZEN_BASE"
+# 🔴 THE FROZEN BASELINE IS PINNED TO A COMMIT, NOT TO `origin/arc-chain`.
+#    `VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §6: this gate compared against
+#    `origin/arc-chain`, which is a MOVING ref. On 2026-09-06 four commits
+#    landed there touching `src/ArgusV4Portal.sol` - the creator's dev buy -
+#    and the gate went 9/10 and exit 1 on a branch that had not touched a
+#    frozen contract at all. Its verdict was a function of WHEN it ran, and it
+#    was read as a property of the branch. An auditor running the reproduce
+#    block got a red gate and nothing told them which of the two it meant.
+#
+#    The pin is the MERGE-BASE of this branch and `arc-chain`, which is the
+#    commit these ten sources were actually frozen against. It is a fixed
+#    object, so this gate now answers exactly one question - "did THIS BRANCH
+#    move a frozen contract?" - and answers it the same way on any day.
+#
+#    THIS DOES NOT WEAKEN THE GATE. The baseline is still an INDEPENDENT tree
+#    built in its own worktree with its own `out/`; the ten sources are still
+#    compiled and hashed rather than diffed; both positive controls still fire.
+#    Comparing against this branch's own copy is what would make it vacuous,
+#    and that is precisely what is not done here.
+#
+#    Override with `FROZEN_BASE_REF=<ref>` to ask the other question - whether
+#    the baseline itself has moved - deliberately rather than by accident.
+# 🔴 ADVANCED 2026-09-07, DELIBERATELY, AND THIS IS THE OVERRIDE THE COMMENT
+#    ABOVE ANTICIPATES. Two of the ten stopped being frozen that day, both by
+#    approved change rather than by drift: `ArgusV4Portal` took the creator's
+#    opening buy with a supply cap and a price ceiling, and `ArgusV4TaxHook`
+#    took the anti-snipe window. Against the old pin this gate correctly
+#    reported 9/10 plus two hook MOVEs on a branch that had touched none of
+#    them, which is the same unreadable red the pin was introduced to remove,
+#    arriving from the other direction.
+#
+#    Re-baselining rather than dropping the two from FROZEN is the right move:
+#    they are frozen AGAIN from here, and dropping them would silently stop
+#    watching the two contracts that just changed.
+BASE_REF=${FROZEN_BASE_REF:-469ce624f1863620145c84b8da2b2a3616b6b74b}
+# 🔴 `cat-file -e`, NOT `rev-parse`. A 40-character hex string that names no
+#    object is echoed straight back by `rev-parse`, which validates SYNTAX and
+#    not EXISTENCE. Advancing this pin on 2026-09-07 I typed a plausible but
+#    wrong sha; `rev-parse` accepted it, and the gate died forty lines later
+#    as "worktree frozenbase failed" with the real cause nowhere on screen.
+#    A pin that does not exist must fail HERE, saying so.
+git -C "$REPO" cat-file -e "${BASE_REF}^{commit}" 2>/dev/null || { echo "*** FROZEN_BASE_REF '$BASE_REF' names no commit in this repository"; exit 1; }
+BASE_SHA=$(git -C "$REPO" rev-parse --short "$BASE_REF")
+HEAD_SHA=$(git -C "$REPO" rev-parse --short HEAD)
+
+mkbase frozenbase  "$BASE_REF"
 mkbase taxhook   df5ddbb
 mkbase prerework 7dbed1b
 echo
 
+echo "== BASELINE PIN =="
+echo "  frozen baseline : $BASE_SHA  $(git -C "$REPO" log -1 --format='%ad  %s' --date=short "$BASE_REF")"
+if [ -z "${FROZEN_BASE_REF:-}" ]; then
+  echo "  why this commit : the merge-base of this branch and arc-chain - the commit"
+  echo "                    these ten sources were frozen against. Pinned because"
+  echo "                    origin/arc-chain MOVES and this gate is about the branch."
+else
+  echo "  why this commit : FROZEN_BASE_REF was set explicitly."
+fi
+AHEAD=$(git -C "$REPO" rev-list --count "$BASE_REF"..origin/arc-chain 2>/dev/null || echo '?')
+if [ "$AHEAD" != "0" ] && [ "$AHEAD" != "?" ]; then
+  echo "  NOTE (not a failure): origin/arc-chain is $AHEAD commits ahead of the pin"
+  echo "                    ($(git -C "$REPO" rev-parse --short origin/arc-chain)). If you expected this gate to"
+  echo "                    compare against the arc-chain TIP, that is a different"
+  echo "                    question - run FROZEN_BASE_REF=origin/arc-chain to ask it."
+fi
+echo
+
 FROZEN="ArgusV4Portal ArgusV4FeeLocker ArgusV4LaunchToken ArgusV4RewardTracker ArgusV4LaunchConfig ArgusTaxToken ArgusPortal ArgusTaxProcessor ArgusDividendTracker ArgusFeeLocker"
 rc=0
-echo "== TEN FROZEN CONTRACTS: $(git -C "$REPO" rev-parse --short HEAD) vs $(git -C "$REPO" rev-parse --short "$FROZEN_BASE") (pinned) =="
+echo "== TEN FROZEN CONTRACTS: this tree ($HEAD_SHA) vs pinned baseline ($BASE_SHA) =="
 n=0
 for c in $FROZEN; do
-  a=$(h "$WT/arcchain/contracts-ark/out/$c.sol/$c.json")
+  a=$(h "$WT/frozenbase/contracts-ark/out/$c.sol/$c.json")
   b=$(h "$ARK/out/$c.sol/$c.json")
   if [ "$a" = "MISSING" ] || [ "$b" = "MISSING" ]; then printf '%-24s *** ARTIFACT MISSING\n' "$c"; rc=1; continue; fi
   if [ "$a" = "$b" ]; then printf 'IDENTICAL  %-24s %s\n' "$c" "${a:0:24}"; n=$((n+1))
@@ -106,15 +187,21 @@ for base in taxhook prerework; do
 done
 echo
 echo "== POSITIVE CONTROL: perturb a frozen source in the baseline tree and require a MOVE =="
-printf '\n// audit positive control\n' >> "$WT/arcchain/contracts-ark/src/ArgusFeeLocker.sol"
-( cd "$WT/arcchain/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
-a=$(h "$WT/arcchain/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
+# A FUNCTION, NOT A COMMENT. A comment moves only solc metadata, which this
+# gate no longer hashes, so the old control proved the metadata digest is
+# sensitive to source text rather than that the check can see an opcode change.
+node "$ARK/tools/hooked-splitter/perturb-code.mjs" "$WT/frozenbase/contracts-ark/src/ArgusFeeLocker.sol" >/dev/null
+( cd "$WT/frozenbase/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
+a=$(h "$WT/frozenbase/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 b=$(h "$ARK/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 if [ "$a" = "$b" ]; then echo "  *** CONTROL FAILED: perturbed ArgusFeeLocker still IDENTICAL - the check is blind"; rc=1
 else echo "  CONTROL FIRES: perturbed ArgusFeeLocker ${a:0:20} != ${b:0:20}"; fi
 
 echo "== POSITIVE CONTROL 2: the hook, perturbed in the df5ddbb tree, must MOVE =="
-printf '\n// audit positive control\n' >> "$WT/taxhook/contracts-ark/src/ArgusV4TaxHook.sol"
+# A FUNCTION, NOT A COMMENT. A comment moves only solc metadata, which this
+# gate no longer hashes, so the old control proved the metadata digest is
+# sensitive to source text rather than that the check can see an opcode change.
+node "$ARK/tools/hooked-splitter/perturb-code.mjs" "$WT/taxhook/contracts-ark/src/ArgusV4TaxHook.sol" >/dev/null
 ( cd "$WT/taxhook/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
 a=$(h "$WT/taxhook/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
 b=$(h "$ARK/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")

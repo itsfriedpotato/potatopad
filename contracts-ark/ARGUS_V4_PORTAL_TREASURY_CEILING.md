@@ -106,7 +106,7 @@ launch 2 splitter tracker 0x8B778246BFfDd984D95a5E26eeF3D6fC3D983296
 
 **PATH B — one transaction, no prior launch at all, and it makes the trap wider than the framing
 that found it.** `dividendBps` **never reaches the token**: the frozen eight-argument seam has no
-slot for it, so `ArgusV4LaunchToken._setupRewards` clones off the registry mode *alone* and cannot
+slot for it, so `ArgusV4LaunchToken._wireRewards` clones off the registry mode *alone* and cannot
 know what slider the Portal was handed. `setConfig(IN_KIND)` followed by a **first** launch at
 `dividendBps == 0` reaches the same state:
 
@@ -141,10 +141,17 @@ what was measured here was a repeat transfer between the same two parties inside
 balance slots already dirty. No standalone transfer is ever in that state, and the comment's word "warm" should
 have been "dirty". With `vm.cool` in place the same rig prints a surcharge of 29,519 under forge 1.5.1 against
 the 37,919 its own document records, so the standalone figure moves with the toolchain as well as with the
-transaction shape. The figures have therefore been removed from `ArgusV4HookedPortal.sol` and from
-`AuditV4HookedPortal.t.sol` rather than replaced: the claim that survives measurement is that a stranded
-tracker costs strictly more on every transfer, forever, and anyone who needs a number should take it from the
-committed rig.
+transaction shape.
+
+🔴 **SUPERSEDED BY `ARGUS_V4_PORTAL_CEILING_EVIDENCE.md`, WHICH IS NOW THE RECORD FOR THIS FIGURE.** This
+round deleted the digits rather than replacing them. A second round, working in parallel and without
+knowledge of this one, instead committed an instrument that meters both transaction shapes side by side
+(`AuditHookedPortalStrandedCostTest`), and that instrument is what shipped. Integrating the two settled the
+disagreement above: on forge 1.5.1 that new fixture and the `19190da` rig print **29,519** apiece, and on the
+toolchain that wrote them both they print **37,919** apiece, so two instruments sharing no code agree to the
+gas on whichever binary measures them while the value they agree on moves with `vm.cool`. This round's
+conclusion, that no single digit belongs in unupgradeable source, survives; its remedy, deleting the figure,
+did not, because a band plus a committed instrument says strictly more than silence does. See §1.3 there.
 
 The qualitative half is unaffected and is what earns the bytes. There is no setter for `rewardTracker` and no
 upgrade path on either contract, so it is permanent from the moment `launch()` returns.

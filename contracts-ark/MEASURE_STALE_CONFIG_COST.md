@@ -1,5 +1,24 @@
 # What a stale reward config costs on Arc 5042
 
+> 🔴 **CORRECTION 2026-09-07 - THE COOLED FIGURES BELOW DO NOT REPRODUCE, AND THE RIG IS NOT THE
+> PROBLEM.** Re-run at this commit, against the same pin, under forge 1.5.1-stable (`b0a9dd9`), the
+> rig prints a surcharge of **29,519** and not the **37,919** recorded here - at 2, 50 and 200 holders
+> and at both pins, so `test_Z1` and `test_M3` still hold, just at the other value. Every arm moves:
+> the w2w pair is 10,097 / 39,616 here against 15,697 / 53,616 below, and `test_M2`'s worst case is
+> 38,458 against 41,258. The `test_C1` control - a funded tracker costs **85,517** more - reproduces
+> **exactly**.
+>
+> **The instrument is sound and nothing in it needs changing.** Every assertion in
+> `test/fork/MeasureStaleConfigCost.t.sol` is relational or loosely bounded, it passes on both
+> binaries, and its self-checks still pass. What does not reproduce is this document's **prose**, which
+> quotes digits from readings taken through `vm.cool`. A second, independent fixture
+> (`AuditHookedPortalStrandedCostTest`, no code in common with this rig) agrees with it **to the gas on
+> whichever binary measures them both**: 37,919 there, 29,519 here. The surcharge is therefore a real
+> property of `ArgusV4LaunchToken._update`; the integer it takes is a property of the toolchain as
+> well. See `ARGUS_V4_PORTAL_CEILING_EVIDENCE.md` §1.3 and `STRANDED_SINCE_GAS_CORRECTION.md` §2.
+> Figures below are left standing rather than replaced.
+
+
 **Branch** `measure/stale-config-cost`, cut from `origin/arc-chain` at `21da575`.
 **Chain** Arc mainnet 5042, forked at blocks 19,370,000 and 19,120,000.
 **Date** 2026-09-06.
