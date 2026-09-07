@@ -413,19 +413,25 @@ export async function planCollect(rpc, launch, ctx) {
 /**
  * The reward-distribution plan for one launch.
  *
- * 🔴 THE FIRST THING IT DOES IS SAY WHETHER THERE IS A TRACKER AT ALL, AND ON
- * ARC TODAY THERE IS NOT. Both live launches report `tracker == address(0)`, so
- * this returns `ok: true, act: false, why: "this launch has no reward tracker"`
- * and the report prints that as a distinct state rather than folding it into
- * "nothing to do".
+ * 🔴 THE FIRST THING IT DOES IS SAY WHETHER THERE IS A TRACKER AT ALL. The two
+ * v3 launches still report `tracker == address(0)`, so for them this returns
+ * `ok: true, act: false, why: "this launch has no reward tracker"` and the report
+ * prints that as a distinct state rather than folding it into "nothing to do".
  *
- * 🔴 AND ON THE v4 LINE THERE IS NOTHING THAT FUNDS ONE. Measured by reading
- * every contract under `src/`: `ArgusV4FeeLocker.collect()` splits the quote side
- * between treasury and creator and BURNS the token side; `ArgusV4LaunchToken` has
- * no transfer tax by design; and no contract in the repository calls
- * `ArgusV4RewardTracker.deposit`. So a v4 tracker accrues only what somebody
- * sends it deliberately. A keeper finding zero owed on a v4 tracker forever is
- * the system working as built, and this tool says so instead of implying a fault.
+ * 🔴 THAT IS NO LONGER TRUE OF THE WHOLE PAD, AND THE CHANGE IS RECENT. This
+ * paragraph read "ON ARC TODAY THERE IS NOT [a tracker]" and said the v4 line has
+ * nothing that funds one - correct when written, and correct of the HOOKLESS v4
+ * line still: `ArgusV4FeeLocker.collect()` splits the quote side between treasury
+ * and creator and BURNS the token side, `ArgusV4LaunchToken` has no transfer tax,
+ * and nothing calls `ArgusV4RewardTracker.deposit`.
+ *
+ * THE HOOKED LINE FUNDS ONE. `ArgusV4HookedSplitter` carries a `dividendBps`
+ * allocation and `_fundTracker` delivers it with a transfer plus `syncDeposit()`.
+ * Measured on `JOAN` at head 19,676,281, the first launch in this system's
+ * history with a live tracker: `dividendBps` 2500, `mode` 1 (QUOTE),
+ * `payoutDecimals` 6, `totalShares` 2.689e26, 25 holders, all readable. Its
+ * accumulator is empty only because the splitter has not been cranked yet, so
+ * "no holder is owed anything" is a MEASUREMENT there and not a structural fact.
  */
 export async function planDistribute(rpc, launch, ctx, holderReader) {
   const row = {
@@ -472,9 +478,67 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   row.totalShares = ts.ok && ts.ret.length >= 66 ? word(ts.ret, 0) : null;
   row.heldPayout = hp.ok && hp.ret.length >= 66 ? word(hp.ret, 0) : null;
 
-  const holders = await holderReader(row.tracker, launch);
+  // 🔴 THE PAYOUT SCALE IS READ FROM THE TRACKER, NOT DEFAULTED TO SIX.
+  // `readOwed` took `payoutDecimals ?? 6` and NOTHING EVER SET IT - the field
+  // was threaded from `keeper.mjs` through `holderReader` and was `undefined` on
+  // every launch that has ever existed. The `6` was right for `0x3600` by luck,
+  // and it is the same quantity whose two possible values are 1e12 apart:
+  // `holders.mjs`'s own header calls that "a 1e12 error in whichever direction
+  // it slipped". An assumption wearing a read's clothes on the exact field the
+  // header warns about.
+  //
+  // Only asked where it can change the answer. A v3 payout is a native
+  // `call{value:}` and always 18dp; an IN_KIND payout is the launch token's and
+  // always 18dp. It is the QUOTE branch that depends on the payout asset.
+  const scaleFromTracker = !line(launch.kind).owedIsNative18 && launch.rewardMode !== 2;
+  let payoutDecimals = launch.payoutDecimals ?? null;
+  if (scaleFromTracker) {
+    const pd = await rpc.call(row.tracker, SEL.payoutDecimals);
+    if (!pd.ok || pd.ret.length < 66) {
+      return {
+        ...row,
+        ok: false,
+        why:
+          `payoutDecimals() COULD NOT BE READ (${pd.err ?? "short return"}), so the units every holder's ` +
+          `balance is denominated in are UNKNOWN. Guessing is a 1e12 error in whichever direction it slips.`,
+      };
+    }
+    payoutDecimals = Number(word(pd.ret, 0));
+    row.payoutDecimals = payoutDecimals;
+  }
+
+  const holders = await holderReader(row.tracker, {...launch, payoutDecimals});
   if (!holders.ok) return {...row, ok: false, why: holders.why};
   row.holderCount = holders.holders.length;
+
+  // 🔴 A HOLDER WHOSE BALANCE COULD NOT BE READ WAS BEING FILTERED AWAY, AND THE
+  // FILTER LOOKED LIKE ARITHMETIC. `readOwed` carefully records `owedRaw: null`
+  // plus a `why` for every read that did not answer - and then every consumer
+  // below starts `filter(h => h.owedRaw !== null && h.owedRaw > 0n)`, so an
+  // unreadable holder leaves the calculation without leaving a trace, and a
+  // tracker whose whole holder set was unreadable produced the sentence "no
+  // holder is owed anything" with `ok: true` and exit 0.
+  //
+  // That is this file's own defect class, one function away from the refusal
+  // written at the top of it for the tracker ADDRESS. It matters most on the
+  // exact path this engagement opened: the wrong line's `withdrawableDividendOf`
+  // sent to a v4 tracker reverts for EVERY holder, and the result is
+  // indistinguishable from an honest zero.
+  //
+  // IT STILL PLANS THE PAYOUTS IT CAN MEASURE. Paying the holders that answered
+  // is correct and safe whatever the others turn out to be owed, so the row
+  // keeps its batches and its `act` - what changes is that the run cannot call
+  // itself complete, and the sentence leads with the count rather than ending
+  // with it. Measured on `JOAN` at head 19,676,281: 25 holders, 0 unreadable.
+  const unreadable = holders.holders.filter((h) => h.owedRaw === null);
+  row.unreadableHolders = unreadable.length;
+  const incomplete = unreadable.length
+    ? `${unreadable.length} of ${holders.holders.length} holders COULD NOT BE READ (${unreadable[0].address}: ` +
+      `${unreadable[0].unreadable}), so what they are owed is UNKNOWN and they are absent from every count ` +
+      `that follows. This is not "they are owed nothing". `
+    : "";
+  /** Marks a row incomplete when any holder went unmeasured, without hiding the rest of it. */
+  const finish = (r) => (incomplete ? {...r, ok: false, why: incomplete + r.why} : r);
 
   if (!holders.comparableToGas) {
     // 🔴 IT WILL NOT DECIDE, BUT IT WILL STILL HAND OVER THE BATCH SIZE - SIZED
@@ -493,7 +557,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
       fixedGas: GAS.v4.distributeFixedFork,
       maxBatch: 200,
     });
-    return {
+    return finish({
       ...row,
       ok: true,
       act: false,
@@ -507,7 +571,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
         `ceiling is ${perHolderSizingGasV4("IN_KIND")} gas a holder and 200 of them need ` +
         `${inKindPlan.maxBatchGas} against a 30,000,000 block. Or fund the tracker in QUOTE mode.`,
       holders: holders.holders,
-    };
+    });
   }
 
   const withNative = holders.holders
@@ -549,7 +613,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   row.perHolderGas = perHolder;
 
   if (pay.length === 0) {
-    return {
+    return finish({
       ...row,
       ok: true,
       act: false,
@@ -557,7 +621,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
         withNative.length === 0
           ? "no holder is owed anything"
           : `${withNative.length} holders are owed something, none above ${ctx.minPayoutMultiple}x the ${usdc(costPerHolder)} USDC it costs to pay one`,
-    };
+    });
   }
 
   // The batches, and a simulation of the first one so a plan that would revert
@@ -574,14 +638,14 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   row.firstBatchGas = est.ok ? est.gas : null;
   row.firstBatchEstimateError = est.ok ? null : est.err;
 
-  return {
+  return finish({
     ...row,
     ok: true,
     act: true,
     why: `${pay.length} holders clear the bar, in ${batches.length} batch(es) of at most ${plan.size} (${plan.binding} binds)`,
     batches,
     calldata: batches.map((b) => sel + encAddrArray(b)),
-  };
+  });
 }
 
 /**

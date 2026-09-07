@@ -303,6 +303,11 @@ async function main() {
       // honest shape: they have no splitter, no hook and no transfer tax, and a
       // zero would read as "a hook at address(0)" and "a tax of nothing".
       if (L.splitter !== undefined) row.splitter = L.splitter;
+      // WHO THE SPLITTER WILL ACTUALLY FUND, beside who the token names. They
+      // are two different contracts' fields and only one of them pays; see
+      // `readSplitterTracker`. Surfaced on the row so an operator can see the
+      // agreement, not only be told when it breaks.
+      if (L.splitterTracker !== undefined) row.splitterTracker = L.splitterTracker;
       if (L.hook !== undefined) row.hook = L.hook;
       if (L.buyTaxBps !== undefined) row.buyTaxBps = L.buyTaxBps;
       if (L.sellTaxBps !== undefined) row.sellTaxBps = L.sellTaxBps;
@@ -521,6 +526,12 @@ function printReport(o) {
     // figure would misreport.
     if (L.splitter !== undefined) {
       line(`      splitter ${L.splitter ?? "none - NOTHING this launch earns can be split or paid"}`);
+      if (L.splitterTracker !== undefined && L.splitterTracker !== L.tracker) {
+        line(
+          `      🔴 the splitter will fund ${L.splitterTracker ?? "address(0)"}, NOT the tracker above. ` +
+            `Two halves of one launch disagreeing about who its holders are paid through.`
+        );
+      }
     }
     if (L.buyTaxBps !== undefined || L.sellTaxBps !== undefined) {
       line(`      tax     buy ${L.buyTaxBps ?? "?"} bps / sell ${L.sellTaxBps ?? "?"} bps   hook ${L.hook ?? "none"}`);

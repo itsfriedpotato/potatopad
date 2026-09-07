@@ -26,7 +26,7 @@ import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
-import {LAUNCH_WORDS, LOCKER_WORD, discover, padKind, readLaunch, readTokenParts} from "./lib/discover.mjs";
+import {LAUNCH_WORDS, LOCKER_WORD, discover, padKind, readLaunch, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
 import {KINDS, LINES, line} from "./lib/lines.mjs";
 import {
   GAS,
@@ -2133,6 +2133,175 @@ describe("the hooked line", () => {
     assert.equal(poor.act, false);
   });
 
+  /**
+   * The reward-tracker double the two distribute tests share, declared once so
+   * `"<id>", "<Contract>"` appears exactly once in this file - which is what
+   * `prove-rpc-fakes.mjs` rebinds to show the double itself can fail.
+   */
+  const distributeTracker = (payoutDecimals) =>
+    fakeRpc(
+      chainOf([
+        contractFake("distribute-tracker", "ArgusV4RewardTracker", TRACKER, {
+          answers: {
+            [SEL.totalShares]: {result: ret(w(1000))},
+            [SEL.heldPayout]: {result: ret(w(0))},
+            [SEL.payoutDecimals]: payoutDecimals,
+            [SEL.withdrawableOf]: {result: ret(w(0))},
+          },
+        }),
+      ])
+    );
+
+  // --- who the splitter will actually fund ---------------------------------
+
+  /**
+   * TWO CONTRACTS HOLD A `rewardTracker` AND ONLY ONE OF THEM PAYS.
+   * `readTokenParts` reads the TOKEN's, which accounts every holder's share. The
+   * dividend bucket of every harvest is delivered by
+   * `ArgusV4HookedSplitter._fundTracker`, which reads the SPLITTER's own field -
+   * set once in `initialize` inside a `try` around the token's getter, so a
+   * splitter initialized before the token wired its rewards holds `address(0)`
+   * while the token holds a real tracker. `_weights` has a live reroute for that
+   * state. A keeper reading only the token would crank `syncDeposit()` and
+   * `distribute()` on a tracker nothing will ever fund, forever, `ok: true`.
+   *
+   * KILLED BY: `M40-splitter-tracker-taken-on-trust`.
+   */
+  it("reports when the token and the splitter disagree about who pays the holders", async () => {
+    const OTHER = "0xdead000000000000000000000000000000000001";
+    // ONE factory, ONE binding literal. `prove-rpc-fakes.mjs` rebinds
+    // `"<id>", "<Contract>"` and requires it to appear exactly once, so a double
+    // used by four cases is built in one place - the same shape `routeChain`
+    // uses for the stranding block.
+    const chainWith = (answer) =>
+      fakeRpc(chainOf([contractFake("splitter-tracker", "ArgusV4HookedSplitter", SPLITTER, {answers: {[SEL.rewardTracker]: answer}})]));
+
+    // THE CONTROL FIRST, because it is the live case: they agree, and agreement
+    // is silent. Measured on JOAN at head 19,676,281 - both answer 0xb9df68b8.
+    const agree = await readSplitterTracker(
+      chainWith({result: ret(aWord(TRACKER))}),
+      "v4hooked",
+      {token: TOKEN, splitter: SPLITTER, tracker: TRACKER}
+    );
+    assert.equal(agree.fields.splitterTracker, TRACKER);
+    assert.deepEqual(agree.problems, [], "agreement must not be reported as a disagreement");
+
+    // The disagreement, which is the whole point.
+    const split = await readSplitterTracker(
+      chainWith({result: ret(aWord(OTHER))}),
+      "v4hooked",
+      {token: TOKEN, splitter: SPLITTER, tracker: TRACKER}
+    );
+    assert.equal(split.fields.splitterTracker, OTHER);
+    assert.equal(split.problems.length, 1);
+    assert.match(split.problems[0], /disagreeing about who its\s+holders are paid through|disagreeing/);
+
+    // 🔴 AND `address(0)` ON THE SPLITTER IS THE REAL SHAPE OF THIS BUG - it is
+    // the state `_weights` reroutes for, so it must be a REPORTED disagreement
+    // and never a quiet null.
+    const rerouted = await readSplitterTracker(
+      chainWith({result: ret(w(0))}),
+      "v4hooked",
+      {token: TOKEN, splitter: SPLITTER, tracker: TRACKER}
+    );
+    assert.equal(rerouted.fields.splitterTracker, null);
+    assert.equal(rerouted.problems.length, 1);
+
+    // An unreadable answer is its own fact, not a disagreement and not a null.
+    const unreadable = await readSplitterTracker(
+      chainWith({error: {code: 3, message: "execution reverted", data: "0x"}}),
+      "v4hooked",
+      {token: TOKEN, splitter: SPLITTER, tracker: TRACKER}
+    );
+    assert.equal(unreadable.fields.splitterTracker, null);
+    assert.ok(unreadable.fields.splitterTrackerUnreadable);
+    assert.match(unreadable.problems[0], /UNKNOWN/);
+
+    // And the two lines that have no splitter must not acquire the read.
+    const v4 = await readSplitterTracker(fakeRpc(chainOf([])), "v4", {token: TOKEN, tracker: TRACKER});
+    assert.deepEqual(v4, {fields: {}, problems: []});
+  });
+
+  // --- the payout scale, and the holders that went missing -----------------
+
+  /**
+   * 🔴 `payoutDecimals` WAS NEVER SET BY ANYTHING. `readOwed` took
+   * `payoutDecimals ?? 6` and the field was threaded from `keeper.mjs` through
+   * `holderReader` as `undefined` on every launch that has ever existed. The `6`
+   * was right for `0x3600` by luck; `holders.mjs`'s own header calls a wrong
+   * value here "a 1e12 error in whichever direction it slipped".
+   *
+   * KILLED BY: `M41-payout-scale-defaulted-not-read`.
+   */
+  it("reads the payout scale off the tracker, and refuses when it cannot", async () => {
+    const HOLDER_A = "0xb0b0000000000000000000000000000000000001";
+    const launch = {kind: "v4hooked", symbol: "HOOKED", token: TOKEN, tracker: TRACKER, rewardMode: 1};
+    const ctx = {gasPriceWei: 40n * 10n ** 9n, minPayoutMultiple: 2n};
+    const reader = (rpc) => async (tracker, l) =>
+      ({ok: true, ...(await readOwed(rpc, {kind: l.kind, tracker, rewardMode: l.rewardMode, payoutDecimals: l.payoutDecimals}, [HOLDER_A]))});
+
+    const rpc18 = distributeTracker({result: ret(w(18))});
+    const eighteen = await planDistribute(rpc18, launch, ctx, reader(rpc18));
+    assert.equal(eighteen.ok, true);
+    assert.equal(eighteen.payoutDecimals, 18, "the scale must come from the tracker, not from a default");
+
+    // THE CONTROL, identical but for the tracker's own answer.
+    const rpc6 = distributeTracker({result: ret(w(6))});
+    const six = await planDistribute(rpc6, launch, ctx, reader(rpc6));
+    assert.equal(six.ok, true);
+    assert.equal(six.payoutDecimals, 6);
+
+    // And a scale that could not be read is a REFUSAL, because guessing it is
+    // the 1e12 error the units comment warns about.
+    const rpcX = distributeTracker({error: {code: 3, message: "execution reverted", data: "0x"}});
+    const refused = await planDistribute(rpcX, launch, ctx, reader(rpcX));
+    assert.equal(refused.ok, false);
+    assert.match(refused.why, /payoutDecimals\(\) COULD NOT BE READ/);
+  });
+
+  /**
+   * 🔴 AN UNREADABLE HOLDER WAS BEING FILTERED AWAY BY ARITHMETIC. `readOwed`
+   * records `owedRaw: null` plus a reason for every read that did not answer,
+   * and then every consumer starts `filter(h => h.owedRaw !== null && ...)` - so
+   * a tracker whose whole holder set was unreadable produced "no holder is owed
+   * anything" with `ok: true` and exit 0. One function away from the refusal
+   * written at the top of `planDistribute` for the tracker ADDRESS, and the
+   * exact result a v3 selector sent to a v4 tracker would produce.
+   *
+   * KILLED BY: `M42-unreadable-holders-are-owed-nothing`.
+   */
+  it("will not call a holder it could not read a holder who is owed nothing", async () => {
+    const HOLDER_A = "0xb0b0000000000000000000000000000000000001";
+    const launch = {kind: "v4hooked", symbol: "HOOKED", token: TOKEN, tracker: TRACKER, rewardMode: 1};
+    const ctx = {gasPriceWei: 40n * 10n ** 9n, minPayoutMultiple: 2n};
+
+    const unreadableReader = async () => ({
+      ok: true,
+      holders: [{address: HOLDER_A, owedRaw: null, unreadable: "execution reverted"}],
+      scale: 6,
+      comparableToGas: true,
+    });
+    const blind = await planDistribute(distributeTracker({result: ret(w(6))}), launch, ctx, unreadableReader);
+    assert.equal(blind.ok, false, "a holder set that could not be read must not report as an honest zero");
+    assert.equal(blind.act, false);
+    assert.equal(blind.unreadableHolders, 1);
+    assert.match(blind.why, /COULD NOT BE READ/);
+    assert.match(blind.why, /not "they are owed nothing"/);
+
+    // THE CONTROL, the same shape disarmed: one holder, READ, owed nothing. Same
+    // sentence at the end, and `ok: true`, because that is a measurement.
+    const readableReader = async () => ({
+      ok: true,
+      holders: [{address: HOLDER_A, owedRaw: 0n}],
+      scale: 6,
+      comparableToGas: true,
+    });
+    const seen = await planDistribute(distributeTracker({result: ret(w(6))}), launch, ctx, readableReader);
+    assert.equal(seen.ok, true);
+    assert.equal(seen.unreadableHolders, 0);
+    assert.equal(seen.why, "no holder is owed anything");
+  });
+
   // --- the armed path, where a third action means a third address ----------
 
   /**
@@ -2268,6 +2437,7 @@ describe("the RPC fake roster", () => {
   it("binds every RPC test double, and names the ones it cannot bind", () => {
     const BOUND = [
       "collect-locker",
+      "distribute-tracker",
       "launch-v3-pad",
       "launch-v3-tenwords",
       "launch-v4-pad",
@@ -2288,6 +2458,7 @@ describe("the RPC fake roster", () => {
       "route-locker",
       "route-tracker",
       "splitter-stage",
+      "splitter-tracker",
       "sync-tracker",
       "token-tracker-unreadable",
       "token-tracker-zero",

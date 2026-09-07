@@ -370,10 +370,73 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
     const L = await readLaunch(rpc, pad, kind, token);
     L.index = i;
     L.pad = pad;
-    if (L.ok) Object.assign(L, await readTokenParts(rpc, kind, token));
+    if (L.ok) {
+      Object.assign(L, await readTokenParts(rpc, kind, token));
+      const st = await readSplitterTracker(rpc, kind, L);
+      Object.assign(L, st.fields);
+      if (st.problems.length) L.readProblems = [...(L.readProblems ?? []), ...st.problems];
+    }
     launches.push(L);
   }
   return {pad, kind, ok: true, tokenCount: n, launches};
+}
+
+/**
+ * WHO THE SPLITTER WILL ACTUALLY FUND, WHICH IS NOT NECESSARILY WHO THE TOKEN
+ * NAMES.
+ *
+ * 🔴 TWO CONTRACTS HOLD A `rewardTracker` ON THE HOOKED LINE AND ONLY ONE OF
+ * THEM DECIDES WHERE MONEY GOES. `readTokenParts` reads the TOKEN's, which is
+ * the tracker that accounts every holder's share. But the dividend bucket of
+ * every harvest is delivered by `ArgusV4HookedSplitter._fundTracker`, and that
+ * reads the SPLITTER's own field - set once in `initialize`, inside a `try`
+ * around `IArgusV4HookedTokenMin(token_).rewardTracker()`. A splitter
+ * initialized before the token wired its rewards holds `address(0)` while the
+ * token holds a real tracker, and `_weights` has a live reroute for exactly that
+ * state: the dividend allocation folds into liquidity and the splitter emits
+ * `DividendRerouted`.
+ *
+ * In that state a keeper reading only the token would crank `syncDeposit()` and
+ * `distribute()` against a tracker nothing will ever fund, forever, and report
+ * it `ok: true`. That is the creator-on-the-locker defect in a second costume:
+ * the authoritative source for "who gets paid" is the contract that does the
+ * paying, and it is not the one being read.
+ *
+ * SO BOTH ARE READ AND DISAGREEMENT IS REPORTED RATHER THAN RESOLVED. This
+ * function does not pick a winner, because picking one silently is the whole
+ * failure mode - an operator needs to know the two halves of a launch disagree
+ * about who its holders are.
+ *
+ * Measured on `JOAN` at head 19,676,281, the first live launch in this system
+ * with a funded tracker: both answer `0xb9df68b8…` and they agree.
+ */
+export async function readSplitterTracker(rpc, kind, launch) {
+  const L = line(kind);
+  if (!L.hasSplitterStage) return {fields: {}, problems: []};
+  if (!launch.splitter) return {fields: {}, problems: []}; // already a refusal elsewhere
+  const r = await rpc.call(launch.splitter, SEL.rewardTracker);
+  const a = readAddr(r, "splitter.rewardTracker()");
+  if (!a.ok) {
+    return {
+      fields: {splitterTracker: null, splitterTrackerUnreadable: a.why},
+      problems: [
+        `${launch.token}: ${a.why}, so WHICH tracker this launch's dividend share will be delivered to ` +
+          `is UNKNOWN. The token's answer is not a substitute: the splitter funds its own field.`,
+      ],
+    };
+  }
+  const fields = {splitterTracker: a.value, splitterTrackerUnreadable: null};
+  const fromToken = launch.tracker ?? null;
+  if ((a.value ?? null) === fromToken) return {fields, problems: []};
+  return {
+    fields,
+    problems: [
+      `${launch.token}: the TOKEN names reward tracker ${fromToken ?? "address(0)"} and the SPLITTER will ` +
+        `fund ${a.value ?? "address(0)"}. These are the same launch's two halves disagreeing about who its ` +
+        `holders are paid through, and this keeper will not pick one. Cranking distribute() on the token's ` +
+        `tracker pays out of an accumulator the splitter is not filling.`,
+    ],
+  };
 }
 
 /**

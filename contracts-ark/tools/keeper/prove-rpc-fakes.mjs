@@ -191,6 +191,12 @@ const REBIND = [
   ["splitter-stage", '"splitter-stage", "ArgusV4HookedSplitter"', '"splitter-stage", "ArgusV4FeeLocker"',
    "tells an unbound splitter, an idle one and a parked principal apart",
    "is inert on the two lines that split inside collect()"],
+  ["distribute-tracker", '"distribute-tracker", "ArgusV4RewardTracker"', '"distribute-tracker", "ArgusDividendTracker"',
+   "reads the payout scale off the tracker, and refuses when it cannot",
+   "takes both sides of every Transfer"],
+  ["splitter-tracker", '"splitter-tracker", "ArgusV4HookedSplitter"', '"splitter-tracker", "ArgusV4FeeLocker"',
+   "reports when the token and the splitter disagree about who pays the holders",
+   "reads the hooked creator off the splitter, and the parked balance in 6dp"],
 ];
 
 const DECLARATION = REBIND.map(([router, from, to, kills, control]) => ({

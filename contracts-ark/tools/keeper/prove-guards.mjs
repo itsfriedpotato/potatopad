@@ -491,6 +491,33 @@ const MUTANTS = [
     control: "sees a lost collect race, which an ok-only recheck cannot",
     note: "collapses the two meanings of a (0,0) recheck into the one that always sends",
   },
+  {
+    id: "M40-splitter-tracker-taken-on-trust",
+    file: F.discover,
+    from: "  const fromToken = launch.tracker ?? null;",
+    to: "  const fromToken = a.value ?? null;",
+    kills: "reports when the token and the splitter disagree about who pays the holders",
+    control: "refuses to call a failed rewardTracker() read an address(0)",
+    note: "compares the splitter's answer with itself, so the two halves of a launch can never be seen to disagree",
+  },
+  {
+    id: "M41-payout-scale-defaulted-not-read",
+    file: F.plan,
+    from: "  const scaleFromTracker = !line(launch.kind).owedIsNative18 && launch.rewardMode !== 2;",
+    to: "  const scaleFromTracker = false;",
+    kills: "reads the payout scale off the tracker, and refuses when it cannot",
+    control: "tells NothingDeposited() apart from every other revert",
+    note: "the pre-fix state: payoutDecimals was never set by anything and `?? 6` was right for 0x3600 by luck",
+  },
+  {
+    id: "M42-unreadable-holders-are-owed-nothing",
+    file: F.plan,
+    from: "  const unreadable = holders.holders.filter((h) => h.owedRaw === null);",
+    to: "  const unreadable = [];",
+    kills: "will not call a holder it could not read a holder who is owed nothing",
+    control: "reads the payout scale off the tracker, and refuses when it cannot",
+    note: "the pre-fix state: every consumer filtered owedRaw !== null, so an unmeasured holder left no trace",
+  },
 ];
 
 // ------------------------------------------------------------------- run --

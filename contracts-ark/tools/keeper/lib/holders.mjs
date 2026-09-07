@@ -14,14 +14,25 @@
  * run reads only what is new. A cold scan is minutes; a warm one is a handful of
  * calls.
  *
- * 🔴 THE POPULATION THIS CODE OPERATES ON IS CURRENTLY ZERO, AND THAT IS A
- * FINDING RATHER THAN A CAVEAT. Measured 2026-09-06 at head 19,481,023: both
- * live launches on Arc - `ARGUS` on pad `0x0F1C…` and `ARCASH` on pad
- * `0xBed9…` - report `tracker == address(0)`. Neither cloned a dividend tracker,
- * because both launched with `dividendBps = 0`. So no holder on Arc has ever been
- * owed a reward by any contract in this repository, and every line below is
- * exercised by tests and by nothing else. `keeper.mjs` prints that count on every
- * run rather than letting an empty result read as "nothing to do".
+ * 🔴 THE POPULATION THIS CODE OPERATES ON WAS ZERO UNTIL 2026-09-07, AND IS NOT
+ * ANY MORE. That mattered enough to be a finding, so its ending is one too.
+ *
+ * WHAT WAS TRUE, measured 2026-09-06 at head 19,481,023: both live launches -
+ * `ARGUS` on pad `0x0F1C…` and `ARCASH` on pad `0xBed9…` - reported
+ * `tracker == address(0)`, because both launched with `dividendBps = 0`. No
+ * holder on Arc had ever been owed a reward by any contract in this repository,
+ * and every line below was exercised by tests and by nothing else.
+ *
+ * WHAT IS TRUE NOW, measured at head 19,676,281: `JOAN` on the v4 HOOKED pad
+ * `0x7A17Ab01…` carries tracker `0xb9df68b8…` in `RewardMode.QUOTE`, with
+ * `payoutDecimals` 6, `totalShares` 2.689e26 and 25 holders - all 25 read, none
+ * unreadable. The hooked line is what changed: its splitter has a `dividendBps`
+ * allocation and `_fundTracker` delivers it, where nothing on the other two lines
+ * ever funded a tracker at all.
+ *
+ * So this file now runs against a real population, and the units below stopped
+ * being a claim about test fixtures. `keeper.mjs` prints the holder count on
+ * every run rather than letting an empty result read as "nothing to do".
  */
 
 import {SEL, TOPIC, ZERO, addrWord, encAddr, word} from "./abi.mjs";
