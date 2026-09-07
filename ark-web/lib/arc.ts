@@ -155,13 +155,20 @@ const DEPLOYED_PORTALS = [
   /// Every new launch goes here. It is a DIFFERENT PRODUCT from the three
   /// below, not a newer build of them: `launch` takes FOUR arguments rather
   /// than three, the fourth being a hook salt that has to be mined, and its
-  /// params are flat with a single `taxBps` and a FOUR-way allocation instead
-  /// of a nested `TaxConfig` with buy and sell rates. A screen that sends the
-  /// old shape here does not misprice a launch, it fails to encode one.
+  /// params are FLAT, with a FOUR-way allocation instead of a nested
+  /// `TaxConfig`. A screen that sends the old shape here does not misprice a
+  /// launch, it fails to encode one.
+  ///
+  /// 🔴 THIS REPLACED A PORTAL DEPLOYED THE SAME DAY, at
+  /// `0x056B278e`. That one charged ONE rate on both sides of a trade; this
+  /// one has separate buy and sell legs, which is a hook change and therefore
+  /// a new Portal - the hook's creation code is frozen into the Portal's own
+  /// runtime and cannot be replaced. Nothing was ever launched on `0x056B278e`
+  /// (`tokenCount() == 0`), so it is abandoned rather than supported.
   ///
   /// The older Portals stay in the list because reading is what the list is
   /// for: the tokens they launched are still live and still need their pages.
-  "0x056B278ebB887561249bb05315CEbbb1736CEadF",
+  "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2",
   ///
   /// Deployed 2026-09-04 at block 19,056,397, carrying the fixes from the
   /// audit of the same week: the crank's return-data griefing, the empty-pool

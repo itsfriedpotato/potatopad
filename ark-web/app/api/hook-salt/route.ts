@@ -69,7 +69,13 @@ export async function POST(req: NextRequest) {
         return Response.json({error: "no Arc RPC configured on this deployment"}, {status: 503});
     }
 
-    let body: {portal?: string; creator?: string; tokenSalt?: string; taxBps?: number};
+    let body: {
+        portal?: string;
+        creator?: string;
+        tokenSalt?: string;
+        buyTaxBps?: number;
+        sellTaxBps?: number;
+    };
     try {
         body = await req.json();
     } catch {
@@ -77,15 +83,27 @@ export async function POST(req: NextRequest) {
     }
 
     const {portal, creator, tokenSalt} = body;
-    const taxBps = Number(body.taxBps);
+    const buyTaxBps = Number(body.buyTaxBps);
+    const sellTaxBps = Number(body.sellTaxBps);
 
     // Validated here rather than trusted, because every one of these goes into a
     // derivation whose only failure mode on chain is a bare `HookDeployFailed()`.
     if (!portal || !ADDRESS.test(portal)) return bad("portal is not an address");
     if (!creator || !ADDRESS.test(creator)) return bad("creator is not an address");
     if (!tokenSalt || !BYTES32.test(tokenSalt)) return bad("tokenSalt is not a bytes32");
-    if (!Number.isInteger(taxBps) || taxBps < 0 || taxBps > 900) {
-        return bad("taxBps must be a whole number from 0 to 900");
+    // 🔴 BOTH LEGS, VALIDATED SEPARATELY AND THEN AS A PAIR. They are
+    // two independent immutables on the hook and both enter its creation code,
+    // so both enter the address this mines for. A request that omits one does
+    // not mine a salt for a symmetric launch - it mines for `NaN`.
+    for (const [name, v] of [["buyTaxBps", buyTaxBps], ["sellTaxBps", sellTaxBps]] as const) {
+        if (!Number.isInteger(v) || v < 0 || v > 900) {
+            return bad(`${name} must be a whole number from 0 to 900`);
+        }
+    }
+    // The pad refuses a launch that taxes neither side. Refused here too, so the
+    // caller is told why instead of paying for a reverted launch.
+    if (buyTaxBps === 0 && sellTaxBps === 0) {
+        return bad("a launch must tax at least one side: set a buy or a sell tax above 0");
     }
 
     try {
@@ -94,7 +112,8 @@ export async function POST(req: NextRequest) {
         // read before the hash, and the hash has to come from the Portal or the
         // salt is mined against a reconstruction.
         const splitter = await predictSplitter(rpcUrl, portal, creator, tokenSalt);
-        const initCodeHash = await hookInitCodeHash(rpcUrl, portal, splitter, taxBps);
+        const initCodeHash =
+            await hookInitCodeHash(rpcUrl, portal, splitter, buyTaxBps, sellTaxBps);
 
         const startedAt = Date.now();
         const mined = mineHookSalt(
@@ -128,7 +147,8 @@ export async function POST(req: NextRequest) {
             creator,
             tokenSalt,
             mined.hookSalt,
-            taxBps,
+            buyTaxBps,
+            sellTaxBps,
         );
         // BOTH HALVES, AND THEY ANSWER DIFFERENT QUESTIONS. `valid` is the
         // Portal's own verdict on the mask, which is the check the hook's
@@ -167,7 +187,7 @@ export async function POST(req: NextRequest) {
             // The provenance the caller must send back with a salt. `diagnose`
             // needs it to tell "you changed the tax" from "the Portal moved",
             // and without it every failure collapses to PROVENANCE_MISSING.
-            minedFor: {portal, creator, tokenSalt, taxBps, initCodeHash},
+            minedFor: {portal, creator, tokenSalt, buyTaxBps, sellTaxBps, initCodeHash},
             requiredMask: `0x${REQUIRED.toString(16)}`,
         });
     } catch (e) {

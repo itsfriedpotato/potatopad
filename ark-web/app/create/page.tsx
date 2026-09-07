@@ -19,7 +19,11 @@ import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. `ArgusV4HookedPortal`, deployed 2026-09-07 at
-/// block 19,663,707.
+/// block 19,671,025. It REPLACED a Portal deployed hours earlier at
+/// `0x056B278e`, which charged one rate on both sides of a trade rather than
+/// separate buy and sell legs; that is a hook change, and the hook's creation
+/// code is frozen into the Portal's runtime, so it needed a new Portal.
+/// Nothing was ever launched on the old one.
 ///
 /// 🔴 THE TWO NAMES CHANGED WITH THE LINE, which is why this is not a
 /// rename. The hookless pads answered `argusFeeBps()` and `lockerTreasuryBps()`;
@@ -42,7 +46,7 @@ import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 /// is right, because these figures were recorded from the old one and no reading
 /// of the new one has happened yet. Recording the new Portal's terms here is a
 /// deliberate edit made against its deployment, never a copy of these.
-const RECORDED_PORTAL = "0x056b278ebb887561249bb05315cebbb1736ceadf";
+const RECORDED_PORTAL = "0xfa6d6ab94d60e460e977efd805d4b7912af607e2";
 const RECORDED_TERMS = {poolFeeBps: 100, treasuryBps: 1000};
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
@@ -94,7 +98,7 @@ const portalAbi = parseAbi([
   // and `TokenCreated` carries a `bytes32 poolId` rather than an `address pool`
   // because v4 has no per-pool contract to name.
   "struct TokenMeta { string imageURI; string website; string twitter; string telegram; string description; }",
-  "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint16 taxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; uint16 liquidityBps; }",
+  "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint16 buyTaxBps; uint16 sellTaxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; uint16 liquidityBps; }",
   "function launch(LaunchParams p, TokenMeta meta, bytes32 salt, bytes32 hookSalt) payable returns (address token)",
   "function TOTAL_FEE_FLOOR_BPS() view returns (uint16)",
   "function treasuryBps() view returns (uint16)",
@@ -138,6 +142,7 @@ const portalAbi = parseAbi([
   // ArgusTaxToken / ArkTaxProcessor / ArgusDividendTracker, via initialize
   "error TaxTooHigh()",
   "error ZeroTaxNotAllowed()",
+  "error ZeroTaxNotAllowed()",
   "error AllocationMustSumTo10000()",
   "error CreatorWalletRequired()",
   "error ZeroAddress()",
@@ -167,7 +172,9 @@ const REVERT_COPY: Record<string, string> = {
     "A dividend share needs a reward mode set first. This screen writes it for you, so seeing this means that step did not land.",
   RewardTrackerWithoutDividend:
     "You have a reward mode set but no dividend share. Give dividends a share, or clear the reward mode.",
-  TaxTooHigh: "The tax is above the 9% ceiling this line allows.",
+  TaxTooHigh: "A tax leg is above the 9% ceiling this line allows.",
+  ZeroTaxNotAllowed:
+    "A token has to tax at least one side. Set a buy tax, a sell tax, or both.",
 };
 
 const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
@@ -226,7 +233,7 @@ const MAX_TAX = 9;
 /// leg is a plain token wearing the tax launch mode, and the mode should not
 /// offer that shape. Both legs therefore start AT the floor, so the default is
 /// the gentlest real configuration rather than the loudest one.
-const MIN_TAX = 0;
+const MIN_TAX = 1;
 
 /// `TaxConfig.minimumShareBalance` is a `uint96`. Past this the ABI encoder
 /// throws in the browser, which would read as a broken button rather than a bad
@@ -295,21 +302,24 @@ const TAX_PRESETS = [
     id: "creator",
     label: "Creator-Backed",
     blurb: "1% to the creator",
-    tax: 1,
+    buyTax: 1,
+    sellTax: 1,
     alloc: {creator: 100, buyback: 0, dividends: 0, liquidity: 0},
   },
   {
     id: "diamond",
     label: "Diamond Hands",
     blurb: "3% to dividends",
-    tax: 3,
+    buyTax: 3,
+    sellTax: 3,
     alloc: {creator: 0, buyback: 0, dividends: 100, liquidity: 0},
   },
   {
     id: "deflationary",
     label: "Deflationary",
     blurb: "3% to buyback",
-    tax: 3,
+    buyTax: 3,
+    sellTax: 3,
     alloc: {creator: 0, buyback: 100, dividends: 0, liquidity: 0},
   },
 ] as const;
@@ -322,10 +332,11 @@ const TAX_PRESETS = [
 /// selection back out of the values means the row cannot disagree with the form
 /// underneath it, and "Custom" needs no bookkeeping at all - it is simply what
 /// no match looks like.
-function activePreset(tax: number, alloc: Alloc): string | null {
+function activePreset(buyTax: number, sellTax: number, alloc: Alloc): string | null {
   const hit = TAX_PRESETS.find(
     (p) =>
-      p.tax === tax &&
+      p.buyTax === buyTax &&
+      p.sellTax === sellTax &&
       p.alloc.creator === alloc.creator &&
       p.alloc.buyback === alloc.buyback &&
       p.alloc.dividends === alloc.dividends &&
@@ -343,7 +354,8 @@ type FormState = {
   website: string;
   x: string;
   telegram: string;
-  tax: number;
+  buyTax: number;
+  sellTax: number;
   alloc: Alloc;
   creatorWallet: string;
   minShareBalance: string;
@@ -364,11 +376,9 @@ function initialState(wallet = ""): FormState {
     website: "",
     x: "",
     telegram: "",
-    // Starts at the floor, which on this line is ZERO: a token with no tax at
-    // all is a legal configuration here, and defaulting to one means the rate a
-    // creator ships is a rate they moved a slider to choose. It can never be
-    // changed after launch.
-    tax: MIN_TAX,
+    // Both start at the floor. It can never be changed after launch.
+    buyTax: MIN_TAX,
+    sellTax: MIN_TAX,
     alloc: {...DEFAULT_ALLOC},
     creatorWallet: wallet,
     minShareBalance: "1000",
@@ -834,7 +844,8 @@ export default function CreatePage() {
 
   /* -- validation, mirrored from chain ----------------------------- */
 
-  const taxBps = Math.round(form.tax * 100);
+  const buyTaxBps = Math.round(form.buyTax * 100);
+  const sellTaxBps = Math.round(form.sellTax * 100);
   const creatorBps = form.alloc.creator * 100;
   const burnBps = form.alloc.buyback * 100;
   const dividendBps = form.alloc.dividends * 100;
@@ -847,12 +858,25 @@ export default function CreatePage() {
   // which stands whatever the creator picks). So there is no "both legs zero"
   // error to raise here any more, and raising one would refuse a launch the
   // chain would have accepted.
-  const taxTooHigh = taxBps > 900;
+  const taxTooHigh = buyTaxBps > 900 || sellTaxBps > 900;
+  // 🔴 A UI FLOOR OVER A LEGAL VALUE, WHICH IS WHY IT IS CHECKED RATHER THAN
+  // LEFT TO THE SLIDER'S `min`. The Portal accepts `taxBps == 0` deliberately -
+  // it means no tax at all - so nothing on chain refuses it, and the number box
+  // beside the slider takes typed input. A launch at 0% earns the creator
+  // nothing for the life of the token and cannot be changed afterwards, so it
+  // is refused here, on purpose, as a product decision rather than a contract
+  // one.
+  // 🔴 THE CONTRACT REFUSES ONLY A ZERO PAIR; THIS SCREEN REFUSES A ZERO
+  // LEG. `ZeroTaxNotAllowed` fires when BOTH legs are zero, so a 0% buy with a
+  // 5% sell is a launch the pad would accept. It is not offered here: the
+  // sliders floor at 1% each, and this is what enforces that against a value
+  // typed into the number box rather than dragged. Both are permanent.
+  const taxTooZero = buyTaxBps < 100 || sellTaxBps < 100;
   // ArgusV4HookedPortal, InvalidAllocation: exact equality, and FOUR shares.
   const allocTotal =
     form.alloc.creator + form.alloc.buyback + form.alloc.dividends + form.alloc.liquidity;
   // Read back out of the form rather than remembered - see `activePreset`.
-  const active = activePreset(form.tax, form.alloc);
+  const active = activePreset(form.buyTax, form.sellTax, form.alloc);
   const allocError = creatorBps + burnBps + dividendBps + liquidityBps !== 10_000;
   // ArgusTaxToken.initialize, CreatorWalletRequired: a creator share needs
   // somewhere to send it.
@@ -895,6 +919,7 @@ export default function CreatePage() {
   const blocked =
     allocError ||
     taxTooHigh ||
+    taxTooZero ||
     walletMissing ||
     walletMalformed ||
     walletCannotBePaid ||
@@ -973,7 +998,8 @@ export default function CreatePage() {
         symbol: form.ticker.trim(),
         totalSupply: SUPPLY,
         startFdvUsdc6: START_FDV_USDC6,
-        taxBps,
+        buyTaxBps,
+        sellTaxBps,
         creatorBps,
         burnBps,
         dividendBps,
@@ -1062,7 +1088,16 @@ export default function CreatePage() {
       const mineRes = await fetch("/api/hook-salt", {
         method: "POST",
         headers: {"content-type": "application/json"},
-        body: JSON.stringify({portal: ARGUS_LAUNCH_PORTAL, creator: addr, tokenSalt: salt, taxBps}),
+        body: JSON.stringify({
+          portal: ARGUS_LAUNCH_PORTAL,
+          creator: addr,
+          tokenSalt: salt,
+          // BOTH, because both enter the hook's creation code and therefore
+          // its address. Mining against one rate and launching with the
+          // other produces a salt the Portal refuses.
+          buyTaxBps,
+          sellTaxBps,
+        }),
       });
       const mined = await mineRes.json();
       if (!mineRes.ok || !mined?.hookSalt) {
@@ -1448,7 +1483,8 @@ export default function CreatePage() {
                     type="button"
                     aria-pressed={on}
                     onClick={() => {
-                      set("tax", preset.tax);
+                      set("buyTax", preset.buyTax);
+                      set("sellTax", preset.sellTax);
                       set("alloc", {...preset.alloc});
                     }}
                     className={`rounded-[6px] border px-3 py-2 text-left transition-colors ${FOCUS} ${
@@ -1488,7 +1524,8 @@ export default function CreatePage() {
                 aria-pressed={active === null}
                 onClick={() => {
                   if (active === null) return;
-                  set("tax", MIN_TAX);
+                  set("buyTax", MIN_TAX);
+                  set("sellTax", MIN_TAX);
                   set("alloc", {...DEFAULT_ALLOC});
                 }}
                 className={`rounded-[6px] border px-3 py-2 text-left transition-colors ${FOCUS} ${
@@ -1506,14 +1543,16 @@ export default function CreatePage() {
           </div>
 
           <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold">Rates</h3>
-          {/* ONE RATE, NOT TWO, and the pair did not merge - the second one
-              stopped existing. This line charges a single tax on both sides,
-              so a buy/sell split here would be a control over something the
-              contract has no field for. */}
+          {/* SIDE BY SIDE, not stacked. The two are read together and set
+              against each other - a creator picking a buy rate is picking it
+              relative to the sell rate - and stacked they were never both in
+              view with their values. One column below sm, because a slider
+              needs width more than a phone needs two of them side by side. */}
+          <div className="grid gap-6 sm:grid-cols-2 sm:gap-5">
           <SliderField
-            label="Tax"
-            value={form.tax}
-            onChange={(v) => set("tax", v)}
+            label="Buy tax"
+            value={form.buyTax}
+            onChange={(v) => set("buyTax", v)}
             min={MIN_TAX}
             max={MAX_TAX}
             // WHOLE PERCENTS. The slider stepped by 0.01 and the box showed two
@@ -1526,12 +1565,24 @@ export default function CreatePage() {
             decimals={0}
             bounds
           />
+          <SliderField
+            label="Sell tax"
+            value={form.sellTax}
+            onChange={(v) => set("sellTax", v)}
+            min={MIN_TAX}
+            max={MAX_TAX}
+            step={1}
+            decimals={0}
+            bounds
+          />
+          </div>
           <p className="mt-3 text-[13px] text-muted">
-            Charged on every buy and every sell, on top of the pool&rsquo;s 1% LP fee.{" "}
-            <span className="text-bone">0% is a real choice</span> and leaves the pool fee as the
-            only cost of trading.
+            Charged on top of the pool&rsquo;s 1% LP fee, and the two sides are set independently.
+            This is the only revenue the token earns you, and neither rate can be changed after
+            launch.
           </p>
-          {taxTooHigh && <ErrorLine>The tax may not exceed 9%.</ErrorLine>}
+          {taxTooZero && <ErrorLine>Each tax must be at least 1%.</ErrorLine>}
+          {taxTooHigh && <ErrorLine>Neither tax may exceed 9%.</ErrorLine>}
 
           <hr className="my-7 border-0 border-t border-gold-lo/20" />
 

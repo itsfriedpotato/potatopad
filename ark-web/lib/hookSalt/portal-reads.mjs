@@ -20,8 +20,8 @@ const sig = (s) => bytesToHex(keccak256(utf8(s))).slice(0, 10);
 /** The four miner-facing views on `ArgusV4HookedPortal`. */
 export const SELECTORS = {
   predictSplitter: sig("predictSplitter(address,bytes32)"),
-  hookInitCodeHash: sig("hookInitCodeHash(address,uint16)"),
-  predictHook: sig("predictHook(address,bytes32,bytes32,uint16)"),
+  hookInitCodeHash: sig("hookInitCodeHash(address,uint16,uint16)"),
+  predictHook: sig("predictHook(address,bytes32,bytes32,uint16,uint16)"),
   hookCreate2Salt: sig("hookCreate2Salt(address,bytes32)"),
 };
 
@@ -30,8 +30,8 @@ export const SELECTORS = {
 // whose return value happens to decode.
 const PINNED = {
   predictSplitter: "0x249f9fe0",
-  hookInitCodeHash: "0x88b68422",
-  predictHook: "0x7e14dcae",
+  hookInitCodeHash: "0x806848b4",
+  predictHook: "0x5ade5a25",
   hookCreate2Salt: "0x170b292d",
 };
 for (const [name, want] of Object.entries(PINNED)) {
@@ -124,22 +124,47 @@ export async function predictSplitter(rpcUrl, portal, creator, tokenSalt, blockT
   return "0x" + r.slice(2).slice(24, 64);
 }
 
-/** `hookInitCodeHash(splitter, taxBps)` */
-export async function hookInitCodeHash(rpcUrl, portal, splitter, taxBps, blockTag) {
+/**
+ * `hookInitCodeHash(splitter, buyTaxBps, sellTaxBps)`
+ *
+ * BOTH LEGS, and both are load-bearing. The buy and sell rates are separate
+ * immutables on the hook, so both enter its creation code and therefore its
+ * ADDRESS. Mining against one rate and launching with another produces a salt
+ * the Portal refuses, and the only symptom on chain is a bare
+ * `HookDeployFailed()` with nothing to say which of the inputs moved.
+ */
+export async function hookInitCodeHash(rpcUrl, portal, splitter, buyTaxBps, sellTaxBps, blockTag) {
   const data =
     SELECTORS.hookInitCodeHash +
-    bytesToHex(cat(word(toAddressBytes(splitter)), uintWord(taxBps))).slice(2);
+    bytesToHex(
+      cat(word(toAddressBytes(splitter)), uintWord(buyTaxBps), uintWord(sellTaxBps)),
+    ).slice(2);
   const r = await ethCall(rpcUrl, portal, data, blockTag);
   requireWords(r, 1, "hookInitCodeHash");
   return "0x" + r.slice(2, 66);
 }
 
-/** `predictHook(creator, tokenSalt, hookSalt, taxBps)` -> {hook, mask, valid} */
-export async function predictHook(rpcUrl, portal, creator, tokenSalt, hookSalt, taxBps, blockTag) {
+/** `predictHook(creator, tokenSalt, hookSalt, buyTaxBps, sellTaxBps)` -> {hook, mask, valid} */
+export async function predictHook(
+  rpcUrl,
+  portal,
+  creator,
+  tokenSalt,
+  hookSalt,
+  buyTaxBps,
+  sellTaxBps,
+  blockTag,
+) {
   const data =
     SELECTORS.predictHook +
     bytesToHex(
-      cat(word(toAddressBytes(creator)), toBytes32(tokenSalt), toBytes32(hookSalt), uintWord(taxBps)),
+      cat(
+        word(toAddressBytes(creator)),
+        toBytes32(tokenSalt),
+        toBytes32(hookSalt),
+        uintWord(buyTaxBps),
+        uintWord(sellTaxBps),
+      ),
     ).slice(2);
   const r = await ethCall(rpcUrl, portal, data, blockTag);
   requireWords(r, 3, "predictHook");
@@ -155,8 +180,17 @@ export async function predictHook(rpcUrl, portal, creator, tokenSalt, hookSalt, 
  * Everything a mine needs, in the order the Portal's natspec at :985 gives it.
  * @returns {{splitter: string, initCodeHash: string}}
  */
-export async function readMiningInputs(rpcUrl, portal, creator, tokenSalt, taxBps, blockTag) {
+export async function readMiningInputs(
+  rpcUrl,
+  portal,
+  creator,
+  tokenSalt,
+  buyTaxBps,
+  sellTaxBps,
+  blockTag,
+) {
   const splitter = await predictSplitter(rpcUrl, portal, creator, tokenSalt, blockTag);
-  const initCodeHash = await hookInitCodeHash(rpcUrl, portal, splitter, taxBps, blockTag);
+  const initCodeHash =
+    await hookInitCodeHash(rpcUrl, portal, splitter, buyTaxBps, sellTaxBps, blockTag);
   return {splitter, initCodeHash};
 }
