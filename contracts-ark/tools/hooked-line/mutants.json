@@ -1002,7 +1002,7 @@
   "edits": [
    [
     "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps != 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)\n        ) revert InvalidConfig();",
+    "        if (\n            p.dividendBps != 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)\n        ) revert DividendWithoutRewardTracker();",
     "        // dividend refusal removed"
    ]
   ],
@@ -1166,7 +1166,7 @@
   "edits": [
    [
     "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert TrackerStranded();",
+    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert RewardTrackerWithoutDividend();",
     "        // mirror refusal removed"
    ]
   ],
@@ -1188,7 +1188,7 @@
   "edits": [
    [
     "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert TrackerStranded();",
+    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert RewardTrackerWithoutDividend();",
     "        // mirror refusal removed"
    ]
   ],
@@ -1197,6 +1197,91 @@
   ],
   "mustPass": [
    "test_D3_control_atZeroDividendAllocationTheTrackerIsNeverFunded"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP17",
+  "contract": "AuditHookedPortalDividendTest",
+  "matchTest": "test_F1_dividendBps|test_F1c|test_F1_control",
+  "why": "F-1/F-11: THE TWO GUARDS SWAP ERRORS. The launch is still refused, still at the right condition, still for the right reason - and it names the OPPOSITE misconfiguration. This is the exact defect the split exists to prevent: a front end that reads the selector and offers `setConfig(NONE)` to a creator whose fix is to WRITE a config. A mutant that removes a guard is caught by anything; this one is only caught by tests that assert WHICH error came back, which is what the split bought.",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        ) revert DividendWithoutRewardTracker();",
+    "        ) revert RewardTrackerWithoutDividend();"
+   ]
+  ],
+  "mustFail": [
+   "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused",
+   "test_F1c_theRefusalStartsAtOneBasisPointOfDividend"
+  ],
+  "mustPass": [
+   "test_F1_control_theSameLaunchWithoutADividendSucceeds"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP18",
+  "contract": "AuditHookedPortalDividendTest|AuditHookedPortalStrandedCostTest",
+  "matchTest": "test_F11|test_V3",
+  "why": "F-11, the mirror of MP17: the mirror guard names the OPPOSITE misconfiguration. It also proves `test_V3` is doing its job - that test asserts the four bytes that come back, and it is the only place in the suite that pins the selector a front end will branch on.",
+  "edits": [
+   [
+    "src/ArgusV4HookedPortal.sol",
+    "        ) revert RewardTrackerWithoutDividend();",
+    "        ) revert DividendWithoutRewardTracker();"
+   ]
+  ],
+  "mustFail": [
+   "test_F11_dividendZeroAgainstAClonedTrackerIsRefused",
+   "test_V3_whatTheRefusalCostsAndWhichSelectorComesBack"
+  ],
+  "mustPass": [
+   "test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches",
+   "test_V3_control_theSameLaunchSucceedsAfterTheRemedy"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP19",
+  "contract": "AuditHookedPortalStrandedCostTest",
+  "matchTest": "test_V1",
+  "why": "THE INSTRUMENT, NOT THE CODE - and it is the defect that actually happened. Cooling is removed from the meter, so `test_V1a` measures a repeat transfer with dirty slots and produces the dirty-slot pair 13,703/4,184 instead of the cooled one. That is the retracted natspec figure, reproduced by breaking the instrument in exactly the way it was originally broken. `test_V1b`, which never cools, must stay green - otherwise the mutant is measuring a broken tree rather than a broken arm.",
+  "edits": [
+   [
+    "test/fork/AuditV4HookedPortal.t.sol",
+    "        if (cooled) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }",
+    "        if (false) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }"
+   ]
+  ],
+  "mustFail": [
+   "test_V1a_theStrandedSurchargeInAStandaloneTransfer"
+  ],
+  "mustPass": [
+   "test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom",
+   "test_V1_control_theDividendSliderNeverReachesTheToken"
+  ],
+  "mustSay": []
+ },
+ {
+  "id": "MP20",
+  "contract": "AuditHookedPortalStrandedCostTest",
+  "matchTest": "test_V1",
+  "why": "THE OTHER DIRECTION, WITHOUT WHICH MP19 IS HALF A PROOF. Cooling is forced ON, so `test_V1b` - the arm whose whole job is to hold the WRONG shape where a reader can see it - silently becomes a second copy of `test_V1a` and its two ceilings fail. A pair of arms that cannot be told apart is not a pair; this is what makes `cooled` load-bearing in both positions rather than only one.",
+  "edits": [
+   [
+    "test/fork/AuditV4HookedPortal.t.sol",
+    "        if (cooled) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }",
+    "        if (true) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }"
+   ]
+  ],
+  "mustFail": [
+   "test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom"
+  ],
+  "mustPass": [
+   "test_V1a_theStrandedSurchargeInAStandaloneTransfer",
+   "test_V1_control_theDividendSliderNeverReachesTheToken"
   ],
   "mustSay": []
  }
