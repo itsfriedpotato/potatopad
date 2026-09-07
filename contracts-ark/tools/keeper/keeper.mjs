@@ -60,7 +60,7 @@ import {selfTest} from "./lib/abi.mjs";
 import {Rpc} from "./lib/rpc.mjs";
 import {discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
-import {birthBlock, readOwed, scanHolderCandidates, updateSkipLedger} from "./lib/holders.mjs";
+import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
 import {inspectCreatorRoute, planCollect, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
 import {broadcast} from "./lib/broadcast.mjs";
 import {armed} from "./lib/send.mjs";
@@ -538,7 +538,28 @@ function printReport(o) {
     const where =
       a.action === "collect" ? a.locker : a.action === "splitter-distribute" ? a.splitter : a.tracker;
     line(`    ${tag} ${a.action.padEnd(13)} ${a.symbol ?? "?"} ${where ?? ""}`);
-    if (a.quoteNative18 !== undefined) {
+    // 🔴 TWO ACTIONS CARRY A `quoteNative18` AND THEY DO NOT MEAN THE SAME
+    // THING, so they must not print the same sentence. `collect()` returns the
+    // POOL's `(amount0, amount1)` and BURNS the token leg. The splitter's
+    // `distribute()` returns named legs, `(quoteUsdc6, tokenAmount18)`, and
+    // ALLOCATES the token leg across burn, dividend and liquidity - it does not
+    // burn it. Printing the collect sentence over a splitter row said
+    // "undefined token units, which collect() BURNS" about a figure the row
+    // does not carry and a fate the tokens do not meet: a false statement about
+    // chain state, on the exact row this stage was added to make honest.
+    if (a.action === "splitter-distribute" && a.quoteNative18 !== undefined) {
+      line(
+        `               splits ${usdc(a.quoteNative18)} USDC` +
+          ` + ${a.tokenAmount18} token units across treasury / creator / burn / dividend / liquidity` +
+          ` (the token leg is unpriced here)`
+      );
+      if (a.pendingPrincipalQuote6 || a.pendingPrincipalToken18) {
+        line(
+          `               parked principal ${usdc(toNative18(a.pendingPrincipalQuote6 ?? 0n, 6))} USDC` +
+            ` + ${a.pendingPrincipalToken18 ?? 0n} token units, from a liquidity add that failed earlier`
+        );
+      }
+    } else if (a.quoteNative18 !== undefined) {
       line(
         `               harvest ${usdc(a.quoteNative18)} USDC` +
           ` + ${a.tokenRaw18} token units, which collect() BURNS (unpriced here)`
