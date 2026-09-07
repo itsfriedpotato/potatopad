@@ -30,7 +30,7 @@ ARK="$PWD"
 REPO=$(git rev-parse --show-toplevel)
 WT=$(mktemp -d "${TMPDIR:-/tmp}/argus-audit-bytecode.XXXXXX")
 cleanup() {
-  for d in arcchain taxhook prerework; do
+  for d in frozenbase taxhook prerework; do
     git -C "$REPO" worktree remove --force "$WT/$d" >/dev/null 2>&1 || true
   done
   git -C "$REPO" worktree prune >/dev/null 2>&1 || true
@@ -57,17 +57,61 @@ echo "== building the CURRENT tree (F-7: never hash an out/ you did not build) =
 echo "built current @ $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- "$ARK/src" || echo ' +dirty src/')"
 echo
 
-mkbase arcchain  origin/arc-chain
+# 🔴 THE FROZEN BASELINE IS PINNED TO A COMMIT, NOT TO `origin/arc-chain`.
+#    `VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §6: this gate compared against
+#    `origin/arc-chain`, which is a MOVING ref. On 2026-09-06 four commits
+#    landed there touching `src/ArgusV4Portal.sol` - the creator's dev buy -
+#    and the gate went 9/10 and exit 1 on a branch that had not touched a
+#    frozen contract at all. Its verdict was a function of WHEN it ran, and it
+#    was read as a property of the branch. An auditor running the reproduce
+#    block got a red gate and nothing told them which of the two it meant.
+#
+#    The pin is the MERGE-BASE of this branch and `arc-chain`, which is the
+#    commit these ten sources were actually frozen against. It is a fixed
+#    object, so this gate now answers exactly one question - "did THIS BRANCH
+#    move a frozen contract?" - and answers it the same way on any day.
+#
+#    THIS DOES NOT WEAKEN THE GATE. The baseline is still an INDEPENDENT tree
+#    built in its own worktree with its own `out/`; the ten sources are still
+#    compiled and hashed rather than diffed; both positive controls still fire.
+#    Comparing against this branch's own copy is what would make it vacuous,
+#    and that is precisely what is not done here.
+#
+#    Override with `FROZEN_BASE_REF=<ref>` to ask the other question - whether
+#    the baseline itself has moved - deliberately rather than by accident.
+BASE_REF=${FROZEN_BASE_REF:-637207a891cb1387f16c8701c4b0ee4a1cb9c127}
+BASE_SHA=$(git -C "$REPO" rev-parse --short "$BASE_REF" 2>/dev/null) || { echo "*** FROZEN_BASE_REF '$BASE_REF' does not resolve"; exit 1; }
+HEAD_SHA=$(git -C "$REPO" rev-parse --short HEAD)
+
+mkbase frozenbase  "$BASE_REF"
 mkbase taxhook   df5ddbb
 mkbase prerework 7dbed1b
 echo
 
+echo "== BASELINE PIN =="
+echo "  frozen baseline : $BASE_SHA  $(git -C "$REPO" log -1 --format='%ad  %s' --date=short "$BASE_REF")"
+if [ -z "${FROZEN_BASE_REF:-}" ]; then
+  echo "  why this commit : the merge-base of this branch and arc-chain - the commit"
+  echo "                    these ten sources were frozen against. Pinned because"
+  echo "                    origin/arc-chain MOVES and this gate is about the branch."
+else
+  echo "  why this commit : FROZEN_BASE_REF was set explicitly."
+fi
+AHEAD=$(git -C "$REPO" rev-list --count "$BASE_REF"..origin/arc-chain 2>/dev/null || echo '?')
+if [ "$AHEAD" != "0" ] && [ "$AHEAD" != "?" ]; then
+  echo "  NOTE (not a failure): origin/arc-chain is $AHEAD commits ahead of the pin"
+  echo "                    ($(git -C "$REPO" rev-parse --short origin/arc-chain)). If you expected this gate to"
+  echo "                    compare against the arc-chain TIP, that is a different"
+  echo "                    question - run FROZEN_BASE_REF=origin/arc-chain to ask it."
+fi
+echo
+
 FROZEN="ArgusV4Portal ArgusV4FeeLocker ArgusV4LaunchToken ArgusV4RewardTracker ArgusV4LaunchConfig ArgusTaxToken ArgusPortal ArgusTaxProcessor ArgusDividendTracker ArgusFeeLocker"
 rc=0
-echo "== TEN FROZEN CONTRACTS: audit branch (3ab6929) vs origin/arc-chain =="
+echo "== TEN FROZEN CONTRACTS: this tree ($HEAD_SHA) vs pinned baseline ($BASE_SHA) =="
 n=0
 for c in $FROZEN; do
-  a=$(h "$WT/arcchain/contracts-ark/out/$c.sol/$c.json")
+  a=$(h "$WT/frozenbase/contracts-ark/out/$c.sol/$c.json")
   b=$(h "$ARK/out/$c.sol/$c.json")
   if [ "$a" = "MISSING" ] || [ "$b" = "MISSING" ]; then printf '%-24s *** ARTIFACT MISSING\n' "$c"; rc=1; continue; fi
   if [ "$a" = "$b" ]; then printf 'IDENTICAL  %-24s %s\n' "$c" "${a:0:24}"; n=$((n+1))
@@ -84,9 +128,9 @@ for base in taxhook prerework; do
 done
 echo
 echo "== POSITIVE CONTROL: perturb a frozen source in the baseline tree and require a MOVE =="
-printf '\n// audit positive control\n' >> "$WT/arcchain/contracts-ark/src/ArgusFeeLocker.sol"
-( cd "$WT/arcchain/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
-a=$(h "$WT/arcchain/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
+printf '\n// audit positive control\n' >> "$WT/frozenbase/contracts-ark/src/ArgusFeeLocker.sol"
+( cd "$WT/frozenbase/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
+a=$(h "$WT/frozenbase/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 b=$(h "$ARK/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 if [ "$a" = "$b" ]; then echo "  *** CONTROL FAILED: perturbed ArgusFeeLocker still IDENTICAL - the check is blind"; rc=1
 else echo "  CONTROL FIRES: perturbed ArgusFeeLocker ${a:0:20} != ${b:0:20}"; fi
