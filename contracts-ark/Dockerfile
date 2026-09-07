@@ -72,10 +72,13 @@ ENV KEEPER_CONFIG=tools/watch.config.json
 # one of them is allowed to sell anything.
 COPY tools/keeper-entrypoint.sh /app/keeper-entrypoint.sh
 COPY tools/fee-keeper-entrypoint.sh /app/fee-keeper-entrypoint.sh
-RUN chmod +x /app/keeper-entrypoint.sh /app/fee-keeper-entrypoint.sh
+COPY tools/container-entrypoint.sh /app/container-entrypoint.sh
+RUN chmod +x /app/keeper-entrypoint.sh /app/fee-keeper-entrypoint.sh /app/container-entrypoint.sh
 
 # The SWEEPER. The fee keeper is started with an explicit start command of
 # /app/fee-keeper-entrypoint.sh - see FEE_KEEPER_HOSTING.md. The default is not
 # a judgement about which matters more; it is the pre-existing behaviour, and
 # changing it would silently repoint every service already built from this file.
-CMD ["/app/keeper-entrypoint.sh"]
+# The role is chosen by KEEPER_ROLE, not by a per-service start command set
+# outside this repository. See tools/container-entrypoint.sh for why.
+CMD ["/app/container-entrypoint.sh"]
