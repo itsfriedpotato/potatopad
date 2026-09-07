@@ -6,6 +6,12 @@ cache/
 # See tools/hooked-line/prove-hooked-mutants.mjs (I-1).
 out-mutants/
 cache-mutants/
+# Every later mutation harness got its own pair and none of them was added here,
+# so `out-audit-mutants/`, `out-hooked-mutants/` and their caches have been
+# sitting untracked in `git status` since they were introduced. A glob rather
+# than a fourth pair: the next harness is ignored the day it is written.
+out-*-mutants/
+cache-*-mutants/
 broadcast/
 
 # Dependencies. Installed with --no-git (plain directories, not submodules), so

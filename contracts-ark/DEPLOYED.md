@@ -114,6 +114,61 @@ output, because a script printing its inputs proves nothing about what landed.
 upgrade path. Correcting one means deploying a second Portal, and tokens
 launched by this one keep pointing at this one.
 
+## The v4 HOOKED line — NOT DEPLOYED, and its provenance recorded in advance
+
+**Nothing below is on chain.** `script/DeployArgusV4Hooked.s.sol` exists and has
+been rehearsed on a fork at pin 19,370,000; no transaction has been broadcast on
+any network. This section is here **before** the deploy rather than after it,
+because one of its five lines cannot be recovered afterwards.
+
+### 🔴 The hook creation-code hash, and why it is written down now
+
+`ArgusV4HookedPortal` CREATE2s an `ArgusV4TaxHook` **per launch**, from a copy of
+the hook's creation code frozen into the Portal's own runtime at the Portal's
+compile time. A pool's `PoolKey` names its hook forever and no relocation route
+exists (`AUDIT_HOOK_PERMANENCE.md`: twenty-one driven, none works), so the hook
+address a set of inputs produces is part of the deployment's identity.
+
+**Verification is impossible on this chain** (item 3 below), so if the compiler
+settings are not recorded at deploy time, a later recompilation that produces
+different creation code — and therefore different hook addresses — cannot be
+told apart from a wrong deployment.
+
+Measured from this tree at `build/v4-hooked-deploy-script`:
+
+```
+hook creation code keccak256 (no constructor args)
+  0xeae11c89800d11e11ae23609267f4a401b82f1784c342cbe70566603bc2633af
+solc              0.8.24+commit.e11b9ed9
+evm_version       cancun
+optimizer         enabled, runs = 200
+creation code     4,019 bytes
+```
+
+The hash is a property of this tree, **not of a chain** — it is valid before any
+deploy and it is what a future verifier re-derives. When the line is deployed,
+add the Portal address it is bound to; the deploy script prints all five lines
+together and refuses the run unless the Portal it just built agrees with them.
+`test_F1`/`test_F2`/`test_F3` in `test/fork/DeployArgusV4HookedScript.t.sol`
+re-derive it from three independent sources.
+
+### The registry decision, recorded because nothing recorded it
+
+**The hooked line gets its OWN `ArgusV4LaunchConfig`.** It does not share the
+hookless line's. Consequence: day-one reward population is zero, so a launch at
+`dividendBps = 0` works and a launch at `dividendBps != 0` reverts
+`InvalidConfig` until that creator calls `setConfig`. Sharing the hookless
+registry would instead have made every creator who *ever* set a reward mode there
+unable to launch here at `dividendBps = 0`. Full argument and the measurement:
+`ARGUS_V4_HOOKED_DEPLOY_SCRIPT.md` §4.
+
+### `treasuryBps` is 1000 and the script asserts the exact value
+
+`ArgusV4HookedPortal`'s constructor bounds it to `[1, 3000]`; the deploy script
+refuses anything but `INTENDED_TREASURY_BPS = 1000`. The bound was widened from
+`[1, 1000]` deliberately and that cost typo coverage — `3000` is one keystroke
+from `1000`. **The script is the typo defence, not the contract.**
+
 ## Still outstanding
 
 1. **The treasury has never been used** (nonce 0, zero balance at deploy time).
