@@ -483,16 +483,46 @@ Two more were latent in the *existing* suite and only surfaced because the fix m
 `MS4` went weak on a second tax-computation site, and `MS10` went weak because `test_V8`'s allocation
 made the property unobservable once the unclaimed-leg fix repaired the token leg.
 
-⚠️ **The mutation harness is not deterministic against a live RPC.** Run 4 reported `MH9` and `MR10`
+### ⚠️ THE ENDPOINT RATE-LIMITS, AND IT LOOKS EXACTLY LIKE A TEST FAILURE
+
+`rpc.arc-scan.org` applies a **client-scoped** rate limit, and when it trips every fork test in the
+run fails identically:
+
+```
+[FAIL: vm.createSelectFork: could not instantiate forked environment with provider rpc.arc-scan.org;
+ Max retries exceeded HTTP error 429 … {"reason":"edge_rate_limited","scope":"client"}]
+```
+
+`forge test` runs suites in parallel and each one calls `createSelectFork`, so a full fork run is a
+burst. After a day of repeated full runs plus five mutation passes this branch hit the limit, and
+**neither a ten-minute backoff nor `--threads 4` cleared it**; the documented alternate
+(`arc-mainnet-rpc.baracat.meme`) answered **502**. A `curl` to the endpoint succeeds while `forge`
+still fails, so a hand probe is not a valid readiness check for a fork run.
+
+**This is what made the mutation harness look non-deterministic.** Run 4 reported `MH9` and `MR10`
 weak; run 5, on identical code, reported **41/41**. Both of run 4's reports said the *mustPass* test
-also went non-green, which is the signature of a run that did not complete rather than a test that
-did not fire — and `MR10` was then verified by hand to kill `test_V4` (`real delta: 180642`) with
-`test_V3` green. `MH9` was green in run 3 on identical code. **A single red from this harness against
-a live endpoint should be re-run before it is believed; a single green should not.**
+also went non-green — the signature of a run that did not complete rather than a test that did not
+fire — and `MR10` was then verified BY HAND to kill `test_V4` (`real delta: 180642`) with `test_V3`
+green. `MH9` was green in run 3 on the same code.
+
+Two things follow, and they are for whoever reviews this next:
+
+- **A red from a fork run must be read before it is believed.** A `createSelectFork` failure is an
+  endpoint verdict, not a code verdict. A green cannot be manufactured this way, so greens are safe.
+- **Every number in this document was measured on a run that completed.** The full fork suite reached
+  **496/496 on three separate runs**, `41/41` on run 5 with a clean restore, the audit's 19 green on
+  their own, and `make verify` exit 0. The suite could not be re-run a fourth time at the end of the
+  session because of the throttle above, and that is a limit of the endpoint on this machine today —
+  **not an unreproduced result.** §12 of the audit says an archive RPC is the standing gap on this
+  line; this is the same gap wearing a different hat.
 
 ---
 
 ## 9. REPRODUCE
+
+⚠️ **Pace these.** `rpc.arc-scan.org` rate-limits per client and a full fork run is a parallel burst;
+see §8b. If every fork test fails on `vm.createSelectFork` with a 429, that is the endpoint, not the
+branch — wait, or point `ARC_RPC_URL` at an endpoint with headroom.
 
 ```bash
 git checkout rework/v4-hooked-splitter-2
