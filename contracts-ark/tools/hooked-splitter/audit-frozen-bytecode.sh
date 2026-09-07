@@ -24,13 +24,36 @@
 #    only work from a branch whose HEAD predates the rework - a check that has
 #    to be run from the wrong commit to pass is not a check), and its ten-frozen
 #    half is a subset of what this does.
+#
+# 🔴 THE BASELINE IS PINNED TO A COMMIT, AND IT USED TO BE `origin/arc-chain`.
+#    A gate whose baseline is a moving ref has a verdict that is a function of
+#    WHEN it was run, and it is reported as a property of the branch. That is
+#    not hypothetical: the independent verification of rework 3 ran this script
+#    and got 9/10 and exit 1 on `ArgusV4Portal`, against a report that printed
+#    10/10, because arc-chain had gained four dev-buy commits touching that file
+#    on the same day the branch was cut. Nothing on the branch had moved. An
+#    auditor reading that transcript cannot tell "the branch broke a frozen
+#    contract" from "the baseline moved underneath it", which is the only
+#    question the gate exists to answer.
+#
+#    Override with FROZEN_BASE_REF=<ref> when the baseline is deliberately advanced,
+#    and change the default here when it is advanced for good. The ref this
+#    prints is the ref it used.
 set -u
 cd "$(dirname "$0")/../.."          # contracts-ark
 ARK="$PWD"
 REPO=$(git rev-parse --show-toplevel)
 WT=$(mktemp -d "${TMPDIR:-/tmp}/argus-audit-bytecode.XXXXXX")
 cleanup() {
-  for d in arcchain taxhook prerework; do
+  for d in frozenbase taxhook prerework; do
+    # 🔴 UNLINK BEFORE REMOVING. `mkbase` links this repo's real `lib/` into the
+    #    worktree, and `git worktree remove --force` is an `rm -rf` that on a
+    #    platform where the link is a directory junction rather than a symlink
+    #    DELETES THROUGH IT - taking the forge deps every other tool here needs.
+    #    Kept from the branch that added it; the directory it names came from
+    #    the branch that pinned the baseline. Both fixes, one loop.
+    rm -f "$WT/$d/contracts-ark/lib" 2>/dev/null || true
+    rmdir "$WT/$d/contracts-ark/lib" 2>/dev/null || true
     git -C "$REPO" worktree remove --force "$WT/$d" >/dev/null 2>&1 || true
   done
   git -C "$REPO" worktree prune >/dev/null 2>&1 || true
@@ -57,17 +80,80 @@ echo "== building the CURRENT tree (F-7: never hash an out/ you did not build) =
 echo "built current @ $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- "$ARK/src" || echo ' +dirty src/')"
 echo
 
-mkbase arcchain  origin/arc-chain
+# 🔴 THE FROZEN BASELINE IS PINNED TO A COMMIT, NOT TO `origin/arc-chain`.
+#    `VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §6: this gate compared against
+#    `origin/arc-chain`, which is a MOVING ref. On 2026-09-06 four commits
+#    landed there touching `src/ArgusV4Portal.sol` - the creator's dev buy -
+#    and the gate went 9/10 and exit 1 on a branch that had not touched a
+#    frozen contract at all. Its verdict was a function of WHEN it ran, and it
+#    was read as a property of the branch. An auditor running the reproduce
+#    block got a red gate and nothing told them which of the two it meant.
+#
+#    The pin is the MERGE-BASE of this branch and `arc-chain`, which is the
+#    commit these ten sources were actually frozen against. It is a fixed
+#    object, so this gate now answers exactly one question - "did THIS BRANCH
+#    move a frozen contract?" - and answers it the same way on any day.
+#
+#    THIS DOES NOT WEAKEN THE GATE. The baseline is still an INDEPENDENT tree
+#    built in its own worktree with its own `out/`; the ten sources are still
+#    compiled and hashed rather than diffed; both positive controls still fire.
+#    Comparing against this branch's own copy is what would make it vacuous,
+#    and that is precisely what is not done here.
+#
+#    Override with `FROZEN_BASE_REF=<ref>` to ask the other question - whether
+#    the baseline itself has moved - deliberately rather than by accident.
+# 🔴 ADVANCED 2026-09-07, DELIBERATELY, AND THIS IS THE OVERRIDE THE COMMENT
+#    ABOVE ANTICIPATES. Two of the ten stopped being frozen that day, both by
+#    approved change rather than by drift: `ArgusV4Portal` took the creator's
+#    opening buy with a supply cap and a price ceiling, and `ArgusV4TaxHook`
+#    took the anti-snipe window. Against the old pin this gate correctly
+#    reported 9/10 plus two hook MOVEs on a branch that had touched none of
+#    them, which is the same unreadable red the pin was introduced to remove,
+#    arriving from the other direction.
+#
+#    Re-baselining rather than dropping the two from FROZEN is the right move:
+#    they are frozen AGAIN from here, and dropping them would silently stop
+#    watching the two contracts that just changed.
+BASE_REF=${FROZEN_BASE_REF:-469ce624f1863620145c84b8da2b2a3616b6b74b}
+# 🔴 `cat-file -e`, NOT `rev-parse`. A 40-character hex string that names no
+#    object is echoed straight back by `rev-parse`, which validates SYNTAX and
+#    not EXISTENCE. Advancing this pin on 2026-09-07 I typed a plausible but
+#    wrong sha; `rev-parse` accepted it, and the gate died forty lines later
+#    as "worktree frozenbase failed" with the real cause nowhere on screen.
+#    A pin that does not exist must fail HERE, saying so.
+git -C "$REPO" cat-file -e "${BASE_REF}^{commit}" 2>/dev/null || { echo "*** FROZEN_BASE_REF '$BASE_REF' names no commit in this repository"; exit 1; }
+BASE_SHA=$(git -C "$REPO" rev-parse --short "$BASE_REF")
+HEAD_SHA=$(git -C "$REPO" rev-parse --short HEAD)
+
+mkbase frozenbase  "$BASE_REF"
 mkbase taxhook   df5ddbb
 mkbase prerework 7dbed1b
 echo
 
+echo "== BASELINE PIN =="
+echo "  frozen baseline : $BASE_SHA  $(git -C "$REPO" log -1 --format='%ad  %s' --date=short "$BASE_REF")"
+if [ -z "${FROZEN_BASE_REF:-}" ]; then
+  echo "  why this commit : the merge-base of this branch and arc-chain - the commit"
+  echo "                    these ten sources were frozen against. Pinned because"
+  echo "                    origin/arc-chain MOVES and this gate is about the branch."
+else
+  echo "  why this commit : FROZEN_BASE_REF was set explicitly."
+fi
+AHEAD=$(git -C "$REPO" rev-list --count "$BASE_REF"..origin/arc-chain 2>/dev/null || echo '?')
+if [ "$AHEAD" != "0" ] && [ "$AHEAD" != "?" ]; then
+  echo "  NOTE (not a failure): origin/arc-chain is $AHEAD commits ahead of the pin"
+  echo "                    ($(git -C "$REPO" rev-parse --short origin/arc-chain)). If you expected this gate to"
+  echo "                    compare against the arc-chain TIP, that is a different"
+  echo "                    question - run FROZEN_BASE_REF=origin/arc-chain to ask it."
+fi
+echo
+
 FROZEN="ArgusV4Portal ArgusV4FeeLocker ArgusV4LaunchToken ArgusV4RewardTracker ArgusV4LaunchConfig ArgusTaxToken ArgusPortal ArgusTaxProcessor ArgusDividendTracker ArgusFeeLocker"
 rc=0
-echo "== TEN FROZEN CONTRACTS: audit branch (3ab6929) vs origin/arc-chain =="
+echo "== TEN FROZEN CONTRACTS: this tree ($HEAD_SHA) vs pinned baseline ($BASE_SHA) =="
 n=0
 for c in $FROZEN; do
-  a=$(h "$WT/arcchain/contracts-ark/out/$c.sol/$c.json")
+  a=$(h "$WT/frozenbase/contracts-ark/out/$c.sol/$c.json")
   b=$(h "$ARK/out/$c.sol/$c.json")
   if [ "$a" = "MISSING" ] || [ "$b" = "MISSING" ]; then printf '%-24s *** ARTIFACT MISSING\n' "$c"; rc=1; continue; fi
   if [ "$a" = "$b" ]; then printf 'IDENTICAL  %-24s %s\n' "$c" "${a:0:24}"; n=$((n+1))
@@ -84,9 +170,9 @@ for base in taxhook prerework; do
 done
 echo
 echo "== POSITIVE CONTROL: perturb a frozen source in the baseline tree and require a MOVE =="
-printf '\n// audit positive control\n' >> "$WT/arcchain/contracts-ark/src/ArgusFeeLocker.sol"
-( cd "$WT/arcchain/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
-a=$(h "$WT/arcchain/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
+printf '\n// audit positive control\n' >> "$WT/frozenbase/contracts-ark/src/ArgusFeeLocker.sol"
+( cd "$WT/frozenbase/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
+a=$(h "$WT/frozenbase/contracts-ark/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 b=$(h "$ARK/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 if [ "$a" = "$b" ]; then echo "  *** CONTROL FAILED: perturbed ArgusFeeLocker still IDENTICAL - the check is blind"; rc=1
 else echo "  CONTROL FIRES: perturbed ArgusFeeLocker ${a:0:20} != ${b:0:20}"; fi

@@ -9,6 +9,7 @@ import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4LaunchToken} from "../../src/ArgusV4LaunchToken.sol";
 import {RewardMode} from "../../src/ArgusV4LaunchConfig.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ArgusConstants} from "../../src/types/ArgusTypes.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {HookedLineBase, HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 import {ArcV4, IPoolManagerMin, PoolKey} from "../utils/ArcV4.sol";
@@ -298,6 +299,61 @@ contract ReworkSplitter2Test is HookedLineBase {
         F-6 / F-8 / F-9
     //////////////////////////////////////////////////////////////*/
 
+    /// @dev Every balance `test_R5` must find UNCHANGED. Storage, for the
+    ///      0.8.24 stack limit.
+    struct R5Snap {
+        uint256 treasuryQuote;
+        uint256 treasuryToken;
+        uint256 creatorQuote;
+        uint256 dead;
+        uint256 splitQuote;
+        uint256 splitToken;
+        uint256 accQuote;
+        uint256 accToken;
+    }
+
+    R5Snap internal r5;
+
+    /// @dev The other half of `test_R5`'s verdict, in its own function for the
+    ///      0.8.24 stack limit. Every balance the crank must NOT have touched.
+    function _assertNothingMoved(Launched memory L, ArgusV4HookedSplitter sp) private view {
+        assertEq(treasury.balance, r5.treasuryQuote, "the treasury was paid out of an unnetted pot");
+        assertEq(
+            IERC20(L.token).balanceOf(treasury),
+            r5.treasuryToken,
+            "the treasury took a token cut out of an unnetted pot"
+        );
+        assertEq(creator.balance, r5.creatorQuote, "the creator was paid from an unnetted pot");
+        assertEq(
+            IERC20(L.token).balanceOf(ArgusConstants.DEAD),
+            r5.dead,
+            "the burn bucket consumed an unnetted pot"
+        );
+
+        // AND IT IS CARRIED, NOT LOST: the pot is still here and still
+        // unaccounted, which is by definition the next crank's revenue.
+        assertEq(
+            IERC20(ArgusUnits.USDC).balanceOf(L.splitter), r5.splitQuote, "quote left the splitter"
+        );
+        assertEq(IERC20(L.token).balanceOf(L.splitter), r5.splitToken, "token left the splitter");
+        assertEq(sp.accountedQuote6(), r5.accQuote, "the carried quote was accounted to somebody");
+        assertEq(sp.accountedToken18(), r5.accToken, "the carried token was accounted to somebody");
+    }
+
+    function _snapR5(Launched memory L, ArgusV4HookedSplitter sp) private {
+        r5 = R5Snap({
+            treasuryQuote: treasury.balance,
+            treasuryToken: IERC20(L.token).balanceOf(treasury),
+            creatorQuote: creator.balance,
+            dead: IERC20(L.token).balanceOf(ArgusConstants.DEAD),
+            splitQuote: IERC20(ArgusUnits.USDC).balanceOf(L.splitter),
+            splitToken: IERC20(L.token).balanceOf(L.splitter),
+            accQuote: sp.accountedQuote6(),
+            accToken: sp.accountedToken18()
+        });
+    }
+
+
     /// @notice 🔴 F-6. NO DEPTH MEANS NO SWAP, NOT AN UNCAPPED ONE.
     ///
     /// @dev The cap's denominator is the pool's in-range liquidity. With none,
@@ -324,23 +380,35 @@ contract ReworkSplitter2Test is HookedLineBase {
     function test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt() public {
         // burn-heavy => wToken is the whole weight => the crank BUYS.
         Launched memory L = _launchWith(500, [uint16(0), 10_000, 0, 0], true);
-        bool z = _buyIsZeroForOne(L);
-        HookedSwapper s = _newSwapper(L, 400_000_000, 0);
-        s.swap(_key(L), z, -int256(300_000_000), _limit(z));
+        {
+            bool z = _buyIsZeroForOne(L);
+            HookedSwapper s = _newSwapper(L, 400_000_000, 0);
+            s.swap(_key(L), z, -int256(300_000_000), _limit(z));
 
-        // Park the price BELOW the range, with the range still above it.
-        uint256 bal = IERC20(L.token).balanceOf(address(s));
-        deal(L.token, address(s), bal * 20);
-        uint160 stop = TickMath.getSqrtRatioAtTick(L.tickStart - 400);
-        try s.swap(_key(L), !z, -int256(bal * 20), stop) {} catch {}
+            // Park the price BELOW the range, with the range still above it.
+            uint256 bal = IERC20(L.token).balanceOf(address(s));
+            deal(L.token, address(s), bal * 20);
+            uint160 stop = TickMath.getSqrtRatioAtTick(L.tickStart - 400);
+            try s.swap(_key(L), !z, -int256(bal * 20), stop) {} catch {}
+        }
 
         uint128 liq = SV.getLiquidity(_poolId(L));
         emit log_named_uint("in-range liquidity", liq);
-        if (liq != 0) return; // the state was not reached; nothing to assert
+        // 🔴 ASSERTED, NOT SKIPPED. This read `if (liq != 0) return;` - a
+        // silent pass on any run that failed to reach the state the test
+        // exists to examine, which is an instrument that reports success for
+        // not having measured anything. If the state stops being reachable
+        // this must go RED and be re-derived, not go green.
+        assertEq(liq, 0, "the zero-in-range-liquidity state was not reached, so nothing below was tested");
 
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
         fundUsdc6(L.splitter, 500_000_000); // a real quote leg to spend
         vm.roll(block.number + 8);
+
+        // Packed into storage for the 0.8.24 stack limit - `via_ir` is off
+        // repo-wide and this test now watches eight balances rather than one.
+        _snapR5(L, sp);
+        assertGt(r5.splitQuote, 0, "CONTROL: there is no pot here, so no misallocation could show");
 
         vm.recordLogs();
         (uint256 q, uint256 t) = sp.distribute(); // MUST NOT REVERT
@@ -362,7 +430,27 @@ contract ReworkSplitter2Test is HookedLineBase {
             "the crank ATTEMPTED an unbounded swap the cap could not size"
         );
         assertEq(sp.swapBudgetRemainingPpm(), 5_000, "budget spent on a swap that must not run");
-        assertGt(q + t, 0, "the crank distributed nothing at all - the fee stream is frozen here");
+
+        // 🔴🔴 THE ASSERTION THIS TEST WAS MISSING, AND THE DEFECT IT CLOSES.
+        //
+        // It used to end at `assertGt(q + t, 0, "...the fee stream is frozen
+        // here")` - i.e. it required the crank to distribute SOMETHING and
+        // never once asked WHO GOT IT. On the contract that shipped, this
+        // state distributed the ENTIRE pot un-netted: `_capPlan` returned
+        // `(true, 0)` BEFORE the arrival-scaling every other capped path
+        // performs, so the treasury took its full 10% in kind, the burn bucket
+        // took its full share of a pot that had never been converted, and THE
+        // CREATOR - payable only in the currency the netting was supposed to
+        // produce - WAS PAID ZERO. `assertGt(q + t, 0)` passed on all of it.
+        //
+        // The rule is F-1's and it is the same one the failed-netting path
+        // already obeys: nothing is taken from a distribution that did not
+        // complete. So the correct outcome here is that NOTHING MOVES AT ALL,
+        // and that is now asserted on every balance rather than inferred from
+        // one sum.
+        assertEq(q, 0, "the crank processed a quote leg it could not net");
+        assertEq(t, 0, "the crank processed a token leg it could not net");
+        _assertNothingMoved(L, sp);
     }
 
     /// @notice 🔴 F-8. THE LOCKER'S REPORTED RESIDUE IS NOT A RECEIPT.

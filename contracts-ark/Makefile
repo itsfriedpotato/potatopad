@@ -1,4 +1,4 @@
-.PHONY: setup build test test-fork fmt clean census prove verify
+.PHONY: setup build test test-fork fmt clean census prove verify anchors
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
@@ -124,10 +124,33 @@ prove:
 	node tools/remediate-v4-token/prove-ordering-census.mjs
 	node tools/remediate-v4-token/prove-tests-go-red.mjs
 
+# ARE THE MUTANTS STILL AIMED? Seconds, no forge, no fork, no RPC. Asserts every
+# anchor in all three mutation manifests occurs EXACTLY ONCE in its target file.
+#
+# 🔴 THIS EXISTS BECAUSE THE GUARD FOR IT WAS ALREADY WRITTEN AND NEVER RAN.
+# `prove-hooked-mutants.mjs` does `if (n !== 1) throw`, and it has never caught
+# an instance, because reaching that line means running a several-hour fork job
+# that nobody runs after an ordinary source edit. Four anchors rotted on this
+# repo in a single day and every one was found by hand. The assertion is the
+# same; what changed is that it now costs nothing, so it can sit in `verify`
+# where the several-hour job never can.
+#
+# Zero occurrences is a mutant that is not applied at all. MORE than one is
+# worse: both harnesses mutate with String.replace, which takes the first match,
+# so the mutant still runs, still goes red, and is no longer testing what it
+# names. It distinguishes both from a CRLF source, which reads exactly like rot
+# and has a different fix. `--self-test` plants all three and requires a red.
+anchors:
+	node tools/hooked-line/prove-mutant-anchors.mjs
+
 # What a reviewer should run. NOTE: this repo has NO CI RUNNER - there is not a
 # single workflow file outside vendored lib/ - so nothing runs this
 # automatically. "It runs in CI" means "it runs here, when someone types it".
-verify: census test
+#
+# `anchors` is FIRST and that is deliberate. It is the cheapest thing here by
+# three orders of magnitude, and a rotted anchor makes every mutation result
+# downstream of it a smaller number that still reads as a pass.
+verify: anchors census test
 
 fmt:
 	forge fmt

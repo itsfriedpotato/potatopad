@@ -42,3 +42,10 @@ web/public/charting_library/
 # Arc token-index resume state - a scan artifact, not a build input
 arc-tokens.cursor.json
 *.tsbuildinfo
+
+# Mutation-harness build artifacts. These are outputs of
+# tools/hooked-line/prove-hooked-mutants.mjs, not sources: 261 of them were
+# committed by rework 3's own 8ce2e91 and removed again by its 650def8, which is
+# what this rule exists to stop happening twice. They regenerate on every run.
+contracts-ark/out-*/
+contracts-ark/cache-*/

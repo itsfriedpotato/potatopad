@@ -2068,6 +2068,20 @@ contract HookedLiquidityBucketTest is HookedLineBase {
     ///      the ratio could not tell them apart. The loop below drains the carry
     ///      first, using the crank's own `Distributed` event, and only then takes
     ///      the ratio.
+
+    /// @dev Everything sitting at the splitter that is NOT already owed to
+    ///      somebody, valued in quote units. This is the crank's own definition
+    ///      of an arrival (`balance - accounted`), read from outside.
+    function _unaccountedValue(Launched memory L, ArgusV4HookedSplitter sp)
+        internal
+        view
+        returns (uint256)
+    {
+        uint256 q = IERC20(ArgusUnits.USDC).balanceOf(L.splitter) - sp.accountedQuote6();
+        uint256 t = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
+        return q + _valueOf(L, t);
+    }
+
     function _oneAllocation(uint16 liqBps) internal {
         _setMode(RewardMode.NONE, 0);
         uint16 creatorBps = 10_000 - liqBps;
@@ -2121,10 +2135,34 @@ contract HookedLiquidityBucketTest is HookedLineBase {
         // GENERATION 2: nothing has traded, so whatever arrives now came back
         // from generation 1 itself - which on this design is the netting swap's
         // own 1% pool fee, credited to the locked position and harvested here.
-        vm.roll(block.number + 8); // a fresh swap-budget window, as above
+        //
+        // 🔴 MEASURED AS WHAT THE HARVEST BROUGHT IN, NOT AS WHAT A CRANK
+        // PROCESSED, AND THAT IS AN INSTRUMENT CORRECTION - THE THIRD THIS TEST
+        // HAS MADE ON ITSELF. It read:
+        //
+        //     vm.roll(block.number + 8); // a fresh swap-budget window
+        //     ArgusV4HookedLocker(L.locker).collect();
+        //     (uint256 q2, uint256 t2) = sp.distribute();
+        //     uint256 gen2 = q2 + _valueOf(L, t2);
+        //
+        // A crank processes whatever is UNACCOUNTED, which is generation 2's
+        // arrival PLUS anything generation 1 left carried. So the numerator
+        // silently included generation-1 principal, and the ratio could not
+        // tell recursion from carry-forward - the exact confusion this test's
+        // own header records having had once, surviving in the other half of
+        // the fraction. It stayed hidden because the `vm.roll(+8)` above
+        // usually refilled the budget enough to drain the carry first; a round
+        // that removed the timed refill made it visible at once, at 39,144 ppm
+        // against a 10,000 ppm bar.
+        //
+        // The arrival is the honest numerator on any budget design, and it
+        // removes the swap cap from the measurement rather than arranging for
+        // it not to bind. `tools/hooked-splitter/prove-q2-numerator.sh` shows
+        // the verdict unchanged.
+        vm.roll(block.number + 8);
+        uint256 beforeHarvest = _unaccountedValue(L, sp);
         ArgusV4HookedLocker(L.locker).collect();
-        (uint256 q2, uint256 t2) = sp.distribute();
-        uint256 gen2 = q2 + _valueOf(L, t2);
+        uint256 gen2 = _unaccountedValue(L, sp) - beforeHarvest;
 
         uint256 treasuryTook = (treasury.balance - treasuryStart) / ArgusUnits.SCALE
             + _valueOf(L, IERC20(L.token).balanceOf(treasury) - treasuryTokenStart);

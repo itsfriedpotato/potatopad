@@ -1,1288 +1,1357 @@
 [
- {
-  "id": "MH1",
-  "contract": "HookedPoolIdTest",
-  "matchTest": "test_K4|test_K5",
-  "why": "the hook's afterSwap caller check removed - any address may drive the callback",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        if (msg.sender != poolManager) revert NotPoolManager();\n\n        // 🔴 C-8's CLOSURE",
-    "        if (false) revert NotPoolManager();\n\n        // 🔴 C-8's CLOSURE"
-   ]
-  ],
-  "mustFail": [
-   "test_K4_bothCallbacksRefuseANonPoolManagerCaller"
-  ],
-  "mustPass": [
-   "test_K5_theHookCannotBeBoundTwice"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MH2",
-  "contract": "HookedPoolIdTest",
-  "matchTest": "test_K3|test_K5",
-  "why": "the pool-id check removed - C-8's hostile pool would be served",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        if (got != want) revert WrongPool(got, want);",
-    "        got; want;"
-   ]
-  ],
-  "mustFail": [
-   "test_K3_afterSwapRefusesAKeyThatIsNotTheBoundPool"
-  ],
-  "mustPass": [
-   "test_K5_theHookCannotBeBoundTwice"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MH3",
-  "contract": "HookedPoolIdTest",
-  "matchTest": "test_K2|test_K5",
-  "why": "beforeInitialize no longer requires the sender to be the Portal - a stranger squats the one-shot bind",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        if (sender != portal) revert NotPortal();",
-    "        sender;"
-   ]
-  ],
-  "mustFail": [
-   "test_K2_aStrangerCannotBindAFRESHHookEitherBecauseTheSenderMustBeThePortal"
-  ],
-  "mustPass": [
-   "test_K5_theHookCannotBeBoundTwice"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MH4",
-  "contract": "HookedPoolIdTest",
-  "matchTest": "test_K1|test_K5|test_K4",
-  "why": "the one-shot bind removed - the hook would re-bind to any later pool. NOTE: K1 is NOT in mustFail, because a stranger's pool is refused by the sender check (MH3's guard) before it ever reaches this one.",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        if (poolId != bytes32(0)) revert AlreadyBound();",
-    "        // one-shot removed"
-   ]
-  ],
-  "mustFail": [
-   "test_K5_theHookCannotBeBoundTwice"
-  ],
-  "mustPass": [
-   "test_K4_bothCallbacksRefuseANonPoolManagerCaller"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MH5",
-  "contract": "HookedPermissionsTest",
-  "matchTest": "test_P1|test_P2",
-  "why": "COMPOUND: the hook's own address assertion AND the Portal's mask re-check both removed",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        if ((uint160(address(this)) & ArgusV4HookFlags.ALL_MASK) != ArgusV4HookFlags.REQUIRED) {\n            revert HookAddressNotValid(address(this));\n        }",
-    "        // address assertion removed"
-   ],
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        uint160 mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;\n        if (mask != ArgusV4HookFlags.REQUIRED) revert HookSaltInvalid(hook, mask);",
-    "        // mask re-check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_P1_theHookRefusesToExistAtAnUnminedAddress"
-  ],
-  "mustPass": [
-   "test_P2_bothPermittedCallbacksAreREALLYCALLEDByThePoolManager"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MH6",
-  "contract": "HookedFeeCurrencyTest",
-  "matchTest": "test_F1|test_F3|test_F5",
-  "why": "the unspecified-leg selection INVERTED. Killed by v4's OWN settlement (CurrencyNotSettled 0x5212cba1), not by the currency assertion - recorded as such rather than claimed as a test win.",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        bool specifiedIsCurrency0 = (params.amountSpecified < 0) == params.zeroForOne;",
-    "        bool specifiedIsCurrency0 = (params.amountSpecified < 0) != params.zeroForOne;"
-   ]
-  ],
-  "mustFail": [
-   "test_F1_exactIn_buy_feeLandsInTheTOKEN",
-   "test_F3_exactOut_buy_feeLandsInTheQUOTE"
-  ],
-  "mustPass": [
-   "test_F5_control_atZeroTaxNothingLandsInEitherLeg"
-  ],
-  "mustSay": [
-   "custom error 0x5212cba1"
-  ]
- },
- {
-  "id": "MH7",
-  "contract": "HookedFeeMathTest",
-  "matchTest": "test_G3|test_G2",
-  "why": "the fee rounds UP instead of down - against the trader",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        fee = (magnitude * uint256(taxBps)) / BPS;",
-    "        fee = (magnitude * uint256(taxBps) + BPS - 1) / BPS;"
-   ]
-  ],
-  "mustFail": [
-   "test_G3_theFeeIsTruncatedDownNotUp"
-  ],
-  "mustPass": [
-   "test_G2_theMaximumTotalIsTenPercent"
-  ],
-  "mustSay": [
-   "the fee is not floor",
-   "the fee rounded UP"
-  ]
- },
- {
-  "id": "MH8",
-  "contract": "HookedLaunchTest",
-  "matchTest": "test_L2|test_L1_launch_tokenIsCurrency0",
-  "why": "the take is sent to the hook instead of the splitter - the fee never reaches the buckets",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, fee);",
-    "        IV4PoolManagerTake(poolManager).take(unspecCurrency, address(this), fee);"
-   ]
-  ],
-  "mustFail": [
-   "test_L2_aRealSwapPaysTheTaxToTheSplitter"
-  ],
-  "mustPass": [
-   "test_L1_launch_tokenIsCurrency0"
-  ],
-  "mustSay": [
-   "no tax reached the splitter"
-  ]
- },
- {
-  "id": "ML1",
-  "contract": "HookedLockerBindTest",
-  "matchTest": "",
-  "why": "the locker's hook-permission mask check removed - a liquidity-permissioned hook could be bound and would brick the harvest",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "        if (mask != ArgusV4HookFlags.REQUIRED) revert HookPermissionsRejected(mask);",
-    "        mask;"
-   ]
-  ],
-  "mustFail": [
-   "test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead"
-  ],
-  "mustPass": [
-   "test_B1_theHappyPathBinds",
-   "test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused"
-  ],
-  "mustSay": []
- },
- {
-  "id": "ML2",
-  "contract": "HookedLockerBindTest",
-  "matchTest": "",
-  "why": "the WrongHook check removed - the locker would bind a position behind any hook, or none",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "        if (key.hooks != want) revert WrongHook(key.hooks, want);",
-    "        // hook identity check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused",
-   "test_B5_anUNHOOKEDPositionIsRefused"
-  ],
-  "mustPass": [
-   "test_B1_theHappyPathBinds",
-   "test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead"
-  ],
-  "mustSay": []
- },
- {
-  "id": "ML3",
-  "contract": "HookedLockerBindTest",
-  "matchTest": "",
-  "why": "the empty-position check removed - a lock over nothing would be publishable",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "        if (posm.getPositionLiquidity(tokenId) == 0) revert PositionHasNoLiquidity();",
-    "        // empty check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_B8_anEMPTYPositionIsRefused"
-  ],
-  "mustPass": [
-   "test_B1_theHappyPathBinds"
-  ],
-  "mustSay": []
- },
- {
-  "id": "ML4",
-  "contract": "HookedLockerBindTest",
-  "matchTest": "",
-  "why": "the pair check removed - the locker would bind a pool of two unrelated assets",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "        bool quoteIs0 = key.currency0 == quote;\n        if (quoteIs0) {\n            if (key.currency1 != token_) revert PairMismatch();\n        } else if (key.currency0 != token_ || key.currency1 != quote) {\n            revert PairMismatch();\n        }",
-    "        bool quoteIs0 = key.currency0 == quote;"
-   ]
-  ],
-  "mustFail": [
-   "test_B7_aPairThatIsNotTokenAndQuoteIsRefused_bothOrders"
-  ],
-  "mustPass": [
-   "test_B1_theHappyPathBinds"
-  ],
-  "mustSay": []
- },
- {
-  "id": "ML5",
-  "contract": "HookedDistributionTest",
-  "matchTest": "test_D7|test_D6",
-  "why": "the locker keeps the harvest instead of forwarding it - the LP-fee stream never reaches the split",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "        emit FeesCollected(msg.sender, amount0, amount1);\n\n        _forward();",
-    "        emit FeesCollected(msg.sender, amount0, amount1);"
-   ]
-  ],
-  "mustFail": [
-   "test_D7_theLpFeeStreamTravelsTheSameSplit"
-  ],
-  "mustPass": [
-   "test_D6_anIdleCrankSucceedsAndMovesNothing"
-  ],
-  "mustSay": [
-   "the locker did not forward",
-   "the locker kept"
-  ]
- },
- {
-  "id": "MS1",
-  "contract": "HookedReentrancyTest",
-  "matchTest": "test_X1|test_X4",
-  "why": "the splitter's unlockCallback caller check removed",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (msg.sender != poolManager) revert NotPoolManager();\n        if (!_unlocking) revert NotUnlocking();",
-    "        if (!_unlocking) revert NotUnlocking();"
-   ]
-  ],
-  "mustFail": [
-   "test_X1_theSplittersUnlockCallbackRefusesAStranger"
-  ],
-  "mustPass": [
-   "test_X4_collectAndDistributeAreBothGuarded"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MS2",
-  "contract": "HookedReentrancyTest",
-  "matchTest": "test_X2|test_X1",
-  "why": "the second lock removed - the callback is reachable outside the splitter's own unlock",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (!_unlocking) revert NotUnlocking();",
-    "        // second lock removed"
-   ]
-  ],
-  "mustFail": [
-   "test_X2_theSplittersUnlockCallbackRefusesEvenThePoolManagerOutsideItsOwnUnlock"
-  ],
-  "mustPass": [
-   "test_X1_theSplittersUnlockCallbackRefusesAStranger"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MS3",
-  "contract": "HookedSplitTest",
-  "matchTest": "",
-  "why": "the remainder bucket computed by multiplication instead of by subtraction - the shares stop conserving",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        rest = pot - named - dividend;",
-    "        rest = (pot * (wTotal - wNamed - wDividend)) / wTotal;"
-   ]
-  ],
-  "mustFail": [
-   "testFuzz_R2_theThreeSharesAlwaysSumToThePotEXACTLY"
-  ],
-  "mustPass": [
-   "test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants"
-  ],
-  "mustSay": [
-   "the shares lost or created value"
-  ]
- },
- {
-  "id": "MS4",
-  "contract": "HookedDistributionTest",
-  "matchTest": "test_D1|test_D6",
-  "why": "the treasury cut deleted from the netting - and CONSERVATION STILL HOLDS everywhere else, which is why the share fuzz alone is not enough",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;\n        tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;\n    }",
-    "        qn = c.quote6;\n        tn = c.token18;\n        t;\n    }"
-   ]
-  ],
-  "mustFail": [
-   "test_D1_theTreasuryTakesTenPercentInKindAndTheCreatorIsPaidInQuote"
-  ],
-  "mustPass": [
-   "test_D6_anIdleCrankSucceedsAndMovesNothing"
-  ],
-  "mustSay": [
-   "the treasury did not take exactly 10%"
-  ]
- },
- {
-  "id": "MS5",
-  "contract": "HookedCustodyTest",
-  "matchTest": "test_W6|test_W5",
-  "why": "distribute splits the BALANCE instead of the balance minus what is already owed - a second crank re-pays parked money",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        c.quote6 = IERC20(quoteAsset).balanceOf(address(this)) - accountedQuote6;\n        c.token18 = IERC20(token).balanceOf(address(this)) - accountedToken18;",
-    "        c.quote6 = IERC20(quoteAsset).balanceOf(address(this));\n        c.token18 = IERC20(token).balanceOf(address(this));"
-   ]
-  ],
-  "mustFail": [
-   "test_W6_aSecondCrankDoesNotRepaySomebodyElsesParkedMoney"
-  ],
-  "mustPass": [
-   "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
-  ],
-  "mustSay": [
-   "re-split money that was already owed",
-   "paid twice out of one revenue"
-  ]
- },
- {
-  "id": "MS6",
-  "contract": "HookedDistributionTest",
-  "matchTest": "test_D4|test_D6",
-  "why": "the no-tracker fold deleted - a RewardMode.NONE launch keeps a dividend weight nothing can pay, so the netting is sized against a claimant that does not exist",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "            if (rewardTracker == address(0)) {\n                reason = REASON_NO_REWARD_TRACKER;\n                liq += div;",
-    "            if (false) {\n                reason = REASON_NO_REWARD_TRACKER;\n                liq += div;"
-   ]
-  ],
-  "mustFail": [
-   "test_D4_underRewardModeNoneTheDividendAllocationFoldsAndSaysSo"
-  ],
-  "mustPass": [
-   "test_D6_anIdleCrankSucceedsAndMovesNothing"
-  ],
-  "mustSay": [
-   "folded without disclosing it"
-  ]
- },
- {
-  "id": "MS7",
-  "contract": "HookedSplitTest",
-  "matchTest": "testFuzz_R1|test_R4",
-  "why": "the liquidity bucket's currency split computed by a SECOND truncating multiplication instead of by subtraction - the two weights stop summing to BPS, so every netting swap is sized against less than 100% of the value",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        wToken = burnBps + divTokenBps + (liq - liqQuote);",
-    "        wToken = burnBps + divTokenBps + uint16((uint256(liq) * (ArgusConstants.BPS - qs)) / ArgusConstants.BPS);"
-   ]
-  ],
-  "mustFail": [
-   "testFuzz_R1_theTwoWeightsAlwaysSumToBPS"
-  ],
-  "mustPass": [
-   "test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants"
-  ],
-  "mustSay": [
-   "do not sum to BPS"
-  ]
- },
- {
-  "id": "MS8",
-  "contract": "HookedCustodyTest",
-  "matchTest": "test_W5|test_W4",
-  "why": "claim reads the CREATOR's parked balance rather than the caller's - a stranger drains it",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        amountUsdc6 = claimableQuote6[msg.sender];\n        amount18 = claimableToken18[msg.sender];",
-    "        amountUsdc6 = claimableQuote6[creator];\n        amount18 = claimableToken18[creator];"
-   ]
-  ],
-  "mustFail": [
-   "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
-  ],
-  "mustPass": [
-   "test_W4_onlyThePortalMayBindOrInitialize"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP1",
-  "contract": "HookedDoSTest",
-  "matchTest": "test_Z1|test_Z2",
-  "why": "the Portal's tax ceiling removed - the hook's own ceiling then fails the CREATE2 with a different error",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (p.taxBps > MAX_TAX_BPS) revert TaxTooHigh();",
-    "        // ceiling removed"
-   ]
-  ],
-  "mustFail": [
-   "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
-  ],
-  "mustPass": [
-   "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP2",
-  "contract": "HookedDoSTest",
-  "matchTest": "test_Z2|test_Z1",
-  "why": "COMPOUND: the allocation-sum check removed at BOTH the Portal and the splitter - a single removal is invisible because the two errors share a selector",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (\n            uint256(p.creatorBps) + p.burnBps + p.dividendBps + p.liquidityBps != ArgusConstants.BPS\n        ) revert InvalidAllocation();",
-    "        // allocation check removed"
-   ],
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (\n            uint256(cfg.allocation[0]) + cfg.allocation[1] + cfg.allocation[2] + cfg.allocation[3]\n                != ArgusConstants.BPS\n        ) revert InvalidAllocation();",
-    "        // allocation check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
-  ],
-  "mustPass": [
-   "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MH9",
-  "contract": "HookedFeeMathTest",
-  "matchTest": "test_G3|test_G2",
-  "why": "the fee sized off the SPECIFIED leg instead of the unspecified one - a settleable wrong AMOUNT, which is the defect class the currency tests cannot see",
-  "edits": [
-   [
-    "src/ArgusV4TaxHook.sol",
-    "        int128 unspecAmount = specifiedIsCurrency0 ? _amount1(delta) : _amount0(delta);",
-    "        int128 unspecAmount = specifiedIsCurrency0 ? _amount0(delta) : _amount1(delta);"
-   ]
-  ],
-  "mustFail": [
-   "test_G3_theFeeIsTruncatedDownNotUp"
-  ],
-  "mustPass": [
-   "test_G2_theMaximumTotalIsTenPercent"
-  ],
-  "mustSay": [
-   "the fee is not floor"
-  ]
- },
- {
-  "id": "ML6",
-  "contract": "HookedLiquidityBucketTest",
-  "matchTest": "test_Q1|test_Q4",
-  "why": "🔴 THE ADD-ONLY ASSERTION. The locker's action byte flipped from INCREASE_LIQUIDITY to DECREASE_LIQUIDITY - the exact thing the client's ruling has to be safe against. The position must not shrink, and the run-time check is what catches it rather than a reading of the constant.",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "                ACTION_INCREASE_LIQUIDITY, ACTION_CLOSE_CURRENCY, ACTION_CLOSE_CURRENCY",
-    "                ACTION_DECREASE_LIQUIDITY, ACTION_CLOSE_CURRENCY, ACTION_CLOSE_CURRENCY"
-   ]
-  ],
-  "mustFail": [
-   "test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition"
-  ],
-  "mustPass": [
-   "test_Q4_anUnusedPrincipalResidueIsParkedAndRetried"
-  ],
-  "mustSay": [
-   "the liquidity bucket did not become principal"
-  ]
- },
- {
-  "id": "ML7",
-  "contract": "HookedCustodyTest",
-  "matchTest": "test_W1|test_W7",
-  "why": "the locker's splitter-only check on addLiquidity removed - ANY address could push principal into the locked position and be told what it consumed",
-  "edits": [
-   [
-    "src/ArgusV4HookedLocker.sol",
-    "        if (msg.sender != splitter) revert NotSplitter();",
-    "        if (false) revert NotSplitter();"
-   ]
-  ],
-  "mustFail": [
-   "test_W7_theAddOnlyEntryPointIsSplitterOnly"
-  ],
-  "mustPass": [
-   "test_W1_theLockersExternalSurfaceIsExactlyThirteenFunctions"
-  ],
-  "mustSay": [
-   "refused for the wrong reason",
-   "a stranger added principal"
-  ]
- },
- {
-  "id": "MS9",
-  "contract": "HookedNettingTest",
-  "matchTest": "test_V7_theSwapCapBinds|test_V3",
-  "why": "🔴 THE SANDWICH CAP REMOVED. The netting swap becomes unbounded relative to pool depth, which is the F-1 class the client named: a protocol swap of a size an observer can compute, triggered by a permissionless entry point.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (wantPpm <= remaining) {",
-    "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (true) {"
-   ]
-  ],
-  "mustFail": [
-   "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
-  ],
-  "mustPass": [
-   "test_V3_oneCrankMakesAtMostOneNettingSwap"
-  ],
-  "mustSay": [
-   "the cap did not bind"
-  ]
- },
- {
-  "id": "MS10",
-  "contract": "HookedNettingTest",
-  "matchTest": "test_V8|test_V3",
-  "why": "the cap scales ONE leg instead of both - the two pots are skewed against each other by an amount nothing bounds, and every bucket's proportion silently moves",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        uint256 keepToken = Math.mulDiv(c.token18, allowed, amountIn);",
-    "        uint256 keepToken = c.token18;"
-   ]
-  ],
-  "mustFail": [
-   "test_V8_aCappedCrankScalesBothLegsByTheSameFactor"
-  ],
-  "mustPass": [
-   "test_V3_oneCrankMakesAtMostOneNettingSwap"
-  ],
-  "mustSay": [
-   "scaled the two legs by different factors"
-  ]
- },
- {
-  "id": "MS11",
-  "contract": "HookedNettingTest",
-  "matchTest": "test_V1|test_V5",
-  "why": "the netting swap's DIRECTION inverted in the unlock callback - the crank tries to spend a currency it does not hold, so the swap reverts and the crank pays out un-netted",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        bool zeroForOne = sellingToken ? !quoteIsToken0 : quoteIsToken0;",
-    "        bool zeroForOne = sellingToken ? quoteIsToken0 : !quoteIsToken0;"
-   ]
-  ],
-  "mustFail": [
-   "test_V1_aCreatorHeavyLaunchSellsAndThePayoutIsAllQuote"
-  ],
-  "mustPass": [
-   "test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber"
-  ],
-  "mustSay": [
-   "no netting swap happened on a 100% creator launch"
-  ]
- },
- {
-  "id": "MS12",
-  "contract": "HookedNettingTest",
-  "matchTest": "test_V6|test_V5",
-  "why": "🔴 THE SWAP'S OUTPUT READ FROM THE DELTA INSTEAD OF FROM THE BALANCE. v4 returns a delta already reduced by this launch's own hook, so the netting would silently lose taxBps of itself every crank - and at taxBps = 0 it would look perfect.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "            abi.encode(sellingToken, amountIn, sqrtPriceX96)\n        ) {",
-    "            abi.encode(sellingToken, amountIn, sqrtPriceX96)\n        ) returns (bytes memory mret) {"
-   ],
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "            got = outAfter >= outBefore ? outAfter - outBefore : 0;",
-    "            outAfter; outBefore;\n            int256 md = abi.decode(mret, (int256));\n            got = uint256(uint128(_amount0(md) > 0 ? _amount0(md) : _amount1(md)));"
-   ]
-  ],
-  "mustFail": [
-   "test_V6_theNettingSwapIsTaxNeutralAtThisAddress"
-  ],
-  "mustPass": [
-   "test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber"
-  ],
-  "mustSay": [
-   "lost the tax instead of receiving it back"
-  ]
- },
- {
-  "id": "MS13",
-  "contract": "HookedLiquidityBucketTest",
-  "matchTest": "test_Q4|test_Q1",
-  "why": "🔴 THE PRINCIPAL RESIDUE RE-SPLIT INSTEAD OF PARKED. This is the defect the whole rework removes, reintroduced: value that entered the liquidity bucket re-enters the revenue stream, is taxed a second time, and the effective treasury cut drifts with the allocation.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "    function _park(uint256 quote6, uint256 token18) private {\n        if (quote6 == 0 && token18 == 0) return;",
-    "    function _park(uint256 quote6, uint256 token18) private {\n        if (true) return;"
-   ]
-  ],
-  "mustFail": [
-   "test_Q4_anUnusedPrincipalResidueIsParkedAndRetried"
-  ],
-  "mustPass": [
-   "test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition"
-  ],
-  "mustSay": [
-   "the residue was not parked"
-  ]
- },
- {
-  "id": "MR1",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R1_aFailedNettingTakesNothing|test_R4_theMultiBlock",
-  "why": "🔴 F-1 REOPENED. A failed netting swap pays out anyway - the treasury takes its in-kind 10% of arrivals for a distribution that did not happen, which is the bleed the audit measured at 91.99% of the token leg in 24 blocks.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "                emit NettingSwapFailed(selling, amountIn);\n                c.carriedQuote6 += c.quote6;\n                c.carriedToken18 += c.token18;\n                c.quote6 = 0;\n                c.token18 = 0;\n                return;",
-    "                emit NettingSwapFailed(selling, amountIn);"
-   ]
-  ],
-  "mustFail": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustPass": [
-   "test_R4_theMultiBlockCampaignLosesAtTwiceTheOldCrossover"
-  ],
-  "mustSay": [
-   "the treasury was paid by a failed crank"
-  ]
- },
- {
-  "id": "MR2",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R1_aFailedNettingTakesNothing|test_R5_zeroInRange",
-  "why": "🔴 F-1's DENIAL REOPENED. The swap budget is committed BEFORE the swap instead of after it returns, so a crank that is about to fail still burns the block - which is what made the audit's jam a complete denial rather than a race.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        uint256 spent;\n        uint256 got;\n        if (amountIn != 0) {\n            bool ok;",
-    "        uint256 spent;\n        uint256 got;\n        if (amountIn != 0) {\n            _commitCap(c);\n            bool ok;"
-   ]
-  ],
-  "mustFail": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustPass": [
-   "test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt"
-  ],
-  "mustSay": [
-   "a failed crank spent the swap budget"
-  ]
- },
- {
-  "id": "MR3",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R2_anUnclaimedLegIsNeverTaxedTwice|test_R1_aFailedNettingTakesNothing",
-  "why": "🔴 F-1's SECOND HALF REOPENED. An unclaimed leg is taxed on arrival again, so a pot `_shares` returns zeros for is created, stranded and re-taxed every crank - the geometric bleed at dust scale.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (c.wToken == 0) {\n            _carryLeg(c, t, true, selling ? spent : 0);\n        } else if (c.wQuote == 0) {\n            _carryLeg(c, t, false, selling ? 0 : spent);\n        }",
-    "        c; t; selling; spent;"
-   ]
-  ],
-  "mustFail": [
-   "test_R2_anUnclaimedLegIsNeverTaxedTwice"
-  ],
-  "mustPass": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustSay": [
-   "the treasury took more than 10% of what it sold"
-  ]
- },
- {
-  "id": "MR4",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R2_anUnclaimedLegIsNeverTaxedTwice|test_R1_aFailedNettingTakesNothing",
-  "why": "🔴 THE DRAFT THAT LOOKED RIGHT. The unclaimed-leg carry keyed on the swap DIRECTION rather than on the weight, which is correct whenever a swap is sized and false in the dust regime - a residue worth less than one quote unit is classified as a buy and taxed 10% every crank forever.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (c.wToken == 0) {\n            _carryLeg(c, t, true, selling ? spent : 0);\n        } else if (c.wQuote == 0) {\n            _carryLeg(c, t, false, selling ? 0 : spent);\n        }",
-    "        if (selling ? c.wToken != 0 : c.wQuote != 0) return;\n        _carryLeg(c, t, selling, spent);"
-   ]
-  ],
-  "mustFail": [
-   "test_R2_anUnclaimedLegIsNeverTaxedTwice"
-  ],
-  "mustPass": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustSay": [
-   "the treasury took more than 10% of what it sold"
-  ]
- },
- {
-  "id": "MR5",
-  "contract": "HookedNettingTest",
-  "matchTest": "test_V7_theSwapCapBinds|test_V3",
-  "why": "🔴 F-2 REOPENED. The cumulative window is one block, i.e. the per-block budget the audit showed does not bound the attacker's axis at all - cumulative volume against ONE displacement.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "    uint256 internal constant SWAP_WINDOW_BLOCKS = 8;",
-    "    uint256 internal constant SWAP_WINDOW_BLOCKS = 1;"
-   ]
-  ],
-  "mustFail": [
-   "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
-  ],
-  "mustPass": [
-   "test_V3_oneCrankMakesAtMostOneNettingSwap"
-  ],
-  "mustSay": [
-   "the budget refilled after ONE block"
-  ]
- },
- {
-  "id": "MR6",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R3_cumulativeSwapVolume|test_R1_aFailedNettingTakesNothing",
-  "why": "🔴 THE STRADDLE. The window is anchored on a global grid of `block.number / W` instead of on the first spend, so an attacker collects two full budgets in two adjacent blocks by straddling the boundary.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        uint256 used = block.number - _swapBlock < SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;",
-    "        uint256 used = block.number / SWAP_WINDOW_BLOCKS == uint256(_swapBlock) / SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;"
-   ],
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) {\n            // A new window, anchored HERE - on the spend, not on a block grid.\n            _swapBlock = uint64(block.number);\n            _swapPpmUsed = want;\n            return;\n        }",
-    "        if (block.number / SWAP_WINDOW_BLOCKS != uint256(_swapBlock) / SWAP_WINDOW_BLOCKS) {\n            _swapBlock = uint64(block.number);\n            _swapPpmUsed = want;\n            return;\n        }"
-   ]
-  ],
-  "mustFail": [
-   "test_R3_cumulativeSwapVolumeIsBoundedPerWindowNotPerBlock"
-  ],
-  "mustPass": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustSay": [
-   "cumulative volume exceeded one cap per window"
-  ]
- },
- {
-  "id": "MR7",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R5_zeroInRange|test_R1_aFailedNettingTakesNothing",
-  "why": "🔴 F-6 REOPENED. With no in-range liquidity the cap has no denominator, and the swap runs UNCAPPED instead of being refused - so 'the manipulation bound is SWAP_CAP_PPM and nothing else' carries an unstated precondition again.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (c.liquidity == 0) return (true, 0);",
-    "        if (c.liquidity == 0) return (false, amountIn);"
-   ],
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        if (depth == 0) return (true, 0);",
-    "        if (depth == 0) return (false, amountIn);"
-   ]
-  ],
-  "mustFail": [
-   "test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt"
-  ],
-  "mustPass": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustSay": [
-   "an UNCAPPED netting swap ran"
-  ]
- },
- {
-  "id": "MR8",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R6_aLockerThatOverReports|test_R1_aFailedNettingTakesNothing",
-  "why": "🔴 F-8 REOPENED. The locker's REPORTED residue is parked instead of the measured consumption, so a locker that over-reports makes the splitter account for money it does not hold - and `accounted > balance` underflows `distribute()`'s first line permanently.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "            uint128 added, uint256, uint256\n        ) {",
-    "            uint128 added, uint256 rq, uint256 rt\n        ) {"
-   ],
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "                uint256 qAfter = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 tAfter = IERC20(token).balanceOf(address(this));\n                qUsed = qBefore > qAfter ? qBefore - qAfter : 0;\n                tUsed = tBefore > tAfter ? tBefore - tAfter : 0;\n                if (qUsed > quote6) qUsed = quote6;\n                if (tUsed > token18) tUsed = token18;",
-    "                qBefore; tBefore;\n                if (rq > quote6) rq = quote6;\n                if (rt > token18) rt = token18;\n                qUsed = quote6 - rq;\n                tUsed = token18 - rt;"
-   ]
-  ],
-  "mustFail": [
-   "test_R6_aLockerThatOverReportsItsResidueCannotBreakSolvency"
-  ],
-  "mustPass": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustSay": [
-   "INSOLVENT"
-  ]
- },
- {
-  "id": "MR9",
-  "contract": "ReworkSplitter2Test",
-  "matchTest": "test_R7_aRevertingTrackerSync|test_R1_aFailedNettingTakesNothing",
-  "why": "🔴 F-9 REOPENED. `DividendFunded` is emitted from the catch branch again, telling every indexer the accumulator moved when `syncDeposit` reverted and it did not.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "            emit DividendDeliveredUnsynced(asset, amount);\n            return true;",
-    "            emit DividendFunded(asset, amount);\n            return true;"
-   ]
-  ],
-  "mustFail": [
-   "test_R7_aRevertingTrackerSyncIsNotReportedAsFunded"
-  ],
-  "mustPass": [
-   "test_R1_aFailedNettingTakesNothingAtAll"
-  ],
-  "mustSay": [
-   "the unsynced delivery was not disclosed"
-  ]
- },
- {
-  "id": "MR10",
-  "contract": "HookedNettingTest",
-  "matchTest": "test_V4_aHardPriceMove|test_V3",
-  "why": "🔴 THE WEIGHT ERROR `test_V4` COULD NOT SEE BEFORE. The creator's numerator is inflated in `_allocate`, which the old degenerate `[5000,5000,0,0]` version could not detect at all because its assertion reduced to `pot*w/w == pot`.",
-  "edits": [
-   [
-    "src/ArgusV4HookedSplitter.sol",
-    "        (forNamed, forDividend, liqQuote6) =\n            _shares(c.potQuote6, creatorBps, c.divQuoteBps, c.wQuote);",
-    "        (forNamed, forDividend, liqQuote6) =\n            _shares(c.potQuote6, creatorBps + 100, c.divQuoteBps, c.wQuote);"
-   ]
-  ],
-  "mustFail": [
-   "test_V4_aHardPriceMoveBeforeACrankDoesNotMisallocate"
-  ],
-  "mustPass": [
-   "test_V3_oneCrankMakesAtMostOneNettingSwap"
-  ],
-  "mustSay": [
-   "creator is not exactly 2x the dividend"
-  ]
- },
- {
-  "id": "MP3",
-  "contract": "AuditHookedPortalSilenceTest",
-  "matchTest": "test_F2|test_F3",
-  "why": "F-2: the treasuryBps bound reverted to the pre-remediation `<= BPS` - 0 and 10000 both become legal and permanent again",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();",
-    "        if (treasuryBps_ > ArgusConstants.BPS) revert InvalidConfig();"
-   ]
-  ],
-  "mustFail": [
-   "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
-   "test_F2b_treasuryBpsTenThousandIsRefusedAtConstruction",
-   "test_F2c_theBoundIsExactlyOneToThreeThousand"
-  ],
-  "mustPass": [
-   "test_F3_aWrongQuoteAssetIsRefusedAtConstruction"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP4",
-  "contract": "AuditHookedPortalSilenceTest",
-  "matchTest": "test_F3|test_F2",
-  "why": "F-3: the quote-asset pin removed - a whole line stood up against a wrong asset, internally consistent, deploys and launches at an identical tick. NOTE: only F3d can see this. F3 and F3b build tokenImpl on USDC, so the tokenImpl cross-check catches them and the two checks share the InvalidConfig selector - MP2's class.",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (quoteAsset_ != ArgusUnits.USDC) revert InvalidConfig();",
-    "        // quote pin removed"
-   ]
-  ],
-  "mustFail": [
-   "test_F3d_aConsistentlyMiswiredLineIsRefusedByThePinAlone"
-  ],
-  "mustPass": [
-   "test_F3_control_theCorrectQuoteConstructsAndLaunches"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP5",
-  "contract": "AuditHookedPortalSilenceTest",
-  "matchTest": "test_F3c|test_F3_control",
-  "why": "F-3, second half: the tokenImpl quote cross-check removed - a token implementation built on a different quote is accepted while the Portal names USDC",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (IArgusV4LaunchTokenView(tokenImpl_).quoteAsset() != quoteAsset_) revert InvalidConfig();",
-    "        // tokenImpl cross-check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_F3c_aTokenImplOnADifferentQuoteIsRefused"
-  ],
-  "mustPass": [
-   "test_F3_control_theCorrectQuoteConstructsAndLaunches"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP6",
-  "contract": "AuditHookedPortalImplTest",
-  "matchTest": "test_F5",
-  "why": "F-5: the three code.length checks removed - a codeless lockerImpl produces a green launch whose entire locked supply is permanently unreachable",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (\n            tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0\n                || splitterImpl_.code.length == 0\n        ) revert InvalidConfig();",
-    "        // code checks removed"
-   ]
-  ],
-  "mustFail": [
-   "test_F5_aCodelessLockerImplIsRefusedAtConstruction",
-   "test_F5b_aCodelessSplitterImplIsRefusedAtConstruction"
-  ],
-  "mustPass": [
-   "test_F5_control_allThreeRealImplsConstructAndLaunch"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP7",
-  "contract": "AuditHookedPortalDividendTest",
-  "matchTest": "test_F1",
-  "why": "F-1: the dividend/tracker refusal removed - a launch again sells a dividendBps it can prove unpayable and FeeConfigured again advertises it forever",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps != 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)\n        ) revert DividendWithoutRewardTracker();",
-    "        // dividend refusal removed"
-   ]
-  ],
-  "mustFail": [
-   "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused",
-   "test_F1c_theRefusalStartsAtOneBasisPointOfDividend"
-  ],
-  "mustPass": [
-   "test_F1_control_theSameLaunchWithoutADividendSucceeds"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP8",
-  "contract": "AuditHookedPortalGrindTest",
-  "matchTest": "test_F4",
-  "why": "F-4: the splitter pre-check removed - a repeated salt goes back to OpenZeppelin's FailedDeployment instead of the Portal's own named error",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();",
-    "        // splitter pre-check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_F4_secondLaunchOnTheSameSaltIsRefusedWithThePortalsOwnError"
-  ],
-  "mustPass": [
-   "test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP9",
-  "contract": "AuditHookedPortalGrindTest",
-  "matchTest": "test_F4b|test_F4c|test_F4_control",
-  "why": "F-4: the grind's occupancy refusal turned back into the old skip - predictToken again names an address no launch could produce. BOTH view tests must go red: F4c asserts the view and the launch AGREE, which is the property the skip breaks.",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (predicted.code.length != 0) revert LaunchGriefed();",
-    "        if (predicted.code.length != 0) { salt = bytes32(uint256(salt) + 1); predicted = Clones.predictDeterministicAddress(tokenImpl, salt, address(this)); }"
-   ]
-  ],
-  "mustFail": [
-   "test_F4b_theViewRefusesAConsumedSaltInsteadOfSkippingPastIt",
-   "test_F4c_theViewAndTheLaunchAgreeOnConsumedAndFreshSalts"
-  ],
-  "mustPass": [
-   "test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP10",
-  "contract": "AuditHookedPortalRefusalReachTest",
-  "matchTest": "test_H1|test_H0",
-  "why": "F-10: the position-delivery check removed - nothing would notice a position that never reached the locker",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (positionManager.ownerOf(b.positionId) != b.locker) revert PositionNotDelivered();",
-    "        // delivery check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_H1_positionNotDelivered"
-  ],
-  "mustPass": [
-   "test_H0_control_theRealPositionPassesEveryCheck"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP11",
-  "contract": "AuditHookedPortalRefusalReachTest",
-  "matchTest": "test_H2|test_H0",
-  "why": "F-10, THE ONE THAT MATTERS MOST: the full-key check removed - the only assertion anywhere that the position landed behind THIS launch's hook",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (keccak256(abi.encode(got)) != poolIdFor(b.token, b.hook)) revert PositionPoolMismatch();",
-    "        got;"
-   ]
-  ],
-  "mustFail": [
-   "test_H2_positionPoolMismatchFiresOnAWrongHook",
-   "test_H2b_positionPoolMismatchFiresOnAWrongToken"
-  ],
-  "mustPass": [
-   "test_H0_control_theRealPositionPassesEveryCheck"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP12",
-  "contract": "AuditHookedPortalRefusalReachTest",
-  "matchTest": "test_H4|test_H0",
-  "why": "F-10: the liquidity check removed - the only check on a QUANTITY rather than an identity",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (positionManager.getPositionLiquidity(b.positionId) != b.liquidity) {\n            revert PositionLiquidityMismatch();\n        }",
-    "        // liquidity check removed"
-   ]
-  ],
-  "mustFail": [
-   "test_H4_positionLiquidityMismatch"
-  ],
-  "mustPass": [
-   "test_H0_control_theRealPositionPassesEveryCheck"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP13",
-  "contract": "HookedMathParityTest",
-  "matchTest": "testFuzz_M4b|test_M3",
-  "why": "F-7: the Q128 shift perturbed in the HOOKED Portal only - the exact class the seventeen restored comment lines warn about (Q128 vs Q192, and `mulDiv` never a raw shift), against the fuzz that now covers the third copied function. NOTE: a +1 perturbation of sqrtPriceX96 does NOT move the tick, so this differential's resolution is ONE TICK - measured, and stated in the remediation report.",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 32;",
-    "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 31;"
-   ]
-  ],
-  "mustFail": [
-   "testFuzz_M4b_bothPortalsPriceEverySupplyAndFdvIdentically"
-  ],
-  "mustPass": [
-   "test_M3_control_theComparisonCanSeeADifference"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP14",
-  "contract": "AuditHookedPortalSilenceTest",
-  "matchTest": "test_F2c|test_F2_treasuryBpsZero|test_F2d",
-  "why": "F-2: the WIDENED treasuryBps ceiling moved off 3000. MP3 removes the bound entirely; this one keeps a bound and moves it, which is the failure a widening actually risks - the constructor still refuses something, so it still looks like a guard, while a value above the operator's stated maximum has become legal and permanent.",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();",
-    "        if (treasuryBps_ == 0 || treasuryBps_ > 4_000) revert InvalidConfig();"
-   ]
-  ],
-  "mustFail": [
-   "test_F2c_theBoundIsExactlyOneToThreeThousand"
-  ],
-  "mustPass": [
-   "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
-   "test_F2d_aThirtyPercentPortalCarriesThirtyPercentToTheSplitterAndPays"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP15",
-  "contract": "AuditHookedPortalDividendTest",
-  "matchTest": "test_F11|test_F1_dividendBps",
-  "why": "F-11: the mirror refusal removed - a launch again clones a reward tracker it has already allocated nothing, stranding it permanently and putting two setShare calls into every transfer of the token to sync a stream that is never funded",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert RewardTrackerWithoutDividend();",
-    "        // mirror refusal removed"
-   ]
-  ],
-  "mustFail": [
-   "test_F11_dividendZeroAgainstAClonedTrackerIsRefused",
-   "test_F11b_theSameRefusalOnAFirstLaunchWithNoPriorLaunch"
-  ],
-  "mustPass": [
-   "test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches",
-   "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP16",
-  "contract": "HookedDistributionTest",
-  "matchTest": "test_D3",
-  "why": "F-11 from the distribution suite, and it is what keeps test_D3_control's move to a harness splitter honest: without the guard test_D3b goes red because the Portal really would build that launch again, while test_D3_control stays green because it no longer depends on the Portal at all",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert RewardTrackerWithoutDividend();",
-    "        // mirror refusal removed"
-   ]
-  ],
-  "mustFail": [
-   "test_D3b_thePortalRefusesTheLaunchD3ControlUsedToMake"
-  ],
-  "mustPass": [
-   "test_D3_control_atZeroDividendAllocationTheTrackerIsNeverFunded"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP17",
-  "contract": "AuditHookedPortalDividendTest",
-  "matchTest": "test_F1_dividendBps|test_F1c|test_F1_control",
-  "why": "F-1/F-11: THE TWO GUARDS SWAP ERRORS. The launch is still refused, still at the right condition, still for the right reason - and it names the OPPOSITE misconfiguration. This is the exact defect the split exists to prevent: a front end that reads the selector and offers `setConfig(NONE)` to a creator whose fix is to WRITE a config. A mutant that removes a guard is caught by anything; this one is only caught by tests that assert WHICH error came back, which is what the split bought.",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        ) revert DividendWithoutRewardTracker();",
-    "        ) revert RewardTrackerWithoutDividend();"
-   ]
-  ],
-  "mustFail": [
-   "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused",
-   "test_F1c_theRefusalStartsAtOneBasisPointOfDividend"
-  ],
-  "mustPass": [
-   "test_F1_control_theSameLaunchWithoutADividendSucceeds"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP18",
-  "contract": "AuditHookedPortalDividendTest|AuditHookedPortalStrandedCostTest",
-  "matchTest": "test_F11|test_V3",
-  "why": "F-11, the mirror of MP17: the mirror guard names the OPPOSITE misconfiguration. It also proves `test_V3` is doing its job - that test asserts the four bytes that come back, and it is the only place in the suite that pins the selector a front end will branch on.",
-  "edits": [
-   [
-    "src/ArgusV4HookedPortal.sol",
-    "        ) revert RewardTrackerWithoutDividend();",
-    "        ) revert DividendWithoutRewardTracker();"
-   ]
-  ],
-  "mustFail": [
-   "test_F11_dividendZeroAgainstAClonedTrackerIsRefused",
-   "test_V3_whatTheRefusalCostsAndWhichSelectorComesBack"
-  ],
-  "mustPass": [
-   "test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches",
-   "test_V3_control_theSameLaunchSucceedsAfterTheRemedy"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP19",
-  "contract": "AuditHookedPortalStrandedCostTest",
-  "matchTest": "test_V1",
-  "why": "THE INSTRUMENT, NOT THE CODE - and it is the defect that actually happened. Cooling is removed from the meter, so `test_V1a` measures a repeat transfer with dirty slots and produces the dirty-slot pair 13,703/4,184 instead of the cooled one. That is the retracted natspec figure, reproduced by breaking the instrument in exactly the way it was originally broken. `test_V1b`, which never cools, must stay green - otherwise the mutant is measuring a broken tree rather than a broken arm.",
-  "edits": [
-   [
-    "test/fork/AuditV4HookedPortal.t.sol",
-    "        if (cooled) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }",
-    "        if (false) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }"
-   ]
-  ],
-  "mustFail": [
-   "test_V1a_theStrandedSurchargeInAStandaloneTransfer"
-  ],
-  "mustPass": [
-   "test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom",
-   "test_V1_control_theDividendSliderNeverReachesTheToken"
-  ],
-  "mustSay": []
- },
- {
-  "id": "MP20",
-  "contract": "AuditHookedPortalStrandedCostTest",
-  "matchTest": "test_V1",
-  "why": "THE OTHER DIRECTION, WITHOUT WHICH MP19 IS HALF A PROOF. Cooling is forced ON, so `test_V1b` - the arm whose whole job is to hold the WRONG shape where a reader can see it - silently becomes a second copy of `test_V1a` and its two ceilings fail. A pair of arms that cannot be told apart is not a pair; this is what makes `cooled` load-bearing in both positions rather than only one.",
-  "edits": [
-   [
-    "test/fork/AuditV4HookedPortal.t.sol",
-    "        if (cooled) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }",
-    "        if (true) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }"
-   ]
-  ],
-  "mustFail": [
-   "test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom"
-  ],
-  "mustPass": [
-   "test_V1a_theStrandedSurchargeInAStandaloneTransfer",
-   "test_V1_control_theDividendSliderNeverReachesTheToken"
-  ],
-  "mustSay": []
- }
+  {
+    "id": "MH1",
+    "contract": "HookedPoolIdTest",
+    "matchTest": "test_K4|test_K5",
+    "why": "the hook's afterSwap caller check removed - any address may drive the callback",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if (msg.sender != poolManager) revert NotPoolManager();\n\n        // 🔴 C-8's CLOSURE",
+        "        if (false) revert NotPoolManager();\n\n        // 🔴 C-8's CLOSURE"
+      ]
+    ],
+    "mustFail": [
+      "test_K4_bothCallbacksRefuseANonPoolManagerCaller"
+    ],
+    "mustPass": [
+      "test_K5_theHookCannotBeBoundTwice"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MH2",
+    "contract": "HookedPoolIdTest",
+    "matchTest": "test_K3|test_K5",
+    "why": "the pool-id check removed - C-8's hostile pool would be served",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if (got != want) revert WrongPool(got, want);",
+        "        got; want;"
+      ]
+    ],
+    "mustFail": [
+      "test_K3_afterSwapRefusesAKeyThatIsNotTheBoundPool"
+    ],
+    "mustPass": [
+      "test_K5_theHookCannotBeBoundTwice"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MH3",
+    "contract": "HookedPoolIdTest",
+    "matchTest": "test_K2|test_K5",
+    "why": "beforeInitialize no longer requires the sender to be the Portal - a stranger squats the one-shot bind",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if (sender != portal) revert NotPortal();",
+        "        sender;"
+      ]
+    ],
+    "mustFail": [
+      "test_K2_aStrangerCannotBindAFRESHHookEitherBecauseTheSenderMustBeThePortal"
+    ],
+    "mustPass": [
+      "test_K5_theHookCannotBeBoundTwice"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MH4",
+    "contract": "HookedPoolIdTest",
+    "matchTest": "test_K1|test_K5|test_K4",
+    "why": "the one-shot bind removed - the hook would re-bind to any later pool. NOTE: K1 is NOT in mustFail, because a stranger's pool is refused by the sender check (MH3's guard) before it ever reaches this one.",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if (poolId != bytes32(0)) revert AlreadyBound();",
+        "        // one-shot removed"
+      ]
+    ],
+    "mustFail": [
+      "test_K5_theHookCannotBeBoundTwice"
+    ],
+    "mustPass": [
+      "test_K4_bothCallbacksRefuseANonPoolManagerCaller"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MH5",
+    "contract": "HookedPermissionsTest",
+    "matchTest": "test_P1|test_P2",
+    "why": "COMPOUND: the hook's own address assertion AND the Portal's mask re-check both removed",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if ((uint160(address(this)) & ArgusV4HookFlags.ALL_MASK) != ArgusV4HookFlags.REQUIRED) {\n            revert HookAddressNotValid(address(this));\n        }",
+        "        // address assertion removed"
+      ],
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        uint160 mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;\n        if (mask != ArgusV4HookFlags.REQUIRED) revert HookSaltInvalid(hook, mask);",
+        "        // mask re-check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_P1_theHookRefusesToExistAtAnUnminedAddress"
+    ],
+    "mustPass": [
+      "test_P2_bothPermittedCallbacksAreREALLYCALLEDByThePoolManager"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MH6",
+    "contract": "HookedFeeCurrencyTest",
+    "matchTest": "test_F1|test_F3|test_F5",
+    "why": "the unspecified-leg selection INVERTED. Killed by v4's OWN settlement (CurrencyNotSettled 0x5212cba1), not by the currency assertion - recorded as such rather than claimed as a test win.",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        bool specifiedIsCurrency0 = (params.amountSpecified < 0) == params.zeroForOne;",
+        "        bool specifiedIsCurrency0 = (params.amountSpecified < 0) != params.zeroForOne;"
+      ]
+    ],
+    "mustFail": [
+      "test_F1_exactIn_buy_feeLandsInTheTOKEN",
+      "test_F3_exactOut_buy_feeLandsInTheQUOTE"
+    ],
+    "mustPass": [
+      "test_F5_control_atZeroTaxNothingLandsInEitherLeg"
+    ],
+    "mustSay": [
+      "custom error 0x5212cba1"
+    ]
+  },
+  {
+    "id": "MH7",
+    "contract": "HookedFeeMathTest",
+    "matchTest": "test_G3|test_G2",
+    "why": "the fee rounds UP instead of down - against the trader",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        fee = (magnitude * rate) / BPS;",
+        "        fee = (magnitude * rate + BPS - 1) / BPS;"
+      ]
+    ],
+    "mustFail": [
+      "test_G3_theFeeIsTruncatedDownNotUp"
+    ],
+    "mustPass": [
+      "test_G2_theMaximumTotalIsTenPercent"
+    ],
+    "mustSay": [
+      "the fee is not floor",
+      "the fee rounded UP"
+    ]
+  },
+  {
+    "id": "MH8",
+    "contract": "HookedLaunchTest",
+    "matchTest": "test_L2|test_L1_launch_tokenIsCurrency0",
+    "why": "the take is sent to the hook instead of the splitter - the fee never reaches the buckets",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        IV4PoolManagerTake(poolManager).take(unspecCurrency, splitter, fee);",
+        "        IV4PoolManagerTake(poolManager).take(unspecCurrency, address(this), fee);"
+      ]
+    ],
+    "mustFail": [
+      "test_L2_aRealSwapPaysTheTaxToTheSplitter"
+    ],
+    "mustPass": [
+      "test_L1_launch_tokenIsCurrency0"
+    ],
+    "mustSay": [
+      "no tax reached the splitter"
+    ]
+  },
+  {
+    "id": "ML1",
+    "contract": "HookedLockerBindTest",
+    "matchTest": "",
+    "why": "the locker's hook-permission mask check removed - a liquidity-permissioned hook could be bound and would brick the harvest",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        if (mask != ArgusV4HookFlags.REQUIRED) revert HookPermissionsRejected(mask);",
+        "        mask;"
+      ]
+    ],
+    "mustFail": [
+      "test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead"
+    ],
+    "mustPass": [
+      "test_B1_theHappyPathBinds",
+      "test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "ML2",
+    "contract": "HookedLockerBindTest",
+    "matchTest": "",
+    "why": "the WrongHook check removed - the locker would bind a position behind any hook, or none",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        if (key.hooks != want) revert WrongHook(key.hooks, want);",
+        "        // hook identity check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_B4_aPositionInAPoolNamingADIFFERENTHookIsRefused",
+      "test_B5_anUNHOOKEDPositionIsRefused"
+    ],
+    "mustPass": [
+      "test_B1_theHappyPathBinds",
+      "test_B3_aHookWithTheWRONGMASKIsRefusedBeforeAnythingElseIsRead"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "ML3",
+    "contract": "HookedLockerBindTest",
+    "matchTest": "",
+    "why": "the empty-position check removed - a lock over nothing would be publishable",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        if (posm.getPositionLiquidity(tokenId) == 0) revert PositionHasNoLiquidity();",
+        "        // empty check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_B8_anEMPTYPositionIsRefused"
+    ],
+    "mustPass": [
+      "test_B1_theHappyPathBinds"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "ML4",
+    "contract": "HookedLockerBindTest",
+    "matchTest": "",
+    "why": "the pair check removed - the locker would bind a pool of two unrelated assets",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        bool quoteIs0 = key.currency0 == quote;\n        if (quoteIs0) {\n            if (key.currency1 != token_) revert PairMismatch();\n        } else if (key.currency0 != token_ || key.currency1 != quote) {\n            revert PairMismatch();\n        }",
+        "        bool quoteIs0 = key.currency0 == quote;"
+      ]
+    ],
+    "mustFail": [
+      "test_B7_aPairThatIsNotTokenAndQuoteIsRefused_bothOrders"
+    ],
+    "mustPass": [
+      "test_B1_theHappyPathBinds"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "ML5",
+    "contract": "HookedDistributionTest",
+    "matchTest": "test_D7|test_D6",
+    "why": "the locker keeps the harvest instead of forwarding it - the LP-fee stream never reaches the split",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        emit FeesCollected(msg.sender, amount0, amount1);\n\n        _forward();",
+        "        emit FeesCollected(msg.sender, amount0, amount1);"
+      ]
+    ],
+    "mustFail": [
+      "test_D7_theLpFeeStreamTravelsTheSameSplit"
+    ],
+    "mustPass": [
+      "test_D6_anIdleCrankSucceedsAndMovesNothing"
+    ],
+    "mustSay": [
+      "the locker did not forward",
+      "the locker kept"
+    ]
+  },
+  {
+    "id": "MS1",
+    "contract": "HookedReentrancyTest",
+    "matchTest": "test_X1|test_X4",
+    "why": "the splitter's unlockCallback caller check removed",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (msg.sender != poolManager) revert NotPoolManager();\n        if (!_unlocking) revert NotUnlocking();",
+        "        if (!_unlocking) revert NotUnlocking();"
+      ]
+    ],
+    "mustFail": [
+      "test_X1_theSplittersUnlockCallbackRefusesAStranger"
+    ],
+    "mustPass": [
+      "test_X4_collectAndDistributeAreBothGuarded"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MS2",
+    "contract": "HookedReentrancyTest",
+    "matchTest": "test_X2|test_X1",
+    "why": "the second lock removed - the callback is reachable outside the splitter's own unlock",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (!_unlocking) revert NotUnlocking();",
+        "        // second lock removed"
+      ]
+    ],
+    "mustFail": [
+      "test_X2_theSplittersUnlockCallbackRefusesEvenThePoolManagerOutsideItsOwnUnlock"
+    ],
+    "mustPass": [
+      "test_X1_theSplittersUnlockCallbackRefusesAStranger"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MS3",
+    "contract": "HookedSplitTest",
+    "matchTest": "",
+    "why": "the remainder bucket computed by multiplication instead of by subtraction - the shares stop conserving",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        rest = pot - named - dividend;",
+        "        rest = (pot * (wTotal - wNamed - wDividend)) / wTotal;"
+      ]
+    ],
+    "mustFail": [
+      "testFuzz_R2_theThreeSharesAlwaysSumToThePotEXACTLY"
+    ],
+    "mustPass": [
+      "test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants"
+    ],
+    "mustSay": [
+      "the shares lost or created value"
+    ]
+  },
+  {
+    "id": "MS4",
+    "contract": "HookedDistributionTest",
+    "matchTest": "test_D1|test_D6",
+    "why": "the treasury cut deleted from the netting - and CONSERVATION STILL HOLDS everywhere else, which is why the share fuzz alone is not enough",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;\n        tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;\n    }",
+        "        qn = c.quote6;\n        tn = c.token18;\n        t;\n    }"
+      ]
+    ],
+    "mustFail": [
+      "test_D1_theTreasuryTakesTenPercentInKindAndTheCreatorIsPaidInQuote"
+    ],
+    "mustPass": [
+      "test_D6_anIdleCrankSucceedsAndMovesNothing"
+    ],
+    "mustSay": [
+      "the treasury did not take exactly 10%"
+    ]
+  },
+  {
+    "id": "MS5",
+    "contract": "HookedCustodyTest",
+    "matchTest": "test_W6|test_W5",
+    "why": "distribute splits the BALANCE instead of the balance minus what is already owed - a second crank re-pays parked money",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        c.quote6 = IERC20(quoteAsset).balanceOf(address(this)) - accountedQuote6;\n        c.token18 = IERC20(token).balanceOf(address(this)) - accountedToken18;",
+        "        c.quote6 = IERC20(quoteAsset).balanceOf(address(this));\n        c.token18 = IERC20(token).balanceOf(address(this));"
+      ]
+    ],
+    "mustFail": [
+      "test_W6_aSecondCrankDoesNotRepaySomebodyElsesParkedMoney"
+    ],
+    "mustPass": [
+      "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+    ],
+    "mustSay": [
+      "re-split money that was already owed",
+      "paid twice out of one revenue"
+    ]
+  },
+  {
+    "id": "MS6",
+    "contract": "HookedDistributionTest",
+    "matchTest": "test_D4|test_D6",
+    "why": "the no-tracker fold deleted - a RewardMode.NONE launch keeps a dividend weight nothing can pay, so the netting is sized against a claimant that does not exist",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            if (rewardTracker == address(0)) {\n                reason = REASON_NO_REWARD_TRACKER;\n                liq += div;",
+        "            if (false) {\n                reason = REASON_NO_REWARD_TRACKER;\n                liq += div;"
+      ]
+    ],
+    "mustFail": [
+      "test_D4_underRewardModeNoneTheDividendAllocationFoldsAndSaysSo"
+    ],
+    "mustPass": [
+      "test_D6_anIdleCrankSucceedsAndMovesNothing"
+    ],
+    "mustSay": [
+      "folded without disclosing it"
+    ]
+  },
+  {
+    "id": "MS7",
+    "contract": "HookedSplitTest",
+    "matchTest": "testFuzz_R1|test_R4",
+    "why": "the liquidity bucket's currency split computed by a SECOND truncating multiplication instead of by subtraction - the two weights stop summing to BPS, so every netting swap is sized against less than 100% of the value",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        wToken = burnBps + divTokenBps + (liq - liqQuote);",
+        "        wToken = burnBps + divTokenBps + uint16((uint256(liq) * (ArgusConstants.BPS - qs)) / ArgusConstants.BPS);"
+      ]
+    ],
+    "mustFail": [
+      "testFuzz_R1_theTwoWeightsAlwaysSumToBPS"
+    ],
+    "mustPass": [
+      "test_R4_aPotIsDividedByTheWeightsOfItsOwnClaimants"
+    ],
+    "mustSay": [
+      "do not sum to BPS"
+    ]
+  },
+  {
+    "id": "MS8",
+    "contract": "HookedCustodyTest",
+    "matchTest": "test_W5|test_W4",
+    "why": "claim reads the CREATOR's parked balance rather than the caller's - a stranger drains it",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        amountUsdc6 = claimableQuote6[msg.sender];\n        amount18 = claimableToken18[msg.sender];",
+        "        amountUsdc6 = claimableQuote6[creator];\n        amount18 = claimableToken18[creator];"
+      ]
+    ],
+    "mustFail": [
+      "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+    ],
+    "mustPass": [
+      "test_W4_onlyThePortalMayBindOrInitialize"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP1",
+    "contract": "HookedDoSTest",
+    "matchTest": "test_Z1|test_Z2",
+    "why": "the Portal's tax ceiling removed - the hook's own ceiling then fails the CREATE2 with a different error",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (p.taxBps > MAX_TAX_BPS) revert TaxTooHigh();",
+        "        // ceiling removed"
+      ]
+    ],
+    "mustFail": [
+      "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
+    ],
+    "mustPass": [
+      "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP2",
+    "contract": "HookedDoSTest",
+    "matchTest": "test_Z2|test_Z1",
+    "why": "COMPOUND: the allocation-sum check removed at BOTH the Portal and the splitter - a single removal is invisible because the two errors share a selector",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (\n            uint256(p.creatorBps) + p.burnBps + p.dividendBps + p.liquidityBps != ArgusConstants.BPS\n        ) revert InvalidAllocation();",
+        "        // allocation check removed"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (\n            uint256(cfg.allocation[0]) + cfg.allocation[1] + cfg.allocation[2] + cfg.allocation[3]\n                != ArgusConstants.BPS\n        ) revert InvalidAllocation();",
+        "        // allocation check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
+    ],
+    "mustPass": [
+      "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MH9",
+    "contract": "HookedFeeMathTest",
+    "matchTest": "test_G3|test_G2",
+    "why": "the fee sized off the SPECIFIED leg instead of the unspecified one - a settleable wrong AMOUNT, which is the defect class the currency tests cannot see",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        int128 unspecAmount = specifiedIsCurrency0 ? _amount1(delta) : _amount0(delta);",
+        "        int128 unspecAmount = specifiedIsCurrency0 ? _amount0(delta) : _amount1(delta);"
+      ]
+    ],
+    "mustFail": [
+      "test_G3_theFeeIsTruncatedDownNotUp"
+    ],
+    "mustPass": [
+      "test_G2_theMaximumTotalIsTenPercent"
+    ],
+    "mustSay": [
+      "the fee is not floor"
+    ]
+  },
+  {
+    "id": "ML6",
+    "contract": "HookedLiquidityBucketTest",
+    "matchTest": "test_Q1|test_Q4",
+    "why": "🔴 THE ADD-ONLY ASSERTION. The locker's action byte flipped from INCREASE_LIQUIDITY to DECREASE_LIQUIDITY - the exact thing the client's ruling has to be safe against. The position must not shrink, and the run-time check is what catches it rather than a reading of the constant.",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "                ACTION_INCREASE_LIQUIDITY, ACTION_CLOSE_CURRENCY, ACTION_CLOSE_CURRENCY",
+        "                ACTION_DECREASE_LIQUIDITY, ACTION_CLOSE_CURRENCY, ACTION_CLOSE_CURRENCY"
+      ]
+    ],
+    "mustFail": [
+      "test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition"
+    ],
+    "mustPass": [
+      "test_Q4_anUnusedPrincipalResidueIsParkedAndRetried"
+    ],
+    "mustSay": [
+      "the liquidity bucket did not become principal"
+    ]
+  },
+  {
+    "id": "ML7",
+    "contract": "HookedCustodyTest",
+    "matchTest": "test_W1|test_W7",
+    "why": "the locker's splitter-only check on addLiquidity removed - ANY address could push principal into the locked position and be told what it consumed",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        if (msg.sender != splitter) revert NotSplitter();",
+        "        if (false) revert NotSplitter();"
+      ]
+    ],
+    "mustFail": [
+      "test_W7_theAddOnlyEntryPointIsSplitterOnly"
+    ],
+    "mustPass": [
+      "test_W1_theLockersExternalSurfaceIsExactlyThirteenFunctions"
+    ],
+    "mustSay": [
+      "refused for the wrong reason",
+      "a stranger added principal"
+    ]
+  },
+  {
+    "id": "MS9",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V7_theSwapCapBinds|test_V3",
+    "why": "🔴 THE SANDWICH CAP REMOVED. The netting swap becomes unbounded relative to pool depth, which is the F-1 class the client named: a protocol swap of a size an observer can compute, triggered by a permissionless entry point.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (wantPpm <= remaining) {",
+        "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (true) {"
+      ]
+    ],
+    "mustFail": [
+      "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
+    ],
+    "mustPass": [
+      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+    ],
+    "mustSay": [
+      "the cap did not bind"
+    ]
+  },
+  {
+    "id": "MS10",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V8|test_V3",
+    "why": "the cap scales ONE leg instead of both - the two pots are skewed against each other by an amount nothing bounds, and every bucket's proportion silently moves",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        uint256 keepToken = Math.mulDiv(c.token18, allowed, amountIn);",
+        "        uint256 keepToken = c.token18;"
+      ]
+    ],
+    "mustFail": [
+      "test_V8_aCappedCrankScalesBothLegsByTheSameFactor"
+    ],
+    "mustPass": [
+      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+    ],
+    "mustSay": [
+      "scaled the two legs by different factors"
+    ]
+  },
+  {
+    "id": "MS11",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V1|test_V5",
+    "why": "the netting swap's DIRECTION inverted in the unlock callback - the crank tries to spend a currency it does not hold, so the swap reverts and the crank pays out un-netted",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        bool zeroForOne = sellingToken ? !quoteIsToken0 : quoteIsToken0;",
+        "        bool zeroForOne = sellingToken ? quoteIsToken0 : !quoteIsToken0;"
+      ]
+    ],
+    "mustFail": [
+      "test_V1_aCreatorHeavyLaunchSellsAndThePayoutIsAllQuote"
+    ],
+    "mustPass": [
+      "test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber"
+    ],
+    "mustSay": [
+      "no netting swap happened on a 100% creator launch"
+    ]
+  },
+  {
+    "id": "MS12",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V6|test_V5",
+    "why": "🔴 THE SWAP'S OUTPUT READ FROM THE DELTA INSTEAD OF FROM THE BALANCE. v4 returns a delta already reduced by this launch's own hook, so the netting would silently lose taxBps of itself every crank - and at taxBps = 0 it would look perfect.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            abi.encode(sellingToken, amountIn, sqrtPriceX96)\n        ) {",
+        "            abi.encode(sellingToken, amountIn, sqrtPriceX96)\n        ) returns (bytes memory mret) {"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            got = outAfter >= outBefore ? outAfter - outBefore : 0;",
+        "            outAfter; outBefore;\n            int256 md = abi.decode(mret, (int256));\n            got = uint256(uint128(_amount0(md) > 0 ? _amount0(md) : _amount1(md)));"
+      ]
+    ],
+    "mustFail": [
+      "test_V6_theNettingSwapIsTaxNeutralAtThisAddress"
+    ],
+    "mustPass": [
+      "test_V5_control_theManipulationReallyDoesMoveTheQUOTEDNumber"
+    ],
+    "mustSay": [
+      "lost the tax instead of receiving it back"
+    ]
+  },
+  {
+    "id": "MS13",
+    "contract": "HookedLiquidityBucketTest",
+    "matchTest": "test_Q4|test_Q1",
+    "why": "🔴 THE PRINCIPAL RESIDUE RE-SPLIT INSTEAD OF PARKED. This is the defect the whole rework removes, reintroduced: value that entered the liquidity bucket re-enters the revenue stream, is taxed a second time, and the effective treasury cut drifts with the allocation.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "    function _park(uint256 quote6, uint256 token18) private {\n        if (quote6 == 0 && token18 == 0) return;",
+        "    function _park(uint256 quote6, uint256 token18) private {\n        if (true) return;"
+      ]
+    ],
+    "mustFail": [
+      "test_Q4_anUnusedPrincipalResidueIsParkedAndRetried"
+    ],
+    "mustPass": [
+      "test_Q1_theLiquidityBucketBecomesPrincipalInTheLockedPosition"
+    ],
+    "mustSay": [
+      "the residue was not parked"
+    ]
+  },
+  {
+    "id": "MR1",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R1_aFailedNettingTakesNothing|test_R4_theMultiBlock",
+    "why": "🔴 F-1 REOPENED. A failed netting swap pays out anyway - the treasury takes its in-kind 10% of arrivals for a distribution that did not happen, which is the bleed the audit measured at 91.99% of the token leg in 24 blocks.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "                emit NettingSwapFailed(selling, amountIn);\n                c.carriedQuote6 += c.quote6;\n                c.carriedToken18 += c.token18;\n                c.quote6 = 0;\n                c.token18 = 0;\n                return;",
+        "                emit NettingSwapFailed(selling, amountIn);"
+      ]
+    ],
+    "mustFail": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustPass": [
+      "test_R4_theMultiBlockCampaignLosesAtTwiceTheOldCrossover"
+    ],
+    "mustSay": [
+      "the treasury was paid by a failed crank"
+    ]
+  },
+  {
+    "id": "MR2",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R1_aFailedNettingTakesNothing|test_R5_zeroInRange",
+    "why": "🔴 F-1's DENIAL REOPENED. The swap budget is committed BEFORE the swap instead of after it returns, so a crank that is about to fail still burns the block - which is what made the audit's jam a complete denial rather than a race.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        uint256 spent;\n        uint256 got;\n        if (amountIn != 0) {\n            bool ok;",
+        "        uint256 spent;\n        uint256 got;\n        if (amountIn != 0) {\n            _commitCap(c);\n            bool ok;"
+      ]
+    ],
+    "mustFail": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustPass": [
+      "test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt"
+    ],
+    "mustSay": [
+      "a failed crank spent the swap budget"
+    ]
+  },
+  {
+    "id": "MR3",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R2_anUnclaimedLegIsNeverTaxedTwice|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 F-1's SECOND HALF REOPENED. An unclaimed leg is taxed on arrival again, so a pot `_shares` returns zeros for is created, stranded and re-taxed every crank - the geometric bleed at dust scale.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (c.wToken == 0) {\n            _carryLeg(c, t, true, selling ? spent : 0);\n        } else if (c.wQuote == 0) {\n            _carryLeg(c, t, false, selling ? 0 : spent);\n        }",
+        "        c; t; selling; spent;"
+      ]
+    ],
+    "mustFail": [
+      "test_R2_anUnclaimedLegIsNeverTaxedTwice"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "the treasury took more than 10% of what it sold"
+    ]
+  },
+  {
+    "id": "MR4",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R2_anUnclaimedLegIsNeverTaxedTwice|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 THE DRAFT THAT LOOKED RIGHT. The unclaimed-leg carry keyed on the swap DIRECTION rather than on the weight, which is correct whenever a swap is sized and false in the dust regime - a residue worth less than one quote unit is classified as a buy and taxed 10% every crank forever.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (c.wToken == 0) {\n            _carryLeg(c, t, true, selling ? spent : 0);\n        } else if (c.wQuote == 0) {\n            _carryLeg(c, t, false, selling ? 0 : spent);\n        }",
+        "        if (selling ? c.wToken != 0 : c.wQuote != 0) return;\n        _carryLeg(c, t, selling, spent);"
+      ]
+    ],
+    "mustFail": [
+      "test_R2_anUnclaimedLegIsNeverTaxedTwice"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "the treasury took more than 10% of what it sold"
+    ]
+  },
+  {
+    "id": "MR5",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V7_theSwapCapBinds|test_V3",
+    "why": "🔴 F-2 REOPENED. The cumulative window is one block, i.e. the per-block budget the audit showed does not bound the attacker's axis at all - cumulative volume against ONE displacement.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "    uint256 internal constant SWAP_WINDOW_BLOCKS = 8;",
+        "    uint256 internal constant SWAP_WINDOW_BLOCKS = 1;"
+      ]
+    ],
+    "mustFail": [
+      "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
+    ],
+    "mustPass": [
+      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+    ],
+    "mustSay": [
+      "the budget refilled after ONE block"
+    ]
+  },
+  {
+    "id": "MR6",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R3_cumulativeSwapVolume|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 THE STRADDLE. The window is anchored on a global grid of `block.number / W` instead of on the first spend, so an attacker collects two full budgets in two adjacent blocks by straddling the boundary.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        uint256 used = block.number - _swapBlock < SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;",
+        "        uint256 used = block.number / SWAP_WINDOW_BLOCKS == uint256(_swapBlock) / SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) {\n            // A new window, anchored HERE - on the spend, not on a block grid.\n            _swapBlock = uint64(block.number);\n            _swapPpmUsed = want;\n            return;\n        }",
+        "        if (block.number / SWAP_WINDOW_BLOCKS != uint256(_swapBlock) / SWAP_WINDOW_BLOCKS) {\n            _swapBlock = uint64(block.number);\n            _swapPpmUsed = want;\n            return;\n        }"
+      ]
+    ],
+    "mustFail": [
+      "test_R3_cumulativeSwapVolumeIsBoundedPerWindowNotPerBlock"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "cumulative volume exceeded one cap per window"
+    ]
+  },
+  {
+    "id": "MR7",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R5_zeroInRange|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 F-6 REOPENED. With no in-range liquidity the cap has no denominator, and the swap runs UNCAPPED instead of being refused - so 'the manipulation bound is SWAP_CAP_PPM and nothing else' carries an unstated precondition again.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (c.liquidity == 0) return _refuse(c);",
+        "        if (c.liquidity == 0) return (false, amountIn);"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (depth == 0) return _refuse(c);",
+        "        if (depth == 0) return (false, amountIn);"
+      ]
+    ],
+    "mustFail": [
+      "test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "an UNCAPPED netting swap ran"
+    ]
+  },
+  {
+    "id": "MR9",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R7_aRevertingTrackerSync|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 F-9 REOPENED. `DividendFunded` is emitted from the catch branch again, telling every indexer the accumulator moved when `syncDeposit` reverted and it did not.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            emit DividendDeliveredUnsynced(asset, amount);\n            return true;",
+        "            emit DividendFunded(asset, amount);\n            return true;"
+      ]
+    ],
+    "mustFail": [
+      "test_R7_aRevertingTrackerSyncIsNotReportedAsFunded"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "the unsynced delivery was not disclosed"
+    ]
+  },
+  {
+    "id": "MR10",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V4_aHardPriceMove|test_V3",
+    "why": "🔴 THE WEIGHT ERROR `test_V4` COULD NOT SEE BEFORE. The creator's numerator is inflated in `_allocate`, which the old degenerate `[5000,5000,0,0]` version could not detect at all because its assertion reduced to `pot*w/w == pot`.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        (forNamed, forDividend, liqQuote6) =\n            _shares(c.potQuote6, creatorBps, c.divQuoteBps, c.wQuote);",
+        "        (forNamed, forDividend, liqQuote6) =\n            _shares(c.potQuote6, creatorBps + 100, c.divQuoteBps, c.wQuote);"
+      ]
+    ],
+    "mustFail": [
+      "test_V4_aHardPriceMoveBeforeACrankDoesNotMisallocate"
+    ],
+    "mustPass": [
+      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+    ],
+    "mustSay": [
+      "creator is not exactly 2x the dividend"
+    ]
+  },
+  {
+    "id": "MB1",
+    "contract": "Rework3AcceptanceTest",
+    "matchTest": "test_S1_theBuySideCapIsPricedAtAnImmutableTick|test_S2_theRangeCannotBeMoved",
+    "why": "🔴 THE ANCHOR REMOVED. The quote leg's cap denominator goes back to SPOT, so a front-run that pushes the price up enlarges the bound that is supposed to contain the crank - measured 1.912x at 256x of an honest trade, with nothing to stop it because that side of the range runs to MAX_USABLE_TICK.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            depth = inputIsCurrency0\n                ? ArgusV4Liquidity.depth0(c.liquidity, sqrtUpperX96)\n                : ArgusV4Liquidity.depth1(c.liquidity, sqrtLowerX96);",
+        "            depth = inputIsCurrency0\n                ? ArgusV4Liquidity.depth0(c.liquidity, c.sqrtPriceX96)\n                : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);"
+      ]
+    ],
+    "mustFail": [
+      "test_S1_theBuySideCapIsPricedAtAnImmutableTickAndDoesNotInflate"
+    ],
+    "mustPass": [
+      "test_S2_theRangeCannotBeMovedByAnyone"
+    ],
+    "mustSay": [
+      "the buy-side cap moved when the attacker moved the price"
+    ]
+  },
+  {
+    "id": "MB2",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R5_zeroInRangeLiquidity|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 THE ZERO-LIQUIDITY MISALLOCATION RESTORED. `_refuse` stops carrying the arrivals, so a crank with no in-range liquidity distributes the whole pot UN-NETTED: the treasury takes its full 10% in kind, the burn bucket takes its full share, and the creator - payable only in the currency the netting was supposed to produce - is paid NOTHING. The state is reachable with a 16x front-run.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        c.carriedQuote6 += c.quote6;\n        c.carriedToken18 += c.token18;\n        c.quote6 = 0;\n        c.token18 = 0;\n        return (true, 0);",
+        "        c;\n        return (true, 0);"
+      ]
+    ],
+    "mustFail": [
+      "test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "the crank processed a quote leg it could not net",
+      "the crank processed a token leg it could not net",
+      "the treasury was paid out of an unnetted pot",
+      "the treasury took a token cut out of an unnetted pot"
+    ]
+  },
+  {
+    "id": "MA1",
+    "contract": "Rework3AcceptanceTest",
+    "matchTest": "test_A1_theLockersHarvestIsNotParked|test_S2_theRangeCannotBeMoved",
+    "why": "🔴 A-1 RESTORED. Consumption is measured as a balance delta again, which sums the locker's TWO forwards - the step-1 harvest and the step-3 residue - so the harvest is subtracted from measured consumption and parked as PRINCIPAL. Revenue owed to the creator, the tracker, the burn and the treasury silently becomes principal that never re-enters the revenue stream.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        address to = locker;\n        _approve(quoteAsset, to, quote6);\n        _approve(token, to, token18);",
+        "        address to = locker;\n        _approve(quoteAsset, to, quote6);\n        _approve(token, to, token18);\n        uint256 qBeforeMut = IERC20(quoteAsset).balanceOf(address(this));\n        uint256 tBeforeMut = IERC20(token).balanceOf(address(this));"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            if (rQuote6 > quote6) rQuote6 = quote6;\n            if (rToken18 > token18) rToken18 = token18;\n            {\n                uint256 bal = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 owed = accountedQuote6;\n                uint256 free = bal > owed ? bal - owed : 0;\n                if (rQuote6 > free) rQuote6 = free;\n\n                bal = IERC20(token).balanceOf(address(this));\n                owed = accountedToken18;\n                free = bal > owed ? bal - owed : 0;\n                if (rToken18 > free) rToken18 = free;\n            }\n\n            emit PrincipalDelivered(quote6 - rQuote6, token18 - rToken18, added);\n            _park(rQuote6, rToken18);",
+        "            rQuote6 = 0;\n            rToken18 = 0;\n            {\n                uint256 qA = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 tA = IERC20(token).balanceOf(address(this));\n                uint256 qU = qBeforeMut > qA ? qBeforeMut - qA : 0;\n                uint256 tU = tBeforeMut > tA ? tBeforeMut - tA : 0;\n                if (qU > quote6) qU = quote6;\n                if (tU > token18) tU = token18;\n                rQuote6 = quote6 - qU;\n                rToken18 = token18 - tU;\n            }\n\n            emit PrincipalDelivered(quote6 - rQuote6, token18 - rToken18, added);\n            _park(rQuote6, rToken18);"
+      ]
+    ],
+    "mustFail": [
+      "test_A1_theLockersHarvestIsNotParkedAsPrincipal"
+    ],
+    "mustPass": [
+      "test_S2_theRangeCannotBeMovedByAnyone"
+    ],
+    "mustSay": [
+      "the parked token principal is not the residue the locker returned"
+    ]
+  },
+  {
+    "id": "MA2",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R6_aLockerThatOverReports|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 F-8 REOPENED UNDER THE A-1 FIX. The residue is taken from the locker's report with the SOLVENCY clamp removed, so a locker that takes the principal and reports `type(uint128).max` returned makes this contract account money it no longer holds - `accounted > balance` underflows `distribute()`'s first line and freezes the fee stream permanently, with no owner to unstick it.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            {\n                uint256 bal = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 owed = accountedQuote6;\n                uint256 free = bal > owed ? bal - owed : 0;\n                if (rQuote6 > free) rQuote6 = free;\n\n                bal = IERC20(token).balanceOf(address(this));\n                owed = accountedToken18;\n                free = bal > owed ? bal - owed : 0;\n                if (rToken18 > free) rToken18 = free;\n            }\n",
+        "\n"
+      ]
+    ],
+    "mustFail": [
+      "test_R6_aLockerThatOverReportsItsResidueCannotBreakSolvency"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "INSOLVENT"
+    ]
+  },
+  {
+    "id": "MP3",
+    "contract": "AuditHookedPortalSilenceTest",
+    "matchTest": "test_F2|test_F3",
+    "why": "F-2: the treasuryBps bound reverted to the pre-remediation `<= BPS` - 0 and 10000 both become legal and permanent again",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();",
+        "        if (treasuryBps_ > ArgusConstants.BPS) revert InvalidConfig();"
+      ]
+    ],
+    "mustFail": [
+      "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
+      "test_F2b_treasuryBpsTenThousandIsRefusedAtConstruction",
+      "test_F2c_theBoundIsExactlyOneToThreeThousand"
+    ],
+    "mustPass": [
+      "test_F3_aWrongQuoteAssetIsRefusedAtConstruction"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP4",
+    "contract": "AuditHookedPortalSilenceTest",
+    "matchTest": "test_F3|test_F2",
+    "why": "F-3: the quote-asset pin removed - a whole line stood up against a wrong asset, internally consistent, deploys and launches at an identical tick. NOTE: only F3d can see this. F3 and F3b build tokenImpl on USDC, so the tokenImpl cross-check catches them and the two checks share the InvalidConfig selector - MP2's class.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (quoteAsset_ != ArgusUnits.USDC) revert InvalidConfig();",
+        "        // quote pin removed"
+      ]
+    ],
+    "mustFail": [
+      "test_F3d_aConsistentlyMiswiredLineIsRefusedByThePinAlone"
+    ],
+    "mustPass": [
+      "test_F3_control_theCorrectQuoteConstructsAndLaunches"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP5",
+    "contract": "AuditHookedPortalSilenceTest",
+    "matchTest": "test_F3c|test_F3_control",
+    "why": "F-3, second half: the tokenImpl quote cross-check removed - a token implementation built on a different quote is accepted while the Portal names USDC",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (IArgusV4LaunchTokenView(tokenImpl_).quoteAsset() != quoteAsset_) revert InvalidConfig();",
+        "        // tokenImpl cross-check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_F3c_aTokenImplOnADifferentQuoteIsRefused"
+    ],
+    "mustPass": [
+      "test_F3_control_theCorrectQuoteConstructsAndLaunches"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP6",
+    "contract": "AuditHookedPortalImplTest",
+    "matchTest": "test_F5",
+    "why": "F-5: the three code.length checks removed - a codeless lockerImpl produces a green launch whose entire locked supply is permanently unreachable",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (\n            tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0\n                || splitterImpl_.code.length == 0\n        ) revert InvalidConfig();",
+        "        // code checks removed"
+      ]
+    ],
+    "mustFail": [
+      "test_F5_aCodelessLockerImplIsRefusedAtConstruction",
+      "test_F5b_aCodelessSplitterImplIsRefusedAtConstruction"
+    ],
+    "mustPass": [
+      "test_F5_control_allThreeRealImplsConstructAndLaunch"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP7",
+    "contract": "AuditHookedPortalDividendTest",
+    "matchTest": "test_F1",
+    "why": "F-1: the dividend/tracker refusal removed - a launch again sells a dividendBps it can prove unpayable and FeeConfigured again advertises it forever",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (\n            p.dividendBps != 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() == address(0)\n        ) revert DividendWithoutRewardTracker();",
+        "        // dividend refusal removed"
+      ]
+    ],
+    "mustFail": [
+      "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused",
+      "test_F1c_theRefusalStartsAtOneBasisPointOfDividend"
+    ],
+    "mustPass": [
+      "test_F1_control_theSameLaunchWithoutADividendSucceeds"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP8",
+    "contract": "AuditHookedPortalGrindTest",
+    "matchTest": "test_F4",
+    "why": "F-4: the splitter pre-check removed - a repeated salt goes back to OpenZeppelin's FailedDeployment instead of the Portal's own named error",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();",
+        "        // splitter pre-check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_F4_secondLaunchOnTheSameSaltIsRefusedWithThePortalsOwnError"
+    ],
+    "mustPass": [
+      "test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP9",
+    "contract": "AuditHookedPortalGrindTest",
+    "matchTest": "test_F4b|test_F4c|test_F4_control",
+    "why": "F-4: the grind's occupancy refusal turned back into the old skip - predictToken again names an address no launch could produce. BOTH view tests must go red: F4c asserts the view and the launch AGREE, which is the property the skip breaks.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (predicted.code.length != 0) revert LaunchGriefed();",
+        "        if (predicted.code.length != 0) { salt = bytes32(uint256(salt) + 1); predicted = Clones.predictDeterministicAddress(tokenImpl, salt, address(this)); }"
+      ]
+    ],
+    "mustFail": [
+      "test_F4b_theViewRefusesAConsumedSaltInsteadOfSkippingPastIt",
+      "test_F4c_theViewAndTheLaunchAgreeOnConsumedAndFreshSalts"
+    ],
+    "mustPass": [
+      "test_F4_control_aSecondLaunchOnAFRESHSaltStillSucceeds"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP10",
+    "contract": "AuditHookedPortalRefusalReachTest",
+    "matchTest": "test_H1|test_H0",
+    "why": "F-10: the position-delivery check removed - nothing would notice a position that never reached the locker",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (positionManager.ownerOf(b.positionId) != b.locker) revert PositionNotDelivered();",
+        "        // delivery check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_H1_positionNotDelivered"
+    ],
+    "mustPass": [
+      "test_H0_control_theRealPositionPassesEveryCheck"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP11",
+    "contract": "AuditHookedPortalRefusalReachTest",
+    "matchTest": "test_H2|test_H0",
+    "why": "F-10, THE ONE THAT MATTERS MOST: the full-key check removed - the only assertion anywhere that the position landed behind THIS launch's hook",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (keccak256(abi.encode(got)) != poolIdFor(b.token, b.hook)) revert PositionPoolMismatch();",
+        "        got;"
+      ]
+    ],
+    "mustFail": [
+      "test_H2_positionPoolMismatchFiresOnAWrongHook",
+      "test_H2b_positionPoolMismatchFiresOnAWrongToken"
+    ],
+    "mustPass": [
+      "test_H0_control_theRealPositionPassesEveryCheck"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP12",
+    "contract": "AuditHookedPortalRefusalReachTest",
+    "matchTest": "test_H4|test_H0",
+    "why": "F-10: the liquidity check removed - the only check on a QUANTITY rather than an identity",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (positionManager.getPositionLiquidity(b.positionId) != b.liquidity) {\n            revert PositionLiquidityMismatch();\n        }",
+        "        // liquidity check removed"
+      ]
+    ],
+    "mustFail": [
+      "test_H4_positionLiquidityMismatch"
+    ],
+    "mustPass": [
+      "test_H0_control_theRealPositionPassesEveryCheck"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP13",
+    "contract": "HookedMathParityTest",
+    "matchTest": "testFuzz_M4b|test_M3",
+    "why": "F-7: the Q128 shift perturbed in the HOOKED Portal only - the exact class the seventeen restored comment lines warn about (Q128 vs Q192, and `mulDiv` never a raw shift), against the fuzz that now covers the third copied function. NOTE: a +1 perturbation of sqrtPriceX96 does NOT move the tick, so this differential's resolution is ONE TICK - measured, and stated in the remediation report.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 32;",
+        "        uint256 sqrtPriceX96 = Math.sqrt(Math.mulDiv(amount1, 1 << 128, amount0)) << 31;"
+      ]
+    ],
+    "mustFail": [
+      "testFuzz_M4b_bothPortalsPriceEverySupplyAndFdvIdentically"
+    ],
+    "mustPass": [
+      "test_M3_control_theComparisonCanSeeADifference"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP14",
+    "contract": "AuditHookedPortalSilenceTest",
+    "matchTest": "test_F2c|test_F2_treasuryBpsZero|test_F2d",
+    "why": "F-2: the WIDENED treasuryBps ceiling moved off 3000. MP3 removes the bound entirely; this one keeps a bound and moves it, which is the failure a widening actually risks - the constructor still refuses something, so it still looks like a guard, while a value above the operator's stated maximum has become legal and permanent.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (treasuryBps_ == 0 || treasuryBps_ > 3_000) revert InvalidConfig();",
+        "        if (treasuryBps_ == 0 || treasuryBps_ > 4_000) revert InvalidConfig();"
+      ]
+    ],
+    "mustFail": [
+      "test_F2c_theBoundIsExactlyOneToThreeThousand"
+    ],
+    "mustPass": [
+      "test_F2_treasuryBpsZeroIsRefusedAtConstruction",
+      "test_F2d_aThirtyPercentPortalCarriesThirtyPercentToTheSplitterAndPays"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP15",
+    "contract": "AuditHookedPortalDividendTest",
+    "matchTest": "test_F11|test_F1_dividendBps",
+    "why": "F-11: the mirror refusal removed - a launch again clones a reward tracker it has already allocated nothing, stranding it permanently and putting two setShare calls into every transfer of the token to sync a stream that is never funded",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert RewardTrackerWithoutDividend();",
+        "        // mirror refusal removed"
+      ]
+    ],
+    "mustFail": [
+      "test_F11_dividendZeroAgainstAClonedTrackerIsRefused",
+      "test_F11b_theSameRefusalOnAFirstLaunchWithNoPriorLaunch"
+    ],
+    "mustPass": [
+      "test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches",
+      "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP16",
+    "contract": "HookedDistributionTest",
+    "matchTest": "test_D3",
+    "why": "F-11 from the distribution suite, and it is what keeps test_D3_control's move to a harness splitter honest: without the guard test_D3b goes red because the Portal really would build that launch again, while test_D3_control stays green because it no longer depends on the Portal at all",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (\n            p.dividendBps == 0\n                && IArgusV4LaunchTokenView(b.token).rewardTracker() != address(0)\n        ) revert RewardTrackerWithoutDividend();",
+        "        // mirror refusal removed"
+      ]
+    ],
+    "mustFail": [
+      "test_D3b_thePortalRefusesTheLaunchD3ControlUsedToMake"
+    ],
+    "mustPass": [
+      "test_D3_control_atZeroDividendAllocationTheTrackerIsNeverFunded"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP17",
+    "contract": "AuditHookedPortalDividendTest",
+    "matchTest": "test_F1_dividendBps|test_F1c|test_F1_control",
+    "why": "F-1/F-11: THE TWO GUARDS SWAP ERRORS. The launch is still refused, still at the right condition, still for the right reason - and it names the OPPOSITE misconfiguration. This is the exact defect the split exists to prevent: a front end that reads the selector and offers `setConfig(NONE)` to a creator whose fix is to WRITE a config. A mutant that removes a guard is caught by anything; this one is only caught by tests that assert WHICH error came back, which is what the split bought.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        ) revert DividendWithoutRewardTracker();",
+        "        ) revert RewardTrackerWithoutDividend();"
+      ]
+    ],
+    "mustFail": [
+      "test_F1_dividendBpsWithNoLaunchConfigIsNowRefused",
+      "test_F1c_theRefusalStartsAtOneBasisPointOfDividend"
+    ],
+    "mustPass": [
+      "test_F1_control_theSameLaunchWithoutADividendSucceeds"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP18",
+    "contract": "AuditHookedPortalDividendTest|AuditHookedPortalStrandedCostTest",
+    "matchTest": "test_F11|test_V3",
+    "why": "F-11, the mirror of MP17: the mirror guard names the OPPOSITE misconfiguration. It also proves `test_V3` is doing its job - that test asserts the four bytes that come back, and it is the only place in the suite that pins the selector a front end will branch on.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        ) revert RewardTrackerWithoutDividend();",
+        "        ) revert DividendWithoutRewardTracker();"
+      ]
+    ],
+    "mustFail": [
+      "test_F11_dividendZeroAgainstAClonedTrackerIsRefused",
+      "test_V3_whatTheRefusalCostsAndWhichSelectorComesBack"
+    ],
+    "mustPass": [
+      "test_F11c_oneBasisPointOfDividendAgainstTheSameTrackerStillLaunches",
+      "test_V3_control_theSameLaunchSucceedsAfterTheRemedy"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP19",
+    "contract": "AuditHookedPortalStrandedCostTest",
+    "matchTest": "test_V1",
+    "why": "THE INSTRUMENT, NOT THE CODE - and it is the defect that actually happened. Cooling is removed from the meter, so `test_V1a` measures a repeat transfer with dirty slots and produces the dirty-slot pair 13,703/4,184 instead of the cooled one. That is the retracted natspec figure, reproduced by breaking the instrument in exactly the way it was originally broken. `test_V1b`, which never cools, must stay green - otherwise the mutant is measuring a broken tree rather than a broken arm.",
+    "edits": [
+      [
+        "test/fork/AuditV4HookedPortal.t.sol",
+        "        if (cooled) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }",
+        "        if (false) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }"
+      ]
+    ],
+    "mustFail": [
+      "test_V1a_theStrandedSurchargeInAStandaloneTransfer"
+    ],
+    "mustPass": [
+      "test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom",
+      "test_V1_control_theDividendSliderNeverReachesTheToken"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MP20",
+    "contract": "AuditHookedPortalStrandedCostTest",
+    "matchTest": "test_V1",
+    "why": "THE OTHER DIRECTION, WITHOUT WHICH MP19 IS HALF A PROOF. Cooling is forced ON, so `test_V1b` - the arm whose whole job is to hold the WRONG shape where a reader can see it - silently becomes a second copy of `test_V1a` and its two ceilings fail. A pair of arms that cannot be told apart is not a pair; this is what makes `cooled` load-bearing in both positions rather than only one.",
+    "edits": [
+      [
+        "test/fork/AuditV4HookedPortal.t.sol",
+        "        if (cooled) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }",
+        "        if (true) {\n            vm.cool(token);\n            if (tracker != address(0)) vm.cool(tracker);\n        }"
+      ]
+    ],
+    "mustFail": [
+      "test_V1b_theDirtySlotShapeTheRetractedFigureCameFrom"
+    ],
+    "mustPass": [
+      "test_V1a_theStrandedSurchargeInAStandaloneTransfer",
+      "test_V1_control_theDividendSliderNeverReachesTheToken"
+    ],
+    "mustSay": []
+  }
 ]
