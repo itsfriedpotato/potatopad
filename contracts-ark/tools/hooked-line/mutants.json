@@ -1560,7 +1560,7 @@
   {
     "id": "MN1",
     "contract": "HookedBondTest",
-    "matchTest": "test_B3|test_B2",
+    "matchTest": "test_B4|test_B3",
     "why": "the tick-level ordering assertion removed. `bondFdv > startFdv` is NOT sufficient: two valuations inside one 200-tick spacing (~2%) snap to the SAME tick, so a launch reaches `_openPool` with `tickBond == tickStart` and is bondable in its own block. This is the guard the FDV check cannot stand in for.",
     "edits": [
       [
@@ -1570,17 +1570,17 @@
       ]
     ],
     "mustFail": [
-      "test_B3_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted"
+      "test_B4_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted"
     ],
     "mustPass": [
-      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+      "test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
     ],
     "mustSay": []
   },
   {
     "id": "MN2",
     "contract": "HookedBondTest",
-    "matchTest": "test_B1|test_B2",
+    "matchTest": "test_B1|test_B3",
     "why": "🔴 THE DIRECTION BUG, ON THE LAUNCH SIDE. The ordering assertion stops asking which way the pair sorts and always demands `tickBond > tickStart`. Two Arc pools in five sort the token as currency1, where a HIGHER valuation is a LOWER tick, so every reversed launch is refused. A one-orientation test suite cannot see this.",
     "edits": [
       [
@@ -1590,57 +1590,57 @@
       ]
     ],
     "mustFail": [
-      "test_B1_aFreshLaunchIsNotBondableAndTheMilestoneIsOnTheRightSide"
+      "test_B1_aFreshLaunchIsUnbondedAndTheMilestoneIsOnTheRightSide"
     ],
     "mustPass": [
-      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+      "test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
     ],
     "mustSay": []
   },
   {
     "id": "MN3",
     "contract": "HookedBondTest",
-    "matchTest": "test_B1|test_B5",
-    "why": "🔴 THE SAME DIRECTION BUG ON THE READ SIDE, AND IT IS THE WORSE HALF. `_crossedBond` stops asking the orientation and always compares `tick >= tickBond`. On a reversed pair the opening tick sits ABOVE the milestone, so `bondable` answers TRUE in the launch block and a keeper bonds a token that has done nothing. `ArgusPortal`'s note names exactly this.",
+    "matchTest": "test_B1|test_B7",
+    "why": "🔴 THE DIRECTION BUG ON THE READ SIDE, NOW IN THE HOOK. The latch stops asking `quoteIsToken0` and always compares `nowTick >= bondTick`. On a reversed pair the OPENING tick already sits above the milestone, so the first swap of the launch bonds it - roughly two Arc pools in five. RE-ANCHORED from `ArgusV4HookedPortal._crossedBond`, which was deleted when the crank was replaced by the hook latch.",
     "edits": [
       [
-        "src/ArgusV4HookedPortal.sol",
-        "        return l.tokenIsToken0 ? tick >= l.tickBond : tick <= l.tickBond;",
-        "        return tick >= l.tickBond;"
+        "src/ArgusV4TaxHook.sol",
+        "            if (quoteIsToken0 ? nowTick <= bondTick : nowTick >= bondTick) {",
+        "            if (nowTick >= bondTick) {"
       ]
     ],
     "mustFail": [
-      "test_B1_aFreshLaunchIsNotBondableAndTheMilestoneIsOnTheRightSide"
+      "test_B1_aFreshLaunchIsUnbondedAndTheMilestoneIsOnTheRightSide"
     ],
     "mustPass": [
-      "test_B5_bondIsIdempotentAndEmitsAtMostOnce"
+      "test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes"
     ],
     "mustSay": []
   },
   {
     "id": "MN4",
     "contract": "HookedBondTest",
-    "matchTest": "test_B4|test_B2",
-    "why": "the latch never written. `bond` still emits and still answers true, so a caller and an event listener both see success - and `launches(token).bonded` stays false forever, which is the field every integrator reads. The failure is silent from the crank's own point of view, which is why the flag is read back out of storage rather than taken from the return value.",
+    "matchTest": "test_B5|test_B3",
+    "why": "the latch never written. The swap still succeeds, the event still fires, and `bonded` stays false forever - which is the one field every integrator reads. RE-ANCHORED from the Portal's `l.bonded = true`, deleted with the crank.",
     "edits": [
       [
-        "src/ArgusV4HookedPortal.sol",
-        "        l.bonded = true;",
-        "        l.bonded = l.bonded;"
+        "src/ArgusV4TaxHook.sol",
+        "                bonded = true;",
+        "                bonded = bonded;"
       ]
     ],
     "mustFail": [
-      "test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt"
+      "test_B5_aCrossingInsideOneBlockIsNotMissed"
     ],
     "mustPass": [
-      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+      "test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
     ],
     "mustSay": []
   },
   {
     "id": "MN5",
     "contract": "HookedBondTest",
-    "matchTest": "test_B2|test_B3",
+    "matchTest": "test_B3|test_B4",
     "why": "the `bondFdv > startFdv` validation removed. A milestone at or below the opening valuation is met at block one, and a zero milestone means every launch is born bonded. The launch still dies - on the tick assertion, with a DIFFERENT error - so this mutant is killed by which refusal fires, not by whether one does.",
     "edits": [
       [
@@ -1650,50 +1650,110 @@
       ]
     ],
     "mustFail": [
-      "test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+      "test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
     ],
     "mustPass": [
-      "test_B3_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted"
+      "test_B4_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted"
     ],
     "mustSay": []
   },
   {
     "id": "MN6",
     "contract": "HookedBondTest",
-    "matchTest": "test_B5|test_B4",
-    "why": "the already-bonded early return removed, so every later crank re-latches and RE-EMITS `Bonded`. Nothing reverts and no storage is wrong; an indexer simply sees a one-shot milestone happen repeatedly, and 'when did it bond' stops having an answer. This is the cost of the idempotent design being got half right.",
+    "matchTest": "test_B6|test_B7",
+    "why": "the one-shot guard removed, so every swap after the crossing re-latches and RE-EMITS `Bonded`. Nothing reverts and no storage is wrong; an indexer simply sees a one-shot milestone happen on every trade forever, and 'when did it bond' stops having an answer.",
     "edits": [
       [
-        "src/ArgusV4HookedPortal.sol",
-        "        if (l.bonded) return true;",
-        "        if (false) return true;"
+        "src/ArgusV4TaxHook.sol",
+        "        if (bondBound && !bonded) {",
+        "        if (bondBound) {"
       ]
     ],
     "mustFail": [
-      "test_B5_bondIsIdempotentAndEmitsAtMostOnce"
+      "test_B6_theLatchIsOneShotAndSurvivesAPriceCollapse"
     ],
     "mustPass": [
-      "test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt"
+      "test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes"
     ],
     "mustSay": []
   },
   {
     "id": "MN7",
     "contract": "HookedBondTest",
-    "matchTest": "test_B7|test_B4",
-    "why": "the unknown-token refusal removed, which is the ONLY refusal `bond` has. The zero `Launch` reads `tickBond == 0`, `tokenIsToken0 == false` and an uninitialised pool reads `tick == 0`, so `0 <= 0` latches - and this Portal emits `Bonded` for an address it never launched. The comparison being satisfied by all-zeroes is why the check cannot be dropped as redundant.",
+    "matchTest": "test_B7|test_B3",
+    "why": "🔴 THE POOL STORAGE SLOT MOVED BY ONE, AND NOTHING REVERTS. v4 keeps `_pools` at slot 6 of the PoolManager; read slot 5 and every `extsload` returns a word that was never written, i.e. ZERO, so the hook believes every pool sits at tick 0 and no launch ever bonds. Verified against the live chain rather than the source: on the JOAN pool slot 6 decodes to the exact `sqrtPriceX96` and tick `StateView.getSlot0` reports.",
     "edits": [
       [
-        "src/ArgusV4HookedPortal.sol",
-        "        if (l.creator == address(0)) revert UnknownToken();",
-        "        if (false) revert UnknownToken();"
+        "src/ArgusV4TaxHook.sol",
+        "keccak256(abi.encodePacked(poolId, uint256(6)))",
+        "keccak256(abi.encodePacked(poolId, uint256(5)))"
       ]
     ],
     "mustFail": [
-      "test_B7_anUnknownTokenIsRefusedByBondAndFalseFromBondable"
+      "test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes"
     ],
     "mustPass": [
-      "test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt"
+      "test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN8",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B8|test_B7",
+    "why": "`bindBond`'s Portal-only check removed - any address may name the milestone this launch bonds at, on a hook that is otherwise immutable and has no other setter. A creator could be given a target they never chose, or a stranger could set one the pool has already passed.",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if (msg.sender != portal) revert NotPortal();\n        if (bondBound) revert BondAlreadyBound();",
+        "        if (bondBound) revert BondAlreadyBound();"
+      ]
+    ],
+    "mustFail": [
+      "test_B8_bindBondIsPortalOnlyAndOneShot"
+    ],
+    "mustPass": [
+      "test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN9",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B8|test_B7",
+    "why": "the one-shot on `bindBond` removed, so the milestone can be moved after the launch has published it. The Portal is the only caller and calls once, so nothing on the launch path changes - which is exactly why a test rather than a review has to catch it.",
+    "edits": [
+      [
+        "src/ArgusV4TaxHook.sol",
+        "        if (bondBound) revert BondAlreadyBound();",
+        "        if (false) revert BondAlreadyBound();"
+      ]
+    ],
+    "mustFail": [
+      "test_B8_bindBondIsPortalOnlyAndOneShot"
+    ],
+    "mustPass": [
+      "test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes"
+    ],
+    "mustSay": []
+  },
+  {
+    "id": "MN10",
+    "contract": "HookedBondTest",
+    "matchTest": "test_B9|test_B3",
+    "why": "🔴 THE DISCRIMINATOR LIES. `LAUNCH_STRUCT_WORDS` stops matching the struct it describes. Two hooked Portals are live and this constant is the only thing that tells their `launches` shapes apart, so a keeper trusting it decodes the wrong width and reads `tokenIsToken0` where it expects an address - the silent-wrong-field class, one level up.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "    uint8 public constant LAUNCH_STRUCT_WORDS = 10;",
+        "    uint8 public constant LAUNCH_STRUCT_WORDS = 9;"
+      ]
+    ],
+    "mustFail": [
+      "test_B9_theLaunchStructWidthIsPublishedAndCorrect"
+    ],
+    "mustPass": [
+      "test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted"
     ],
     "mustSay": []
   }
