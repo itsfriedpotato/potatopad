@@ -93,7 +93,10 @@ contract ReworkSplitter2Test is HookedLineBase {
     ///         unaccounted afterwards, which is what makes it next crank's
     ///         revenue rather than a stranding.
     function test_R1_aFailedNettingTakesNothingAtAll() public {
-        Launched memory L = _launchWith(500, [uint16(2500), 2500, 2500, 2500], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory L = _launchWith(500, [uint16(2500), 2500, 0, 5000], true);
         _trade(L);
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
 

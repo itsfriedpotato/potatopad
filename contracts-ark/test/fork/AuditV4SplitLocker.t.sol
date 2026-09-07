@@ -162,11 +162,15 @@ contract AuditNettingSuppressionTest is HookedLineBase {
         assertGt(IERC20(L.token).balanceOf(treasury), 0, "the treasury was never paid afterwards");
     }
 
-    /// @notice The same suppression on a FOUR-WAY launch, where the token leg
-    ///         does have claimants - so the loss is a MISALLOCATION rather than
-    ///         a stranding.
+    /// @notice The same suppression on a launch where the token leg DOES have
+    ///         claimants - burn, and the token side of the liquidity bucket - so
+    ///         the loss is a MISALLOCATION rather than a stranding.
     function test_A2_aJammedCrankMisallocatesAcrossCurrencies() public {
-        Launched memory L = _launchWith(500, [uint16(2500), 2500, 2500, 2500], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped. The
+        // launch was written four-way; it never behaved four-way on this path.
+        Launched memory L = _launchWith(500, [uint16(2500), 2500, 0, 5000], true);
         _trade(L);
 
         uint256 snap = vm.snapshotState();
@@ -593,7 +597,10 @@ contract AuditAddOnlyTest is HookedLineBase {
 
         // A SECOND LAUNCH'S SPLITTER, which is a real splitter - just not this
         // launch's. This is the case a role-based check would get wrong.
-        Launched memory M = _launchWith(500, [uint16(3000), 2000, 3000, 2000], false);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory M = _launchWith(500, [uint16(3000), 2000, 0, 5000], false);
         (bool ok3, bytes4 sel3) = _tryAdd(L, M.splitter, 1_000_000, 1e21, 1);
         assertFalse(ok3, "ANOTHER LAUNCH'S splitter reached this locker");
         assertEq(sel3, ArgusV4HookedLocker.NotSplitter.selector, "wrong refusal for a sibling splitter");

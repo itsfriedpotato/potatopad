@@ -416,7 +416,10 @@ contract ReworkMeasureTest is HookedLineBase {
         // With no tax and a fixed pot, the only thing varying across the rungs
         // below is the price the netting swap converts at, which is what F-3 is
         // about.
-        Launched memory L = _launchWith(0, [uint16(3000), 2000, 1500, 3500], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory L = _launchWith(0, [uint16(3000), 2000, 0, 5000], true);
         bool z = _buyIsZeroForOne(L);
         HookedSwapper p = _newSwapper(L, 400_000_000, 0);
         p.swap(_key(L), z, -int256(300_000_000), _limit(z));

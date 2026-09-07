@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
@@ -11,7 +12,8 @@ import {ArgusV4LaunchToken} from "../../src/ArgusV4LaunchToken.sol";
 import {ArgusV4RewardTracker} from "../../src/ArgusV4RewardTracker.sol";
 import {ArgusV4HookedLocker} from "../../src/ArgusV4HookedLocker.sol";
 import {ArgusV4HookedPortal, V4HookedLaunchParams} from "../../src/ArgusV4HookedPortal.sol";
-import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
+import {ArgusV4HookedSplitter, SplitterConfig} from "../../src/ArgusV4HookedSplitter.sol";
+import {ArgusV4HookedSplitterHarness} from "../utils/ArgusV4HookedPortalHarness.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "../../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {ArgusV4Liquidity} from "../../src/libraries/ArgusV4Liquidity.sol";
@@ -231,11 +233,22 @@ abstract contract HookedLineBase is ArcPoolFixture {
     ///      it is the clone address against `0x3600`, and the clone salt is a
     ///      pure function of `(creator, userSalt)`. So this searches with a
     ///      placeholder hook and the answer is the same for any hook.
+    /// @dev 🔴 `try`, BECAUSE {predictToken} NOW REFUSES AN UNUSABLE SALT RATHER
+    ///      THAN SKIPPING TO ONE {launch} COULD NEVER PRODUCE. F-4. Before the
+    ///      remediation the Portal's grind advanced to the next candidate when the
+    ///      predicted address was occupied, so this scan silently walked past a
+    ///      consumed salt and got an answer; the answer was an address no launch
+    ///      would ever mint. It now reverts {LaunchGriefed}, the view agrees with
+    ///      the launch, and a scanner does what a scanner does - moves to the next
+    ///      salt itself.
     function _saltFor(address who, bool wantTokenIs0) internal view returns (bytes32) {
         for (uint256 i; i < 8192; ++i) {
             bytes32 s = bytes32(i);
-            address p = portal.predictToken(who, s, address(0xFFFF));
-            if ((uint160(p) < uint160(ArgusUnits.USDC)) == wantTokenIs0) return s;
+            try portal.predictToken(who, s, address(0xFFFF)) returns (address p) {
+                if ((uint160(p) < uint160(ArgusUnits.USDC)) == wantTokenIs0) return s;
+            } catch {
+                continue;
+            }
         }
         revert("no salt for that orientation");
     }
@@ -301,14 +314,44 @@ abstract contract HookedLineBase is ArcPoolFixture {
         });
     }
 
+    function _paramsFull(uint256 supply, uint256 fdv, uint16 taxBps, uint16[4] memory alloc)
+        internal
+        pure
+        returns (V4HookedLaunchParams memory)
+    {
+        return V4HookedLaunchParams({
+            name: "Argus Hooked",
+            symbol: "ARGH",
+            totalSupply: supply,
+            startFdvUsdc6: fdv,
+            taxBps: taxBps,
+            creatorBps: alloc[0],
+            burnBps: alloc[1],
+            dividendBps: alloc[2],
+            liquidityBps: alloc[3]
+        });
+    }
+
     function _meta() internal pure returns (V4TokenMeta memory) {
         return V4TokenMeta({imageURI: "ipfs://argus-hooked", website: "", twitter: "", telegram: ""});
     }
 
     /// @notice The standard launch used by most suites: 5% tax, an even-ish
     ///         four-way slider, token as currency0.
+    /// @dev 🔴 THE DEFAULT ALLOCATION CARRIES NO DIVIDEND, AND THE NUMBERS DID
+    ///      NOT MOVE. It was `[3000, 2000, 3000, 2000]`, and almost every test
+    ///      using it runs under `RewardMode.NONE`, where the splitter folded the
+    ///      3000 into liquidity and distributed against an EFFECTIVE
+    ///      `[3000, 2000, 0, 5000]`. That is what is written here now, so every
+    ///      amount, weight and gas figure this fixture produces is unchanged -
+    ///      what changed is that the fixture no longer asks the Portal for a
+    ///      dividend it has just been taught to refuse (F-1).
+    ///
+    ///      The dividend bucket is still exercised: by `_launchWith` in every
+    ///      test that sets a PAYABLE reward mode first, which is the only state
+    ///      in which a launch may now carry one.
     function _launch(uint16 taxBps) internal returns (Launched memory L) {
-        return _launchWith(taxBps, [uint16(3000), 2000, 3000, 2000], true);
+        return _launchWith(taxBps, [uint16(3000), 2000, 0, 5000], true);
     }
 
     function _launchWith(uint16 taxBps, uint16[4] memory alloc, bool tokenIs0)
@@ -651,7 +694,10 @@ contract HookedSettlementTest is HookedLineBase {
 
         // ERC-6909 route, on a SEPARATE launch so the two swaps meet an
         // identical pool rather than one the other already moved.
-        Launched memory M = _launchWith(500, [uint16(3000), 2000, 3000, 2000], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory M = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
         PoolKey memory km = _key(M);
         bool zm = _buyIsZeroForOne(M);
         uint256 before69 = IERC20(M.token).balanceOf(M.splitter);
@@ -746,7 +792,10 @@ contract HookedNonDilutionTest is HookedLineBase {
     /// @dev Launch, move spot into the curve, then put a stranger's REAL
     ///      two-sided position across spot.
     function _scene(uint16 taxBps) internal returns (Scene memory S) {
-        S.L = _launchWith(taxBps, [uint16(3000), 2000, 3000, 2000], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        S.L = _launchWith(taxBps, [uint16(3000), 2000, 0, 5000], true);
         PoolKey memory k = _key(S.L);
         bool z = _buyIsZeroForOne(S.L);
 
@@ -870,7 +919,10 @@ contract HookedNonDilutionTest is HookedLineBase {
     function test_N3_theTaxIsTheFullRateOnGrossWhetherOrNotAStrangerHasLped() public {
         // From the other side: adding liquidity does not reduce what the tax
         // collects, which is the same property read as a fraction of gross.
-        Launched memory bare = _launchWith(900, [uint16(3000), 2000, 3000, 2000], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory bare = _launchWith(900, [uint16(3000), 2000, 0, 5000], true);
         PoolKey memory kb = _key(bare);
         bool zb = _buyIsZeroForOne(bare);
         HookedSwapper sb = _newSwapper(bare, PRIME_USDC6, 0);
@@ -1032,26 +1084,77 @@ contract HookedDistributionTest is HookedLineBase {
 
     /// @notice A launch with NO tracker still distributes; the dividend
     ///         allocation folds into liquidity and the fold is disclosed.
+    /// @notice The splitter's no-tracker fold still folds, and still says so.
+    ///
+    /// @dev 🔴 THIS TEST NO LONGER GOES THROUGH THE PORTAL, AND THAT IS THE
+    ///      REMEDIATION SHOWING UP IN THE TEST TREE. It used to launch under
+    ///      `RewardMode.NONE` with `dividendBps = 3000` and watch the splitter
+    ///      fold it. The Portal now REFUSES that launch (F-1): a launch may not
+    ///      sell a dividend against a token with no reward tracker.
+    ///
+    ///      So the state this test is about is no longer constructible through
+    ///      `ArgusV4HookedPortal` AT ALL, and the splitter's fold has moved from
+    ///      "the behaviour of a legal launch" to "defence in depth against a
+    ///      configuration this Portal cannot produce" - exactly the standing of
+    ///      {ArgusV4HookedPortal-HookSaltInvalid}. It is NOT deleted, because the
+    ///      splitter is `initialize`-permissionless and this is not the only
+    ///      contract that may ever drive it.
+    ///
+    ///      It is therefore exercised where it is implemented: a splitter cloned
+    ///      and initialized BY THIS TEST (which makes the test its `portal`, see
+    ///      `ArgusV4HookedSplitter:554`), carrying a real launched token whose
+    ///      `rewardTracker()` really is `address(0)`, a real range, and a real
+    ///      spot price read off the live pool. Nothing here is a mock except the
+    ///      caller.
+    ///
+    ///      WHAT IS LOST, STATED PLAINLY: the fold is no longer measured through
+    ///      a `distribute()` that moves money, so the `DividendRerouted` EVENT is
+    ///      no longer asserted - only the `reason` that event carries, returned by
+    ///      the function that decides it. That is one layer down from where it
+    ///      was, and it is the deepest layer still reachable.
     function test_D4_underRewardModeNoneTheDividendAllocationFoldsAndSaysSo() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(500, [uint16(3000), 2000, 3000, 2000], true);
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
         assertEq(ArgusV4LaunchToken(L.token).rewardTracker(), address(0), "a tracker was created");
-        assertEq(ArgusV4HookedSplitter(payable(L.splitter)).rewardTracker(), address(0), "splitter");
 
-        _tradeBothWays(L);
+        // A SECOND splitter over the same launch, configured with the dividend
+        // the Portal would now refuse.
+        // A CLONE, because the implementation locks itself in its constructor -
+        // the same reason the Portal clones it.
+        ArgusV4HookedSplitterHarness sp =
+            ArgusV4HookedSplitterHarness(payable(Clones.clone(address(new ArgusV4HookedSplitterHarness()))));
+        sp.initialize(
+            SplitterConfig({
+                token: L.token,
+                hook: L.hook,
+                locker: L.locker,
+                poolManager: ArcV4.POOL_MANAGER,
+                stateView: ArcV4.STATE_VIEW,
+                quoteAsset: ArgusUnits.USDC,
+                treasury: treasury,
+                creator: creator,
+                poolFee: 10_000,
+                tickSpacing: ArcV4.SPACING_1PCT,
+                quoteIsToken0: !L.tokenIsToken0,
+                treasuryBps: TREASURY_BPS,
+                allocation: [uint16(3000), 2000, 3000, 2000]
+            })
+        );
+        assertEq(sp.dividendBps(), 3000, "the dividend weight was not taken");
+        assertEq(sp.rewardTracker(), address(0), "a tracker was found where the token has none");
 
-        vm.recordLogs();
-        (uint256 q, uint256 t) = ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertGt(q + t, 0, "nothing was distributed");
+        (int24 lo, int24 hi) =
+            L.tokenIsToken0 ? (L.tickStart, int24(887_200)) : (int24(-887_200), L.tickStart);
+        sp.bindRange(lo, hi);
 
-        bytes32 sig = keccak256("DividendRerouted(uint16,bytes32)");
-        bool found;
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != L.splitter || logs[i].topics[0] != sig) continue;
-            if (logs[i].topics[1] == bytes32("NO_REWARD_TRACKER")) found = true;
-        }
-        assertTrue(found, "the dividend allocation was folded without disclosing it");
+        (uint160 sqrtNow,,,) = SV.getSlot0(_poolId(L));
+        (uint16 wQuote, uint16 wToken,, uint16 divTokenBps, bytes32 reason) = sp.weightsOf(sqrtNow);
+
+        assertEq(reason, bytes32("NO_REWARD_TRACKER"), "the dividend allocation was folded without disclosing it");
+        assertEq(divTokenBps, 0, "a dividend weight survived with no tracker to pay it");
+        // CONTROL: the fold did not just delete the 3000 - the two weights still
+        // account for the whole allocation.
+        assertEq(uint256(wQuote) + wToken, 10_000, "the folded weights do not sum to BPS");
     }
 
     /// @notice IN_KIND pays the tracker in the LAUNCHED TOKEN, and QUOTE pays it
@@ -1095,7 +1198,10 @@ contract HookedDistributionTest is HookedLineBase {
     ///         governed by the SAME slider.
     function test_D7_theLpFeeStreamTravelsTheSameSplit() public {
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(0, [uint16(4000), 2000, 3000, 1000], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        Launched memory L = _launchWith(0, [uint16(4000), 2000, 0, 4000], true);
 
         // TAX ZERO ON PURPOSE. With no tax, everything the splitter ever sees
         // came from the locker, so this measures the LP-fee stream ALONE rather

@@ -133,11 +133,44 @@ function apply(edits) {
   return undo;
 }
 
+// 🔴 THE MUTANTS COMPILE SOMEWHERE ELSE. I-1, found by BOTH independent audits.
+//
+// `foundry.toml` sets no `paths.artifacts` and no `cache_path`, and this script
+// used to invoke `forge test` with no `--out` either - so every mutation compiled
+// into the SAME `out/` and `cache/` that the ordinary suite reads. Measured, in
+// both directions:
+//
+//   artifact BEFORE                     96911a9e9291ba48
+//   mutation applied, forge build       6964df1b8f46af15
+//   source restored (git status clean)  6964df1b8f46af15   <- poisoned, invisible
+//   next plain `forge build`            96911a9e9291ba48   <- self-healed
+//
+// SO THE WINDOW IS REAL AND IT IS ALSO BOUNDED, AND BOTH AUDITS SAID THE
+// ORIGINAL FRAMING WAS TOO STRONG. Foundry keys its cache on source CONTENT
+// HASH, so the very next compile of that file rewrites the artifact: `forge
+// build` dissents, not only a failing test. The one tool here that reads `out/`
+// WITHOUT compiling - the ordering census - already runs `forge build --ast
+// --force` first and was never exposed. Nothing was ever measured wrong because
+// of it. It is a hazard, not a blocker.
+//
+// It is still two lines, so it is closed rather than documented: this run gets
+// its own artifact and cache directories, and a killed run can leave nothing
+// behind that anything else reads.
+const MUT_ENV = {
+  ...process.env,
+  FOUNDRY_OUT: "out-mutants",
+  FOUNDRY_CACHE_PATH: "cache-mutants",
+};
+
 function runTests(matchContract, matchTest) {
   const args = ["test", "--match-contract", matchContract, "--threads", "1", "-vv"];
   if (matchTest) args.push("--match-test", matchTest);
   try {
-    const out = execFileSync("forge", args, {encoding: "utf8", stdio: ["pipe", "pipe", "pipe"]});
+    const out = execFileSync("forge", args, {
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      env: MUT_ENV,
+    });
     return {failed: false, out};
   } catch (e) {
     return {failed: true, out: (e.stdout || "") + (e.stderr || "")};

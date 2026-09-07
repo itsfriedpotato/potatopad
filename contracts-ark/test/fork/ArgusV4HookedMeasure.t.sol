@@ -86,7 +86,10 @@ contract HookedMeasureTest is HookedLineBase {
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
         uint256 g0 = gasleft();
-        portal.launch(_params(500, [uint16(3000), 2000, 3000, 2000]), _meta(), s, hs);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        portal.launch(_params(500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
         uint256 hookedGas = g0 - gasleft();
 
         // UNHOOKED, the frozen Portal, same supply and FDV.
@@ -240,7 +243,10 @@ contract HookedMeasureTest is HookedLineBase {
 
     /// @dev Split from {_scene} purely for the 0.8.24 stack limit.
     function _stage(uint16 taxBps) internal returns (SceneVars memory V) {
-        V.L = _launchWith(taxBps, [uint16(3000), 2000, 3000, 2000], true);
+        // Dividend folded into liquidity EXPLICITLY: this fixture runs under
+        // `RewardMode.NONE`, where the splitter folded it anyway, so the effective
+        // weights are unchanged and the Portal's F-1 refusal is not tripped.
+        V.L = _launchWith(taxBps, [uint16(3000), 2000, 0, 5000], true);
         bool z = _buyIsZeroForOne(V.L);
 
         HookedSwapper primer = _newSwapper(V.L, 50_000_000, 0);
