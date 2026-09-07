@@ -23,6 +23,7 @@ import {ArcPoolFixture} from "../utils/ArcPoolFixture.sol";
 import {ArcV4, DeltaLib, IPoolManagerMin, IStateViewMin, ModifyLiquidityParams, PoolKey, SwapParams, V4Actions}
     from "../utils/ArcV4.sol";
 import {ArcPrecompiles} from "../utils/Fixtures.sol";
+import {ArgusV4Curve} from "../../src/libraries/ArgusV4Curve.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
                 THE SWAPPER, AND WHY IT SETTLES TWO WAYS
@@ -2533,6 +2534,27 @@ contract HookedBondTest is HookedLineBase {
 
         assertEq(_tickNow(L), L.tickStart, "fixture: the pool did not open at tickStart");
         assertFalse(h.bonded(), "a launch is born bonded");
+
+        // 🔴 AND NOW A REAL SWAP, BECAUSE WITHOUT ONE THIS TEST ASSERTS NOTHING.
+        // The latch lives in `afterSwap`, so a launch that has never traded is
+        // unbonded whatever the hook believes about direction - the mutation
+        // harness caught exactly that: MN3 (the orientation dropped from the
+        // latch) SURVIVED the first version of this test.
+        //
+        // One spacing TOWARD the milestone, which is upward for a currency0
+        // token and downward for a currency1 one, and the milestone is about
+        // 36,900 ticks away - so this cannot reach it in either pair. A hook
+        // comparing `nowTick >= bondTick` without asking the orientation bonds
+        // the reversed pair right here, because its opening tick is already
+        // above a milestone that sits BELOW it.
+        int24 stopShort = tokenIs0 ? L.tickStart + 200 : L.tickStart - 200;
+        HookedSwapper s = _newSwapper(L, 5_000_000, 0);
+        bool z4o = _buyIsZeroForOne(L);
+        vm.prank(address(s));
+        s.swap(_key(L), z4o, -int256(uint256(5_000_000)), TickMath.getSqrtRatioAtTick(stopShort));
+
+        assertTrue(_tickNow(L) != L.tickStart, "fixture: the swap did not move the price at all");
+        assertFalse(h.bonded(), "a swap nowhere near the milestone bonded the launch");
     }
 
     /// @notice B2. THE SLOT AND THE SIGN THE WHOLE LATCH RESTS ON.
@@ -2623,12 +2645,45 @@ contract HookedBondTest is HookedLineBase {
     ///      would hand the hook a milestone the pool is already sitting on, and
     ///      the first swap of its life would bond it.
     function test_B4_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted() public {
+        // 🔴 THE COLLAPSING FDV IS SEARCHED FOR, NOT GUESSED, AND THE FIRST
+        // VERSION OF THIS TEST GUESSED IT WRONG. It used `FDV * 1001 / 1000`:
+        // +0.1%, about 10 ticks against a spacing of 200, on the reasoning that
+        // 10 is comfortably inside 200 so both valuations snap to one tick.
+        // That is true of the GAP and false of the SNAP.
+        // {ArgusV4Curve-alignToSpacing} rounds to the NEAREST multiple, so the
+        // question is not how wide the gap is but how close the opening tick
+        // sits to a rounding boundary - and when it sits within 10 ticks of one,
+        // a +0.1% bump crosses it and the two land a full spacing apart. At this
+        // FDV it does. The launch was accepted, the test went red, and THE GUARD
+        // IT WAS ACCUSING IS CORRECT: `ArgusV4HookedPortal:1244` refuses equal
+        // ticks exactly as written.
+        //
+        // So the input is now derived by asking the same library the Portal
+        // asks, rather than by arithmetic that happens to hold at some FDVs. The
+        // search is over a fine grid because the collapsing window can be
+        // narrow: it runs from the start valuation up to whatever price still
+        // rounds down to `tStart`, which is at most half a spacing and can be a
+        // fraction of that.
+        int24 tStart = ArgusV4Curve.tickForFdv(true, SUPPLY, FDV, 200);
+        uint256 collapsing;
+        for (uint256 bump = 1; bump <= 2000; ++bump) {
+            uint256 cand = FDV + (FDV * bump) / 1_000_000;
+            if (cand > FDV && ArgusV4Curve.tickForFdv(true, SUPPLY, cand, 200) == tStart) {
+                collapsing = cand;
+                break;
+            }
+        }
+        // Not an assumption: if no valuation above the start snaps back onto the
+        // start tick then this refusal is unreachable and the test is vacuous,
+        // which is worth failing loudly rather than passing quietly.
+        assertGt(collapsing, FDV, "no FDV above the start snaps to the start tick - this case is vacuous");
+
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.TickRangeInvalid.selector);
         portal.launch(
-            _paramsFull(SUPPLY, FDV, FDV * 1001 / 1000, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs
+            _paramsFull(SUPPLY, FDV, collapsing, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs
         );
 
         // THE CONTROL, +5%: clear of one spacing, so the two ticks differ.
@@ -2716,7 +2771,11 @@ contract HookedBondTest is HookedLineBase {
         assertTrue(h.bonded(), "the crossing did not latch");
         assertEq(_countBonded(L), 1, "the crossing swap did not emit exactly one Bonded");
 
-        // Sell all the way back down, then trade both ways for a while.
+        // 🔴 SELL BACK BELOW THE MILESTONE AND THEN CROSS IT AGAIN. The second
+        // crossing is the whole test and the first version of it was missing:
+        // the mutation harness caught MN6 (the `!bonded` guard removed)
+        // SURVIVING, because trading that never re-reaches the target cannot
+        // tell a one-shot latch from one that fires every time it is satisfied.
         vm.recordLogs();
         vm.prank(address(s));
         s.swap(
@@ -2728,14 +2787,25 @@ contract HookedBondTest is HookedLineBase {
         assertLt(_tickNow(L), h.bondTick(), "the sell did not put the price back below the milestone");
 
         vm.warp(block.timestamp + 7 days);
-        for (uint256 i; i < 6; ++i) {
-            HookedSwapper t = _newSwapper(L, 1_000_000, 0);
-            vm.prank(address(t));
-            t.swap(_key(L), _buyIsZeroForOne(L), -int256(uint256(1_000_000)), _limit(_buyIsZeroForOne(L)));
-        }
+
+        // ALL THE WAY BACK UP THROUGH THE TARGET, twice, so the condition the
+        // latch tests is satisfied again on a swap that a re-latching hook would
+        // emit on.
+        _buyToTheBondTick(L);
+        assertGe(_tickNow(L), h.bondTick(), "fixture: the price did not re-cross the milestone");
+
+        // And one more swap that carries the price FURTHER past the target, on an
+        // open limit. A re-latching hook emits on both of the last two swaps; the
+        // second buy cannot reuse the bond tick as its limit, because the price
+        // is already sitting on it and v4 refuses a limit it has reached
+        // (`PriceLimitAlreadyExceeded`).
+        HookedSwapper t = _newSwapper(L, 2_000_000_000, 0);
+        vm.prank(address(t));
+        t.swap(_key(L), _buyIsZeroForOne(L), -int256(uint256(2_000_000_000)), _limit(_buyIsZeroForOne(L)));
+        assertGt(_tickNow(L), h.bondTick(), "fixture: the last buy did not carry past the milestone");
 
         assertTrue(h.bonded(), "the launch un-bonded");
-        assertEq(_countBonded(L), 0, "Bonded was emitted a second time");
+        assertEq(_countBonded(L), 0, "Bonded was emitted again on a SECOND crossing");
     }
 
     /// @dev How many `Bonded` logs this pool's hook emitted since `recordLogs`.
