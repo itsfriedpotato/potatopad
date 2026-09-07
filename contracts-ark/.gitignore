@@ -8,6 +8,24 @@ out-mutants/
 cache-mutants/
 broadcast/
 
+# A harness that mutates `src/` compiles into its OWN artifact and cache
+# directories, so a mutant killed between foundry's artifact write and its cache
+# write cannot leave a poisoned artifact in the shared `out/`. In that state
+# `git status` is clean, the source is byte-identical to the commit, `forge
+# build` says there is nothing to compile, and a passing test fails anyway. See
+# `tools/lib/private-artifacts.mjs`, which is the module that produces these
+# names as `out-<stem>/` and `cache-<stem>/`.
+#
+# A PATTERN RATHER THAN A LIST, and the reason is measured rather than tidy:
+# `out-mutants/` and `cache-mutants/` were sitting UNTRACKED in this working
+# tree when this line was written - residue from a harness on another branch
+# that already used the convention - and an enumerated list has to be extended
+# by whoever adds the next harness, which is exactly the person who will not
+# think of it. The patterns above do NOT cover these names: `out/` matches a
+# directory called `out` and nothing else.
+out-*/
+cache-*/
+
 # Dependencies. Installed with --no-git (plain directories, not submodules), so
 # they would otherwise be committed as ~16MB of vendored source. `make setup`
 # restores them at the exact pinned versions.
