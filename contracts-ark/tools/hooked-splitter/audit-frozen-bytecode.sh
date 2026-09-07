@@ -45,7 +45,7 @@ ARK="$PWD"
 REPO=$(git rev-parse --show-toplevel)
 WT=$(mktemp -d "${TMPDIR:-/tmp}/argus-audit-bytecode.XXXXXX")
 cleanup() {
-  for d in frozenbase taxhook prerework; do
+  for d in frozenbase taxhook prerework hooknow; do
     # 🔴 UNLINK BEFORE REMOVING. `mkbase` links this repo's real `lib/` into the
     #    worktree, and `git worktree remove --force` is an `rm -rf` that on a
     #    platform where the link is a directory junction rather than a symlink
@@ -178,12 +178,46 @@ for c in $FROZEN; do
 done
 echo "  $n/10 identical"
 echo
+# 🔴 THE HOOK IS PINNED IN BOTH DIRECTIONS, AND ONE DIRECTION ALONE CANNOT TELL
+#    CORRECT FROM REVERTED. The stanza below asserts the hook has MOVED from its
+#    audited build, which is deliberate and documented: `a60bf78` added the
+#    opening tax and `f8c74e3` routed it to the treasury. But a gate that only
+#    says "it moved" goes GREEN on a merge that LOSES that work, because a
+#    reverted hook has also moved from the audited one. So the current intended
+#    state gets its own hard pin, and losing the opening tax now fails loudly.
+#
+#    Unlike ArgusV4Portal below, the hook is not under active development: it
+#    moved twice today for two named reasons and stopped. That is what makes a
+#    hard pin right here and an informational one right there.
+echo "== ArgusV4TaxHook must be IDENTICAL to its current intended state (f8c74e3) =="
+mkbase hooknow f8c74e361b1610a54ccff6945893525b5a824877
+a=$(h "$WT/hooknow/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
+b=$(h "$ARK/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
+if [ "$a" = "$b" ]; then printf 'IDENTICAL  ArgusV4TaxHook vs f8c74e3   %s
+' "${a:0:24}"
+else
+  printf '*** MOVED  ArgusV4TaxHook vs f8c74e3   %s -> %s
+' "${a:0:24}" "${b:0:24}"
+  echo "    The hook is not under active development. If this moved deliberately,"
+  echo "    advance the pin above IN THE SAME COMMIT. If it moved because a merge"
+  echo "    lost the opening tax, that is the failure this line exists for."
+  rc=1
+fi
+echo
+
 echo "== ArgusV4TaxHook vs its audited build (df5ddbb) and vs pre-rework (7dbed1b) =="
 for base in taxhook prerework; do
   a=$(h "$WT/$base/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
   b=$(h "$ARK/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
   if [ "$a" = "$b" ]; then printf 'IDENTICAL  ArgusV4TaxHook vs %-10s %s\n' "$base" "${a:0:24}"
-  else printf '*** MOVED  ArgusV4TaxHook vs %-10s %s -> %s\n' "$base" "${a:0:24}" "${b:0:24}"; rc=1; fi
+  # INFORMATIONAL, NOT A FAILURE, AND ONLY BECAUSE THE HARD PIN ABOVE EXISTS.
+  # This compares against the AUDITED build, which the hook has deliberately
+  # moved away from twice. Leaving it fatal made the gate permanently red on a
+  # fact everybody already knows, and a gate that is always red is a gate
+  # nobody reads, which is the same argument that took the frozen-set hash off
+  # the metadata trailer. What must not go quiet is a merge REVERTING the hook,
+  # and that is the stanza above, which is hard and does exit 1.
+  else printf 'MOVED      ArgusV4TaxHook vs %-10s %s -> %s\n' "$base" "${a:0:24}" "${b:0:24}"; fi
 done
 echo
 echo "== POSITIVE CONTROL: perturb a frozen source in the baseline tree and require a MOVE =="
@@ -197,13 +231,24 @@ b=$(h "$ARK/out/ArgusFeeLocker.sol/ArgusFeeLocker.json")
 if [ "$a" = "$b" ]; then echo "  *** CONTROL FAILED: perturbed ArgusFeeLocker still IDENTICAL - the check is blind"; rc=1
 else echo "  CONTROL FIRES: perturbed ArgusFeeLocker ${a:0:20} != ${b:0:20}"; fi
 
-echo "== POSITIVE CONTROL 2: the hook, perturbed in the df5ddbb tree, must MOVE =="
+# 🔴 PERTURBED IN THE TREE IT IS COMPARED AGAINST, WHICH IS NOT WHERE IT USED TO
+#    BE. This control perturbed the `df5ddbb` tree and required the result to
+#    differ from the CURRENT hook - but the current hook already differs from
+#    `df5ddbb`, deliberately, which is the whole point of the stanza above. So it
+#    printed CONTROL FIRES whether or not the perturbation did anything, and
+#    whether or not the comparison worked at all. A control that passes with its
+#    own subject removed is not a control. It was sound when written; `a60bf78`
+#    emptied it, silently, by making the two sides differ for an unrelated reason.
+#    It now perturbs `hooknow`, whose unperturbed hash the stanza above has just
+#    asserted is IDENTICAL to the current one, so any difference here is the
+#    perturbation and nothing else.
+echo "== POSITIVE CONTROL 2: the hook, perturbed in the tree it is compared against, must MOVE =="
 # A FUNCTION, NOT A COMMENT. A comment moves only solc metadata, which this
 # gate no longer hashes, so the old control proved the metadata digest is
 # sensitive to source text rather than that the check can see an opcode change.
-node "$ARK/tools/hooked-splitter/perturb-code.mjs" "$WT/taxhook/contracts-ark/src/ArgusV4TaxHook.sol" >/dev/null
-( cd "$WT/taxhook/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
-a=$(h "$WT/taxhook/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
+node "$ARK/tools/hooked-splitter/perturb-code.mjs" "$WT/hooknow/contracts-ark/src/ArgusV4TaxHook.sol" >/dev/null
+( cd "$WT/hooknow/contracts-ark" && forge build --skip 'test/**' >/dev/null 2>&1 )
+a=$(h "$WT/hooknow/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
 b=$(h "$ARK/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
 if [ "$a" = "$b" ]; then echo "  *** CONTROL FAILED: perturbed hook still IDENTICAL"; rc=1
 else echo "  CONTROL FIRES: perturbed ArgusV4TaxHook ${a:0:20} != ${b:0:20}"; fi
