@@ -332,6 +332,55 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      attacker's loss rather than their profit. §6 states it as a limit.
     uint256 internal constant SWAP_CAP_PPM = 5_000;
 
+    /// @notice The number of blocks {SWAP_CAP_PPM} is a budget FOR.
+    ///
+    /// @dev 🔴 THIS IS THE F-2 FIX, AND THE THING IT CHANGES IS THE AXIS.
+    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-2 falsified the previous
+    ///      design's acceptance of the multi-block campaign. That acceptance
+    ///      argued each rung of a repeated sandwich loses money, which assumed
+    ///      each rung is a FULL sandwich. It is not: an attacker who HOLDS the
+    ///      displacement across blocks pays the round trip ONCE and collects the
+    ///      adverse fill K times, and `distribute()` is permissionless so they
+    ///      run the cranks themselves. Measured on this branch (`test_M3`): k=0
+    ///      loses 198 ppm of depth, k=2 breaks even at 10,123 ppm of CUMULATIVE
+    ///      victim volume, k=12 wins 1,028 ppm.
+    ///
+    ///      A PER-BLOCK BUDGET BOUNDS PER-BLOCK VOLUME. The attacker's axis is
+    ///      CUMULATIVE volume against ONE displacement, and a budget that
+    ///      refills every block does not bound it at all - it only decides how
+    ///      many blocks they need. Making the budget cumulative over a WINDOW
+    ///      bounds the quantity they actually ride: at most {SWAP_CAP_PPM} of
+    ///      depth may be swapped per {SWAP_WINDOW_BLOCKS}, however many cranks
+    ///      that takes and whoever calls them.
+    ///
+    ///      🔴 WHAT IT BUYS, MEASURED, AND WHAT IT DOES NOT. `test_M4` on this
+    ///      branch spaced the campaign's cranks 1, 32, 256 and 1,024 blocks
+    ///      apart and the attacker's P&L was BYTE-IDENTICAL every time - because
+    ///      a fork has no arbitrage, so a displacement bought once is still
+    ///      there a thousand blocks later. Against that attacker NO time-based
+    ///      bound helps, and this one does not either. Its value is that every
+    ///      block between two cranks is a block of arbitrage the attacker must
+    ///      out-run, and `test_M6` measures the exchange rate: the campaign is
+    ///      killed by ~43 bps of quote depth arbed per block at one crank per
+    ///      block, and by under 5 bps per block at one crank per eight. THE
+    ///      BOUND IS ON THE ATTACKER'S RATE, AND THEREFORE ON THEIR EXPOSURE,
+    ///      NOT ON THEIR TOTAL. An absolute bound needs a reference price the
+    ///      pool cannot be manipulated into - i.e. an oracle - and the hook that
+    ///      could observe one is frozen and audited. `§F-2` of
+    ///      `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` states the residual.
+    ///
+    ///      SIZED FROM THE HONEST SIDE, WITH THE MARGIN REPORTED. `test_M1`
+    ///      measures a launch under continuous two-way trading accruing a token
+    ///      leg at 197 ppm of depth PER BLOCK. Eight blocks gives the crank 625
+    ///      ppm per block of conversion capacity against that - a margin of
+    ///      3.17x - so the crank keeps up with its own revenue and the only cost
+    ///      is that distribution arrives in bursts. Sixteen would double the
+    ///      attacker's cost and halve that margin to 1.6x, which is inside the
+    ///      noise of a single accrual measurement; four would halve the benefit
+    ///      for a margin nothing needs. Eight is the largest window that keeps
+    ///      the honest margin above 3x.
+    uint256 internal constant SWAP_WINDOW_BLOCKS = 8;
+
     /// @dev A belt on top of the size cap, in ppm of `sqrtPriceX96`. The size
     ///      cap is computed from the pool's CURRENT in-range liquidity, so it
     ///      cannot see liquidity thinning beyond the active tick; this bounds
@@ -471,6 +520,13 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     event DividendFunded(address indexed asset, uint256 amount);
     event DividendFundFailed(address indexed asset, uint256 amount);
 
+    /// @notice The dividend reached the tracker but its `syncDeposit` reverted,
+    ///         so the balance is there and the accumulator has not moved yet.
+    /// @dev Anyone may call `syncDeposit()` to credit it - that is why this is
+    ///      not a failure. It is NOT {DividendFunded}, because that event says
+    ///      the accumulator moved. See F-9.
+    event DividendDeliveredUnsynced(address indexed asset, uint256 amount);
+
     /// @notice The netting swap, with the price it was SIZED at and the amount
     ///         actually realised - so the two are auditable from logs and a
     ///         reader can see that the second is what was allocated.
@@ -482,6 +538,14 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         bool capped
     );
     event NettingSwapFailed(bool sellingToken, uint256 amountIn);
+
+    /// @notice A leg whose currency has NO claimant under this launch's
+    ///         allocation, carried to the next crank UNTAXED instead of being
+    ///         taxed into a pot nobody can be paid out of.
+    /// @dev See {_carryUnclaimedLeg}. Disclosed on chain, per crank, because the
+    ///      alternative reading - a silently shrinking balance - is exactly what
+    ///      made F-1's bleed invisible for as long as it was.
+    event UnclaimedLegCarried(bool tokenLeg, uint256 amount);
 
     event PrincipalDelivered(uint256 quoteUsdc6, uint256 tokenAmount18, uint128 liquidityAdded);
     event PrincipalParked(uint256 quoteUsdc6, uint256 tokenAmount18);
@@ -638,6 +702,13 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         uint16 wToken;
         uint16 divQuoteBps;
         uint16 divTokenBps;
+        /// @dev The swap budget {_capPlan} INTENDS to spend, in ppm of depth.
+        ///      Carried in memory rather than written to storage by the planner,
+        ///      because the budget is committed only by a swap that SUCCEEDED -
+        ///      see {_commitCap}. A memory field rather than a return value and
+        ///      a local: `_net` is at the 0.8.24 stack limit and `via_ir` is off
+        ///      repo-wide.
+        uint32 swapPpm;
     }
 
     /// @notice Split and pay out everything that has arrived since the last
@@ -767,12 +838,29 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     /// @dev THE NETTING. Value both legs at spot, work out how much of the total
     ///      each currency's claimants need, and close the gap with ONE swap.
     ///
-    ///      THE TREASURY COMES OFF THE TOP, IN KIND, BEFORE ANY OF IT - which is
+    ///      🔴 THE SWAP HAPPENS BEFORE THE TREASURY IS PAID, AND THE ORDER IS
+    ///      THE WHOLE OF THE F-1 FIX. `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-1
+    ///      measured a stranger holding `PoolManager.unlock` making this swap
+    ///      fail for 165,066 gas a block, while the treasury still took its
+    ///      in-kind 10% of the arrivals - 91.99% of the token leg in 24 blocks,
+    ///      `0.9^24` to three figures, because a `wToken == 0` launch leaves the
+    ///      token pot with no claimant so it is re-taxed every crank.
+    ///
+    ///      THE INVARIANT THAT REPLACES IT: **nothing is taken from a
+    ///      distribution until that distribution completes.** A netting swap
+    ///      that fails now processes NOTHING - no treasury cut, no payout, no
+    ///      budget spent - and the whole arrival is carried, unaccounted, to the
+    ///      next crank. It is still DISCLOSED and it still does not revert, so
+    ///      the liveness property {NettingSwapFailed} was written for is
+    ///      unchanged; only the value transfer is gone.
+    ///
+    ///      THE TREASURY COMES OFF THE TOP, IN KIND - which is
     ///      `ArgusTaxProcessor._intake`'s shape and is what makes "the treasury
-    ///      takes 10%" mean the same thing on all three Argus lines. Here it also
-    ///      makes that 10% immune to the swap: it is paid in the currencies it
-    ///      arrived in, at the ratio it arrived in, before a price is ever used
-    ///      for anything but sizing.
+    ///      takes 10%" mean the same thing on all three Argus lines. It is paid
+    ///      in the currencies it arrived in, at the ratio it arrived in, at a
+    ///      price used for nothing but sizing. What moved is WHEN, not HOW MUCH:
+    ///      on every crank that completes, the cut is byte-identical to the
+    ///      previous design's.
     ///
     ///      ONE SWAP, NEVER TWO. The requirements are summed per currency and
     ///      netted, so a crank either sells the token leg or buys with the quote
@@ -783,8 +871,7 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
 
         // The notional post-treasury legs, used ONLY to size. Nothing is paid
         // from these numbers.
-        uint256 qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;
-        uint256 tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;
+        (uint256 qn, uint256 tn) = _postTreasury(c, t);
 
         bool selling;
         uint256 amountIn;
@@ -799,12 +886,11 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             }
         }
 
-        (bool capped, uint256 allowed) = _applyCap(c, selling, amountIn);
+        (bool capped, uint256 allowed) = _capPlan(c, selling, amountIn);
         if (capped) {
             // Every quantity above is linear in the arrivals, so re-deriving the
             // two legs from the scaled arrivals is the whole of the adjustment.
-            qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;
-            tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;
+            (qn, tn) = _postTreasury(c, t);
             amountIn = allowed;
         }
 
@@ -818,23 +904,42 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             amountIn = qn;
         }
 
-        // THE TREASURY, IN KIND, ON THE SCALED ARRIVALS.
-        _pushQuote(treasury, c.quote6 - qn);
-        _pushToken(treasury, c.token18 - tn);
+        uint256 spent;
+        uint256 got;
+        if (amountIn != 0) {
+            bool ok;
+            (ok, spent, got) = _swap(selling, amountIn, c.sqrtPriceX96);
+            if (!ok) {
+                // 🔴 F-1. NOTHING IS TAKEN FROM A DISTRIBUTION THAT DID NOT
+                // COMPLETE. No treasury cut, no payout, and {_commitCap} is not
+                // reached so the block's swap budget is untouched - which is
+                // what stops a jam denying the block to an honest crank behind
+                // it. Everything that arrived becomes the next crank's revenue:
+                // it is still in this contract's balance and still unaccounted,
+                // so it is carried by doing nothing to it, with no second
+                // counter and no path by which it can be counted twice.
+                emit NettingSwapFailed(selling, amountIn);
+                c.carriedQuote6 += c.quote6;
+                c.carriedToken18 += c.token18;
+                c.quote6 = 0;
+                c.token18 = 0;
+                return;
+            }
+            _commitCap(c);
+            emit Netted(selling, spent, got, c.sqrtPriceX96, capped);
+        }
+
+        // 🔴 BEFORE THE TAX, NOT AFTER IT. An unclaimed leg is shrunk to the
+        // part the swap engaged FIRST, so the treasury's cut below is computed
+        // on the reduced arrival. Doing it the other way round - which is what
+        // the first draft of this fix did - pays the treasury 10% of a residue
+        // that is then carried, i.e. it leaves the whole partial-fill half of
+        // F-1's bleed intact while looking fixed. `test_Q3` caught it.
+        _carryUnclaimedLeg(c, t, selling, spent);
+        (qn, tn) = _postTreasury(c, t);
 
         c.potQuote6 = qn;
         c.potToken18 = tn;
-
-        if (amountIn == 0) return;
-
-        (bool ok, uint256 spent, uint256 got) = _swap(selling, amountIn, c.sqrtPriceX96);
-        if (!ok) {
-            // DISCLOSED AND CONTINUED, not reverted. A pool state that refuses
-            // the netting swap must not freeze every payout this launch will ever
-            // make; the crank pays out at the un-netted ratio and says so.
-            emit NettingSwapFailed(selling, amountIn);
-            return;
-        }
         if (selling) {
             c.potToken18 -= spent;
             c.potQuote6 += got;
@@ -842,12 +947,111 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             c.potQuote6 -= spent;
             c.potToken18 += got;
         }
-        emit Netted(selling, spent, got, c.sqrtPriceX96, capped);
+
+        // THE TREASURY, IN KIND, ON THE ARRIVALS THIS CRANK IS DISTRIBUTING.
+        _pushQuote(treasury, c.quote6 - qn);
+        _pushToken(treasury, c.token18 - tn);
     }
 
-    /// @dev The per-block sandwich cap. Returns whether it bound and, if it did,
-    ///      the swap size that is allowed - having scaled the crank's arrivals by
-    ///      the same factor so every proportion downstream stays exact.
+    /// @dev The two arrival legs less the treasury's cut.
+    ///
+    ///      🔴 ONE COMPUTATION SITE, ON PURPOSE. The F-1 restructure needs this
+    ///      three times - to size the swap, to re-derive after the cap scales
+    ///      the arrivals, and again after an unclaimed leg is shrunk - and
+    ///      writing it out three times made the mutation harness's `MS4` (the
+    ///      treasury cut deleted) SURVIVE: the mutant edited one site and the
+    ///      other two still applied the cut, so the guard read as covered while
+    ///      a real deletion would have been caught by nothing. A single site is
+    ///      a single thing for a mutant to delete.
+    function _postTreasury(Crank memory c, uint16 t)
+        private
+        pure
+        returns (uint256 qn, uint256 tn)
+    {
+        qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;
+        tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;
+    }
+
+    /// @notice 🔴 THE SECOND HALF OF F-1, AND IT IS SEPARABLE FROM THE FIRST.
+    ///         A LEG WITH NO CLAIMANT IS NOT DISTRIBUTED, SO IT IS NOT TAXED.
+    ///
+    /// @dev `[10000, 0, 0, 0]` under `RewardMode.NONE` is a legal launch and it
+    ///      yields `wToken == 0`: literally nothing wants the launched token, so
+    ///      the netting is supposed to sell ALL of it and pay the creator in
+    ///      quote. When the sale is short - a bound price limit, a capped crank,
+    ///      a pool that took less than it was offered - the remainder sits in a
+    ///      pot `_shares(pot, 0, 0, 0)` returns zeros for. It had already been
+    ///      taxed on arrival, it reaches nobody, and next crank it is revenue
+    ///      again and is taxed AGAIN. That is the geometric bleed F-1 measured,
+    ///      and it survives the first half of the fix because it needs no
+    ///      attacker: a bound price limit is enough.
+    ///
+    ///      THE RULE: the treasury's cut on such a leg is taken on the portion
+    ///      the swap actually CONSUMED, and the rest is carried untaxed.
+    ///      `engaged = spent + spent * t / (BPS - t)` inverts the arrival tax
+    ///      exactly, so a crank that sells the whole leg pays a byte-identical
+    ///      cut to the previous design - which is why §8's 10.00-10.06% band is
+    ///      undisturbed - and a crank that sells none pays nothing.
+    ///
+    ///      🔴 IT KEYS ON THE WEIGHT, NOT ON THE SWAP DIRECTION, AND THE FIRST
+    ///      DRAFT OF THIS FIX GOT THAT WRONG. It read `if (selling ? c.wToken !=
+    ///      0 : c.wQuote != 0) return;`, on the argument that the unclaimed leg
+    ///      is always the swap's INPUT leg - `wToken == 0` forces `needQuote ==
+    ///      value >= qn` so the crank sells the token, and `wQuote == 0` forces
+    ///      `needQuote == 0 <= qn` so it spends the quote. That is true whenever
+    ///      a swap is sized, and it is FALSE in the dust regime: once the token
+    ///      residue is worth less than ONE quote unit at spot,
+    ///      `_quoteValueOf(tn)` truncates to zero, `needQuote == qn`, the crank
+    ///      is classified as buying with `amountIn == 0`, and the branch above
+    ///      returned early - leaving the no-claimant token leg taxed 10% on
+    ///      arrival, every crank, forever. `test_R2` measured that tail decaying
+    ///      by exactly 0.9 per crank: the same geometric bleed F-1 reported, at
+    ///      dust scale, surviving the fix for it.
+    ///
+    ///      `wQuote + wToken == BPS` means at most one of these can fire, and
+    ///      `spent` is credited only to the leg the swap actually consumed.
+    function _carryUnclaimedLeg(Crank memory c, uint16 t, bool selling, uint256 spent) private {
+        if (c.wToken == 0) {
+            _carryLeg(c, t, true, selling ? spent : 0);
+        } else if (c.wQuote == 0) {
+            _carryLeg(c, t, false, selling ? 0 : spent);
+        }
+    }
+
+    /// @dev `used` is what the netting swap CONSUMED of this leg - zero when the
+    ///      swap did not run, or ran in the other direction, in which case the
+    ///      whole leg is carried and nothing is taxed.
+    function _carryLeg(Crank memory c, uint16 t, bool tokenLeg, uint256 used) private {
+        uint256 arrived = tokenLeg ? c.token18 : c.quote6;
+        if (arrived == 0) return;
+
+        // The arrival-side tax attributable to what the swap consumed. Never
+        // more than what is left after the spend, because `used <= arrived -
+        // arrived * t / BPS` holds by the clamp in {_net}.
+        uint256 engaged = used + Math.mulDiv(used, t, ArgusConstants.BPS - t);
+        if (engaged > arrived) engaged = arrived;
+
+        if (tokenLeg) {
+            c.carriedToken18 += c.token18 - engaged;
+            c.token18 = engaged;
+        } else {
+            c.carriedQuote6 += c.quote6 - engaged;
+            c.quote6 = engaged;
+        }
+        emit UnclaimedLegCarried(tokenLeg, arrived - engaged);
+    }
+
+    /// @dev The per-block sandwich cap, PLANNED but not committed. Returns
+    ///      whether it bound and, if it did, the swap size that is allowed -
+    ///      having scaled the crank's arrivals by the same factor so every
+    ///      proportion downstream stays exact.
+    ///
+    ///      🔴 IT WRITES NO STORAGE, AND THAT IS THE OTHER HALF OF F-1. The
+    ///      previous version spent the block's budget BEFORE the swap, so a
+    ///      crank that was about to fail still burned the block - which is what
+    ///      made the audit's jam a complete denial rather than a race
+    ///      (`test_A3`). The budget is now committed by {_commitCap}, reached
+    ///      only on a swap that returned.
     ///
     ///      🔴 THE BUDGET IS SPENT IN PPM OF DEPTH, NOT IN TOKENS. That is what
     ///      makes it survive a pool whose depth changes between two calls in the
@@ -855,15 +1059,26 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      pool grew or shrank in between, where a budget denominated in tokens
     ///      would be refilled by anyone who moved the price.
     ///
+    ///      🔴 F-6. NO DEPTH MEANS NO SWAP, NOT AN UNCAPPED ONE. The previous
+    ///      version returned `(false, amountIn)` when in-range liquidity or the
+    ///      input-side depth was zero, which disabled the cap and let the crank
+    ///      swap an unbounded size - so "the manipulation bound is
+    ///      {SWAP_CAP_PPM} and nothing else" carried an unstated precondition.
+    ///      The cap's denominator is the depth; with no denominator there is no
+    ///      bound to enforce, so the swap is refused instead. The crank still
+    ///      pays out at the un-netted ratio and still cannot freeze.
+    ///
     ///      WHAT IS NOT PROCESSED IS NOT PARKED. It stays in this contract's
     ///      balance, unaccounted, which is by definition the next crank's
     ///      revenue. No storage, no second counter, no path by which it can be
     ///      counted twice.
-    function _applyCap(Crank memory c, bool selling, uint256 amountIn)
+    function _capPlan(Crank memory c, bool selling, uint256 amountIn)
         private
+        view
         returns (bool capped, uint256 allowed)
     {
-        if (amountIn == 0 || c.liquidity == 0) return (false, amountIn);
+        if (amountIn == 0) return (false, 0);
+        if (c.liquidity == 0) return (true, 0);
 
         // The depth of the currency going IN. `quoteIsToken0` decides which of
         // the two the input is; `selling` decides whether the input is the token.
@@ -871,22 +1086,22 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         uint256 depth = inputIsCurrency0
             ? ArgusV4Liquidity.depth0(c.liquidity, c.sqrtPriceX96)
             : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);
-        if (depth == 0) return (false, amountIn);
+        if (depth == 0) return (true, 0);
 
-        if (block.number != _swapBlock) {
-            _swapBlock = uint64(block.number);
-            _swapPpmUsed = 0;
-        }
-        uint32 used = _swapPpmUsed;
+        // THE BUDGET IS CUMULATIVE OVER A WINDOW, NOT PER BLOCK. The window is
+        // anchored on the FIRST spend rather than on a global grid of
+        // `block.number / W`, which is what stops an attacker straddling an
+        // epoch boundary to collect two budgets in two adjacent blocks.
+        uint256 used = block.number - _swapBlock < SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;
         uint256 remaining = used >= SWAP_CAP_PPM ? 0 : SWAP_CAP_PPM - used;
 
         uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);
         if (wantPpm <= remaining) {
-            _swapPpmUsed = uint32(used + wantPpm);
+            c.swapPpm = uint32(wantPpm);
             return (false, amountIn);
         }
 
-        _swapPpmUsed = uint32(SWAP_CAP_PPM);
+        c.swapPpm = uint32(remaining);
         allowed = Math.mulDiv(depth, remaining, PPM);
         capped = true;
 
@@ -896,6 +1111,22 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         c.carriedToken18 = c.token18 - keepToken;
         c.quote6 = keepQuote;
         c.token18 = keepToken;
+    }
+
+    /// @dev Spend the planned budget. Reached ONLY from {_net}, and only after
+    ///      {_swap} has returned `ok` - so a swap that reverted, or that was
+    ///      never attempted, costs the block nothing.
+    function _commitCap(Crank memory c) private {
+        uint32 want = c.swapPpm;
+        if (want == 0) return;
+        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) {
+            // A new window, anchored HERE - on the spend, not on a block grid.
+            _swapBlock = uint64(block.number);
+            _swapPpmUsed = want;
+            return;
+        }
+        uint32 used = _swapPpmUsed;
+        _swapPpmUsed = used >= SWAP_CAP_PPM ? uint32(SWAP_CAP_PPM) : used + want;
     }
 
     /// @dev The swap itself. ONE `unlock`, one `swap`, and both legs settled.
@@ -1145,12 +1376,20 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      and revoked immediately after, so there is no standing spend
     ///      authority on a contract with no owner.
     ///
-    ///      THE RESIDUE IS CLAMPED TO WHAT WAS OFFERED. The locker reports what
-    ///      it could not use; a residue larger than the offer would be the locker
-    ///      handing back money that came from somewhere else - its own harvest,
-    ///      which it forwards separately and which is REVENUE. The clamp bounds
-    ///      how much this contract will treat as principal on the strength of
-    ///      another contract's report.
+    ///      🔴 THE RESIDUE IS MEASURED, NOT REPORTED. C-2 - a delta is an
+    ///      instruction, only a balance is a receipt - is the rule this repo
+    ///      enforces on the swap output and on the harvest, and
+    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-8 is that it was not enforced
+    ///      here: the locker's RETURNED `residue*` was parked as though it were
+    ///      money in hand. If the locker's forward-back ever failed, this
+    ///      contract would park - and account for - funds it does not hold, and
+    ///      `accounted > balance` is the one state that bricks {distribute} on
+    ///      its first line with no owner to unstick it.
+    ///
+    ///      What is parked is now `balanceAfter - balanceBefore` on each leg,
+    ///      bounded above by what was offered. The locker's report is used for
+    ///      nothing but the {PrincipalDelivered} event's `liquidityAdded`, which
+    ///      is a v4 quantity this contract cannot measure for itself.
     function _deliverPrincipal(uint256 quote6, uint256 token18, uint160 sqrtPriceX96) private {
         if (quote6 == 0 && token18 == 0) return;
 
@@ -1171,13 +1410,43 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         _approve(quoteAsset, to, quote6);
         _approve(token, to, token18);
 
+        // The balances BEFORE the pull, so what comes back can be weighed
+        // rather than read off the locker's return value.
+        uint256 qBefore = IERC20(quoteAsset).balanceOf(address(this));
+        uint256 tBefore = IERC20(token).balanceOf(address(this));
+
         try IArgusV4HookedLockerMin(to).addLiquidity(quote6, token18, liquidity) returns (
-            uint128 added, uint256 residueQuote6, uint256 residueToken18
+            uint128 added, uint256, uint256
         ) {
-            if (residueQuote6 > quote6) residueQuote6 = quote6;
-            if (residueToken18 > token18) residueToken18 = token18;
-            emit PrincipalDelivered(quote6 - residueQuote6, token18 - residueToken18, added);
-            _park(residueQuote6, residueToken18);
+            // MEASURED AS CONSUMPTION, NOT AS RETURN. The locker PULLS and then
+            // forwards back what it could not use, so the only thing a balance
+            // can witness is the NET: `before - after` is what actually left
+            // this contract, and the residue is what was offered and did not.
+            //
+            // 🔴 THE FIRST DRAFT OF THIS FIX MEASURED `after - before` AND WAS
+            // WRONG IN THE EXPENSIVE DIRECTION. Because the locker pulls, that
+            // delta is ~zero on a normal add, so nothing was ever parked, the
+            // residue stayed in the balance as unaccounted revenue, and it was
+            // SPLIT AGAIN on the next crank. `test_Q2` measured 89.9% of revenue
+            // recirculating per generation against a 1% bar - the exact defect
+            // this rework's predecessor was commissioned to remove.
+            //
+            // A locker that returned MORE than it pulled - its own harvest,
+            // which it forwards separately and which is REVENUE, not principal -
+            // reads as `consumed == 0`, so the whole offer is parked and the
+            // extra stays revenue. It cannot be double-counted as principal.
+            uint256 qUsed;
+            uint256 tUsed;
+            {
+                uint256 qAfter = IERC20(quoteAsset).balanceOf(address(this));
+                uint256 tAfter = IERC20(token).balanceOf(address(this));
+                qUsed = qBefore > qAfter ? qBefore - qAfter : 0;
+                tUsed = tBefore > tAfter ? tBefore - tAfter : 0;
+                if (qUsed > quote6) qUsed = quote6;
+                if (tUsed > token18) tUsed = token18;
+            }
+            emit PrincipalDelivered(qUsed, tUsed, added);
+            _park(quote6 - qUsed, token18 - tUsed);
         } catch {
             _park(quote6, token18);
         }
@@ -1245,12 +1514,16 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             emit DividendFunded(asset, amount);
             return true;
         } catch {
-            // The money is already at the tracker and its `syncDeposit` is
-            // permissionless and idempotent, so ANOTHER caller can distribute it
-            // at any time. It is therefore delivered, not lost, and rerouting it
-            // here would be double-spending a balance this contract no longer
-            // holds. Reported and treated as funded.
-            emit DividendFunded(asset, amount);
+            // 🔴 F-9. THE MONEY IS DELIVERED AND THE SYNC IS NOT, AND THOSE ARE
+            // DIFFERENT FACTS. The transfer landed, and `syncDeposit` is
+            // permissionless and idempotent, so ANOTHER caller can credit it at
+            // any time - it is delivered, not lost, and rerouting it here would
+            // be double-spending a balance this contract no longer holds. So the
+            // RETURN is still true. But emitting {DividendFunded} from here told
+            // every indexer the accumulator had moved when it had not; an event
+            // that announces a success on the failure path is a lie to anyone
+            // reading logs instead of state. The two states now have two events.
+            emit DividendDeliveredUnsynced(asset, amount);
             return true;
         }
     }
@@ -1303,8 +1576,18 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     /// @notice The netting swap budget still available in THIS block, in ppm of
     ///         depth. A keeper reads it to know whether a crank will be capped.
     function swapBudgetRemainingPpm() external view returns (uint256) {
-        if (block.number != _swapBlock) return SWAP_CAP_PPM;
+        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) return SWAP_CAP_PPM;
         return _swapPpmUsed >= SWAP_CAP_PPM ? 0 : SWAP_CAP_PPM - _swapPpmUsed;
+    }
+
+    /// @notice The block the current swap-budget window opened on, and the ppm
+    ///         of depth spent inside it. Zero and zero before the first swap.
+    /// @dev Exposed so the F-2 bound is auditable from off chain without
+    ///      inferring it from two calls to {swapBudgetRemainingPpm} in different
+    ///      blocks - which cannot distinguish "the window rolled" from "nobody
+    ///      cranked".
+    function swapWindow() external view returns (uint64 openedAtBlock, uint32 ppmUsed) {
+        return (_swapBlock, _swapPpmUsed);
     }
 
     // ------------------------------------------------------------- internal --

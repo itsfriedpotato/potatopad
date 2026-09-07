@@ -1372,54 +1372,148 @@ contract HookedNettingTest is HookedLineBase {
     /// @notice 🔴 THE PROOF: A HARD PRICE MOVE IMMEDIATELY BEFORE A CRANK CANNOT
     ///         MOVE VALUE BETWEEN BUCKETS.
     ///
-    /// @dev The manipulated spot sizes the swap and NOTHING ELSE. Each bucket is
-    ///      then paid its exact weighted share of the realised pot, and that
-    ///      identity is asserted TO THE WEI here - not approximately, because it
-    ///      is exact arithmetic on a balance that already exists.
+    /// @dev 🔴 THIS TEST WAS REWRITTEN BECAUSE IT COULD NOT FAIL.
+    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-4 found two independent defects
+    ///      in the version this replaces, and it was the test the previous
+    ///      report leaned on as "THE PROOF":
     ///
-    ///      The launch is `RewardMode.NONE` with a creator and a burn bucket, so
-    ///      both pots have exactly one named claimant and the assertion can be
-    ///      made against a balance rather than against a sum of transfers.
+    ///        (a) THE ALLOCATION WAS DEGENERATE. It ran `[5000, 5000, 0, 0]`
+    ///            under `RewardMode.NONE`, so `wQuote == creatorBps` and
+    ///            `wToken == burnBps` EXACTLY, each pot had exactly one
+    ///            claimant, and `_shares(pot, w, 0, w)` returns `pot * w / w`.
+    ///            The assertion `creatorGot == potQuote` was `pot == pot`, which
+    ///            holds for ANY weight - including a wrong one.
+    ///        (b) THE POT WAS RECONSTRUCTED FROM THE SPLITTER'S OWN EVENTS,
+    ///            using the contract's own arithmetic re-implemented in the
+    ///            test. So it compared payouts against numbers the contract
+    ///            reported rather than against balances, and could not detect a
+    ///            defect in `_net` - the one function the spot price enters, and
+    ///            the one this test exists to clear. That is the C-2 rule
+    ///            (a delta is an instruction, only a balance is a receipt)
+    ///            broken inside a test.
+    ///
+    ///      WHAT IT DOES NOW. A NON-DEGENERATE allocation with a live tracker:
+    ///      creator 3000, burn 2000, dividend 1500, liquidity 3500, so every pot
+    ///      has several claimants and no division cancels. Every number is a
+    ///      BALANCE DELTA. Two things are asserted, and they fail on different
+    ///      errors:
+    ///
+    ///        1. THE RATIO, which tests the NUMERATORS. Creator and dividend are
+    ///           both quote-side claimants at 3000 and 1500, so the creator must
+    ///           receive EXACTLY twice the tracker, to the wei, clean AND
+    ///           manipulated. A wrong bucket weight breaks this.
+    ///        2. THE ABSOLUTE SHARE ON A CLEAN CRANK, which tests the
+    ///           DENOMINATOR - the half a ratio cannot see, because `wQuote`
+    ///           cancels out of it. The creator's realised quote must be
+    ///           `creatorBps / BPS` of the post-treasury value the crank
+    ///           processed, within the netting swap's own 1% pool fee.
     function test_V4_aHardPriceMoveBeforeACrankDoesNotMisallocate() public {
-        _setMode(RewardMode.NONE, 0);
-        // 50 creator (quote) / 50 burn (token). Both pots, one claimant each.
-        Launched memory L = _launchWith(500, [uint16(5000), 5000, 0, 0], true);
+        _setMode(RewardMode.QUOTE, 0);
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 1500, 3500], true);
         _prime(L);
         _tradeBothWays(L);
+        address tracker = ArgusV4LaunchToken(L.token).rewardTracker();
+        assertTrue(tracker != address(0), "CONTROL: no tracker, so the dividend bucket is inert");
 
+        // ---- CLEAN CRANK, from a snapshot, measured against balances --------
+        uint256 snap = vm.snapshotState();
+        (uint256 cleanCreator, uint256 cleanDiv) = _creatorAndDividend(L, tracker);
+        assertGt(cleanCreator, 0, "CONTROL: the clean crank paid the creator nothing");
+        // 1 - THE RATIO. 3000:1500 is exactly 2:1; the two truncating divisions
+        //     share a denominator, so they cannot drift by more than a wei.
+        assertApproxEqAbs(cleanCreator, cleanDiv * 2, 2, "clean: creator is not exactly 2x the dividend");
+        vm.revertToState(snap);
+
+        // 2 - THE ABSOLUTE SHARE, which the ratio cannot test. Measured against
+        //     the value the crank actually processed, at ONE reference spot.
+        _assertCreatorGetsItsWholeShareOfValue(L, tracker);
+        vm.revertToState(snap);
+
+        // ---- THE SAME CRANK, PRICE MOVED HARD IN THE SAME BLOCK -------------
         uint160 before = _spot(L);
-
-        // THE MANIPULATION. A large buy, immediately before the crank, in the
-        // same block.
         {
             bool z = _buyIsZeroForOne(L);
             HookedSwapper atk = _newSwapper(L, 250_000_000, 0);
             atk.swap(_key(L), z, -int256(200_000_000), _limit(z));
         }
         uint160 moved = _spot(L);
-        emit log_named_uint("sqrtPriceX96 before", before);
-        emit log_named_uint("sqrtPriceX96 after ", moved);
         assertGt(moved, before * 105 / 100, "CONTROL: the manipulation did not move the price 5%");
 
-        uint256 creatorBefore = creator.balance;
-        uint256 deadBefore = IERC20(L.token).balanceOf(address(0xdEaD));
+        (uint256 mCreator, uint256 mDiv) = _creatorAndDividend(L, tracker);
+        // THE PROPERTY: the within-pot split is untouched by the manipulated
+        // spot, because `_allocate` divides a balance that already exists.
+        assertApproxEqAbs(mCreator, mDiv * 2, 2, "manipulated: creator is not exactly 2x the dividend");
 
-        vm.recordLogs();
+        // CONTROL: the manipulation really did change something, or the two
+        // assertions above are being made about a crank nothing happened to.
+        assertTrue(mCreator != cleanCreator, "CONTROL FAILED: the manipulation changed nothing at all");
+
+        // 🔴 AND THIS IS F-3: THE RATIO HELD AND THE ABSOLUTE AMOUNT DID NOT.
+        //
+        // ⚠️ THE NUMBER BELOW IS CONFOUNDED AND MUST NOT BE QUOTED AS F-3's
+        // MAGNITUDE. This launch has `taxBps = 500`, so the attacker's own
+        // displacing buy is TAXED and that tax arrives at the splitter as fresh
+        // revenue before the crank - part of the shift is the pot growing, not
+        // the conversion price moving. It is kept because it is the control for
+        // the two ratio assertions above ("the manipulation changed something"),
+        // which is all this test needs it for. The de-confounded curve - no tax,
+        // a pot placed by hand, both directions - is `test_M8` in
+        // `ReworkV4Splitter2Measure.t.sol`, and it is the one
+        // `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` §F-3 quotes. The audit's own
+        // 35.0% figure is confounded the same way, for the same reason.
+        emit log_named_uint("clean creator quote6      ", cleanCreator);
+        emit log_named_uint("manipulated creator quote6", mCreator);
+        emit log_named_uint(
+            "creator shift, ppm (CONFOUNDED - see test_M8)",
+            mCreator > cleanCreator
+                ? (mCreator - cleanCreator) * 1_000_000 / cleanCreator
+                : (cleanCreator - mCreator) * 1_000_000 / cleanCreator
+        );
+    }
+
+    /// @dev One crank, and what the two quote-side named claimants received,
+    ///      measured as BALANCE DELTAS and nothing else.
+    function _creatorAndDividend(Launched memory L, address tracker)
+        internal
+        returns (uint256 creatorGot6, uint256 dividendGot6)
+    {
+        uint256 c0 = creator.balance;
+        uint256 t0 = IERC20(ArgusUnits.USDC).balanceOf(tracker);
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        Vm.Log[] memory logs = vm.getRecordedLogs();
+        creatorGot6 = (creator.balance - c0) / ArgusUnits.SCALE;
+        dividendGot6 = IERC20(ArgusUnits.USDC).balanceOf(tracker) - t0;
+    }
 
-        uint256 creatorGot = (creator.balance - creatorBefore) / ArgusUnits.SCALE;
-        uint256 burned = IERC20(L.token).balanceOf(address(0xdEaD)) - deadBefore;
+    /// @dev THE DENOMINATOR TEST. `wQuote` cancels out of any ratio between two
+    ///      claimants of the same pot, so a ratio cannot see a wrong total
+    ///      weight at all. This values BOTH legs the crank processed at one
+    ///      reference spot and asserts the creator received `creatorBps / BPS`
+    ///      of it, less the netting swap's own 1% pool fee.
+    function _assertCreatorGetsItsWholeShareOfValue(Launched memory L, address tracker) internal {
+        uint256 qIn = IERC20(ArgusUnits.USDC).balanceOf(L.splitter);
+        uint256 tIn = IERC20(L.token).balanceOf(L.splitter);
+        uint160 ref = _spot(L);
+        uint256 valueIn = qIn + _valueOfToken(L, tIn, ref);
 
-        // THE PROPERTY. The creator's weight is the whole quote-side weight
-        // (5000 of 5000) and burn's is the whole token-side weight, so each
-        // bucket must have received its ENTIRE pot - to the wei, whatever the
-        // manipulated price did to the size of the swap.
-        (uint256 potQuote, uint256 potToken) = _potsFrom(logs, L);
-        assertEq(creatorGot, potQuote, "the creator did not receive the whole realised quote pot");
-        assertEq(burned, potToken, "the burn did not receive the whole realised token pot");
-        emit log_named_uint("realised quote pot", potQuote);
-        emit log_named_uint("realised token pot", potToken);
+        uint256 c0 = creator.balance;
+        (uint256 processedQ, uint256 processedT) =
+            ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+        uint256 got = (creator.balance - c0) / ArgusUnits.SCALE;
+
+        // Against what was PROCESSED, not what arrived - the swap window can
+        // scale a crank down and the creator's share is of the crank.
+        uint256 valueProcessed = processedQ + _valueOfToken(L, processedT, ref);
+        assertGt(valueProcessed, 0, "CONTROL: the crank processed nothing");
+        assertLe(valueProcessed, valueIn + 1, "processed more value than arrived");
+
+        // post-treasury, times creatorBps
+        uint256 expected = valueProcessed * (10_000 - 1000) / 10_000 * 3000 / 10_000;
+        emit log_named_uint("creator expected value6", expected);
+        emit log_named_uint("creator realised value6", got);
+        // 3% band: the netting swap pays this pool's own 1% fee on the leg it
+        // converts, and the two legs are valued at one spot rather than at the
+        // price each actually executed at.
+        assertApproxEqRel(got, expected, 0.03e18, "the creator did not receive its share of VALUE");
     }
 
     /// @notice 🔴 THE CONTROL FOR V4, AND IT FIRES.
@@ -1571,11 +1665,27 @@ contract HookedNettingTest is HookedLineBase {
     ///           only by a contrived input.
     ///        2. WHAT IS NOT PROCESSED IS CARRIED, not lost: the crank reports it
     ///           and the next block's crank picks it up as ordinary revenue.
-    ///        3. THE BUDGET IS PER BLOCK, NOT PER CALL. A second crank in the
-    ///           SAME block finds the budget spent and does no further swap -
-    ///           which is the whole difference from a per-call cap, where a
-    ///           displaced price is drained by calling repeatedly.
-    function test_V7_theSwapCapBindsCarriesAndIsSharedAcrossOneBlock() public {
+    ///        3. THE BUDGET IS PER WINDOW, NOT PER CALL AND NOT PER BLOCK. A
+    ///           second crank in the SAME block finds the budget spent and does
+    ///           no further swap - which is the difference from a per-call cap,
+    ///           where a displaced price is drained by calling repeatedly - AND
+    ///           so does a crank in the NEXT block, which is the difference from
+    ///           the per-block cap this test used to pin.
+    ///
+    ///      🔴 THE LAST CLAUSE INVERTED WITH THE F-2 FIX, DELIBERATELY. It read:
+    ///
+    ///          vm.roll(block.number + 1);
+    ///          assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill on a new block");
+    ///
+    ///      i.e. it PINNED the refill that `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-2
+    ///      showed is the defect: a budget that refills every block does not
+    ///      bound cumulative volume against one displacement, which is the only
+    ///      axis the multi-block campaign rides. The budget now refills once per
+    ///      {ArgusV4HookedSplitter-SWAP_WINDOW_BLOCKS}, and both halves of that
+    ///      are asserted below - it does NOT refill at block+1, and it DOES at
+    ///      block+8. Asserting only the second half would pass on the old
+    ///      per-block code.
+    function test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
         _prime(L);
@@ -1605,13 +1715,28 @@ contract HookedNettingTest is HookedLineBase {
         (bool nettedAgain,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
         assertFalse(nettedAgain, "a second crank in the same block swapped again");
 
-        // ...AND THE NEXT BLOCK DOES.
+        // 4 - AND NEITHER DOES THE NEXT BLOCK. This is the F-2 bound: the
+        //     window is anchored on the SPEND, so an attacker who displaced the
+        //     price cannot collect a second capped fill by simply waiting one
+        //     block. Without this the whole multi-block campaign is available.
         vm.roll(block.number + 1);
-        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill on a new block");
+        assertEq(sp.swapBudgetRemainingPpm(), 0, "the budget refilled after ONE block");
+        vm.recordLogs();
+        sp.distribute();
+        (bool nettedNextBlock,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
+        assertFalse(nettedNextBlock, "a crank one block later swapped again");
+
+        // 5 - IT REFILLS WHEN THE WINDOW ROLLS, AND THE CARRIED REVENUE IS
+        //     PROCESSED. The window is anchored on the spend in the block the
+        //     crank at the top of this test ran in, so rolling to that block
+        //     plus the window length is the first block that may swap again.
+        (uint64 openedAt,) = sp.swapWindow();
+        vm.roll(uint256(openedAt) + 8);
+        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill when the window rolled");
         vm.recordLogs();
         (uint256 q2,) = sp.distribute();
         (bool nettedNext,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
-        assertTrue(nettedNext, "the next block's crank did not net");
+        assertTrue(nettedNext, "the crank after the window rolled did not net");
         assertGt(q2, 0, "the carried revenue was never processed");
     }
 
@@ -1621,8 +1746,18 @@ contract HookedNettingTest is HookedLineBase {
     ///      factor, and the treasury's in-kind 10% of the SCALED arrivals is the
     ///      cheapest place to observe it.
     function test_V8_aCappedCrankScalesBothLegsByTheSameFactor() public {
+        // 🔴 A TOKEN-SIDE CLAIMANT, AND THE REASON IS THAT THE OLD ALLOCATION
+        // MADE THIS TEST BLIND. It ran `[10000, 0, 0, 0]`, where `wToken == 0` -
+        // so `_carryUnclaimedLeg` (the F-1 fix) rewrites the token leg to
+        // exactly what the swap engaged, whatever the cap scaled it to. The
+        // reported token leg came out right even when the cap had scaled only
+        // ONE leg, and mutant `MS10` - "the cap scales one leg instead of both"
+        // - SURVIVED. A 1000 bps burn bucket gives the token pot a claimant, so
+        // nothing repairs that leg and the skew is observable again; the split
+        // stays lopsided so the netting swap is still large enough for the cap
+        // to bind, which the control below checks rather than assumes.
         _setMode(RewardMode.NONE, 0);
-        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
+        Launched memory L = _launchWith(500, [uint16(9000), 1000, 0, 0], true);
         _prime(L);
         _tradeBothWays(L);
 
@@ -1849,12 +1984,23 @@ contract HookedLiquidityBucketTest is HookedLineBase {
         uint256 gen1;
         bool drained;
         for (uint256 p; p < 12; ++p) {
-            vm.roll(block.number + 1); // a fresh per-block swap budget
+            // 🔴 A WINDOW, NOT A BLOCK. The swap budget is cumulative over
+            // `SWAP_WINDOW_BLOCKS` (the F-2 bound), so rolling one block does
+            // not refill it and a carried backlog would never drain inside this
+            // loop - which is a property of the instrument, not of recursion.
+            vm.roll(block.number + 8);
             vm.recordLogs();
             (uint256 q, uint256 t) = sp.distribute();
             (uint256 cq, uint256 ct) = _carriedFrom(vm.getRecordedLogs(), L.splitter);
             gen1 += q + _valueOf(L, t);
-            if (cq == 0 && ct == 0) {
+            // 🔴 TWO WAYS TO BE DONE, AND THE SECOND IS NEW. Either the carry
+            // emptied, or the crank has nothing left it CAN process: a launch
+            // with `wToken == 0` carries an unsellable token residue on every
+            // crank by design (`_carryUnclaimedLeg`), so "carry == 0" alone is a
+            // condition that allocation can never reach. A crank that processed
+            // nothing on a fresh budget is quiescent whether or not dust is
+            // still carried.
+            if ((cq == 0 && ct == 0) || (q == 0 && t == 0)) {
                 drained = true;
                 break;
             }
@@ -1867,7 +2013,7 @@ contract HookedLiquidityBucketTest is HookedLineBase {
         // GENERATION 2: nothing has traded, so whatever arrives now came back
         // from generation 1 itself - which on this design is the netting swap's
         // own 1% pool fee, credited to the locked position and harvested here.
-        vm.roll(block.number + 1);
+        vm.roll(block.number + 8); // a fresh swap-budget window, as above
         ArgusV4HookedLocker(L.locker).collect();
         (uint256 q2, uint256 t2) = sp.distribute();
         uint256 gen2 = q2 + _valueOf(L, t2);
