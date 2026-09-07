@@ -520,6 +520,33 @@ contract DeployArgusV4PreflightTest is DeployV4ForkBase {
         _preflightAs(deployerAddr, c);
     }
 
+    /// @dev 🔴 THE ZERO THAT `_checkBps` CANNOT SEE, AND THE ASYMMETRY THAT MAKES
+    ///      IT ITS OWN CHECK RATHER THAN A SHARED ONE.
+    ///
+    ///      `_checkBps` bounds from above only, which is correct for
+    ///      `lockerTreasuryBps` because `0` is a legal split there - the treasury
+    ///      takes nothing from LP fees. `devBuyMaxBps` runs through the same
+    ///      helper and inherits the same missing floor, but `0` there refuses
+    ///      every opening buy forever and the Portal's constructor rejects it.
+    ///
+    ///      Without this the rejection arrives mid-broadcast, after four
+    ///      contracts are on chain, as a bare `InvalidConfig` the constructor
+    ///      also uses for five other conditions. The POSITIVE CONTROL is that
+    ///      `_config()`'s own value passes, so this is about the zero rather than
+    ///      about the call.
+    function test_B7a_preflightRefusesAZeroDevBuyCeiling() public {
+        DeployArgusV4.Config memory c = _config();
+        c.devBuyMaxBps = 0;
+        vm.expectRevert(bytes("ARGUS_V4_DEV_BUY_MAX_BPS is zero: the Portal refuses that"));
+        _preflightAs(deployerAddr, c);
+
+        // And `0` is legal on the OTHER uint16, which is the whole reason the two
+        // cannot share one guard.
+        c = _config();
+        c.lockerTreasuryBps = 0;
+        _preflightAs(deployerAddr, c);
+    }
+
     /// @dev Last check in `_preflight`, so this only means anything because the
     ///      six above pass with the same account funded.
     function test_B8_preflightRefusesAnUnfundedDeployer() public {
@@ -884,6 +911,85 @@ contract DeployArgusV4PostflightTest is DeployV4ForkBase {
         // Uncapped here: these suites are about wiring, not the dev-buy ceiling.
 
         c.devBuyMaxBps = 10_000;
+        vm.expectRevert(bytes("portal.lockerTreasuryBps() is not the configured split"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev 🔴 THE OTHER `uint16`, WHICH HAD NO READ-BACK AND THEREFORE NO
+    ///      FIRING CASE. `devBuyMaxBps` arrived with the dev buy and its
+    ///      read-back did not arrive with it, so of the constructor's two
+    ///      adjacent `uint16`s one was verified after deployment and one was
+    ///      not. This is that assertion shown to fire.
+    ///
+    ///      `10_000 - 1` rather than a round number, for the same reason
+    ///      `test_C15` uses one basis point: a check that only catches a wildly
+    ///      wrong ceiling is not the check being claimed.
+    function test_C15a_postflightRefusesADevBuyCeilingThePortalDidNotTake() public {
+        DeployArgusV4.Config memory c = _config();
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        c.devBuyMaxBps = c.devBuyMaxBps - 1;
+        vm.expectRevert(bytes("portal.devBuyMaxBps() is not the configured dev-buy ceiling"));
+        harness.postflight(d, c);
+    }
+
+    /// @dev 🔴 THE TRANSPOSITION, BUILT AND REFUSED. Shape A on the contract
+    ///      note: the call site passing the constructor's last two arguments in
+    ///      the wrong order.
+    ///
+    ///      They are two adjacent bare `uint16`s, so the swap typechecks, and at
+    ///      the suite's configured values it also CONSTRUCTS: `lockerTreasuryBps`
+    ///      is bounded `[0, 10000]` and `devBuyMaxBps` `[1, 10000]`, and 2,750
+    ///      and 10,000 are legal on both sides of the swap. Nothing on chain
+    ///      objects. What is deployed takes the dev-buy number as its permanent
+    ///      cut of every LP fee stream it ever earns, with no setter.
+    ///
+    ///      NOT VACUOUS, and the assertion below is where that is established:
+    ///      the swapped Portal is first shown to have been built and to report
+    ///      the two values in the wrong slots. A test that watched `postflight`
+    ///      revert on a Portal that had failed to construct would be measuring
+    ///      the constructor.
+    ///
+    ///      🔴 IT IS CAUGHT ONLY BECAUSE THE TWO CONFIGURED VALUES DIFFER. If
+    ///      `_config` ever set them equal, the swap would be invisible to every
+    ///      assertion in the script and this test would pass on a swapped
+    ///      deployment. The first line asserts they differ, so that stays a
+    ///      failing test rather than a silent hole.
+    ///
+    ///      AND IT ONLY COVERS SHAPE A. A swap in `.env` - the same two numbers
+    ///      typed into each other's variables - leaves the Portal and the config
+    ///      agreeing, so every assertion here passes. That shape is not
+    ///      catchable by this script and is what `DEPLOY_V4.md` §6 items 5 and 6
+    ///      exist for.
+    function test_C15b_postflightRefusesTheTransposedUint16Pair() public {
+        DeployArgusV4.Config memory c = _config();
+        assertTrue(
+            c.lockerTreasuryBps != c.devBuyMaxBps,
+            "the two configured uint16s must differ or no control here sees a swap"
+        );
+        DeployArgusV4.Deployed memory d = harness.deploy(c);
+
+        d.portal = new ArgusV4Portal(
+            IV4PoolManager(harness.poolManagerConst()),
+            IV4PositionManagerPad(harness.positionManagerConst()),
+            IV4StateView(harness.stateViewConst()),
+            d.tokenImpl,
+            d.lockerImpl,
+            c.treasury,
+            c.devBuyMaxBps, // <- the two arguments, swapped
+            c.lockerTreasuryBps
+        );
+        assertEq(
+            uint256(d.portal.lockerTreasuryBps()),
+            uint256(c.devBuyMaxBps),
+            "the swap did not construct"
+        );
+        assertEq(
+            uint256(d.portal.devBuyMaxBps()),
+            uint256(c.lockerTreasuryBps),
+            "the swap did not construct"
+        );
+
         vm.expectRevert(bytes("portal.lockerTreasuryBps() is not the configured split"));
         harness.postflight(d, c);
     }

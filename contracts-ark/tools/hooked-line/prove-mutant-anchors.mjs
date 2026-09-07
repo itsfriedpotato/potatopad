@@ -74,6 +74,22 @@ const MANIFESTS = [
   { file: "tools/hooked-line/mutants.json", read: readJsonManifest },
   { file: "tools/v4-portal/mutate.mjs", read: readMjsManifest },
   { file: "tools/v4-portal/mutate-hooked-devbuy.mjs", read: readMjsManifest },
+  // The hooked-line DEPLOY SCRIPT's manifest. Same JSON shape as the first
+  // entry, and it was outside this check until the deploy chain was integrated
+  // - which is the gap worth naming rather than just closing: its anchors are
+  // verified only by `tools/v4-hooked-deploy/prove-deploy-mutants.mjs`, which
+  // runs a fork suite per case and takes minutes. This costs milliseconds and
+  // catches the failure that actually happens, which is an anchor string going
+  // stale under an edit to the script.
+  //
+  // 🔴 ITS SIBLING IS NOT HERE AND CANNOT BE. The HOOKLESS deploy script's
+  // manifest lives in `tools/deploy-v4/prove-deploy-assertions.mjs` as
+  // `const CASES = [...]`, and most of its anchors are built by a `del()` call
+  // rather than written as literals. `readMjsManifest` evaluates in a context
+  // holding only top-level string constants precisely so a manifest that grew a
+  // function call throws instead of being half-read, so that file would throw
+  // here by design. Its anchors are checked by its own harness.
+  { file: "tools/v4-hooked-deploy/mutants.json", read: readJsonManifest },
 ];
 
 /// A JSON manifest. One record per (mutant, edit, anchor).

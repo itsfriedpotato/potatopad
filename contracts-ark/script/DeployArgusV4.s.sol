@@ -77,8 +77,8 @@ import {ArgusConstants} from "../src/types/ArgusTypes.sol";
 ///           PositionManager, StateView and quote asset are constants, for the
 ///           same reason `DeployArgusInfra` hardcodes the v3 factory and NPM:
 ///           there is no correct value to choose, only a correct value to copy.
-///           Exactly two values come from the environment, and neither is an
-///           address in the Uniswap stack.
+///           Exactly three values come from the environment, and none is an
+///           address in the Uniswap stack: the treasury and the two `uint16`s.
 ///
 ///      ------------------------------------------------------------------
 ///      THE ADDRESSES BELOW WERE MEASURED LIVE, NOT TRANSCRIBED
@@ -127,6 +127,57 @@ import {ArgusConstants} from "../src/types/ArgusTypes.sol";
 ///      does not exist on this script and it can simulate and broadcast in one
 ///      go. The full runbook, including what to do when an assertion fires, is
 ///      `DEPLOY_V4.md`.
+///
+///      ------------------------------------------------------------------
+///      🔴 THE CONSTRUCTOR ENDS IN TWO ADJACENT `uint16`s AND A TRANSPOSITION
+///         TYPECHECKS
+///      ------------------------------------------------------------------
+///      `ArgusV4Portal`'s constructor ends `..., address treasury_, uint16
+///      lockerTreasuryBps_, uint16 devBuyMaxBps_`. The two are the same type and
+///      next to each other, so swapping them compiles, and at any pair of
+///      plausible values it also CONSTRUCTS: both are bounded above by
+///      `ArgusConstants.BPS` and nothing relates them.
+///
+///      What deploys is a Portal taking the dev-buy number as its permanent
+///      share of every LP fee stream it ever earns, and the treasury number as
+///      the most of their own supply a creator may take at launch. Neither has a
+///      setter. This defect is the same shape as the one the HOOKED line's
+///      script records, and it was introduced on both Portals on the same day.
+///
+///      🔴 THE BOUNDS ARE NOT SYMMETRIC, AND THAT IS WHY THE TWO MUST NEVER BE
+///      TREATED AS INTERCHANGEABLE. `lockerTreasuryBps` is `[0, 10000]` and ZERO
+///      IS LEGAL AND MEANINGFUL - the treasury takes nothing from LP fees.
+///      `devBuyMaxBps` is `[1, 10000]` and ZERO IS REFUSED, because a ceiling of
+///      zero is a feature switch wearing a bound. One consequence is worth
+///      naming: a deployment that MEANT `lockerTreasuryBps = 0` is protected
+///      from the swap by accident, because the swap puts that `0` where the
+///      constructor refuses it. Every non-zero intent is unprotected.
+///
+///      WHAT THIS SCRIPT CATCHES, AND WHAT IT DOES NOT. Two shapes, and only one
+///      of them is a script's to see:
+///
+///        A. THE CALL SITE SWAPPED - `_deployPortal` passing the two arguments
+///           in the wrong order. CAUGHT, by the two read-backs in
+///           {_postflight}: the Portal reports one number and `Config` holds the
+///           other, so both fire by name and the operator learns it was a swap
+///           rather than one wrong value. `test_C15b` builds it and watches.
+///           🔴 It is caught only because the two configured values DIFFER. The
+///           suite's `_config` uses 2,750 and 10,000 for that reason.
+///
+///        B. THE VALUES SWAPPED IN `.env`, or read into the wrong `Config`
+///           field. NOT CAUGHT, AND NOT CATCHABLE HERE. The Portal and the
+///           config agree perfectly; every assertion in this file passes. This
+///           script compares the chain against what it was told, and shape B is
+///           a case where it was told the wrong thing.
+///
+///           The only instrument against B is a human comparing both numbers
+///           against what they MEANT, which is `DEPLOY_V4.md` §6 items 5 and 6.
+///           Those items were worded as "the number you put in `.env`" - which
+///           shape B passes - and now say to check them against intent and warn
+///           that the two are transposable. The hooked line closes B in the
+///           script instead, with an exact-value constant reviewed as source;
+///           this line has no reviewed value to assert, because §2.1 records
+///           that `0` is a legal choice here and no number has been fixed on.
 contract DeployArgusV4 is Script {
     /*//////////////////////////////////////////////////////////////
                        THE CHAIN AND THE v4 STACK
@@ -337,9 +388,26 @@ contract DeployArgusV4 is Script {
 
         // The Portal's constructor rejects a zero treasury too, as an unnamed
         // `ZeroAddress` after four contracts have already been deployed - and
-        // six of its seven arguments are addresses, so the bare error does not
+        // six of its eight arguments are addresses, so the bare error does not
         // say which.
         require(c.treasury != address(0), "ARGUS_V4_TREASURY is the zero address");
+
+        // 🔴 ZERO IS REFUSED HERE BECAUSE `_checkBps` HAS NO FLOOR, AND THE TWO
+        // BPS VALUES READ THEIR ZEROES DIFFERENTLY.
+        //
+        // `lockerTreasuryBps` may legally be 0 - the treasury takes nothing from
+        // LP fees, which is a coherent policy - so `_checkBps` bounds from above
+        // only, and that is right for it. `devBuyMaxBps` goes through the SAME
+        // helper and inherits the same missing floor, but a dev-buy ceiling of 0
+        // is not a policy: it refuses every opening buy forever, and the Portal's
+        // constructor says exactly that in its own comment and reverts.
+        //
+        // Without this line that refusal arrives MID-BROADCAST, after four
+        // contracts are already on chain and paid for, as a bare `InvalidConfig`
+        // that the constructor also uses for five other conditions - so it does
+        // not say which value was wrong. Here it costs nothing and names the
+        // variable.
+        require(c.devBuyMaxBps != 0, "ARGUS_V4_DEV_BUY_MAX_BPS is zero: the Portal refuses that");
 
         require(msg.sender.balance >= MIN_DEPLOYER_BALANCE, "deployer underfunded for gas");
     }
@@ -553,6 +621,20 @@ contract DeployArgusV4 is Script {
             p.lockerTreasuryBps() == c.lockerTreasuryBps,
             "portal.lockerTreasuryBps() is not the configured split"
         );
+        // 🔴 THE OTHER `uint16`, WHICH HAD NO READ-BACK AT ALL. It arrived with
+        // the dev buy and the read-back did not arrive with it, so of the two
+        // adjacent `uint16`s the constructor takes, one was verified and one was
+        // not. `DEPLOY_V4.md` §6 item 6 already asks a human to read it off
+        // chain; this is the half a script can do.
+        //
+        // It is also the second half of the transposition defence. See the note
+        // on this contract: with only the line above, a `(lockerTreasuryBps,
+        // devBuyMaxBps)` swap at the call site is caught from one side and
+        // nothing reports what happened on the other.
+        require(
+            p.devBuyMaxBps() == c.devBuyMaxBps,
+            "portal.devBuyMaxBps() is not the configured dev-buy ceiling"
+        );
         require(address(p.stateView()) == STATE_VIEW, "portal.stateView() is not the pinned StateView");
         require(
             address(p.positionManager()) == POSITION_MANAGER,
@@ -698,7 +780,7 @@ contract DeployArgusV4 is Script {
         console2.log("quoteAsset        ", t.quoteAsset());
         console2.log("launchConfig      ", address(t.launchConfig()));
         console2.log("");
-        console2.log("-- the Portal's SEVEN PERMANENT immutables, read back --");
+        console2.log("-- the Portal's EIGHT PERMANENT immutables, read back --");
         console2.log("poolManager       ", address(p.poolManager()));
         console2.log("positionManager   ", address(p.positionManager()));
         console2.log("stateView         ", address(p.stateView()));
@@ -706,6 +788,14 @@ contract DeployArgusV4 is Script {
         console2.log("feeLockerImpl     ", p.feeLockerImpl());
         console2.log("treasury          ", p.treasury());
         console2.log("lockerTreasuryBps ", uint256(p.lockerTreasuryBps()));
+        console2.log("devBuyMaxBps      ", uint256(p.devBuyMaxBps()));
+        console2.log("");
+        console2.log("THE TWO NUMBERS ABOVE ARE TRANSPOSABLE AND BOTH ARE PLAUSIBLE. Check them");
+        console2.log("against what you MEANT, not against .env - .env is where a swap lives, and");
+        console2.log("every assertion in this script passes on a consistently swapped pair.");
+        console2.log("lockerTreasuryBps is the treasury's cut of LP fees, 0 is legal there;");
+        console2.log("devBuyMaxBps is the most of their supply a creator may buy at launch, and 0");
+        console2.log("is refused there. DEPLOY_V4.md section 6 items 5 and 6.");
         console2.log("");
         console2.log("EVERY LINE ABOVE IS IMMUTABLE AND HAS NO SETTER. Neither the Portal nor the");
         console2.log("token implementation has an owner, a pause or an upgrade path. Correcting");
