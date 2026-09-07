@@ -220,6 +220,30 @@ export default function DocsPage() {
               against one is paying trading fees and price impact of their own to shave a pot that
               small.
             </p>
+            {/* F-2, the multi-block form of the paragraph above, disclosed on the
+                round's own recommendation rather than fixed. Its wording is
+                deliberate on two points. It says "holds it" rather than
+                "repeats it", because the whole finding is that the attacker
+                pays the round trip ONCE and collects the adverse fill on every
+                conversion while the displacement stands - a per-conversion
+                bound therefore limits the rate and not the total, which was
+                measured three separate ways and confirmed independently in a
+                sibling codebase. And it does not promise the market will close
+                the gap: that defence was measured on live Arc and is absent,
+                0.29 bps of depth per block on the busiest pool against the 5
+                the bound would need, and 0 on a pool 87 minutes old, which is
+                exactly what a launch is. What is true, and is what the
+                paragraph rests on, is that the attacker finances the
+                displacement for as long as he holds it. */}
+            <p>
+              The same thing can be done for longer. Someone willing to push the price and hold it
+              there can let several conversions run at the price he chose, and he pays to move it
+              once rather than once per conversion. Nothing in the contract caps what that adds up
+              to, and we would rather say so than imply a limit that is not there. What it costs
+              him is the part worth knowing: he funds the displacement for every block it stands,
+              he pays trading fees both times, and anyone can trade against him the whole while.
+              It is an expense he carries against a pot that converts at ten dollars.
+            </p>
             <Figure
               src="/docs/create-basics.jpg"
               alt="The launch form: name, ticker, optional website, X and Telegram, and a token image drop zone."
