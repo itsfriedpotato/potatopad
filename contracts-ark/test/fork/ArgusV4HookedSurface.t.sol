@@ -1463,9 +1463,9 @@ contract HookedMathParityTest is HookedLineBase {
         (bytes32 hs,,) = _mineHook(creator, sh, 500);
         vm.prank(creator);
         address th = portal.launch(
-            _paramsFull(supply, fdv, 500, [uint16(3000), 2000, 0, 5000]), _meta(), sh, hs
+            _paramsFull(supply, fdv, fdv * 2, 500, [uint16(3000), 2000, 0, 5000]), _meta(), sh, hs
         );
-        (, int24 hookedTick,,,,,,,) = portal.launches(th);
+        (, int24 hookedTick,,,,,,,,,) = portal.launches(th);
 
         // UNHOOKED, same numbers.
         ArgusV4Portal unhooked = new ArgusV4Portal(

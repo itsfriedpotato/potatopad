@@ -268,6 +268,12 @@ abstract contract DeployV4HookedForkBase is Test {
 
     uint256 internal constant SUPPLY = 1e27;
     uint256 internal constant FDV = 2_500e6;
+
+    /// @dev The rehearsal's bond milestone: $100,000 against a $2,500 open. The
+    ///      script does not choose this - it is a LAUNCH parameter, not a deploy
+    ///      parameter, so it carries no `INTENDED_` twin and no double-entry
+    ///      check. Only the rehearsal launch below picks it.
+    uint256 internal constant BOND_FDV = 100_000e6;
     uint16 internal constant TAX_BPS = 500;
 
     DeployArgusV4HookedHarness internal harness;
@@ -450,6 +456,7 @@ abstract contract DeployV4HookedForkBase is Test {
             symbol: "ARGHR",
             totalSupply: SUPPLY,
             startFdvUsdc6: FDV,
+            bondFdvUsdc6: BOND_FDV,
             buyTaxBps: taxBps, sellTaxBps: taxBps,
             creatorBps: 3_000,
             burnBps: 2_000,
@@ -1689,7 +1696,7 @@ abstract contract DeployV4HookedLaunchBase is DeployV4HookedForkBase {
         vm.prank(creatorAddr);
         L.token = D.portal.launch(p, _meta(), L.tokenSalt, L.hookSalt);
 
-        (, , , address locker, address hook, address splitter, , , uint256 posId) =
+        (, , , address locker, address hook, address splitter, , , uint256 posId, , ) =
             D.portal.launches(L.token);
         L.locker = locker;
         L.hook = hook;

@@ -6,8 +6,8 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {TickMath} from "./TickMath.sol";
 
 /// @title ArgusV4Curve
-/// @notice The two pieces of opening-curve arithmetic `ArgusV4HookedPortal`
-///         needs, held OUTSIDE the Portal's own runtime.
+/// @notice The opening-curve arithmetic `ArgusV4HookedPortal` needs, held
+///         OUTSIDE the Portal's own runtime.
 ///
 /// @dev 🔴 THIS LIBRARY EXISTS FOR EIP-170, NOT FOR TIDINESS, AND IT IS THE
 ///      SECOND TIME. `ArgusV4DevBuy` was split out for the same reason and by
@@ -15,7 +15,12 @@ import {TickMath} from "./TickMath.sol";
 ///      Portal 810 bytes and put it 360 OVER the 24,576 limit, at which point
 ///      `forge build --sizes` exits 1 and there is nothing to deploy.
 ///
-///      WHY THESE TWO. They are the largest pure functions on the launch path:
+///      IT HAS GROWN ONCE SINCE, FOR THE SAME REASON AND NOT FOR TIDINESS
+///      EITHER: {tickForFdv} and {alignToSpacing} arrived when the bond
+///      milestone needed a SECOND FDV-to-tick call site on a Portal with 374
+///      bytes of margin. See {tickForFdv}.
+///
+///      WHY THESE. They are the largest pure functions on the launch path:
 ///      they touch no storage, read no immutable, and care about neither
 ///      `msg.sender` nor `address(this)`, so moving them across a DELEGATECALL
 ///      boundary cannot change their behaviour. Everything else of comparable
@@ -80,6 +85,63 @@ library ArgusV4Curve {
         // casting to 'uint160' is safe because the range check above is tighter
         // forge-lint: disable-next-line(unsafe-typecast)
         return uint160(sqrtPriceX96);
+    }
+
+    /// @notice The tick whose price is `fdvUsdc6` for the whole of `supply`,
+    ///         snapped to `spacing`.
+    ///
+    /// @dev 🔴 THE THIRD THING MOVED HERE FOR EIP-170, AND IT IS THE ONE THAT
+    ///      PAID FOR THE BOND MILESTONE. The Portal used to compose this inline
+    ///      -  `_alignToSpacing(getTickAtSqrtRatio(sqrtPriceX96FromFdv(...)))` -
+    ///      at ONE call site. Bonding needs a SECOND call site for the bond
+    ///      valuation, and the Portal had 374 bytes of margin. Moving the whole
+    ///      composition rather than duplicating the marshalling takes
+    ///      `TickMath.getTickAtSqrtRatio` out of the Portal's runtime entirely:
+    ///      it is a 20-step binary search over the log, it was the largest pure
+    ///      function left on the launch path, and after this move the Portal
+    ///      does not reference it at all. Measured in the commit that added it.
+    ///
+    ///      `spacing` IS AN ARGUMENT, NOT A CONSTANT, and that is deliberate
+    ///      rather than incidental: in v4 the spacing is a field of the
+    ///      `PoolKey`, so the Portal reads it off `b.key.tickSpacing` at the one
+    ///      place that matters. A library constant here would be a second
+    ///      opinion about the pool's own shape.
+    ///
+    ///      SNAPPING IS WHY A BOND FDV STRICTLY ABOVE A START FDV IS STILL NOT
+    ///      ENOUGH. Two valuations less than one spacing apart - 200 ticks is
+    ///      about 2% - land on the SAME tick, so the caller must still assert
+    ///      the two ticks are ordered. `ArgusV4HookedPortal._openPool` does, and
+    ///      `test_B2` reaches that refusal from input the FDV check admits.
+    function tickForFdv(bool tokenIsToken0, uint256 supply, uint256 fdvUsdc6, int24 spacing)
+        public
+        pure
+        returns (int24)
+    {
+        return alignToSpacing(
+            TickMath.getTickAtSqrtRatio(sqrtPriceX96FromFdv(tokenIsToken0, supply, fdvUsdc6)), spacing
+        );
+    }
+
+    /// @notice Nearest multiple of `spacing`.
+    ///
+    /// @dev Solidity truncates division toward zero, so the negative half needs
+    ///      its own branch or every tick below zero rounds the wrong way.
+    ///
+    ///      🔴 PUBLIC SO THE PARITY TEST STILL DRIVES THE CODE THAT RUNS. This
+    ///      body used to be `ArgusV4HookedPortal._alignToSpacing`, and
+    ///      `HookedMathParityTest` compares it against the FROZEN
+    ///      `ArgusV4Portal`'s copy over a fuzz. Had it been left behind on the
+    ///      Portal as an `internal` the production path no longer calls, the
+    ///      optimiser would have stripped it from the deployed runtime and the
+    ///      parity test would have gone on comparing a body nothing executes.
+    ///      The Portal's `_alignToSpacing` now forwards here, so the harness,
+    ///      the parity fuzz and the launch path all reach the same bytes.
+    function alignToSpacing(int24 tick, int24 spacing) public pure returns (int24) {
+        int24 q = tick / spacing;
+        int24 r = tick % spacing;
+        if (r >= spacing / 2) q += 1;
+        else if (r <= -spacing / 2) q -= 1;
+        return q * spacing;
     }
 
     /// @notice Liquidity for a single-sided range holding the WHOLE supply.

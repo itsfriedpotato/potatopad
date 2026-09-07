@@ -1508,11 +1508,11 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
         _setMode(RewardMode.NONE, 0);
     }
 
-    function _launchRaw(uint256 supply, uint256 fdv, bool tokenIs0) internal {
+    function _launchRaw(uint256 supply, uint256 fdv, uint256 bondFdv, bool tokenIs0) internal {
         bytes32 s = _saltFor(creator, tokenIs0);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
-        portal.launch(_paramsFull(supply, fdv, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        portal.launch(_paramsFull(supply, fdv, bondFdv, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
     }
 
     /// @notice F-10. `SupplyTooLarge` FIRES.
@@ -1524,7 +1524,7 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.SupplyTooLarge.selector);
         portal.launch(
-            _paramsFull(uint256(uint128(type(int128).max)) + 1, FDV, 500, [uint16(3000), 2000, 0, 5000]),
+            _paramsFull(uint256(uint128(type(int128).max)) + 1, FDV, BOND_FDV, 500, [uint16(3000), 2000, 0, 5000]),
             _meta(),
             s,
             hs
@@ -1543,7 +1543,7 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.PriceOutOfRange.selector);
         portal.launch(
-            _paramsFull(uint256(uint128(type(int128).max)), 1, 500, [uint16(3000), 2000, 0, 5000]),
+            _paramsFull(uint256(uint128(type(int128).max)), 1, 2, 500, [uint16(3000), 2000, 0, 5000]),
             _meta(),
             s,
             hs
@@ -1558,7 +1558,7 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.PriceOutOfRange.selector);
-        portal.launch(_paramsFull(1, 1e60, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
+        portal.launch(_paramsFull(1, 1e60, 2e60, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s, hs);
     }
 
     /// @notice F-10. `TickRangeInvalid` FIRES - AND IT TOOK A DERIVATION TO GET
@@ -1586,7 +1586,13 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
         vm.prank(creator);
         vm.expectRevert(ArgusV4HookedPortal.TickRangeInvalid.selector);
         portal.launch(
-            _paramsFull(1, 334_600_000_000_000_011_050_620_075_186_302_484_480, 500, [uint16(3000), 2000, 0, 5000]),
+            _paramsFull(
+                1,
+                334_600_000_000_000_011_050_620_075_186_302_484_480,
+                334_700_000_000_000_000_000_000_000_000_000_000_000,
+                500,
+                [uint16(3000), 2000, 0, 5000]
+            ),
             _meta(),
             s,
             hs
@@ -1605,7 +1611,17 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
         vm.expectRevert(ArgusV4HookedPortal.LiquidityOverflow.selector);
         portal.launch(
             _paramsFull(
-                1e30, 330_000_000_000_000_000_000_000_000_000_000_000_000 * 1e30, 500, [uint16(3000), 2000, 0, 5000]
+                1e30,
+                330_000_000_000_000_000_000_000_000_000_000_000_000 * 1e30,
+                // THE MILESTONE HAS TO FIT IN THE RANGE THE START LEAVES, and at
+                // this opening price barely anything does. `tickStart` aligns to
+                // 887,000 and `MAX_USABLE_TICK` is 887,200, so the only legal
+                // bond ticks are 887,200 itself and nothing else. Derived the way
+                // the FDV above was, against this contract's own integer
+                // arithmetic: raw tick 887,146, which rounds to 887,200.
+                336_000_000_000_000_000_000_000_000_000_000_000_000 * 1e30,
+                500,
+                [uint16(3000), 2000, 0, 5000]
             ),
             _meta(),
             s,
@@ -1617,7 +1633,7 @@ contract AuditHookedPortalInputRefusalTest is AuditBase {
     /// @dev Five refusals above, all from `_paramsFull`. Without this they are
     ///      equally consistent with `_paramsFull` being broken.
     function test_I5_control_theOrdinarySupplyAndFdvStillLaunch() public {
-        _launchRaw(SUPPLY, FDV, true);
+        _launchRaw(SUPPLY, FDV, BOND_FDV, true);
     }
 
     /// @notice F-10. `SupplyNotAnchored` FIRES, AGAINST A LIVE-BUT-DISHONEST
