@@ -1474,11 +1474,54 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      and revoked immediately after, so there is no standing spend
     ///      authority on a contract with no owner.
     ///
-    ///      WHERE THE RESIDUE COMES FROM, AND WHAT BOUNDS IT, is documented at
-    ///      the call site below, in the block marked A-1. It is worth reading
-    ///      before this function is changed: the number is taken from the
-    ///      locker's report rather than from a balance delta, and the reason is
-    ///      that a balance delta cannot tell the locker's two forwards apart.
+    ///      🔴 THE RESIDUE IS THE LOCKER'S REPORT, BOUNDED TWICE. It cannot be
+    ///      a balance delta, and rework 2's was.
+    ///      {ArgusV4HookedLocker-addLiquidity} forwards to this address TWICE -
+    ///      its HARVEST at step 1, the unused PRINCIPAL at step 3 - so
+    ///      `balanceAfter - balanceBefore` sums the two and cannot tell them
+    ///      apart, and the harvest is REVENUE. Parking that sum converted
+    ///      revenue into principal, which by design never re-enters the revenue
+    ///      stream; that is A-1, and the block inside the `try` below carries
+    ///      its measurement. So `rQuote6`/`rToken18` come from the locker's
+    ///      RETURN, clamped to what was OFFERED and then to what this contract
+    ///      HOLDS THAT IS NOT ALREADY OWED.
+    ///
+    ///      🔴 THE TWO BOUNDS BUY SOLVENCY, NOT THE A-1 PROPERTY, AND THAT
+    ///      DISTINCTION IS THE WHOLE OF WHY THIS IS SAFE. They answer
+    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-8 - a locker reporting more
+    ///      than it returned would have this contract park, and account for,
+    ///      funds it does not hold, and `accounted > balance` is the one state
+    ///      that bricks {distribute} on its first line with no owner to unstick
+    ///      it. They do NOT re-establish A-1. A locker that forwards a harvest
+    ///      AND the residue and reports THEIR SUM stays under the offer and
+    ///      under the free balance, so NEITHER BOUND BINDS and the harvest is
+    ///      parked as principal exactly as before: measured in
+    ///      `VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §1.5, 1e23 of planted
+    ///      harvest parked, both bounds holding, this contract solvent
+    ///      throughout.
+    ///
+    ///      THAT SHAPE IS UNREACHABLE THROUGH THE PORTAL - a property of the
+    ///      deployment, not of this function. {ArgusV4HookedPortal} clones an
+    ///      `immutable` `lockerImpl` (`:234`, `:487`), and `locker` here is
+    ///      written once in {initialize} and has NO SETTER. The hostile lockers
+    ///      that reach this path in `test_R6` and `VerifyHostileLocker.t.sol`
+    ///      are installed with `vm.store`.
+    ///
+    ///      SO WHAT IS PARKED IS THE RESIDUE BECAUSE OF TWO FACTS ABOUT THE
+    ///      FROZEN LOCKER AND ITS TOKEN, NOT BECAUSE OF THE BOUNDS:
+    ///        1. THE REPORT IS A BALANCE READ, NOT A CLAIM.
+    ///           `ArgusV4HookedLocker.sol:570` is `balanceOf(address(this))`,
+    ///           taken after `_increase` (`:568`) and before the step-3
+    ///           `_forward` (`:575`), on a locker whose step-1 `_forward` has
+    ///           already zeroed those same balances. The number it returns is
+    ///           the number it then sends.
+    ///        2. {ArgusV4LaunchToken} DOES NOT TAX TRANSFERS - its header
+    ///           records the tax as ABSENT, not disabled - so what the locker
+    ///           sends is what this contract receives. Were it taxed, the
+    ///           report would exceed the receipt and this contract would
+    ///           OVER-park, bounded only by `free`.
+    ///      Change either fact and the bounds will keep this contract solvent
+    ///      while A-1 returns. An auditor should check them THERE.
     function _deliverPrincipal(uint256 quote6, uint256 token18, uint160 sqrtPriceX96) private {
         if (quote6 == 0 && token18 == 0) return;
 
