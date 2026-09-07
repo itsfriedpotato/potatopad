@@ -85,14 +85,35 @@
 /// one token over one day and grows with every launch. `swapCount` below is the
 /// figure that CAN be defended: it counts events, which is exactly what it says,
 /// and it is never to be relabelled as traders.
+///
+/// 🔴 TWO UNISWAP VERSIONS, ONE SET OF TOTALS. Since 2026-09-07 the pad launches
+/// into Uniswap v4 through a hooked Portal, while the two older Portals' tokens
+/// keep trading in their v3 pools. Every figure here is a TOTAL, so it has to
+/// span both or say that it does not - and the two lines share almost nothing at
+/// the log level. A v3 pool is a contract, so its swaps are selected by ADDRESS;
+/// a v4 pool is a row in one shared PoolManager, so its swaps are selected by
+/// that singleton's address plus a POOL ID AS TOPIC 1, and they carry a
+/// different event signature with different word widths. The walk below fetches
+/// both per page and folds them into one array, which is what makes the day
+/// buckets and the all-time pair cross-line by construction rather than by a
+/// second code path that could drift.
+///
+/// The failure that made this necessary is written up in lib/padVenues.ts, and
+/// it is worth repeating here because it is the shape of every bug this file
+/// guards against: nothing errored. The hooked launch simply had no pool
+/// ADDRESS, so it fell out of the filter, and the totals kept rendering under
+/// labels that say "every launch". $1,755 across 32 swaps was missing from a
+/// single 9,000-block page on the day this was written.
 import {cache} from "react";
 import {parseAbi, type Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
 import {ARGUS_TOKEN, DEAD, formatCompactUsd} from "@/lib/arc";
 import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
+import {canBond, venuesFrom, type Venue} from "@/lib/padVenues";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
+import {ARC_V4, V4_SWAP_TOPIC, decodeSwapLog} from "@/lib/v4";
 
 /// The two figures the log walk produces, together or not at all.
 ///
@@ -137,20 +158,48 @@ export type DailyBucket = {
 };
 
 export type PadStats = {
+  /// Every launch on every Portal, hooked line included.
   tokensLaunched: number;
   /// Launches carrying the Portal's latched bond flag. A COUNT, not a rate: at
   /// one launch that has graduated this reads 1 of 1, and the page must not let
   /// that be read as a 100% graduation rate.
-  graduated: number;
+  ///
+  /// 🔴 NOT A CROSS-LINE FIGURE, AND IT CANNOT BE MADE ONE. There is no bond
+  /// flag on the hooked line: that Portal's launch record has nine fields and
+  /// none of them is `bonded`, because the line has no curve to finish.
+  /// `lib/board.ts` reports `graduated: false` for those rows because it has to
+  /// report something, and that false is a placeholder for a question the chain
+  /// was never asked. So this counts only launches that CAN bond, and
+  /// `bondable` below is the only denominator it may be stated against - `1 of
+  /// 3` on a pad where one launch could never be anything else is exactly the
+  /// silently-wrong figure this file exists to refuse.
+  ///
+  /// Null when the launches could not be sorted into their lines, which is the
+  /// same refusal the window figures make: an uncounted line would shorten this
+  /// without saying so.
+  graduated: number | null;
+  /// Launches on a line that has a bond flag at all. The denominator for
+  /// `graduated`, and never `tokensLaunched`.
+  bondable: number | null;
   /// Fully diluted, summed with `fullyDilutedUsdc6` so this total and the figure
   /// on each board card cannot disagree about what a market cap means. Note that
   /// `readBoard` does not gate on pool depth the way the arc-tokens indexer
   /// does, so one token priced off a dust pool would dominate this sum. Moot at
   /// one launch, and worth knowing before there are sixty.
   marketCapUsdc6: bigint;
-  /// USDC sitting in the launch pools, or null when the read failed. See
+  /// USDC sitting in the v3 launch pools, or null when the read failed. See
   /// `readBalances` for what this does and does not claim.
-  liquidityUsdc6: bigint | null;
+  ///
+  /// 🔴 THE NAME CARRIES THE SCOPE BECAUSE THE SCOPE CANNOT BE FIXED. A v4 pool
+  /// holds no balance of its own: every pool on the chain shares the
+  /// PoolManager's, so `balanceOf` on the singleton is the whole of Uniswap v4
+  /// on Arc and tells you nothing about one launch. `StateView.getLiquidity` is
+  /// the in-range L of the curve, which is not a dollar reserve and cannot be
+  /// added to one. So the hooked line contributes nothing here and no read
+  /// exists that would let it. Nothing renders this today - the pad-wide
+  /// Liquidity card was removed, see `padFigures` - and whoever renders it next
+  /// has to label it for the launches it actually counted.
+  liquidityUsdc6V3Only: bigint | null;
   /// What the tokens at the burn address are worth, summed across launches at
   /// each launch's own pool price, or null when the read failed.
   ///
@@ -243,6 +292,25 @@ const PAGE_CONCURRENCY = 3;
 /// claiming an all-time figure instead of quietly walking a shorter one.
 const PAD_GENESIS_BLOCK = 18_819_901n;
 
+/// The floor for the HOOKED line's half of the walk: the block the first v4
+/// Portal was deployed at, which is recorded beside its address in lib/arc.ts.
+///
+/// WHY A SECOND FLOOR RATHER THAN REUSING THE ONE ABOVE. A v4 pool is created by
+/// the Portal that launches into it, so no pool this page walks can predate the
+/// Portal, and the pad's genesis sits ~844,000 blocks - about 94 pages - below
+/// it. Walking those pages would ask the PoolManager for logs from pools that
+/// did not exist, doubling the cold cost of this page to re-learn nothing. The
+/// v3 half still starts at the pad's genesis, because those pools do go back
+/// that far.
+///
+/// 🔴 SET TOO HIGH IT SILENTLY TRUNCATES ALL-TIME v4 VOLUME - the pages below it
+/// are never requested, so the swaps in them are absent rather than failed, and
+/// nothing on the page could tell. It was checked rather than copied:
+/// `eth_getCode` on the one hooked launch, JOAN, returns `0x` at this block, so
+/// that token was not yet deployed here. IT MUST BE LOWERED if a hooked Portal
+/// deployed EARLIER is ever added to ARGUS_PORTALS.
+const V4_GENESIS_BLOCK = 19_663_707n;
+
 /// Roughly 100 days of Arc at the measured cadence. Past this the all-time
 /// figures go null and say so, which is the same refusal the 24h window makes
 /// when its own ceiling is hit - a shorter walk under an "all-time" label is
@@ -270,6 +338,10 @@ type RawLog = {
   data: string;
   blockNumber: string;
   blockTimestamp?: string;
+  /// v4 ONLY. A v3 page is selected by pool address and never reads its topics;
+  /// a v4 page arrives from one shared emitter and topic 1 is the only thing
+  /// saying which pool a swap belongs to.
+  topics?: readonly string[];
 };
 
 /// One swap reduced to the only four things the totals need. Decoding at fetch
@@ -294,6 +366,14 @@ export function supplySharePct(e: BoardEntry, valueUsdc6: bigint): string | null
   return (Number((valueUsdc6 * 10_000n) / cap) / 100).toFixed(1);
 }
 
+/// One swap, from either Uniswap version.
+///
+/// `pool` is a lowercased VENUE KEY and not always an address: on the older line
+/// it is the pool contract's address, on the hooked line it is the v4 pool id,
+/// which is a bytes32 and therefore can never collide with one. Only the page
+/// cache and the per-pool bucketing read it - `foldWindow` and `foldDaily`
+/// never do - which is what lets swaps from both lines share one array and one
+/// fold, so a total cannot be assembled from two code paths that disagree.
 export type WindowSwap = {pool: string; block: number; tsSec: number | null; usdc6: bigint};
 
 type PageEntry = {swaps: WindowSwap[]; sealed: boolean; atMs: number};
@@ -397,6 +477,57 @@ export function decodePage(
     const list = out.get(pool);
     if (list) list.push(swap);
     else out.set(pool, [swap]);
+  }
+  return out;
+}
+
+/// The same thing for a page of Uniswap v4 swaps, which is a different job in
+/// every particular except the answer.
+///
+/// 🔴 IT KEYS ON THE POOL ID, NOT ON `log.address`, AND THAT IS THE WHOLE
+/// REASON IT IS A SEPARATE FUNCTION. Every v4 log on the chain comes from the
+/// same PoolManager, so `decodePage`'s address lookup would hand ONE
+/// orientation to EVERY hooked pool at once. Today there is a single hooked
+/// launch and that would look fine; the second one lands the moment a creator
+/// launches a token that sorts the other side of USDC, which lib/v4.ts measured
+/// at 40.2% of pools on this chain. The wrong side does not error, it sums
+/// token units as though they were dollars.
+///
+/// The amounts are `int128` here rather than `int256`, and they are signed from
+/// the POOL's point of view exactly as v3's are: one side in, one side out. They
+/// arrive sign-extended to a full word, so reading one unsigned turns the
+/// negative leg into a number near 1.16e77 - the same trap `toInt256` exists for
+/// on the older line. `decodeSwapLog` is v4.ts's tested decoder and it also
+/// checks topic 0, which is what keeps a differently-shaped event from the same
+/// emitter out of these totals.
+///
+/// A log for a pool the caller did not ask about is DROPPED, and here that is
+/// load-bearing rather than defensive: the node filters by topic, and a proxy
+/// that ignored the topic filter would hand back every swap on Arc's v4
+/// deployment for these totals to swallow.
+export function decodeV4Page(
+  logs: RawLog[],
+  usdcIsToken0: (poolId: string) => boolean | undefined
+): Map<string, WindowSwap[]> {
+  const out = new Map<string, WindowSwap[]>();
+  for (const lg of logs) {
+    const d = decodeSwapLog(lg as {topics?: string[]; data?: string});
+    if (!d) continue;
+    const key = d.poolId.toLowerCase();
+    const side = usdcIsToken0(key);
+    if (side === undefined) continue;
+    if ((d.amount0 > 0n && d.amount1 > 0n) || (d.amount0 < 0n && d.amount1 < 0n)) continue;
+    const usdc6 = side ? d.amount0 : d.amount1;
+    if (usdc6 === 0n) continue;
+    const swap: WindowSwap = {
+      pool: key,
+      block: Number(BigInt(lg.blockNumber)),
+      tsSec: lg.blockTimestamp ? Number(BigInt(lg.blockTimestamp)) : null,
+      usdc6,
+    };
+    const list = out.get(key);
+    if (list) list.push(swap);
+    else out.set(key, [swap]);
   }
   return out;
 }
@@ -523,12 +654,23 @@ export function foldDaily(swaps: WindowSwap[], nowSec: number, maxDays = 14): Da
 /// market cap is summed over every row too. A ratio whose halves came from two
 /// different sets of launches would be a mixed claim that no label could state
 /// honestly.
+///
+/// 🔴 `pools` IS THE v3 POOLS AND ONLY THOSE, which is not a filter but the
+/// limit of what a balance means now. A v4 pool holds nothing of its own: the
+/// PoolManager singleton holds every pool on the chain in one balance, so
+/// `balanceOf` on it is a figure about Uniswap and not about a launch. The burn
+/// side is unaffected and stays cross-line - it asks the TOKEN what sits at the
+/// burn address, and a hooked launch's token is an ERC-20 like any other.
 async function readBalances(
   pools: Address[],
   tokens: BoardEntry[]
-): Promise<{liquidityUsdc6: bigint | null; burnedValueUsdc6: bigint | null; burnedByToken: BurnedRow[]}> {
+): Promise<{
+  liquidityUsdc6V3Only: bigint | null;
+  burnedValueUsdc6: bigint | null;
+  burnedByToken: BurnedRow[];
+}> {
   if (pools.length === 0 && tokens.length === 0) {
-    return {liquidityUsdc6: 0n, burnedValueUsdc6: 0n, burnedByToken: []};
+    return {liquidityUsdc6V3Only: 0n, burnedValueUsdc6: 0n, burnedByToken: []};
   }
   const pc = publicClient();
   let results;
@@ -551,17 +693,17 @@ async function readBalances(
       ],
     });
   } catch {
-    return {liquidityUsdc6: null, burnedValueUsdc6: null, burnedByToken: []};
+    return {liquidityUsdc6V3Only: null, burnedValueUsdc6: null, burnedByToken: []};
   }
 
-  let liquidityUsdc6: bigint | null = 0n;
+  let liquidityUsdc6V3Only: bigint | null = 0n;
   for (let i = 0; i < pools.length; i++) {
     const r = results[i];
     if (r.status !== "success") {
-      liquidityUsdc6 = null;
+      liquidityUsdc6V3Only = null;
       break;
     }
-    liquidityUsdc6 += r.result;
+    liquidityUsdc6V3Only += r.result;
   }
 
   // PER TOKEN AS WELL AS SUMMED. The loop was already pricing each launch's
@@ -601,7 +743,7 @@ async function readBalances(
   // Zero-burn dropped for the same reason as before: a row reading 0 is not a
   // fact about a token, it is the absence of one.
   return {
-    liquidityUsdc6,
+    liquidityUsdc6V3Only,
     burnedValueUsdc6,
     burnedByToken: burnedByToken.filter(
       (b) => b.raw > 0n && b.address.toLowerCase() === ARGUS_TOKEN.toLowerCase()
@@ -609,8 +751,15 @@ async function readBalances(
   };
 }
 
-/// Walk every launch pool's Swap logs, and hand back the swaps rather than a
-/// total.
+/// Walk every launch pool's Swap logs, on BOTH Uniswap versions, and hand back
+/// the swaps rather than a total.
+///
+/// TWO REQUESTS PER PAGE, ONE ARRAY OUT. The two lines are selected in opposite
+/// ways - v3 pools by address, v4 pools by topic against one shared emitter - so
+/// they cannot share a request, but they do share the page grid, the page cache
+/// and the fold. Keeping one array is what makes it impossible for the daily
+/// chart to disagree with the all-time pair about a trade, and impossible for a
+/// figure to end up meaning "the older Portals only" without anyone noticing.
 ///
 /// ONE WALK, TWO ANSWERS. The 24-hour pages are a strict subset of the all-time
 /// pages, so walking to `PAD_GENESIS_BLOCK` once and folding the result twice
@@ -624,22 +773,43 @@ async function readBalances(
 /// rendered with exactly the confidence of correct ones, and nothing on screen
 /// could tell a reader which of the two they are looking at.
 async function readSwaps(
-  entries: BoardEntry[]
+  entries: BoardEntry[],
+  venues: ReadonlyMap<string, Venue>
 ): Promise<{swaps: WindowSwap[]; head: {block: bigint; tsSec: number}} | null> {
   /// Orientation comes from the Portal's own launch record rather than from
   /// sorting the addresses ourselves. Both answers agree today - USDC's 0x3600
   /// view sorts below ARGUS, and the launch says tokenIsToken0 false - but one
   /// is the pad's stored fact about the pool and the other is our inference
   /// about it, and only the first stays right if the quote asset ever moves.
+  ///
+  /// Keyed by VENUE, so one map covers both lines: a v3 pool address and a v4
+  /// pool id are both lowercased hex and can never collide, being 20 bytes and
+  /// 32. What differs is how the logs are asked for, which is the only place
+  /// below that has to know which line a launch is on.
   const orientation = new Map<string, boolean>();
   const address = new Map<string, Address>();
+  const v3Keys: string[] = [];
+  const poolIdOf = new Map<string, string>();
+  const v4Keys: string[] = [];
   for (const e of entries) {
-    const pool = e.pool.toLowerCase();
-    orientation.set(pool, !e.tokenIsToken0);
-    address.set(pool, e.pool);
+    const venue = venues.get(e.address.toLowerCase());
+    // A launch with no venue is not silently skipped. `venuesFrom` never
+    // returns a partial map - it fails whole - so this cannot be a launch it
+    // failed to classify, and `readPadStats` has already refused in that case.
+    if (!venue || venue.kind === "none") continue;
+    if (venue.kind === "v3") {
+      const key = venue.pool.toLowerCase();
+      orientation.set(key, !e.tokenIsToken0);
+      address.set(key, venue.pool);
+      v3Keys.push(key);
+    } else {
+      const key = venue.poolId.toLowerCase();
+      orientation.set(key, !e.tokenIsToken0);
+      poolIdOf.set(key, venue.poolId);
+      v4Keys.push(key);
+    }
   }
-  const wanted = [...orientation.keys()];
-  if (wanted.length === 0) return {swaps: [], head: {block: 0n, tsSec: 0}};
+  if (v3Keys.length + v4Keys.length === 0) return {swaps: [], head: {block: 0n, tsSec: 0}};
 
   let head: {block: bigint; tsSec: number};
   try {
@@ -691,8 +861,12 @@ async function readSwaps(
       // and silently truncate every later walk over the same blocks.
       const hi = hiGrid > head.block ? head.block : hiGrid;
 
-      const missing = wanted.filter((p) => !cacheGet(`${p}:${page}`));
-      if (missing.length > 0) {
+      const sealed = hiGrid + REORG_MARGIN <= head.block;
+
+      // ── THE OLDER LINE. Pools are contracts, so they are the log filter's
+      // `address` and the event is the only topic.
+      const missingV3 = v3Keys.filter((p) => !cacheGet(`${p}:${page}`));
+      if (missingV3.length > 0) {
         let logs: RawLog[];
         try {
           logs = await rpc<RawLog[]>("eth_getLogs", [
@@ -701,7 +875,7 @@ async function readSwaps(
               toBlock: hex(hi),
               // Every missing pool in ONE request. This is what keeps the cost
               // proportional to the window rather than to the launch count.
-              address: missing.map((p) => address.get(p) ?? p),
+              address: missingV3.map((p) => address.get(p) ?? p),
               topics: [SWAP_TOPIC],
             },
           ]);
@@ -710,16 +884,66 @@ async function readSwaps(
           return;
         }
         const decoded = decodePage(logs, (pool) => orientation.get(pool));
-        const sealed = hiGrid + REORG_MARGIN <= head.block;
         // Every pool asked for gets an entry, INCLUDING the ones with no logs.
         // Caching only the pools that traded would re-fetch a quiet pool's page
         // on every request, and most pools are quiet most of the time.
-        for (const p of missing) {
+        for (const p of missingV3) {
           cacheSet(`${p}:${page}`, {swaps: decoded.get(p) ?? [], sealed, atMs: Date.now()});
         }
       }
 
-      for (const p of wanted) {
+      // ── THE HOOKED LINE. The filter INVERTS: the address is the one
+      // PoolManager every v4 pool on Arc shares, and the pool itself is topic 1.
+      // That is in our favour - the node does the per-pool filtering, where a
+      // client-side sift over a chain-wide sweep would hit Arc's block cap and
+      // silently truncate before reaching our pools - but it means these logs
+      // cannot ride in the request above, which is already spending its one
+      // `address` field on the v3 pools.
+      //
+      // SEQUENTIAL WITH THE FETCH ABOVE, NOT PARALLEL. `PAGE_CONCURRENCY` is 3
+      // because rpc.arc-scan.org returns most of a fan-out bad at eight;
+      // Promise.all-ing the two legs would quietly make the real concurrency 6.
+      // The cost is nil in practice - the v4 floor means only a couple of pages
+      // ask for both.
+      //
+      // Pages entirely below the hooked Portal's own deploy block ask for
+      // nothing: see V4_GENESIS_BLOCK, including what happens if it is wrong.
+      const missingV4 =
+        v4Keys.length > 0 && hi >= V4_GENESIS_BLOCK
+          ? v4Keys.filter((p) => !cacheGet(`${p}:${page}`))
+          : [];
+      if (missingV4.length > 0) {
+        let logs: RawLog[];
+        try {
+          logs = await rpc<RawLog[]>("eth_getLogs", [
+            {
+              fromBlock: hex(lo),
+              toBlock: hex(hi),
+              address: ARC_V4.poolManager,
+              // An ARRAY in topic position 1 is an OR over pool ids, so every
+              // hooked launch still costs one request per page however many
+              // there are - the same property the address array gives the line
+              // above.
+              topics: [V4_SWAP_TOPIC, missingV4.map((p) => poolIdOf.get(p) ?? p)],
+            },
+          ]);
+        } catch {
+          failed = true;
+          return;
+        }
+        const decoded = decodeV4Page(logs, (id) => orientation.get(id));
+        for (const p of missingV4) {
+          cacheSet(`${p}:${page}`, {swaps: decoded.get(p) ?? [], sealed, atMs: Date.now()});
+        }
+      }
+
+      // ONE ARRAY FOR BOTH LINES. A page below the v4 floor simply has no entry
+      // for a hooked venue, which is the truth about it rather than a gap.
+      for (const p of v3Keys) {
+        const entry = cacheGet(`${p}:${page}`);
+        if (entry) collected.push(...entry.swaps);
+      }
+      for (const p of v4Keys) {
         const entry = cacheGet(`${p}:${page}`);
         if (entry) collected.push(...entry.swaps);
       }
@@ -753,19 +977,43 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   if (board.unreadable.length > 0) return null;
   const rows = board.entries;
 
-  // A launch whose pool came back as the zero address is not a pool, and asking
-  // an endpoint for logs at 0x0 gets the whole page refused rather than an empty
-  // answer, which would take every window figure down with it.
-  const live = rows.filter((e) => !/^0x0{40}$/i.test(e.pool));
+  // 🔴 WHICH LINE EACH LAUNCH IS ON, BEFORE ANYTHING IS SUMMED. This used to be
+  // one filter - drop the rows whose pool is the zero address, because asking an
+  // endpoint for logs at 0x0 gets the whole page refused - and that filter is
+  // what made the hooked line disappear: `lib/board.ts` has nothing to put in
+  // `pool` for a v4 launch, so it puts zero, and every total quietly became the
+  // older Portals'. The board now carries the hooked row's pool id beside its
+  // pool address, so this is a fold over rows already in hand rather than three
+  // more reads - and the id it walks is the same one the row was PRICED on, so
+  // the market cap and the volume cannot describe different pools. See
+  // lib/padVenues.ts.
+  const venues = venuesFrom(rows);
+
+  // The same refusal the board's own `unreadable` gets, for the same reason: a
+  // launch whose line is unknown is a launch that would be walked as though it
+  // had never traded, and a total short by one launch is a smaller number
+  // wearing the confidence of a correct one.
+  const byToken = venues.kind === "resolved" ? venues.byToken : null;
+  const classified = byToken === null ? null : rows.map((e) => byToken.get(e.address.toLowerCase()));
+
+  // A v3 launch whose record names no pool has nothing to walk anywhere, which
+  // is a fact about that launch rather than a failure to read it - it stays out
+  // of the balance read and contributes no swaps. Not reachable today.
+  const v3Pools =
+    byToken === null
+      ? []
+      : rows.flatMap((e) => {
+          const v = byToken.get(e.address.toLowerCase());
+          return v?.kind === "v3" ? [v.pool] : [];
+        });
 
   const [balances, walked] = await Promise.all([
-    // Pools for the liquidity, every ROW for the burn, and the second of those
-    // is the market cap's own list. See `readBalances`.
-    readBalances(
-      live.map((e) => e.pool),
-      rows
-    ),
-    readSwaps(live),
+    // v3 POOLS for the liquidity, because those are the only pools that hold a
+    // balance of their own; every ROW for the burn, which is a token read and
+    // spans both lines, and which is also the market cap's own list. See
+    // `readBalances`.
+    readBalances(v3Pools, rows),
+    byToken === null ? Promise.resolve(null) : readSwaps(rows, byToken),
   ]);
 
   // ONE WALK, FOLDED TWICE. `foldWindow` is pure and takes its own cutoff, so
@@ -789,11 +1037,28 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   const daily =
     walked === null ? [] : foldDaily(walked.swaps, walked.head.tsSec || Math.floor(Date.now() / 1000));
 
+  // GRADUATION IS COUNTED AGAINST THE LINE, NOT THE PAD. Both halves come from
+  // the venue rather than from `tokensLaunched`, so the figure cannot move if
+  // `lib/board.ts` ever changes the `graduated: false` it reports for hooked
+  // rows - that false is a placeholder, not a chain fact. See `canBond`.
+  const bondableRows = classified === null ? null : classified.filter((v) => v && canBond(v));
   return {
     tokensLaunched: rows.length,
-    graduated: rows.filter((e) => e.graduated).length,
+    graduated:
+      classified === null
+        ? null
+        : rows.filter((e, i) => {
+            const v = classified[i];
+            return v !== undefined && canBond(v) && e.graduated;
+          }).length,
+    bondable: bondableRows === null ? null : bondableRows.length,
     marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
-    liquidityUsdc6: balances.liquidityUsdc6,
+    // NULL RATHER THAN THE ZERO `readBalances` WOULD HAND BACK. With no venues
+    // there are no pools to ask, so that read sums an empty list and returns a
+    // perfectly well-formed $0 - a claim that the launch pools hold nothing,
+    // made on the strength of not having asked. `balanceOf` failing is a
+    // different thing and is already null by then.
+    liquidityUsdc6V3Only: byToken === null ? null : balances.liquidityUsdc6V3Only,
     burnedValueUsdc6: balances.burnedValueUsdc6,
     burnedByToken: balances.burnedByToken,
     window,
@@ -869,21 +1134,31 @@ export function padFigures(stats: PadStats): Figure[] {
     {
       label: "Coins launched",
       known: count(stats.tokensLaunched),
-      hint: "Read off the Portal, not a list.",
+      hint: "Read off every Portal, old line and hooked, not a list.",
       empty: stats.tokensLaunched === 0,
     },
     {
       // A COUNT. The hint says so, because "1 of 1" is a graduation RATE of 100%
       // to anyone who reads it as a ratio, and this figure is not that claim.
+      //
+      // 🔴 AND THE DENOMINATOR IS NOT `tokensLaunched`. The hooked line has no
+      // bond flag and no curve, so its launches can never enter the numerator;
+      // stating them in the denominator would print "1 of 3" for a pad where
+      // only two launches were ever eligible, which is a graduation RATE that is
+      // wrong in the direction that flatters nobody and misleads everybody. The
+      // hint names the smaller set, and says why it is smaller.
       label: "Graduated",
       known: count(stats.graduated),
-      hint: `Of ${stats.tokensLaunched.toLocaleString("en-US")} launched, carrying the Portal's bond flag.`,
-      empty: stats.graduated === 0,
+      hint:
+        stats.bondable === null
+          ? "Launches carrying the Portal's bond flag. Which launches have a curve at all could not be read."
+          : `Of ${stats.bondable.toLocaleString("en-US")} with a curve to finish, carrying the Portal's bond flag. The hooked line has no curve and is in neither number.`,
+      empty: !stats.graduated,
     },
     {
       label: "Market cap",
       known: usd(stats.marketCapUsdc6),
-      hint: "Every launch, priced at full supply.",
+      hint: "Every launch on both lines, priced at full supply from its own pool.",
       empty: !stats.marketCapUsdc6,
     },
     // BURNED IS NOT A CARD ANY MORE. One pad-wide dollar total said nothing
@@ -897,7 +1172,7 @@ export function padFigures(stats: PadStats): Figure[] {
       // grows every day the pad exists, so it is an offline job.
       label: `Volume, ${stats.windowHours}h`,
       known: usd(w ? w.volumeUsdc6 : null),
-      hint: "Both sides of every swap, on the USDC leg.",
+      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike.",
       empty: !w?.volumeUsdc6,
     },
     {
@@ -909,7 +1184,7 @@ export function padFigures(stats: PadStats): Figure[] {
       // from the page, so the reason has to fit on the figure. On Arc the
       // address a pool sees is nearly always a router rather than a person,
       // which is why counting them would be counting contracts.
-      hint: "Swap events, not people. On Arc the caller is usually a router.",
+      hint: "Swap events on both lines, not people. On Arc the caller is usually a router.",
       empty: !w?.swapCount,
     },
     // THE ALL-TIME PAIR, and they sit last because they are the figures a
@@ -924,7 +1199,7 @@ export function padFigures(stats: PadStats): Figure[] {
     {
       label: "Volume, all time",
       known: usd(a ? a.volumeUsdc6 : null),
-      hint: "Both sides of every swap, on the USDC leg, since the first launch.",
+      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike, since the first launch.",
       empty: !a?.volumeUsdc6,
     },
     {

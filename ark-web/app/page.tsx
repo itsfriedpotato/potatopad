@@ -570,7 +570,15 @@ function TokenListRow({
           : stage === "bondable"
             ? "Ready to bond"
             : stage === "unknown"
-              ? "-"
+              ? // 🔴 NOT A DASH. This column's dash is its mark for "not
+                // readable", and that is the wrong claim here: the v4 hooked line
+                // has no bonding curve at all - `ArgusV4HookedPortal` says so in
+                // its own header, against fifty mentions of bonding in the v3
+                // Portal - so there is nothing to read rather than something we
+                // failed to. The token is a live Uniswap v4 pool from its launch
+                // block and never graduates, because it was never waiting to.
+                // The card beside this says "No bonding curve"; they must agree.
+                "No curve"
               : `${Math.min(100, Math.round((token.boardingBps ?? 0) / 100))}%`}
       </td>
       {lastTrade !== null && (

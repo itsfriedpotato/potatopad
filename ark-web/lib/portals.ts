@@ -100,11 +100,25 @@ export type LaunchLookup =
 /// fake without standing up a chain. `multicall` is typed loosely on purpose:
 /// pinning viem's full generic signature here would make the fake impossible to
 /// write, which is the same as having no test.
+/// 🔴 THE SEAM CARRIES BOTH SHAPES, because the two lines answer the same
+/// function name with different output tuples and one lookup asks for both. The
+/// result is typed as the union too: a hooked answer is NINE values, normalised
+/// to the ten-field record by `resolveLaunch` before any caller sees it.
 export type LaunchReader = {
   multicall(args: {
     allowFailure: true;
-    contracts: readonly {address: Address; abi: typeof launchesAbi; functionName: "launches"; args: readonly [Address]}[];
-  }): Promise<readonly ({status: "success"; result: LaunchRecord} | {status: "failure"; error: unknown})[]>;
+    contracts: readonly {
+      address: Address;
+      abi: typeof launchesAbi | typeof hookedLaunchesAbi;
+      functionName: "launches";
+      args: readonly [Address];
+    }[];
+  }): Promise<
+    readonly (
+      | {status: "success"; result: LaunchRecord | readonly unknown[]}
+      | {status: "failure"; error: unknown}
+    )[]
+  >;
 };
 
 /**
@@ -130,14 +144,30 @@ export async function resolveLaunch(
 
   let answers;
   try {
+    // 🔴 BOTH SHAPES, ASKED OF EVERY PORTAL. The hooked line's `launches`
+    // returns NINE outputs to the older line's TEN, under the same name, and
+    // this function decoded only the ten. The hooked record failed the decode,
+    // the Portal that actually launched the token was recorded as "unreadable",
+    // and the token's own page told the holders of a live, trading coin that we
+    // could not read it - which is the exact failure this function was written
+    // to prevent, arriving through a shape rather than through a missing Portal.
+    //
+    // Asked as a PAIR rather than discriminated by a probe, because unlike the
+    // board this is a single-token lookup where the extra call is one `eth_call`
+    // and the ordering below makes the ambiguity harmless: the ten-output decode
+    // is preferred, and the nine-output one is consulted only where the ten
+    // failed. A Portal cannot be both.
     answers = await pc.multicall({
       allowFailure: true,
-      contracts: portals.map((address) => ({
-        address,
-        abi: launchesAbi,
-        functionName: "launches" as const,
-        args: [token] as const,
-      })),
+      contracts: portals.flatMap((address) => [
+        {address, abi: launchesAbi, functionName: "launches" as const, args: [token] as const},
+        {
+          address,
+          abi: hookedLaunchesAbi,
+          functionName: "launches" as const,
+          args: [token] as const,
+        },
+      ]),
     });
   } catch {
     // The multicall itself failed, so nothing was asked. Every Portal is
@@ -147,15 +177,46 @@ export async function resolveLaunch(
 
   let unreadable = false;
   const claimants: {portal: Address; launch: LaunchRecord}[] = [];
-  answers.forEach((r, i) => {
-    if (r.status !== "success") {
+  portals.forEach((portal, i) => {
+    // Two answers per Portal: the ten-output shape, then the nine-output one.
+    const flat = answers[i * 2];
+    const hooked = answers[i * 2 + 1];
+
+    // Neither shape answered, so this Portal was not asked successfully at all.
+    // NOT evidence about the token - see the note on the `unreadable` branch.
+    if (flat?.status !== "success" && hooked?.status !== "success") {
       unreadable = true;
       return;
     }
+
     // creator is the struct's existence flag: a token the Portal never launched
     // reads back as an all-zero struct, and the Portal's own views use the same
-    // test.
-    if (r.result[0] !== ZERO) claimants.push({portal: portals[i], launch: r.result});
+    // test. The TEN-output decode is preferred where it succeeded; a Portal
+    // speaks one shape, so the two cannot both be a real claim.
+    const claim =
+      flat?.status === "success" && flat.result[0] !== ZERO
+        ? (flat.result as unknown as LaunchRecord)
+        : hooked?.status === "success" &&
+            (hooked.result as unknown as readonly unknown[])[0] !== ZERO
+          ? // 🔴 NORMALISED TO THE TEN-FIELD SHAPE THE CALLERS READ. The
+            // hooked record is creator, tickStart, tokenIsToken0, locker, hook,
+            // splitter, buyTaxBps, sellTaxBps, positionId - so `locker` is at 3
+            // where callers look for it at 8, and there is no `pool`,
+            // `processor`, `tracker`, `tickBond` or `bonded` at all. Mapping it
+            // here rather than at each call site means a caller reading
+            // `launch[8]` for the locker keeps working; the fields v4 does not
+            // have are zeroed, which every consumer already treats as absent.
+            (() => {
+              const h = hooked.result as unknown as readonly [
+                Address, number, boolean, Address, Address, Address, number, number, bigint,
+              ];
+              return [
+                h[0], h[1], 0, h[2], false, ZERO, ZERO, ZERO, h[3], h[8],
+              ] as unknown as LaunchRecord;
+            })()
+          : null;
+
+    if (claim) claimants.push({portal, launch: claim});
   });
 
   if (claimants.length > 1) {

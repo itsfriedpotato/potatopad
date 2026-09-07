@@ -19,6 +19,7 @@ import {
   foldDaily,
   supplySharePct,
   decodePage,
+  decodeV4Page,
   foldWindow,
   nothingToReport,
   padFigures,
@@ -60,6 +61,41 @@ const SELL = {
 const usdcIsToken0 = (pool: string) => (pool === POOL ? true : undefined);
 
 const flat = (m: Map<string, WindowSwap[]>) => [...m.values()].flat();
+
+/// ── THE HOOKED LINE ──────────────────────────────────────────────────────
+///
+/// A REAL LOG, COPIED VERBATIM off Arc on 2026-09-07 rather than hand-built.
+/// The point of these two fixtures is that a v4 Swap is not a v3 Swap with a
+/// different topic: the amounts are `int128` in a six-word payload, the emitter
+/// is a singleton shared with every other pool on the chain, and the pool is
+/// TOPIC 1. Any of those read the v3 way produces a number rather than an
+/// error.
+///
+/// This one is a SELL of JOAN: 789,542.287723 tokens into the pool as amount0,
+/// 1.98 USDC out as amount1, which is the word that must be read signed.
+const V4_POOL_ID = "0x9dda2914b122c5761b3ae2f884726a24c743152cbd350ea2c7c2768b6616dc37";
+const V4_SELL = {
+  address: "0x8366a39cc670b4001a1121b8f6a443a643e40951",
+  topics: [
+    "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f",
+    V4_POOL_ID,
+    // The `sender` is Arc's v4 router, which is exactly why nothing on this page
+    // counts traders.
+    "0x0000000000000000000000004fca4a51ab4f23a7447b3284fbd7d73289a89fb1",
+  ],
+  data:
+    "0x00000000000000000000000000000000000000000000a7312c5595ce26094bdb" +
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe1c9a0" +
+    "000000000000000000000000000000000000000000000006c52408c30958561d" +
+    "00000000000000000000000000000000000000000000000015dba887cc46b791" +
+    "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9d077" +
+    "0000000000000000000000000000000000000000000000000000000000002710",
+  blockNumber: "0x12c3615",
+  blockTimestamp: "0x6a9f0696", // 1788806806
+};
+
+/// JOAN sorted BELOW USDC, so the dollar side is amount1.
+const v4UsdcIsToken0 = (id: string) => (id === V4_POOL_ID ? false : undefined);
 
 describe("decoding a page of Swap logs", () => {
   it("takes the USDC side and keeps its sign", () => {
@@ -124,6 +160,87 @@ describe("decoding a page of Swap logs", () => {
   });
 });
 
+describe("decoding a page of v4 Swap logs", () => {
+  it("takes the USDC side of a real Arc log, signed", () => {
+    // The whole fixture is a log copied off the chain. 1.98 USDC left the pool
+    // against 789,542.29 JOAN going in, and the dollar leg is amount1 because
+    // this token sorted below USDC.
+    const swaps = flat(decodeV4Page([V4_SELL], v4UsdcIsToken0));
+    assert.equal(swaps.length, 1);
+    assert.equal(swaps[0].usdc6, -1_980_000n);
+    assert.equal(swaps[0].tsSec, 1_788_806_806);
+    assert.equal(swaps[0].block, 0x12c3615);
+  });
+
+  it("keys the swap on the POOL ID, never on the emitter's address", () => {
+    // 🔴 THE TRAP THIS FUNCTION EXISTS FOR. Every v4 log on Arc comes from the
+    // same PoolManager, so a page bucketed by `log.address` would put every
+    // hooked launch in one bucket under one orientation.
+    const m = decodeV4Page([V4_SELL], v4UsdcIsToken0);
+    assert.deepEqual([...m.keys()], [V4_POOL_ID]);
+    assert.equal(m.has("0x8366a39cc670b4001a1121b8f6a443a643e40951"), false);
+  });
+
+  it("reads the OTHER leg for a pool whose token sorted above USDC", () => {
+    // 40.2% of Arc's v4 pools have the token on the other side, and the wrong
+    // side does not error - it sums token units as though they were dollars.
+    // Same log, opposite orientation, and the answer is the token leg.
+    const swaps = flat(decodeV4Page([V4_SELL], () => true));
+    assert.equal(swaps[0].usdc6, 789_542_287_723_065_841_896_411n);
+  });
+
+  it("would carry 1.16e77 if the negative leg were read unsigned", () => {
+    // The int128 arrives sign-extended to a full word, so an unsigned read is
+    // not a small error. Pinned as an assertion about what is being avoided.
+    const raw = BigInt("0x" + V4_SELL.data.slice(2).slice(64, 128));
+    assert.ok(raw > 10n ** 70n);
+    assert.equal(flat(decodeV4Page([V4_SELL], v4UsdcIsToken0))[0].usdc6, -1_980_000n);
+  });
+
+  it("drops a log for a pool the caller did not ask about", () => {
+    // The node filters by topic, so this is that filter restated over the
+    // answer: a proxy ignoring the topic would hand back every v4 swap on Arc.
+    const other = {...V4_SELL, topics: [V4_SELL.topics[0], "0x" + "11".repeat(32), V4_SELL.topics[2]]};
+    assert.equal(flat(decodeV4Page([other], v4UsdcIsToken0)).length, 0);
+  });
+
+  it("drops a v3 Swap log that reached this decoder by mistake", () => {
+    // Different event, same word for the first amount. `decodeSwapLog` checks
+    // topic 0, which is what stops a wrongly-routed page being summed.
+    assert.equal(flat(decodeV4Page([BUY as never], v4UsdcIsToken0)).length, 0);
+  });
+});
+
+describe("one array for both Uniswap versions", () => {
+  it("folds a v3 and a v4 swap into the same window total", () => {
+    // 🔴 THE FIGURE THIS WHOLE CHANGE IS ABOUT. The hooked launch has no pool
+    // ADDRESS, so it used to fall out of the filter and every total quietly
+    // meant "the two older Portals". Both lines decode into one WindowSwap
+    // array and are folded once, so a cross-line total cannot be assembled from
+    // two code paths that disagree.
+    const both = [
+      ...flat(decodePage([BUY], usdcIsToken0)),
+      ...flat(decodeV4Page([V4_SELL], v4UsdcIsToken0)),
+    ];
+    const w = foldWindow(both, 0, 0n);
+    assert.equal(w.swapCount, 2);
+    assert.equal(w.volumeUsdc6, 59_400_000n + 1_980_000n);
+  });
+
+  it("buckets both lines into their own UTC days", () => {
+    // The v3 fixture is 2026-09-02 and the v4 one 2026-09-07, so a chart drawn
+    // from this array spans both and neither line can be missing from a day.
+    const both = [
+      ...flat(decodePage([BUY], usdcIsToken0)),
+      ...flat(decodeV4Page([V4_SELL], v4UsdcIsToken0)),
+    ];
+    const days = foldDaily(both, 1_788_900_000, 30);
+    const traded = days.filter((d) => d.swapCount > 0);
+    assert.equal(traded.length, 2);
+    assert.deepEqual(traded.map((d) => d.volumeUsdc6), [59_400_000n, 1_980_000n]);
+  });
+});
+
 describe("folding a window", () => {
   const swaps = flat(decodePage([BUY, SELL], usdcIsToken0));
   const cutoff = 1_788_410_000;
@@ -157,8 +274,9 @@ describe("what the page is willing to say", () => {
   const stats = (over: Partial<PadStats> = {}): PadStats => ({
     tokensLaunched: 0,
     graduated: 0,
+    bondable: 0,
     marketCapUsdc6: 0n,
-    liquidityUsdc6: 0n,
+    liquidityUsdc6V3Only: 0n,
     burnedValueUsdc6: 0n,
     burnedByToken: [],
     daily: [],
@@ -189,7 +307,7 @@ describe("what the page is willing to say", () => {
     // Null everywhere is a pad we could not read, which is the same non-event
     // as an empty one. It must not put seven dashes on the page either.
     assert.equal(
-      nothingToReport(padFigures(stats({liquidityUsdc6: null, window: null}))),
+      nothingToReport(padFigures(stats({liquidityUsdc6V3Only: null, window: null}))),
       true
     );
   });
@@ -263,13 +381,39 @@ describe("what the page is willing to say", () => {
     }
   });
 
-  it("states graduation as a count against the launch total, not as a rate", () => {
+  it("states graduation as a count against the BONDABLE total, not as a rate", () => {
     // "1" beside "Coins launched 1" is a 100% graduation RATE to anyone reading
     // it as a ratio, and that is not the claim being made.
-    const g = find(stats({tokensLaunched: 4, graduated: 1}), "Graduated");
+    //
+    // 🔴 AND THE DENOMINATOR IS `bondable`, NOT `tokensLaunched`. The hooked
+    // line has no bond flag and no curve, so its launches can never enter the
+    // numerator. Stating four when only two were ever eligible is a rate that is
+    // wrong, and wrong in the direction a reader cannot detect: it looks like a
+    // pad that graduates a quarter of what it launches.
+    const g = find(stats({tokensLaunched: 4, bondable: 2, graduated: 1}), "Graduated");
     assert.equal(g?.known, "1");
-    assert.match(g?.hint ?? "", /Of 4 launched/);
+    assert.match(g?.hint ?? "", /Of 2 with a curve to finish/);
+    assert.ok(!/Of 4/.test(g?.hint ?? ""), `hint counts the hooked line: ${g?.hint}`);
     assert.ok(!/%/.test(g?.hint ?? ""));
+  });
+
+  it("prints a dash for graduation when the lines could not be told apart", () => {
+    // Same rule as the window pair. Which launches have a curve is a chain read
+    // like any other, and a count that silently drops the launches it could not
+    // classify is a smaller number wearing the confidence of a correct one.
+    const g = find(stats({tokensLaunched: 4, bondable: null, graduated: null}), "Graduated");
+    assert.equal(g?.known, null);
+    assert.equal(g?.empty, true);
+    assert.ok(!/Of \d/.test(g?.hint ?? ""), `hint invents a denominator: ${g?.hint}`);
+  });
+
+  it("does not let the hooked line read as a launch that failed to graduate", () => {
+    // The whole pad today: three launches, one of them hooked. The figure must
+    // not be "1 of 3", which is what counting every launch into the denominator
+    // produces, and the hint has to say why the numbers differ.
+    const g = find(stats({tokensLaunched: 3, bondable: 2, graduated: 2}), "Graduated");
+    assert.equal(g?.known, "2");
+    assert.match(g?.hint ?? "", /hooked line has no curve/i);
   });
 
   // THE BURN MOVED FROM A CARD TO A SECTION, and these moved with it rather

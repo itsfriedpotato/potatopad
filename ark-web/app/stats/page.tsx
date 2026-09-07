@@ -47,10 +47,11 @@ export default async function StatsPage() {
         Stats
       </h1>
       <p className="mt-3 max-w-[68ch] text-[13px] leading-relaxed text-muted">
-        Every launch Argus has made, read off the Portal and the pools at the moment you loaded this
-        page. There is no indexer on Arc and no third-party data here: each figure below is either a
-        contract read or a fold over Uniswap Swap logs, and anything that could not be read says so
-        rather than showing a zero.
+        Every launch Argus has made, read off the Portals and their pools at the moment you loaded
+        this page. There is no indexer on Arc and no third-party data here: each figure below is
+        either a contract read or a fold over Uniswap Swap logs - v3 and v4 alike, which are
+        different events read different ways - and anything that could not be read says so rather
+        than showing a zero.
       </p>
 
       {stats === null ? (

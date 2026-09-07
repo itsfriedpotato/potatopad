@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import {useRouter} from "next/navigation";
 import {useCallback, useEffect, useId, useRef, useState} from "react";
 import {
   BaseError,
@@ -15,7 +17,7 @@ import {
   type Hex,
 } from "viem";
 
-import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
+import {ARGUS_LAUNCH_PORTAL, USDC_SCALE, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. `ArgusV4HookedPortal`, deployed 2026-09-07 at
@@ -175,6 +177,16 @@ const REVERT_COPY: Record<string, string> = {
   TaxTooHigh: "A tax leg is above the 9% ceiling this line allows.",
   ZeroTaxNotAllowed:
     "A token has to tax at least one side. Set a buy tax, a sell tax, or both.",
+  // The two the OPENING BUY can cause, and neither of them says anything
+  // legible on its own. `QuoteConsumed` is raised in three unrelated places in
+  // `ArgusV4DevBuy` - a value below the 1e12 grid, a venue that reports
+  // spending more than it was offered, and a balance that does not reconcile -
+  // but only the first is reachable from this form, and the form refuses it one
+  // step earlier, so seeing this is a pad fault rather than a typo.
+  QuoteConsumed:
+    "The opening buy was refused before it spent anything, and no token was created. Try again without an opening buy, and report it if it happens twice.",
+  RefundFailed:
+    "The opening buy could not return the part it did not spend, so the whole launch was rolled back. That happens when the launching wallet is a contract that refuses USDC. Launch from an ordinary wallet, or send a smaller opening buy.",
 };
 
 const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
@@ -248,6 +260,51 @@ const MIN_TAX = 1;
 /// The pool's own fee, in whole percent. Charged on every trade on top of the
 /// creator's tax, shared with liquidity, and never the creator's.
 const POOL_FEE_PCT = 1;
+
+/* ------------------------------------------------------------------ *
+ * The opening buy
+ * ------------------------------------------------------------------ */
+
+/// How far the creator's own opening buy may walk the price, as a multiple.
+///
+/// 🔴 IT IS A REFUND, NOT A CAP, AND THE COPY BELOW HAS TO SAY SO. The
+/// Portal does carry a supply cap - `devBuyMaxBps`, which reverts
+/// `DevBuyExceedsCap` - and on this deployment it is DISABLED: reading
+/// `devBuyMaxBps()` off 0x7A17…8338 returns 10000, which is 100% of supply and
+/// therefore unreachable. So the only bound that binds is
+/// `DEV_BUY_MAX_TICK_MOVE`, and `DEV_BUY_MAX_TICK_MOVE()` on the same Portal
+/// returns 13,863 ticks: `1.0001 ** 13863` is 4.00x.
+///
+/// That number is a `sqrtPriceLimitX96` on the swap rather than a require, so a
+/// buy bigger than the curve absorbs does not fail - v4 stops filling at the
+/// limit and `ArgusV4DevBuy.devBuy` sends `msg.value - toNative18(spent)` back
+/// to the creator in the same transaction. The Portal's own note on the
+/// constant puts it plainly: "A revert is the wrong instrument for a creator
+/// who simply sent too much."
+///
+/// So the screen must never present this as a maximum to stay under. Told it is
+/// a cap, a creator guesses at a number they cannot compute; told the truth,
+/// they send what they are willing to spend and get the rest back.
+const DEV_BUY_MAX_MULTIPLE = 4;
+
+/// USDC held back from an opening buy so the launch can still pay for itself.
+///
+/// 🔴 NOT `GAS_BUFFER_USDC6` FROM lib/swap, AND THE DIFFERENCE IS AN ORDER OF
+/// MAGNITUDE. That constant is $0.25 and its comment sizes it against "the
+/// ~$0.01 a swap costs here". A launch is not a swap: MEASURED on the live
+/// line, JOAN's launch (tx 0x35d289…8fbf, block 19,674,581) used 3,127,041 gas
+/// at 29.52 gwei, which is 0.0923 USDC, and that transaction carried NO opening
+/// buy - one that does adds the unlock/swap/settle/take path on top. The
+/// measurement is a floor, not a typical cost.
+///
+/// $0.50 is roughly five times it, which leaves room for a busier chain without
+/// scolding a creator who is spending sensibly.
+///
+/// IT WARNS AND NEVER BLOCKS. It is measured against a balance read that can
+/// fail and that is stale the moment it lands, and the rule this screen already
+/// follows for the creator-wallet probe applies unchanged: only an answer
+/// blocks. A gas estimate is not an answer.
+const LAUNCH_GAS_RESERVE_NATIVE18 = 500_000_000_000_000_000n; // $0.50 at 18dp
 
 /// `TaxConfig.minimumShareBalance` is a `uint96`. Past this the ABI encoder
 /// throws in the browser, which would read as a broken button rather than a bad
@@ -373,6 +430,14 @@ type FormState = {
   alloc: Alloc;
   creatorWallet: string;
   minShareBalance: string;
+  /// The opening buy, in whole USDC as typed. Kept as TEXT and parsed at the
+  /// point of use, like `minShareBalance`, because a number here cannot hold
+  /// "0." mid-keystroke and a bigint cannot hold an empty field - and empty is
+  /// the default and the most common answer.
+  ///
+  /// Inside `FormState` rather than beside it so Reset clears it for free. A
+  /// piece of the form kept in its own `useState` is a piece Reset forgets.
+  devBuy: string;
 };
 
 /// Fresh copy every call so Reset can never hand back a mutated object.
@@ -396,6 +461,11 @@ function initialState(wallet = ""): FormState {
     alloc: {...DEFAULT_ALLOC},
     creatorWallet: wallet,
     minShareBalance: "1000",
+    // EMPTY, which is the launch this screen sent before the field existed:
+    // `ArgusV4HookedPortal.launch` only reaches the dev buy behind
+    // `if (msg.value != 0)`, so an untouched field is byte-identical to the
+    // hardcoded zero it replaced.
+    devBuy: "",
   };
 }
 
@@ -429,6 +499,27 @@ const normaliseTelegram = (raw: string): string => {
 const round = (n: number, dp: number) => Number(n.toFixed(dp));
 
 const short = (a: string) => `${a.slice(0, 6)}...${a.slice(-4)}`;
+
+/// Digits and at most one separator, applied at the keystroke.
+///
+/// Both characters it removes are ones `parseUnits` mishandles QUIETLY rather
+/// than by throwing, which is why they are stopped here instead of explained by
+/// an error line. viem splits on the first "." and keeps the first two pieces,
+/// so "1.2.3" parses as 1.2 - a launch spending a number the creator never
+/// typed. And "-5" parses to a negative bigint that survives every check on
+/// this page and throws deep inside the ABI encoder, which reads as a broken
+/// button rather than a bad amount.
+///
+/// The comma is dropped rather than translated. A decimal comma is what much of
+/// the world types, but "1,000" is also what much of the world means by a
+/// thousand, and there is no way to tell the two apart in a field where both
+/// are plausible amounts. Dropping it leaves a visible, correctable number
+/// instead of guessing which one was meant and spending accordingly.
+const sanitiseAmount = (raw: string): string => {
+  const kept = raw.replace(/[^\d.]/g, "");
+  const dot = kept.indexOf(".");
+  return dot === -1 ? kept : `${kept.slice(0, dot + 1)}${kept.slice(dot + 1).replace(/\./g, "")}`;
+};
 
 /* ------------------------------------------------------------------ *
  * Addresses
@@ -579,7 +670,17 @@ export default function CreatePage() {
   /// read is now the shared one in lib/wallet.tsx: same call, same guarantee
   /// that no prompt opens on load, but the answer is visible to the nav and to
   /// every panel on every other route instead of dying with this component.
-  const {chosen, account, connect: connectWallet} = useWallet();
+  /// `balanceUsdc6` is TAKEN FROM THE CONTEXT RATHER THAN READ AGAIN, and that
+  /// is the same decision as the account above it. The context already asks
+  /// `eth_getBalance` on every account change and already carries the three
+  /// states this screen needs - undefined for "not read yet", null for "the
+  /// read failed", a bigint for the answer. A second read here would be a
+  /// second request per connect, a second cache to go stale, and a second place
+  /// for the 1e12 boundary to be crossed wrongly.
+  const {chosen, account, balanceUsdc6, connect: connectWallet} = useWallet();
+  /// For the one navigation this screen performs, on a successful launch. See
+  /// the end of `handleSubmit`.
+  const router = useRouter();
 
   const [form, setForm] = useState<FormState>(() => initialState());
   const [image, setImage] = useState<{file: File; name: string; url: string} | null>(null);
@@ -924,6 +1025,52 @@ export default function CreatePage() {
   const minShareClamped =
     minShareUnits !== null && minShareUnits > MIN_SHARE_EFFECTIVE_CAP * 10n ** 18n;
 
+  /* -- the opening buy --------------------------------------------- */
+
+  /// 🔴 EIGHTEEN DECIMALS, NOT SIX, AND THE FIELD IS STILL LABELLED USDC.
+  /// Arc's gas token IS USDC: the native balance is 18dp and the ERC-20 view at
+  /// 0x3600... is the same money at 6dp, exactly 1e12 apart. `msg.value` is
+  /// native, so what the creator types in dollars is parsed at 18. Parsing it
+  /// at 6 does not fail anywhere - it sends a trillionth of the intended
+  /// amount, buys dust, and refunds nothing worth having.
+  const devBuyRaw = form.devBuy.trim();
+  let devBuyNative18: bigint | null;
+  try {
+    devBuyNative18 = devBuyRaw === "" ? 0n : parseUnits(devBuyRaw, 18);
+  } catch {
+    devBuyNative18 = null;
+  }
+  /// `parseUnits` throws on very little once `sanitiseAmount` has run, so this
+  /// is a backstop rather than the working case. It blocks because an amount
+  /// nobody can parse must not be silently launched as zero.
+  const devBuyMalformed = devBuyNative18 === null;
+  /// BELOW THE 6dp GRID THE PORTAL REVERTS, IT DOES NOT ROUND. `ArgusV4DevBuy`
+  /// opens with `offered6 = toUsdc6(msg.value)` and `if (offered6 == 0) revert
+  /// QuoteConsumed()`, so anything under 0.000001 USDC is a launch that fails
+  /// at the last step, after the image has been pinned, under an error name
+  /// that explains none of it. Refused here instead. Zero stays legal: zero is
+  /// "no opening buy".
+  const devBuyDust =
+    devBuyNative18 !== null && devBuyNative18 > 0n && devBuyNative18 < USDC_SCALE;
+  /// The wallet's balance in the unit the buy is spent in. `toNative18` of a
+  /// 6dp figure is at or just below the true native balance, because the
+  /// context's own `toUsdc6` already dropped any sub-1e12 residue, and that
+  /// direction is the safe one for a "can you afford this" check.
+  const balanceNative18 =
+    typeof balanceUsdc6 === "bigint" ? toNative18(balanceUsdc6) : null;
+  const devBuyOverBalance =
+    balanceNative18 !== null && devBuyNative18 !== null && devBuyNative18 > balanceNative18;
+  /// The launch still has to be paid for out of what is left. Both of these
+  /// WARN rather than block - see `LAUNCH_GAS_RESERVE_NATIVE18` - and they are
+  /// mutually exclusive so a wallet that cannot cover the amount at all is told
+  /// that, once, rather than told it twice in two registers.
+  const devBuyLeavesNoGas =
+    !devBuyOverBalance &&
+    balanceNative18 !== null &&
+    devBuyNative18 !== null &&
+    devBuyNative18 > 0n &&
+    balanceNative18 - devBuyNative18 < LAUNCH_GAS_RESERVE_NATIVE18;
+
   const basicsMissing = form.name.trim() === "" || form.ticker.trim() === "";
   // A token's imageURI is written at initialize and has no setter, so a launch
   // with no art is permanently art-less. That is precisely the failure this
@@ -939,6 +1086,10 @@ export default function CreatePage() {
     walletMalformed ||
     walletCannotBePaid ||
     minShareTooLarge ||
+    // The two INPUT faults, and neither is a fact about the chain. A balance is
+    // deliberately not in this list.
+    devBuyMalformed ||
+    devBuyDust ||
     basicsMissing ||
     imageMissing ||
     portalMissing;
@@ -1133,10 +1284,21 @@ export default function CreatePage() {
         functionName: "launch",
         args: [params, meta, salt, hookSalt],
         account: addr,
-        // Zero, always. On this Portal `msg.value` is the DEV BUY, and this
-        // screen offers none. The curve is single-sided and consumes no quote,
-        // so a launch needs gas and nothing else.
-        value: 0n,
+        // 🔴 `msg.value` IS THE OPENING BUY. This was a hardcoded `0n`
+        // under a comment saying this screen offered none, and that stopped
+        // being true when the field above shipped.
+        //
+        // An empty field is still exactly the old launch, and by the contract's
+        // own construction rather than by resemblance: `launch` reaches the buy
+        // only through `if (msg.value != 0) ArgusV4DevBuy.devBuy(...)`, so a
+        // zero here does not run a cheaper dev buy, it runs none.
+        //
+        // STATED ON THE SIMULATION, WHICH IS WHERE IT EARNS ITS SECOND JOB. The
+        // value rides `sim.request` into `writeContract`, so it is written
+        // once and the two cannot disagree - and an amount the wallet cannot
+        // actually cover fails HERE, as a message, instead of at the wallet
+        // after the image has already been pinned and paid for.
+        value: devBuyNative18 ?? 0n,
       });
 
       setPhase({kind: "busy", step: "Confirm in your wallet"});
@@ -1197,7 +1359,25 @@ export default function CreatePage() {
         }
       }
 
-      setPhase({kind: "done", token: token ?? (sim.result as Address)});
+      const launched = token ?? (sim.result as Address);
+
+      // 🔴 THE CREATOR GOES TO THEIR TOKEN NOW. This used to end here, on
+      // /create, with a link out to the block explorer, because
+      // /token/[address] was served from a block of placeholder constants -
+      // a name, a price chart, a holder count - that rendered under WHATEVER
+      // address was in the URL. That is fixed: the route reads every figure
+      // from a contract at request time (app/token/[address]/chain.ts) and
+      // renders an absence where it cannot, so there is nothing left to
+      // protect a new creator from.
+      //
+      // THE DONE PANEL IS SET FIRST AND DELIBERATELY, and it is not
+      // redundant with this. `push` is a navigation, not a jump: the
+      // destination is a server component that reads the chain before it can
+      // render, so the panel below is what stands in the meantime, and it is
+      // the only thing holding the transaction hash - the token page knows
+      // the token, not the transaction that made it.
+      setPhase({kind: "done", token: launched});
+      router.push(`/token/${launched}`);
     } catch (err) {
       setPhase({kind: "error", message: launchErrorMessage(err)});
     }
@@ -1808,21 +1988,91 @@ export default function CreatePage() {
               Not required while the creator share is 0%.
             </p>
           )}
-          {/* WHAT THE CHECK ABOVE CANNOT SEE, said once and always, because a
-              silent pass would otherwise read as a clean bill of health. Arc
-              enforces a blocklist on native transfers at the node level, which
-              is the one way an ordinary wallet reaches the same dead end, and
-              the probe cannot see the future in any case. */}
-          <p className="mt-3 text-[12px] leading-relaxed text-muted">
-            Written into the token at launch and never changeable, by you or by anyone. Two streams
-            arrive here: your share of the tax set above, and your share of the pool&rsquo;s trading
-            fees for as long as the token trades. An address that cannot be sent USDC loses the
-            trading fee stream outright, because the payout parks and the claim that recovers it
-            fails on the same thing. The tax share survives that, but only if the address can make
-            a call of its own to redirect it. The check above reads the address as it is today; it
-            cannot tell you an address will still accept USDC later. Check it before you submit.
-          </p>
+
+          {/* THE OPENING BUY LIVES HERE, in the same card as the wallet that
+              receives it, because they are one decision: this is the address
+              being paid and this is what it puts in. They were two cards and
+              read as two unrelated questions.
+
+              It stays LAST inside the card and after every permanent choice. It
+              is the only control on this page that spends money now rather than
+              configuring how money moves later, and the only one that can be
+              left alone with no consequence at all. */}
+          <h3 className="mb-4 mt-8 text-[11px] uppercase tracking-[0.09em] text-gold">
+            Opening buy
+          </h3>
+
+          <Field label="Amount (optional)">
+            {/* The USDC suffix rides inside the box, the way the sliders'
+                percent sign does, so the unit is attached to the figure rather
+                than stated in a label the creator has already scrolled past.
+                Narrow, because this is an amount and not a sentence. */}
+            <div className="relative sm:max-w-[220px]">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={form.devBuy}
+                onChange={(e) => set("devBuy", sanitiseAmount(e.target.value))}
+                placeholder="0"
+                disabled={busy}
+                className={`${inputClass} pr-16 tabular-nums disabled:opacity-40`}
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-muted">
+                USDC
+              </span>
+            </div>
+          </Field>
+
+          {/* The balance, only once it is a number. `undefined` is "not read
+              yet" and null is "the read failed", and neither is worth a line of
+              its own here: this is a convenience beside a field that is
+              optional, not a figure anybody is deciding on. */}
+          {typeof balanceUsdc6 === "bigint" && (
+            <p className="mt-1.5 text-[11px] tabular-nums text-muted">
+              Wallet balance {formatUsd(balanceUsdc6)}
+            </p>
+          )}
+
+          {devBuyMalformed && (
+            <ErrorLine>That is not an amount. Digits, and at most one decimal point.</ErrorLine>
+          )}
+          {devBuyDust && (
+            <ErrorLine>
+              The smallest opening buy this pad can spend is 0.000001 USDC. Under that the Portal
+              refuses the whole launch, so it is refused here instead.
+            </ErrorLine>
+          )}
+
+          {/* WARNINGS, NOT ERRORS, and they read as warnings: muted rather than
+              red, and the launch button stays live behind them. Both are
+              computed from a balance that was true when it was read and may not
+              be by the time the wallet signs. */}
+          {devBuyOverBalance && (
+            <p className="mt-3 text-[13px] leading-relaxed text-muted">
+              That is more than this wallet holds. Your wallet will refuse to send it, and nothing
+              will be launched.
+            </p>
+          )}
+          {devBuyLeavesNoGas && (
+            <p className="mt-3 text-[13px] leading-relaxed text-muted">
+              That leaves under {formatUsd(toUsdc6(LAUNCH_GAS_RESERVE_NATIVE18))} for gas. A launch
+              on this pad measured about $0.09 of gas and an opening buy adds to that, so leave
+              yourself room: a wallet that cannot cover both does not send the launch at all.
+            </p>
+          )}
+
+          {/* 🔴 "UNTAXED" IS THE WORD THIS PARAGRAPH EXISTS TO KEEP OFF THE
+              SCREEN, and it was in the brief this field was built from. The
+              hook's exemption is `if (sender != portal && sender != splitter)`
+              and it sits BELOW `rate = buyTaxBps`, so it covers the opening tax
+              and nothing else. The contracts' own fork test says so twice:
+              `test_D1_theOpeningBuyPaysNoOpeningTax` next to
+              `test_D1_theOpeningBuyStillPaysTheCreatorsOwnTax`, which asserts
+              the take on a 5% launch lands between 400 and 600 bps. A creator
+              told their buy is untaxed would find a tenth of a large opening buy
+              gone and no sentence anywhere explaining it. */}
         </Section>
+
 
         {/* submit ----------------------------------------------------- */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2">
@@ -1887,14 +2137,25 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
         <p className="mt-3 break-all text-[13px] text-muted">
           Token <span className="text-bone">{phase.token}</span>
         </p>
+        {/* WHAT THIS PANEL IS FOR CHANGED WHEN THE REDIRECT SHIPPED. It used to
+            be the destination, and the explorer link led it because our own
+            /token/[address] was served from placeholder constants and would
+            have shown a creator invented figures under their own address. That
+            page reads from chain now, `handleSubmit` pushes to it, and this is
+            the transition: it stands while the destination renders, and it
+            carries the one thing that page does not know, which is the
+            transaction. The token link stays for the case where the push does
+            not land at all. */}
+        <p className="mt-2 text-[13px] text-muted" aria-live="polite">
+          Opening your token page.
+        </p>
         <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
-          {/* The EXPLORER leads, and that is not a style preference. Our own
-              /token/[address] is still served from the placeholder constants at
-              the top of its file: a name, a price chart, a holder count and a
-              tax pair that belong to no token at all. Handing a creator that
-              page thirty seconds after their launch shows them invented numbers
-              wearing their contract address, which is worse than showing them
-              nothing. Swap the order back once that page reads from chain. */}
+          <Link
+            href={`/token/${phase.token}`}
+            className={`text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
+          >
+            Open it here
+          </Link>
           <a
             href={`${arc.blockExplorers.default.url}/token/${phase.token}`}
             target="_blank"

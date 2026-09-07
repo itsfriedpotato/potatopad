@@ -71,10 +71,18 @@ const failed: Answer = {status: "failure", error: new Error("no code at address"
 function launchReader(answers: Answer[]): LaunchReader & {asked: () => number} {
   let asked = -1;
   return {
+    // The number of PORTALS asked, not the number of contracts. The lookup asks
+    // each Portal in two shapes, so `contracts.length` is twice this.
     asked: () => asked,
     async multicall({contracts}) {
-      asked = contracts.length;
-      return answers.slice(0, contracts.length);
+      asked = contracts.length / 2;
+      // 🔴 EACH ANSWER IS RETURNED TWICE, once for each shape, because
+      // that is what the chain does. The hooked line's `launches` has nine
+      // static outputs and the older one has ten, so on a hookless Portal BOTH
+      // decodes succeed - the nine-output one simply reads fewer words. The
+      // lookup is written to prefer the ten, and a double that failed the second
+      // entry would never exercise that preference.
+      return contracts.map((_c, i) => answers[Math.floor(i / 2)]);
     },
   };
 }
