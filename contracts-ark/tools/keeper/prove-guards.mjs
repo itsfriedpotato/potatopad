@@ -33,6 +33,7 @@ const ROOT = path.resolve(HERE, "..", "..");
 const SUITE = path.relative(ROOT, path.join(HERE, "keeper.test.mjs"));
 
 const F = {
+  keeper: path.join(HERE, "keeper.mjs"),
   abi: path.join(HERE, "lib", "abi.mjs"),
   lines: path.join(HERE, "lib", "lines.mjs"),
   rpc: path.join(HERE, "lib", "rpc.mjs"),
@@ -517,6 +518,24 @@ const MUTANTS = [
     kills: "will not call a holder it could not read a holder who is owed nothing",
     control: "reads the payout scale off the tracker, and refuses when it cannot",
     note: "the pre-fix state: every consumer filtered owedRaw !== null, so an unmeasured holder left no trace",
+  },
+  {
+    id: "M43-a-rehearsal-broadcasts",
+    file: F.broadcast,
+    from: "      if (rehearse) {",
+    to: "      if (false) {",
+    kills: "runs the whole send path and calls the sender exactly never",
+    control: "sees a lost collect race, which an ok-only recheck cannot",
+    note: "a rehearsal that reaches the sender is a keeper broadcasting on a flag the operator chose BECAUSE it does not",
+  },
+  {
+    id: "M44-rehearse-and-send-can-be-combined",
+    file: F.keeper,
+    from: "  if (o.send && o.rehearse) {",
+    to: "  if (false) {",
+    kills: "refuses --send and --rehearse together rather than picking one",
+    control: "parses the flags that decide whether anything is sent",
+    note: "--send --rehearse is a sentence with two meanings and whoever typed it believes one of them",
   },
 ];
 

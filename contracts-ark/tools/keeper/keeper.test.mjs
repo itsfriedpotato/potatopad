@@ -2433,6 +2433,86 @@ describe("the hooked line", () => {
   });
 });
 
+// ------------------------------------------------------------- rehearsal --
+
+/**
+ * THE SEND PATH IS THE PART A DRY RUN NEVER REACHES, AND IT IS WHERE THE LAST
+ * TWO DEFECTS OF THIS ENGAGEMENT WERE.
+ *
+ * `keeper.mjs` returns before `broadcast()` unless it is armed, so target
+ * resolution, the calldata and the pre-send re-simulation first execute on the
+ * day somebody sets `FEE_KEEPER_SEND=1`. That is how a new action shipped
+ * resolving its address to `undefined` and how a crank that succeeds on nothing
+ * shipped with no lost-race check: both were proved by unit tests against
+ * doubles and neither had ever run against a chain.
+ *
+ * `--rehearse` runs every one of those steps against live state and then STOPS,
+ * by not calling `send` at all rather than by asking it not to send.
+ */
+describe("the rehearsal", () => {
+  const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
+  const SPLITTER = "0x96192b3f93333d82cecf174b4ea2766fd7f670e3";
+
+  const twoCranks = () => [
+    {action: "collect", ok: true, act: true, locker: LOCKER, quoteIsToken0: true, cost: 0n, calldata: SEL.collect},
+    {action: "splitter-distribute", ok: true, act: true, splitter: SPLITTER, symbol: "HOOKED", calldata: SEL.splitterDistribute},
+  ];
+  const answering = {
+    async call(to) {
+      return to.toLowerCase() === SPLITTER
+        ? {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}
+        : {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))};
+    },
+  };
+
+  /** KILLED BY: `M43-a-rehearsal-broadcasts`. */
+  it("runs the whole send path and calls the sender exactly never", async () => {
+    const actions = twoCranks();
+    const problems = [];
+    let sends = 0;
+    await broadcast({
+      actions, rpc: answering, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: ["<signer>"]},
+      quiet: true, problems, rehearse: true,
+      send: () => { sends++; return {transactionHash: "0xNEVER", gasUsed: "1", logs: []}; },
+    });
+    assert.equal(sends, 0, "a rehearsal that reached the sender is not a rehearsal");
+    assert.equal(problems.length, 0);
+    // It still has to prove the steps a dry run skips: the ADDRESS each crank
+    // resolves to, and that the pre-send re-simulation said go.
+    assert.deepEqual(actions.map((a) => a.rehearsed[0].to), [LOCKER, SPLITTER]);
+    assert.deepEqual(actions.map((a) => a.rehearsed[0].calldata), [SEL.collect, SEL.splitterDistribute]);
+    assert.ok(actions[0].rehearsed[0].why.length > 0);
+    assert.deepEqual(actions[0].receipts, [], "nothing was sent, so there is no receipt to claim");
+
+    // THE CONTROL, identical but for the flag: the same loop over the same
+    // actions DOES reach the sender, so the assertion above is about `rehearse`
+    // and not about a broadcast loop that never sends anything.
+    const armedActions = twoCranks();
+    let armedSends = 0;
+    await broadcast({
+      actions: armedActions, rpc: answering, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []},
+      quiet: true, problems: [],
+      send: () => { armedSends++; return {transactionHash: "0xsent", gasUsed: "1", logs: [{topics: [TOPIC_.distributed]}]}; },
+    });
+    assert.equal(armedSends, 2, "the same loop must send when it is not rehearsing");
+    assert.equal(armedActions[0].rehearsed, undefined);
+  });
+
+  /** KILLED BY: `M44-rehearse-and-send-can-be-combined`. */
+  it("refuses --send and --rehearse together rather than picking one", async () => {
+    const {parseArgs} = await import("./keeper.mjs");
+    assert.equal(parseArgs(["--rehearse"]).rehearse, true);
+    assert.equal(parseArgs(["--rehearse"]).send, false);
+    // The control: each alone is fine, so the refusal is about the pair.
+    assert.equal(parseArgs(["--send", "--key", "K"]).send, true);
+    assert.equal(parseArgs(["--send", "--key", "K"]).conflict, undefined);
+
+    const both = parseArgs(["--send", "--key", "K", "--rehearse"]);
+    assert.ok(both.conflict, "a rehearsal that could broadcast must be refused, not resolved");
+    assert.match(both.conflict, /opposites/);
+  });
+});
+
 describe("the RPC fake roster", () => {
   it("binds every RPC test double, and names the ones it cannot bind", () => {
     const BOUND = [

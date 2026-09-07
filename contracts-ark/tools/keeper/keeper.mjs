@@ -5,6 +5,7 @@
  *   node tools/keeper/keeper.mjs                     dry run: report, send nothing
  *   node tools/keeper/keeper.mjs --json              the same, as one JSON document
  *   node tools/keeper/keeper.mjs --holders           also scan holders (slow, cached)
+ *   node tools/keeper/keeper.mjs --rehearse         run the SEND path, send nothing
  *   node tools/keeper/keeper.mjs --send --account K  the ONLY form that transacts
  *
  * Needs `ARC_RPC_URL`. Full operating manual: `contracts-ark/KEEPER.md`.
@@ -83,6 +84,12 @@ The Arc fee-distribution keeper.
   node tools/keeper/keeper.mjs [options]
 
   --send                 broadcast. Without it NOTHING is sent, on any network.
+  --rehearse             run the whole SEND path against live state - target
+                         resolution, calldata, and the pre-send re-simulation -
+                         and print the exact cast send each action would make,
+                         without a signer and without calling cast. Refuses to
+                         combine with --send. This is how a new crank is checked
+                         before arming rather than after.
   --account NAME         cast keystore account to sign with
   --key ENV_VAR_NAME     name of the env var holding a private key (not the key)
   --holders              scan holder sets and plan reward distribution too.
@@ -108,6 +115,7 @@ Runbook: contracts-ark/KEEPER.md
 function parseArgs(argv) {
   const o = {
     send: false,
+    rehearse: false,
     account: null,
     keyEnv: null,
     holders: false,
@@ -120,6 +128,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--send") o.send = true;
+    else if (a === "--rehearse") o.rehearse = true;
     else if (a === "--account") o.account = argv[++i];
     else if (a === "--key") o.keyEnv = argv[++i];
     else if (a === "--holders") o.holders = true;
@@ -130,6 +139,12 @@ function parseArgs(argv) {
     else if (a === "--min-payout-multiple") o.minPayoutMultiple = BigInt(argv[++i]);
     else if (a === "-h" || a === "--help") return {help: true};
     else return {bad: a};
+  }
+  // 🔴 A REHEARSAL THAT COULD BROADCAST IS NOT A REHEARSAL. Refused here rather
+  // than resolved in favour of either one: "--send --rehearse" is a sentence
+  // with two meanings and an operator who typed it believes one of them.
+  if (o.send && o.rehearse) {
+    return {conflict: "--send and --rehearse are opposites; pass one or the other"};
   }
   return o;
 }
@@ -185,6 +200,11 @@ async function main() {
   if (opts.help) return usage(), 0;
   if (opts.bad) {
     console.error(`unknown option: ${opts.bad}`);
+    usage();
+    return 2;
+  }
+  if (opts.conflict) {
+    console.error(opts.conflict);
     usage();
     return 2;
   }
@@ -418,7 +438,8 @@ async function main() {
   // ------------------------------------------------------------- broadcast --
   const toSend = out.actions.filter((a) => a.ok && a.act);
   out.wouldSend = toSend.length;
-  if (arm.armed) {
+  out.rehearsal = opts.rehearse;
+  if (arm.armed || opts.rehearse) {
     // F-15: THE CACHE IS WRITTEN BEFORE ANYTHING IS BROADCAST, AS WELL AS AFTER.
     // Everything learned this run - the discovered pads, the collect blocks, the
     // holder candidates - is already known and is worth keeping even if the
@@ -431,9 +452,13 @@ async function main() {
       rpc,
       url,
       rpcEnvName: RPC_ENV,
-      flags: arm.flags,
+      // No signer exists in a rehearsal and none is invented: `armed()` returns
+      // no flags without --send, and the empty pair is what a `cast` line would
+      // be missing rather than a stand-in for one.
+      flags: arm.flags ?? {real: [], shown: ["<signer>"]},
       quiet: opts.json,
       problems,
+      rehearse: opts.rehearse,
     });
   }
 
@@ -618,6 +643,19 @@ function printReport(o) {
     }
     line(`               ${a.why}`);
     for (const sk of a.skipped ?? []) line(`               NOT SENT: ${sk}`);
+    // What an ARMED run would have handed `cast`, verified against live state
+    // rather than described. The calldata is printed whole for the short cranks
+    // and by length for a distribute batch, which is 32 bytes per holder and
+    // tells a reader nothing they can use.
+    for (const wt of a.rehearsed ?? []) {
+      const cd = String(wt.calldata);
+      line(
+        `               REHEARSAL  cast send ${wt.to} ` +
+          (cd.length <= 74 ? cd : `${cd.slice(0, 10)}…[${(cd.length - 10) / 2} bytes of arguments]`) +
+          ` --rpc-url "$${RPC_ENV}" <signer>`
+      );
+      line(`               the pre-send re-simulation against live state says: ${wt.why}`);
+    }
     for (const r of a.receipts ?? []) {
       line(
         `               SENT ${r.hash} gasUsed=${r.gasUsed}` +
@@ -627,7 +665,11 @@ function printReport(o) {
   }
   line();
   if (o.problems.length === 0) {
-    line(`  no problems. ${o.wouldSend} action(s) ${o.armed ? "sent" : "would be sent"}.`);
+    line(
+      `  no problems. ${o.wouldSend} action(s) ` +
+        (o.armed ? "sent" : o.rehearsal ? "rehearsed through the whole send path, none broadcast" : "would be sent") +
+        "."
+    );
   } else {
     line(`  PROBLEMS (${o.problems.length}) - this run is INCOMPLETE, exit code 1:`);
     for (const p of o.problems) line(`    - ${p}`);

@@ -35,7 +35,7 @@ in the same container image, and **the image's default command is the other one.
 |---|---|---|
 | file | `tools/sweep.mjs` | `tools/keeper/keeper.mjs` |
 | entrypoint | `/app/keeper-entrypoint.sh` **(default CMD)** | `/app/fee-keeper-entrypoint.sh` |
-| what it cranks | `swapBack()` `dispatch()` `bond()` `executeBurn()` `burnSlice()` | `collect()` `syncDeposit()` `distribute()` `distributeDividend()` |
+| what it cranks | `swapBack()` `dispatch()` `bond()` `executeBurn()` `burnSlice()` | `collect()` `syncDeposit()` `distribute()` `distributeDividend()` **and `ArgusV4HookedSplitter.distribute()`** |
 | in one sentence | sells the tax accumulator and latches graduation | harvests LP fees and pays holders |
 | carries a slippage parameter | **yes** | no |
 | shape | long-running, `--loop --interval` | **single-shot; needs a scheduler** |
@@ -64,6 +64,93 @@ guarantee is gone and the failure becomes silent again.
 The variable namespaces are separate for the matching reason. A Railway
 project-level `KEEPER_SEND=1` would otherwise arm both services at once, and only
 one of them is allowed to sell anything.
+
+
+### 🔴 THE HOOKED LINE IS THIS PROGRAM'S JOB, AND THE SWEEPER CANNOT DO IT
+
+Asked directly on 2026-09-07, because the hosted sweeper is armed and somebody
+reasonably wondered whether pointing it at the hooked line would be enough:
+**no, and not by a configuration change either.** `tools/sweep.mjs:2263` fixes
+its crank set to exactly five names and rejects any other at startup:
+
+```
+swapBack   dispatch   collect   distributeDividend   bond
+```
+
+Read against the compiled ABIs, the hooked line **declares none of the four that
+are not `collect`**. Not on the Portal, not on the token, not on the splitter,
+not on the hook:
+
+| crank | where it lives | on the hooked line? |
+|---|---|---|
+| `swapBack()` | `ArgusTaxToken` | no — the hook takes the tax during the swap, so nothing accumulates in the token |
+| `dispatch()` | `ArgusTaxProcessor` (v3) | **no** — and this is the one that gets assumed. `ArgusV4HookedSplitter` declares `distribute()` and has no `dispatch()`; the processor declares `dispatch()` and has no `distribute()`. Two contracts, two cranks, one wrong guess |
+| `distributeDividend()` | `ArgusDividendTracker` (v3) | no — the v4 tracker's is `distribute(address[])` |
+| `bond()` | `ArgusPortal` | no — the hooked Portal has no bonding curve and no `bond()` |
+| `collect()` | the fee locker | yes, but on its own **it pays nobody** |
+
+That last row is the trap. On the v3 and hookless-v4 lines `collect()` splits and
+pays inside the same transaction. On the hooked line `ArgusV4HookedLocker.collect()`
+harvests the position and `_forward()`s the whole balance to the **splitter**, and
+there it sits: nothing is split, burned, paid to the creator, paid to the
+treasury, delivered to the reward tracker or added back as liquidity until
+`ArgusV4HookedSplitter.distribute()` runs. A keeper that cranked only the first
+stage would print a healthy harvest and leave the money one hop short of everyone
+it is owed to.
+
+**So the hooked line needs two cranks and the fee keeper plans both.** They are
+in its ordinary output as `collect` and `splitter-distribute`, and they are
+broadcast by an armed run with no extra flag.
+
+#### What this means for the sweeper's `KEEPER_ONLY`
+
+**Nothing. Leave it alone.** `KEEPER_ONLY` scopes the *sweeper*, and the sweeper
+has no crank the hooked line can use. Widening it cannot help and narrowing it
+cannot hurt. The hooked line is cranked by starting the **fee keeper** as its own
+service — §3 — which has no `--only` and needs none: every call it makes is
+permissionless bookkeeping that moves value from a contract to the addresses that
+contract already owes. None of them sells anything, which is exactly why the
+sweeper has a scope flag and this program does not.
+
+#### "It only fires when it profits, so it will never call this"
+
+A reasonable worry and **not what either tool does.** The gate is value-to-GAS,
+not value-to-caller: it asks whether the money that would move is worth the gas
+of moving it, and the keeper funds that gas out of its own hot wallet without
+being paid for it. `tools/sweep.mjs` says the same of its own `dispatch()` — "pays
+the caller nothing, so it is ours to fund" — and none of the fee keeper's four
+cranks pays its caller a bounty either. `ArgusV4HookedSplitter.distribute()` is
+no different from `collect()` in this respect and is gated the same way.
+
+Measured on `JOAN` at head 19,676,281, with the splitter holding real money: the
+harvest was **1,114x its gas cost** against a 100x threshold, and the crank was
+planned. The threshold is nowhere near binding.
+
+#### Checking it before arming, rather than after
+
+```sh
+ARC_RPC_URL=... node tools/keeper/keeper.mjs --rehearse
+```
+
+`--rehearse` runs the whole send path against live state — target resolution, the
+calldata, and the pre-send re-simulation — and prints the exact `cast send` each
+action would make. It cannot broadcast: it stops by never calling the sender, and
+it refuses to be combined with `--send`. Everything a dry run skips is what it
+covers, and that gap is where the last two defects of this line's keeper work
+were found, both of them proved green by unit tests first.
+
+A rehearsal on 2026-09-07 against the live pad:
+
+```
+REHEARSAL  cast send 0x1ae36338981ab85027a337e89845336c12d81aeb 0xe5225381 ...
+           8178887000000000000 wei of quote still there
+REHEARSAL  cast send 0x96192b3f93333d82cecf174b4ea2766fd7f670e3 0xe4fc6b6d ...
+           12101444000000000000 wei of quote and 3.8e24 token units still unaccounted
+```
+
+The first is `collect()` on the hooked locker; the second is `distribute()` on the
+splitter. Both re-simulate against live state, and an armed run sends exactly
+those two transactions.
 
 ---
 

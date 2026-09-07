@@ -234,7 +234,7 @@ export function receiptOutcome(action, receipt) {
  * `send` is injectable so the loop can be driven without a chain, a key or a
  * `cast` binary. It defaults to the real one; nothing about the default changes.
  */
-export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, problems, send = castSend}) {
+export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, problems, send = castSend, rehearse = false}) {
   const sent = [];
   for (const a of actions) {
     // 🔴 A THIRD ACTION MEANS A THIRD ADDRESS, AND A MISSING ONE IS A REFUSAL.
@@ -281,6 +281,26 @@ export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, pr
       if (!v.send) {
         a.skipped.push(v.why);
         if (v.problem) problems.push(`${a.action} on ${target}: ${v.problem}`);
+        continue;
+      }
+
+      // 🔴 THE REHEARSAL STOPS HERE, AND IT STOPS BY NOT CALLING `send` AT ALL.
+      //
+      // Everything above this line is the part an operator cannot verify from a
+      // dry run: the dry run plans, and then `keeper.mjs` returns without ever
+      // entering this loop. So target resolution, the calldata, and the pre-send
+      // re-simulation against LIVE state are exactly the steps that first execute
+      // on the day somebody sets FEE_KEEPER_SEND=1 - which is a poor day to
+      // discover that a new action resolves its address to `undefined`.
+      //
+      // IT CANNOT BROADCAST, STRUCTURALLY RATHER THAN BY INTENTION. There is no
+      // flag consulted inside `send` and no signer built: the `send` function is
+      // simply never reached, and `keeper.mjs` refuses `--send` and `--rehearse`
+      // together at parse time so the two states cannot overlap. Below this point
+      // is `cast` doing what `cast` does, and that needs a key to rehearse, which
+      // is the thing a rehearsal must not have.
+      if (rehearse) {
+        a.rehearsed = [...(a.rehearsed ?? []), {to: target, calldata: data, why: v.why}];
         continue;
       }
 
