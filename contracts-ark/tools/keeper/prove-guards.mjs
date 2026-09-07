@@ -17,7 +17,23 @@
  * times, so a prover that leaves the tree damaged fails loudly instead of
  * poisoning the next thing anybody runs.
  *
- * 🔴 DO NOT RUN ANYTHING ELSE AGAINST THIS TREE WHILE THIS IS RUNNING.
+ * 🔴 DO NOT RUN ANYTHING ELSE AGAINST THIS TREE WHILE THIS IS RUNNING - AND
+ * `git add` COUNTS AS SOMETHING ELSE.
+ *
+ * This file edits sources IN PLACE and restores them a few seconds later. A
+ * `git add` issued inside that window stages whatever is on disk at that
+ * instant, which is by construction a mutant: a plausible-looking line the suite
+ * exists to reject. It has happened once, on 2026-09-07 - `c5e01f6` committed
+ * `holders.mjs` carrying M31, the v3 selector on a v4 tracker, which is the
+ * silent one that reports "no holder is owed anything" with exit 0. The restore
+ * worked; the WORKING TREE was correct within seconds and only the commit was
+ * wrong.
+ *
+ * `git status` looks entirely normal throughout, because the file is modified
+ * and modified is exactly what it should be. In a shared worktree the two agents
+ * involved need not be the same one, so "I am not running a prover" is not
+ * enough - check for `*.mutbak` before staging, and compare a commit against a
+ * known-good copy afterwards rather than trusting that it went in clean.
  */
 
 import {execFileSync} from "node:child_process";
