@@ -13,6 +13,7 @@ import {IV4PoolManager, IV4PositionManagerPad, IV4StateView} from "../src/ArgusV
 import {ArgusV4RewardTracker} from "../src/ArgusV4RewardTracker.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../src/libraries/ArgusUnits.sol";
+import {ArgusV4DevBuy} from "../src/libraries/ArgusV4DevBuy.sol";
 
 /// @title DeployArgusV4Hooked
 /// @notice The one-time infrastructure deploy for the Argus v4 **HOOKED** line:
@@ -581,6 +582,15 @@ contract DeployArgusV4Hooked is Script {
         //    and a payout asset that cannot answer `decimals()` at all reverts
         //    `PayoutAssetUnreadable` inside every QUOTE-mode launch.
         require(_decimalsOf(QUOTE_ASSET) == QUOTE_DECIMALS, "quote asset does not report 6 decimals");
+
+        // -- P13. 🔴 THE LINKED LIBRARY, AND IT IS HERE RATHER THAN IN THE
+        //    POSTFLIGHT ON PURPOSE. The library address is baked into the
+        //    Portal's runtime by the linker, so by the time a postflight could
+        //    read anything back the Portal exists and is wired to it forever.
+        //    This is the last moment at which a wrong `--libraries` costs
+        //    nothing. See {_assertDevBuyLibrary} for what it does and does not
+        //    prove.
+        _assertDevBuyLibrary(address(ArgusV4DevBuy));
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -849,6 +859,93 @@ contract DeployArgusV4Hooked is Script {
         _assertDistinct(d);
     }
 
+    /// @notice The SEVENTH address this deploy commits to permanently, and the
+    ///         only one that is not a constructor argument.
+    ///
+    /// @dev ------------------------------------------------------------------
+    ///      🔴 WHY THIS EXISTS: THE DEPLOY WAS BLIND TO IT, AND IT IS MEASURED.
+    ///      ------------------------------------------------------------------
+    ///      `ArgusV4HookedPortal.launch` reaches the opening buy through
+    ///      `ArgusV4DevBuy`, which is an EXTERNAL library, so the call is a
+    ///      DELEGATECALL and the code at that address runs with the PORTAL's
+    ///      storage, the Portal's balance, the Portal's `msg.sender` and the
+    ///      Portal's reentrancy slot. The address is not a constructor argument
+    ///      and no getter returns it: the linker writes it into the Portal's
+    ///      runtime as a `PUSH20` at each call site, where it is as permanent as
+    ///      any immutable and considerably harder to read back.
+    ///
+    ///      `_assertPortalArguments` makes twelve requires about ten constructor
+    ///      arguments and said NOTHING about this one. Measured before this
+    ///      function existed: the full 73-test deploy rehearsal ran GREEN under
+    ///      `--libraries src/libraries/ArgusV4DevBuy.sol:ArgusV4DevBuy:0x00000000000000000000000000000000DeaDBeef`.
+    ///      The control that the flag was not simply ignored: the same decoy
+    ///      turned 27 of the 30 dev-buy tests red. So the deploy script could
+    ///      have accepted a Portal wired to arbitrary code on its most dangerous
+    ///      path, and nothing in the tree would have said so.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      WHY `code.length > 0` IS NOT THE CHECK
+    ///      ------------------------------------------------------------------
+    ///      A wrong-but-real contract passes a length check, and the failure it
+    ///      lets through is not "the dev buy does nothing". It is "an address
+    ///      chosen by whoever supplied the flag executes inside the Portal". So
+    ///      the check is IDENTITY, by the same `extcodehash`-against-locally-
+    ///      compiled-code shape `_assertImplementations` uses for the four clone
+    ///      targets, with one wrinkle that shape does not have:
+    ///
+    ///      🔴 A PUBLIC LIBRARY REWRITES ITS OWN FIRST 21 BYTES AT DEPLOY TIME.
+    ///      The runtime begins `PUSH20 <the library's own address>` followed by
+    ///      an `ADDRESS EQ` guard, which is what makes a plain CALL to a library
+    ///      revert while a DELEGATECALL passes. The compiler leaves those twenty
+    ///      bytes ZERO in `type(ArgusV4DevBuy).runtimeCode`, so a bare
+    ///      `keccak256` of it can never equal the deployed `codehash`. This
+    ///      splices the candidate's OWN address into the placeholder before
+    ///      hashing, which is strictly stronger than skipping the prologue: it
+    ///      also requires the deployed guard to name the address it is deployed
+    ///      at, so a library relocated by a raw code copy fails here.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      🔴 WHAT THIS DOES NOT CATCH, STATED PLAINLY
+    ///      ------------------------------------------------------------------
+    ///      It checks the address THIS SCRIPT is linked against. It does not
+    ///      disassemble the deployed Portal and read the `PUSH20` back out, and
+    ///      nothing here could: the two are equal because `forge` resolves every
+    ///      link reference in one build from one `--libraries` map, and the
+    ///      Portal was created from creation code embedded in this very script.
+    ///      That is a property of the linker, not something asserted below. A
+    ///      `forge` that linked two artifacts differently in one run would defeat
+    ///      this, and so would a Portal deployed by some other program.
+    ///
+    ///      It also says nothing about whether the library's SOURCE is correct -
+    ///      only that the code at the linked address is the code this tree
+    ///      compiles. `tools/v4-portal/mutate-hooked-devbuy.mjs` is what speaks
+    ///      to the source.
+    function _assertDevBuyLibrary(address lib) internal view {
+        // A codeless address is the case a DELEGATECALL welcomes: it SUCCEEDS
+        // and returns empty, so the opening buy would take the creator's money
+        // and quietly do nothing with it.
+        require(lib.code.length > 0, "the ArgusV4DevBuy library address has no code");
+
+        bytes memory want = type(ArgusV4DevBuy).runtimeCode;
+        // The shape assertion, not decoration: if this ever stops holding, the
+        // splice below is writing into the wrong bytes and the comparison after
+        // it would be meaningless rather than false.
+        require(
+            want.length > 21 && uint8(want[0]) == 0x73,
+            "ArgusV4DevBuy is not a public library: its runtime does not begin PUSH20"
+        );
+
+        bytes20 self = bytes20(lib);
+        for (uint256 i; i < 20; ++i) {
+            want[1 + i] = self[i];
+        }
+
+        require(
+            lib.codehash == keccak256(want),
+            "the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy"
+        );
+    }
+
     /// @dev SIX DISTINCT ADDRESSES, ALL FIFTEEN PAIRS.
     ///
     ///      Two of them being the same contract is a wiring error every check
@@ -955,7 +1052,7 @@ contract DeployArgusV4Hooked is Script {
     ///
     /// @dev THE PORTAL CARRIES A COPY OF THE HOOK'S CREATION CODE IN ITS OWN
     ///      RUNTIME. `_hookInitCode` is `abi.encodePacked(type(ArgusV4TaxHook)
-    ///      .creationCode, abi.encode(...seven arguments...))`, so those bytes
+    ///      .creationCode, abi.encode(...EIGHT arguments...))`, so those bytes
     ///      were frozen into the Portal at ITS compile time and can never be
     ///      changed. This function rebuilds the same hash from the creation code
     ///      the compiler gave THIS script and requires the two to be equal.

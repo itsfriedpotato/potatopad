@@ -239,6 +239,67 @@ Two differences worth knowing before you read that runbook:
   chosen that number for the hooked line.** Confirm or change it, in a commit
   somebody reads, before the first broadcast.
 
+### 2.1.2 🔴 The hooked line has an eleventh permanent value, and it is a `--libraries` flag
+
+Everything §6 tells you to read back is a **constructor argument**. The hooked
+Portal has one permanent value that is not: `ArgusV4DevBuy`, an external library
+the Portal reaches by **DELEGATECALL** for the creator's opening buy. The linker
+writes its address into the Portal's runtime, where it is as permanent as any
+immutable — and considerably harder to read back, because no getter returns it.
+
+**Do not pass `--libraries` at all.** With the flag absent, `forge` deploys the
+library itself as part of the run and links every artifact to the address it just
+used, which is the only path anybody has rehearsed. The flag exists to point a
+build at an *already deployed* library, and on this deploy there is no such
+library and no reason to reuse one.
+
+🔴 **And passing it moves the hook's creation-code hash, whatever address you
+give it.** Measured on this tree: `type(ArgusV4TaxHook).creationCode` is 4,899
+bytes with the flag and 4,899 bytes without it, **the same length to the byte**,
+and the bytes differ — entirely inside the CBOR metadata trailer, because solc
+records the link map in `settings.libraries` and the trailer hashes the settings.
+The hook does not use the library and does not import it; the flag alone is
+enough. So a run carrying `--libraries` deploys a Portal that CREATE2s a hook
+whose creation code is **not** the one pinned in `DEPLOYED.md`, every mined salt
+is dead, and the byte count that sits beside the hash in that block is identical
+and says nothing. `test/HookCreationCodePin.t.sol` catches this if the suite is
+run in the same configuration; a `forge script` run does not run tests, and the
+script's own provenance check compares the deployed Portal against the compiler
+in the same process, so both sides move together and it stays green. **The eye
+check is the hash the deploy prints against the one in `DEPLOYED.md`.**
+
+If you pass it anyway, **the address is not checkable by eye and a wrong one is
+not a failed deploy — it is a Portal permanently wired to somebody else's code on
+its most dangerous path.** Measured before the script checked it: the full 73-test
+deploy rehearsal ran **green** against
+`--libraries src/libraries/ArgusV4DevBuy.sol:ArgusV4DevBuy:0x00000000000000000000000000000000DeaDBeef`.
+
+The script now refuses it in the **preflight**, before anything is deployed, and
+the two ways to be wrong say different things. A codeless address:
+
+```
+the ArgusV4DevBuy library address has no code
+```
+
+and an address that holds *somebody else's* code — which is the one a
+`code.length` check would wave through, and the dangerous one:
+
+```
+the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy
+```
+
+Both were measured on a fork: the rehearsal goes from 73 green to **68 of 73**
+either way, four of the five reds being this refusal. The check hashes the code
+at the linked address against the library this tree compiles.
+What it cannot do is read the address back out of the deployed Portal's runtime;
+it checks the address the **script** is linked against, and the two are the same
+only because `forge` resolves every link reference in one build from one map.
+There is nothing to add to §6's `cast call` list, because there is nothing on
+chain to call — **the preflight refusal is the whole of the protection, which is
+why leaving the flag off matters.**
+
+`ARGUS_V4_HOOKED_DEPLOY_SCRIPT.md` §2 carries the rest of it.
+
 ---
 
 ## 3. Before you start
@@ -540,6 +601,17 @@ Both exist because measurement said one was not enough: with no price bound at
 all, v4 absorbs the entire offer rather than partially filling, and an offer of
 50,000,000 against a 2,500 opening valuation took 99.99% of supply and refunded
 nothing.
+
+🔴 **On the HOOKED line that getter was decorative for a while, and the number
+above is what it published.** The hooked Portal declared its own literal while
+the bound the swap actually obeys lives in `ArgusV4DevBuy`, the library the
+opening buy is delegated to. Measured: raising the Portal's copy to `20000` left
+the whole fork suite green, because the suite bounds the observed price move by
+the number the Portal *publishes*. The Portal now defines its constant **as** the
+library's, so reading the getter back tells you the truth on both lines - but the
+number itself lives in `src/libraries/ArgusV4DevBuy.sol` on the hooked line, and
+**this paragraph is what goes stale if it changes**, because nothing compiles a
+sentence. `test/unit/HookedDevBuyTickCeiling.t.sol` refuses the second copy.
 
 **Why item 5 is on this list and why it is the one most easily skipped.** Of the
 twelve permanent values across the two contracts, ten are addresses, and **every

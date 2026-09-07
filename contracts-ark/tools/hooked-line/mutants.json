@@ -1533,5 +1533,28 @@
       "test_A3_theCrankIsTaxNeutralInsideTheWindow"
     ],
     "mustSay": []
+  },
+  {
+    "id": "MP21",
+    "contract": "HookedDevBuyTickCeilingTest",
+    "matchTest": "test_C1|test_C3|test_C4",
+    "why": "🔴 THE SECOND COPY OF DEV_BUY_MAX_TICK_MOVE PUT BACK. The Portal stops deriving the ceiling from ArgusV4DevBuy and restates it as a literal, which is exactly how the two came apart the first time. Measured before the fix: the Portal published 20,000 while the library enforced 13,863 and HookedDevBuyPriceCeilingTest stayed GREEN, because that suite bounds the observed move by the number the Portal publishes.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "    int24 public constant DEV_BUY_MAX_TICK_MOVE = ArgusV4DevBuy.DEV_BUY_MAX_TICK_MOVE;",
+        "    int24 public constant DEV_BUY_MAX_TICK_MOVE = 20_000;"
+      ]
+    ],
+    "mustFail": [
+      "test_C1_thePortalDerivesTheCeilingRatherThanRestatingIt"
+    ],
+    "mustPass": [
+      "test_C3_control_theDetectorFiresOnAPlantedSecondCopy",
+      "test_C4_theSharedValueIsARealBound"
+    ],
+    "mustSay": [
+      "ArgusV4HookedPortal no longer defines DEV_BUY_MAX_TICK_MOVE"
+    ]
   }
 ]

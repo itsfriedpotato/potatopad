@@ -47,9 +47,33 @@ library ArgusV4DevBuy {
 
     uint24 private constant POOL_FEE = 10_000;
     int24 private constant TICK_SPACING = 200;
-    int24 private constant DEV_BUY_MAX_TICK_MOVE = 13_863;
     uint160 private constant MIN_SQRT_LIMIT = TickMath.MIN_SQRT_RATIO + 1;
     uint160 private constant MAX_SQRT_LIMIT = TickMath.MAX_SQRT_RATIO - 1;
+
+    /// @notice How far the opening buy may walk the pool from its own opening
+    ///         tick. `1.0001 ** 13863` is 4.00x.
+    ///
+    /// @dev 🔴 `internal` RATHER THAN `private`, AND THAT IS THE WHOLE FIX FOR A
+    ///      REAL DEFECT. This is the value the swap is actually bounded by -
+    ///      `_priceLimit` reads it, and `_priceLimit` runs under DELEGATECALL
+    ///      with the Portal's storage. {ArgusV4HookedPortal} PUBLISHES a
+    ///      constant of the same name and used to carry its own literal copy of
+    ///      it, which nothing read. Measured: raising the Portal's copy from
+    ///      13,863 to 20,000 left `HookedDevBuyPriceCeilingTest` GREEN, because
+    ///      that suite bounds the observed move by the number the Portal
+    ///      PUBLISHES. Raising this one instead turned it red, "walked past the
+    ///      ceiling: 20000 > 13863". So the published number and the binding
+    ///      number could drift silently, in the direction that tells an operator
+    ///      the ceiling is looser than it is.
+    ///
+    ///      The Portal now defines its public constant AS THIS ONE. There is no
+    ///      second literal to drift from, and
+    ///      `HookedDevBuyTickCeilingTest` refuses a re-divorce.
+    ///
+    ///      🔴 IF YOU CHANGE THIS NUMBER, `DEPLOY_V4.md` §6 CHANGES TOO. It tells
+    ///      an operator the ceiling is "`13863` ticks, which is 4.00x" and
+    ///      nothing compiles that sentence.
+    int24 internal constant DEV_BUY_MAX_TICK_MOVE = 13_863;
 
     /// @dev The four trailing arguments are the immutables the library cannot
     ///      see. `supply` is the fifth thing it cannot see, and it is a local of

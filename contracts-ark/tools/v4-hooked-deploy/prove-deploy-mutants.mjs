@@ -168,9 +168,25 @@ const MUT_ENV = {
   FOUNDRY_CACHE_PATH: "cache-deploy-mutants",
 };
 
+// 🔴 TWO PATHS, AND THE SECOND ONE IS NOT A UNIT-TEST DIRECTORY BY ACCIDENT.
+//
+// Every negative control for this script used to live in one fork file, so the
+// path was a single literal. `test/unit/DeployHookedDevBuyLibrary.t.sol` broke
+// that: the guard on the DELEGATECALL library needs no chain state at all, and
+// putting it behind an RPC would have meant `make verify` - which does not run
+// fork tests - staying blind to the exact class of defect the guard closes.
+//
+// It cost a debugging round to find. `--match-path` and `--match-contract` are
+// an AND, so a case naming a contract outside the single path selected ZERO
+// tests, and zero tests reads as "every mustFail did not fail AND every mustPass
+// did not stay green" - a WEAK verdict about the guard rather than a NOT_APPLIED
+// verdict about the harness. If a future case reports every one of its tests
+// missing at once, look here before looking at the mutation.
+const MATCH_PATHS = "test/{fork/DeployArgusV4HookedScript.t.sol,unit/DeployHookedDevBuyLibrary.t.sol}";
+
 function runTests(matchContract, matchTest) {
   const args = [
-    "test", "--match-path", "test/fork/DeployArgusV4HookedScript.t.sol",
+    "test", "--match-path", MATCH_PATHS,
     "--match-contract", matchContract, "--threads", "1", "-vv",
   ];
   if (matchTest) args.push("--match-test", matchTest);

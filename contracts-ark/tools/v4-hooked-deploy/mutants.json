@@ -825,5 +825,52 @@
     "mustSay": [
       "next call did not revert as expected"
     ]
+  },
+  {
+    "id": "MP13",
+    "contract": "DeployHookedDevBuyLibraryTest",
+    "why": "🔴 THE LIBRARY GUARD UNWIRED. The check survives, the CALL SITE in _preflight goes. This is the shape the whole finding had before the guard existed: a correct assertion that nothing reaches reads exactly like a working one, and the deploy went green under --libraries ...DeaDBeef with twelve requires about ten constructor arguments passing beside it.",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        _assertDevBuyLibrary(address(ArgusV4DevBuy));\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_L7_theWholePreflightRefusesAnImpostorAtTheLinkedAddress"
+    ],
+    "mustPass": [
+      "test_L6_theWholePreflightPassesWithTheRealLibrary",
+      "test_L1_theRealLinkedLibraryIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP14",
+    "contract": "DeployHookedDevBuyLibraryTest",
+    "why": "🔴 THE IDENTITY HALF DELETED, LEAVING THE LENGTH CHECK. This is the guard a reviewer writes first, and it accepts every impostor that has code - which is the case that matters, because the library runs under DELEGATECALL with the Portal storage, balance and identity. A codeless decoy is still refused, so the mutant is not simply the guard removed.",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            lib.codehash == keccak256(want),\n            \"the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy\"\n        );\n",
+        "        // MUTANT: the identity check deleted; only the code-length check above survives\n"
+      ]
+    ],
+    "mustFail": [
+      "test_L3_aWrongButRealContractIsRefused",
+      "test_L4_theLibrarysOwnCodeAtAnotherAddressIsRefused",
+      "test_L7_theWholePreflightRefusesAnImpostorAtTheLinkedAddress"
+    ],
+    "mustPass": [
+      "test_L1_theRealLinkedLibraryIsAccepted",
+      "test_L2_aCodelessAddressIsRefused",
+      "test_L6_theWholePreflightPassesWithTheRealLibrary"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
   }
 ]
