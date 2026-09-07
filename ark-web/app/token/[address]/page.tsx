@@ -587,7 +587,21 @@ function ArgusLaunch({
     read.burnedRaw === null || read.burnedRaw === "0" || BigInt(read.totalSupply) === 0n
       ? null
       : (Number((BigInt(read.burnedRaw) * 10_000n) / BigInt(read.totalSupply)) / 100).toFixed(2);
-  const hasDividends = read.tracker !== "0x0000000000000000000000000000000000000000";
+  // 🔴 THE SHARE DECIDES THIS, AND THE TRACKER ONLY WHERE THERE IS NO SHARE
+  // TO READ. Asking "is there a tracker" was the wrong question and it produced
+  // a confident falsehood: the hooked line keeps no tracker in the Portal's
+  // struct, so the field normalised to the zero address and EVERY hooked token
+  // was told visitors it pays no holder dividends. $LOCK routes half its tax to
+  // holders and said exactly that, while the board card beside it correctly
+  // read "Dividends 50%" off the same chain.
+  //
+  // The fallback is for the v3 line, which does not read a share and does not
+  // need to - its struct carries a real tracker, so presence is the answer
+  // there. Null therefore means "not read", never "none".
+  const hasDividends =
+    read.dividendBps !== null
+      ? read.dividendBps > 0
+      : read.tracker !== "0x0000000000000000000000000000000000000000";
   const taxState = taxWindow(read.taxExpiry, read.chainTime);
   /// Whether anything is being charged RIGHT NOW, which is what the sentences
   /// about where the tax goes are in the present tense about.
