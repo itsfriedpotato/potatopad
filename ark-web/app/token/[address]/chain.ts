@@ -5,7 +5,7 @@ import {parseAbi, type Address} from "viem";
 import {DEAD} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
-import {ARC_V4, poolIdFor} from "@/lib/v4";
+import {ARC_V4, poolIdFor, stateViewAbi} from "@/lib/v4";
 
 /* ------------------------------------------------------------------------- *
  * Every figure app/token/[address] renders, read from Arc at request time.
@@ -121,15 +121,58 @@ function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: n
 /// v4's price, read from the singleton by pool id rather than from a pool
 /// contract, because there is no pool contract. Same first two outputs as a
 /// v3 `slot0()`.
-const stateViewAbi = parseAbi([
-  "function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
-]);
+/// Taken from `lib/v4.ts` rather than declared again: that module already owns
+/// the v4 read surface, and two copies of an ABI are two things that can drift.
+/// It carries `getLiquidity` as well, which this page now needs.
 
 /// The Portal's own constants for every launch on this line. Read back from
 /// the chain would be better; these are the two the Portal declares `constant`
 /// and asserts against the pool at construction, so they cannot drift.
 const V4_POOL_FEE = 10_000;
 const V4_TICK_SPACING = 200;
+
+/// The splitter publishes the locked range's own bounds, which is what makes the
+/// quote reserve readable without a tick-math implementation in this app.
+const splitterRangeAbi = parseAbi([
+  "function sqrtLowerX96() view returns (uint160)",
+  "function sqrtUpperX96() view returns (uint160)",
+]);
+
+const Q96 = 2n ** 96n;
+
+/// How much QUOTE is standing in a v4 position right now.
+///
+/// 🔴 THIS IS THE FIGURE THE PAGE MEANS BY "LIQUIDITY", and it is readable
+/// after all. My first pass returned null here on the grounds that the singleton
+/// PoolManager holds every pool in one balance, so there is no per-pool reserve
+/// to look up - true of the BALANCE, and the wrong conclusion. A concentrated
+/// position's composition is a function of its liquidity `L` and where the price
+/// sits inside its range, and both of those are readable: `L` from StateView,
+/// the bounds from the splitter, the price from slot0.
+///
+/// The two branches are the standard Uniswap v3/v4 amounts, and which one
+/// applies depends on WHICH SIDE THE QUOTE SORTS TO - not on an assumption.
+/// Roughly two Arc pools in five sort the other way, and getting it backwards
+/// does not throw, it reports the token reserve as dollars.
+///
+///   quote is currency1:  amount1 = L * (sqrtP - sqrtLower) / 2**96
+///   quote is currency0:  amount0 = L * (sqrtUpper - sqrtP) * 2**96
+///                                  / (sqrtP * sqrtUpper)
+///
+/// The price is clamped into the range first: outside it the position holds
+/// only one asset, and an unclamped subtraction would go negative and wrap.
+function quoteReserveV4(
+  liquidity: bigint,
+  sqrtP: bigint,
+  sqrtLower: bigint,
+  sqrtUpper: bigint,
+  quoteIsToken1: boolean
+): bigint {
+  if (liquidity === 0n || sqrtP === 0n || sqrtLower === 0n || sqrtUpper <= sqrtLower) return 0n;
+  const p = sqrtP < sqrtLower ? sqrtLower : sqrtP > sqrtUpper ? sqrtUpper : sqrtP;
+  if (quoteIsToken1) return (liquidity * (p - sqrtLower)) / Q96;
+  return (liquidity * (sqrtUpper - p) * Q96) / (p * sqrtUpper);
+}
 
 export type PoolRead =
   | {
@@ -442,6 +485,22 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
             args: [poolId] as const,
           },
           {
+            address: ARC_V4.stateView as Address,
+            abi: stateViewAbi,
+            functionName: "getLiquidity" as const,
+            args: [poolId] as const,
+          },
+          {
+            address: hooked.splitter,
+            abi: splitterRangeAbi,
+            functionName: "sqrtLowerX96" as const,
+          },
+          {
+            address: hooked.splitter,
+            abi: splitterRangeAbi,
+            functionName: "sqrtUpperX96" as const,
+          },
+          {
             address: pc.chain.contracts.multicall3.address,
             abi: multicall3Abi,
             functionName: "getBlockNumber" as const,
@@ -452,7 +511,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
     }
 
-    const [slotR, blkR] = v4;
+    const [slotR, liqR, loR, hiR, blkR] = v4;
     if (slotR.status !== "success") {
       return {...base, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
     }
@@ -481,7 +540,18 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
           price === null
             ? null
             : ((price * supplyR.result) / 10n ** BigInt(decimals) / 10n ** 18n).toString(),
-        liquidityUsdc6: null,
+        // Null ONLY when a read failed, which is the same meaning it has on
+        // the v3 branch. A pool that genuinely holds no quote reads zero.
+        liquidityUsdc6:
+          liqR.status === "success" && loR.status === "success" && hiR.status === "success"
+            ? quoteReserveV4(
+                liqR.result as bigint,
+                sqrt,
+                loR.result as bigint,
+                hiR.result as bigint,
+                tokenIsToken0
+              ).toString()
+            : null,
       },
       block: blkR.status === "success" ? blkR.result.toString() : null,
     };
