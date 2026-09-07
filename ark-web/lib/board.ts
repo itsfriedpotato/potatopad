@@ -1,10 +1,11 @@
 import type {KingToken} from "@/components/KingOfTheHill";
 
 import {cache} from "react";
-import {parseAbi, type Address} from "viem";
+import {isAddress, parseAbi, type Address} from "viem";
 
 import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
-import {portalsAbi} from "@/lib/portals";
+import {ARC_V4, poolIdFor} from "@/lib/v4";
+import {hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 
 /// One card on the board, built ENTIRELY from chain reads.
@@ -126,6 +127,19 @@ const splitAbi = parseAbi([
   "function burnBps() view returns (uint16)",
 ]);
 
+/// v4's price, read from the singleton by pool id. Same first two outputs as a
+/// v3 pool's `slot0()`, which is why the decode downstream is shared.
+const stateViewAbi = parseAbi([
+  "function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
+]);
+
+const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
+
+/// The one call that tells the two lines apart. `splitterImpl()` exists on the
+/// hooked Portal and on neither of the older ones, so it answers "which shape
+/// does this Portal's `launches` speak" without guessing from a decode.
+const hookedProbeAbi = parseAbi(["function splitterImpl() view returns (address)"]);
+
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
 ]);
@@ -207,13 +221,27 @@ async function readBoardWith(
 
   let counts;
   try {
+    // 🔴 TWO QUESTIONS PER PORTAL: how many tokens, and WHICH LINE IS IT.
+    //
+    // "Whichever shape decodes" is NOT a discriminator. The hooked `launches`
+    // has nine static outputs and the hookless one has ten, so the nine-output
+    // decode SUCCEEDS against a ten-output return by simply reading fewer
+    // words - it returns the wrong FIELDS rather than an error. `bonded` landed
+    // where `hook` belongs and the first symptom was `Address "true" is
+    // invalid`. `splitterImpl()` exists only on the hooked Portal, so it answers
+    // the question outright, and it rides a call that was already being made.
+    //
+    // The pairing is load-bearing: the consumer below indexes `counts[i * 2]`
+    // and `counts[i * 2 + 1]`. When this was still a flat `map` and the consumer
+    // had already been paired, every Portal past the first read its neighbour's
+    // answer and the LAST one read `undefined` - which marked it unreadable and
+    // silently dropped an entire Portal's tokens from the board.
     counts = await pc.multicall({
       allowFailure: true,
-      contracts: portals.map((address) => ({
-        address,
-        abi: portalsAbi,
-        functionName: "tokenCount" as const,
-      })),
+      contracts: portals.flatMap((address) => [
+        {address, abi: portalsAbi, functionName: "tokenCount" as const},
+        {address, abi: hookedProbeAbi, functionName: "splitterImpl" as const},
+      ]),
     });
   } catch {
     // Nothing was asked, so nothing is known about any Portal.
@@ -223,13 +251,18 @@ async function readBoardWith(
   const unreadable: Address[] = [];
   /// One row of work: which Portal to ask, and which of its indices.
   const wanted: {portal: Address; index: bigint}[] = [];
-  counts.forEach((r, i) => {
-    const portal = portals[i];
-    if (r.status !== "success") {
+  /// Which Portals speak the HOOKED shape - answered by the chain rather than by
+  /// a list kept here, which would go stale the next time one is deployed.
+  const hookedPortals = new Set<string>();
+  portals.forEach((portal, i) => {
+    const countRes = counts[i * 2];
+    const probeRes = counts[i * 2 + 1];
+    if (probeRes?.status === "success") hookedPortals.add(portal.toLowerCase());
+    if (countRes?.status !== "success") {
       unreadable.push(portal);
       return;
     }
-    const count = r.result;
+    const count = countRes.result as bigint;
     for (let k = 0n; k < count; k++) wanted.push({portal, index: count - 1n - k});
   });
 
@@ -293,12 +326,13 @@ async function readBoardWith(
 
   const launches = resolved.length === 0 ? [] : await pc.multicall({
     allowFailure: true,
-    contracts: resolved.map(({portal, address}) => ({
-      address: portal,
-      abi: portalsAbi,
-      functionName: "launches" as const,
-      args: [address] as const,
-    })),
+    // ONE shape per Portal, chosen by the probe above rather than by trying
+    // both and taking whichever decodes - see the note on `counts`.
+    contracts: resolved.map(({portal, address}) =>
+      hookedPortals.has(portal.toLowerCase())
+        ? {address: portal, abi: hookedLaunchesAbi, functionName: "launches" as const, args: [address] as const}
+        : {address: portal, abi: portalsAbi, functionName: "launches" as const, args: [address] as const},
+    ),
   });
 
   type Pending = {
@@ -313,15 +347,69 @@ async function readBoardWith(
     /// away, and re-reading the launch record to get it would be a second round
     /// trip for a field this one already returned.
     processor: Address;
+    /// v4 HOOKED ONLY, null on the older lines. `poolId` stands in for `pool`,
+    /// which does not exist on v4, and the two tax legs come out of the launch
+    /// record itself - so the hooked path needs no extra call for either.
+    poolId: `0x${string}` | null;
+    buyTaxBps: number | null;
+    sellTaxBps: number | null;
   };
   const pending: Pending[] = [];
-  resolved.forEach(({address}, i) => {
+  resolved.forEach(({portal, address}, i) => {
     const r = launches[i];
     if (r?.status !== "success") return;
-    const [, tickStart, tickBond, tokenIsToken0, bonded, pool, processor] = r.result as readonly [
-      Address, number, number, boolean, boolean, Address, Address, ...unknown[],
-    ];
-    pending.push({address, tickStart, tickBond, tokenIsToken0, bonded, pool, processor});
+    const isHooked = hookedPortals.has(portal.toLowerCase());
+    const flat = isHooked ? undefined : r;
+    const hooked = isHooked ? r : undefined;
+
+    if (flat?.status === "success") {
+      const [, tickStart, tickBond, tokenIsToken0, bonded, pool, processor] =
+        flat.result as readonly [
+          Address, number, number, boolean, boolean, Address, Address, ...unknown[],
+        ];
+      pending.push({
+        address, tickStart, tickBond, tokenIsToken0, bonded, pool, processor,
+        poolId: null, buyTaxBps: null, sellTaxBps: null,
+      });
+      return;
+    }
+
+    if (hooked?.status === "success") {
+      const [, tickStart, tokenIsToken0, , hook, splitter, buyTaxBps, sellTaxBps] =
+        hooked.result as unknown as readonly [
+          Address, number, boolean, Address, Address, Address, number, number, ...unknown[],
+        ];
+
+      // 🔴 THE DECODE IS CHECKED BEFORE IT IS TRUSTED, and one bad Portal
+      // must not take the whole board down with it. Everything above is a
+      // POSITIONAL read of nine words: if this Portal answered `splitterImpl()`
+      // but speaks the other shape after all, `hook` is whatever word five
+      // happened to hold - a bool, a tick - and `poolIdFor` throws on it. That
+      // throw is inside a `forEach` over every launch on the site, so a single
+      // mis-shaped Portal renders an empty page rather than one missing row.
+      //
+      // Dropping the row and carrying on is the right failure: the board is
+      // explicitly built so an unreadable Portal is a gap, not a blank site.
+      if (!isAddress(hook) || !isAddress(splitter)) return;
+      pending.push({
+        address,
+        tickStart,
+        // No bonding on this line: there is no bond tick and nothing graduates.
+        // Said rather than left as a zero inherited from the other shape.
+        tickBond: 0,
+        tokenIsToken0,
+        bonded: false,
+        // 🔴 v4 HAS NO POOL CONTRACT. The price lives in the singleton and
+        // is read through StateView by pool id - and the HOOK is part of that
+        // id, so the hooked and hookless lines do not collide on the same token
+        // at the same fee.
+        pool: ZERO_ADDRESS,
+        processor: splitter,
+        poolId: poolIdFor(address, {fee: 10_000, tickSpacing: 200, hooks: hook}).id,
+        buyTaxBps,
+        sellTaxBps,
+      });
+    }
   });
 
   /// Ten reads per token, all of them independent, in ONE call.
@@ -333,12 +421,23 @@ async function readBoardWith(
   const READS_PER_TOKEN = 10;
   const details = pending.length === 0 ? [] : await pc.multicall({
     allowFailure: true,
-    contracts: pending.flatMap(({address, pool, processor}) => [
+    contracts: pending.flatMap(({address, pool, processor, poolId}) => [
       {address, abi: erc20Abi, functionName: "name" as const},
       {address, abi: erc20Abi, functionName: "symbol" as const},
       {address, abi: erc20Abi, functionName: "decimals" as const},
       {address, abi: erc20Abi, functionName: "totalSupply" as const},
-      {address: pool, abi: poolAbi, functionName: "slot0" as const},
+      // The price, from whichever thing holds it on this line. A v3 pool is a
+      // contract with `slot0()`; a v4 pool is a row in the singleton, read
+      // through StateView by id. Both answer (sqrtPriceX96, tick, ...), so the
+      // decode below is the same either way.
+      poolId === null
+        ? {address: pool, abi: poolAbi, functionName: "slot0" as const}
+        : {
+            address: ARC_V4.stateView as Address,
+            abi: stateViewAbi,
+            functionName: "getSlot0" as const,
+            args: [poolId] as const,
+          },
       {address, abi: logoAbi, functionName: "logo" as const},
       {address, abi: taxAbi, functionName: "currentTaxes" as const},
       {address: processor, abi: splitAbi, functionName: "creatorBps" as const},
@@ -360,7 +459,13 @@ async function readBoardWith(
     const slot0 = ok<readonly [bigint, number, ...unknown[]]>(4);
     // Ordinary absences, not failures. See the note above.
     const logoUri = ok<string>(5);
-    const taxes = ok<readonly [number, number]>(6);
+    // The launch record wins where it has the answer. On the hooked line the two
+    // legs are immutables that arrived WITH the launch, so they are known
+    // without a call - `currentTaxes()` does not exist on that token at all.
+    const taxes: readonly [number, number] | null =
+      p.buyTaxBps !== null && p.sellTaxBps !== null
+        ? ([p.buyTaxBps, p.sellTaxBps] as const)
+        : ok<readonly [number, number]>(6);
     const creatorBps = ok<number>(7);
     const dividendBps = ok<number>(8);
     const burnBps = ok<number>(9);

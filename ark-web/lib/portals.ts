@@ -47,6 +47,20 @@ const launchesAbi = parseAbi([
   "function launches(address) view returns (address creator, int24 tickStart, int24 tickBond, bool tokenIsToken0, bool bonded, address pool, address processor, address tracker, address locker, uint256 positionId)",
 ]);
 
+/// The HOOKED line's `launches`, which is a different function with the same
+/// name. NINE outputs, not ten, and only the first two are in the same place.
+///
+/// 🔴 A PORTAL OF THE WRONG SHAPE DOES NOT ERROR, IT VANISHES. viem
+/// decodes positionally, so asking a hooked Portal for the ten-output shape
+/// fails the decode, the multicall entry comes back `status: "failure"`, and the
+/// caller drops the row. That is exactly what happened: the first token launched
+/// on the hooked line was invisible on the board, with no error anywhere, while
+/// the two older tokens rendered normally. Both shapes are now asked for and
+/// whichever answers is the one that Portal speaks.
+export const hookedLaunchesAbi = parseAbi([
+  "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId)",
+]);
+
 export const portalsAbi = parseAbi([
   "function tokenCount() view returns (uint256)",
   "function allTokens(uint256) view returns (address)",

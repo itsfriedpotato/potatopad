@@ -232,11 +232,24 @@ function boardReader(
       // The tokenCount phase is the only one keyed off `counts`, and it is the
       // only one that can report a Portal as unreadable.
       if (contracts[0]?.functionName === "tokenCount") {
-        return counts
-          .slice(0, contracts.length)
-          .map((c) =>
-            c === "fail" ? {status: "failure", error: new Error("no code at address")} : ok(c),
-          );
+        // 🔴 TWO QUESTIONS PER PORTAL, and the second one FAILS here on
+        // purpose. The board asks `tokenCount()` and then `splitterImpl()`,
+        // which exists only on the hooked line and is how it decides whether a
+        // Portal's `launches` has nine outputs or ten. None of these fixture
+        // Portals is the hooked line, so every probe reverts - which is exactly
+        // what they do on chain, and is what makes the board read them with the
+        // ten-output shape.
+        //
+        // Modelling this matters: a double that answered the probe would mark
+        // every Portal hooked, decode ten-output records positionally as nine,
+        // and hand `poolIdFor` a bool where an address belongs.
+        return contracts.map((c, i) => {
+          if (c.functionName === "splitterImpl") {
+            return {status: "failure", error: new Error("function does not exist")};
+          }
+          const v = counts[Math.floor(i / 2)];
+          return v === "fail" ? {status: "failure", error: new Error("no code at address")} : ok(v);
+        });
       }
       return contracts.map(answer);
     },
