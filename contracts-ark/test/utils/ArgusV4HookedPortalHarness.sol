@@ -6,7 +6,50 @@ import {ArgusV4HookedPortal} from "../../src/ArgusV4HookedPortal.sol";
 import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
 
-/// @title ArgusV4HookedPortalHarness
+/*//////////////////////////////////////////////////////////////////////////
+    🔴 WHY THERE ARE TWO PORTAL HARNESSES AND NOT ONE, IN NUMBERS.
+
+    They used to be one, and it reached 24,563 bytes: THIRTEEN BYTES of EIP-170
+    margin. The next line anyone added to it would have produced an undeployable
+    test double, and the failure would have looked like their change rather than
+    like an accumulated ceiling.
+
+    MEASURED, RATHER THAN GUESSED AT, BY BUILDING EACH SHAPE:
+
+      ArgusV4HookedPortal, the parent                23,603 B    973 margin
+      a bare subclass adding NOTHING                 23,603 B    973 margin
+      + the two curve wrappers                       23,887 B    689 margin
+      + verifyPosition                               24,288 B    288 margin
+      all three together, the old single harness     24,563 B     13 margin
+
+    TWO THINGS THAT TABLE SAYS, AND THE SECOND IS THE ONE A LATER READER WILL
+    NOT RE-DERIVE:
+
+    1. THE 960 BYTES ARE NOT THE FUNCTION BODIES. Stubbing all three bodies to
+       `return 0` while keeping their signatures buys only 35 bytes, because the
+       bodies are INHERITED and already resident in the parent. What costs is
+       ABI surface: dispatch, calldata decode, return encode. `verifyPosition`'s
+       `Built memory` decoder alone is 71% of it. Splitting removes ABI surface,
+       which is exactly the thing that was expensive.
+
+    2. A BARE SUBCLASS OF THE PORTAL IS BYTE-FOR-BYTE THE PARENT, so inheritance
+       costs zero and ANY SHRINK OF `ArgusV4HookedPortal` PASSES THROUGH TO
+       EVERY HARNESS 1:1. The delegatecall library that bought the Portal 2,387
+       bytes would have bought each of these the same 2,387. Portal headroom
+       work is therefore shared work, not production-only work, and it is the
+       lever with the most room left.
+
+    ⚠️ A MEASURED NEGATIVE, RECORDED SO NOBODY SPENDS AN AFTERNOON ON IT.
+    Taking the struct as `Built calldata` instead of `Built memory` is the
+    obvious saving and it is not one: 24,305 B, 271 margin, SEVENTEEN BYTES
+    WORSE than `memory`. Do not.
+
+    NOT ADDRESSED HERE, AND NOT URGENT: `ArcDesyncHarness` at 450 bytes of
+    margin and `ArgusV4HookedDevBuyHarness` at 633. Same slope, further from the
+    edge.
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @title ArgusV4HookedPortalCurveHarness
 /// @notice Exposes the two `internal` curve functions {ArgusV4HookedPortal}
 ///         COPIED from the frozen `ArgusV4Portal`, so a test can drive THIS
 ///         contract's own bodies rather than a third copy of the arithmetic.
@@ -25,7 +68,11 @@ import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
 ///
 ///      Adds NOTHING to the deployed surface - internal functions are not in the
 ///      ABI - and is never deployed outside a test.
-contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
+///
+///      SIZE: 23,887 bytes, 689 of EIP-170 margin. It carries the two curve
+///      wrappers and nothing else; {ArgusV4HookedPortalPositionHarness} carries
+///      `verifyPosition`, and no test needs both. See the block above.
+contract ArgusV4HookedPortalCurveHarness is ArgusV4HookedPortal {
     constructor(
         IV4PoolManager pm,
         IV4PositionManagerPad posm,
@@ -55,21 +102,50 @@ contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
         return _liquidityForWholeSupply(tokenIs0, lo, hi, supply);
     }
 
-    /// @notice Exposes {ArgusV4HookedPortal-_verifyPosition}, THE CHECK THE
-    ///         LOCKER CANNOT MAKE, so its four refusals can be shown to fire.
-    ///
-    /// @dev 🔴 F-10. All four were in the audit's "never shown to fire" column,
-    ///      and on this line one of them - `PositionPoolMismatch` - is the ONLY
-    ///      check anywhere that the position landed behind THIS launch's hook
-    ///      rather than behind none or behind another, because the hook is the
-    ///      fifth field of the key it hashes. A refusal that has never been red
-    ///      is a claim, not a control.
-    ///
-    ///      Driving it needs a `Built` that a real launch produced, with ONE
-    ///      field perturbed - which is why this takes the struct rather than
-    ///      re-running a launch: the perturbation has to be surgical, and every
-    ///      check in the function is deliberately anchored on a fact that does
-    ///      not come from the mint parameters.
+}
+
+/// @title ArgusV4HookedPortalPositionHarness
+/// @notice Exposes {ArgusV4HookedPortal-_verifyPosition}, THE CHECK THE
+///         LOCKER CANNOT MAKE, so its four refusals can be shown to fire.
+///
+/// @dev 🔴 F-10. All four were in the audit's "never shown to fire" column,
+///      and on this line one of them - `PositionPoolMismatch` - is the ONLY
+///      check anywhere that the position landed behind THIS launch's hook
+///      rather than behind none or behind another, because the hook is the
+///      fifth field of the key it hashes. A refusal that has never been red
+///      is a claim, not a control.
+///
+///      Driving it needs a `Built` that a real launch produced, with ONE
+///      field perturbed - which is why this takes the struct rather than
+///      re-running a launch: the perturbation has to be surgical, and every
+///      check in the function is deliberately anchored on a fact that does
+///      not come from the mint parameters.
+///
+///      SIZE: 24,288 bytes, 288 of EIP-170 margin, and it is its own contract
+///      for that reason. This ONE wrapper is 685 of the 960 bytes the single
+///      harness carried, because a `Built memory` parameter needs a whole ABI
+///      decoder for the struct. It is the thinnest of the two halves; anything
+///      else that wants to reach through the Portal should go to
+///      {ArgusV4HookedPortalCurveHarness}, which has 689. See the block above
+///      the curve harness for the full table and for the `calldata` dead end.
+contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
+    constructor(
+        IV4PoolManager pm,
+        IV4PositionManagerPad posm,
+        IV4StateView sv,
+        address tokenImpl_,
+        address lockerImpl_,
+        address splitterImpl_,
+        address quoteAsset_,
+        address treasury_,
+        uint16 treasuryBps_,
+        uint16 devBuyMaxBps_
+    )
+        ArgusV4HookedPortal(
+            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+        )
+    {}
+
     function verifyPosition(Built memory b) external view {
         _verifyPosition(b);
     }
@@ -162,13 +238,22 @@ contract ArgusV4HookedSplitterHarness is ArgusV4HookedSplitter {
 /// @notice The opening buy on a bare Portal, and NOTHING else.
 ///
 /// @dev 🔴 ITS OWN CONTRACT FOR A MEASURED REASON. This started life as one
-///      more method on {ArgusV4HookedPortalHarness}, and that harness was
-///      already within 200 bytes of EIP-170: adding it took the harness to
-///      24,714 and `forge build --sizes` began FAILING on a test contract, six
-///      hundred bytes before the Portal itself would have been in any trouble.
-///      That is a tripwire someone would trip and misdiagnose as the Portal
-///      being over, so the entry point lives on a contract that carries only
-///      the Portal plus this one function.
+///      more method on the single Portal harness that has since become
+///      {ArgusV4HookedPortalCurveHarness} and
+///      {ArgusV4HookedPortalPositionHarness}, and that harness was already
+///      within 200 bytes of EIP-170: adding it took the harness to 24,714 and
+///      `forge build --sizes` began FAILING on a test contract, six hundred
+///      bytes before the Portal itself would have been in any trouble. That is
+///      a tripwire someone would trip and misdiagnose as the Portal being over,
+///      so the entry point lives on a contract that carries only the Portal
+///      plus this one function.
+///
+///      THE SAME DIAGNOSIS, REACHED TWICE. The split above is this argument
+///      applied to the wrappers that were left, once the harness had crept back
+///      to thirteen bytes. A harness that inherits the Portal has whatever
+///      margin the Portal has and spends it on ABI surface, so the answer is
+///      always another contract rather than a smaller function. This one sits
+///      at 633 bytes and is not urgent.
 contract ArgusV4HookedDevBuyHarness is ArgusV4HookedPortal {
     constructor(
         IV4PoolManager pm,

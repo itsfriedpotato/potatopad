@@ -15,7 +15,7 @@ import {ArgusV4FeeLocker} from "../../src/ArgusV4FeeLocker.sol";
 import {ArgusV4Portal, V4LaunchParams} from "../../src/ArgusV4Portal.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {ArgusV4PortalHarness} from "../utils/ArgusV4PortalHarness.sol";
-import {ArgusV4HookedPortalHarness} from "../utils/ArgusV4HookedPortalHarness.sol";
+import {ArgusV4HookedPortalCurveHarness} from "../utils/ArgusV4HookedPortalHarness.sol";
 import {ArgusV4HookedSplitter, SplitterConfig} from "../../src/ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook, V4SwapParams} from "../../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
@@ -1304,7 +1304,7 @@ contract HookedDoSTest is HookedLineBase {
 //////////////////////////////////////////////////////////////////////////*/
 contract HookedMathParityTest is HookedLineBase {
     ArgusV4PortalHarness internal frozen;
-    ArgusV4HookedPortalHarness internal hooked;
+    ArgusV4HookedPortalCurveHarness internal hooked;
 
     function setUp() public {
         _fork();
@@ -1318,7 +1318,7 @@ contract HookedMathParityTest is HookedLineBase {
             3_000,
             10_000
         );
-        hooked = new ArgusV4HookedPortalHarness(
+        hooked = new ArgusV4HookedPortalCurveHarness(
             portal.poolManager(),
             portal.positionManager(),
             portal.stateView(),
