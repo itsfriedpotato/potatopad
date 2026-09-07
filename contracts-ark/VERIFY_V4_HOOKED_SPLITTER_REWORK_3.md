@@ -34,6 +34,29 @@ are load-bearing and non-redundant, and I could not break either one. What I did
 first thing a reader of `_deliverPrincipal` will see, and the other is a gate the auditor will run
 and find red.
 
+---
+
+### 🔵 WHAT THE INTEGRATION INTO `arc-chain` DID ABOUT EACH OF THESE
+
+This section is the integrator's, not the verifier's. Nothing below rewrites a finding above; it
+records the disposition, so that a reader of this document does not go looking for a defect that is
+gone.
+
+| finding | disposition |
+|---|---|
+| **(a)** §1.7 — `_deliverPrincipal`'s natspec documents the deleted mechanism | **FIXED IN SOURCE.** The three false sentences are deleted rather than rewritten, and the header now points at the inline A-1 block that was already correct. Deleting was preferred to restating because the inline block is the account, and two accounts of one mechanism is how this drifted in the first place. |
+| **(b)** §6 — the frozen gate compares against a moving ref and is red | **FIXED IN THE TOOL AND IN THE REPORT.** `audit-frozen-bytecode.sh` pins its baseline to a commit, overridable by `FROZEN_BASE`, and prints the two hashes it compared. The rework report's `10/10` transcript is deleted and no replacement transcript is invented. |
+| **(c)** §1.3 — the near-miss account does not reproduce | **DELETED FROM THE REPORT.** Replaced by what is actually established: the control is live, and §1.2 of this document is the run that proves it fires. No new causal story is offered, because none can be supported. |
+| **(d)** §2.3 — the sell-leg residual is a choice presented as a constraint | **CORRECTED IN SOURCE AND REPORT.** Both now name `depth0` at `sqrtLowerX96` and the audit's §13 supply cap as real immutable alternatives, and give the true reason for rejecting them: looser than spot by a ratio that grows without limit as a launch succeeds. Corrected rather than deleted, because the premise reproduces and only the inference failed. |
+| **(e)** §5 — five instrument observations | **RECORDED, NOT ACTED ON.** All five are transcribed into the rework report's §5 so they are visible from the document a reader starts at. Changing a `mustPass`, a `mustSay` or adding a bound-1 mutant is changing an instrument, which is a successor round's call and not an integration's. |
+| §5.4 — "`MS9` was repointed" is false | **DELETED FROM THE REPORT.** `MR7`'s half of the sentence stays. |
+| §6 housekeeping — "an earlier round" left the 261 artifacts | **CORRECTED** in `.gitignore` and in the rework report's §7: this round's own `8ce2e91` committed them and its `650def8` removed them. |
+| §4 / rework §8 — F-6 / A-7 at −50 was deferred | **CLOSED,** by `VerifyF6Sweep.t.sol` in this branch. The rework report's deferral now points at that file instead of saying nobody looked. |
+
+**Verified after all of it, on `arc-chain`:** `forge build` clean, 578 unit and 764 fork tests
+passing at `-j 1` with zero failures, `MA1 MA2 MB1 MB2 MR7 MS9` all 6/6 with a clean restore, and
+`ArgusV4HookedPortal` unchanged at 23,603 bytes.
+
 | | rework 3 claims | measured here |
 |---|---|---|
 | unit | 576 | **576 passed, 0 failed** |
@@ -231,11 +254,24 @@ the allocation axis to bound it."* `test/fork/VerifyA1Sweep.t.sol` does. Eight r
 | `[2000,0,0,8000]` | 500 | 48,497,121,811,470,456,696,226 | 991,796,191,504,157,341,731 | 520,347 | 2,529 |
 | `[5000,0,0,5000]` | 500 | 48,661,737,770,450,353,318,827 | 105,594,246,335,563,577,129 | 503,402 | 16,080 |
 | `[0,0,0,10000]` | 500 | 48,387,600,731,134,620,247,363 | 1,726,106,117,541,269,026,625,704 | 531,486 | 715,015 |
-| `[2500,2500,2500,2500]` | 500 | 48,507,116,520,666,937,210,437 | 588,715,346,429,729,437,598 | 519,313 | 3,678 |
+| `[2500,2500,2500,2500]` ‡ | 500 | 48,507,116,520,666,937,210,437 | 588,715,346,429,729,437,598 | 519,313 | 3,678 |
 | `[0,5000,0,5000]` | 500 | 48,352,749,985,777,214,166,241 | 851,559,747,564,459,626,137,929 | 535,025 | 354,895 |
 | `[7500,0,0,2500]` | 500 | 50,588,627,587,238,032,823,231 | 244,795,273,231,969,556,158,114 | 499,999 | 111,519 |
 | `[2000,0,0,8000]` | 0 | *(no forwards — no add)* | — | — | — |
 | `[2000,0,0,8000]` | 900 | 46,554,287,216,755,518,298,549 | 1,260,935,112,959,256,052,386 | 518,743 | 36,574 |
+
+**‡ THE FOURTH ROW MOVED ON INTEGRATION INTO `arc-chain`, AND ONLY THE FOURTH.** It is the one row
+that sells a `dividendBps`, and that Portal refuses a launch selling one against a token with no
+reward tracker — `InvalidConfig()`, so that the permanent `FeeConfigured` event cannot advertise a
+share to holders which reaches nobody. This sweep was written on a tree without that guard, so the
+row reverted at launch and took the whole test with it. The row now sets `RewardMode.QUOTE` for
+itself and reverts the registry along with the rest of its state, which **satisfies the guard rather
+than evading it**; zeroing the dividend instead would have collapsed the row onto one of the other
+seven and measured the allocation axis one point less widely. Measured on `arc-chain`, this row now
+reads **token harvest 48,644,253,244,404,749,737,110, token residue = parked
+80,414,908,084,937,637,094, quote harvest 505,184, quote residue = parked 7,155** — different
+because the dividend leg is now actually funded, and `parked == residue` on both legs regardless,
+which is the only thing the row asserts. **The other seven rows reproduce this table to the wei.**
 
 **Parked equals the second forward on every leg of every row, exactly.** Two consequences:
 

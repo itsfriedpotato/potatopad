@@ -21,13 +21,29 @@
 | F-6 / A-7 at −50 ticks | ⬜ **DEFERRED** | Not investigated. See §8. |
 | F-1 | closed, not re-litigated | The audit hunted the third regime at both weight extremes and found none. Untouched here. |
 
-| | rework 2 | here |
-|---|---|---|
-| unit | 576 | **576** |
-| fork | 496 | **504** (+8) |
-| mutants | 41/41 | **44/44**, 4 new, 1 retired, restore clean |
-| census | 0 violations | **0 violations** |
-| `make verify` | exit 0 | **exit 0** |
+| | rework 2 | here | ON `arc-chain` |
+|---|---|---|---|
+| unit | 576 | **576** | **578**, unchanged by this branch |
+| fork | 496 | **504** (+8) | **764** = 746 + 8 here + 10 from the verification round |
+| mutants | 41/41 | **44/44**, 4 new, 1 retired, restore clean | **58** entries, the union with arc-chain's fourteen Portal mutants |
+| census | 0 violations | **0 violations** | **0 violations** |
+| `make verify` | exit 0 | exit 0 | see the note below |
+
+**The `arc-chain` column is the integration's measurement, not this round's, and two entries in it
+need saying plainly.** The three suite counts are absolute rather than comparable: this branch's 576
+and 504 were taken on a tree that did not carry arc-chain's anti-snipe window, its dev buy or its
+Portal remediations, so the honest statement is the DELTA, and the delta is exactly the eight fork
+tests this round adds and the ten the verification round adds, with the unit count untouched because
+neither round adds a unit test.
+
+**`make verify` does not exit 0 on `arc-chain`, and it did not before this merge either.** The census
+half reports `TOTAL VIOLATIONS: 0` and `contracts: 14` as it should, and then trips its
+untested-path tripwire: `COULD NOT EXAMINE 42 OF THEM, EXPECTED 41`. That number reads **42 of 151
+on `c43d848` with this branch's splitter reverted**, which is to say the tripwire was already
+standing before either of these rounds was merged, and the 42nd path is arc-chain's own
+`ArgusV4Portal.launch (via:_devBuy)`. **Nothing here moved it, and it is deliberately not adjusted
+here**, because the expectation is a tripwire whose whole value is that somebody looks at the new
+path before raising the number, and the person who should look is whoever owns the dev buy.
 
 ---
 
@@ -462,25 +478,41 @@ because "261 artifacts removed" reads as a cleanup of somebody else's mess and i
 
 ## 9. REPRODUCE
 
-⚠️ Pace these, and run fork suites with `-j 4` on a cold clone.
+⚠️ Pace these. **`-j 1` on every fork suite**, not `-j 4`: the numbers below were taken at `-j 4` on
+the branch, and on Arc's public endpoint a parallel fan-out returns 429s that forge reports as
+ordinary test failures. One full fork run on this branch came back with 18 of them and the same suite
+was green either side of it. A red from a fork run must be read before it is believed.
+
+Counts in the right-hand column are the ones this branch measured. **On `arc-chain` the totals are
+578 unit and 764 fork**, and the mutant manifest is 58 rather than 44; see the table in §0 for why
+the absolutes differ and what the delta actually is.
 
 ```bash
-git checkout rework/v4-hooked-splitter-3
 export ARC_RPC_URL=https://rpc.arc-scan.org
 
-forge test --no-match-path 'test/fork/*'                        # 576
-forge test --match-path 'test/fork/*' -j 4                      # 504
-make verify                                                     # exit 0, TOTAL VIOLATIONS: 0
+forge test --no-match-path 'test/fork/*'                        # 576   (578 on arc-chain)
+forge test --match-path 'test/fork/*' -j 1                      # 504   (764 on arc-chain)
+make verify                                                     # TOTAL VIOLATIONS: 0; see §0 on the
+                                                                #   untested-path tripwire, which
+                                                                #   arc-chain already trips at 42/41
 
 bash tools/hooked-line/prove-restore-safety.sh                  # BEFORE the mutants
-node tools/hooked-line/prove-hooked-mutants.mjs                 # 44/44 - run it ALONE
-bash tools/hooked-splitter/prove-frozen-bytecode.sh             # the frozen seam
+node tools/hooked-line/prove-hooked-mutants.mjs                 # run it ALONE - hours
+node tools/hooked-line/prove-hooked-mutants.mjs \
+     --only=MA1,MA2,MB1,MB2,MR7,MS9                             # this round's five, plus MS9
+bash tools/hooked-splitter/audit-frozen-bytecode.sh             # the frozen seam, PINNED baseline
 bash tools/hooked-splitter/prove-immutable-anchor.sh            # A-1 + S1 + R5 RED on f3969f8
 bash tools/hooked-splitter/prove-q2-numerator.sh                # the numerator preserved the verdict
 
-forge test --match-contract Rework3AcceptanceTest -vv -j 4      # the assertions
-forge test --match-contract Rework3MeasureTest    -vv -j 4      # the grid, incl. test_N6
-forge test --match-contract ReworkMeasureTest     -vv -j 4      # rework 2's ladders, byte-untouched
+forge test --match-contract Rework3AcceptanceTest -vv -j 1      # the assertions
+forge test --match-contract Rework3MeasureTest    -vv -j 1      # the grid, incl. test_N6
+forge test --match-contract ReworkMeasureTest     -vv -j 1      # rework 2's ladders, byte-untouched
 
 git show 8ce2e91                                                # the refuted fee-accrual budget
 ```
+
+⚠️ **`prove-restore-safety.sh` exits 1 under Git Bash on Windows and it is not a restore failure.**
+Its three self-tests all print `RESTORED` and its control fires; what fails is the trap-name capture,
+and its control's rewrite of `ArgusV4TaxHook.sol` converts line endings, so `git diff` calls the file
+modified while the content is byte-identical. Check `git diff` before believing that exit code. The
+mutation harness itself is unaffected and reports `FINAL: git reports no tracked file modified`.
