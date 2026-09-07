@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // THE ASSERTIONS IN `script/DeployArgusV4.s.sol` THAT CAN BE SHOWN TO FIRE.
 //
-// 🔴 READ THE COUNT, NOT THE TITLE. The script contains 31 `require`
-// statements. This file covers 29 of them. The two it does not cover are
+// 🔴 READ THE COUNT, NOT THE TITLE. The counts are PRINTED BY THE RUN rather
+// than written here, because the two that were written here went stale the day
+// the dev buy added two guards: it said 31 `require` statements and 29 covered,
+// and kept saying so while the script had 33. The uncovered ones are named
+// below and that list is still maintained by hand. The two not covered are
 // UNREACHABLE rather than untested - no set exists that reaches either, which
 // `test_C21` and `test_C22` measure rather than assert - and §4 item 6's
 // behavioural probe is covered by a case (Q6) that is honestly recorded as
@@ -601,7 +604,14 @@ console.log(`\n  ${SCRIPT} verified byte-identical after every case`);
 console.log(`  ${CASES.length - failures}/${CASES.length} cases behaved as required`);
 
 const covered = new Set(CASES.filter((c) => c.mustSay.length).map((c) => c.say)).size;
-console.log(`  ${covered} DISTINCT assertion messages shown to fire, of 31 require statements in the script`);
+// COUNTED FROM THE SCRIPT, NOT WRITTEN DOWN. This line and the header both
+// carried the literal `31`, and the dev buy's two new guards made it 33 while
+// the harness went on reporting 31 and passing - a stale citation inside the
+// instrument whose whole job is to refuse stale claims about coverage. A number
+// that has to be maintained by hand to stay true is the thing this file exists
+// to distrust everywhere else.
+const total = (fs.readFileSync(SCRIPT, "utf8").match(/require\(/g) || []).length;
+console.log(`  ${covered} DISTINCT assertion messages shown to fire, of ${total} require statements in the script`);
 console.log(`  the remainder: 2 unreachable (test_C21, test_C22) + 1 redundant probe (Q6, test_C23) -- see the remediation record\n`);
 
 if (SELF_TEST) {
