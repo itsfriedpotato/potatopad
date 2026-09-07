@@ -201,7 +201,8 @@ abstract contract AuditBase is HookedLineBase {
             splitterImpl_,
             quoteAsset_,
             treasury,
-            treasuryBps_
+            treasuryBps_,
+            10_000
         );
     }
 
@@ -756,7 +757,8 @@ contract AuditHookedPortalImplTest is AuditBase {
             splitterImpl_,
             ArgusUnits.USDC,
             treasury,
-            1_000
+            1_000,
+            10_000
         );
     }
 
@@ -1007,8 +1009,15 @@ contract AuditHookedPortalMiningTest is AuditBase {
     function test_G2_thePortalIsCloseToTheContractSizeLimit() public view {
         uint256 portalSize = address(portal).code.length;
         console2.log("portal runtime bytes", portalSize);
-        console2.log("EIP-170 headroom   ", 24_576 - portalSize);
+
+        // THE ASSERTION RUNS BEFORE THE HEADROOM IS PRINTED, and the order is
+        // the whole point. `24_576 - portalSize` UNDERFLOWS the moment the
+        // Portal exceeds the limit, so the log line panicked first and this
+        // test reported "arithmetic underflow" instead of the sentence its
+        // author wrote - an error with nothing in it to say which number was too
+        // big, on the one test whose entire job is naming that number.
         assertLt(portalSize, 24_576, "the Portal already exceeds EIP-170");
+        console2.log("EIP-170 headroom   ", 24_576 - portalSize);
         assertGt(portalSize, 20_000, "CONTROL: the size probe is not reading the Portal");
     }
 }
@@ -1041,7 +1050,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             si,
             ArgusUnits.USDC,
             treasury,
-            1_000
+            1_000,
+            10_000
         );
     }
 
@@ -1165,7 +1175,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             si,
             ArgusUnits.USDC,
             treasury,
-            1_000
+            1_000,
+            10_000
         );
 
         bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
@@ -1201,7 +1212,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             si,
             ArgusUnits.USDC,
             treasury,
-            1_000
+            1_000,
+            10_000
         );
 
         bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
@@ -1452,7 +1464,8 @@ contract AuditHookedPortalDependencyRefusalTest is AuditBase {
             si,
             ArgusUnits.USDC,
             treasury,
-            1_000
+            1_000,
+            10_000
         );
 
         bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
@@ -1482,7 +1495,8 @@ contract AuditHookedPortalDependencyRefusalTest is AuditBase {
             si,
             ArgusUnits.USDC,
             treasury,
-            1_000
+            1_000,
+            10_000
         );
 
         bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);

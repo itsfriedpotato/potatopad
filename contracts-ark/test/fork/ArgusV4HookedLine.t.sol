@@ -175,6 +175,12 @@ abstract contract HookedLineBase is ArcPoolFixture {
     /// @dev 1000 = 10%, the treasury cut this line ships with.
     uint16 internal constant TREASURY_BPS = 1_000;
 
+    /// @dev UNCAPPED. Every suite in this file predates the opening buy and
+    ///      launches with no value at all, so a ceiling here would change
+    ///      nothing except by accident. A suite about the ceiling builds its own
+    ///      Portal with a real one.
+    uint16 internal constant DEV_BUY_MAX_BPS = 10_000;
+
     IPoolManagerMin internal constant PM = IPoolManagerMin(ArcV4.POOL_MANAGER);
     IStateViewMin internal constant SV = IStateViewMin(ArcV4.STATE_VIEW);
 
@@ -213,7 +219,8 @@ abstract contract HookedLineBase is ArcPoolFixture {
             address(new ArgusV4HookedSplitter()),
             ArgusUnits.USDC,
             treasury,
-            TREASURY_BPS
+            TREASURY_BPS,
+            DEV_BUY_MAX_BPS
         );
 
         vm.label(address(portal), "HookedPortal");

@@ -34,9 +34,12 @@ contract ArgusV4HookedPortalHarness is ArgusV4HookedPortal {
         address splitterImpl_,
         address quoteAsset_,
         address treasury_,
-        uint16 treasuryBps_
+        uint16 treasuryBps_,
+        uint16 devBuyMaxBps_
     )
-        ArgusV4HookedPortal(pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_)
+        ArgusV4HookedPortal(
+            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+        )
     {}
 
     function alignToSpacing(int24 tick, int24 spacing) external pure returns (int24) {
@@ -105,9 +108,12 @@ contract ArgusV4HookedPortalUncheckedHookHarness is ArgusV4HookedPortal {
         address splitterImpl_,
         address quoteAsset_,
         address treasury_,
-        uint16 treasuryBps_
+        uint16 treasuryBps_,
+        uint16 devBuyMaxBps_
     )
-        ArgusV4HookedPortal(pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_)
+        ArgusV4HookedPortal(
+            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+        )
     {}
 
     /// @dev The ONE override. `hookInitCodeHash` and `predictHook` both route

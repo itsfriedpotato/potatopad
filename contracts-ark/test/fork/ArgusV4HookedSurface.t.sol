@@ -1200,7 +1200,8 @@ contract HookedDoSTest is HookedLineBase {
             portal.splitterImpl(),
             ArgusUnits.USDC,
             address(badTreasury),
-            TREASURY_BPS
+            TREASURY_BPS,
+            10_000
         );
 
         bytes32 s = _saltForOn(p2, creator, true);
@@ -1306,7 +1307,8 @@ contract HookedMathParityTest is HookedLineBase {
             portal.splitterImpl(),
             ArgusUnits.USDC,
             treasury,
-            TREASURY_BPS
+            TREASURY_BPS,
+            10_000
         );
     }
 
