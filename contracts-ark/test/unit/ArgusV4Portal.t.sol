@@ -453,10 +453,15 @@ contract ArgusV4PortalUnitTest is Test {
         //                      explicitly here rather than being allowed to
         //                      appear quietly.
         //
-        // The other twenty-two are views or auto-generated getters, one of them
-        // the new `devBuyMaxBps()`. There is still no path here to move a
-        // position, a token balance, or an immutable.
-        string[24] memory expected = [
+        // The other twenty-three are views or auto-generated getters, two of them
+        // the dev buy's: `devBuyMaxBps()` and `DEV_BUY_MAX_TICK_MOVE()`. Both
+        // are readable ON PURPOSE - they are the two bounds on how much of a
+        // launch its creator may take and how far they may move its price, and
+        // DEPLOY_V4.md tells an operator to read one of them back after a
+        // deploy. There is still no path here to move a position, a token
+        // balance, or an immutable.
+        string[25] memory expected = [
+            "DEV_BUY_MAX_TICK_MOVE()",
             "HOOKS()",
             "MAX_SALT_TRIES()",
             "MAX_USABLE_TICK()",
@@ -581,10 +586,16 @@ contract ArgusV4PortalUnitTest is Test {
     /// @notice NO `receive()` AND NO `fallback()`.
     /// @dev Asserted behaviourally as well as from the ABI: a payable entry point
     ///      on a contract that never spends quote is a balance nothing can move.
-    function test_U3_portalIsNotPayableAndHasNoFallback() public {
+    /// @dev RENAMED WHEN `launch` BECAME PAYABLE. The Portal is no longer "not
+    ///      payable" - the dev buy needs value - and the property that survived
+    ///      is the sharper one: value gets in through `launch` AND NOWHERE ELSE.
+    ///      No `receive`, no `fallback`, so quote cannot arrive here except
+    ///      attached to a launch that is about to spend it and refund the rest.
+    ///      That is what makes `quoteFloorNative18` a floor rather than a hope.
+    function test_U3_valueOnlyEntersThroughLaunch() public {
         ArgusV4Portal p = _deployPortal();
         (bool okValue,) = address(p).call{value: 1 wei}("");
-        assertFalse(okValue, "the Portal accepted a native transfer");
+        assertFalse(okValue, "the Portal accepted a bare native transfer");
         (bool okFallback,) = address(p).call(abi.encodeWithSignature("definitelyNotAFunction()"));
         assertFalse(okFallback, "the Portal has a fallback");
     }

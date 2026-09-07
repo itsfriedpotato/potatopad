@@ -217,7 +217,13 @@ contract PointedStateView is IV4StateView {
         return poolManagerAddr;
     }
 
+    /// @dev Tick zero, and the sqrt price that goes with it. The dev buy reads
+    ///      this to derive its price ceiling; the double does not model a price
+    ///      at all, so any point well inside the domain does. What is under test
+    ///      here is the Portal's accounting, never its pricing - the ceiling
+    ///      itself is measured against the real venue, where there is a real
+    ///      curve for it to bite on.
     function getSlot0(bytes32) external pure returns (uint160, int24, uint24, uint24) {
-        revert("PointedStateView: not part of the dev buy");
+        return (79_228_162_514_264_337_593_543_950_336, 0, 0, 0);
     }
 }

@@ -1938,3 +1938,100 @@ contract ArgusV4DevBuyCapTest is V4PortalBase {
     }
 }
 
+/*//////////////////////////////////////////////////////////////////////////
+        L4 - THE OPENING BUY'S PRICE CEILING
+//////////////////////////////////////////////////////////////////////////*/
+
+/// @dev THIS SUITE EXISTS BECAUSE A MEASUREMENT CONTRADICTED AN ASSUMPTION.
+///      The dev buy shipped with its sqrt limit at the domain extreme, on the
+///      reasoning that {devBuyMaxBps} already bounded the outcome and an
+///      oversized offer would simply partially fill. Neither held: v4 absorbed
+///      the ENTIRE input, an offer of 50,000,000 against a 2,500 opening
+///      valuation took 99.99% of supply, and nothing was refunded. The supply
+///      cap does bound that - by reverting the whole launch, which is a refusal
+///      where a bound belongs.
+contract ArgusV4DevBuyPriceCeilingTest is V4PortalBase {
+    function setUp() public {
+        setUpPortal();
+    }
+
+    function _openTickAndFdv(address token) internal view returns (int24 tick) {
+        (, tick,,) = SV.getSlot0(portal.poolIdFor(token));
+    }
+
+    /// AN OVERSIZED OFFER IS BOUNDED, AND THE REST COMES BACK. The same offer
+    /// that took 99.99% of supply and refunded nothing now stops at the ceiling.
+    function test_L4_anOversizedOfferIsBoundedAndTheRestRefunded() public {
+        bytes32 salt = _saltFor(creator, true);
+        uint256 offer = 50_000_000e18;
+        fundNative18(creator, offer);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        address token = portal.launch{value: offer}(_params(2_500e6), _meta(), salt);
+
+        uint256 spent = before - creator.balance;
+        assertLt(spent, offer, "the whole offer was absorbed - the ceiling did not bind");
+        assertGt(offer - spent, 0, "nothing was refunded");
+        assertLt(
+            IERC20(token).balanceOf(creator),
+            SUPPLY,
+            "the opening buy still took the entire supply"
+        );
+    }
+
+    /// THE CEILING IS WHERE IT SAYS IT IS. Four times the opening valuation is
+    /// 13,863 ticks, and the pool must not end past it. Asserted on the tick
+    /// rather than on a derived valuation, because the tick is what the venue
+    /// actually holds.
+    function test_L4_thePoolDoesNotEndPastFourTimesTheOpeningPrice() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 50_000_000e18);
+
+        // The opening tick, taken from a launch that buys nothing.
+        bytes32 quiet = _saltFor(address(0xDEAD), true);
+        vm.prank(address(0xDEAD));
+        int24 opened = _openTickAndFdv(portal.launch(_params(2_500e6), _meta(), quiet));
+
+        vm.prank(creator);
+        address token = portal.launch{value: 50_000_000e18}(_params(2_500e6), _meta(), salt);
+
+        int24 after_ = _openTickAndFdv(token);
+        assertLe(
+            after_,
+            opened + portal.DEV_BUY_MAX_TICK_MOVE(),
+            "the opening buy walked the price past the ceiling"
+        );
+    }
+
+    /// CONTROL, AND THE ONE THAT WOULD CATCH A CEILING SET TOO TIGHT. An
+    /// ordinary opening buy has to be nowhere near it: a bound that binds on
+    /// normal use is a bug wearing a guard's clothes, and it would show up as
+    /// silent partial fills on every launch rather than as a failing test.
+    function test_L4_control_anOrdinaryOpeningBuyIsNowhereNearTheCeiling() public {
+        bytes32 salt = _saltFor(creator, true);
+        fundNative18(creator, 200e18);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        address token = portal.launch{value: 100e18}(_params(2_500e6), _meta(), salt);
+
+        assertEq(before - creator.balance, 100e18, "an ordinary buy was cut short by the ceiling");
+        assertGt(IERC20(token).balanceOf(creator), 0, "the ordinary buy bought nothing");
+    }
+
+    /// BOTH ORIENTATIONS. The ceiling is applied in the direction the price
+    /// moves, and that direction flips with the currency ordering. A version
+    /// written for one side passes every test above and is wrong half the time.
+    function test_L4_theCeilingBindsInTheOtherOrientationToo() public {
+        bytes32 salt = _saltFor(creator, false);
+        uint256 offer = 50_000_000e18;
+        fundNative18(creator, offer);
+        uint256 before = creator.balance;
+
+        vm.prank(creator);
+        portal.launch{value: offer}(_params(2_500e6), _meta(), salt);
+
+        assertLt(before - creator.balance, offer, "the ceiling did not bind on token1");
+    }
+}

@@ -490,6 +490,33 @@ contract ArgusV4Portal is ReentrancyGuard {
     uint160 private constant MIN_SQRT_LIMIT = TickMath.MIN_SQRT_RATIO + 1;
     uint160 private constant MAX_SQRT_LIMIT = TickMath.MAX_SQRT_RATIO - 1;
 
+    /// @notice How far the creator's opening buy may move the opening price,
+    ///         as a tick offset. `1.0001 ** 13863` is 4.00x, so a launch cannot
+    ///         open and immediately be revalued past four times the figure the
+    ///         creator asked for.
+    ///
+    /// @dev A SECOND BOUND, AND IT IS NOT THE SAME JOB AS {devBuyMaxBps}. The
+    ///      cap bounds how much SUPPLY one buy may take and REVERTS the launch
+    ///      when it is exceeded; this bounds how far the buy may move the PRICE
+    ///      and stops the swap instead, refunding the rest. A revert is the
+    ///      wrong instrument for a creator who simply sent too much: it fails
+    ///      the whole launch and leaves them guessing a smaller number.
+    ///
+    ///      MEASURED, WHICH IS WHY IT IS HERE. With the limit at the domain
+    ///      extreme, v4 does not partially fill - it absorbs the entire input.
+    ///      An offer of 50,000,000 quote against a 2,500 opening valuation
+    ///      bought 99.99% of supply and refunded NOTHING
+    ///      (`test_L4_anOversizedOfferIsBoundedAndTheRestRefunded`, which now
+    ///      asserts the bounded outcome this constant produces).
+    ///
+    ///      A CONSTANT RATHER THAN A CONSTRUCTOR VALUE, deliberately.
+    ///      `devBuyMaxBps` is an operator's policy dial - how much of a launch
+    ///      may its creator own - and belongs in a deployment. This is not a
+    ///      policy; it is the bound that keeps an opening price meaningful, and
+    ///      a number nobody can mistype is worth more here than a number
+    ///      somebody can tune.
+    int24 public constant DEV_BUY_MAX_TICK_MOVE = 13_863;
+
     // forge-lint: disable-end(screaming-snake-case-immutable)
 
     // -------------------------------------------------------------- storage --
@@ -1234,7 +1261,7 @@ contract ArgusV4Portal is ReentrancyGuard {
                 // NEGATIVE is exact-input. Positive would ask for an exact
                 // OUTPUT of this many units - a different trade that succeeds.
                 amountSpecified: -int256(offered6),
-                sqrtPriceLimitX96: zeroForOne ? MIN_SQRT_LIMIT : MAX_SQRT_LIMIT
+                sqrtPriceLimitX96: _devBuyPriceLimit(zeroForOne, poolIdFor(token))
             }),
             // Empty, and it can never need to be otherwise: every pool this
             // Portal opens carries a zero hook, so there is no hook to pass
@@ -1269,6 +1296,39 @@ contract ArgusV4Portal is ReentrancyGuard {
         poolManager.take(tokenIsToken0 ? c0 : c1, address(this), uint256(uint128(tokenDelta)));
 
         return abi.encode(owed6);
+    }
+
+    /// @dev The price the dev buy may walk to and no further, from the pool's
+    ///      OWN opening tick rather than from the tick this Portal intended.
+    ///
+    ///      READ LIVE, and that is the point. The launch is still in flight and
+    ///      nothing has traded, so the tick here IS the opening tick - but it is
+    ///      the one the venue actually holds, which after the spacing alignment
+    ///      is not always the one `_tickForFdv` returned. Anchoring to the
+    ///      intended tick would put the ceiling a fraction off the price the
+    ///      pool really opened at, and pass a payload-supplied number into a
+    ///      safety bound.
+    ///
+    ///      CLAMPED, because `getSqrtRatioAtTick` reverts outside the domain and
+    ///      a launch near the edge of it would otherwise fail for a reason that
+    ///      has nothing to do with the creator.
+    function _devBuyPriceLimit(bool zeroForOne, bytes32 poolId) private view returns (uint160) {
+        (, int24 tickNow,,) = stateView.getSlot0(poolId);
+
+        int24 limitTick = zeroForOne
+            ? tickNow - DEV_BUY_MAX_TICK_MOVE
+            : tickNow + DEV_BUY_MAX_TICK_MOVE;
+        if (limitTick < TickMath.MIN_TICK) limitTick = TickMath.MIN_TICK;
+        if (limitTick > TickMath.MAX_TICK) limitTick = TickMath.MAX_TICK;
+
+        uint160 limit = TickMath.getSqrtRatioAtTick(limitTick);
+
+        // v4 requires the limit strictly INSIDE the domain, and strictly on the
+        // correct side of spot. The clamp above can land exactly on an endpoint;
+        // these two put it back inside.
+        if (limit < MIN_SQRT_LIMIT) return MIN_SQRT_LIMIT;
+        if (limit > MAX_SQRT_LIMIT) return MAX_SQRT_LIMIT;
+        return limit;
     }
 
     // ------------------------------------------------------------ approvals --

@@ -291,6 +291,13 @@ const MUTANTS = [
     from: `        if (msg.sender != address(poolManager) || !_reentrancyGuardEntered()) {`,
     to: `        if (!_reentrancyGuardEntered()) {`,
     tests: 'ArgusV4DevBuyCallbackGuardTest',
+  },
+  {
+    id: 'M31-devbuy-price-ceiling-removed',
+    why: 'The sqrt limit goes back to the domain extreme, which is where the dev buy shipped. v4 then absorbs the WHOLE offer rather than stopping at a price - measured at 99.99% of supply for an oversized offer, with nothing refunded.',
+    from: `                sqrtPriceLimitX96: _devBuyPriceLimit(zeroForOne, poolIdFor(token))`,
+    to: `                sqrtPriceLimitX96: zeroForOne ? MIN_SQRT_LIMIT : MAX_SQRT_LIMIT`,
+    tests: 'ArgusV4DevBuyPriceCeilingTest',
     note: 'The complementary half - the flag alone, with an honest sender - is not a mutant here because deleting it is what `unlockCallback` would do if it were `nonReentrant`, and that shape is covered by the stranger case in ArgusV4DevBuyTest.',
   },
 ];

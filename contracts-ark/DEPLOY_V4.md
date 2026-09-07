@@ -372,6 +372,17 @@ cast block-number --rpc-url $ARC_RPC_URL
    rather than a silently disabled one, and the failure mode is a creator able
    to take more of their own supply at launch than you intended.
 
+`portal.DEV_BUY_MAX_TICK_MOVE()` is worth reading once as well, though it is a
+constant rather than a setting and so cannot be got wrong in `.env`. It is the
+second bound on the opening buy - `13863` ticks, which is 4.00x - and it does a
+different job from the one above: `devBuyMaxBps` bounds how much SUPPLY a
+creator may take and refuses the launch when it is exceeded, while this bounds
+how far they may move the PRICE and stops the swap instead, refunding the rest.
+Both exist because measurement said one was not enough: with no price bound at
+all, v4 absorbs the entire offer rather than partially filling, and an offer of
+50,000,000 against a 2,500 opening valuation took 99.99% of supply and refunded
+nothing.
+
 **Why item 5 is on this list and why it is the one most easily skipped.** Of the
 twelve permanent values across the two contracts, ten are addresses, and **every
 one of those ten is refused at zero by its own constructor** — `ArgusV4Portal`
@@ -644,7 +655,7 @@ So a creator who meant to set a dust floor and left the field at `0`, or who set
 button is reachable.
 
 *Scope note: this is a per-launch value chosen by the creator, not one of the
-eleven permanent immutables the 8 September deploy sets. It does not affect the
+twelve permanent immutables the 8 September deploy sets. It does not affect the
 deploy. It affects every launch after it.*
 
 ### 8.2 🔴 Rewards are funded from OUTSIDE the token — by something you have to build

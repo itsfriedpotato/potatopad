@@ -20,7 +20,7 @@ import {
 ///
 ///      It adds NOTHING to `ArgusV4Portal`'s deployed surface - internal
 ///      functions are not in the ABI, and
-///      `test_U3_externalSurfaceIsExactlyThis` still enumerates twenty-two
+///      `test_U3_externalSurfaceIsExactlyThis` still enumerates twenty-five
 ///      entries against the real artifact. This contract is never deployed
 ///      anywhere but a test.
 contract ArgusV4PortalHarness is ArgusV4Portal {
