@@ -502,7 +502,7 @@ node tools/hooked-line/prove-hooked-mutants.mjs \
      --only=MA1,MA2,MB1,MB2,MR7,MS9                             # this round's five, plus MS9
 bash tools/hooked-splitter/audit-frozen-bytecode.sh             # the frozen seam, PINNED baseline
 bash tools/hooked-splitter/prove-immutable-anchor.sh            # A-1 + S1 + R5 RED on f3969f8
-bash tools/hooked-splitter/prove-q2-numerator.sh                # the numerator preserved the verdict
+bash tools/hooked-splitter/prove-q2-numerator.sh                # exit 2 INCONCLUSIVE - see below
 
 forge test --match-contract Rework3AcceptanceTest -vv -j 1      # the assertions
 forge test --match-contract Rework3MeasureTest    -vv -j 1      # the grid, incl. test_N6
@@ -510,6 +510,19 @@ forge test --match-contract ReworkMeasureTest     -vv -j 1      # rework 2's lad
 
 git show 8ce2e91                                                # the refuted fee-accrual budget
 ```
+
+🔴 **`prove-q2-numerator.sh` CANNOT RUN ON `arc-chain`, and it now says so instead of reporting a
+red.** It copies the current `test/fork/ArgusV4HookedLine.t.sol` into a worktree of `f3969f8` and
+runs `test_Q2` there, and that file has moved forward with the Portal: the hooked constructor takes
+ten arguments where `f3969f8` expects nine, `V4TokenMeta` gained a fifth field `description`, and
+`TrackerStranded` does not exist on that tree. So the baseline does not compile. **The script used to
+report that as `NOT PROVEN: rework-2 green=0`, which reads as the corrected numerator flipping the
+verdict** when in fact the test never ran — the same instrument defect both rounds spent this
+engagement finding in the tests themselves. It now detects the build failure, prints it, and exits 2
+`INCONCLUSIVE`. No copy of a newer test file into an older tree can fix this, and the tree it would
+need does not exist as a commit. **The claim itself is not lost: the verification round reproduced
+it, `prove-q2-numerator.sh` exit 0 with byte-identical rows on both trees, and its §5 records the
+much sharper finding that the corrected numerator is structurally zero on four of the five rows.**
 
 ⚠️ **`prove-restore-safety.sh` exits 1 under Git Bash on Windows and it is not a restore failure.**
 Its three self-tests all print `RESTORED` and its control fires; what fails is the trap-name capture,

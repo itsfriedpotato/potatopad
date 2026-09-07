@@ -135,8 +135,8 @@
     "edits": [
       [
         "src/ArgusV4TaxHook.sol",
-        "        fee = (magnitude * uint256(taxBps)) / BPS;",
-        "        fee = (magnitude * uint256(taxBps) + BPS - 1) / BPS;"
+        "        fee = (magnitude * rate) / BPS;",
+        "        fee = (magnitude * rate + BPS - 1) / BPS;"
       ]
     ],
     "mustFail": [

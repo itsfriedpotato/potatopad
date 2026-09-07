@@ -24,9 +24,26 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$PWD"
 
-PRE="${PRE:-origin/rework/v4-hooked-splitter-2}"
+# 🔴 PINNED TO A COMMIT, NOT TO A BRANCH NAME. `origin/rework/v4-hooked-splitter-2`
+#    is a moving ref and it has already moved: the independent verification of
+#    rework 3 found it resolving to `c77accf` rather than to the `f3969f8` the
+#    report names, and had to pass `PRE=` by hand to compare against the commit
+#    the claim is about. The two trees happened to be src-identical that day.
+#    A prover whose baseline can move is a prover whose verdict is a function of
+#    when it ran. Override with PRE=<ref> deliberately.
+PRE="${PRE:-f3969f87646895a11f665dc6676669165c45fd94}"
 WT="$(mktemp -d)/pre"
-cleanup() { git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$(dirname "$WT")"; }
+# 🔴 UNLINK `lib` BEFORE EITHER REMOVAL. Both the `git worktree remove` and the
+#    `rm -rf` below are recursive deletes, and the `lib` this script links in is
+#    THIS repo's real forge install. On a platform where that link is a directory
+#    junction rather than a symlink, a recursive delete walks through it and takes
+#    the install with it - which would break every other tool in this directory.
+cleanup() {
+  rm -f "$WT/contracts-ark/lib" 2>/dev/null || true
+  rmdir "$WT/contracts-ark/lib" 2>/dev/null || true
+  git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true
+  rm -rf "$(dirname "$WT")"
+}
 trap cleanup EXIT
 
 echo "== rework-2 worktree at $PRE =="
