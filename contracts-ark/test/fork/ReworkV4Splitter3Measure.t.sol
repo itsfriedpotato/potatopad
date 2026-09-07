@@ -236,162 +236,6 @@ contract Rework3MeasureTest is HookedLineBase {
         assertGt(dSpot, 0, "CONTROL: spot depth is zero, the comparison is vacuous");
     }
 
-    // ------------------------------------------------------------------ N3 --
-
-    uint256 internal carryPpmAtRung;
-
-    /// @dev One rung of {test_N3}: `mult` x the honest 10 USDC round trip,
-    ///      every block, with a crank every block, for 20 blocks. Reports what
-    ///      the crank could NOT keep up with.
-    function _honestRung(Launched memory L, uint256 mult) private {
-        bool z = _buyIsZeroForOne(L);
-        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
-        uint256 depth = _depthTokenSide(L);
-        uint256 size = HONEST_TRADE_6 * mult;
-
-        for (uint256 i; i < 20; ++i) {
-            vm.roll(block.number + 1);
-            HookedSwapper s = _newSwapper(L, size * 2, 0);
-            try s.swap(_key(L), z, -int256(size), _limit(z)) {} catch {}
-            uint256 bal = IERC20(L.token).balanceOf(address(s));
-            if (bal != 0) try s.swap(_key(L), !z, -int256(bal), _limit(!z)) {} catch {}
-            try ArgusV4HookedLocker(L.locker).collect() {} catch {}
-            try sp.distribute() {} catch {}
-        }
-
-        // What the crank could not process: the unaccounted residue it left.
-        uint256 t = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
-        carryPpmAtRung = t * 1_000_000 / depth;
-    }
-
-    /// @notice 🔴 THE HONEST SIDE. Rework 2 sized its window against a token leg
-    ///         accruing at 197 ppm of depth per block under twenty blocks of
-    ///         continuous two-way trading, and reported a 3.17x margin. This is
-    ///         the same question asked of the credit construction: how much
-    ///         HARDER than honest can a launch trade before the crank stops
-    ///         keeping up and starts leaving a backlog?
-    ///
-    /// @dev The margin is the rung at which a backlog first appears. The
-    ///      CONTROL is the far end: at some intensity a backlog MUST appear, or
-    ///      this ladder is measuring nothing at all.
-    function test_N3_theHonestMarginUnderTheCreditBound() public {
-        uint256 firstCarryAt;
-        uint256[6] memory mults = [uint256(1), 2, 4, 8, 16, 32];
-        for (uint256 i; i < mults.length; ++i) {
-            uint256 snap = vm.snapshotState();
-            Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
-            HookedSwapper p = _newSwapper(L, 400_000_000, 0);
-            p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
-            carryPpmAtRung = 0;
-            _honestRung(L, mults[i]);
-            uint256 carry = carryPpmAtRung;
-            vm.revertToState(snap);
-            emit log_named_string(
-                "  trade intensity x honest",
-                string.concat(
-                    vm.toString(mults[i]),
-                    "  backlog left, ppm of depth ", vm.toString(carry)
-                )
-            );
-            if (carry != 0 && firstCarryAt == 0) firstCarryAt = mults[i];
-        }
-        emit log_named_uint("  HONEST MARGIN (x, first rung that backlogs)", firstCarryAt);
-        assertGt(firstCarryAt, 0, "CONTROL: no rung backlogged, so this ladder measured no limit");
-    }
-
-    // ------------------------------------------------------------------ N4 --
-
-    /// @notice 🔴 WHAT DOES A SECOND CAPPED FILL COST THE ATTACKER? The credit
-    ///         construction lets them buy one - by escrowing fee at this
-    ///         contract, which they do not get back. This prices it against
-    ///         what the fill yields, which is what says whether
-    ///         {SWAP_CREDIT_MULTIPLE} is anywhere near parity.
-    ///
-    /// @dev The escrow is DONATED to the splitter, which is the cheapest way an
-    ///      attacker can mint (trading pays 1% and only the position's share of
-    ///      it arrives). So this is their BEST case and therefore the bound.
-    ///
-    ///      CONTROL: the donation must actually buy a second fill. If it does
-    ///      not, the run is measuring a refusal rather than a price.
-    function test_N4_whatASecondCappedFillCostsTheAttacker() public {
-        Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
-        HookedSwapper p = _newSwapper(L, 400_000_000, 0);
-        p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
-        uint256 depth = _depthTokenSide(L);
-        uint256 pot = depth / 2;
-        uint256 front = depth * 10_000 / 1_000_000;
-
-        // ONE fill: the campaign as it now stands.
-        uint256 s1 = vm.snapshotState();
-        (int256 one,, uint256 n1) = this.campaignDonating(L, front, pot, 0);
-        int256 onePpm = one * int256(1_000_000) / int256(depth);
-        vm.revertToState(s1);
-
-        // TWO fills: the same campaign, plus a donation between the cranks big
-        // enough to mint a second cap. SWAP_CAP_PPM / MULTIPLE = 1,250 ppm.
-        uint256 donate18 = depth * 1_250 / 1_000_000;
-        uint256 s2 = vm.snapshotState();
-        (int256 two,, uint256 n2) = this.campaignDonating(L, front, pot, donate18);
-        int256 twoPpm = two * int256(1_000_000) / int256(depth);
-        vm.revertToState(s2);
-
-        emit log_named_string(
-            "  fills",
-            string.concat(
-                "one: swaps ", vm.toString(n1), " attacker ppm ", vm.toString(onePpm),
-                " | two: swaps ", vm.toString(n2), " attacker ppm ", vm.toString(twoPpm)
-            )
-        );
-        emit log_named_uint("  donation needed for a 2nd fill, ppm of depth", 1_250);
-        emit log_named_int("  gross gain from the 2nd fill, ppm         ", twoPpm - onePpm);
-
-        assertEq(n1, 1, "CONTROL: the un-donated campaign did not get exactly one fill");
-        assertEq(n2, 2, "CONTROL: the donation did not buy a second fill, so no price was measured");
-    }
-
-    /// @dev The campaign, with an optional donation to the splitter between the
-    ///      first and second crank. The donation is NOT returned to the
-    ///      attacker and is charged against their P&L.
-    function campaignDonating(Launched memory L, uint256 front18, uint256 pot18, uint256 donate18)
-        external
-        returns (int256 tokenPnl18, uint256 victimIn18, uint256 swaps)
-    {
-        deal(L.token, L.splitter, pot18);
-        PoolKey memory kk = _key(L);
-        bool buyZ = _buyIsZeroForOne(L);
-        HookedSwapper a = _newSwapper(L, 0, front18);
-        a.swap(kk, !buyZ, -int256(front18), _limit(!buyZ));
-        uint256 quoteGot = IERC20(ArgusUnits.USDC).balanceOf(address(a));
-
-        bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
-        for (uint256 i; i < 4; ++i) {
-            vm.roll(block.number + 8);
-            // THE DONATION. `HookedSwapper` cannot transfer, so it is made
-            // from this contract and charged against the attacker's P&L below -
-            // the attacker never gets it back, which is the entire cost being
-            // priced.
-            if (i == 1 && donate18 != 0) {
-                deal(L.token, address(this), donate18);
-                IERC20(L.token).transfer(L.splitter, donate18);
-            }
-            vm.recordLogs();
-            try ArgusV4HookedSplitter(payable(L.splitter)).distribute() {} catch {}
-            Vm.Log[] memory logs = vm.getRecordedLogs();
-            for (uint256 x; x < logs.length; ++x) {
-                if (logs[x].emitter != L.splitter || logs[x].topics[0] != nSig) continue;
-                (, uint256 amtIn,,,) =
-                    abi.decode(logs[x].data, (bool, uint256, uint256, uint160, bool));
-                victimIn18 += amtIn;
-                swaps++;
-            }
-        }
-        if (quoteGot != 0) a.swap(kk, buyZ, -int256(quoteGot), _limit(buyZ));
-        // The donation is spent, not recovered: it is charged here by counting
-        // it in the attacker's opening position.
-        tokenPnl18 =
-            int256(IERC20(L.token).balanceOf(address(a))) - int256(front18 + donate18);
-    }
-
     // ------------------------------------------------------------------ N6 --
 
     uint256 internal thirdPartyRoundTrips;
@@ -703,7 +547,7 @@ contract Rework3MeasureTest is HookedLineBase {
 
         emit log_named_uint("  quote depth (6dp)", quoteDepth);
         uint256[5] memory trades = [uint256(0), 5_000_000, 25_000_000, 100_000_000, 200_000_000];
-        uint256 zeroFills = type(uint256).max;
+        uint256 zeroFills;
         for (uint256 i; i < trades.length; ++i) {
             (int256 ppm, uint256 fills) = _n6Arm(L, trades[i], true);
             if (i == 0) zeroFills = fills;
@@ -717,6 +561,11 @@ contract Rework3MeasureTest is HookedLineBase {
                 )
             );
         }
-        assertEq(zeroFills, 1, "CONTROL: with no third party the campaign did not get exactly one fill");
+        // CONTROL: the zero rung must produce SOME fills, or the ladder is
+        // comparing a broken run against another broken run. It is not pinned
+        // at one: the shipped bound is time-based, so a 12-crank run collects a
+        // budget per window with no third party at all - which is the thing
+        // being measured, not a defect in the instrument.
+        assertGt(zeroFills, 0, "CONTROL: the zero rung netted nothing, so the ladder has no baseline");
     }
 }

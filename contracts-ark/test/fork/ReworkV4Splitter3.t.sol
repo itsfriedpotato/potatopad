@@ -13,12 +13,13 @@ import {HookedLineBase, HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 import {ArcV4, PoolKey} from "../utils/ArcV4.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
-    REWORK 3 - THE ASSERTING INSTRUMENT FOR F-2.
+    REWORK 3 - THE ASSERTING INSTRUMENT FOR THE IMMUTABLE-TICK ANCHOR.
 
     `ReworkV4Splitter3Measure.t.sol` produces the grid; this file is what goes
-    red when the bound moves. Every test here is proved RED on the rework-2
-    contract by `tools/hooked-splitter/prove-f2-credit-bound.sh` - an assertion
-    that passes on the design it replaced is a decoration.
+    red when the bound moves. Both tests here are proved RED on the rework-2
+    contract by `tools/hooked-splitter/prove-immutable-anchor.sh` - an
+    assertion that passes on the design it replaced is a decoration, and this
+    program has shipped twelve instruments that could not fail.
 //////////////////////////////////////////////////////////////////////////*/
 contract Rework3AcceptanceTest is HookedLineBase {
     uint256 private constant Q96 = 1 << 96;
@@ -28,19 +29,28 @@ contract Rework3AcceptanceTest is HookedLineBase {
         _setMode(RewardMode.NONE, 0);
     }
 
-    function _depthTokenSide(Launched memory L) internal view returns (uint256) {
+    function _quoteDepth(Launched memory L) internal view returns (uint256) {
         (uint160 sp,,,) = SV.getSlot0(_poolId(L));
         uint128 liq = SV.getLiquidity(_poolId(L));
-        return L.tokenIsToken0 ? Math.mulDiv(liq, Q96, sp) : Math.mulDiv(liq, sp, Q96);
+        return L.tokenIsToken0 ? Math.mulDiv(liq, sp, Q96) : Math.mulDiv(liq, Q96, sp);
     }
 
+    /// @dev One crank, reporting what the netting swap actually CONSUMED. With
+    ///      a pot far larger than the cap, that figure IS the cap in absolute
+    ///      input units.
+    function crankAndReadSpent(Launched memory L) external returns (uint256 spent, uint256 n) {
+        bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        vm.recordLogs();
+        try ArgusV4HookedSplitter(payable(L.splitter)).distribute() {} catch {}
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 x; x < logs.length; ++x) {
+            if (logs[x].emitter != L.splitter || logs[x].topics[0] != nSig) continue;
+            (, uint256 amtIn,,,) = abi.decode(logs[x].data, (bool, uint256, uint256, uint160, bool));
+            spent += amtIn;
+            n++;
+        }
+    }
 
-    // ------------------------------------------------------------- helpers --
-    //
-    // Copied verbatim from `HookedNettingTest` rather than promoted onto
-    // `HookedLineBase`: the shared file already carries one edit from this
-    // rework and a second, purely mechanical one would enlarge the merge
-    // surface for nothing.
 
     function _prime(Launched memory L) internal {
         PoolKey memory k = _key(L);
@@ -58,199 +68,276 @@ contract Rework3AcceptanceTest is HookedLineBase {
         s.swap(k, !z, -int256(bal / 3), _limit(!z));
     }
 
-    function _readNetted(Vm.Log[] memory logs, address splitter)
-        internal
-        pure
-        returns (bool found)
-    {
-        bytes32 sig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter == splitter && logs[i].topics[0] == sig) return true;
-        }
-    }
-
-    /// @dev The F-2 campaign: one displacement, then `k` cranks `gap` blocks
-    ///      apart, P&L in tokens. Same shape as rework 2's, re-implemented here
-    ///      so this file owns its instrument.
-    function campaign(Launched memory L, uint256 front18, uint256 k, uint256 pot18, uint256 gap)
-        external
-        returns (int256 tokenPnl18, uint256 victimIn18, uint256 swaps)
-    {
-        deal(L.token, L.splitter, pot18);
-        PoolKey memory kk = _key(L);
-        bool buyZ = _buyIsZeroForOne(L);
-        HookedSwapper a = _newSwapper(L, 0, front18);
-        a.swap(kk, !buyZ, -int256(front18), _limit(!buyZ));
-        uint256 quoteGot = IERC20(ArgusUnits.USDC).balanceOf(address(a));
-
-        bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
-        for (uint256 i; i < k; ++i) {
-            vm.roll(block.number + gap);
-            vm.recordLogs();
-            try ArgusV4HookedSplitter(payable(L.splitter)).distribute() {} catch {}
-            Vm.Log[] memory logs = vm.getRecordedLogs();
-            for (uint256 x; x < logs.length; ++x) {
-                if (logs[x].emitter != L.splitter || logs[x].topics[0] != nSig) continue;
-                (, uint256 amtIn,,,) =
-                    abi.decode(logs[x].data, (bool, uint256, uint256, uint160, bool));
-                victimIn18 += amtIn;
-                swaps++;
-            }
-        }
-        if (quoteGot != 0) a.swap(kk, buyZ, -int256(quoteGot), _limit(buyZ));
-        tokenPnl18 = int256(IERC20(L.token).balanceOf(address(a))) - int256(front18);
-    }
-
     // ------------------------------------------------------------------ S1 --
 
-    /// @notice 🔴 TIME MINTS NOTHING. The budget does not come back because
-    ///         blocks passed; it comes back because FEES ARRIVED.
+    uint256 internal baseSpent;
+
+    /// @notice 🔴 THE BUY-SIDE CAP DOES NOT MOVE WHEN THE PRICE DOES.
     ///
-    /// @dev This is the assertion the whole rework turns on, and it is the one
-    ///      the rework-2 contract fails: there the budget refills every
-    ///      `SWAP_WINDOW_BLOCKS`, so a crank 1,024 blocks later nets 128 times
-    ///      over. Both halves are asserted, because asserting only the second
-    ///      would pass on a contract with no bound at all.
-    function test_S1_theBudgetIsMintedByFeesAndNotByTheClock() public {
-        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
-        _prime(L);
-        _tradeBothWays(L);
-        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+    /// @dev The cap is a proportion OF DEPTH and quote-side depth is
+    ///      `L x sqrtP / Q96`, so on the rework-2 contract a front-run that
+    ///      pushes the price UP enlarges the very quantity that is supposed to
+    ///      bound the crank - and that side of a single-sided launch range runs
+    ///      to `MAX_USABLE_TICK`, so nothing stops it. Measured there:
+    ///      1.057x / 1.228x / 1.912x at 16x / 64x / 256x of an honest trade,
+    ///      still climbing.
+    ///
+    ///      Pricing the denominator at the position's own immutable range bound
+    ///      removes the axis. THIS ASSERTS THE ABSOLUTE CAP, IN TOKEN UNITS,
+    ///      IS THE SAME NUMBER AT EVERY RUNG - not that it is smaller, which a
+    ///      contract that simply refused everything would also satisfy.
+    ///
+    ///      CONTROLS: the front-run must move the price at every rung, and the
+    ///      baseline crank must have netted, or the equality is between two
+    ///      numbers that mean nothing.
+    function test_S1_theBuySideCapIsPricedAtAnImmutableTickAndDoesNotInflate() public {
+        // burn-heavy => wToken is the whole weight => the crank BUYS, which is
+        // what puts the QUOTE leg on the input side.
+        Launched memory L = _launchWith(0, [uint16(0), 10_000, 0, 0], true);
+        bool buyZ = _buyIsZeroForOne(L);
+        HookedSwapper p = _newSwapper(L, 400_000_000, 0);
+        p.swap(_key(L), buyZ, -int256(300_000_000), _limit(buyZ));
 
-        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not start at one allowance");
+        uint256 pot6 = _quoteDepth(L) / 2;
+        {
+            uint256 s0 = vm.snapshotState();
+            fundUsdc6(L.splitter, pot6);
+            (uint256 sp0, uint256 n0) = this.crankAndReadSpent(L);
+            assertGt(n0, 0, "CONTROL: the baseline crank did not net, so there is no cap to compare");
+            assertGt(sp0, 0, "CONTROL: the baseline cap is zero");
+            vm.revertToState(s0);
+            baseSpent = sp0; // after the revert, or the revert wipes it
+        }
 
-        vm.recordLogs();
-        sp.distribute();
-        bool nettedFirst = _readNetted(vm.getRecordedLogs(), L.splitter);
-        assertTrue(nettedFirst, "CONTROL: the first crank did not net, so nothing was spent");
-        assertEq(sp.swapBudgetRemainingPpm(), 0, "CONTROL: the first crank did not spend the budget");
+        uint256 moved;
+        uint256[3] memory rungs = [uint256(16), 64, 256];
+        for (uint256 i; i < rungs.length; ++i) {
+            uint256 snap = vm.snapshotState();
+            bool m = _rung(L, rungs[i], pot6);
+            vm.revertToState(snap);
+            if (m) moved++;
+        }
+        assertEq(moved, 3, "CONTROL: a front-run rung did not move the price");
+    }
 
-        // 1 - A THOUSAND BLOCKS BUY NOTHING. 128 of rework 2's windows.
-        vm.roll(block.number + 1024);
-        assertEq(sp.swapBudgetRemainingPpm(), 0, "the budget refilled with the passage of time");
-        vm.recordLogs();
-        sp.distribute();
-        bool nettedLater = _readNetted(vm.getRecordedLogs(), L.splitter);
-        assertFalse(nettedLater, "a crank 1,024 blocks later swapped on a budget nobody paid for");
+    function _rung(Launched memory L, uint256 mult, uint256 pot6) private returns (bool moved) {
+        bool buyZ = _buyIsZeroForOne(L);
+        (uint160 before,,,) = SV.getSlot0(_poolId(L));
+        uint256 front = mult * 10_000_000;
+        HookedSwapper a = _newSwapper(L, front * 2, 0);
+        try a.swap(_key(L), buyZ, -int256(front), _limit(buyZ)) {} catch {}
+        (uint160 after_,,,) = SV.getSlot0(_poolId(L));
+        moved = after_ != before;
 
-        // 2 - AND A FEE ARRIVAL DOES. Same block, no roll at all: the ONLY
-        //     thing that changed is that value arrived.
-        _tradeBothWays(L);
-        ArgusV4HookedLocker(L.locker).collect();
-        // ⚠️ NOT asserted through `swapBudgetRemainingPpm()`: that view reports
-        // the BANKED credit, and an arrival's mint is applied inside the crank
-        // that spends it, so the view reads 0 here on a correct contract. The
-        // first version of this line asserted it anyway and went red against
-        // working code - an instrument defect, caught by its own run.
-        vm.recordLogs();
-        sp.distribute();
-        bool nettedAfterFee = _readNetted(vm.getRecordedLogs(), L.splitter);
-        assertTrue(nettedAfterFee, "the crank after a fee arrival did not net");
+        fundUsdc6(L.splitter, pot6);
+        (uint256 spent,) = this.crankAndReadSpent(L);
+        emit log_named_string(
+            "  buy-side front-run x honest",
+            string.concat(vm.toString(mult), "  cap absolute ", vm.toString(spent))
+        );
+        assertEq(spent, baseSpent, "the buy-side cap moved when the attacker moved the price");
     }
 
     // ------------------------------------------------------------------ S2 --
 
-    /// @notice 🔴 THE CAMPAIGN LOSES AT EVERY k AND EVERY SPACING. Rework 2
-    ///         bounded the RATE, so the campaign became profitable again as
-    ///         soon as the attacker was willing to wait out the window
-    ///         (`test_M4`: +194 ppm at a gap of 32). This asserts the thing
-    ///         that replaced it - one displacement, one fill, whatever the
-    ///         attacker does with the clock.
-    function test_S2_theCampaignLosesAtEveryKAndEverySpacing() public {
+    /// @notice 🔴 THE ANCHOR IS ACTUALLY IMMUTABLE. The whole construction rests
+    ///         on the range being unwritable after the launch transaction, so
+    ///         that is asserted rather than read off a comment.
+    function test_S2_theRangeCannotBeMovedByAnyone() public {
         Launched memory L = _launchWith(0, [uint16(10_000), 0, 0, 0], true);
-        HookedSwapper p = _newSwapper(L, 400_000_000, 0);
-        p.swap(_key(L), _buyIsZeroForOne(L), -int256(300_000_000), _limit(_buyIsZeroForOne(L)));
-        uint256 depth = _depthTokenSide(L);
-        uint256 pot = depth / 2;
-        uint256 front = depth * 10_000 / 1_000_000;
-
-        // The two rungs rework 2 is profitable at, and the deepest one it was
-        // ever measured on.
-        uint256 s1 = vm.snapshotState();
-        (int256 p1,, uint256 n1) = this.campaign(L, front, 4, pot, 32);
-        int256 ppm1 = p1 * int256(1_000_000) / int256(depth);
-        emit log_named_int("k=4  gap=32   attacker ppm", ppm1);
-        assertGt(n1, 0, "CONTROL: nothing swapped, so no bound is being measured");
-        assertEq(n1, 1, "one displacement bought more than one capped fill");
-        assertLt(ppm1, 0, "the k=4 gap=32 campaign is profitable");
-        vm.revertToState(s1);
-
-        uint256 s2 = vm.snapshotState();
-        (int256 p2,, uint256 n2) = this.campaign(L, front, 24, pot, 256);
-        int256 ppm2 = p2 * int256(1_000_000) / int256(depth);
-        emit log_named_int("k=24 gap=256  attacker ppm", ppm2);
-        assertEq(n2, 1, "one displacement bought more than one capped fill");
-        assertLt(ppm2, 0, "the k=24 gap=256 campaign is profitable");
-        vm.revertToState(s2);
-    }
-
-    // ------------------------------------------------------------------ S3 --
-
-    /// @notice 🔴 THE INVARIANT ITSELF, OVER A LONG MIXED RUN:
-    ///
-    ///             cumulative swapped <= MULTIPLE x cumulative escrowed
-    ///                                   + one SWAP_CAP_PPM allowance
-    ///
-    ///         measured in ppm of depth on both sides, against a run that
-    ///         trades, cranks, waits, and cranks again.
-    ///
-    /// @dev The control is the half that matters: the bound must be measured
-    ///      against a run where a MATERIAL amount was actually swapped, or it
-    ///      is satisfied by a contract that swaps nothing.
-    function test_S3_cumulativeVolumeIsBoundedByCumulativeEscrow() public {
-        Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
-        _prime(L);
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
 
-        uint256 depth = _depthTokenSide(L);
-        uint256 cumSwapped;
-        uint256 cumEscrowed;
-        uint256 residueToken18;
-        bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        int24 lo = sp.tickLower();
+        int24 hi = sp.tickUpper();
+        assertTrue(sp.rangeBound(), "CONTROL: the range was never bound, so nothing below is tested");
+        assertTrue(lo < hi, "CONTROL: the bound range is degenerate");
 
-        for (uint256 r; r < 10; ++r) {
-            // Some volume, harvested - this is what mints.
-            _tradeBothWays(L);
-            ArgusV4HookedLocker(L.locker).collect();
+        // The Portal itself cannot rebind it - one shot, and it has been taken.
+        vm.prank(sp.portal());
+        vm.expectRevert();
+        sp.bindRange(lo + 200, hi);
 
-            // ESCROW IS MEASURED AS THE ARRIVAL THIS HARVEST CAUSED, read off
-            // the balances rather than off the contract's own `escrowMark()`.
-            // A bound must not be checked with the number it is derived from -
-            // and it also keeps this file compilable against the rework-2
-            // contract, which is what lets the prover run it there.
-            uint256 aq = IERC20(ArgusUnits.USDC).balanceOf(L.splitter) - sp.accountedQuote6();
-            uint256 at = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
-            // The token leg is the swap's input in this allocation, so the
-            // escrow is counted on the same axis the volume is.
-            cumEscrowed += at > residueToken18 ? at - residueToken18 : 0;
-            aq;
+        // And nobody else can call it at all.
+        vm.prank(stranger);
+        vm.expectRevert();
+        sp.bindRange(lo + 200, hi);
 
-            // Then crank REPEATEDLY, and let time pass - neither of which mints.
-            for (uint256 i; i < 4; ++i) {
-                vm.roll(block.number + 64);
-                vm.recordLogs();
-                try sp.distribute() {} catch {}
-                Vm.Log[] memory logs = vm.getRecordedLogs();
-                for (uint256 x; x < logs.length; ++x) {
-                    if (logs[x].emitter != L.splitter || logs[x].topics[0] != nSig) continue;
-                    (, uint256 amtIn,,,) =
-                        abi.decode(logs[x].data, (bool, uint256, uint256, uint160, bool));
-                    cumSwapped += amtIn;
-                }
-            }
-            // What this round could not process is next round's starting point,
-            // and it must not be counted as escrow twice.
-            residueToken18 = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
+        vm.prank(creator);
+        vm.expectRevert();
+        sp.bindRange(lo + 200, hi);
+
+        assertEq(sp.tickLower(), lo, "tickLower moved");
+        assertEq(sp.tickUpper(), hi, "tickUpper moved");
+    }
+
+    // ------------------------------------------------------------------ A1 --
+
+    /// @dev The locker forwards TWICE per `addLiquidity` and the two forwards
+    ///      mean different things: the first is its HARVEST (revenue), the
+    ///      second is the unused PRINCIPAL (residue). They are the only thing
+    ///      on chain that can tell them apart, because both are plain transfers
+    ///      to the splitter and a balance delta sums them.
+    function _forwards(Vm.Log[] memory logs, address locker, address currency)
+        private
+        pure
+        returns (uint256 harvest, uint256 residue, uint256 n)
+    {
+        bytes32 sig = keccak256("Forwarded(address,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != locker || logs[i].topics[0] != sig) continue;
+            if (address(uint160(uint256(logs[i].topics[1]))) != currency) continue;
+            uint256 amt = abi.decode(logs[i].data, (uint256));
+            if (n == 0) harvest = amt;
+            else if (n == 1) residue = amt;
+            n++;
         }
+    }
 
-        uint256 swappedPpm = cumSwapped * 1_000_000 / depth;
-        uint256 escrowedPpm = cumEscrowed * 1_000_000 / depth;
-        uint256 bound = 4 * escrowedPpm + 5_000;
-        emit log_named_uint("cumulative swapped, ppm ", swappedPpm);
-        emit log_named_uint("cumulative escrowed, ppm", escrowedPpm);
-        emit log_named_uint("bound 4*escrow + one cap", bound);
+    function _delivered(Vm.Log[] memory logs, address splitter)
+        private
+        pure
+        returns (uint256 quote6, uint256 token18, bool found)
+    {
+        bytes32 sig = keccak256("PrincipalDelivered(uint256,uint256,uint128)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
+            (quote6, token18,) = abi.decode(logs[i].data, (uint256, uint256, uint128));
+            found = true;
+        }
+    }
 
-        assertGt(swappedPpm, 5_000, "CONTROL: the run swapped no more than one cap, so the bound is untested");
-        assertLe(swappedPpm, bound, "cumulative volume exceeded 4x escrow plus one allowance");
+    function _parked(Vm.Log[] memory logs, address splitter)
+        private
+        pure
+        returns (uint256 quote6, uint256 token18, bool found)
+    {
+        bytes32 sig = keccak256("PrincipalParked(uint256,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
+            (quote6, token18) = abi.decode(logs[i].data, (uint256, uint256));
+            found = true;
+        }
+    }
+
+    /// @notice 🔴🔴 A-1, CRITICAL. THE HARVEST IS REVENUE AND MUST NOT BE
+    ///         PARKED AS PRINCIPAL.
+    ///
+    /// @dev {ArgusV4HookedLocker-addLiquidity} calls `_forward()` twice: STEP 1
+    ///      pushes its HARVEST to the splitter before the pull, STEP 3 pushes
+    ///      back the unused PRINCIPAL. Rework 2 measured consumption as
+    ///      `balanceBefore - balanceAfter`, which sums both forwards, so the
+    ///      harvest was subtracted from measured consumption and the derived
+    ///      residue came out as `residue + harvest` - parking REVENUE as
+    ///      PRINCIPAL, which by design never re-enters the revenue stream.
+    ///
+    ///      THIS ASSERTS THE PARKED FIGURE AGAINST THE SECOND FORWARD ALONE.
+    ///      The locker's own events are the separating instrument; the balance
+    ///      cannot be, which is the whole finding.
+    ///
+    ///      TWO CONTROLS, AND WITHOUT THEM THE EQUALITY IS BETWEEN TWO ZEROS:
+    ///      the locker must have forwarded TWICE, and the harvest must be
+    ///      non-zero - otherwise there is nothing for a balance delta to have
+    ///      confused and the run proves nothing.
+    struct A1 {
+        uint256 hQuote;
+        uint256 rQuote;
+        uint256 nQuote;
+        uint256 hToken;
+        uint256 rToken;
+        uint256 nToken;
+        uint256 pQuote;
+        uint256 pToken;
+        bool parkedFound;
+        uint256 dQuote;
+        uint256 dToken;
+    }
+
+    A1 internal a1;
+
+    /// @dev Decode and report. Its own function for the 0.8.24 stack limit -
+    ///      `via_ir` is off repo-wide.
+    function _decodeA1(Vm.Log[] memory logs, Launched memory L) private {
+        (a1.hQuote, a1.rQuote, a1.nQuote) = _forwards(logs, L.locker, ArgusUnits.USDC);
+        (a1.hToken, a1.rToken, a1.nToken) = _forwards(logs, L.locker, L.token);
+        (a1.pQuote, a1.pToken, a1.parkedFound) = _parked(logs, L.splitter);
+        (a1.dQuote, a1.dToken,) = _delivered(logs, L.splitter);
+
+        bytes32 failSig = keccak256("PrincipalAddFailed(uint256,uint256)");
+        bytes32 addSig = keccak256("PrincipalAdded(uint128,uint128,uint256,uint256)");
+        bool addFailed;
+        bool addOk;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != L.locker) continue;
+            if (logs[i].topics[0] == failSig) addFailed = true;
+            if (logs[i].topics[0] == addSig) addOk = true;
+        }
+        emit log_named_string(
+            "  add outcome",
+            string.concat("PrincipalAdded ", addOk ? "yes" : "no", "  PrincipalAddFailed ", addFailed ? "yes" : "no")
+        );
+
+        emit log_named_string(
+            "  token leg",
+            string.concat(
+                "forwards ", vm.toString(a1.nToken),
+                "  harvest ", vm.toString(a1.hToken),
+                "  residue ", vm.toString(a1.rToken),
+                "  PARKED ", vm.toString(a1.pToken),
+                "  used ", vm.toString(a1.dToken),
+                "  offered ", vm.toString(a1.dToken + a1.pToken)
+            )
+        );
+        emit log_named_string(
+            "  quote leg",
+            string.concat(
+                "forwards ", vm.toString(a1.nQuote),
+                "  harvest ", vm.toString(a1.hQuote),
+                "  residue ", vm.toString(a1.rQuote),
+                "  PARKED ", vm.toString(a1.pQuote),
+                "  used ", vm.toString(a1.dQuote),
+                "  offered ", vm.toString(a1.dQuote + a1.pQuote)
+            )
+        );
+    }
+
+    function test_A1_theLockersHarvestIsNotParkedAsPrincipal() public {
+        // A liquidity allocation, so principal is actually delivered, and a tax
+        // so the position has fees to harvest.
+        // The allocation and priming `test_Q1` uses, because that is the one
+        // measured to produce a SUCCEEDING principal add on this pool. At
+        // [5000,0,0,5000] the add reverts (`PrincipalAddFailed`), the whole
+        // offer comes back, and `parked == residue` holds for the degenerate
+        // reason that nothing was consumed - which is true on BOTH trees and
+        // therefore distinguishes nothing. The `used > 0` control below is what
+        // caught that, on this test's first run.
+        Launched memory L = _launchWith(500, [uint16(2_000), 0, 0, 8_000], true);
+        _prime(L);
+        _tradeBothWays(L);
+
+        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+
+        // A first crank delivers principal; the trades after it give the
+        // position fees so the SECOND crank's `addLiquidity` has a real harvest
+        // to forward at step 1 - which is the state the defect needs.
+        sp.distribute();
+        _tradeBothWays(L);
+
+        vm.recordLogs();
+        sp.distribute();
+        _decodeA1(vm.getRecordedLogs(), L);
+
+        // CONTROLS. A run where the locker forwarded once, or harvested
+        // nothing, cannot distinguish the two designs at all.
+        assertEq(a1.nToken, 2, "CONTROL: the locker did not forward twice on the token leg");
+        assertGt(a1.hToken, 0, "CONTROL: the harvest was zero, so nothing could have been confused with it");
+        assertTrue(a1.parkedFound, "CONTROL: no principal was parked, so the parked figure is untested");
+        assertGt(a1.dToken, 0, "CONTROL: the add consumed no token, so a parked==offered run proves nothing");
+
+        // THE ASSERTION. Parked principal is the SECOND forward - the residue -
+        // and not the sum of the two.
+        assertEq(a1.pToken, a1.rToken, "the parked token principal is not the residue the locker returned");
+        if (a1.nQuote == 2) {
+            assertEq(a1.pQuote, a1.rQuote, "the parked quote principal is not the residue the locker returned");
+        }
     }
 }

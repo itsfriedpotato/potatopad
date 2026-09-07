@@ -569,12 +569,12 @@
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (wantPpm <= avail) {",
+        "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (wantPpm <= remaining) {",
         "        uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);\n        if (true) {"
       ]
     ],
     "mustFail": [
-      "test_V7_theSwapCapBindsCarriesAndIsMintedByFeesNotByTime"
+      "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
     ],
     "mustPass": [
       "test_V3_oneCrankMakesAtMostOneNettingSwap"
@@ -766,46 +766,51 @@
   },
   {
     "id": "MR5",
-    "contract": "Rework3AcceptanceTest",
-    "matchTest": "test_S2_theCampaignLoses|test_V3",
-    "why": "🔴 F-2 REOPENED AT THE MARK. The escrow is never re-marked, so every crank sees the pot it is DRAINING as a fresh arrival and mints budget from it. The money being stolen pays for its own theft, and the campaign gets a capped fill on every crank - which is weaker than the per-block cap this replaced.",
+    "contract": "HookedNettingTest",
+    "matchTest": "test_V7_theSwapCapBinds|test_V3",
+    "why": "🔴 F-2 REOPENED. The cumulative window is one block, i.e. the per-block budget the audit showed does not bound the attacker's axis at all - cumulative volume against ONE displacement.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "            _escrowMarkQuote6 = bq > aq ? bq - aq : 0;\n            _escrowMarkToken18 = bt > at ? bt - at : 0;",
-        "            bq; bt; aq; at;"
+        "    uint256 internal constant SWAP_WINDOW_BLOCKS = 8;",
+        "    uint256 internal constant SWAP_WINDOW_BLOCKS = 1;"
       ]
     ],
     "mustFail": [
-      "test_S2_theCampaignLosesAtEveryKAndEverySpacing"
+      "test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock"
     ],
     "mustPass": [
       "test_V3_oneCrankMakesAtMostOneNettingSwap"
     ],
     "mustSay": [
-      "one displacement bought more than one capped fill"
+      "the budget refilled after ONE block"
     ]
   },
   {
     "id": "MR6",
-    "contract": "Rework3AcceptanceTest",
-    "matchTest": "test_S2_theCampaignLoses|test_V3",
-    "why": "🔴 THE SAME DEFECT AT THE OTHER SITE, AND THE SUBTLE ONE: the mark is written correctly and then not USED. Minting from the raw arrival rather than from `arrival - mark` makes carried value mint a second time, so a capped crank's own leftovers buy the next fill.",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R3_cumulativeSwapVolume|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 THE STRADDLE. The window is anchored on a global grid of `block.number / W` instead of on the first spend, so an attacker collects two full budgets in two adjacent blocks by straddling the boundary.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        uint256 newQuote6 = c.quote6 > mq ? c.quote6 - mq : 0;\n        uint256 newToken18 = c.token18 > mt ? c.token18 - mt : 0;",
-        "        uint256 newQuote6 = c.quote6;\n        uint256 newToken18 = c.token18;\n        mq; mt;"
+        "        uint256 used = block.number - _swapBlock < SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;",
+        "        uint256 used = block.number / SWAP_WINDOW_BLOCKS == uint256(_swapBlock) / SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) {\n            // A new window, anchored HERE - on the spend, not on a block grid.\n            _swapBlock = uint64(block.number);\n            _swapPpmUsed = want;\n            return;\n        }",
+        "        if (block.number / SWAP_WINDOW_BLOCKS != uint256(_swapBlock) / SWAP_WINDOW_BLOCKS) {\n            _swapBlock = uint64(block.number);\n            _swapPpmUsed = want;\n            return;\n        }"
       ]
     ],
     "mustFail": [
-      "test_S2_theCampaignLosesAtEveryKAndEverySpacing"
+      "test_R3_cumulativeSwapVolumeIsBoundedPerWindowNotPerBlock"
     ],
     "mustPass": [
-      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+      "test_R1_aFailedNettingTakesNothingAtAll"
     ],
     "mustSay": [
-      "one displacement bought more than one capped fill"
+      "cumulative volume exceeded one cap per window"
     ]
   },
   {
@@ -816,12 +821,12 @@
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        if (c.liquidity == 0) return (true, 0);",
+        "        if (c.liquidity == 0) return _refuse(c);",
         "        if (c.liquidity == 0) return (false, amountIn);"
       ],
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        if (depth == 0) return (true, 0);",
+        "        if (depth == 0) return _refuse(c);",
         "        if (depth == 0) return (false, amountIn);"
       ]
     ],
@@ -833,33 +838,6 @@
     ],
     "mustSay": [
       "an UNCAPPED netting swap ran"
-    ]
-  },
-  {
-    "id": "MR8",
-    "contract": "ReworkSplitter2Test",
-    "matchTest": "test_R6_aLockerThatOverReports|test_R1_aFailedNettingTakesNothing",
-    "why": "🔴 F-8 REOPENED. The locker's REPORTED residue is parked instead of the measured consumption, so a locker that over-reports makes the splitter account for money it does not hold - and `accounted > balance` underflows `distribute()`'s first line permanently.",
-    "edits": [
-      [
-        "src/ArgusV4HookedSplitter.sol",
-        "            uint128 added, uint256, uint256\n        ) {",
-        "            uint128 added, uint256 rq, uint256 rt\n        ) {"
-      ],
-      [
-        "src/ArgusV4HookedSplitter.sol",
-        "                uint256 qAfter = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 tAfter = IERC20(token).balanceOf(address(this));\n                qUsed = qBefore > qAfter ? qBefore - qAfter : 0;\n                tUsed = tBefore > tAfter ? tBefore - tAfter : 0;\n                if (qUsed > quote6) qUsed = quote6;\n                if (tUsed > token18) tUsed = token18;",
-        "                qBefore; tBefore;\n                if (rq > quote6) rq = quote6;\n                if (rt > token18) rt = token18;\n                qUsed = quote6 - rq;\n                tUsed = token18 - rt;"
-      ]
-    ],
-    "mustFail": [
-      "test_R6_aLockerThatOverReportsItsResidueCannotBreakSolvency"
-    ],
-    "mustPass": [
-      "test_R1_aFailedNettingTakesNothingAtAll"
-    ],
-    "mustSay": [
-      "INSOLVENT"
     ]
   },
   {
@@ -907,69 +885,99 @@
     ]
   },
   {
-    "id": "MC1",
+    "id": "MB1",
     "contract": "Rework3AcceptanceTest",
-    "matchTest": "test_S2_theCampaignLoses|test_V3",
-    "why": "🔴 THE CEILING REMOVED. Credit accumulates past one {SWAP_CAP_PPM}, so a launch that sat quiet banks several caps and ONE displacement meets all of them at once - which is the sandwich bound `HookedSandwichLadderTest` measured, gone.",
+    "matchTest": "test_S1_theBuySideCapIsPricedAtAnImmutableTick|test_S2_theRangeCannotBeMoved",
+    "why": "🔴 THE ANCHOR REMOVED. The quote leg's cap denominator goes back to SPOT, so a front-run that pushes the price up enlarges the bound that is supposed to contain the crank - measured 1.912x at 256x of an honest trade, with nothing to stop it because that side of the range runs to MAX_USABLE_TICK.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        uint256 avail = uint256(_swapCreditPpm) + c.mintPpm;\n        if (avail > SWAP_CAP_PPM) avail = SWAP_CAP_PPM;",
-        "        uint256 avail = uint256(_swapCreditPpm) + c.mintPpm;"
+        "            depth = inputIsCurrency0\n                ? ArgusV4Liquidity.depth0(c.liquidity, sqrtUpperX96)\n                : ArgusV4Liquidity.depth1(c.liquidity, sqrtLowerX96);",
+        "            depth = inputIsCurrency0\n                ? ArgusV4Liquidity.depth0(c.liquidity, c.sqrtPriceX96)\n                : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);"
       ]
     ],
     "mustFail": [
-      "test_S2_theCampaignLosesAtEveryKAndEverySpacing"
+      "test_S1_theBuySideCapIsPricedAtAnImmutableTickAndDoesNotInflate"
     ],
     "mustPass": [
-      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+      "test_S2_theRangeCannotBeMovedByAnyone"
     ],
     "mustSay": [
-      "one displacement bought more than one capped fill"
+      "the buy-side cap moved when the attacker moved the price"
     ]
   },
   {
-    "id": "MC2",
-    "contract": "Rework3AcceptanceTest",
-    "matchTest": "test_S1_theBudgetIsMinted|test_V3",
-    "why": "🔴 THE BUDGET IS NEVER SPENT. The swap runs and the credit is written back unchanged, so `distribute()` converts without limit for ever - the cap becomes a comment.",
+    "id": "MB2",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R5_zeroInRangeLiquidity|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 THE ZERO-LIQUIDITY MISALLOCATION RESTORED. `_refuse` stops carrying the arrivals, so a crank with no in-range liquidity distributes the whole pot UN-NETTED: the treasury takes its full 10% in kind, the burn bucket takes its full share, and the creator - payable only in the currency the netting was supposed to produce - is paid NOTHING. The state is reachable with a 16x front-run.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        _swapCreditPpm = uint32(credit > want ? credit - want : 0);",
-        "        _swapCreditPpm = uint32(credit);\n        want;"
+        "        c.carriedQuote6 += c.quote6;\n        c.carriedToken18 += c.token18;\n        c.quote6 = 0;\n        c.token18 = 0;\n        return (true, 0);",
+        "        c;\n        return (true, 0);"
       ]
     ],
     "mustFail": [
-      "test_S1_theBudgetIsMintedByFeesAndNotByTheClock"
+      "test_R5_zeroInRangeLiquidityRefusesTheSwapRatherThanUncappingIt"
     ],
     "mustPass": [
-      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+      "test_R1_aFailedNettingTakesNothingAtAll"
     ],
     "mustSay": [
-      "CONTROL: the first crank did not spend the budget"
+      "the crank processed a quote leg it could not net",
+      "the crank processed a token leg it could not net",
+      "the treasury was paid out of an unnetted pot",
+      "the treasury took a token cut out of an unnetted pot"
     ]
   },
   {
-    "id": "MC3",
+    "id": "MA1",
     "contract": "Rework3AcceptanceTest",
-    "matchTest": "test_S1_theBudgetIsMinted|test_V3",
-    "why": "🔴 THE HONEST DIRECTION, AND IT IS THE ONE A BOUND IS MOST LIKELY TO BE WRONG IN. With the multiple at zero nothing ever mints: after the one seeded allowance the crank stops converting for ever, and every later fee strands on a contract with no owner to release it. A bound that cannot be too TIGHT has not been tested.",
+    "matchTest": "test_A1_theLockersHarvestIsNotParked|test_S2_theRangeCannotBeMoved",
+    "why": "🔴 A-1 RESTORED. Consumption is measured as a balance delta again, which sums the locker's TWO forwards - the step-1 harvest and the step-3 residue - so the harvest is subtracted from measured consumption and parked as PRINCIPAL. Revenue owed to the creator, the tracker, the burn and the treasury silently becomes principal that never re-enters the revenue stream.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "    uint256 internal constant SWAP_CREDIT_MULTIPLE = 4;",
-        "    uint256 internal constant SWAP_CREDIT_MULTIPLE = 0;"
+        "        address to = locker;\n        _approve(quoteAsset, to, quote6);\n        _approve(token, to, token18);",
+        "        address to = locker;\n        _approve(quoteAsset, to, quote6);\n        _approve(token, to, token18);\n        uint256 qBeforeMut = IERC20(quoteAsset).balanceOf(address(this));\n        uint256 tBeforeMut = IERC20(token).balanceOf(address(this));"
+      ],
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            if (rQuote6 > quote6) rQuote6 = quote6;\n            if (rToken18 > token18) rToken18 = token18;\n            {\n                uint256 bal = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 owed = accountedQuote6;\n                uint256 free = bal > owed ? bal - owed : 0;\n                if (rQuote6 > free) rQuote6 = free;\n\n                bal = IERC20(token).balanceOf(address(this));\n                owed = accountedToken18;\n                free = bal > owed ? bal - owed : 0;\n                if (rToken18 > free) rToken18 = free;\n            }\n\n            emit PrincipalDelivered(quote6 - rQuote6, token18 - rToken18, added);\n            _park(rQuote6, rToken18);",
+        "            rQuote6 = 0;\n            rToken18 = 0;\n            {\n                uint256 qA = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 tA = IERC20(token).balanceOf(address(this));\n                uint256 qU = qBeforeMut > qA ? qBeforeMut - qA : 0;\n                uint256 tU = tBeforeMut > tA ? tBeforeMut - tA : 0;\n                if (qU > quote6) qU = quote6;\n                if (tU > token18) tU = token18;\n                rQuote6 = quote6 - qU;\n                rToken18 = token18 - tU;\n            }\n\n            emit PrincipalDelivered(quote6 - rQuote6, token18 - rToken18, added);\n            _park(rQuote6, rToken18);"
       ]
     ],
     "mustFail": [
-      "test_S1_theBudgetIsMintedByFeesAndNotByTheClock"
+      "test_A1_theLockersHarvestIsNotParkedAsPrincipal"
     ],
     "mustPass": [
-      "test_V3_oneCrankMakesAtMostOneNettingSwap"
+      "test_S2_theRangeCannotBeMovedByAnyone"
     ],
     "mustSay": [
-      "a fee arrival minted no budget"
+      "the parked token principal is not the residue the locker returned"
+    ]
+  },
+  {
+    "id": "MA2",
+    "contract": "ReworkSplitter2Test",
+    "matchTest": "test_R6_aLockerThatOverReports|test_R1_aFailedNettingTakesNothing",
+    "why": "🔴 F-8 REOPENED UNDER THE A-1 FIX. The residue is taken from the locker's report with the SOLVENCY clamp removed, so a locker that takes the principal and reports `type(uint128).max` returned makes this contract account money it no longer holds - `accounted > balance` underflows `distribute()`'s first line and freezes the fee stream permanently, with no owner to unstick it.",
+    "edits": [
+      [
+        "src/ArgusV4HookedSplitter.sol",
+        "            {\n                uint256 bal = IERC20(quoteAsset).balanceOf(address(this));\n                uint256 owed = accountedQuote6;\n                uint256 free = bal > owed ? bal - owed : 0;\n                if (rQuote6 > free) rQuote6 = free;\n\n                bal = IERC20(token).balanceOf(address(this));\n                owed = accountedToken18;\n                free = bal > owed ? bal - owed : 0;\n                if (rToken18 > free) rToken18 = free;\n            }\n",
+        "\n"
+      ]
+    ],
+    "mustFail": [
+      "test_R6_aLockerThatOverReportsItsResidueCannotBreakSolvency"
+    ],
+    "mustPass": [
+      "test_R1_aFailedNettingTakesNothingAtAll"
+    ],
+    "mustSay": [
+      "INSOLVENT"
     ]
   }
 ]
