@@ -10,6 +10,8 @@ import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
 import {ChartRange} from "./ChartRange";
 import {LiveRefresh} from "@/components/LiveRefresh";
 import {AddressPill, CopyAddress} from "./CopyAddress";
+import {SocialLinks} from "@/components/SocialLinks";
+import {readTokenSocials, type TokenSocials} from "@/lib/tokenSocials";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
 
@@ -523,10 +525,28 @@ export default async function TokenPage({
   if (read.kind === "unreadable") return <Unreadable address={address} />;
   if (read.kind === "not-a-launch") return <NotAnArgusLaunch address={read.address} />;
 
-  return <ArgusLaunch read={read} range={range} />;
+  // 🔴 AFTER THE GUARDS, NOT BESIDE THE MAIN READ. This is a LOG SEARCH
+  // walking back from head in 10,000-block pages, and it is the slowest read on
+  // the page by a wide margin. Starting it in parallel with `readToken` would
+  // pay that cost on every bad address a stranger types into the URL, and on
+  // every RPC hiccup, for a row that is decoration. Here it runs only for an
+  // address already confirmed to be a launch.
+  //
+  // It never throws - see lib/tokenSocials.ts - so there is no branch below.
+  const socials = await readTokenSocials(read.address);
+
+  return <ArgusLaunch read={read} range={range} socials={socials} />;
 }
 
-function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
+function ArgusLaunch({
+  read,
+  range,
+  socials,
+}: {
+  read: Extract<TokenRead, {kind: "ok"}>;
+  range: (typeof RANGES)[number];
+  socials: TokenSocials;
+}) {
   const symbol = read.symbol || "?";
   const name = read.name || symbol;
   const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
@@ -765,6 +785,12 @@ function ArgusLaunch({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; ran
               what="creator wallet"
             />
           </div>
+
+          {/* The creator's own links, under the addresses because that is what
+              they are: another way to identify who is behind this, sitting with
+              the contract and the wallet rather than in a section of its own.
+              Renders nothing when none were given, which is the common case. */}
+          <SocialLinks socials={socials} />
         </div>
 
         {/* MARKET CAP is the headline, and price moved down into the stats row.

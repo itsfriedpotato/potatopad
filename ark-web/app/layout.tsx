@@ -113,6 +113,31 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
                 <a href="/docs" className="hover:text-bone">Docs</a>
                 <a href="/terms" className="hover:text-bone">Terms</a>
                 <a href="/privacy" className="hover:text-bone">Privacy</a>
+                {/* Argus's OWN accounts, and they are separated from the nav
+                    links by a rule rather than just sitting alongside them:
+                    every link to their left goes to a page on this site, and
+                    these two leave it. `rel="me"` is the one meaningful bit of
+                    markup here - it is how a profile can verify back that this
+                    site is the same identity, which is exactly the claim a
+                    launchpad's social links are making. */}
+                <span className="flex gap-x-6 border-l border-line pl-6">
+                  <a
+                    href="https://x.com/arguspad"
+                    target="_blank"
+                    rel="me noopener noreferrer"
+                    className="hover:text-bone"
+                  >
+                    X
+                  </a>
+                  <a
+                    href="https://t.me/argus_arc"
+                    target="_blank"
+                    rel="me noopener noreferrer"
+                    className="hover:text-bone"
+                  >
+                    Telegram
+                  </a>
+                </span>
               </span>
             </footer>
             {/* Last in the body: it is a fixed overlay, and keeping it after the
