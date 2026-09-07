@@ -388,7 +388,23 @@ async function fetchPage(
   page: bigint,
   head: bigint
 ): Promise<RangeResult> {
-  const key = `${pool}:${page}`;
+  // 🔴 THE VENUE, NOT THE EMITTER. `pool` is the address the logs are addressed
+  // to, and on the v4 line that is the SINGLETON PoolManager - the same string
+  // for every hooked launch on Arc. Keying on it alone gave one cache entry per
+  // page that every v4 token in the process then read, so the first hooked token
+  // charted after a restart filled the cache and every one charted after it was
+  // drawn from THAT token's swaps. The open head page still refetched, so the
+  // newest point was right and the whole history before it belonged to somebody
+  // else: a line that opens at another pool's price, plateaus, and falls off a
+  // cliff to the real one at the right edge.
+  //
+  // The pool id is the only thing that tells v4 pools apart. Same rule as
+  // `venueKey` in lib/lastTrade.ts, against the same failure, and the same key
+  // app/api/candles/route.ts already uses ("The venue is in the key, or two
+  // pools would share a cached page"). Written out here rather than imported
+  // because that module reaches lib/board.ts and lib/padStats.ts, and this file
+  // deliberately depends on lib/candles alone.
+  const key = `${poolId ?? pool}:${page}`.toLowerCase();
   const cached = cacheGet(key);
   if (cached) return {logs: cached.logs, gaps: []};
 
