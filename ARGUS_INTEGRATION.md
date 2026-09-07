@@ -2,42 +2,120 @@
 
 Technical reference for exchange / analytics / bot integrations (GMGN and similar).
 
-- Site: https://argus-web-production-ad60.up.railway.app
+- Site: https://arguspad.io
 - Chain: **Arc mainnet, chainId 5042**
 - RPC: `https://rpc.arc-scan.org` (alternate: `https://arc-mainnet-rpc.baracat.meme`)
 - Explorer: https://arc-scan.org
-- ABI file: `argus-abi.json` (ships alongside this doc: addresses, all contract ABIs, plus a minimal Uniswap V3 Pool ABI)
+
+**Take the machine-readable bundle rather than this page:**
+
+| | |
+|---|---|
+| **https://arguspad.io/argus-v4.json** | ABIs, every live address, the older Portals, and the decoding rules. **Generated** from the compiled artifacts by `contracts-ark/tools/abi-bundle.mjs`. |
+| **https://arguspad.io/argus-v4-example.mjs** | A runnable, read-only worked example: read a launch, price it, detect bonding. `npm i viem` and go. |
+| `argus-abi.json` | The **legacy v3** bundle, still shipped for the tokens those Portals launched. |
+
+`argus-v4.json` carries `portalDeployBlock`, which doubles as its version: compare it
+against the Portal you are talking to and you know whether you hold the right file. The
+generator's `--verify` pass re-reads every address **from the Portal** and compares each
+artifact's bytecode against `eth_getCode`, allowing differences only at byte ranges the
+compiler itself declares as immutables or library links. The ABIs in that file are therefore
+provably the deployed build, not a transcription that has since drifted.
 
 There is no separate GitBook or whitepaper. This document is the technical reference.
 
-**Read section 4 before you write any trading code.** Argus tokens are tax tokens and one
-of their behaviours violates an ERC-20 expectation that most integrations rely on. It is
-deliberate, it is documented in the contract, and it will break an approval-sizing
-assumption if you do not know about it.
+**There are two product lines and four live Portals.** New launches go to the
+**hooked line** on Uniswap **v4**, where the tax is taken by a hook bound to the pool. Three
+older Portals still serve their own live tokens on Uniswap **v3**, where the tax lives in the
+token as a transfer tax. They are different products, not different builds of one: the read
+surface differs, the tax applies to different events, and the `launches` record has a
+different shape and a different arity.
+
+**Read section 1 before you decode anything.** A nine-word decode of the hooked line's
+ten-word `launches` return **succeeds** and silently drops the last field. That exact bug
+shipped to our own front end. There is a discriminator; ask it first.
 
 ---
 
-## 1. Fork or custom
+## 1. Which line is a token on
 
-Fully custom, MIT licensed. Not a fork of pump.fun or any other launchpad. The contracts
-are `ArgusPortal`, `ArgusTaxToken`, `ArgusTaxProcessor`, `ArgusDividendTracker` and
-`ArgusFeeLocker`. Standard dependencies are OpenZeppelin (ERC20, ReentrancyGuard, Clones)
-and a verbatim port of Uniswap v3-core `TickMath`.
+Every Portal exposes `launches(address)`, and three different structs answer to that name.
+The safe order is: ask the discriminator, then pick a decoder.
 
-The important structural fact, and it is the same one as the sibling pad on Robinhood
-Chain: **the bonding curve IS a single-sided Uniswap v3 position, not a custom xy=k
-curve.** At launch the Portal mints the entire supply into one concentrated-liquidity
-position placed entirely above the opening price. There is no custom pricing maths; the
-price is the pool's `slot0` tick.
+```solidity
+function LAUNCH_STRUCT_WORDS() external pure returns (uint8);   // selector 0x0729d77d
+```
 
-Practical consequence: **every Argus token is a normal Uniswap v3 pool from block one.**
-You can price and chart it exactly like any other Uniswap v3 token. There is no
-pre-graduation phase, no custom AMM to special-case, and no migration event to wait for
-(see section 5).
+| answer | line | `launches` shape |
+|---|---|---|
+| `10` | **hooked (v4), current** | the ten words in section 2 |
+| reverts / empty return | hooked (v4), older | nine words: the same, without `tickBond` |
+| reverts / empty return | legacy (v3) | ten words of **different types** in a different order |
 
-Every deployed contract is an **EIP-1167 minimal proxy clone**, so the on-chain bytecode
-at a token address is 45 bytes of proxy. If your tooling flags that as suspicious, the
-implementation addresses are in section 2.
+The two failing cases are told apart by the Portal address, which is a fixed list. On Arc a
+call to an absent selector comes back as `0x` with `trace[0].error == "Reverted"` rather
+than as a clean revert reason (section 10), so treat "no usable answer" as "not the current
+line" rather than looking for an error string.
+
+**Why this matters more than it looks.** The legacy struct is also ten words, so
+word-count alone does not separate it from the current one. Both decoders succeed against
+either record and hand back plausible garbage: a `locker` address read out of `tickBond`'s
+slot, a bool read as an address. Nothing throws. It renders.
+
+Worked example, current line, verified on chain:
+
+```
+$ cast call 0xa36c443A797771Df82533B8B4A86F0AFfd970862 \
+    "launches(address)" 0xA4824D1927ccC6B562a2d3BD5f7FBeC4ca045629 --rpc-url https://rpc.arc-scan.org
+0x000000000000000000000000ec57c01609cd12813f473e8cbef0e704b2a9fa62   creator
+  0000000000000000000000000000000000000000000000000000000000062f98   tickStart      405400
+  0000000000000000000000000000000000000000000000000000000000000000   tokenIsToken0  false
+  0000000000000000000000000c5a00ac8a885579d3b8ff89fd79e804a55d3f0e   locker
+  000000000000000000000000e6d9817363fc91cd15eb0e9ceeba038913e12044   hook
+  000000000000000000000000fe1373cdb71c8a34ea83d0f01c6fbd6d1bd131eb   splitter
+  000000000000000000000000000000000000000000000000000000000000012c   buyTaxBps      300
+  000000000000000000000000000000000000000000000000000000000000012c   sellTaxBps     300
+  00000000000000000000000000000000000000000000000000000000000000b5   positionId     181
+  000000000000000000000000000000000000000000000000000000000005be50   tickBond       376400
+```
+
+320 bytes, ten words. The nine-output decode returns the first nine of those and reports
+success.
+
+### The safe sequence, end to end
+
+Ask, decode, then follow the hook. The runnable version of this, with the price read and
+the log filter attached, is
+[argus-v4-example.mjs](https://arguspad.io/argus-v4-example.mjs).
+
+```js
+// 1. Ask the discriminator. A revert here means "an older line", not "broken node":
+//    on Arc a missing selector answers 0x rather than a revert string.
+const words = await portal.read.LAUNCH_STRUCT_WORDS();   // 10 on the current Portal
+if (words !== 10) throw new Error(`decode ${words} words, not 10`);
+
+// 2. Only now is the decode safe.
+const [creator, tickStart, tokenIsToken0, locker, hook, splitter,
+       buyTaxBps, sellTaxBps, positionId, tickBond] = await portal.read.launches([token]);
+if (creator === ZERO) throw new Error("not launched by this Portal; ask the other three");
+
+// 3. `bonded` is NOT in the record. It is on the hook, which you just read as word 4.
+const [isBonded, bondBound] = await Promise.all([hook.read.bonded(), hook.read.bondBound()]);
+
+// 4. A v4 pool is not a contract. THE HOOK IS PART OF THE KEY.
+const [c0, c1] = BigInt(QUOTE) < BigInt(token) ? [QUOTE, token] : [token, QUOTE];
+const poolId = keccak256(encodeAbiParameters(
+  [{type:"address"},{type:"address"},{type:"uint24"},{type:"int24"},{type:"address"}],
+  [c0, c1, 10_000, 200, hook],
+));                                          // or just read hook.poolId()
+
+// 5. Price comes from StateView, by pool id.
+const [sqrtPriceX96, tick] = await stateView.read.getSlot0([poolId]);
+
+// 6. Progress. The SIGN of the span is the direction: when the token is currency1 a
+//    rising valuation is a FALLING tick, and that is ~2 Arc pools in 5.
+const progress = Number(tick - tickStart) / Number(tickBond - tickStart);
+```
 
 ---
 
@@ -45,32 +123,49 @@ implementation addresses are in section 2.
 
 **Watch the Portal, not the implementations.** Token creation is emitted by the Portal.
 
-There are **two Portals**, and both are live. The Portal is immutable with no owner, so a
-new deployment cannot replace an old one: tokens keep pointing at the Portal that
-launched them, forever. Index both.
+Every Portal is immutable with no owner, so a new deployment cannot replace an old one:
+tokens keep pointing at the Portal that launched them, forever. Index all four.
+
+| Portal | Line | `LAUNCH_STRUCT_WORDS()` | Deployed |
+|---|---|---|---|
+| `0xa36c443A797771Df82533B8B4A86F0AFfd970862` | **hooked v4, current, watch this** | `10` | block 19,690,658 |
+| `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` | hooked v4, older | reverts | |
+| `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C` | legacy v3 | reverts | block 19,056,397 |
+| `0x0F1C7Cb26D6cD36BD4189E41947658b39437587A` | legacy v3, first | reverts | |
+
+`0xeCe5cA8bf9220718E5727754026757512212cb3c` is **the ARGUS token**, launched by the
+Portal on the last row. It is a 45-byte EIP-1167 clone, not a Portal, and it is
+occasionally miscatalogued as one.
+
+Chain addresses the current Portal uses, all readable from it as immutables:
 
 | Role | Address |
 |---|---|
-| **ArgusPortal — current, watch this** | `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C` |
-| **ArgusPortal — first, still live** | `0x0F1C7Cb26D6cD36BD4189E41947658b39437587A` |
-| Uniswap V3 Factory (Uniswap's, not ours) | `0xf0db7b58379503491d857dB50AC9ece64c653918` |
-| Uniswap V3 NonfungiblePositionManager | `0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377` |
-| SwapRouter02 | `0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77` |
-| UniversalRouter | `0x49423aae94F2DaeCA4FFc10f68b249160382e596` |
-| **USDC — the quote asset** (see section 3) | `0x3600000000000000000000000000000000000000` |
+| Uniswap V4 PoolManager (the singleton) | `0x8366a39CC670B4001A1121B8F6A443A643e40951` |
+| Uniswap V4 StateView (prices, liquidity) | `0xF3334192D15450CdD385c8B70e03f9A6bD9E673b` |
+| Uniswap V4 PositionManager | `0x6049c9a0e26405C0985f9E3685C87d0aE917f82B` |
+| Uniswap V4 UniversalRouter | `0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1` |
+| **USDC, the quote asset** (see section 4) | `0x3600000000000000000000000000000000000000` |
 | Treasury (protocol fee recipient) | `0x934DEA9Ab179De155db10519aA89a8C418C50705` |
-| Current Portal deploy block | `19056397` |
+| Reward registry (see section 7) | `0x9b7045a47a2884AFDC214B98828093D9611f744b` |
 
-Implementation contracts for the current Portal, if you need to verify a clone's target:
+The canonical Uniswap v4 mainnet addresses (`0x000000000004444c…`, `0x66a9893cC0…`) are
+**empty on Arc**. Probing those and concluding v4 is not deployed is a documented waste of
+a round.
+
+Implementation contracts, if you need to verify a clone's target:
 
 | | |
 |---|---|
-| tokenImpl | `0x59466aC3025285C8B815d7fDa9c39271A1C0644F` |
-| processorImpl | `0xe6300111Be7AD400d2A8D38D4eE9fA3bA5D8C26C` |
-| trackerImpl | `0x9EC65ea69f34597C5144F8621541cd24802B4D34` |
-| feeLockerImpl | `0xc247e34Bd84B078B15070142d9E3Df088d800570` |
+| tokenImpl | `0x0d8b98C33C80d7f376e503d5801fBf9717b682Da` |
+| lockerImpl | `0x602A6bb75C26d6f8B17d83e9A0a4F66D7AA0a13D` |
+| splitterImpl | `0x8557DF2c0aa88218e581cD455421D2F52a572854` |
 
-### Creation events
+The token, locker and splitter are EIP-1167 minimal proxy clones, so the bytecode at those
+addresses is 45 bytes of proxy. **The hook is not.** It is deployed with CREATE2 at an
+address mined for Uniswap's permission bits, one per launch, and it has real code.
+
+### The creation event
 
 All fire in the same launch transaction, emitted by the Portal:
 
@@ -80,7 +175,7 @@ event TokenCreated(
     address indexed creator,
     string name,
     string symbol,
-    address pool,        // the token's Uniswap V3 pool
+    bytes32 poolId,      // NOT a pool address; v4 has no per-pool contract
     string imageURI,
     string website,
     string twitter,
@@ -89,25 +184,49 @@ event TokenCreated(
 
 event CurveOpened(
     address indexed token,
-    address indexed pool,
-    address locker,      // holds the LP position NFT, permanently
+    bytes32 indexed poolId,
+    address locker,      // holds the LP position, permanently
     uint256 positionId,
     uint128 liquidity,
     int24 tickLower,
     int24 tickUpper
 );
 
-event PartsDeployed(address indexed token, address processor, address tracker, address locker);
+event PartsDeployed(address indexed token, address locker, address hook, address splitter);
 
-event DevBuy(address indexed token, address indexed creator, uint256 spentNative18, uint256 tokensOut);
+event DevBuy(address indexed token, address indexed creator, uint256 quoteIn6, uint256 tokensOut);
+
+event FeeConfigured(...);   // the permanent split; see section 6
 ```
 
-`TokenCreated.pool` is the Uniswap V3 pool to index for trades. Fee tier is **10000
-(1%)**, tick spacing **200**, on every launch without exception.
+`TokenCreated` topic0 on this line is
 
-`DevBuy` only fires when the creator bought inside the launch transaction. It is a normal
-pool swap and will also appear in the pool's `Swap` logs — **do not count it twice** if
-you are computing volume from both sources.
+```
+0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a
+```
+
+`token` and `creator` are indexed; everything else, `poolId` included, is in the data.
+
+**The legacy line's `TokenCreated` is a different event**, because the fifth field is
+`address pool` rather than `bytes32 poolId`:
+
+```
+hooked  TokenCreated(address,address,string,string,bytes32,string,string,string,string)
+        0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a
+legacy  TokenCreated(address,address,string,string,address,string,string,string,string)
+        0x875522b092d9e19a1de359e4bd218090d582fa521c9733889acf1a5ff1941255
+```
+
+Two ways this bites, in opposite directions. A filter carried over from the v3 integration
+matches nothing here and reports **zero launches** rather than failing. And feeding a legacy
+log's data to the hooked parameter list **does not throw**: the leading `name` and `symbol`
+line up, the fifth word decodes an address as a `bytes32`, and the trailing socials come
+back shifted. You get a record that looks real. **Match on topic0**, never on the emitting
+Portal alone.
+
+`DevBuy` fires when the creator bought inside the launch transaction. It is a normal pool
+swap and will also appear in the PoolManager's `Swap` logs, with the Portal as `sender`.
+**Do not count it twice** if you compute volume from both sources.
 
 ### Enumerating every token
 
@@ -119,21 +238,23 @@ function allTokens(uint256 index) external view returns (address);
 function launches(address token) external view returns (
     address creator,
     int24   tickStart,
-    int24   tickBond,
     bool    tokenIsToken0,
-    bool    bonded,
-    address pool,
-    address processor,
-    address tracker,
     address locker,
-    uint256 positionId
+    address hook,
+    address splitter,
+    uint16  buyTaxBps,
+    uint16  sellTaxBps,
+    uint256 positionId,
+    int24   tickBond
 );
 ```
 
-`allTokens` is an append-only array, so **its index is launch order** — the newest launch
-is the highest index. `launches(token).creator == address(0)` is the Portal's way of
-saying it never launched that address; use it to tell an Argus token from any other token
-on the chain. Ask both Portals before concluding a token is not ours.
+`allTokens` is an append-only array, so **its index is launch order**. The newest launch is
+the highest index. `launches(token).creator == address(0)` is the Portal's way of saying it
+never launched that address; use it to tell an Argus token from any other token on the
+chain. **Ask all four Portals before concluding a token is not ours.**
+
+`bonded` is **not in this struct**. See section 5.
 
 ---
 
@@ -161,148 +282,359 @@ Consequences for an integration:
 
 ---
 
-## 4. Tax, and the one ERC-20 violation you must handle
+## 4. Tax
 
-Every launch carries a **buy tax and a sell tax**, each 0–10%, chosen by the creator at
-launch. They can only ever be lowered afterwards (`reduceTaxes`), never raised. Read them
-live:
+### 4.1 The hooked line: a v4 hook, and it charges trades only
+
+Every launch carries a **buy tax and a sell tax**, independent, each at most **10%**
+(`MAX_TAX_BPS = 1000`). Either may be zero; both zero reverts `ZeroTaxNotAllowed`. Our
+launch form narrows this to 1 to 10 percent per leg, so a zero leg is reachable through the
+contract and not through the site.
+
+**The tax is taken inside the swap by a hook, not by the token.** `ArgusV4LaunchToken` has
+no tax code at all: its `_update` calls `super._update` and syncs the reward tracker, and
+nothing else. So:
+
+- **Wallet-to-wallet transfers are untaxed.** Only swaps through the hooked pool are
+  charged. If you model this token as fee-on-transfer you will over-charge every transfer
+  and under-charge every trade.
+- **There is no approval surcharge and no balance-delta surprise.** The v3 line's
+  `value * (1 + sellTaxBps/10000)` rule (section 4.2) **does not apply here**. Approve
+  `value`.
+- **`currentTaxes()`, `accumulatedTax()` and `graduated()` do not exist and revert.** They
+  were the v3 token's read surface. Read the rates from `launches` words 6 and 7, or from
+  the hook.
+
+This is structural rather than stylistic. Uniswap v4 settles balances as ERC-6909 claims
+inside the PoolManager rather than as ERC-20 transfers, so a swap can complete without the
+token's transfer code running at all. A transfer tax on v4 does not fire on the trades it
+exists to charge. The fee has to be a hook to be charged.
+
+The hook is reachable at word 4 of `launches`, and it publishes:
 
 ```solidity
-function currentTaxes() external view returns (uint16 buyTaxBps, uint16 sellTaxBps);
+function totalFeeBps() external view returns (uint256 onBuy, uint256 onSell);
+function currentSnipeTaxBps() external view returns (uint256);
+function buyTaxBps() external view returns (uint16);
+function sellTaxBps() external view returns (uint16);
+function bonded() external view returns (bool);
+function bondTick() external view returns (int24);
+function bondBound() external view returns (bool);
+function poolId() external view returns (bytes32);
+function token() external view returns (address);
+function splitter() external view returns (address);
+function quoteIsToken0() external view returns (bool);
+function launchedAt() external view returns (uint64);
+function hookFlags() external view returns (uint160);   // 0x2044
 ```
 
-The pool's own **1% fee is separate and additional**, as is anything a router charges
-(section 8).
+**`totalFeeBps()` is the number to display.** It is the creator's tax plus the pool's own
+1% LP fee, which the hook reads off the pool key rather than assuming. On a 300/300 launch
+it returns `(400, 400)`. It does **not** include the opening tax below, nor any router fee
+(section 10).
 
-### The buy side is ordinary
+### The opening tax, first three seconds
 
-The pool transfers out and the token skims `buyTaxBps` on the way. The trader receives
-`amountOut * (1 - buyTax)`. Nothing unusual.
+For `block.timestamp - launchedAt < 3` there is an extra rate on top, right-shifted evenly
+across the window:
 
-### The sell side debits MORE than the amount you pass
+| elapsed | extra bps |
+|---|---|
+| 0 s | 9,900 (99%) |
+| 1 s | 618 (6.18%) |
+| 2 s | 19 (0.19%) |
+| 3 s and after | 0 |
 
-**This is the finding that matters.** A v3 pool verifies payment by re-reading its own
-balance inside the swap callback and reverts if it is short by a single wei, so the tax
-cannot be skimmed on the way in — that would make every sell revert, which is a literal
-honeypot. Instead the token takes the tax as a **surcharge from what the seller has left
-afterwards**:
+Arc's measured block time is **0.50625 s**, so the window is about **5.9 blocks**: a hard
+wall for roughly two blocks and a formality after that. `currentSnipeTaxBps()` returns the
+live value.
+
+Three properties an integrator will care about. The opening tax is **paid to the treasury**,
+not to the creator's split, so it is not revenue for the launch. The Portal and the
+splitter are **exempt** as senders, so the creator's in-launch dev buy is never charged it
+and a crank landing in the window does not misroute. And the combined rate is capped, so a
+launch's own tax is never crowded out by it.
+
+### 4.2 The legacy line: a transfer tax, and one ERC-20 violation
+
+**This subsection is about tokens from the two v3 Portals only.** Those tokens are live and
+still trading, so this stays.
+
+They carry a buy and sell tax, each 0 to 10%, lowerable by the creator through
+`reduceTaxes` and never raisable. Read them with `currentTaxes()`.
+
+The buy side is ordinary: the pool transfers out and the token skims on the way, so the
+trader receives `amountOut * (1 - buyTax)`.
+
+**The sell side debits MORE than the amount you pass.** A v3 pool verifies payment by
+re-reading its own balance inside the swap callback and reverts if it is short by a single
+wei, so the tax cannot be skimmed on the way in. That would make every sell revert, which
+is a literal honeypot. Instead the token takes the tax as a **surcharge from what the
+seller has left afterwards**:
 
 ```
 transferFrom(from, pool, value)  moves  value * (1 + sellTaxBps/10000)  out of `from`,
                                  while spending allowance for `value` only.
 ```
 
-**The direction is the surprising part.** An ordinary fee-on-transfer token debits `value`
-and *delivers less*. This one delivers exactly `value` — the pool counts it — and debits
-*more*. So:
-
-- **Approve `value * (1 + sellTaxBps/10000)`**, not `value`. An exact-`value` approval
-  does not revert; it succeeds and takes more than you approved.
+- **Approve `value * (1 + sellTaxBps/10000)`**, not `value`. An exact-`value` approval does
+  not revert; it succeeds and takes more than you approved.
 - **Do not infer the transferred amount from a balance delta.** `balanceBefore -
   balanceAfter` is larger than `value` by the tax.
-- Any contract that approves exactly `value` and then asserts its own post-balance will be
-  wrong.
 
-This is deliberate and is documented in `ArgusTaxToken`'s header and at the call site.
-Charging the allowance for the surcharge as well would make the token conformant and make
-an exact-allowance sell revert — which is the honeypot signature the design exists to
-avoid, moved rather than removed.
-
-### A max sell pays zero sell tax
-
-Let `B` be the seller's balance and `A` the amount sold. The pool must receive exactly
-`A`, so the total debit is `A + A·t`. If `A == B` then `A + A·t > B` for any `t > 0`, so
-either the surcharge clamps to zero or the transfer reverts. Reverting was rejected — it
-is the exact pattern honeypot scanners flag. **Max sells succeed untaxed.** The same clamp
-fires for any payer whose balance equals the amount being sold, notably a router that
-takes custody of the input before paying the pool.
-
-If you build a sell UI, cap the input at `balance / (1 + t)` to charge the intended tax.
-
-### Where the tax goes
-
-Collected tax accrues **as tokens inside the token contract** (`accumulatedTax()`) until
-someone calls `swapBack()`. It is then split by the creator's chosen allocation into
-creator funds / buyback-and-burn / holder dividends, with a **1% protocol fee taken off
-the top first**.
-
-`swapBack()` is permissionless and pays its caller a 0.5% bounty. It calls `dispatch()`
-at the end of itself, so the sale, the split and the payouts are one transaction.
-
-#### The creator's share: two behaviours, both permanent
-
-**Do not infer a creator's earnings from their wallet balance.** Launches differ, and
-processors are immutable clones so neither behaviour will ever change:
-
-| launch | creator's slice | how to read it |
-|---|---|---|
-| **claim-based** (newer) | credited to `claimable(creatorWallet)` on the processor, withdrawn by `claim(address)` | read `claimable(creatorWallet)` |
-| **push-based** (older) | sent straight to the wallet during `dispatch()` | watch `PayoutSent` |
-
-Tell them apart by reading `claimable(creatorWallet)`, or by whether the processor's code
-emits `CreatorFeeAccrued` — a claim-based launch accrues there, a push-based one never
-does. An integrator watching a wallet after a dispatch on a claim-based launch will see
-nothing move and must not report that as a failed payout.
-
-`claim(address account)` is **permissionless and pays only `account`**, so anyone may
-deliver a creator's fees to the creator; nobody can redirect them. `claimTo(destination)`
-is caller-only and rejects the processor's own address.
-
-Processor events worth indexing:
-
-| event | meaning |
-|---|---|
-| `CreatorFeeAccrued(address,uint256,uint256)` | the creator's slice was credited — the normal outcome |
-| `PayoutSent(address,uint256)` | a push succeeded |
-| `PayoutParked(address,uint256)` | a push **failed** and parked; a real fault |
-| `ParkedClaimed(address,uint256)` | someone withdrew a parked balance |
-| `Dispatched(uint256,uint256,uint256,uint256)` | one split, all four legs |
-
-"Burn" means **sent to `0x000000000000000000000000000000000000dEaD`**. It does **not**
-call `burn()` and `totalSupply` does not change. Those tokens are out of circulation and
-still inside the supply, so a fully-diluted market cap still prices every one of them. Do
-not subtract a burn figure from a market cap computed on `totalSupply`.
+**A max sell pays zero sell tax.** With balance `B` and amount `A`, the pool must receive
+exactly `A`, so the debit is `A + A·t`. If `A == B` then `A + A·t > B` for any `t > 0`, so
+the surcharge clamps to zero rather than reverting. The same clamp fires for any payer
+whose balance equals the amount being sold, notably a router taking custody of the input
+before paying the pool. If you build a sell UI against these tokens, cap the input at
+`balance / (1 + t)` to charge the intended tax.
 
 ---
 
-## 5. Graduation ("bond") — nothing migrates
+## 5. Bonding: latched in `afterSwap`, and there is no crank
 
-**There is no migration, no second pool, and no liquidity move.** This is the single
-biggest difference from pump.fun-style pads and the most likely thing to be modelled
-wrongly.
+**Nothing migrates.** No second pool, no liquidity move, no rate change. The pool is
+created, priced and tradeable in the launch transaction, and the position is minted
+straight into a locker in that same transaction. Bonding is a milestone flag and nothing
+else.
 
-The pool is created, priced and tradeable in the launch transaction. The LP position is
-minted straight into an `ArgusFeeLocker` in the same transaction and is locked there
-permanently. `bond()` flips a boolean and emits an event:
+Each launch records `tickBond` (word 9) at launch. **The hook latches the flag inside
+`afterSwap`, in the same transaction as the swap that crosses it**, and emits:
 
 ```solidity
-event Bonded(address indexed token, address indexed pool, uint256 positionId);
+event Bonded(bytes32 indexed poolId, int24 tick);
 ```
 
-It is permissionless, latches once, never unlatches, and **moves no funds**. Read the
-state from `launches(token).bonded`.
+Consequences that differ from the legacy line, and from every pad-shaped model:
 
-The milestone is a market cap: **$45,000 fully diluted** on the current Portal ($69,000 on
-the first). It is a threshold the price crosses, not an edge of the curve — the position
-runs from the opening tick to `MAX_USABLE_TICK` (887,200), deliberately, so liquidity
-keeps existing above the bond price. A token that has bonded trades exactly as it did
-before.
+- **There is no `bond()` and no `bondable()` on this Portal or on the hook.** Both were
+  dropped: keeping them alongside the latch measured 25,044 bytes against EIP-170's 24,576
+  limit, because the hook's creation code is spliced into the Portal's runtime byte for
+  byte. Calling either reverts. Do not build a crank, do not offer a button, do not report
+  an unbonded token as one that needs poking.
+- **It cannot be missed**, including by a crossing that opens and closes inside one block,
+  because the price cannot move without the check running immediately after.
+- **It cannot un-bond.** One write, no clear anywhere in the code, no owner, no upgrade
+  path.
+- **The event's `tick` is the crossing tick, not `tickBond`.** It is at or beyond the
+  milestone, and generally past it. Deriving a bond price from the event gives a slightly
+  high figure; use `tickBond` for the milestone and the event for *when*.
 
-If you display a "bonding progress" bar, it is the price's position between
-`launches(token).tickStart` and `tickBond`. If you display a "migrated to Uniswap" badge,
-it is wrong — it was on Uniswap from block one.
+Read the flag from the **hook**, not from `launches`:
+
+```solidity
+hook.bonded()      // bool
+hook.bondTick()    // int24, same value as launches word 9
+hook.bondBound()   // bool: has the Portal written the milestone yet
+```
+
+Word 4 of `launches` is the hook, so a reader that already fetched the launch record holds
+the address and can put `bonded()` in the same multicall.
+
+If you display a bonding progress bar, it is the price's position between
+`tickStart` (word 1) and `tickBond` (word 9). **Direction depends on ordering.** When the
+token is `currency1` a rising valuation is a *falling* tick, and roughly two Arc pools in
+five sort that way. `tokenIsToken0` (word 2) is the flag; the hook's `quoteIsToken0()` is
+its complement. Hardcoding a direction bonds three-fifths of launches at block one and the
+rest never.
+
+**If you display a "migrated to Uniswap" badge, it is wrong.** It was on Uniswap from
+block one.
 
 ### The LP is locked, verifiably
 
-`ArgusFeeLocker` holds the position NFT and has **no owner, no `withdraw`, no `rescue`, no
-`sweep`, no `transferPosition`, no `setOwner`**, and no call path reaching
-`decreaseLiquidity` or `safeTransferFrom`. The principal cannot leave. Fees can:
-`collect()` is permissionless and takes only what the position has earned, paying the
-quote side to the treasury and the creator and burning the token side.
+The locker holds the position and has **no owner, no `withdraw`, no `rescue`, no `sweep`,
+no `transferPosition`, no `setOwner`**, and no path that withdraws principal. Fees can
+leave: `collect()` is permissionless and harvests only what the position has earned, then
+forwards it to the splitter (section 6). The one function that can move the position at all
+is `addLiquidity`, which is add-only and callable by the splitter alone.
+
+A codehash is **not** proof a launch's LP is locked, because anyone can clone an
+implementation and self-initialize it. `launches(token).locker` is the only authoritative
+answer.
 
 ---
 
-## 6. Token page URL
+## 6. Where the money goes
+
+**One stream, not two.** On the legacy line the tax and the pool's LP fees were separate
+revenues with separate destinations and separate mechanics. On the hooked line both arrive
+at the same per-launch splitter and are divided by the same allocation:
+
+- the **hook** `take`s the trading tax **straight to the splitter inside the swap frame**;
+- the **locker** harvests the pool's own 1% LP fees and forwards **both legs to the same
+  splitter**. Its `collect()` is permissionless, and unlike the v3 locker it holds no
+  `treasury`, no `treasuryBps` and no `creator`: it does not split anything, it forwards.
+
+There is no custody between transactions and no sweep to forget: on the v3 line an unsent
+`swapBack()` withheld creator fees in production, and that failure mode does not exist
+here.
+
+Getting it from the splitter to the destinations is a separate transaction, because paying
+out means swapping one side for the other and the PoolManager will not allow that inside a
+swap it is already running.
+
+```solidity
+function distribute() external returns (uint256 quoteUsdc6, uint256 tokenAmount18);
+```
+
+**Permissionless.** It runs a netting swap through the launch's own pool, then allocates
+whatever has arrived since the last run, from either source. It has **no caller bounty** on
+this line, unlike v3's `swapBack()`, which paid 0.5%.
+
+The split is fixed at launch, **four ways, summing to exactly 10000 bps** or the launch
+reverts `InvalidAllocation`. The splitter publishes each share:
+
+```solidity
+creatorBps()  burnBps()  dividendBps()  liquidityBps()   // the creator's four, sum 10000
+treasuryBps()                                            // 1000, taken before the split
+creator()  treasury()  poolId()  poolKey()
+swapBudgetRemainingPpm()  swapWindow()
+```
+
+**Treasury is 1000 bps (10%)**, a constructor immutable on the Portal with no setter, taken
+off the top of that whole stream before the creator's four shares. It is **ten times the
+legacy line's 1%**, and it now applies to the LP fees as well. Scope any figure you cache to
+the Portal it came from.
+
+`liquidityBps` is real and enforced by the contract. Our launch form currently pins it at
+zero and offers three sliders, so tokens launched through the site split three ways; a
+launch built against the contract directly must still send four shares that total 10000.
+
+**These are shares OF THE COLLECTED STREAM, not of a trade**, and displaying them the other
+way is misleading in a way that survives being arithmetically correct. A token with a 1%
+tax and `creatorBps = 10000` sends its creator the whole of that 1%. Rendering it as
+"Creator 1%" beside a "1%/1%" tax badge invites the reading that the creator gets one
+percent *of the tax*. Worse, a 1% tax split evenly between dividends and burn renders as
+"0.50%" twice, which reads as two small independent fees rather than as two halves. Show
+the proportion: **Creator 100%**, or **Dividends 50%, Burn 50%**. The rate belongs beside
+the split, not multiplied into it.
+
+### Payouts are pushed, and park on failure
+
+This is a **third** shape, and it is neither of the two the v3 line has:
+
+| line | creator's slice | how to read it |
+|---|---|---|
+| **hooked (v4)** | **pushed** by `distribute()`; parks on a failed send | watch `Distributed`, then `Claimed`; parked balances at `claimableQuote6` / `claimableToken18` |
+| legacy, newer | credited to `claimable(creatorWallet)` on the processor | read `claimable(creatorWallet)` |
+| legacy, older | sent straight to the wallet during `dispatch()` | watch `PayoutSent` |
+
+On the hooked line `claim()` takes **no arguments and pays `msg.sender` only**. It is
+park recovery, not the normal path. This inverts the v3 line's `claim(address)`, which is
+permissionless and pays its named account: **you cannot deliver a hooked-line creator's
+payout for them.**
+
+"Burn" means **sent to `0x000000000000000000000000000000000000dEaD`**. It does **not** call
+`burn()` and `totalSupply` does not change. Those tokens are out of circulation and still
+inside the supply, so a fully diluted market cap still prices every one of them. Do not
+subtract a burn figure from a market cap computed on `totalSupply`.
+
+---
+
+## 7. Rewards, and the gate that reverts a launch
+
+Holder rewards are configured **before** the launch, in a registry keyed by the creator's
+own address:
+
+```solidity
+// ArgusV4LaunchConfig at 0x9b7045a47a2884AFDC214B98828093D9611f744b
+enum RewardMode { NONE, QUOTE, IN_KIND }
+function setConfig(RewardConfig calldata cfg) external;              // caller writes their own
+function configFor(address creator) external view
+    returns (RewardMode mode, uint96 minimumShareBalance);
+```
+
+Three things will bite an integrator or a launch bot:
+
+1. **`dividendBps > 0` with no configured tracker reverts the launch** with
+   `DividendWithoutRewardTracker`. The Portal refuses rather than folding the share into
+   liquidity, so a launch advertising "30% to holders" that could reach nobody never gets
+   created. The remedy is one prior transaction to the registry.
+2. **The registry is not on the Portal.** The Portal holds no reference to it; the *token*
+   does. Reach it as `tokenImpl.launchConfig()`, or use the address above. Looking for a
+   getter on the Portal and not finding one is the expected outcome, not a missing feature.
+3. **This registry is not the older line's**, and the config **persists**. A creator
+   configured for an earlier launch is genuinely unconfigured here; a creator who launched
+   once with rewards and relaunches without them still has the old mode written.
+
+The token exposes `rewardMode()` and `rewardTracker()` once launched.
+
+---
+
+## 8. Prices and trades: v4 has no per-pool contract
+
+**A v4 pool is not a contract.** No address, no `slot0()`, no per-pool log source. It is a
+`bytes32` derived from the `PoolKey`, and all state lives in the PoolManager singleton.
+
+### PoolId
+
+```
+poolId = keccak256(abi.encode(currency0, currency1, fee, tickSpacing, hooks))
+```
+
+**The hook is part of the key.** Omitting it produces a different, empty pool id. Every
+Argus v4 launch uses `fee = 10000` (1%) and `tickSpacing = 200`, with the token and
+`0x3600…0000` as the two currencies in address order. Verified end to end:
+
+```
+currency0 0x3600000000000000000000000000000000000000
+currency1 0xA4824D1927ccC6B562a2d3BD5f7FBeC4ca045629
+fee       10000
+spacing   200
+hooks     0xe6D9817363fc91cD15Eb0e9CeeBa038913e12044
+->        0xf4cfc8be6d7840d5006c8b194991ac54f2824c41a944f2dedfc58d5cc228cbe4
+```
+
+which is exactly what `TokenCreated.poolId` and `hook.poolId()` return. Prefer reading
+either over rebuilding the key.
+
+### Price
+
+StateView `0xF3334192D15450CdD385c8B70e03f9A6bD9E673b`, by pool id:
+
+```solidity
+function getSlot0(bytes32 poolId) external view
+    returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee);
+function getLiquidity(bytes32 poolId) external view returns (uint128);
+```
+
+Its `poolManager()` returns the singleton, which is the check worth making once before you
+trust an address for this role.
+
+### Trades
+
+`Swap` is emitted by the **PoolManager singleton**, so the pool id in topic 1 is the only
+thing separating your token's trades from every other v4 trade on Arc. **Filtering by
+address alone returns the whole chain.**
+
+```solidity
+event Swap(
+    PoolId indexed id,
+    address indexed sender,
+    int128 amount0,
+    int128 amount1,
+    uint160 sqrtPriceX96,
+    uint128 liquidity,
+    int24 tick,
+    uint24 fee            // v3 does not have this word
+);
+```
+
+topic0 `0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f`.
+
+The data is **six words**: v3's five, plus `fee`. The amounts are declared `int128` but are
+**sign-extended across the full 32-byte word**, so a v3 decoder reads them correctly after
+truncating the data to five words. Confirmed against a real log, where `amount0` arrives as
+`0xffff…fe363c80` and the sixth word is `0x2710` (10000, the 1% tier).
+
+`sender` in topic 2 is the caller of the PoolManager, which is a router or the Portal, not
+a person. The v3 line's warning carries over unchanged: resolve `tx.from` per swap if you
+want real traders.
+
+---
+
+## 9. Token page URL
 
 ```
 https://<site>/token/<tokenAddress>
@@ -313,29 +645,57 @@ at `/arc-token/<tokenAddress>`.
 
 ---
 
-## 7. ABIs and key events
+## 10. ABIs and key events
 
-`argus-abi.json` carries the full ABIs. The events worth subscribing to:
+`argus-abi.json` carries the full ABIs. The events worth subscribing to on the hooked line:
 
 | Event | Emitted by | Use |
 |---|---|---|
-| `TokenCreated` | Portal | new launch; carries name, symbol, pool, socials |
+| `TokenCreated` | Portal | new launch; carries name, symbol, **poolId**, socials |
 | `CurveOpened` | Portal | the locked position: locker, positionId, tick range |
-| `PartsDeployed` | Portal | processor / tracker / locker addresses |
-| `DevBuy` | Portal | creator's in-launch buy (also a pool `Swap`) |
-| `Bonded` | Portal | the milestone flag latching |
-| `Swap` | Uniswap V3 pool | **all trading**; standard v3 event |
-| `TaxesReduced` | token | creator lowered the rate |
-| `OwnershipRenounced` | token | creator gave up `reduceTaxes` |
+| `PartsDeployed` | Portal | locker / hook / splitter addresses |
+| `FeeConfigured` | Portal | the permanent four-way split and treasury share |
+| `DevBuy` | Portal | creator's in-launch buy (also a PoolManager `Swap`) |
+| `Bonded` | **hook** | the milestone latching; `tick` is the crossing tick |
+| `TaxTaken` | hook | one fee taken, with currency and direction |
+| `SnipeTaxApplied` | hook | the opening tax charged on a trade |
+| `Swap` | **PoolManager singleton** | **all trading**; filter by pool id in topic 1 |
+| `Distributed` | splitter | one payout run |
+| `Claimed` | splitter | a parked balance withdrawn |
+| `Forwarded` | locker | harvested LP fees handed to the splitter |
 
-The token's read surface: `currentTaxes()`, `accumulatedTax()`, `mainPool()`,
-`graduated()`, `logo()`, `taxExpiry()`, plus standard ERC-20. `logo()` returns a bare
-`ipfs://CID` — resolve it through a gateway yourself; the contract deliberately does not
-bake one in.
+The token's read surface on this line: `logo()`, `rewardMode()`, `rewardTracker()`, plus
+standard ERC-20. `logo()` returns a bare `ipfs://CID`; resolve it through a gateway
+yourself, since the contract deliberately does not bake one in. **`currentTaxes()`,
+`accumulatedTax()`, `mainPool()`, `graduated()` and `taxExpiry()` are v3-only and revert
+here.**
+
+### Launching programmatically
+
+```solidity
+function launch(
+    V4HookedLaunchParams calldata p,
+    V4TokenMeta calldata meta,
+    bytes32 salt,
+    bytes32 hookSalt
+) external payable returns (address token);
+```
+
+Four arguments, not three, and `p` is **flat** with a four-way allocation rather than a
+nested `TaxConfig`. `hookSalt` has to be **mined** so the hook's address carries Uniswap's
+permission bits (`hookFlags()` is `0x2044`); `hookInitCodeHash(splitter, buyTaxBps,
+sellTaxBps)` on the Portal gives you the hash to grind against. A screen that sends the old
+shape here does not misprice a launch, it fails to encode one.
+
+`launch` is **payable**, and any value sent performs the creator's opening buy **inside the
+launch transaction**, which is what makes it unfront-runnable. On this Portal
+`devBuyMaxBps` is `10000`, which disables the supply cap entirely. What bounds the buy is
+`DEV_BUY_MAX_TICK_MOVE = 13863` ticks, **4.00x** of price travel. A creator who sends more
+than that allows is **partially filled and refunded**, not reverted.
 
 ---
 
-## 8. Arc-specific pitfalls, all measured
+## 11. Arc-specific pitfalls, all measured
 
 These cost real debugging time. They are properties of the chain, not of Argus.
 
@@ -370,14 +730,16 @@ trader on the dominant route pays roughly **2% all-in** — 1% router plus 1% po
 any token tax. The pool's own fee never appears as a `Transfer`; it stays in the pool. So
 any `Transfer` to a non-pool address during a swap is a router fee.
 
-**A sell tax is not measurable from the pool-side transfer.** The pool always receives
-exactly the stated amount, so comparing what the trader sent with what the pool received
-reports 0 bps at any tax rate. Read `currentTaxes()`.
-
 **Lifetime volume cannot be derived from `feeGrowthGlobal`.** The accumulator is exact —
 it agreed with a log walk to eight significant figures — but it only ever sees the **buy**
 leg, because a v3 pool takes its fee from the *input* token, and it assumes constant
 liquidity, which third-party mints break silently. Walk the logs.
+
+**A tax is not measurable from the swap amounts on either line.** On v3 the pool always
+receives exactly the stated amount, so comparing sent against received reports 0 bps at any
+rate. On v4 the hook's cut is a delta settled inside the swap, so the `Swap` log's amounts
+are already net of it and there is nothing to difference. Read the rates: `totalFeeBps()`
+on the hook, or `currentTaxes()` on a legacy token.
 
 ---
 
@@ -385,23 +747,32 @@ liquidity, which third-party mints break silently. Walk the logs.
 
 | | |
 |---|---|
+| **Bundle** | **`https://arguspad.io/argus-v4.json`** (ABIs + addresses, generated) |
+| **Example** | **`https://arguspad.io/argus-v4-example.mjs`** (runnable, read-only) |
 | Chain | Arc mainnet, **5042** |
 | RPC | `https://rpc.arc-scan.org` |
 | Explorer | `https://arc-scan.org` |
-| Portal (current) | `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C` |
-| Portal (first, still live) | `0x0F1C7Cb26D6cD36BD4189E41947658b39437587A` |
+| Portal (hooked v4, current) | `0xa36c443A797771Df82533B8B4A86F0AFfd970862` |
+| Portal (hooked v4, older) | `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` |
+| Portal (legacy v3) | `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C`, `0x0F1C7Cb26D6cD36BD4189E41947658b39437587A` |
+| Which line? | `LAUNCH_STRUCT_WORDS()` = `10` here, reverts on the rest |
 | Quote asset | USDC `0x3600000000000000000000000000000000000000` (6dp, also the gas token) |
 | Token decimals | 18 |
 | Supply | 1,000,000,000 per launch |
 | Pool fee tier | 10000 (1%), tick spacing 200 |
-| Opening valuation | $2,500 FDV |
-| Bond milestone | $45,000 FDV (current Portal) |
-| Creation event | `TokenCreated` on the Portal |
-| Trading event | `Swap` on the token's Uniswap V3 pool |
+| Tax | buy and sell independent, each ≤ 10%, not both zero, **never changeable** |
+| Taxed events | **trades only**; wallet-to-wallet transfers are free |
+| Protocol share | **1000 bps (10%)**, immutable, off tax **and** LP fees |
+| Revenue streams | one: tax and LP fees both land at the launch's splitter |
+| Allocation | four shares totalling exactly 10000 bps |
+| Creation event | `TokenCreated` on the Portal, topic0 `0x1d891723…` |
+| Trading event | `Swap` on PoolManager `0x8366a39C…`, **filter by pool id in topic 1** |
+| Price | StateView `0xF3334192…` `getSlot0(poolId)` |
+| PoolId | `keccak256(abi.encode(c0, c1, fee, spacing, hooks))`, hook included |
 | Enumerate tokens | `tokenCount()` / `allTokens(i)` on each Portal |
-| Is it ours? | `launches(token).creator != address(0)` on either Portal |
-| Bonded? | `launches(token).bonded` — a flag, not a migration |
-| Sell approval | **`value * (1 + sellTaxBps/10000)`**, see section 4 |
+| Is it ours? | `launches(token).creator != address(0)` on any of the four |
+| Bonded? | `hook.bonded()`, hook at `launches` word 4. **No `bond()` exists** |
+| Sell approval | **`value`.** The surcharge is v3-only, see section 4.2 |
 | Token page | `/token/<address>` |
 
 Questions: open an issue, or ask whoever handed you this document.

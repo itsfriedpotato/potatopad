@@ -3,20 +3,31 @@ import type {Metadata} from "next";
 export const metadata: Metadata = {
   title: "Docs",
   description:
-    "How Argus works: boarding, graduation, creator-set taxes, and dividends paid in USDC.",
+    "How Argus works: the pool from block one, buy and sell taxes taken by a Uniswap v4 hook, the bond milestone, and rewards paid in USDC.",
 };
 
 /// Static prose, so the whole page stays a server component. The only
 /// client-side behaviour here is the browser's own anchor scrolling, which
 /// needs no JavaScript from us.
+///
+/// 🔴 THIS PAGE DESCRIBES THE HOOKED LINE, Portal
+/// 0xa36c443A797771Df82533B8B4A86F0AFfd970862, which is where every new launch
+/// goes. Three older Portals are still live and still serving the tokens they
+/// launched, and they are DIFFERENT PRODUCTS rather than older builds of this
+/// one: they carry a transfer tax, a creator who can lower it, and a three-way
+/// split. A reader who arrived from one of those tokens' pages would otherwise
+/// read this page as a description of what they hold. Where a statement here is
+/// true only of the new line, it says so, and {Older} is the aside that says it.
 
 const CONTENTS = [
   {id: "what", label: "What Argus is"},
-  {id: "boarding", label: "Boarding, then graduated"},
-  {id: "tax", label: "Tax tokens"},
-  {id: "split", label: "Where the tax goes"},
-  {id: "dividends", label: "Dividends, paid in USDC"},
+  {id: "pool", label: "The pool, from block one"},
+  {id: "cost", label: "What a trade costs"},
+  {id: "bond", label: "Bonding"},
+  {id: "split", label: "Where the money goes"},
+  {id: "rewards", label: "Rewards, paid in USDC"},
   {id: "fixed", label: "Fixed at launch"},
+  {id: "integrate", label: "For integrators"},
 ] as const;
 
 function Section({
@@ -77,6 +88,24 @@ function Figure({src, alt, caption}: {src: string; alt: string; caption: string}
   );
 }
 
+/// A short aside for a statement that is true of the older Portals and not of
+/// this one, or the other way round.
+///
+/// A LEFT RULE RATHER THAN A TINTED BOX, because a box reads as a warning and
+/// none of these is one. They are scope notes: one product name covers four
+/// Portals, and a reader holding a token from an older one needs to know which
+/// paragraphs are about their token.
+function Older({children}: {children: React.ReactNode}) {
+  return (
+    <aside className="my-5 border-l-2 border-gold-lo/40 pl-5 text-[14.5px] leading-[1.65] text-muted">
+      <span className="font-sans text-[10.5px] font-semibold uppercase tracking-[0.14em] text-gold">
+        On older launches
+      </span>
+      <div className="mt-1.5">{children}</div>
+    </aside>
+  );
+}
+
 export default function DocsPage() {
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10 pt-12">
@@ -114,172 +143,192 @@ export default function DocsPage() {
         <div className="mt-14 pb-4">
           <Section id="what" kicker="One" title="What Argus is">
             <p>
-              Argus is a launchpad on Arc. You create a token, it opens on a bonding curve,
-              and when that curve fills the token graduates into a Uniswap v3 market with a
-              full-range position minted from the USDC collected on the way up. There is no
-              listing to apply for and no vote to win. Every idea gets a seat.
+              Argus is a launchpad on Arc. You create a token, it opens as a Uniswap market in
+              the same transaction, and it trades from that block onwards. There is no listing
+              to apply for and no vote to win. Every idea gets a seat.
             </p>
             <p>
               Every number on this site is in USDC, because on Arc the gas token itself is USDC.
-              You pay gas in it, you buy in it, and you are paid dividends in it. There is no
+              You pay gas in it, you buy in it, and you are paid rewards in it. There is no
               wrapped asset to think about and nothing to convert on arrival.
             </p>
+            <p>
+              New launches open on Uniswap v4, and the tax that pays creators, burns and holders
+              is taken by a hook attached to the pool. That one change decides most of what the
+              rest of this page says, so it is worth stating up front: the tax applies to{" "}
+              <span className="text-gold">trades</span>, and only to trades. Sending the token
+              from one wallet to another is untaxed, because the token itself does not know what
+              a tax is.
+            </p>
+            <Older>
+              Three earlier Portals are still live and still serving the tokens they launched.
+              Those tokens carry the tax inside the token contract, where it applies to every
+              transfer, and their creator can lower the rate afterwards. Nothing about them
+              changed when the new line shipped, and nothing can: each Portal is immutable, so a
+              token keeps whatever it launched with. This page describes the new line unless a
+              note like this one says otherwise.
+            </Older>
             <Figure
               src="/docs/board.jpg"
-              alt="The Argus board, showing two launched tokens as cards with market cap, price and tax."
-              caption="The board. Each card carries the market cap, the price, and the buy and sell tax a trade actually pays right now - not the rate the creator set at launch, which can since have been lowered or expired."
+              alt="The Argus board, showing launched tokens as cards with market cap, price and tax."
+              caption="The board. Each card carries the market cap, the price, and the buy and sell tax a trade actually pays right now, read from the chain rather than from anything we stored."
             />
           </Section>
 
-          <Section id="boarding" kicker="Two" title="Boarding, then graduated">
+          <Section id="pool" kicker="Two" title="The pool, from block one">
             <p>
-              A token still on its curve is <span className="text-gold">BOARDING</span>. The
-              percentage on the gold bar is how much of the curve has been filled, and every buy
-              moves it up. Price rises along the curve as seats are taken, and it is the same
-              curve for everyone, with no private allocation ahead of it.
+              There is no curve to fill and no migration to wait for. At launch the whole supply
+              is minted into a single Uniswap position placed entirely above the opening price,
+              and that position is handed to a locker in the same transaction. Nothing is held
+              back, nothing is sold to us, and there is no second pool waiting to be seeded
+              later.
             </p>
             <p>
-              At 100 percent the curve closes for good. The collected USDC and the remaining
-              supply are placed as a full-range Uniswap v3 position, and the token is{" "}
-              <span className="text-gold">GRADUATED</span>. From then on it trades as an ordinary
-              v3 market that any router or terminal can reach. Graduation is one-way; nothing
-              returns to the curve.
+              Because the position sits above the opening price, it holds only tokens at the
+              start. Buying takes tokens out of it and leaves USDC behind, which is what moves
+              the price up. That is the whole pricing mechanism. It is an ordinary Uniswap
+              market from the first block, so the price you see is the pool&rsquo;s own price and
+              anyone can trade it from anywhere.
             </p>
             <p>
-              While a token is boarding, transfers to or from its own market are refused, and only
-              wallet-to-wallet transfers go through. That is deliberate. Nobody gets to open that
-              market and sell into buyers who think they are early.
+              The position is locked permanently. The locker has no owner, no withdraw and no
+              rescue, and no path that reaches Uniswap&rsquo;s decrease-liquidity call. The
+              principal cannot leave. Fees the position earns can: harvesting them is
+              permissionless, it takes only what the position has already earned, and on this
+              line it hands both sides straight to the same place the trading tax goes. So the
+              pool&rsquo;s own 1 percent fee and the creator&rsquo;s tax are one stream, split
+              the same way, which is the section below.
             </p>
             <p>
-              The limit of that is worth stating plainly. A pool at some other fee tier cannot be
-              blocked, because a pool is only an address and nothing on-chain marks it as one. The
-              canonical market is the one graduation seeds and the one every router and aggregator
-              reaches, so it is the case that matters, but this is narrower than a promise that no
-              market at all can exist before graduation.
+              A creator can make the first buy inside the launch transaction. It happens in the
+              same transaction that creates the pool, which is what makes it impossible to front
+              run: there is no block in which the pool exists and the creator&rsquo;s buy does
+              not. On this line there is no cap on how much of the supply that buy can take.
+              What bounds it is price. The buy stops at four times the opening price, and a
+              creator who sends more than that allows is filled up to the limit and refunded the
+              difference rather than having the whole launch reverted.
             </p>
             <Figure
               src="/docs/token-page.jpg"
-              alt="The ARGUS token page: a market cap chart with 6H, 1D and 7D ranges, price, liquidity and burned supply, and the trade panel."
-              caption="A graduated token. The chart is not a feed from an indexer - it is replayed from the pool's own swap events, so every point is a price that really printed. The ranges stop at 7D because each day of window costs another walk over the chain's logs."
+              alt="A token page: a market cap chart with 6H, 1D and 7D ranges, price, liquidity and burned supply, and the trade panel."
+              caption="A token page. The chart is not a feed from an indexer, it is replayed from the pool's own swap events, so every point is a price that really printed. The ranges stop at 7D because each day of window costs another walk over the chain's logs."
             />
           </Section>
 
-          <Section id="tax" kicker="Three" title="Tax tokens">
+          <Section id="cost" kicker="Three" title="What a trade costs">
             <p>
-              A creator can launch a plain token, or a tax token. On a tax token the creator sets
-              two rates at launch, a buy tax and a sell tax, each anywhere from 0 to 10 percent,
-              and at least one of them above zero. The rates are written into the token when it is
-              created and are shown on the token wherever it appears.
+              A creator sets two rates at launch, a buy tax and a sell tax, and they are
+              independent. The launch form takes each one from 1 to 10 percent. The contract
+              itself will accept zero on one side and refuses only the case where both are zero,
+              so a token that taxes buying and not selling is possible even though the form does
+              not currently offer it.
             </p>
             <p>
-              Before graduation the tax is taken in USDC at the moment of the trade, because the
-              curve is already handling USDC and there is nothing to convert. After graduation the
-              tax is taken in the token itself and accumulates inside the token contract until it
-              is converted to USDC. That conversion is its own transaction, and anyone can send
-              it: Uniswap v3 will not let a token swap through its own pool in the middle of a
-              trade, so the two steps have to be separate. Argus runs a bot that sends it, and
-              whoever sends it keeps a small share of the proceeds, so it happens with or without
-              us. The destination is identical either way. It simply arrives in one more step.
+              The tax is taken by a hook bound to the pool, inside the swap. This is the change
+              worth understanding, because it moves what gets taxed. A transfer tax lives in the
+              token and charges every movement of it. A hook lives at the pool and charges the
+              trade. So on this line, sending the token to a friend, to a cold wallet or to a
+              multisig costs nothing beyond gas.
             </p>
-            {/* A-2, disclosed rather than fixed, and this is the paragraph it
-                belongs to because the one above has already introduced the
-                conversion as a separate transaction anyone can send.
-
-                THE FLOOR IS REAL AND IT DOES NOT COVER THIS, which is the only
-                part a reader could get wrong on their own.
-                `ArgusTaxToken._sellAccumulated` reads `slot0()` once, derives
-                `expectedUsdc6` from that same read, and requires the fill to be
-                at least 85% of it. A sell that moved the price first lowers the
-                expectation by the same proportion it lowered the fill, so the
-                check passes and the creator is simply paid less. A bound
-                referenced to spot cannot see a move in spot.
-
-                NO PERCENTAGES HERE ON PURPOSE, and the reason is provenance
-                rather than mechanism. The audit's table (0.2% of token depth
-                sold costs the creator 0.29%, 1% costs 1.41%, 4% costs 5.42%,
-                12% costs 14.58%) was measured on the v4 splitter's netting
-                swap, with a hand-placed pot at a zero tax rate so that spot was
-                the only variable. That is a different conversion from this one.
-                The shape carries over; the figures were not measured here, so
-                they are not quoted here.
-
-                AND AN EARLIER 35% FIGURE FOR THIS IS WRONG. It was taken at a
-                5% tax rate, where the attacker's own displacing trade is taxed
-                and arrives as fresh revenue before the conversion. The tell is
-                that at that setting a large dump also INCREASED the creator's
-                payout, by 142%, which is not a coherent attack. Do not
-                reintroduce it. */}
             <p>
-              One thing worth knowing about that step. The conversion sells at whatever the price
-              is in the block it lands in, so a large sell arriving just before it makes it yield
-              less, roughly in proportion to how far that sell pushed the price down. The fill has
-              a floor under it, but the floor is measured against the price at that moment, so it
-              bounds what the conversion itself moves and not a move that happened first. Size is
-              what keeps this small: the conversion fires as soon as the accumulated tax is worth
-              ten dollars, and it sells in slices sized against the pool, so anyone timing a sell
-              against one is paying trading fees and price impact of their own to shave a pot that
-              small.
+              It is not a preference. A transfer tax cannot be made to work on Uniswap v4 at
+              all: v4 settles balances as internal claims rather than as ERC-20 transfers, so a
+              trade can happen without the token&rsquo;s own transfer code ever running. A tax
+              written there would not fire on the trades it exists to charge. The hook is where
+              the fee has to live for it to be charged at all.
             </p>
-            {/* F-2, the multi-block form of the paragraph above, disclosed on the
-                round's own recommendation rather than fixed. Its wording is
-                deliberate on two points. It says "holds it" rather than
-                "repeats it", because the whole finding is that the attacker
-                pays the round trip ONCE and collects the adverse fill on every
-                conversion while the displacement stands - a per-conversion
-                bound therefore limits the rate and not the total, which was
-                measured three separate ways and confirmed independently in a
-                sibling codebase. And it does not promise the market will close
-                the gap: that defence was measured on live Arc and is absent,
-                0.29 bps of depth per block on the busiest pool against the 5
-                the bound would need, and 0 on a pool 87 minutes old, which is
-                exactly what a launch is. What is true, and is what the
-                paragraph rests on, is that the attacker finances the
-                displacement for as long as he holds it. */}
             <p>
-              The same thing can be done for longer. Someone willing to push the price and hold it
-              there can let several conversions run at the price he chose, and he pays to move it
-              once rather than once per conversion. Nothing in the contract caps what that adds up
-              to, and we would rather say so than imply a limit that is not there. What it costs
-              him is the part worth knowing: he funds the displacement for every block it stands,
-              he pays trading fees both times, and anyone can trade against him the whole while.
-              It is an expense he carries against a pot that converts at ten dollars.
+              On top of the creator&rsquo;s tax the pool takes its own 1 percent fee, the same
+              as it would on any other Uniswap market at this tier. Those two are what the token
+              decides. Whatever router or aggregator you arrive through may charge its own fee
+              as well, and most routers on Arc take roughly another 1 percent, which nothing on
+              this site controls or receives.
             </p>
-            <Figure
-              src="/docs/create-basics.jpg"
-              alt="The launch form: name, ticker, optional website, X and Telegram, and a token image drop zone."
-              caption="Launching, step one. The image is written into the token itself at launch, which is why the form says it cannot be changed afterwards - there is no owner who could change it."
-            />
-            <Figure
-              src="/docs/create-tax.jpg"
-              alt="The launch form's tax section: buy and sell tax sliders, and an allocation split between creator funds, buyback and burn, and dividends."
-              caption="Step two, and the only screen where these numbers are ever decided. Buy and sell tax are set here and can afterwards only be lowered, never raised. The allocation splits whatever the tax collects, and it has to reach 100% before the launch will go."
-            />
+            <p>
+              For the first three seconds after a launch there is an additional tax on top, and
+              it falls away fast: 99 percent in the first second, 6.18 percent in the second,
+              0.19 percent in the third, then nothing at all. Arc mines about two blocks a
+              second, so in practice that is a wall for roughly the first two blocks and a
+              formality after that. It exists to make the launch block worthless to a bot
+              watching for new pools. It goes to the protocol treasury rather than to the
+              creator or to holders, and the creator&rsquo;s own opening buy is exempt from it.
+            </p>
           </Section>
 
-          <Section id="split" kicker="Four" title="Where the tax goes">
+          <Section id="bond" kicker="Four" title="Bonding">
             <p>
-              At launch the creator also fixes how the tax is divided. The three shares must add
-              up to exactly 100 percent, and the split is public from the first block.
+              Every launch records one price on chain, fixed at launch and never written again.
+              It is the bond milestone. When the market price first reaches it, the token is{" "}
+              <span className="text-gold">bonded</span>.
             </p>
-            {/* THE SAME THREE WORDS THE LAUNCH FORM USES, and that is the whole
-                reason they changed. These read "The captain's share", "Ballast"
-                and "Rations" - nautical names from The Argus, which this product
-                is no longer called. The cost was not that they were whimsical:
-                a creator setting the split sees "Creator Funds Wallet",
-                "Buyback and Burn" and "Dividends" on the form, so the docs were
-                teaching three names for three things the product calls
-                something else, and a reader had to work out the mapping before
-                they could follow either one. */}
+            <p>
+              Nothing happens to the money. Bonding moves no funds, opens no second pool,
+              migrates nothing and changes no rate. The position was locked at launch and stays
+              exactly where it was, and the pool keeps liquidity above the bond price on
+              purpose, so a bonded token trades exactly as it did the block before. It is a
+              milestone, and treating it as a graduation to somewhere else is the most common
+              way to read it wrongly.
+            </p>
+            <p>
+              What is worth knowing is how it gets recorded. The hook checks the price at the
+              end of every swap it handles, and the moment a swap carries the price across the
+              milestone the flag is written in that same transaction. Not the next block, not
+              when somebody notices. The same transaction as the trade that did it.
+            </p>
+            <p>
+              So nobody has to crank it and nobody can miss it. There is no button, no bot and
+              no function for anyone to call, because there is nothing to call. The price cannot
+              move without the check running immediately afterwards, and a crossing that opens
+              and closes inside a single block is caught the same as any other. On the older
+              Portals this was a separate transaction somebody had to send, which meant a token
+              could sit visibly past its milestone with the flag still unset. That gap is gone
+              here, and it is gone by construction rather than by anyone watching.
+            </p>
+            <p>
+              It also cannot be undone. The flag is written once, and there is no code anywhere
+              that clears it, no owner to clear it, and no upgrade path to add one. A token that
+              has bonded has bonded permanently, whatever the price does afterwards.
+            </p>
+            <p>
+              The one caveat worth stating. The check does nothing until the milestone has been
+              written into the hook, and that write happens inside the launch transaction
+              itself, so on any token this Portal launched there is no window in which a trade
+              could slip past unrecorded. That is a property of how the launch is ordered rather
+              than a promise about some other pool that somebody else pointed at the same hook.
+            </p>
+          </Section>
+
+          <Section id="split" kicker="Five" title="Where the money goes">
+            <p>
+              At launch the creator also fixes how the money is divided, and the split is public
+              from the first block. The contract carries four destinations and they must add up
+              to exactly 100 percent or the launch is refused. The same split applies to the
+              trading tax and to the pool&rsquo;s own 1 percent fee, because on this line both
+              arrive at the same contract.
+            </p>
+            {/* THE SAME WORDS THE LAUNCH FORM USES, and that is the whole reason
+                they are what they are. A creator setting the split sees
+                "Creator Funds Wallet", "Buyback and Burn" and "Dividends" on the
+                form, so docs that taught different names would make a reader work
+                out the mapping before they could follow either one.
+
+                THE FOURTH IS DESCRIBED AND NOT PRESENTED AS A SLIDER, because
+                that is the honest shape of it. `app/create/page.tsx` supports
+                `liquidity` end to end and pins it at 0 in DEFAULT_ALLOC, held
+                back so it ships as a feature rather than appearing as a fourth
+                slider nobody announced. The CONTRACT still requires four shares
+                summing to 100%, which is what anyone launching against the
+                contract directly will meet, so the page states it rather than
+                implying the split is three-way. */}
             <dl className="my-6 space-y-5 border-l border-gold-lo/40 pl-6">
               <div>
                 <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
                   Creator funds
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
-                  USDC, held for a creator funds wallet named at launch and collected from the
-                  token&rsquo;s page whenever the creator wants it. Art, hosting, marketing,
-                  whatever the creator said it was for. The wallet address is set once and cannot
-                  be changed afterwards, so the money can only ever go there.
+                  USDC, for a creator funds wallet named at launch. Art, hosting, marketing,
+                  whatever the creator said it was for. The wallet address is set once and
+                  cannot be changed afterwards, so the money can only ever go there.
                 </dd>
               </div>
               <div>
@@ -287,9 +336,9 @@ export default function DocsPage() {
                   Buyback and burn
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
-                  USDC spent buying the token back and burning what it buys. Supply goes down and
-                  never comes back, and the buying happens in the open market where anyone can see
-                  it.
+                  Spent buying the token back and burning what it buys. Supply goes down and
+                  never comes back, and the buying happens in the open market where anyone can
+                  see it.
                 </dd>
               </div>
               <div>
@@ -297,56 +346,259 @@ export default function DocsPage() {
                   Dividends
                 </dt>
                 <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
-                  USDC paid out to holders, in proportion to what they hold. This is the share the
+                  Paid out to holders in proportion to what they hold. This is the share the
                   next section is about.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
+                  Liquidity
+                </dt>
+                <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
+                  Added back to the locked position, deepening the market the token trades in.
+                  The contract has carried this since the line launched. The form does not offer
+                  it yet and sends it as zero, so every token launched through this site so far
+                  splits three ways. It is written here because the contract, not the form, is
+                  what a token is bound by.
                 </dd>
               </div>
             </dl>
             <p>
-              Argus takes a small protocol fee out of the collected tax before that three-way
-              split. We do not take a cut of the curve, and we hold no keys over the token once it
-              is launched.
+              Argus takes 10 percent off the top before that split, and it is worth saying
+              plainly because it is ten times what the older line took. It is fixed in the
+              contract at deployment with no function to change it, so it is the same 10 percent
+              on every token this Portal launches, and it cannot be raised on a token later.
+            </p>
+            <p>
+              The tax reaches the split contract on every trade, inside the trade, with nothing
+              to collect and nothing to remember to run. Getting it from there to the
+              destinations is a separate transaction, because paying out means selling one side
+              for the other, and a pool will not let that happen in the middle of a swap it is
+              already running. That transaction is permissionless: Argus sends it, anyone else
+              can send it, and the money goes to the same places either way.
+            </p>
+            {/* PORTED FROM THE v3 PAGE'S A-2 DISCLOSURE, and it is still here
+                because the exposure did not leave with the transfer tax.
+                `ArgusV4HookedSplitter.distribute()` still runs a netting swap
+                through this launch's own pool, so it still fills at the price it
+                finds, and `distribute()` is permissionless so anyone can choose
+                the block it lands in.
+
+                THE PROVENANCE ARGUMENT HAS INVERTED SINCE THE v3 PAGE, and that
+                is worth recording so it is not re-derived backwards. That page
+                withheld the audit's table (0.2% of token depth sold costs the
+                creator 0.29%, 1% costs 1.41%, 4% costs 5.42%, 12% costs 14.58%)
+                BECAUSE the table was measured on the v4 splitter's netting swap
+                and the v3 page was describing a different conversion. On this
+                line it IS that conversion, so the figures are on-topic for the
+                first time. They are still not quoted, for a narrower reason:
+                they were measured with a hand-placed pot at a ZERO tax rate so
+                that spot was the only variable, which is not the configuration
+                any live launch runs in. Quoting them would put four decimals of
+                false precision on a shape this paragraph already conveys. If a
+                later round measures them against a live launch, quote those. */}
+            <p>
+              One thing worth knowing about that step. It sells at whatever the price is in the
+              block it lands in, so a large sell arriving just before it makes it yield less,
+              roughly in proportion to how far that sell pushed the price down. There is a floor
+              under the fill, but the floor is measured against the price at that moment, so it
+              bounds what the payout itself moves and not a move that happened first. Size is
+              what keeps this small: the swap is capped as a fraction of the pool&rsquo;s own
+              depth and budgeted per block, so anyone timing a sell against one is paying
+              trading fees and price impact of their own to shave a small pot.
+            </p>
+            {/* F-2, the multi-block form of the paragraph above, disclosed on the
+                audit round's own recommendation rather than fixed. Its wording is
+                deliberate on two points. It says "holds it" rather than "repeats
+                it", because the whole finding is that the attacker pays the round
+                trip ONCE and collects the adverse fill on every payout while the
+                displacement stands - a per-payout bound therefore limits the rate
+                and not the total. And it does not promise the market will close
+                the gap: that defence was measured on live Arc and is absent, 0.29
+                bps of depth per block on the busiest pool against the 5 the bound
+                would need, and 0 on a pool 87 minutes old, which is exactly what a
+                launch is. What is true, and is what the paragraph rests on, is
+                that the attacker finances the displacement for as long as he
+                holds it. */}
+            <p>
+              The same thing can be done for longer. Someone willing to push the price and hold
+              it there can let several payouts run at the price he chose, and he pays to move it
+              once rather than once per payout. Nothing in the contract caps what that adds up
+              to, and we would rather say so than imply a limit that is not there. What it costs
+              him is the part worth knowing: he funds the displacement for every block it
+              stands, he pays trading fees both times, and anyone can trade against him the
+              whole while.
+            </p>
+            <Figure
+              src="/docs/create-basics.jpg"
+              alt="The launch form: name, ticker, optional website, X and Telegram, and a token image drop zone."
+              caption="Launching, step one. The image is written into the token itself at launch, which is why the form says it cannot be changed afterwards. There is no owner who could change it."
+            />
+            <Figure
+              src="/docs/create-tax.jpg"
+              alt="The launch form's tax section: buy and sell tax sliders, and an allocation split between creator funds, buyback and burn, and dividends."
+              caption="Step two, and the only screen where these numbers are ever decided. The buy and sell sliders move independently, and on this line neither rate can be changed after the launch, in either direction. The allocation has to reach 100% before the launch will go."
+            />
+          </Section>
+
+          <Section id="rewards" kicker="Six" title="Rewards, paid in USDC">
+            <p>
+              If a creator allocates a share to dividends, holders are paid in proportion to
+              their balance at the time each distribution lands. You earn only from
+              distributions that happen while you are holding. Nothing is retroactive, so buying
+              today does not pay you for last week, and selling stops the accrual at the moment
+              you sell.
+            </p>
+            <p>
+              Holding is enough. There is no staking, no opt-in, no lockup and nothing to sign.
+              The payout is pushed to you when a distribution runs. If a push cannot be
+              delivered, to a contract that refuses the transfer for instance, that share is
+              parked rather than lost, and the address it belongs to can withdraw it whenever it
+              likes. A parked balance is claimable only by its own owner, so nobody can redirect
+              somebody else&rsquo;s.
+            </p>
+            <p>
+              A few addresses hold no share by design: the pool, the split contract and the burn
+              address, since paying them would only pay the system back into itself. Balances
+              under a small dust minimum, also set at launch, are excluded too, because a
+              distribution worth less than the gas to move it is not a payment.
+            </p>
+            <p>
+              Creators should know about one gate before they reach the launch form. Rewards are
+              configured in a separate registry, in a transaction of your own, before the launch
+              that uses it. If you allocate a share to dividends without having done that, the
+              launch is refused outright rather than going through with a dividend share that
+              could reach nobody. The site sends that transaction for you when you set a
+              dividend share above zero. Two details catch people out. The registry the new line
+              reads is not the one the older line read, so a creator who configured rewards for
+              an earlier launch is genuinely unconfigured here and has to do it again. And the
+              setting persists once written, so a creator launching a second time with no
+              dividend share should clear it rather than assume it lapsed.
             </p>
           </Section>
 
-          <Section id="dividends" kicker="Five" title="Dividends, paid in USDC">
+          <Section id="fixed" kicker="Seven" title="Fixed at launch">
             <p>
-              Dividends are paid in USDC, in proportion to your balance at the time each
-              distribution lands. You earn only from distributions that happen while you are
-              holding. Nothing is retroactive, so buying today does not pay you for last week, and
-              selling stops the accrual at the moment you sell.
+              Everything above is chosen once, at launch, and then it is settled. On this line
+              the creator keeps no switches at all. The hook that holds the tax rates has no
+              owner and no function to change them, so the rates a token launches with are the
+              rates it has for as long as it exists. They cannot be raised, and unlike on the
+              older line they cannot be lowered either.
+            </p>
+            <Older>
+              Tokens from the three earlier Portals do have an owner who can lower the tax, and
+              who can renounce even that. Those two switches are the only ones that ever existed
+              there, and taxes could only ever move down.
+            </Older>
+            <p>
+              There is no pause switch, so trading cannot be halted. There is no blacklist, so
+              no wallet can be frozen or singled out. There is no mint function, so the supply
+              you see is the supply. The contracts are not upgradeable, so there is no proxy
+              standing by to swap the rules out later. The Portal itself has no owner, which is
+              also why nothing already launched can ever be patched: a fix ships as a new
+              Portal, and the tokens already out there keep exactly what they have.
             </p>
             <p>
-              Holding is enough. There is no staking, no opt-in, no lockup, and nothing to sign.
-              That works because the claim function is permissionless: anyone at all can call it
-              on your behalf and pay the gas, and the USDC still goes to you and only to you.
-              Argus runs a bot that does this for every holder as soon as what they are owed is
-              worth more than the gas to send it, which is why the money simply appears. If that
-              bot ever stops, nothing is lost. Your balance keeps accruing on-chain, and you, or
-              anyone feeling generous, can claim it later.
-            </p>
-            <p>
-              A few addresses hold no share by design: the pool, the token contract, the tax
-              contracts, and the burn address, since paying them would only pay the system back
-              into itself. Balances under a small dust minimum, also set at launch, are excluded
-              too, because a distribution worth less than the gas to move it is not a payment.
+              This is unaudited software holding real money. It has been reviewed hard,
+              including adversarially, and it is still unaudited. Nothing on this page is a
+              claim that any token launched here is worth anything.
             </p>
           </Section>
 
-          <Section id="fixed" kicker="Six" title="Fixed at launch">
+          {/* THE FILE IS THE POINT OF THIS SECTION, not the prose. A terminal or
+              an indexer wants machine-readable input, and everything above is
+              the wrong shape for that.
+
+              `argus-v4.json` is GENERATED from the compiled artifacts by
+              `contracts-ark/tools/abi-bundle.mjs`, whose `--verify` pass re-reads
+              every address FROM THE PORTAL and checks each artifact's bytecode
+              against `eth_getCode`. So the ABI in it is provably the deployed
+              build rather than a transcription that has since drifted. Regenerate
+              it with that tool; do not hand-edit the JSON. */}
+          <Section id="integrate" kicker="Eight" title="For integrators">
             <p>
-              Everything above is chosen once, at launch, and then it is settled. The creator
-              keeps two switches and no others. They can lower the taxes, which only ever
-              move down. And they can renounce, which sets the owner to the zero address
-              and takes even that away. There is no third thing, and neither can be undone.
+              If you are indexing Argus rather than trading on it, take the file rather than
+              this page. It carries the ABIs, every live address, the older Portals, and the
+              handful of decoding rules that are easy to get wrong.
             </p>
+
+            {/* 🔴 THE CURRENT PORTAL, ON THE PAGE RATHER THAN ONLY IN THE FILE.
+                It was named in this file's own header comment and nowhere a reader
+                could see it, so somebody arriving to integrate had to download a
+                JSON bundle to learn the one address the rest of the page is about.
+                Four addresses is the whole of what most integrators need to start;
+                the file is for the rest. */}
+            <div className="my-6 rounded border border-line bg-nav/40 p-4">
+              <p className="mb-3 font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
+                Start from these
+              </p>
+              <dl className="space-y-2.5 text-[13px]">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <dt className="w-[104px] shrink-0 text-muted">Portal</dt>
+                  <dd className="break-all font-mono text-bone">
+                    0xa36c443A797771Df82533B8B4A86F0AFfd970862
+                  </dd>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <dt className="w-[104px] shrink-0 text-muted">PoolManager</dt>
+                  <dd className="break-all font-mono text-bone">
+                    0x8366a39CC670B4001A1121B8F6A443A643e40951
+                  </dd>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <dt className="w-[104px] shrink-0 text-muted">StateView</dt>
+                  <dd className="break-all font-mono text-bone">
+                    0xF3334192D15450CdD385c8B70e03f9A6bD9E673b
+                  </dd>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <dt className="w-[104px] shrink-0 text-muted">Quote / gas</dt>
+                  <dd className="break-all font-mono text-bone">
+                    0x3600000000000000000000000000000000000000
+                  </dd>
+                </div>
+              </dl>
+              <p className="mt-3.5 text-[13px] leading-relaxed text-muted">
+                Arc mainnet, chain 5042. Every new launch goes through that Portal. Ask it{" "}
+                <code className="font-mono text-[12px] text-bone">LAUNCH_STRUCT_WORDS()</code>{" "}
+                before decoding a launch record: it answers 10 here and reverts on the older
+                Portals, and a nine-word decoder reads a ten-word record without complaining
+                while silently dropping the bond tick.
+              </p>
+            </div>
+            <dl className="my-6 space-y-5 border-l border-gold-lo/40 pl-6">
+              <div>
+                <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
+                  <a href="/argus-v4.json" className="text-gold hover:text-gold-hi hover:underline">
+                    argus-v4.json
+                  </a>
+                </dt>
+                <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
+                  ABIs and addresses, generated from the compiled contracts rather than written
+                  by hand. Every address in it is re-read from the Portal and every ABI is
+                  checked against the deployed bytecode before it ships.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
+                  <a href="/argus-v4-example.mjs" className="text-gold hover:text-gold-hi hover:underline">
+                    argus-v4-example.mjs
+                  </a>
+                </dt>
+                <dd className="mt-1.5 text-[15.5px] leading-[1.65]">
+                  A runnable read-only script: it reads a launch record, prices the token, and
+                  works out whether it has bonded. Four commented traps in it are the ones that
+                  fail silently rather than throwing.
+                </dd>
+              </div>
+            </dl>
             <p>
-              Taxes can only ever go down, never up. They do not expire on their own either, so the
-              rates a token launches with are the rates it keeps until a creator lowers them. There
-              is no pause switch, so trading cannot be halted. There is no blacklist, so no wallet
-              can be frozen or singled out. There is no mint function, so the supply you see is the
-              supply. The contracts are not upgradeable, so there is no proxy standing by to swap
-              the rules out later.
+              The one worth repeating here. Ask the Portal{" "}
+              <code className="text-gold">LAUNCH_STRUCT_WORDS()</code> before you decode a
+              launch record. The current line returns ten words, the older hooked Portal returns
+              nine, and the two oldest return ten of different types in a different order. A
+              nine-field decode of a ten-word answer does not fail, it succeeds and quietly
+              drops the last field, which is the bond milestone.
             </p>
           </Section>
 
