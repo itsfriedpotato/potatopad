@@ -21,6 +21,7 @@ import {ArgusV4HookedLocker} from "./ArgusV4HookedLocker.sol";
 import {ArgusV4HookedSplitter, SplitterConfig} from "./ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "./ArgusV4TaxHook.sol";
 import {ArgusUnits} from "./libraries/ArgusUnits.sol";
+import {ArgusV4DevBuy} from "./libraries/ArgusV4DevBuy.sol";
 import {TickMath} from "./libraries/TickMath.sol";
 import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 
@@ -659,7 +660,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // It still cannot precede {_mintCurve} - until the mint lands the pool
         // has no liquidity to trade against - and it must precede {_record},
         // which is what publishes the launch.
-        if (msg.value != 0) _devBuy(b);
+        if (msg.value != 0) ArgusV4DevBuy.devBuy(b.token, b.hook, b.supply, poolManager, devBuyMaxBps);
 
         // CHECK 3 OF 3. The launch must end holding at least what it started
         // with. Reached after the refund, so the creator's own fallback has
@@ -687,7 +688,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // and whose {LaunchGriefed} was reachable by nobody. The address is
         // deterministic and readable, so the condition is checked where it can be
         // named, before anything is deployed.
-        if (_predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();
+        if (predictSplitter(msg.sender, salt).code.length != 0) revert LaunchGriefed();
 
         // 1. SPLITTER, deterministic, salted off the TOKEN salt. See H-2.
         b.splitter = Clones.cloneDeterministic(splitterImpl, _splitterSalt(msg.sender, salt));
@@ -1012,57 +1013,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      chain: the quote it actually lost must equal what the callback said
     ///      it spent, and the tokens handed over are counted from a balance
     ///      delta rather than read off a delta struct.
-    function _devBuy(Built memory b) internal {
-        // 18dp, the finer of Arc's two views onto one balance, so a sub-1e12
-        // movement the ERC-20 view cannot represent is still visible here.
-        uint256 nativeBefore = address(this).balance;
-        uint256 tokenBefore = IERC20(b.token).balanceOf(address(this));
-
-        // FLOORED TO THE ERC-20 GRID, and the remainder is refunded with
-        // everything else. The pool trades the 6dp view, which cannot represent
-        // anything below 1e12 - so wei under that grid cannot be spent, and
-        // pretending otherwise would leave dust this Portal has no function to
-        // move.
-        uint256 offered6 = ArgusUnits.toUsdc6(msg.value);
-        if (offered6 == 0) revert QuoteConsumed();
-
-        bytes memory ret = poolManager.unlock(abi.encode(b.token, b.hook, offered6));
-        uint256 reportedSpend6 = abi.decode(ret, (uint256));
-
-        // CHECK 1 OF 3. Written as an addition so neither direction can underflow
-        // into a Panic where a named error belongs, and as an equality so that a
-        // balance which GREW mid-swap fails it too - an unreachable branch would
-        // be a line whose mutant survives.
-        if (address(this).balance + ArgusUnits.toNative18(reportedSpend6) != nativeBefore) {
-            revert QuoteConsumed();
-        }
-        // CHECK 2 OF 3. A launch may spend at most what the creator sent.
-        // Anything this Portal held beforehand belongs to nobody and must not be
-        // reachable.
-        if (reportedSpend6 > offered6) revert QuoteConsumed();
-
-        // A DELTA, never a balance, and the hook makes the reason sharper here
-        // than on the frozen Portal: `afterSwap` has already taken the creator's
-        // tax out of the token leg on its way past. What the Portal now holds is
-        // what the creator actually keeps, which is the only number the cap
-        // should ever be applied to.
-        uint256 tokensOut = IERC20(b.token).balanceOf(address(this)) - tokenBefore;
-
-        if (tokensOut > (b.supply * devBuyMaxBps) / ArgusConstants.BPS) revert DevBuyExceedsCap();
-
-        emit DevBuy(b.token, msg.sender, reportedSpend6, tokensOut);
-        IERC20(b.token).safeTransfer(msg.sender, tokensOut);
-
-        // LAST, after every state change and the emit, because the creator's own
-        // code runs here and must not observe a half-finished launch. The
-        // subtraction cannot underflow only because check 2 ran first;
-        // reordering them reintroduces a Panic.
-        uint256 refund = msg.value - ArgusUnits.toNative18(reportedSpend6);
-        if (refund != 0) {
-            (bool ok,) = msg.sender.call{value: refund}("");
-            if (!ok) revert RefundFailed();
-        }
-    }
 
     /// @dev v4's lock callback. This Portal is inside its own {launch} when this
     ///      runs, and nowhere else.
@@ -1094,67 +1044,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         if (msg.sender != address(poolManager) || !_reentrancyGuardEntered()) {
             revert UnexpectedCallback();
         }
-
-        (address token, address hook, uint256 offered6) =
-            abi.decode(data, (address, address, uint256));
-
-        bool tokenIsToken0 = uint160(token) < uint160(quoteAsset);
-        (address c0, address c1) = tokenIsToken0 ? (token, quoteAsset) : (quoteAsset, token);
-        V4PoolKey memory key =
-            V4PoolKey({currency0: c0, currency1: c1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: hook});
-
-        // BUYING THE TOKEN WITH QUOTE. Which direction that is depends on the
-        // orientation, which on Arc is decided by address ordering rather than
-        // being an invariant. Spending currency0 is zeroForOne; spending
-        // currency1 is not.
-        bool zeroForOne = !tokenIsToken0;
-
-        int256 delta = poolManager.swap(
-            key,
-            V4SwapParams({
-                zeroForOne: zeroForOne,
-                // NEGATIVE is exact-input. Positive would ask for an exact
-                // OUTPUT of this many units - a different trade that succeeds.
-                amountSpecified: -int256(offered6),
-                sqrtPriceLimitX96: _devBuyPriceLimit(zeroForOne, keccak256(abi.encode(key)))
-            }),
-            // Empty, and it stays empty: {ArgusV4TaxHook} reads nothing out of
-            // `hookData`, and there is nothing this Portal could tell it that
-            // the hook cannot see for itself.
-            ""
-        );
-
-        int128 amount0 = int128(delta >> 128);
-        int128 amount1 = int128(delta);
-
-        // The quote leg must be a DEBT and the token leg a CREDIT. Any other
-        // combination is a venue this Portal does not understand, so it is a
-        // refusal rather than a branch - settling a credit or taking a debt
-        // would both be arithmetic on a sign that cannot occur.
-        //
-        // The hook's own delta is ALREADY FOLDED IN by the time this is read:
-        // `Hooks.afterSwap` subtracts it before returning, so the token credit
-        // here is net of the creator's tax and the signs are unaffected.
-        (int128 quoteDelta, int128 tokenDelta) =
-            tokenIsToken0 ? (amount1, amount0) : (amount0, amount1);
-        if (quoteDelta > 0 || tokenDelta < 0) revert NotSingleSided();
-
-        uint256 owed6 = uint256(uint128(-quoteDelta));
-
-        // THE THREE-STEP ERC-20 SETTLE. `sync` first is not optional: v4 reads
-        // the currency to settle from transient storage and treats "nothing
-        // synced" as native. Arc's quote is an ERC-20 view, so skipping it would
-        // settle the wrong currency.
-        poolManager.sync(quoteAsset);
-        IERC20(quoteAsset).safeTransfer(address(poolManager), owed6);
-        poolManager.settle();
-
-        // TO THIS CONTRACT, not to the creator, so the cap and the transfer both
-        // run on a number this Portal has measured itself. Taking straight to the
-        // creator would leave the cap to the token, which cannot enforce it.
-        poolManager.take(tokenIsToken0 ? c0 : c1, address(this), uint256(uint128(tokenDelta)));
-
-        return abi.encode(owed6);
+        return ArgusV4DevBuy.unlockBody(data, poolManager, stateView, quoteAsset);
     }
 
     /// @dev The price the opening buy may walk to and no further, from the
@@ -1169,23 +1059,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      CLAMPED, because `getSqrtRatioAtTick` reverts outside the domain and
     ///      a launch near the edge of it would otherwise fail for a reason that
     ///      has nothing to do with the creator.
-    function _devBuyPriceLimit(bool zeroForOne, bytes32 poolId) private view returns (uint160) {
-        (, int24 tickNow,,) = stateView.getSlot0(poolId);
-
-        int24 limitTick =
-            zeroForOne ? tickNow - DEV_BUY_MAX_TICK_MOVE : tickNow + DEV_BUY_MAX_TICK_MOVE;
-        if (limitTick < TickMath.MIN_TICK) limitTick = TickMath.MIN_TICK;
-        if (limitTick > TickMath.MAX_TICK) limitTick = TickMath.MAX_TICK;
-
-        uint160 limit = TickMath.getSqrtRatioAtTick(limitTick);
-
-        // v4 requires the limit strictly INSIDE the domain, and strictly on the
-        // correct side of spot. The clamp above can land exactly on an endpoint;
-        // these two put it back inside.
-        if (limit < MIN_SQRT_LIMIT) return MIN_SQRT_LIMIT;
-        if (limit > MAX_SQRT_LIMIT) return MAX_SQRT_LIMIT;
-        return limit;
-    }
 
     // ------------------------------------------------------------ approvals --
 
@@ -1217,10 +1090,35 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      Mean 16,384 tries; Q2.1 measured 2,795-41,508 over n = 8, and the
     ///      mining itself is 8ms of keccak.
+    function hookInitCodeHash(address splitter_, uint16 taxBps) public view returns (bytes32) {
+        return keccak256(_hookInitCode(splitter_, taxBps));
+    }
+
+    /// @notice The CREATE2 salt this Portal will actually use.
+    /// @dev `msg.sender` is mixed in here rather than at the miner. See H-1.
+    function hookCreate2Salt(address creator, bytes32 hookSalt) public pure returns (bytes32) {
+        return _hookCreate2Salt(creator, hookSalt);
+    }
+
     /// @notice The splitter address a launch by `creator` with token salt `salt`
     ///         will produce. Independent of `hookSalt` - see H-2.
-    function _predictSplitter(address creator, bytes32 salt) private view returns (address) {
+    function predictSplitter(address creator, bytes32 salt) public view returns (address) {
         return Clones.predictDeterministicAddress(splitterImpl, _splitterSalt(creator, salt), address(this));
+    }
+
+    /// @notice The hook address a launch will produce for these four inputs.
+    /// @dev The whole miner-facing chain in one call, so a front end can verify
+    ///      a candidate salt against THIS contract rather than against its own
+    ///      reconstruction of the CREATE2 preimage.
+    function predictHook(address creator, bytes32 salt, bytes32 hookSalt, uint16 taxBps)
+        external
+        view
+        returns (address hook, uint160 mask, bool valid)
+    {
+        bytes32 h = hookInitCodeHash(predictSplitter(creator, salt), taxBps);
+        hook = _create2Address(h, _hookCreate2Salt(creator, hookSalt));
+        mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
+        valid = mask == ArgusV4HookFlags.REQUIRED;
     }
 
     // ---------------------------------------------------------------- views --
@@ -1229,6 +1127,14 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     /// @dev The grind's pool predicate depends on the hook, so unlike
     ///      `ArgusV4Portal.predictToken` this one needs it. A front end calls
     ///      {predictHook} first.
+    function predictToken(address creator, bytes32 salt, address hook)
+        external
+        view
+        returns (address token)
+    {
+        (token,) = _grindSalt(creator, salt, hook);
+    }
+
     /// @notice The `PoolId` a launch of `token` behind `hook` uses.
     /// @dev NOT a pure function of the token, which is the one place this diverges
     ///      from `ArgusV4Portal.poolIdFor`: the hook is the key's fifth field, so
@@ -1304,6 +1210,11 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
     function _splitterSalt(address creator, bytes32 salt) private pure returns (bytes32) {
         return keccak256(abi.encode(creator, salt, SPLITTER_SALT_DOMAIN));
+    }
+
+    function _create2Address(bytes32 initCodeHash, bytes32 salt) private view returns (address) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, initCodeHash)))));
     }
 
     /// @dev 🔴 F-4. THERE IS NO LOOP HERE ANY MORE, AND THERE NEVER WAS ONE IN
