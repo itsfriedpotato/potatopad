@@ -375,37 +375,43 @@ contract DeployArgusV4Hooked is Script {
     ///      this constant in a commit somebody reads, and re-run the rehearsal.
     uint16 internal constant INTENDED_TREASURY_BPS = 1_000;
 
-    /// @notice The most of its own supply a creator may buy inside `launch()`,
-    ///         20%.
+    /// @notice The most of its own supply a creator may buy inside `launch()`.
+    ///         10000 bps: the supply cap is DELIBERATELY DISABLED on this line.
     ///
-    /// @dev 🔴 THIS NUMBER HAS NOT BEEN REVIEWED FOR THE HOOKED LINE, AND
-    ///      SAYING SO IS THE POINT OF THIS COMMENT. `DEPLOY_V4.md` §2.1 extends
-    ///      its exact-value requirement to `devBuyMaxBps` when the dev buy
-    ///      landed, so the mechanism belongs here; but the only 2000 written down
-    ///      anywhere in this repository is §3's worked `.env` for the HOOKLESS
-    ///      line, and a value carried across from a sibling product is not a
-    ///      decision somebody made about this one.
+    /// @dev 🔴 THIS IS NOW A REVIEWED NUMBER, AND IT WAS REVIEWED BY BEING
+    ///      REFUSED. The previous value was 2000, which nobody had chosen for
+    ///      this line - it was carried across from §3's worked `.env` for the
+    ///      HOOKLESS line, and a value inherited from a sibling product is not a
+    ///      decision about this one. This comment said so, the postflight said so
+    ///      out loud on every run, and the answer that came back was to remove
+    ///      the cap rather than to confirm it. That is the review this machinery
+    ///      existed to force, and it worked.
     ///
-    ///      It is set to 2000 rather than left absent because the alternative is
-    ///      worse in both directions. A script with no intended value cannot
-    ///      refuse a mistyped one, and the mistyped value it would accept is
-    ///      permanent. A script that defaulted to 10000 would ship the least
-    ///      conservative setting - a creator taking their entire supply before
-    ///      the pool is visible to anybody - as the thing that happens when
-    ///      nobody chooses.
+    ///      WHAT 10000 MEANS, MECHANICALLY. The guard is
+    ///      `tokensOut > (supply * devBuyMaxBps) / BPS`, so at 10000 the test is
+    ///      `tokensOut > supply`, which no swap can satisfy: the pool cannot pay
+    ///      out more of a token than exists. The branch is not loosened, it is
+    ///      UNREACHABLE. `DeployArgusInfra.s.sol:221` names this idiom in its own
+    ///      refusal message - "use 10000 to disable the cap" - so this is the
+    ///      house spelling for uncapped rather than an invention, and
+    ///      `test_B13b` already asserted that 10000 survives {_checkBps}, under
+    ///      the message "uncapped rejected".
     ///
-    ///      🔴 SO: BEFORE THE FIRST BROADCAST, EITHER CONFIRM 2000 OR CHANGE IT,
-    ///      IN A COMMIT SOMEBODY READS, AND RE-RUN THE REHEARSAL. The deploy
-    ///      cannot proceed with an `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS` that
-    ///      disagrees with this line, so an operator who means something else
-    ///      gets a named refusal in {_preflight} rather than a silent immutable.
-    ///      That refusal is the review being requested; it is not a bug.
+    ///      🔴 AND THE CREATOR IS STILL NOT UNBOUNDED, WHICH IS THE PART TO
+    ///      READ BEFORE CONCLUDING THIS IS PERMISSIVE. `DEV_BUY_MAX_TICK_MOVE`
+    ///      still bounds the opening buy to 4.00x of price travel, and it is the
+    ///      better-behaved of the two instruments: it STOPS THE SWAP AND REFUNDS
+    ///      THE REST, where this cap REVERTED THE WHOLE LAUNCH. So the effect on
+    ///      a creator who sends too much is a partial fill and their money back,
+    ///      instead of a failed launch. The two were never substitutes, and
+    ///      removing one does not remove the other.
     ///
-    ///      The quantity itself: `devBuyMaxBps` bounds how much SUPPLY the
-    ///      creator's opening buy may take. It is a different job from
-    ///      `DEV_BUY_MAX_TICK_MOVE`, which bounds how far the price may travel,
-    ///      and neither substitutes for the other.
-    uint16 internal constant INTENDED_DEV_BUY_MAX_BPS = 2_000;
+    ///      The double-entry survives. `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS` must
+    ///      still equal this line or {_preflight} refuses by name, so a `.env`
+    ///      left at the old 2000 is caught before gas is spent - and 2000 is now
+    ///      in `test_B13a`'s rejected list precisely because it is the stale
+    ///      value an operator is most likely to still be carrying.
+    uint16 internal constant INTENDED_DEV_BUY_MAX_BPS = 10_000;
 
     /*//////////////////////////////////////////////////////////////
                                  CONFIG
@@ -1462,13 +1468,14 @@ contract DeployArgusV4Hooked is Script {
         console2.log("   Every payout on this line is a native call. No fork test covers that.");
         console2.log("6. RECORD THE HOOK PROVENANCE BLOCK. Arc cannot verify source. If it is");
         console2.log("   not written down now it cannot be recovered later.");
-        console2.log("7. THE DEV-BUY CEILING IS 2000 AND NOBODY HAS CHOSEN THAT NUMBER FOR THIS");
-        console2.log("   LINE. It was carried across from the HOOKLESS line's worked .env. It");
-        console2.log("   bounds how much of their own supply a creator may take inside launch(),");
-        console2.log("   before the pool is visible to anyone, and it is immutable. If 2000 is");
-        console2.log("   not what you mean, change INTENDED_DEV_BUY_MAX_BPS in the script, in a");
-        console2.log("   commit somebody reads, and run the rehearsal again. DO NOT edit it just");
-        console2.log("   to silence a preflight refusal - that refusal IS the review being asked");
-        console2.log("   for.");
+        console2.log("7. THE DEV-BUY SUPPLY CAP IS DISABLED ON THIS LINE, DELIBERATELY. At");
+        console2.log("   10000 bps the check is `tokensOut > supply`, which no swap can meet, so");
+        console2.log("   a creator may take as much of their own supply inside launch() as the");
+        console2.log("   price bound allows. This was chosen, not inherited - the previous 2000");
+        console2.log("   came from the HOOKLESS line's worked .env and was removed on purpose.");
+        console2.log("   It is immutable: restoring a cap means deploying a new set.");
+        console2.log("   WHAT STILL BOUNDS IT: DEV_BUY_MAX_TICK_MOVE, 4.00x of price travel.");
+        console2.log("   That one stops the swap and refunds the rest rather than reverting, so");
+        console2.log("   a creator who sends too much is partially filled and repaid.");
     }
 }

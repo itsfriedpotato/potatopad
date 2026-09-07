@@ -733,8 +733,17 @@ contract DeployV4HookedPreflightTest is DeployV4HookedForkBase {
     ///      `1000` is in the list for the transposition: it is what
     ///      `devBuyMaxBps` reads as when the two `uint16`s are swapped, and it is
     ///      inside every bound the contract enforces.
+    ///
+    ///      🔴 `2000` IS THE ONE THAT EARNS ITS PLACE NOW. It was the reviewed
+    ///      value until the supply cap was deliberately disabled, so it is what a
+    ///      stale `.env` still carries - the single most likely wrong number an
+    ///      operator will present to this deploy. `10000` left this list in the
+    ///      same change, because it is now the REVIEWED value and a list still
+    ///      holding it would refuse the correct deploy. `9999` replaces it as the
+    ///      near-miss, which is what catches a digit dropped from the reviewed
+    ///      value rather than a wholly different intent.
     function test_B13a_preflightRefusesEveryDevBuyCeilingThatIsNotTheReviewedOne() public {
-        uint16[5] memory bad = [uint16(0), 1, 1_000, 1_999, 10_000];
+        uint16[5] memory bad = [uint16(0), 1, 1_000, 2_000, 9_999];
         for (uint256 i; i < bad.length; ++i) {
             DeployArgusV4Hooked.Config memory c = _config();
             c.devBuyMaxBps = bad[i];
@@ -1077,6 +1086,13 @@ contract DeployV4HookedPostflightTest is DeployV4HookedForkBase {
     /// @dev The tenth argument, both halves, mirroring `test_C8` and `test_C9`.
     ///      A Portal that did not take the ceiling it was handed, then a Portal
     ///      and a config that agree on a ceiling nobody reviewed.
+    ///
+    ///      The unreviewed value in the second is 2000, and it is 2000 for the
+    ///      same reason `test_B13a` rejects it: that was the reviewed ceiling
+    ///      until the supply cap was deliberately disabled, so it is the value a
+    ///      stale `.env` and a stale call site both still carry. It used to be
+    ///      10000, which is now the reviewed value and would assert the opposite
+    ///      of what this test means.
     function test_C9a_refusesADevBuyCeilingThePortalDidNotTake() public {
         DeployArgusV4Hooked.Deployed memory d = _set();
         d.portal = _portalWithDevBuy(
@@ -1107,32 +1123,60 @@ contract DeployV4HookedPostflightTest is DeployV4HookedForkBase {
             quoteConst,
             treasuryAddr,
             bpsConst,
-            10_000
+            2_000
         );
         DeployArgusV4Hooked.Config memory c = _config();
-        c.devBuyMaxBps = 10_000;
+        c.devBuyMaxBps = 2_000;
         vm.expectRevert("portal.devBuyMaxBps() is not the value this deploy was reviewed for");
         harness.postflight(d, c);
     }
 
-    /// @dev 🔴 THE TRANSPOSITION, BUILT AND REFUSED.
+    /// @dev 🔴 THE TRANSPOSITION, AND IT NO LONGER CONSTRUCTS.
     ///
     ///      `treasuryBps` and `devBuyMaxBps` are two adjacent `uint16`s, so
-    ///      swapping them at the call site typechecks and, at the reviewed values,
-    ///      lands INSIDE every bound the constructor enforces: 2000 is legal for
-    ///      the treasury share, 1000 is legal for the dev-buy ceiling. Nothing on
-    ///      chain notices. What is deployed is a Portal taking twice the intended
-    ///      protocol cut of every token it ever launches, permanently.
+    ///      swapping them at the call site typechecks. While the reviewed dev-buy
+    ///      ceiling was 2000 the swap also DEPLOYED - 2000 is legal for the
+    ///      treasury share and 1000 is legal for the dev-buy ceiling, so the
+    ///      contract had no objection to make - and what shipped was a Portal
+    ///      taking twice the intended protocol cut of every token it ever
+    ///      launched, permanently. This test used to build that Portal and watch
+    ///      the postflight refuse it.
     ///
-    ///      The config here is the CORRECT one, because that is the real shape of
-    ///      the mistake - the operator's `.env` was right and the script's call
-    ///      site was wrong - and the assertion aimed at the transposed pair is
-    ///      the "did not take" one on the first of the two, not the reviewed-value
-    ///      one, because the swapped value disagrees with the config before it
-    ///      disagrees with the constant.
-    function test_C9c_refusesTheTransposedUint16Pair() public {
+    ///      DISABLING THE SUPPLY CAP CLOSED THAT HOLE ONE LEVEL LOWER, as a side
+    ///      effect nobody was aiming at. The reviewed ceiling is now 10000 and
+    ///      the Portal refuses any `treasuryBps` above 3000, so the transposed
+    ///      pair now dies in the CONSTRUCTOR: on chain, in the contract, rather
+    ///      than in a script somebody has to remember to run. That is a strictly
+    ///      better place to catch it, so this test pins the constructor's refusal
+    ///      instead of the postflight's.
+    ///
+    ///      The postflight assertion it used to exercise is NOT left uncovered.
+    ///      `test_C8` fires exactly that message on a Portal that took a split
+    ///      its config did not name.
+    function test_C9c_theTransposedUint16PairNoLongerConstructs() public {
         DeployArgusV4Hooked.Deployed memory d = _set();
-        d.portal = _portalWithDevBuy(
+
+        // THE CONTROL, and it is what stops this passing for the wrong reason:
+        // the SAME ten arguments the right way round construct without
+        // complaint. Only the order of the last two differs below, so a revert
+        // there cannot be blamed on anything else in the list.
+        ArgusV4HookedPortal ok = _portalWithDevBuy(
+            pmConst,
+            posmConst,
+            svConst,
+            d.tokenImpl,
+            d.lockerImpl,
+            d.splitterImpl,
+            quoteConst,
+            treasuryAddr,
+            bpsConst,
+            devBuyConst
+        );
+        assertEq(uint256(ok.treasuryBps()), uint256(bpsConst), "the control did not construct");
+        assertEq(uint256(ok.devBuyMaxBps()), uint256(devBuyConst), "the control did not construct");
+
+        vm.expectRevert(ArgusV4HookedPortal.InvalidConfig.selector);
+        _portalWithDevBuy(
             pmConst,
             posmConst,
             svConst,
@@ -1144,13 +1188,6 @@ contract DeployV4HookedPostflightTest is DeployV4HookedForkBase {
             devBuyConst, // <- the two arguments, swapped
             bpsConst
         );
-        // NOT VACUOUS: the swap constructs. Both values are inside the bounds the
-        // Portal enforces, so the contract itself has no objection to make.
-        assertEq(uint256(d.portal.treasuryBps()), uint256(devBuyConst), "the swap did not construct");
-        assertEq(uint256(d.portal.devBuyMaxBps()), uint256(bpsConst), "the swap did not construct");
-
-        vm.expectRevert("portal.treasuryBps() is not the configured split");
-        harness.postflight(d, _config());
     }
 
     // ----------------------------------------------- the token implementation
