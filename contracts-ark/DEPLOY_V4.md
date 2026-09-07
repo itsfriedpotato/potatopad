@@ -118,6 +118,14 @@ raise it — do not edit it.
 
 ## 2.1 🔴 The value you must not get wrong, and the assertion that is not optional
 
+> **Added when the dev buy landed on this line.** The hooked Portal's
+> constructor now takes **ten** arguments, not nine: `devBuyMaxBps` follows
+> `treasuryBps`. `treasuryBps` is still the ninth, so everything below is
+> unchanged, but a script written against this section before the dev buy will
+> pass nine and fail at deployment. The same rules apply to the new one, and it
+> is stricter: zero is refused outright, because a dev-buy ceiling of zero is a
+> feature switch wearing a bound.
+
 **This section binds BOTH lines, and it is written before the hooked line's
 deploy script exists — which is the only useful time to write it.** The hooked
 Portal, `ArgusV4HookedPortal`, takes `treasuryBps` as its ninth constructor
