@@ -181,6 +181,45 @@ export default function DocsPage() {
               whoever sends it keeps a small share of the proceeds, so it happens with or without
               us. The destination is identical either way. It simply arrives in one more step.
             </p>
+            {/* A-2, disclosed rather than fixed, and this is the paragraph it
+                belongs to because the one above has already introduced the
+                conversion as a separate transaction anyone can send.
+
+                THE FLOOR IS REAL AND IT DOES NOT COVER THIS, which is the only
+                part a reader could get wrong on their own.
+                `ArgusTaxToken._sellAccumulated` reads `slot0()` once, derives
+                `expectedUsdc6` from that same read, and requires the fill to be
+                at least 85% of it. A sell that moved the price first lowers the
+                expectation by the same proportion it lowered the fill, so the
+                check passes and the creator is simply paid less. A bound
+                referenced to spot cannot see a move in spot.
+
+                NO PERCENTAGES HERE ON PURPOSE, and the reason is provenance
+                rather than mechanism. The audit's table (0.2% of token depth
+                sold costs the creator 0.29%, 1% costs 1.41%, 4% costs 5.42%,
+                12% costs 14.58%) was measured on the v4 splitter's netting
+                swap, with a hand-placed pot at a zero tax rate so that spot was
+                the only variable. That is a different conversion from this one.
+                The shape carries over; the figures were not measured here, so
+                they are not quoted here.
+
+                AND AN EARLIER 35% FIGURE FOR THIS IS WRONG. It was taken at a
+                5% tax rate, where the attacker's own displacing trade is taxed
+                and arrives as fresh revenue before the conversion. The tell is
+                that at that setting a large dump also INCREASED the creator's
+                payout, by 142%, which is not a coherent attack. Do not
+                reintroduce it. */}
+            <p>
+              One thing worth knowing about that step. The conversion sells at whatever the price
+              is in the block it lands in, so a large sell arriving just before it makes it yield
+              less, roughly in proportion to how far that sell pushed the price down. The fill has
+              a floor under it, but the floor is measured against the price at that moment, so it
+              bounds what the conversion itself moves and not a move that happened first. Size is
+              what keeps this small: the conversion fires as soon as the accumulated tax is worth
+              ten dollars, and it sells in slices sized against the pool, so anyone timing a sell
+              against one is paying trading fees and price impact of their own to shave a pot that
+              small.
+            </p>
             <Figure
               src="/docs/create-basics.jpg"
               alt="The launch form: name, ticker, optional website, X and Telegram, and a token image drop zone."

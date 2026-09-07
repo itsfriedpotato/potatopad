@@ -486,6 +486,17 @@ type Phase =
 
 type PortalState = "checking" | "live" | "missing" | "unreachable";
 
+/// What the creator funds wallet turned out to be. See the probe effect for the
+/// two reads that produce it and for why a revert is the only thing that blocks.
+///
+///   idle      nothing to check yet: the field is empty or not an address
+///   checking  a read is in flight
+///   wallet    no code at that address: an ordinary account
+///   accepts   a contract, and it took a call carrying no calldata
+///   refuses   a contract, and that call reverted: it cannot be paid
+///   unknown   the chain could not be reached, so nothing was learned
+type CreatorProbe = "idle" | "checking" | "wallet" | "accepts" | "refuses" | "unknown";
+
 export default function CreatePage() {
   /// This page already did the silent `eth_accounts` read on mount, and that
   /// read is now the shared one in lib/wallet.tsx: same call, same guarantee
@@ -511,6 +522,7 @@ export default function CreatePage() {
   const [phase, setPhase] = useState<Phase>({kind: "idle"});
   const [txHash, setTxHash] = useState<Hex | null>(null);
   const [portalState, setPortalState] = useState<PortalState>("checking");
+  const [creatorProbe, setCreatorProbe] = useState<CreatorProbe>("idle");
   const [terms, setTerms] = useState<
     {argusFeeBps: number; lockerTreasuryBps: number; confirmed: boolean} | null
   >(null);
@@ -593,6 +605,118 @@ export default function CreatePage() {
       alive = false;
     };
   }, []);
+
+  /* -- can the creator funds wallet actually be paid? -------------- */
+
+  /// 🔴 A CREATOR FUNDS WALLET THAT IS A CONTRACT WHICH CANNOT BE PAID
+  /// NATIVELY LOSES THE LP-FEE HALF OF ITS INCOME PERMANENTLY, and until this
+  /// probe nothing anywhere said so. Audit finding A-6.
+  ///
+  /// This exact field becomes `ArgusFeeLocker.creator` - `ArgusPortal`
+  /// initializes the locker with `p.tax.creatorWallet` - and the locker pays it
+  /// by pushing native with a gas stipend. A push that fails DOES NOT REVERT:
+  /// the amount parks in `claimableNative18` and the harvest carries on, so the
+  /// treasury is paid normally and nothing reports a problem. The creator then
+  /// calls `claim()`, which sends to `msg.sender` at full gas and reverts
+  /// `NativeTransferFailed()` ON THE SAME ABSENCE. The locker has no `claimTo`,
+  /// so the redirect that rescues the tax processor's parked payouts does not
+  /// rescue this one. Measured on an Arc fork: 1,172,286 usdc6 lost, against an
+  /// identical amount paid in full to a creator that could receive.
+  ///
+  /// There is no owner, no pause and no setter on any of it, so this refuses
+  /// before the launch is signed rather than warning after it.
+  ///
+  /// TWO READS, AND THE FIRST ONE IS WHY AN ORDINARY WALLET IS NEVER DELAYED.
+  ///
+  ///   1. `getCode`. Empty means an ordinary account, which cannot fail this
+  ///      way, and the probe stops. Nothing renders and nothing blocks.
+  ///   2. For an address that HAS code, an `eth_call` carrying empty calldata
+  ///      and no value. Solidity dispatches empty calldata to `receive()`, or to
+  ///      `fallback()` when there is no `receive()`, and REVERTS when there is
+  ///      neither. That revert is the same absence `claim()` would hit.
+  ///
+  /// It survives a spent `eth_call` budget. `lib/rpc.ts` re-asks as `trace_call`
+  /// and preserves reverts, and its own table names this exact case: "contract,
+  /// bad selector -> output=0x, trace[0].error=Reverted -> throw".
+  ///
+  /// MEASURED ON ARC MAINNET, and through that fallback rather than the direct
+  /// path, because the keyed endpoint's `eth_call` budget was spent at the time:
+  ///
+  ///   0xBed9…246C  the live Portal, which has no `receive()` and no fallback
+  ///                by deliberate design -> trace[0].error "Reverted", 45 gas
+  ///   0xeCe5…cb3c  the ARGUS token, whose `receive()` is an empty payable
+  ///                -> no error, output 0x
+  ///
+  /// So both halves of the branch below are an observation on this chain rather
+  /// than a reading of the Solidity dispatcher.
+  ///
+  /// WHAT IT CANNOT DO is prove the opposite. A pass is not a promise, and the
+  /// copy below says so rather than implying a clean bill of health.
+  useEffect(() => {
+    const raw = form.creatorWallet.trim();
+    if (raw === "" || addressProblem(raw) !== null) {
+      setCreatorProbe("idle");
+      return;
+    }
+    // Normalised for the same reason the launch path normalises: viem rejects
+    // an all-uppercase address on `call`, and `addressProblem` has already
+    // rejected the mixed-case input whose checksum does not verify.
+    const target = getAddress(raw);
+
+    let alive = true;
+    let settled = false;
+    const finish = (result: CreatorProbe) => {
+      if (!alive || settled) return;
+      settled = true;
+      setCreatorProbe(result);
+    };
+
+    setCreatorProbe("checking");
+
+    // Debounced, because this reads the address field's live value: without a
+    // pause every keystroke of a typed address is its own pair of RPC reads.
+    const timer = setTimeout(() => {
+      void (async () => {
+        const pc = publicClient();
+        let code: string | undefined;
+        try {
+          code = await pc.getCode({address: target});
+        } catch {
+          finish("unknown");
+          return;
+        }
+        if (!code || code === "0x") {
+          finish("wallet");
+          return;
+        }
+        try {
+          await pc.call({to: target, data: "0x"});
+          finish("accepts");
+        } catch (e) {
+          // A REVERT IS AN ANSWER. ANYTHING ELSE IS A MISSING ANSWER, and the
+          // two must never be confused here: a spent quota, a rate limit or a
+          // dead endpoint reading as "this address refuses" would block a
+          // launch on the state of an RPC rather than on the state of the
+          // chain. Only the word the node itself uses counts.
+          finish(/revert/i.test(String(e)) ? "refuses" : "unknown");
+        }
+      })();
+    }, 400);
+
+    // BOUNDED, and it has to be, because "checking" holds the launch button
+    // down. `lib/rpc.ts` posts with `fetch` and no timeout of its own, so an
+    // endpoint that accepts the connection and never answers would disable
+    // launching for the rest of the session with nothing on screen to say why.
+    // A read that has not come back in eight seconds is an unanswered one, and
+    // unanswered is "unknown", which warns and does not block.
+    const deadline = setTimeout(() => finish("unknown"), 8_000);
+
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      clearTimeout(deadline);
+    };
+  }, [form.creatorWallet]);
 
   /* -- form -------------------------------------------------------- */
 
@@ -677,6 +801,18 @@ export default function CreatePage() {
   const walletFault =
     form.creatorWallet.trim() === "" ? null : addressProblem(form.creatorWallet);
   const walletMalformed = walletFault !== null;
+  // A-6. Gated on `walletRequired` for the same reason every other check on
+  // this field is: at a zero creator share the launch sends the ZERO ADDRESS
+  // and this value is discarded, so blocking on an address that never reaches
+  // the chain would refuse a launch over a field nobody used.
+  const walletCannotBePaid = walletRequired && creatorProbe === "refuses";
+  // AND ONLY THE ANSWER BLOCKS, never the read that is fetching it. `blocked`
+  // deliberately does not include "checking", which is the same rule
+  // `portalMissing` follows one field up: an in-flight read is not a fault, and
+  // a launch button that goes dead whenever an RPC is slow would be a worse
+  // failure on this chain than the one this check prevents. The window is small
+  // in any case, because `handleSubmit` pins the image to IPFS before it asks
+  // for a signature and that round trip outlasts this one several times over.
 
   const minShareRaw = form.minShareBalance.trim();
   let minShareUnits: bigint | null;
@@ -702,6 +838,7 @@ export default function CreatePage() {
     taxTooHigh ||
     walletMissing ||
     walletMalformed ||
+    walletCannotBePaid ||
     minShareTooLarge ||
     basicsMissing ||
     imageMissing ||
@@ -781,10 +918,11 @@ export default function CreatePage() {
           // but viem's encoder throws on an empty string for an `address`.
           //
           // `getAddress` normalises a lowercase or uppercase paste into the
-          // checksummed form the encoder demands. It is safe to reach for here
-          // and ONLY here, because `addressProblem` has already rejected a
-          // mixed-case input whose checksum does not verify - the typo case
-          // this call would otherwise wave through.
+          // checksummed form the encoder demands. It is safe to reach for here,
+          // and anywhere else `addressProblem` has already run and passed, and
+          // NOWHERE ELSE: that check is what rejects a mixed-case input whose
+          // checksum does not verify, which is the typo case this call would
+          // otherwise wave through. The A-6 probe is the other such caller.
           creatorWallet: walletRequired
             ? getAddress(form.creatorWallet.trim())
             : ZERO_ADDRESS,
@@ -1437,13 +1575,60 @@ export default function CreatePage() {
               again rather than correcting it by hand.
             </ErrorLine>
           )}
+          {/* THE PROBE'S ANSWER, and only "refuses" is an error. See the probe
+              effect above for what the two reads are and why a revert is the
+              only result that blocks a launch.
+
+              Ordered so the blocking case is first and the rest are quiet. An
+              ordinary wallet renders NOTHING here: `creatorProbe` is "wallet",
+              no branch matches, and a creator launching from their own account
+              never sees a line about a hazard that cannot reach them. That is
+              deliberate. The prefill seeds this field from the connected
+              account, so the probe runs on page load with the form untouched,
+              and a warning there would be the first thing every creator read. */}
+          {walletCannotBePaid && (
+            <ErrorLine>
+              That address is a contract that cannot be sent USDC. Your share of this token&rsquo;s
+              trading fees would be pushed there, fail, and park: the claim that recovers a parked
+              payout fails on the same thing, and there is no way to send that balance anywhere
+              else. Use a wallet, or a contract with a payable receive function.
+            </ErrorLine>
+          )}
+          {walletRequired && creatorProbe === "accepts" && (
+            <p className="mt-2 text-[12px] leading-relaxed text-muted">
+              That address holds contract code, and it accepted a call carrying no USDC. That is
+              the whole of what this page can check, and it is not proof: a contract can take a
+              call carrying no USDC and still reject one carrying USDC. Confirm it can hold USDC
+              before you launch.
+            </p>
+          )}
+          {walletRequired && creatorProbe === "checking" && (
+            <p className="mt-2 text-[12px] text-muted">Checking that address can be paid.</p>
+          )}
+          {walletRequired && creatorProbe === "unknown" && (
+            <p className="mt-2 text-[12px] leading-relaxed text-muted">
+              Could not reach an Arc RPC to check that address. If it is a contract, confirm it can
+              hold USDC before you launch.
+            </p>
+          )}
           {!walletRequired && (
             <p className="mt-2 text-[12px] text-muted">
               Not required while the creator share is 0%.
             </p>
           )}
-          <p className="mt-2 text-[12px] leading-relaxed text-muted">
-            Written into the token at launch and never changeable. Check it before you submit.
+          {/* WHAT THE CHECK ABOVE CANNOT SEE, said once and always, because a
+              silent pass would otherwise read as a clean bill of health. Arc
+              enforces a blocklist on native transfers at the node level, which
+              is the one way an ordinary wallet reaches the same dead end, and
+              the probe cannot see the future in any case. */}
+          <p className="mt-3 text-[12px] leading-relaxed text-muted">
+            Written into the token at launch and never changeable, by you or by anyone. Two streams
+            arrive here: your share of the tax set above, and your share of the pool&rsquo;s trading
+            fees for as long as the token trades. An address that cannot be sent USDC loses the
+            trading fee stream outright, because the payout parks and the claim that recovers it
+            fails on the same thing. The tax share survives that, but only if the address can make
+            a call of its own to redirect it. The check above reads the address as it is today; it
+            cannot tell you an address will still accept USDC later. Check it before you submit.
           </p>
         </Section>
 
