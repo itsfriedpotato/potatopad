@@ -3,6 +3,13 @@
 **Branch** `build/v4-hooked-deploy-script`, from `remediate/v4-portal-treasury-ceiling` at `1d4f25e`.
 **Chain** Arc mainnet 5042. **Fork pin** 19,370,000. **Nothing was broadcast, on any network.**
 
+> **Integration note.** This page was written against a nine-argument
+> `ArgusV4HookedPortal`. The dev buy added a tenth, `devBuyMaxBps`, and this page
+> has been brought forward on `integrate/hooked-deploy`: §1's environment surface,
+> §2's argument table, the second pair-swap hazard in §2, and items 6 and 10 of
+> §8. The hook's creation-code hash in §6 was re-measured after the anti-snipe
+> window changed the hook's bytecode. Everything else is as it was written.
+
 ---
 
 ## 0. The correction this round has to make first
@@ -525,9 +532,12 @@ below is something no assertion in it can reach.
 5. **The front end points at *this* registry.** A creator configured on the
    hookless line's `ArgusV4LaunchConfig` is **not** configured here (§4).
 6. **A creator at `RewardMode.NONE` launching with `dividendBps != 0` reverts
-   `InvalidConfig`, and so does a configured creator launching with
-   `dividendBps == 0`.** Same bare error, opposite causes, and the Portal cannot
-   say which. Telling them apart is the front end's job.
+   `InvalidConfig`; a configured creator launching with `dividendBps == 0`
+   reverts `TrackerStranded`.** Opposite causes needing opposite fixes - raise
+   the dividend, or clear the reward config - and since PR #15 they are two
+   selectors rather than one, so the front end can now say which. It still has to
+   decode them: a named error nobody reads is a bare one. `test_R2` and
+   `test_R3` assert the pairing.
 7. **The treasury can receive, and is not on Arc's node-level blocklist.** Every
    payout on this line is a native call. **No fork test covers this at all** —
    Arc blocks native transfers below the EVM and neither revm nor the harness
@@ -536,6 +546,10 @@ below is something no assertion in it can reach.
    written down at deploy time it cannot be recovered.
 9. **Do not use `--skip-simulation` or `--resume`.** Both route around the
    simulation, which is where every assertion in this script lives.
+10. 🔴 **`INTENDED_DEV_BUY_MAX_BPS` is 2000 and nobody has chosen that number
+    for this line.** It is the sharper case of item 2: the treasury share has a
+    stated intent behind it and this does not. See §2's note. The script prints
+    this as item 7 of its own by-hand list on every run.
 
 ### Assertions with n = 0 real defeats, disclosed rather than left green
 

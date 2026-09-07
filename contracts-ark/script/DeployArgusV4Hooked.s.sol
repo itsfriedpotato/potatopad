@@ -1351,5 +1351,13 @@ contract DeployArgusV4Hooked is Script {
         console2.log("   Every payout on this line is a native call. No fork test covers that.");
         console2.log("6. RECORD THE HOOK PROVENANCE BLOCK. Arc cannot verify source. If it is");
         console2.log("   not written down now it cannot be recovered later.");
+        console2.log("7. THE DEV-BUY CEILING IS 2000 AND NOBODY HAS CHOSEN THAT NUMBER FOR THIS");
+        console2.log("   LINE. It was carried across from the HOOKLESS line's worked .env. It");
+        console2.log("   bounds how much of their own supply a creator may take inside launch(),");
+        console2.log("   before the pool is visible to anyone, and it is immutable. If 2000 is");
+        console2.log("   not what you mean, change INTENDED_DEV_BUY_MAX_BPS in the script, in a");
+        console2.log("   commit somebody reads, and run the rehearsal again. DO NOT edit it just");
+        console2.log("   to silence a preflight refusal - that refusal IS the review being asked");
+        console2.log("   for.");
     }
 }

@@ -1,761 +1,829 @@
 [
- {
-  "id": "MP1",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B2",
-  "why": "the chain check deleted - the script would deploy to whatever chain it is pointed at",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(block.chainid == ARC_CHAIN_ID, \"wrong chain: expected Arc 5042\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B2_preflightRefusesTheWrongChain"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MP6",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B7",
-  "why": "the StateView cross-link deleted - the four pinned addresses stop being one deployment",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            IV4StateView(STATE_VIEW).poolManager() == POOL_MANAGER,\n            \"StateView names a different PoolManager: wrong venue?\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B7_preflightRefusesAStateViewNamingAnotherPoolManager"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MP7",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B8",
-  "why": "the PositionManager cross-link deleted - the ONLY check on it anywhere in this repository",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            _poolManagerOf(POSITION_MANAGER) == POOL_MANAGER,\n            \"PositionManager names a different PoolManager: wrong venue?\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B8_preflightRefusesAPositionManagerNamingAnotherPoolManager"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MP8",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B9",
-  "why": "the zero-treasury check deleted - the Portal's own ZeroAddress fires after five contracts exist",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(c.treasury != address(0), \"ARGUS_V4_HOOKED_TREASURY is the zero address\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B9_preflightRefusesAZeroTreasury"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MP9",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B10",
-  "why": "the deployer balance floor deleted - five orphans and no Portal",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(msg.sender.balance >= MIN_DEPLOYER_BALANCE, \"deployer underfunded for gas\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B10_preflightRefusesAnUnfundedDeployer"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MP10",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B11|test_B16",
-  "why": "🔴 DEPLOY_V4.md 2.1 DELETED. The EXACT-VALUE treasuryBps assertion is the ONLY mitigation the widened [1, 3000] bound has, and without it a 3000 - one keystroke from 1000 - deploys silently and permanently",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            c.treasuryBps == INTENDED_TREASURY_BPS,\n            \"treasuryBps is not the value this deploy was reviewed for\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B11_preflightRefusesEveryLegalValueThatIsNotTheReviewedOne",
-   "test_B16_arefusedPreflightDeploysNothing"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MP11",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B14",
-  "why": "the reviewed 0x2044 literal moved to 0x2045 AND its check deleted - the miner would search for a permission set no contract on this line accepts",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            HOOK_FLAGS_REQUIRED == ArgusV4HookFlags.REQUIRED,\n            \"the hook permission set is not the reviewed 0x2044\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ],
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "    uint160 internal constant HOOK_FLAGS_REQUIRED = 0x2044;",
-    "    uint160 internal constant HOOK_FLAGS_REQUIRED = 0x2045;"
-   ]
-  ],
-  "mustFail": [
-   "test_B14_theReviewedHookPermissionSetIsTheOneTheContractsUse"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "the reviewed literal moved"
-  ]
- },
- {
-  "id": "MP12",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B1|test_B15",
-  "why": "the quote-asset decimals check deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(_decimalsOf(QUOTE_ASSET) == QUOTE_DECIMALS, \"quote asset does not report 6 decimals\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_B15_preflightRefusesAQuoteAssetThatIsNotSixDecimals"
-  ],
-  "mustPass": [
-   "test_B1_preflightAcceptsAGoodConfig"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MB1",
-  "contract": "DeployV4HookedPreflightTest",
-  "matchTest": "test_B12|test_B13",
-  "why": "the bps truncation guard deleted - 65537 casts to 1 and the constructor accepts it",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(raw <= max, string.concat(key, \" is above its maximum of \", vm.toString(max)));",
-    "        key; max;"
-   ]
-  ],
-  "mustFail": [
-   "test_B12_checkBpsRefusesEverythingAboveTheCeiling"
-  ],
-  "mustPass": [
-   "test_B13_checkBpsAcceptsTheCeilingAndTheReviewedValue"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MQ1",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C1_",
-  "why": "the read-back on argument 1, poolManager deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            address(p.poolManager()) == POOL_MANAGER, \"portal.poolManager() is not the pinned PoolManager\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C1_refusesAPortalWiredToTheOtherPoolManager"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "portal.stateView() is not the pinned StateView"
-  ],
-  "maskedBy": "portal.stateView() is not the pinned StateView"
- },
- {
-  "id": "MQ2",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C2_",
-  "why": "the read-back on argument 2, positionManager - SILENT on chain: the constructor checks non-zero and nothing else deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            address(p.positionManager()) == POSITION_MANAGER,\n            \"portal.positionManager() is not the pinned PositionManager\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C2_refusesAPortalWiredToTheWrongPositionManager"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MQ3",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C3_",
-  "why": "the read-back on argument 3, stateView deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(address(p.stateView()) == STATE_VIEW, \"portal.stateView() is not the pinned StateView\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C3_refusesAPortalWiredToAnUnpinnedStateView"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MQ4",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C4_",
-  "why": "the read-back on argument 4, tokenImpl deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(p.tokenImpl() == d.tokenImpl, \"portal.tokenImpl() is not the token this script deployed\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C4_refusesAPortalWiredToADifferentTokenImpl"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MQ5",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C5_",
-  "why": "the read-back on argument 5, lockerImpl - half of the ONE permutation the compiler cannot see deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(p.lockerImpl() == d.lockerImpl, \"portal.lockerImpl() is not the locker this script deployed\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C5_refusesTheSilentLockerSplitterSwap"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "portal.splitterImpl() is not the splitter this script deployed"
-  ],
-  "maskedBy": "portal.splitterImpl() is not the splitter this script deployed"
- },
- {
-  "id": "MQ6",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C6_",
-  "why": "the read-back on argument 6, splitterImpl - the other half, and an argument the hookless line does not have deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            p.splitterImpl() == d.splitterImpl, \"portal.splitterImpl() is not the splitter this script deployed\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C6_refusesAPortalWiredToADifferentSplitterImpl"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MQ8",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C7_",
-  "why": "the read-back on argument 8, treasury - SILENT on chain deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(p.treasury() == c.treasury, \"portal.treasury() is not ARGUS_V4_HOOKED_TREASURY\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C7_refusesAWrongTreasury"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MQ9",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C8_",
-  "why": "the read-back on argument 9a, the split the Portal took deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(p.treasuryBps() == c.treasuryBps, \"portal.treasuryBps() is not the configured split\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C8_refusesASplitThePortalDidNotTake"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "portal.treasuryBps() is not the value this deploy was reviewed for"
-  ],
-  "maskedBy": "portal.treasuryBps() is not the value this deploy was reviewed for"
- },
- {
-  "id": "MQ10",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C9_",
-  "why": "the read-back on 🔴 argument 9b, DEPLOY_V4.md 2.1's read-back half - what stands when the preflight is bypassed deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            p.treasuryBps() == INTENDED_TREASURY_BPS,\n            \"portal.treasuryBps() is not the value this deploy was reviewed for\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C9_refusesAConsistentButUnreviewedSplit"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MT1",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C10_",
-  "why": "🔴 the venue agreement deleted - the reward tracker would exclude an address that is not the venue, forever",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            t.poolManager() == address(p.poolManager()),\n            \"token.poolManager() != portal.poolManager(): the token would exclude the wrong venue\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C10_refusesATokenWiredToTheOtherVenue"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MT5",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C11_",
-  "why": "the token/tracker binding deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(t.trackerImpl() == d.trackerImpl, \"token.trackerImpl() is not the tracker this script deployed\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C11_refusesATokenBoundToATrackerThisRunDidNotDeploy"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MT6",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C12_",
-  "why": "the token/registry binding deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            address(t.launchConfig()) == address(d.launchConfig),\n            \"token.launchConfig() is not the registry this script deployed\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C12_refusesATokenBoundToARegistryThisRunDidNotDeploy"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MI1",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C14_",
-  "why": "the tracker length check deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(d.trackerImpl.code.length > 0, \"trackerImpl has no code: a clone of it would be DEAD\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C14_refusesACodelessTrackerImpl"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "trackerImpl is not this repository's ArgusV4RewardTracker"
-  ],
-  "maskedBy": "trackerImpl is not this repository's ArgusV4RewardTracker"
- },
- {
-  "id": "MI2",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C13_",
-  "why": "the tracker IDENTITY check deleted - an impostor with code that answers payoutAsset() passes both weaker checks",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            d.trackerImpl.codehash == keccak256(type(ArgusV4RewardTracker).runtimeCode),\n            \"trackerImpl is not this repository's ArgusV4RewardTracker\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C13_refusesATrackerImpostorThatPassesBothWeakerChecks"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MI5",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C15_",
-  "why": "the registry IDENTITY check deleted - and this is what makes the configFor probe under it reachable",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            address(d.launchConfig).codehash == keccak256(type(ArgusV4LaunchConfig).runtimeCode),\n            \"launchConfig is not this repository's ArgusV4LaunchConfig\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C15_refusesARegistryImpostor"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "launchConfig does not answer configFor(address)"
-  ],
-  "maskedBy": "launchConfig does not answer configFor(address)"
- },
- {
-  "id": "MI8",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C17_",
-  "why": "🔴 the locker IDENTITY check deleted - the Portal's own F-5 fix closes length-0 and nothing else",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            d.lockerImpl.codehash == keccak256(type(ArgusV4HookedLocker).runtimeCode),\n            \"lockerImpl is not this repository's ArgusV4HookedLocker\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C17_refusesALockerImpostorThatPassesBothWeakerChecks"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MI11",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C18_",
-  "why": "🔴 the splitter IDENTITY check deleted - the argument the hookless line does not have at all",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            d.splitterImpl.codehash == keccak256(type(ArgusV4HookedSplitter).runtimeCode),\n            \"splitterImpl is not this repository's ArgusV4HookedSplitter\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C18_refusesASplitterImpostorThatPassesBothWeakerChecks"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MD1",
-  "contract": "DeployV4HookedPostflightTest",
-  "matchTest": "test_C0_|test_C20_",
-  "why": "the six-address distinctness check deleted - the defence in depth under every identity check",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "                require(\n                    a[i] != a[j],",
-    "                require(\n                    true || a[i] != a[j],"
-   ]
-  ],
-  "mustFail": [
-   "test_C20_theDistinctnessCheckFiresAndIsOtherwiseUnreachable"
-  ],
-  "mustPass": [
-   "test_C0_theCorrectSetIsAccepted"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MR1",
-  "contract": "DeployV4HookedRegistryDecisionTest",
-  "matchTest": "test_R1|test_R4",
-  "why": "🔴 THE REGISTRY FRESHNESS CHECK DELETED - the deploy decision that nothing on any branch recorded",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "            require(\n                mode == RewardMode.NONE && minShare == 0,\n                \"the launch registry already carries a reward config: is it the hookless line's?\"\n            );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_R4_theRegistryFreshnessCheckFires"
-  ],
-  "mustPass": [
-   "test_R1_ownRegistryMeansDividendZeroLaunchesWorkOnDayOne"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MH1",
-  "contract": "DeployV4HookedProvenanceTest",
-  "matchTest": "test_F1",
-  "why": "🔴 the hook PROVENANCE pin deleted - the Portal could carry any build of ArgusV4TaxHook",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            fromPortal == local,\n            \"the Portal's hook creation code is not this repository's ArgusV4TaxHook\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_F1_theDeployedPortalCarriesThisRepositorysHookCreationCode"
-  ],
-  "mustPass": [],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MH2",
-  "contract": "DeployV4HookedPredicateControlTest",
-  "matchTest": "test_C23|test_C25",
-  "why": "the miner/Portal address agreement deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(fromPortal == mined, \"the miner and the Portal disagree on the hook address\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C25_refusesAPortalWhoseAddressDisagreesWithTheMiner"
-  ],
-  "mustPass": [
-   "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
-  ],
-  "mustSay": [
-   "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
-  ],
-  "maskedBy": "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
- },
- {
-  "id": "MH3",
-  "contract": "DeployV4HookedPredicateControlTest",
-  "matchTest": "test_C23|test_C24",
-  "why": "the predicate's POSITIVE half deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(valid, \"the Portal refuses an address this script mined for it\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor"
-  ],
-  "mustPass": [
-   "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MH4",
-  "contract": "DeployV4HookedPredicateControlTest",
-  "matchTest": "test_C23|test_C26",
-  "why": "the independent mask re-read deleted - the script would take the Portal's word for its own predicate",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(mask == HOOK_FLAGS_REQUIRED, \"the mined mask is not the reviewed 0x2044\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C26_refusesAPortalThatCallsTheWrongMaskValid"
-  ],
-  "mustPass": [
-   "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
-  ],
-  "mustSay": [
-   "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
-  ],
-  "maskedBy": "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
- },
- {
-  "id": "MH5",
-  "contract": "DeployV4HookedPredicateControlTest",
-  "matchTest": "test_C23|test_C24",
-  "why": "the predicate's NEGATIVE half deleted - a predicate that only ever says yes",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(sawRefusal, \"the Portal's hook predicate accepted eight unmined salts: it cannot refuse\");\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
-  ],
-  "mustPass": [
-   "test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- },
- {
-  "id": "MH6",
-  "contract": "DeployV4HookedPredicateControlTest",
-  "matchTest": "test_C27|test_C23",
-  "why": "the miner's pre-loop salt-formula probe deleted",
-  "edits": [
-   [
-    "script/DeployArgusV4Hooked.s.sol",
-    "        require(\n            p.hookCreate2Salt(creator, bytes32(uint256(1))) == keccak256(abi.encode(creator, bytes32(uint256(1)))),\n            \"this miner and the Portal disagree on hookCreate2Salt\"\n        );\n",
-    "        // MUTANT: assertion deleted\n"
-   ]
-  ],
-  "mustFail": [
-   "test_C27_theMinerRefusesAPortalWhoseSaltFormulaItDoesNotShare"
-  ],
-  "mustPass": [
-   "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
-  ],
-  "mustSay": [
-   "next call did not revert as expected"
-  ]
- }
+  {
+    "id": "MP1",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B2",
+    "why": "the chain check deleted - the script would deploy to whatever chain it is pointed at",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(block.chainid == ARC_CHAIN_ID, \"wrong chain: expected Arc 5042\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B2_preflightRefusesTheWrongChain"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP6",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B7",
+    "why": "the StateView cross-link deleted - the four pinned addresses stop being one deployment",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            IV4StateView(STATE_VIEW).poolManager() == POOL_MANAGER,\n            \"StateView names a different PoolManager: wrong venue?\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B7_preflightRefusesAStateViewNamingAnotherPoolManager"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP7",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B8",
+    "why": "the PositionManager cross-link deleted - the ONLY check on it anywhere in this repository",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            _poolManagerOf(POSITION_MANAGER) == POOL_MANAGER,\n            \"PositionManager names a different PoolManager: wrong venue?\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B8_preflightRefusesAPositionManagerNamingAnotherPoolManager"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP8",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B9",
+    "why": "the zero-treasury check deleted - the Portal's own ZeroAddress fires after five contracts exist",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(c.treasury != address(0), \"ARGUS_V4_HOOKED_TREASURY is the zero address\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B9_preflightRefusesAZeroTreasury"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP9",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B10",
+    "why": "the deployer balance floor deleted - five orphans and no Portal",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(msg.sender.balance >= MIN_DEPLOYER_BALANCE, \"deployer underfunded for gas\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B10_preflightRefusesAnUnfundedDeployer"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP10",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B11|test_B16",
+    "why": "🔴 DEPLOY_V4.md 2.1 DELETED. The EXACT-VALUE treasuryBps assertion is the ONLY mitigation the widened [1, 3000] bound has, and without it a 3000 - one keystroke from 1000 - deploys silently and permanently",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            c.treasuryBps == INTENDED_TREASURY_BPS,\n            \"treasuryBps is not the value this deploy was reviewed for\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B11_preflightRefusesEveryLegalValueThatIsNotTheReviewedOne",
+      "test_B16_arefusedPreflightDeploysNothing"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP10b",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B13a",
+    "why": "the EXACT-VALUE devBuyMaxBps assertion deleted. Without it a zero in .env is caught only by the constructor, mid-broadcast, after five contracts are on chain, as an unnamed InvalidConfig with eight address arguments to choose between",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            c.devBuyMaxBps == INTENDED_DEV_BUY_MAX_BPS,\n            \"devBuyMaxBps is not the value this deploy was reviewed for\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B13a_preflightRefusesEveryDevBuyCeilingThatIsNotTheReviewedOne"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MP11",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B14",
+    "why": "the reviewed 0x2044 literal moved to 0x2045 AND its check deleted - the miner would search for a permission set no contract on this line accepts",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            HOOK_FLAGS_REQUIRED == ArgusV4HookFlags.REQUIRED,\n            \"the hook permission set is not the reviewed 0x2044\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ],
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "    uint160 internal constant HOOK_FLAGS_REQUIRED = 0x2044;",
+        "    uint160 internal constant HOOK_FLAGS_REQUIRED = 0x2045;"
+      ]
+    ],
+    "mustFail": [
+      "test_B14_theReviewedHookPermissionSetIsTheOneTheContractsUse"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "the reviewed literal moved"
+    ]
+  },
+  {
+    "id": "MP12",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B1|test_B15",
+    "why": "the quote-asset decimals check deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(_decimalsOf(QUOTE_ASSET) == QUOTE_DECIMALS, \"quote asset does not report 6 decimals\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_B15_preflightRefusesAQuoteAssetThatIsNotSixDecimals"
+    ],
+    "mustPass": [
+      "test_B1_preflightAcceptsAGoodConfig"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MB1",
+    "contract": "DeployV4HookedPreflightTest",
+    "matchTest": "test_B12|test_B13",
+    "why": "the bps truncation guard deleted - 65537 casts to 1 and the constructor accepts it",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(raw <= max, string.concat(key, \" is above its maximum of \", vm.toString(max)));",
+        "        key; max;"
+      ]
+    ],
+    "mustFail": [
+      "test_B12_checkBpsRefusesEverythingAboveTheCeiling"
+    ],
+    "mustPass": [
+      "test_B13_checkBpsAcceptsTheCeilingAndTheReviewedValue"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ1",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C1_",
+    "why": "the read-back on argument 1, poolManager deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            address(p.poolManager()) == POOL_MANAGER, \"portal.poolManager() is not the pinned PoolManager\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C1_refusesAPortalWiredToTheOtherPoolManager"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "portal.stateView() is not the pinned StateView"
+    ],
+    "maskedBy": "portal.stateView() is not the pinned StateView"
+  },
+  {
+    "id": "MQ2",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C2_",
+    "why": "the read-back on argument 2, positionManager - SILENT on chain: the constructor checks non-zero and nothing else deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            address(p.positionManager()) == POSITION_MANAGER,\n            \"portal.positionManager() is not the pinned PositionManager\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C2_refusesAPortalWiredToTheWrongPositionManager"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ3",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C3_",
+    "why": "the read-back on argument 3, stateView deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(address(p.stateView()) == STATE_VIEW, \"portal.stateView() is not the pinned StateView\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C3_refusesAPortalWiredToAnUnpinnedStateView"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ4",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C4_",
+    "why": "the read-back on argument 4, tokenImpl deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(p.tokenImpl() == d.tokenImpl, \"portal.tokenImpl() is not the token this script deployed\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C4_refusesAPortalWiredToADifferentTokenImpl"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ5",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C5_",
+    "why": "the read-back on argument 5, lockerImpl - half of the ONE permutation the compiler cannot see deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(p.lockerImpl() == d.lockerImpl, \"portal.lockerImpl() is not the locker this script deployed\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C5_refusesTheSilentLockerSplitterSwap"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "portal.splitterImpl() is not the splitter this script deployed"
+    ],
+    "maskedBy": "portal.splitterImpl() is not the splitter this script deployed"
+  },
+  {
+    "id": "MQ6",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C6_",
+    "why": "the read-back on argument 6, splitterImpl - the other half, and an argument the hookless line does not have deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            p.splitterImpl() == d.splitterImpl, \"portal.splitterImpl() is not the splitter this script deployed\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C6_refusesAPortalWiredToADifferentSplitterImpl"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ8",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C7_",
+    "why": "the read-back on argument 8, treasury - SILENT on chain deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(p.treasury() == c.treasury, \"portal.treasury() is not ARGUS_V4_HOOKED_TREASURY\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C7_refusesAWrongTreasury"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ9",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C8_",
+    "why": "the read-back on argument 9a, the split the Portal took deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(p.treasuryBps() == c.treasuryBps, \"portal.treasuryBps() is not the configured split\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C8_refusesASplitThePortalDidNotTake"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "portal.treasuryBps() is not the value this deploy was reviewed for"
+    ],
+    "maskedBy": "portal.treasuryBps() is not the value this deploy was reviewed for"
+  },
+  {
+    "id": "MQ10",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C9_",
+    "why": "the read-back on 🔴 argument 9b, DEPLOY_V4.md 2.1's read-back half - what stands when the preflight is bypassed deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            p.treasuryBps() == INTENDED_TREASURY_BPS,\n            \"portal.treasuryBps() is not the value this deploy was reviewed for\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C9_refusesAConsistentButUnreviewedSplit"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MQ10b",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C9a|test_C9c",
+    "why": "the read-back on argument 10a, the dev-buy ceiling the Portal took, deleted. This is also the assertion the transposed-uint16-pair control lands on from the other side",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            p.devBuyMaxBps() == c.devBuyMaxBps, \"portal.devBuyMaxBps() is not the configured dev-buy ceiling\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C9a_refusesADevBuyCeilingThePortalDidNotTake"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted",
+      "test_C9c_refusesTheTransposedUint16Pair"
+    ],
+    "mustSay": [
+      "portal.devBuyMaxBps() is not the value this deploy was reviewed for"
+    ],
+    "maskedBy": "portal.devBuyMaxBps() is not the value this deploy was reviewed for"
+  },
+  {
+    "id": "MQ10c",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C9b",
+    "why": "the read-back on argument 10b, the reviewed dev-buy ceiling, deleted - what stands when the preflight is bypassed with --skip-simulation or --resume",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            p.devBuyMaxBps() == INTENDED_DEV_BUY_MAX_BPS,\n            \"portal.devBuyMaxBps() is not the value this deploy was reviewed for\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C9b_refusesAConsistentButUnreviewedDevBuyCeiling"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MT1",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C10_",
+    "why": "🔴 the venue agreement deleted - the reward tracker would exclude an address that is not the venue, forever",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            t.poolManager() == address(p.poolManager()),\n            \"token.poolManager() != portal.poolManager(): the token would exclude the wrong venue\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C10_refusesATokenWiredToTheOtherVenue"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MT5",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C11_",
+    "why": "the token/tracker binding deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(t.trackerImpl() == d.trackerImpl, \"token.trackerImpl() is not the tracker this script deployed\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C11_refusesATokenBoundToATrackerThisRunDidNotDeploy"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MT6",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C12_",
+    "why": "the token/registry binding deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            address(t.launchConfig()) == address(d.launchConfig),\n            \"token.launchConfig() is not the registry this script deployed\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C12_refusesATokenBoundToARegistryThisRunDidNotDeploy"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MI1",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C14_",
+    "why": "the tracker length check deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(d.trackerImpl.code.length > 0, \"trackerImpl has no code: a clone of it would be DEAD\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C14_refusesACodelessTrackerImpl"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "trackerImpl is not this repository's ArgusV4RewardTracker"
+    ],
+    "maskedBy": "trackerImpl is not this repository's ArgusV4RewardTracker"
+  },
+  {
+    "id": "MI2",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C13_",
+    "why": "the tracker IDENTITY check deleted - an impostor with code that answers payoutAsset() passes both weaker checks",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            d.trackerImpl.codehash == keccak256(type(ArgusV4RewardTracker).runtimeCode),\n            \"trackerImpl is not this repository's ArgusV4RewardTracker\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C13_refusesATrackerImpostorThatPassesBothWeakerChecks"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MI5",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C15_",
+    "why": "the registry IDENTITY check deleted - and this is what makes the configFor probe under it reachable",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            address(d.launchConfig).codehash == keccak256(type(ArgusV4LaunchConfig).runtimeCode),\n            \"launchConfig is not this repository's ArgusV4LaunchConfig\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C15_refusesARegistryImpostor"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "launchConfig does not answer configFor(address)"
+    ],
+    "maskedBy": "launchConfig does not answer configFor(address)"
+  },
+  {
+    "id": "MI8",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C17_",
+    "why": "🔴 the locker IDENTITY check deleted - the Portal's own F-5 fix closes length-0 and nothing else",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            d.lockerImpl.codehash == keccak256(type(ArgusV4HookedLocker).runtimeCode),\n            \"lockerImpl is not this repository's ArgusV4HookedLocker\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C17_refusesALockerImpostorThatPassesBothWeakerChecks"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MI11",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C18_",
+    "why": "🔴 the splitter IDENTITY check deleted - the argument the hookless line does not have at all",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            d.splitterImpl.codehash == keccak256(type(ArgusV4HookedSplitter).runtimeCode),\n            \"splitterImpl is not this repository's ArgusV4HookedSplitter\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C18_refusesASplitterImpostorThatPassesBothWeakerChecks"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MD1",
+    "contract": "DeployV4HookedPostflightTest",
+    "matchTest": "test_C0_|test_C20_",
+    "why": "the six-address distinctness check deleted - the defence in depth under every identity check",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "                require(\n                    a[i] != a[j],",
+        "                require(\n                    true || a[i] != a[j],"
+      ]
+    ],
+    "mustFail": [
+      "test_C20_theDistinctnessCheckFiresAndIsOtherwiseUnreachable"
+    ],
+    "mustPass": [
+      "test_C0_theCorrectSetIsAccepted"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MR1",
+    "contract": "DeployV4HookedRegistryDecisionTest",
+    "matchTest": "test_R1|test_R4",
+    "why": "🔴 THE REGISTRY FRESHNESS CHECK DELETED - the deploy decision that nothing on any branch recorded",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "            require(\n                mode == RewardMode.NONE && minShare == 0,\n                \"the launch registry already carries a reward config: is it the hookless line's?\"\n            );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_R4_theRegistryFreshnessCheckFires"
+    ],
+    "mustPass": [
+      "test_R1_ownRegistryMeansDividendZeroLaunchesWorkOnDayOne"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MH1",
+    "contract": "DeployV4HookedProvenanceTest",
+    "matchTest": "test_F1",
+    "why": "🔴 the hook PROVENANCE pin deleted - the Portal could carry any build of ArgusV4TaxHook",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            fromPortal == local,\n            \"the Portal's hook creation code is not this repository's ArgusV4TaxHook\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_F1_theDeployedPortalCarriesThisRepositorysHookCreationCode"
+    ],
+    "mustPass": [],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MH2",
+    "contract": "DeployV4HookedPredicateControlTest",
+    "matchTest": "test_C23|test_C25",
+    "why": "the miner/Portal address agreement deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(fromPortal == mined, \"the miner and the Portal disagree on the hook address\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C25_refusesAPortalWhoseAddressDisagreesWithTheMiner"
+    ],
+    "mustPass": [
+      "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
+    ],
+    "mustSay": [
+      "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
+    ],
+    "maskedBy": "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
+  },
+  {
+    "id": "MH3",
+    "contract": "DeployV4HookedPredicateControlTest",
+    "matchTest": "test_C23|test_C24",
+    "why": "the predicate's POSITIVE half deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(valid, \"the Portal refuses an address this script mined for it\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor"
+    ],
+    "mustPass": [
+      "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MH4",
+    "contract": "DeployV4HookedPredicateControlTest",
+    "matchTest": "test_C23|test_C26",
+    "why": "the independent mask re-read deleted - the script would take the Portal's word for its own predicate",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(mask == HOOK_FLAGS_REQUIRED, \"the mined mask is not the reviewed 0x2044\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C26_refusesAPortalThatCallsTheWrongMaskValid"
+    ],
+    "mustPass": [
+      "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
+    ],
+    "mustSay": [
+      "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
+    ],
+    "maskedBy": "the Portal's hook predicate accepted eight unmined salts: it cannot refuse"
+  },
+  {
+    "id": "MH5",
+    "contract": "DeployV4HookedPredicateControlTest",
+    "matchTest": "test_C23|test_C24",
+    "why": "the predicate's NEGATIVE half deleted - a predicate that only ever says yes",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(sawRefusal, \"the Portal's hook predicate accepted eight unmined salts: it cannot refuse\");\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
+    ],
+    "mustPass": [
+      "test_C24_refusesAPortalThatRejectsTheAddressItWasMinedFor"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  },
+  {
+    "id": "MH6",
+    "contract": "DeployV4HookedPredicateControlTest",
+    "matchTest": "test_C27|test_C23",
+    "why": "the miner's pre-loop salt-formula probe deleted",
+    "edits": [
+      [
+        "script/DeployArgusV4Hooked.s.sol",
+        "        require(\n            p.hookCreate2Salt(creator, bytes32(uint256(1))) == keccak256(abi.encode(creator, bytes32(uint256(1)))),\n            \"this miner and the Portal disagree on hookCreate2Salt\"\n        );\n",
+        "        // MUTANT: assertion deleted\n"
+      ]
+    ],
+    "mustFail": [
+      "test_C27_theMinerRefusesAPortalWhoseSaltFormulaItDoesNotShare"
+    ],
+    "mustPass": [
+      "test_C23_refusesAPortalThatAcceptsEveryUnminedSalt"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ]
+  }
 ]
