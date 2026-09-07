@@ -327,7 +327,19 @@ console.log(
 for (const [p, h] of pristine) console.log(`  pristine ${p} ${short(h)}`);
 console.log("");
 
+// TWO COUNTERS, BECAUSE ONE OF THEM WAS ANSWERING A QUESTION IT WAS NOT ASKED.
+// `failures` used to absorb both the per-case verdicts AND the three FINAL
+// harness-integrity checks below, while the closing line reported
+// `CASES.length - failures` as the number of cases that proved their guard. So a
+// run in a tree with any uncommitted tracked change, which is the NORMAL state
+// while a fix is being written, printed "3/4" after four cases had each reported
+// `ok`. It was not wrong by one; it was wrong by however many harness checks had
+// fired, and it read as a case having silently not proved its guard.
+//
+// `caseFailures` decides the sentence. `failures` still decides the exit code,
+// because a restore that did not restore is a failed run whatever the cases did.
 let failures = 0;
+let caseFailures = 0;
 for (const c of CASES) {
   process.stdout.write(`[${c.id}] ${c.why}\n`);
   let undo;
@@ -335,7 +347,7 @@ for (const c of CASES) {
     undo = apply(c.edits.map((e) => [e[0], e[1], e[2]]));
   } catch (e) {
     console.error(`  ANCHOR FAILED: ${e.message}`);
-    failures++;
+    failures++; caseFailures++;
     continue;
   }
   liveUndo = undo;
@@ -345,12 +357,12 @@ for (const c of CASES) {
   liveUndo = null;
   undo();
 
-  if (!verifyPristine(c.id)) { failures++; continue; }
+  if (!verifyPristine(c.id)) { failures++; caseFailures++; continue; }
 
   if (isCompileFailure(r.out)) {
     console.error(`  DID NOT COMPILE - the mutant is malformed, not the test weak.`);
     console.error(r.out.split("\n").filter((l) => /Error|-->/.test(l)).slice(0, 6).join("\n"));
-    failures++;
+    failures++; caseFailures++;
     continue;
   }
 
@@ -371,7 +383,7 @@ for (const c of CASES) {
 
   if (bad.length) {
     console.error(`  WEAK: ${bad.join("; ")}`);
-    failures++;
+    failures++; caseFailures++;
   } else {
     console.log(`  ok - ${c.mustFail.length} red, ${(c.mustPass || []).length} held green\n`);
   }
@@ -396,7 +408,7 @@ try {
   failures++;
 }
 
-console.log(`\n${CASES.length - failures}/${CASES.length} cases proved the guard`
+console.log(`\n${CASES.length - caseFailures}/${CASES.length} cases proved the guard`
   + (only.size ? ` (SUBSET of ${ALL_CASES.length}: ${[...only].join(", ")}).` : ".")
 );
 process.exit(failures ? 1 : 0);
