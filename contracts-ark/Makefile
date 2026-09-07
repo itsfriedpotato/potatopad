@@ -138,14 +138,25 @@ census:
 	forge build --ast --force --skip 'test/**'
 	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 7 --expect-untested 43
 
-# PROVE THE INSTRUMENTS, NOT THE CODE. Seven cases against the census (six
+# PROVE THE INSTRUMENTS, NOT THE CODE. ELEVEN cases against the census (ten
 # transient mutations plus the committed tree as a green baseline) and TWELVE
 # against the test suite, each asserting the verdict it must produce. The
 # provers print their own totals - read those, not this comment. This sentence
 # said "six" against a suite that had ten, which was the count-drift class
-# written into the very change that fixed the previous instance of it; it is
-# corrected here and the number will drift again the next time a case is added,
-# which is why the provers print it.
+# written into the very change that fixed the previous instance of it; it then
+# said "seven" against a suite that had eleven, which is the SAME sentence
+# drifting a SECOND time. It is corrected again here and it will drift again,
+# which is why the provers print it and why the pins the census prover uses are
+# now parsed out of THIS FILE rather than retyped in that one.
+#
+# 🔴 `make prove` WAS 0/7 ON THE CENSUS UNTIL 2026-09-07 and nothing said so,
+# because `prove-ordering-census.mjs` carried its own `EXPECT_CONTRACTS = "10"`
+# long after this file moved to 14: every case ran a census that exited 2 before
+# reporting anything, and four of the seven FAIL lines read "RED-WRONG-REASON",
+# which reads as the census firing and naming the wrong field rather than as it
+# never firing at all. The four library cases (L1-L4) were added at the same
+# time as library coverage; L1 is the one that matters, because the first draft
+# of that coverage PASSED it while printing SAFE over a planted defect.
 # Mutates src/ transiently - DO NOT run anything else against the tree while
 # this is running.
 # `prove-private-artifacts.mjs` is FIRST and is the odd one out: it proves the

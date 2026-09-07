@@ -1,0 +1,81 @@
+node tools/lib/prove-private-artifacts.mjs
+PROVING tools/lib/private-artifacts.mjs
+
+  ok   R1  a malformed stem is refused: privateArtifacts: '' must be a bare directory-name stem
+  ok   R2  a stem colliding with the repo's out/ is REFUSED
+  ok   R3  an ordinary stem is accepted and sets both env vars
+  ok   R4a  the fingerprint is stable when nothing changes
+  ok   R4b  the fingerprint DETECTS a new file
+  ok   R5a  the private out/ received 42 entries
+  ok   R5b  the repo's out/ is untouched by an isolated build
+
+5/5 cases proved the isolation.
+node tools/remediate-v4-token/prove-ordering-census.mjs
+
+PROVING THE ORDERING CENSUS
+  (forcing a full --ast build first; a plain `forge build` strips ASTs)
+
+  PASS  BASE  expect GREEN got GREEN  the committed tree, with the fix applied
+  PASS  M1    expect RED   got RED    THE SHIPPED DEFECT: clear moved back BEFORE a send that does not revert
+           ArgusV4RewardTracker._payOrPark  [RULE 1]  DEFECT (parks, and strandedSince is NOT restored on the failure path)
+  PASS  M2    expect RED   got RED    THE INVERSE DEFECT: _payOrPark pays in full and never clears the marker
+           ArgusV4RewardTracker.withdraw  [RULE 2]  DEFECT (moves value and clears other markers, but never clears strandedSince)
+  PASS  M2b   expect RED   got RED    INSTANCES FOUR AND FIVE, AS THEY REALLY SHIPPED: the v3 tracker at the merge base
+           ArgusDividendTracker.withdrawDividends  [RULE 2]  DEFECT (moves value and clears other markers, but never clears strandedSince)
+  PASS  M3    expect RED   got RED    A NEW payout function that commits a field before the send and forgets it on the park branch
+           ArgusV4RewardTracker.sweepTo  [RULE 1]  DEFECT (parks, and totalPaid is NOT restored on the failure path)
+  PASS  M4    expect GREEN got GREEN  A COMMENT-ONLY edit - the verdicts must not move
+  PASS  M5    expect GREEN got GREEN  A WHITESPACE-ONLY edit - the verdicts must not move
+  PASS  L1    expect RED   got RED    THE SHIPPED DEFECT'S SHAPE, INSIDE A LIBRARY: committed before a parking send, never restored
+           ArgusV4DevBuy.sweepRefund  [RULE 1]  DEFECT (parks, and owed is NOT restored on the failure path)
+  PASS  L2    expect RED   got RED    FIX (B): a library send the CALLER branches on - the via: row is examined, not merely disclosed
+           ArgusV4HookedPortal.mutantPay  [RULE 1]  DEFECT (parks, and mutantOwed is NOT restored on the failure path)
+  PASS  L3    expect RED   got RED    FIX (B), the write half: the LIBRARY writes the caller's state through a storage pointer
+           ArgusV4HookedPortal.mutantPay2  [RULE 1]  DEFECT (parks, and mutantOwed is NOT restored on the failure path)
+  PASS  L4    expect GREEN got GREEN  A COMMENT-ONLY edit INSIDE THE LIBRARY - the library verdicts must not move either
+
+  src/ verified byte-identical after every case
+  pins read from ./Makefile: --expect-contracts 14 --expect-libraries 7
+  repo out/ verified untouched (harness built into /private/tmp/claude-501/-Users-slabz-Desktop-Agent-Mac-potatopad-argus-ingest/8d552d1d-7194-4f0c-84bc-4d4e866338a1/scratchpad/wt-final/contracts-ark/out-census-prove)
+  11/11 cases behaved as required
+
+node tools/remediate-v4-token/prove-tests-go-red.mjs
+
+DEMONSTRATED RED FOR EVERY TEST ADDED OR CHANGED
+
+  PASS  M1   THE SHIPPED DEFECT restored: _clearStranded moved back before the send
+         red:   test_A1_aFailedPayoutLeavesTheStrandedMarkerAlone, test_A2_theGraceWindowCompletesDespiteTheSameGriefing, test_A4_anHonestKeeperNoLongerResetsTheWindow, test_A6_afterTheFoldTheUnpayableHolderStopsDilutingEveryoneElse
+         green: test_A3_control_withoutTheGriefingCallsItDoesRedistribute
+  PASS  M3   EV5's shape: a NEW external payout function is added to the tracker
+         red:   test_S1_rewardTrackerSurfaceIsPinned, test_S2_theValueMovingSurfaceIsSixFunctions
+         green: test_S0_control_theComparatorDetectsBothDirections, test_S3_launchTokenSurfaceIsPinned, test_S4_launchConfigSurfaceIsPinned
+  PASS  M7   the header's departure count put back to FOUR while the code declares five
+         red:   test_R1_theDeparturesAreFiveAndTheHeaderSaysFive, test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence
+         green: test_R3_theTrackerCitesNoLineNumberAtAll
+  PASS  M8   a SIXTH departure declared without touching the header sentence
+         red:   test_R1_theDeparturesAreFiveAndTheHeaderSaysFive, test_R2_control_theDepartureScanCanSeeBothPresenceAndAbsence
+         green: test_R3_theTrackerCitesNoLineNumberAtAll
+  PASS  M9   a line-number citation into the v3 tracker reintroduced - one of the FOUR the old blacklist knew
+         red:   test_R3_theTrackerCitesNoLineNumberAtAll
+         green: test_R1_theDeparturesAreFiveAndTheHeaderSaysFive
+  PASS  M9b  a line number the old four-literal blacklist did not know (:803) cited into the tracker
+         red:   test_R3_theTrackerCitesNoLineNumberAtAll
+         green: test_R1_theDeparturesAreFiveAndTheHeaderSaysFive, test_R5_control_bothCitationDetectorsFireOnAPlantedCitation
+  PASS  M9c  a line-number citation into the tracker reintroduced in a test file the branch owns
+         red:   test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker
+         green: test_R3_theTrackerCitesNoLineNumberAtAll, test_R5_control_bothCitationDetectorsFireOnAPlantedCitation
+  PASS  MF1  deposit() stops distributing in the same call, so it no longer snapshots at arrival
+         red:   test_F2c_depositSnapshotsAtArrivalAndAPlainTransferCannot
+  PASS  MF2  the settle credits double, so the raider's take stops equalling its share fraction
+         red:   test_F2a_theRaidersTakeIsExactlyItsShareFractionOfTheDeposit, test_F2b_theProfitabilityThresholdIsIndependentOfPositionSize
+  PASS  MF4  the settle credits double while the view does not - the divergence F-4 closes
+         red:   test_F4_theAdvertisedAmountEqualsTheAmountActuallyPaid
+         green: test_F3b_aShareExistsOnlyBecauseATransferCreatedIt
+  PASS  MF3  the token stops syncing shares, which is the 'inert until funded' design F-3b argues against
+         red:   test_F3a_theSurchargeReproduces, test_F3b_aShareExistsOnlyBecauseATransferCreatedIt
+  PASS  M6   foundry.toml narrowed back to the subject branch's fs_permissions
+         red:   test_A5_theSourceIsReadableSoTheOrderingCensusCanRunInCI, test_R3_theTrackerCitesNoLineNumberAtAll, test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker
+
+  src/ and foundry.toml verified byte-identical after every case
+  12/12 cases behaved as required
+

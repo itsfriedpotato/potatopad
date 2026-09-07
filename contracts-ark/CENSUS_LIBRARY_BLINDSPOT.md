@@ -438,3 +438,42 @@ claim is made about them.
 * **The storage-pointer machinery has n = 0 real instances.** No library under
   `src/` takes a storage pointer today. It is carried by L1/L3 in the prover
   and by nothing else, and that is stated rather than glossed.
+
+---
+
+## 10. VERIFIED FROM THE COMMITTED TREE, NOT THE WORKING TREE
+
+`af9fa26` was checked out into a fresh worktree with its own copy of `lib/`,
+and both gates were run there.
+
+```
+$ make verify        # from a clean checkout of af9fa26
+  157 anchors, all occur exactly once
+  contracts : 14   libraries : 7
+  161 paths, UNTESTED 43 of 161, TOTAL VIOLATIONS: 0
+  Ran 41 test suites in 13.51s: 579 tests passed, 0 failed, 0 skipped
+EXIT 0
+
+$ make prove         # from the same clean checkout
+   5/5  cases proved the isolation      (prove-private-artifacts)
+  11/11 cases behaved as required       (prove-ordering-census)
+  12/12 cases behaved as required       (prove-tests-go-red)
+  src/ verified byte-identical after every case
+  repo out/ verified untouched
+EXIT 0
+```
+
+Outputs: `make-verify-clean-checkout-af9fa26.txt`,
+`make-prove-clean-checkout-af9fa26.txt`.
+
+**`make prove` did not exit 0 before this change** — the census prover was
+0/7, so the target failed. It exits 0 now.
+
+⚠️ **The first attempt at this check was invalid and is recorded rather than
+quietly redone.** The worktree's `lib/` was a symlink to the main tree's, and
+`forge` resolved the OpenZeppelin remapping through it into a doubled
+`contracts/contracts/` path — so `make verify` exited 2 on a `ParserError`
+that had nothing to do with the commit. The census stage itself was already
+green in that run (`14 / 7 / 161 / 43 / 0`) because its remapping resolves
+differently. Re-run with a real copy of `lib/`, it is exit 0. A harness
+artifact that lands on the same line as a real failure is worth writing down.
