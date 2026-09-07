@@ -55,6 +55,7 @@ const MUTANTS = [
     from: `    address public constant HOOKS = address(0);`,
     to: `    address public constant HOOKS = address(0x0000000000000000000000000000000000004444);`,
     tests: 'V4PortalLaunchTest',
+    expectNotApplied: true,
     note: 'NOT_APPLIED IS THE STRONGEST OUTCOME HERE, NOT A GAP. The constructor check `if (HOOKS != address(0)) revert InvalidConfig()` makes the constructor unconditionally revert when HOOKS is non-zero, so solc raises error 1284 - "some immutables were read from but never assigned" - and a hooked Portal CANNOT BE COMPILED, let alone deployed. M5b removes the constructor check as well, which is the mutant that can actually run.',
   },
   {
@@ -480,6 +481,7 @@ function restore() {
 // operator the one command that fixes it.
 const results = [];
 let envFaults = 0;
+let unmeasured = 0;
 
 const selectors = [...new Set(MUTANTS.filter(m => !only || m.id === only).map(m => m.tests))];
 console.error(`baseline: ${selectors.length} selector(s) + the ${CANARY} control must be green before mutating`);
@@ -511,14 +513,16 @@ try {
     if (only && m.id !== only) continue;
     if (!original.includes(m.from)) {
       results.push({id: m.id, status: 'PATCH_DID_NOT_MATCH', note: 'the anchor text is not in the source'});
-      console.error(`[${m.id}] PATCH_DID_NOT_MATCH`);
+      console.error(`[${m.id}] PATCH_DID_NOT_MATCH *** this mutant was NOT MEASURED ***`);
+      unmeasured++;
       continue;
     }
     let mutated = original.replace(m.from, m.to);
     if (m.from2) {
       if (!mutated.includes(m.from2)) {
         results.push({id: m.id, status: 'PATCH_DID_NOT_MATCH', note: 'the second anchor is not in the source'});
-        console.error(`[${m.id}] PATCH_DID_NOT_MATCH (second anchor)`);
+        console.error(`[${m.id}] PATCH_DID_NOT_MATCH (second anchor) *** NOT MEASURED ***`);
+        unmeasured++;
         continue;
       }
       mutated = mutated.replace(m.from2, m.to2);
@@ -529,7 +533,15 @@ try {
     try { forge(['build']); } catch (e) { compiled = false; }
     if (!compiled) {
       results.push({id: m.id, status: 'NOT_APPLIED', note: 'the mutant does not compile'});
-      console.error(`[${m.id}] NOT_APPLIED (does not compile)`);
+      // NOT_APPLIED is a legitimate, and for M5 the STRONGEST, outcome: a mutant
+      // that cannot compile cannot be deployed either. It counts as unmeasured
+      // only when the entry did not say to expect it.
+      if (m.expectNotApplied) {
+        console.error(`[${m.id}] NOT_APPLIED (does not compile) - expected`);
+      } else {
+        console.error(`[${m.id}] NOT_APPLIED (does not compile) *** this mutant was NOT MEASURED ***`);
+        unmeasured++;
+      }
       continue;
     }
 
@@ -601,6 +613,33 @@ try {
 }
 
 console.log(JSON.stringify(results, null, 1));
+
+// ---------------------------------------------------------------------------
+// AN ANCHOR THAT STOPPED MATCHING IS NOT A RESULT.
+// ---------------------------------------------------------------------------
+// `PATCH_DID_NOT_MATCH` used to be printed to stderr, pushed into `results` and
+// counted NOWHERE, so a run in which every anchor had rotted exited 0. Line 442
+// already says this out loud, but about one specific cause - a stale `.mutbak`
+// becoming the new baseline. The property is general, and two other causes have
+// since been observed on this repository in one day: an added function made an
+// existing anchor non-unique, and `String.replace` silently took the first hit;
+// and a file written CRLF by a tool matched no multi-line anchor at all, while
+// `.gitattributes` normalised it only at commit time, after the harness had
+// already read the working tree.
+//
+// A mutant whose anchor missed was never applied, so nothing was measured, so
+// it is not evidence either way. Reporting it inside a JSON blob and exiting 0
+// makes it read as coverage, which is the same defect this file's header is
+// about, pointed at the manifest instead of at the endpoint.
+if (unmeasured) {
+  console.error(`
+*** ${unmeasured} mutant(s) were NOT MEASURED. THIS RUN IS INCOMPLETE. ***`);
+  console.error('An anchor that no longer matches, or a mutant that unexpectedly does not');
+  console.error('compile, was never applied - so it is not evidence either way. Repoint the');
+  console.error('anchor, or retire the entry deliberately. Exiting non-zero on purpose: the');
+  console.error('failure this replaces was silent and looked like a clean run.');
+  process.exit(4);
+}
 
 if (envFaults) {
   console.error(`\n*** ${envFaults} ENV_FAULT result(s). THIS RUN IS NOT A MEASUREMENT. ***`);
