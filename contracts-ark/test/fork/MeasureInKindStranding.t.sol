@@ -192,7 +192,11 @@ abstract contract StrandingBase is HookedLineBase {
             portal.tokenImpl(),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            // UNCAPPED. This suite measures whether a creator payout can be
+            // pointed at a reward tracker; it launches with no value, so the
+            // dev-buy ceiling is not one of its variables.
+            10_000
         );
     }
 
