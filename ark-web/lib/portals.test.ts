@@ -252,10 +252,23 @@ function boardReader(
         // every Portal hooked, decode ten-output records positionally as nine,
         // and hand `poolIdFor` a bool where an address belongs.
         return contracts.map((c, i) => {
-          if (c.functionName === "splitterImpl") {
+          // 🔴 BOTH PROBES FAIL HERE, because none of these fixture Portals
+          // is a hooked or a bonded one. `splitterImpl()` exists only on the
+          // hooked line and `LAUNCH_STRUCT_WORDS()` only on the bonded one, and
+          // the older Portals revert on both - which is what makes the board
+          // read them with the ten-output LEGACY shape.
+          //
+          // Modelling this is not bookkeeping. A double that ANSWERED
+          // `LAUNCH_STRUCT_WORDS` would mark every fixture Portal bonded, and
+          // the bonded record is the same WIDTH as the legacy one and differs
+          // only in types - so every decode would succeed and hand back
+          // garbage, with `locker` read out of `tickBond`'s slot. The test
+          // would stay green over exactly the bug it exists to catch.
+          if (c.functionName === "splitterImpl" || c.functionName === "LAUNCH_STRUCT_WORDS") {
             return {status: "failure", error: new Error("function does not exist")};
           }
-          const v = counts[Math.floor(i / 2)];
+          // Three contracts per Portal, so the count for Portal n is at 3n.
+          const v = counts[Math.floor(i / 3)];
           return v === "fail" ? {status: "failure", error: new Error("no code at address")} : ok(v);
         });
       }

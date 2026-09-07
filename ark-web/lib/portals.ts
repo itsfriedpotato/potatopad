@@ -57,6 +57,25 @@ const launchesAbi = parseAbi([
 /// on the hooked line was invisible on the board, with no error anywhere, while
 /// the two older tokens rendered normally. Both shapes are now asked for and
 /// whichever answers is the one that Portal speaks.
+/// The BONDED hooked line's `launches`. TEN outputs like the legacy shape, and
+/// entirely different types - which is why the two cannot be told apart by
+/// trying both decodes.
+///
+/// 🔴 THIS IS THE THIRD SHAPE AND THE FIRST ONE THAT IS AMBIGUOUS. The
+/// nine-output hooked record could at least be distinguished by width: ten
+/// output slots cannot be filled from nine words, so the legacy decode failed
+/// honestly. This one has the same width as legacy and differs only in TYPES,
+/// and every type in both is static - so BOTH decodes succeed against either
+/// return and hand back plausible garbage. `locker` would be read from
+/// `tickBond`'s slot.
+///
+/// So the line is decided by `LAUNCH_STRUCT_WORDS()`, a constant this Portal
+/// declares and the older two revert on. Confirmed against the live chain, not
+/// read from source.
+export const bondedLaunchesAbi = parseAbi([
+  "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId, int24 tickBond)",
+]);
+
 export const hookedLaunchesAbi = parseAbi([
   "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId)",
 ]);

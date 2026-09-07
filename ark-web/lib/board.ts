@@ -5,7 +5,7 @@ import {isAddress, parseAbi, type Address} from "viem";
 
 import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
 import {ARC_V4, poolIdFor} from "@/lib/v4";
-import {hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
+import {bondedLaunchesAbi, hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 import {curveProgressBps} from "@/lib/v4Curve";
 
@@ -162,6 +162,12 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 /// does this Portal's `launches` speak" without guessing from a decode.
 const hookedProbeAbi = parseAbi(["function splitterImpl() view returns (address)"]);
 
+///  + RED +  THE SECOND HALF OF THE DISCRIMINATOR, and it is needed because the
+/// bonded line's record is the SAME WIDTH as the legacy one. `splitterImpl()`
+/// separates hooked from hookless; this separates the two hooked shapes. The
+/// Portals that predate bonding revert on it.
+const structWordsAbi = parseAbi(["function LAUNCH_STRUCT_WORDS() view returns (uint8)"]);
+
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
 ]);
@@ -263,6 +269,7 @@ async function readBoardWith(
       contracts: portals.flatMap((address) => [
         {address, abi: portalsAbi, functionName: "tokenCount" as const},
         {address, abi: hookedProbeAbi, functionName: "splitterImpl" as const},
+        {address, abi: structWordsAbi, functionName: "LAUNCH_STRUCT_WORDS" as const},
       ]),
     });
   } catch {
@@ -276,10 +283,18 @@ async function readBoardWith(
   /// Which Portals speak the HOOKED shape - answered by the chain rather than by
   /// a list kept here, which would go stale the next time one is deployed.
   const hookedPortals = new Set<string>();
+  /// Hooked Portals whose record carries `tickBond` - ten words, not nine.
+  const bondedPortals = new Set<string>();
   portals.forEach((portal, i) => {
-    const countRes = counts[i * 2];
-    const probeRes = counts[i * 2 + 1];
+    const countRes = counts[i * 3];
+    const probeRes = counts[i * 3 + 1];
+    const wordsRes = counts[i * 3 + 2];
     if (probeRes?.status === "success") hookedPortals.add(portal.toLowerCase());
+    // Only the bonded line answers this. The stride is 3 here and 3 in the
+    // builder above; if you change one, change both - a mismatch reads a
+    // neighbour's answer and the last Portal reads undefined, which is how an
+    // entire Portal's tokens vanished from this board once already.
+    if (wordsRes?.status === "success") bondedPortals.add(portal.toLowerCase());
     if (countRes?.status !== "success") {
       unreadable.push(portal);
       return;
@@ -350,11 +365,15 @@ async function readBoardWith(
     allowFailure: true,
     // ONE shape per Portal, chosen by the probe above rather than by trying
     // both and taking whichever decodes - see the note on `counts`.
-    contracts: resolved.map(({portal, address}) =>
-      hookedPortals.has(portal.toLowerCase())
-        ? {address: portal, abi: hookedLaunchesAbi, functionName: "launches" as const, args: [address] as const}
-        : {address: portal, abi: portalsAbi, functionName: "launches" as const, args: [address] as const},
-    ),
+    contracts: resolved.map(({portal, address}) => {
+      const key = portal.toLowerCase();
+      const abi = bondedPortals.has(key)
+        ? bondedLaunchesAbi
+        : hookedPortals.has(key)
+          ? hookedLaunchesAbi
+          : portalsAbi;
+      return {address: portal, abi, functionName: "launches" as const, args: [address] as const};
+    }),
   });
 
   type Pending = {
@@ -386,6 +405,9 @@ async function readBoardWith(
     const r = launches[i];
     if (r?.status !== "success") return;
     const isHooked = hookedPortals.has(portal.toLowerCase());
+    // Both hooked shapes share words 0-8, so the hooked branch below reads them
+    // identically; only `tickBond` at word 9 is new, and nothing here wants it.
+    void bondedPortals;
     const flat = isHooked ? undefined : r;
     const hooked = isHooked ? r : undefined;
 
