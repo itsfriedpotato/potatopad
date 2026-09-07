@@ -1042,6 +1042,14 @@ where X comes from.
 whatever account or contract signs `launch()` is the creator, permanently —
 `ArgusV4FeeLocker.creator` is written once at `:388` and **there is no setter**.
 
+⚠️ **THIS PARAGRAPH IS ABOUT THE v4 LINE ONLY.** On the v3 line that is live today
+the creator comes from the CONFIG, not from `msg.sender`: `ArgusPortal` initializes
+`ArgusFeeLocker` with `p.tax.creatorWallet`, which is the address a creator types on
+the launch form, and it rejects a zero one on every launch (audit finding L-7). The
+permanence and the loss below are identical on both lines. Only who chooses the
+address differs, so on v3 read every "whoever signs" below as "whatever the form
+said". The v3 write-up is in `README.md`, "Known open risks".
+
 🔴 **If that is a contract with no `receive()` and no payable `fallback()`, its
 entire share of every fee harvest is destroyed, silently, forever.** The failure
 sequence:
@@ -1074,6 +1082,15 @@ system (§9), so this is not recoverable by you, by us, or by the creator.**
 - ❌ **Do not add a Portal-side guard for it.** A contract cannot be tested for
   "will accept native later" without sending it value, and a launch has none to
   send. It would be a check that cannot be written correctly.
+- ✅ **A FRONT-END probe is a different thing and is not covered by that ❌.**
+  The Portal cannot send value; a front end can read the deployed address before
+  anything is signed. `ark-web`'s launch form does: `getCode`, and for an address
+  that has code an `eth_call` carrying empty calldata, which Solidity dispatches
+  to `receive()` or to `fallback()` and which REVERTS when there is neither. A
+  revert refuses the launch. Verified on Arc mainnet against the live Portal,
+  which has no `receive()` by design, and against the ARGUS token, which has one.
+  It proves an address cannot be entered and it cannot prove one will accept
+  value later, which is why the ✅ items above stay.
 - ⚠️ **Never advise "just call `claim()`" on a parked contract creator.** On this
   address `claim()` reverts. A rising `claimableNative18` there is the running
   total of what is already lost, not a queue.

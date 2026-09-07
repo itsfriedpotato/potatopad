@@ -484,9 +484,42 @@ the better of the two, because it fails loudly and stops selling tax into the
 market for proceeds that can never leave.
 
 The tracker's and processor's parked payouts have a real fix, `claimTo`, because
-that money is already parked with an identified owner to hand it to. The
-swap-back push has no equivalent recipient, so this is recorded as accepted
-rather than solved. Low probability, permanent if it happens.
+that money is already parked with an identified owner to hand it to. The swap-back
+push has no equivalent recipient, so this is recorded as accepted rather than
+solved. Low probability, permanent if it happens. **`ArgusFeeLocker` has no
+`claimTo` and is the exception to that sentence** - see the next entry, which is
+the same shape without the escape hatch.
+
+**A creator funds wallet that cannot be paid natively loses the LP fee stream
+permanently.** Audit finding A-6, disclosed rather than fixed.
+
+`ArgusPortal` initializes the locker with `p.tax.creatorWallet`, so the address a
+creator types on the launch form IS `ArgusFeeLocker.creator`, written once with no
+setter. `_push` sends it native with a gas stipend and **never reverts**: a failed
+push parks the amount in `claimableNative18` and the harvest carries on, so the
+treasury is paid normally and nothing reports a problem. `claim()` then sends to
+`msg.sender` at full gas and reverts `NativeTransferFailed()` **on the same
+absence**, and this contract has no `claimTo`, so the redirect that rescues the
+processor's parked payouts does not exist here. Measured on an Arc fork on the v4
+locker, which has the identical shape: **1,172,286 usdc6 lost**, against an
+identical amount paid in full in the control where the creator could receive.
+
+The tax leg is not the same. `ArgusTaxProcessor` parks the creator's slice by
+design and `claimTo(destination)` redirects it, so a contract that can **call** but
+not **receive** recovers that half. The LP fee half has no equivalent and is gone.
+
+Self-selected, and no contract change is proposed: the creator chose the address.
+What was missing is that nothing said so, and it is invisible until the money is
+gone. `ark-web`'s launch form now probes the address before the launch is signed -
+`getCode`, then an `eth_call` carrying empty calldata, which reverts on a contract
+with neither `receive()` nor `fallback()` - and refuses the launch on a revert.
+**That is a front-end check and not a Portal-side one**, which is the distinction
+`DEPLOY_V4.md` §8.8 draws: a launch has no value to send, so the contract cannot
+test this, but a read against the deployed address before signing can. It proves an
+address cannot be entered; it cannot prove one will accept value later. A
+non-payable `fallback()` with no `receive()` passes it and still rejects value, an
+address with no code today can hold code tomorrow, and Arc's node-level blocklist
+reaches an ordinary EOA the same way.
 
 **The sell tax leaks on custody-routed sells.** Covered in full above.
 
