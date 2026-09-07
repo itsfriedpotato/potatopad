@@ -55,10 +55,17 @@ contract ArgusV4SnipeWindowTest is HookedLineBase {
         bool buyZ4O = _buyIsZeroForOne(L);
         HookedSwapper s = _newSwapper(L, amount6, 0);
 
-        uint256 before = IERC20(L.token).balanceOf(L.splitter);
+        // BOTH RECIPIENTS. The hook `take`s the creator's share to the splitter
+        // and the OPENING share to the treasury (AUDIT_TAX_HOOK_ANTISNIPE.md
+        // F-1), so a meter that watched only the splitter would report a
+        // zero-tax launch inside the window as untaxed - which is the exact
+        // claim this file exists to refute.
+        uint256 before =
+            IERC20(L.token).balanceOf(L.splitter) + IERC20(L.token).balanceOf(treasury);
         vm.prank(address(s));
         s.swap(k, buyZ4O, -int256(amount6), _limit(buyZ4O));
-        return IERC20(L.token).balanceOf(L.splitter) - before;
+        return IERC20(L.token).balanceOf(L.splitter) + IERC20(L.token).balanceOf(treasury)
+            - before;
     }
 
     /*------------------------------------------------------------------

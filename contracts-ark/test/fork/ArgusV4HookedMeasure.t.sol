@@ -42,7 +42,7 @@ contract HookedMeasureTest is HookedLineBase {
         bytes memory init = abi.encodePacked(
             type(ArgusV4TaxHook).creationCode,
             abi.encode(
-                ArcV4.POOL_MANAGER, address(portal), address(0x1), ArgusUnits.USDC,
+                ArcV4.POOL_MANAGER, address(portal), address(0x1), treasury, ArgusUnits.USDC,
                 ArcV4.FEE_1PCT, ArcV4.SPACING_1PCT, uint16(500)
             )
         );
@@ -120,7 +120,7 @@ contract HookedMeasureTest is HookedLineBase {
         bytes memory init = abi.encodePacked(
             type(ArgusV4TaxHook).creationCode,
             abi.encode(
-                ArcV4.POOL_MANAGER, address(portal), address(0xBEEF), ArgusUnits.USDC,
+                ArcV4.POOL_MANAGER, address(portal), address(0xBEEF), treasury, ArgusUnits.USDC,
                 ArcV4.FEE_1PCT, ArcV4.SPACING_1PCT, uint16(500)
             )
         );

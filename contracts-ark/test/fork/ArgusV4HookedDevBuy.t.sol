@@ -83,10 +83,13 @@ abstract contract HookedDevBuyBase is HookedLineBase {
         bool z4o = _buyIsZeroForOne(L);
         HookedSwapper s = _newSwapper(L, amount6, 0);
 
-        uint256 before = IERC20(L.token).balanceOf(L.splitter);
+        // BOTH RECIPIENTS, since the opening share now goes to the treasury.
+        uint256 before =
+            IERC20(L.token).balanceOf(L.splitter) + IERC20(L.token).balanceOf(treasury);
         vm.prank(address(s));
         s.swap(k, z4o, -int256(amount6), _limit(z4o));
-        return IERC20(L.token).balanceOf(L.splitter) - before;
+        return IERC20(L.token).balanceOf(L.splitter) + IERC20(L.token).balanceOf(treasury)
+            - before;
     }
 }
 
@@ -151,6 +154,7 @@ contract HookedDevBuySnipeExemptionTest is HookedDevBuyBase {
         );
         assertGt(IERC20(L.token).balanceOf(creator), 0, "the dev buy did not execute");
         assertEq(IERC20(L.token).balanceOf(L.splitter), 0, "the opening buy paid a tax");
+        assertEq(IERC20(L.token).balanceOf(treasury), 0, "the opening buy paid an opening tax");
     }
 
     /// THE CONTROL, AND BOTH HALVES HAVE TO FIRE. The same launch, the same

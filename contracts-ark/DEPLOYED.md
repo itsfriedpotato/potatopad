@@ -205,28 +205,41 @@ settings are not recorded at deploy time, a later recompilation that produces
 different creation code — and therefore different hook addresses — cannot be
 told apart from a wrong deployment.
 
-Measured from this tree on `integrate/hooked-deploy`, after the anti-snipe
-window landed on `ArgusV4TaxHook`:
+Measured from this tree after the opening tax was routed to the treasury rather
+than into the splitter's four buckets (`AUDIT_TAX_HOOK_ANTISNIPE.md` F-1):
 
 ```
 hook creation code keccak256 (no constructor args)
-  0xb2af446399b157bafbd52085f73de82a8aba91a41966fb0a2a134d29c0d17125
+  0xc1d86d94708c4703c70654b7adfda55a51e8dca68d55c51aca8d43a0b63dc46a
 solc              0.8.24+commit.e11b9ed9
 evm_version       cancun
 optimizer         enabled, runs = 200
-creation code     4,417 bytes
+creation code     4,899 bytes
 ```
 
 🔴 **THIS BLOCK HAS ALREADY GONE STALE ONCE, AND THAT IS THE POINT OF IT
 RATHER THAN AN ARGUMENT AGAINST IT.** It was first written on
 `build/v4-hooked-deploy-script` as
 `0xeae11c89800d11e11ae23609267f4a401b82f1784c342cbe70566603bc2633af`, over
-4,019 bytes of creation code. The anti-snipe window added 398 bytes to the hook
-and moved the hash to the value above, and it moved every hook address that
-every set of launch inputs produces along with it. Nothing failed to compile and
-no test in `src/` noticed, because the hook's bytecode is not a signature. What
-noticed was `test/fork/HookSaltMinerCrossCheck.t.sol`, whose fixture the change
-invalidated in exactly the way it was built to.
+4,019 bytes of creation code. The anti-snipe window added 398 bytes and moved the
+hash to `0xb2af446399b157bafbd52085f73de82a8aba91a41966fb0a2a134d29c0d17125` over
+4,417 bytes. Routing the opening tax to the treasury, and exempting the splitter's
+own crank from it, then added 482 more and moved it to
+`0x4674f401cfd202a09d82f7a8670b8f92cef1810e1cf41d5c689e6cd1a4cbc99d`. Recording
+the Pons distinction and the window's block-time decision in the natspec then
+moved it again, to the value above, at an IDENTICAL 4,899 bytes: comment-only
+edits change the CBOR metadata trailer and therefore the address, which is why
+the hash rather than the length is the load-bearing half of the pin. Each of those moved every hook address that every set of
+launch inputs produces. Nothing failed to compile and no test in `src/` noticed,
+because the hook's bytecode is not a signature. What noticed was
+`test/fork/HookSaltMinerCrossCheck.t.sol`, whose fixture each change invalidated
+in exactly the way it was built to, and `test/HookCreationCodePin.t.sol`, which
+exists so the failure arrives without an RPC.
+
+The second move also added a CONSTRUCTOR ARGUMENT, the treasury address, which
+the first did not. So it moved `hookInitCodeHash(splitter, taxBps)` for every
+pair as well as the bare creation code, and a miner holding either number from
+before is holding a dead one.
 
 So: **any edit to `ArgusV4TaxHook`, however small, moves this hash.** Re-measure
 this block and regenerate the miner fixture in the same commit.

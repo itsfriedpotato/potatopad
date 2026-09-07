@@ -1414,7 +1414,14 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         return abi.encodePacked(
             type(ArgusV4TaxHook).creationCode,
             abi.encode(
-                address(poolManager), address(this), splitter_, quoteAsset, POOL_FEE, TICK_SPACING, taxBps
+                address(poolManager),
+                address(this),
+                splitter_,
+                treasury,
+                quoteAsset,
+                POOL_FEE,
+                TICK_SPACING,
+                taxBps
             )
         );
     }

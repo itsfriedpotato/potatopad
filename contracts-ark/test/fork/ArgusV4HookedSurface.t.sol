@@ -378,6 +378,7 @@ contract HookedPoolIdTest is HookedLineBase {
                 ArcV4.POOL_MANAGER,
                 address(portal),
                 splitter_,
+                treasury,
                 ArgusUnits.USDC,
                 ArcV4.FEE_1PCT,
                 ArcV4.SPACING_1PCT,
@@ -436,7 +437,7 @@ contract HookedC7ExemptionTest is HookedLineBase {
         string[] memory sigs =
             vm.parseJsonKeys(vm.readFile("out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json"), ".methodIdentifiers");
 
-        string[15] memory expected = [
+        string[16] memory expected = [
             "MAX_TAX_BPS()",
             "REQUIRED_FLAGS()",
             "afterSwap(address,(address,address,uint24,int24,address),(bool,int256,uint160),int256,bytes)",
@@ -450,6 +451,11 @@ contract HookedC7ExemptionTest is HookedLineBase {
             "quoteIsToken0()",
             "splitter()",
             "taxBps()",
+            // AUDIT_TAX_HOOK_ANTISNIPE.md F-1: the opening tax is `take`n here
+            // rather than into the splitter's four buckets, so the recipient is
+            // part of the hook's permanent configuration and is readable. A READ,
+            // like every other name on this list - there is no setter for it.
+            "treasury()",
             // THE ANTI-SNIPE'S TWO, AND BOTH ARE READS. `launchedAt()` is the
             // auto getter on the one new storage word; `currentSnipeTaxBps()`
             // answers "what would a swap pay right now", which a front end has
@@ -460,7 +466,7 @@ contract HookedC7ExemptionTest is HookedLineBase {
             "launchedAt()"
         ];
         // `tickSpacing()`, `token()` and `totalFeeBps()` are the remaining three.
-        assertEq(sigs.length, 18, "the hook's external surface CHANGED - count");
+        assertEq(sigs.length, 19, "the hook's external surface CHANGED - count");
 
         for (uint256 i; i < expected.length; ++i) {
             assertTrue(_has(sigs, expected[i]), string.concat("missing from the hook's ABI: ", expected[i]));
