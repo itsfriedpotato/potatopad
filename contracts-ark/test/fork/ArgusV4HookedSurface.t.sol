@@ -1286,7 +1286,8 @@ contract HookedMathParityTest is HookedLineBase {
             portal.tokenImpl(),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
         hooked = new ArgusV4HookedPortalHarness(
             portal.poolManager(),
@@ -1417,7 +1418,8 @@ contract HookedMathParityTest is HookedLineBase {
             portal.tokenImpl(),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
         bytes32 su;
         for (uint256 i; i < 8192; ++i) {
@@ -1447,7 +1449,8 @@ contract HookedMathParityTest is HookedLineBase {
             portal.tokenImpl(),
             address(new ArgusV4FeeLocker()),
             treasury,
-            3_000
+            3_000,
+            10_000
         );
         bytes32 s;
         for (uint256 i; i < 8192; ++i) {

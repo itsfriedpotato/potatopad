@@ -95,7 +95,7 @@ contract HookedMeasureTest is HookedLineBase {
         // UNHOOKED, the frozen Portal, same supply and FDV.
         ArgusV4Portal unhooked = new ArgusV4Portal(
             portal.poolManager(), portal.positionManager(), portal.stateView(),
-            portal.tokenImpl(), address(new ArgusV4FeeLocker()), treasury, 3_000
+            portal.tokenImpl(), address(new ArgusV4FeeLocker()), treasury, 3_000, 10_000
         );
         bytes32 s2;
         for (uint256 i; i < 8192; ++i) {

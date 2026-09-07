@@ -333,7 +333,13 @@ abstract contract HookedLineBase is ArcPoolFixture {
     }
 
     function _meta() internal pure returns (V4TokenMeta memory) {
-        return V4TokenMeta({imageURI: "ipfs://argus-hooked", website: "", twitter: "", telegram: ""});
+        return V4TokenMeta({
+            imageURI: "ipfs://argus-hooked",
+            website: "",
+            twitter: "",
+            telegram: "",
+            description: "A hooked launch."
+        });
     }
 
     /// @notice The standard launch used by most suites: 5% tax, an even-ish
