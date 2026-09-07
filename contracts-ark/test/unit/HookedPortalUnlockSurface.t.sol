@@ -251,12 +251,12 @@ contract HookedPortalSurfacePin is Test {
 
     /// @notice THE HOOKED PORTAL'S ENTIRE EXTERNAL SURFACE, PINNED.
     ///
-    /// @dev THE PROPERTY, NAMED: `ArgusV4HookedPortal` exposes thirty-three
-    ///      signatures, and adding a thirty-fourth fails here. That is the
+    /// @dev THE PROPERTY, NAMED: `ArgusV4HookedPortal` exposes thirty-two
+    ///      signatures, and adding a thirty-third fails here. That is the
     ///      counterpart to the hook's C-1 pin, and it exists because the
     ///      Portal is now the OTHER address `ArgusV4TaxHook.afterSwap` exempts.
     function test_HP1_theHookedPortalsExternalSurfaceIsExactlyThis() public view {
-        string[33] memory e = [
+        string[32] memory e = [
             "DEV_BUY_MAX_TICK_MOVE()",
             "MAX_TAX_BPS()",
             "MAX_USABLE_TICK()",
@@ -268,11 +268,10 @@ contract HookedPortalSurfacePin is Test {
             "allTokens(uint256)",
             "devBuyMaxBps()",
             "getTokens(uint256,uint256)",
-            // THE MILESTONE'S TWO ENTRY POINTS. `bond` is the THIRD
-            // state-changing function on this contract - see HP2 and HP7 for
-            // why that is safe rather than merely counted.
-            "bond(address)",
-            "bondable(address)",
+            // THE STRUCT-WIDTH DISCRIMINATOR. A `view`, so it does not disturb
+            // HP2's count - see the note there. The bond MILESTONE adds no
+            // entry point at all: the latch lives on `ArgusV4TaxHook`.
+            "LAUNCH_STRUCT_WORDS()",
             "hookCreate2Salt(address,bytes32)",
             "hookInitCodeHash(address,uint16,uint16)",
             // THE ONLY TWO THAT CAN CHANGE STATE. See HP2.
@@ -295,8 +294,8 @@ contract HookedPortalSurfacePin is Test {
             "treasury()",
             "treasuryBps()"
         ];
-        string[] memory expected = new string[](33);
-        for (uint256 i; i < 33; ++i) {
+        string[] memory expected = new string[](32);
+        for (uint256 i; i < 32; ++i) {
             expected[i] = e[i];
         }
 
@@ -306,7 +305,7 @@ contract HookedPortalSurfacePin is Test {
         if (bytes(removed).length != 0) console2.log("REMOVED from the hooked Portal's surface:", removed);
         assertEq(bytes(added).length, 0, "the hooked Portal's external surface WIDENED");
         assertEq(bytes(removed).length, 0, "the hooked Portal's external surface NARROWED");
-        assertEq(actual.length, 33, "the hooked Portal's external surface CHANGED - count");
+        assertEq(actual.length, 32, "the hooked Portal's external surface CHANGED - count");
     }
 
     /// @notice THE PROPERTY THE GUARD'S SAFETY ACTUALLY RESTS ON:
@@ -326,28 +325,29 @@ contract HookedPortalSurfacePin is Test {
     ///      this test whatever it is called and whatever modifier it carries.
     ///
     ///      ------------------------------------------------------------------
-    ///      🔴 THE BOUND WAS TWO AND IS NOW THREE, AND THAT IS A WEAKER PIN
+    ///      🔴 THE BOUND WENT TO THREE FOR A DAY AND CAME BACK, AND THE REASON
+    ///      IS WORTH KEEPING
     ///      ------------------------------------------------------------------
-    ///      {ArgusV4HookedPortal-bond} is the third, and this test cannot tell
-    ///      whether it carries the modifier - the ABI does not record it. Said
-    ///      plainly rather than papered over: raising the number here bought
-    ///      back exactly the slack the original wording said it was removing.
+    ///      An earlier shape of the bond milestone put a permissionless
+    ///      `bond(address)` crank on this contract. That made THREE
+    ///      state-changing signatures, and this test could no longer tell
+    ///      whether the third carried the modifier, so the count was raised and
+    ///      a separate behavioural test (`HP7`) was added to measure what the
+    ///      count had stopped bounding.
     ///
-    ///      SO THE GAP IS CLOSED BY MEASUREMENT INSTEAD, in
-    ///      {HookedPortalCallbackGuard-test_HP7_bondIsNotNonReentrant}, which
-    ///      writes the guard word and shows `bond` is refused for its OWN
-    ///      reason rather than by the guard. That is the same instrument
-    ///      `test_HP4` falsifies before anything relies on it, and unlike a
-    ///      count it answers the question directly. If a fourth state-changing
-    ///      function ever arrives, it needs its own HP7 - not a bigger number
-    ///      on this line.
+    ///      Moving the latch into {ArgusV4TaxHook-afterSwap} removed the crank,
+    ///      and with it the slack: the milestone now adds no state-changing
+    ///      entry point to this Portal AT ALL. `HP7` is gone because there is
+    ///      nothing for it to measure, and this number is a real bound again
+    ///      rather than a tally. If a third one ever arrives, raising this line
+    ///      is not the fix - the fix is a test that measures the modifier.
     ///
     ///      AND NO `receive`, NO `fallback`. That is the other half of the
     ///      splitter's shape: the splitter has a `receive()`, counts donated
     ///      quote as revenue, and that is what made the crank exploitable. This
     ///      Portal has neither, so there is no plain-send donation route, and
     ///      the day one is added this goes red.
-    function test_HP2_exactlyThreeOfTheThirtyThreeCanChangeState() public view {
+    function test_HP2_exactlyTwoOfTheThirtyTwoCanChangeState() public view {
         string memory json = vm.readFile("out/ArgusV4HookedPortal.sol/ArgusV4HookedPortal.json");
 
         uint256 stateChanging;
@@ -355,7 +355,6 @@ contract HookedPortalSurfacePin is Test {
         uint256 receiveOrFallback;
         bool sawLaunch;
         bool sawUnlockCallback;
-        bool sawBond;
 
         // Walked by INDEX rather than with a `[*]` filter, which this cheatcode
         // refuses. `stateMutability` and `name` are absent on some entry kinds,
@@ -377,18 +376,16 @@ contract HookedPortalSurfacePin is Test {
             string memory nm = vm.parseJsonString(json, string.concat(at, ".name"));
             if (_eq(nm, "launch")) sawLaunch = true;
             if (_eq(nm, "unlockCallback")) sawUnlockCallback = true;
-            if (_eq(nm, "bond")) sawBond = true;
         }
 
         assertTrue(sawLaunch, "launch() is no longer state-changing");
         assertTrue(sawUnlockCallback, "unlockCallback() is no longer state-changing");
-        assertTrue(sawBond, "bond() is no longer state-changing - the third one is somebody else");
         // The pointed assertion FIRST, so a widened surface fails on the
         // sentence that says what happened rather than on an arithmetic one.
         assertEq(
             stateChanging,
-            3,
-            "a FOURTH state-changing entry point appeared on the hooked Portal - if it is `nonReentrant` it can set the flag `unlockCallback` reads"
+            2,
+            "a THIRD state-changing entry point appeared on the hooked Portal - if it is `nonReentrant` it can set the flag `unlockCallback` reads"
         );
         assertEq(payables, 1, "a second payable entry point appeared");
         assertEq(receiveOrFallback, 0, "the hooked Portal grew a receive() or fallback() - see the splitter");
@@ -396,7 +393,7 @@ contract HookedPortalSurfacePin is Test {
         // CONTROL: the walk is not simply finding nothing. It must have seen the
         // whole ABI, which for this contract is 31 functions plus a constructor
         // plus its events and errors.
-        assertEq(_keys("ArgusV4HookedPortal").length, 33, "the ABI walk and the selector list disagree");
+        assertEq(_keys("ArgusV4HookedPortal").length, 32, "the ABI walk and the selector list disagree");
     }
 
     /// @notice The four names that must never appear, by the same rule C-7
@@ -561,37 +558,6 @@ contract HookedPortalCallbackGuard is HookedPortalGuardBase {
         _enterGuard();
         vm.expectRevert(bytes4(keccak256("ReentrancyGuardReentrantCall()")));
         portal.launch(p, m, bytes32(0), bytes32(0));
-    }
-
-    /// @notice 🔴 HP7. `bond` IS NOT `nonReentrant`, SO IT CANNOT ARM THE FLAG
-    ///         `unlockCallback` READS.
-    ///
-    /// @dev THE MEASUREMENT HP2 CAN NO LONGER MAKE. `bond` is the third
-    ///      state-changing entry point on this contract, and a count of the ABI
-    ///      cannot see a modifier. This can: with the guard word WRITTEN, a
-    ///      `nonReentrant` function reverts `ReentrancyGuardReentrantCall()`
-    ///      before its body runs - {test_HP4_control_theSlotWeWriteIsReallyThe-
-    ///      Guard} proves exactly that against `launch`, on this same fixture,
-    ///      which is why the instrument is trusted here.
-    ///
-    ///      So `bond` reaching its OWN refusal with the flag set is proof it
-    ///      never consulted the guard, and therefore proof it never SET it.
-    ///      `UnknownToken` is the right refusal to land on: `TOKEN` was never
-    ///      launched on this Portal, so the check fires on the first line of the
-    ///      function - after the modifier would have run, and before anything
-    ///      else could.
-    ///
-    ///      WHY IT MATTERS RATHER THAN BEING TIDINESS. If `bond` were
-    ///      `nonReentrant`, then for the duration of a `bond` call
-    ///      `_reentrancyGuardEntered()` would be true, and `unlockCallback`'s
-    ///      second condition would be satisfied. Its first condition -
-    ///      `msg.sender == poolManager` - would then be the only thing left,
-    ///      and the exempt-sender swap route C-7 exists to police would rest on
-    ///      one check instead of two.
-    function test_HP7_bondIsNotNonReentrant() public {
-        _enterGuard();
-        vm.expectRevert(ArgusV4HookedPortal.UnknownToken.selector);
-        portal.bond(TOKEN);
     }
 
     /// @notice THE SENDER CHECK, ON ITS OWN. A launch is genuinely in flight -

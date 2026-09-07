@@ -263,7 +263,7 @@ contract HookSaltMinerCrossCheckTest is HookedLineBase {
             _params(TAX, [uint16(3000), 2000, 0, 5000]), _meta(), fxTokenSalt, minedSalt
         );
 
-        (,,,, address hook,,,,,,) = portal.launches(token);
+        (,,,, address hook,,,,,) = portal.launches(token);
         assertEq(hook, minedHook, "the deployed hook is not the address JavaScript predicted");
         assertTrue(hook.code.length != 0, "nothing was deployed at the predicted address");
         assertEq(

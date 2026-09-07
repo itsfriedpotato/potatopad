@@ -19,6 +19,13 @@ import {ArgusV4TaxHook} from "../src/ArgusV4TaxHook.sol";
 ///      the creation code moves, EVERY hook address that EVERY set of launch
 ///      inputs produces moves with it.
 ///
+///      🔴 THE PINNED VALUE NO LONGER DESCRIBES ANYTHING THAT IS DEPLOYED, AND
+///      THAT IS THE NORMAL STATE BETWEEN DEPLOYS. It describes the SOURCE, which
+///      is what the next Portal will splice. The live hook - the one behind
+///      `0x7A17Ab01`, which has `JOAN` on it - is `0xbe285d66…` at 5,331 bytes,
+///      and `DEPLOYED.md` keeps that block untouched precisely so the record of
+///      what is on chain is not overwritten by the record of what is next.
+///
 ///      When the anti-snipe window was added to the hook, the creation code went
 ///      from 4,019 bytes to 4,417 and the hash from `0xeae11c89...`. Routing the
 ///      opening tax to the treasury rather than into the splitter's four buckets,
@@ -93,7 +100,7 @@ contract HookCreationCodePinTest is Test {
     ///      cancun, optimizer on at 200 runs. `test_F2` pins those settings
     ///      separately, so a red here at unchanged sources means the SOURCES
     ///      moved and a red there means the SETTINGS did.
-    bytes32 internal constant PINNED = 0xbe285d66e7f6235996d54f8a1c9ade2ddaf1864e3da35202f52f53bb9cca7e41;
+    bytes32 internal constant PINNED = 0x9c0e9a3e70a4c8f14574a74ddb3ed84704f8931d69ba16ffcc6c8916f0c5eef8;
 
     /// @dev The byte count is pinned beside the hash because it is the half a
     ///      human can act on. A changed hash says only "something moved"; a
@@ -105,7 +112,7 @@ contract HookCreationCodePinTest is Test {
     ///      byte and the hash still moved, because the CBOR metadata trailer
     ///      hashes the sources. A pin on the length alone would have been green
     ///      while every mined salt was dead.
-    uint256 internal constant PINNED_LENGTH = 5_331;
+    uint256 internal constant PINNED_LENGTH = 6_109;
 
     function test_theHookCreationCodeIsTheOneWrittenDownInDeployedMd() public pure {
         bytes memory code = type(ArgusV4TaxHook).creationCode;

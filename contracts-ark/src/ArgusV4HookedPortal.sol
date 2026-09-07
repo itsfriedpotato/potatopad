@@ -205,11 +205,13 @@ interface IArgusV4LaunchTokenView {
 ///
 ///      TWO OF THE FROZEN PORTAL'S SEAMS ARE NOW CLOSED AND THIS PARAGRAPH USED
 ///      TO DENY BOTH. The dev buy arrived with {ArgusV4DevBuy}, and the BOND
-///      MILESTONE arrived with {bond}: `bondFdvUsdc6` is recorded at launch as a
-///      tick, {bondable} answers whether the target is met, and anyone may call
-///      {bond} to latch it. It is a SIGNAL, not a graduation - nothing moves,
-///      re-ranges or re-mints, because the position is permanently locked and
-///      the pool is already the venue. Graduation, in the sense of migrating
+///      MILESTONE arrived with `bondFdvUsdc6`, which this Portal turns into a
+///      tick at launch and hands to the hook through
+///      {ArgusV4TaxHook-bindBond}. The LATCH is the hook's, not this contract's,
+///      and there is no crank: {ArgusV4TaxHook-afterSwap} records the crossing on
+///      the swap that causes it. It is a SIGNAL, not a graduation - nothing
+///      moves, re-ranges or re-mints, because the position is permanently locked
+///      and the pool is already the venue. Graduation, in the sense of migrating
 ///      liquidity somewhere else, remains open and on this line has nowhere to
 ///      go. What DOES
 ///      change is that this line's `tokenImpl` additionally has to be a token
@@ -266,6 +268,29 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
     /// @notice The creator's tax ceiling, 9%, so the TOTAL tops out at 10%.
     uint16 public constant MAX_TAX_BPS = 1_000;
+
+    /// @notice How many ABI words this Portal's {launches} getter returns.
+    ///
+    /// @dev 🔴 THIS EXISTS BECAUSE TWO HOOKED PORTALS ARE LIVE AT ONCE AND
+    ///      NOTHING ELSE TELLS THEM APART. The keeper's discriminator is
+    ///      "`splitterImpl()` answers and `lockerTreasuryBps()` reverts", which
+    ///      separates HOOKED from HOOKLESS and nothing more - both hooked
+    ///      Portals pass it, and `tools/keeper/lib/lines.mjs` holds one word
+    ///      count per kind. Measured on chain rather than argued: the live
+    ///      `0x7A17Ab01…`, which has `JOAN` on it, answers `launches()` in 288
+    ///      bytes - NINE words - and REVERTS on this selector. This Portal
+    ///      answers ten. So a reader asks this first and learns the shape before
+    ///      it decodes anything:
+    ///
+    ///        answers  -> use this number
+    ///        reverts  -> the nine-word hooked Portal
+    ///
+    ///      A CONSTANT GETTER RATHER THAN A VERSION NUMBER, deliberately. A
+    ///      `VERSION()` would need a table mapping versions to widths, kept
+    ///      somewhere else, that can rot; this IS the fact the reader needs, and
+    ///      `HookedBondTest` asserts it against the compiled ABI so it cannot
+    ///      drift from the struct it describes.
+    uint8 public constant LAUNCH_STRUCT_WORDS = 10;
 
     int24 public constant MIN_USABLE_TICK = -887_200;
     int24 public constant MAX_USABLE_TICK = 887_200;
@@ -370,7 +395,20 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      APPENDED, a stale nine-output decoder reads words 0..8 - every one
     ///      of them still the field it has always been - and ignores the tail.
-    ///      It cannot see the milestone, which is true and visible.
+    ///      It cannot see the milestone, which is true and visible. Measured, not
+    ///      assumed: viem 2.56.0, a nine-output ABI against a ten-word return,
+    ///      decodes all nine correctly and does not throw.
+    ///
+    ///      🔴 THERE IS NO `bonded` FIELD HERE AND THAT IS NOT AN OMISSION. The
+    ///      flag lives on {ArgusV4TaxHook}, because the hook is the only contract
+    ///      in this system that runs on a trade and therefore the only one that
+    ///      can latch a crossing that begins and ends inside one block. Word 4 of
+    ///      this struct is the hook, so every reader that wants the flag already
+    ///      holds the address to ask - `ark-web/lib/board.ts` decodes it for
+    ///      `poolIdFor` and the keeper's line table has it at `hookWord: 4` - and
+    ///      `hook.bonded()` joins a multicall they already make. Mirroring it
+    ///      here would have cost 270 bytes of EIP-170 margin to save a round trip
+    ///      nobody was making.
     ///
     ///      MIRRORING THE v3 LINE, which puts `tickBond` third and `bonded`
     ///      fifth, would have inserted into the middle: `lockerWord = 3` would
@@ -407,10 +445,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         ///      strictly below it when it is currency1, because a rise in
         ///      dollars is a fall in pool terms in a reversed pair.
         int24 tickBond;
-        /// @dev Latched once by {bond} and never cleared. A price that falls
-        ///      back below the milestone does NOT un-bond the launch: the flag
-        ///      records that the price was reached, not that it is held.
-        bool bonded;
+
     }
 
     mapping(address token => Launch) public launches;
@@ -439,14 +474,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         int24 tickUpper
     );
     event PartsDeployed(address indexed token, address locker, address hook, address splitter);
-
-    /// @notice The bond milestone was reached and has been recorded.
-    ///
-    /// @dev EMITTED AT MOST ONCE PER TOKEN, EVER. {bond} latches before it
-    ///      emits and returns early when the flag is already set, so an indexer
-    ///      may treat this as a one-shot. Same three fields as the v3 line's
-    ///      `Bonded`, with the pool named the way this line names pools.
-    event Bonded(address indexed token, bytes32 indexed poolId, uint256 positionId);
 
     /// @notice The creator's opening buy, in the launch transaction.
     /// @param quoteIn6 what the swap actually CONSUMED, in the 6dp view - not
@@ -491,12 +518,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     error PositionLiquidityMismatch();
     error PositionNotDelivered();
     error TaxTooHigh();
-
-    /// @dev {bond} was called for an address this Portal never launched. The
-    ///      ONLY refusal on that function: a token that is already bonded, and
-    ///      one whose price has not reached the milestone, both RETURN rather
-    ///      than revert. See the note there.
-    error UnknownToken();
 
     /// @dev Both legs were zero. One may be; both may not - a token that taxes
     ///      neither side earns its creator nothing for its whole life and has no
@@ -849,6 +870,15 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // `_verifyPosition` has just re-read off the PositionManager, so this is
         // not a third independent copy of the range.
         ArgusV4HookedSplitter(payable(b.splitter)).bindRange(b.tickLower, b.tickUpper);
+
+        // 🔴 AND THE HOOK LEARNS THE MILESTONE IT WILL LATCH. Third one-shot bind
+        // of the launch and the last, for the same reason as the other two: the
+        // hook is deployed in `_deployParts`, BEFORE `_openPool` has a tick to
+        // give it. Before this call `bondBound` is false and the hook's latch is
+        // inert, so the only window in which a swap could cross unrecorded is
+        // inside this transaction, between `initialize` and here - and this
+        // transaction is the only thing that can trade in it.
+        ArgusV4TaxHook(b.hook).bindBond(b.tickBond);
 
         // AFTER `bindRange`, NOT MERELY AFTER `bindPosition`, AND THE
         // DIFFERENCE IS THE HOOK. On the frozen Portal the dev buy sits
@@ -1346,8 +1376,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             buyTaxBps: p.buyTaxBps,
             sellTaxBps: p.sellTaxBps,
             positionId: b.positionId,
-            tickBond: b.tickBond,
-            bonded: false
+            tickBond: b.tickBond
         });
         allTokens.push(b.token);
 
@@ -1512,104 +1541,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         hook = _create2Address(h, _hookCreate2Salt(creator, hookSalt));
         mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
         valid = mask == ArgusV4HookFlags.REQUIRED;
-    }
-
-    // ------------------------------------------------------------------ bond --
-
-    /// @notice Latch the bond milestone once the price has crossed `tickBond`.
-    /// @return bonded whether the launch is bonded when this call returns -
-    ///         `true` whether this call was the one that latched it or an
-    ///         earlier one was.
-    ///
-    /// @dev 🔴 IT MOVES NOTHING, AND ON THIS LINE IT COULD NOT. There is no
-    ///      migration here and no second venue: the pool is a live Uniswap v4
-    ///      pool from the launch block, the whole supply has been one locked
-    ///      position since the same transaction, and {ArgusV4HookedLocker}'s
-    ///      stated invariant is that nothing may REDUCE that position. So this
-    ///      flips a progress flag and emits, which is all "bonded" has ever
-    ///      meant in this lineage - `ArgusPortal.bond` says the same words about
-    ///      the v3 line. Anyone reading a migration into the name is reading
-    ///      something this contract does not do and cannot be made to do.
-    ///
-    ///      PERMISSIONLESS, because a milestone nobody can record is not a
-    ///      milestone. There is no keeper this depends on and no privileged
-    ///      caller: the price is public, the target is public, and the crank is
-    ///      open.
-    ///
-    ///      ------------------------------------------------------------------
-    ///      🔴 IDEMPOTENT, WHICH IS A DELIBERATE BREAK FROM THE v3 LINE
-    ///      ------------------------------------------------------------------
-    ///      `ArgusPortal.bond` reverts `AlreadyBonded()` and `NotBonded()`. This
-    ///      one RETURNS in both cases, and only an address this Portal never
-    ///      launched is refused. The reason is that both of those reverts are
-    ///      races rather than mistakes:
-    ///
-    ///        - TWO CRANKS IN THE SAME BLOCK. A permissionless milestone invites
-    ///          more than one watcher. Under the v3 shape the loser's
-    ///          transaction FAILS, having paid gas, for doing exactly what it
-    ///          was supposed to do.
-    ///        - THE PRICE TICKS BACK between a caller's {bondable} read and
-    ///          their transaction being included. Same outcome: a failed
-    ///          transaction for a correct decision made on correct data.
-    ///
-    ///      A revert is the wrong instrument for either. The caller learns the
-    ///      outcome from the return value, an integrator learns it from
-    ///      {bondable} or from `launches(token).bonded`, and an indexer learns
-    ///      it from {Bonded}, which is emitted at most once because the flag is
-    ///      checked before the emit.
-    ///
-    ///      NO `nonReentrant`, where the v3 function carries one, and the
-    ///      reason is that there is nothing here to guard. The only external
-    ///      call is a `view` on {stateView} - a constructor immutable
-    ///      cross-checked against {poolManager} at construction, so it is not
-    ///      caller-supplied and cannot be swapped - and the body is
-    ///      checks-effects-events with no value movement of any kind. A guard
-    ///      would cost EIP-170 bytes on a contract measured in hundreds of them
-    ///      to buy nothing.
-    function bond(address token) external returns (bool bonded) {
-        Launch storage l = launches[token];
-        // The one refusal. `creator` is the field {_record} always writes
-        // non-zero, and for an unlaunched address `hook` is zero too - so
-        // without this the pool id below would be a lookup of a pool that does
-        // not exist, and `tick == 0` against `tickBond == 0` would report a
-        // brand-new nothing as BONDABLE.
-        if (l.creator == address(0)) revert UnknownToken();
-        if (l.bonded) return true;
-        if (!_crossedBond(token, l)) return false;
-
-        l.bonded = true;
-        emit Bonded(token, poolIdFor(token, l.hook), l.positionId);
-        return true;
-    }
-
-    /// @notice True when {bond} would latch the milestone on this block.
-    ///
-    /// @dev THE POINT OF THIS FUNCTION IS THAT AN INTEGRATOR NEED NOT SIMULATE.
-    ///      Because {bond} no longer reverts on a launch that has not reached
-    ///      its target, "would it revert?" stopped being a usable question -
-    ///      a simulated call succeeds either way. This is the answer instead.
-    ///
-    ///      FALSE, NEVER A REVERT, for a token this Portal did not launch: this
-    ///      is a poll, and something a caller polls should not throw at them for
-    ///      asking about an address that turned out not to be ours.
-    ///
-    ///      FALSE ONCE BONDED, matching `ArgusPortal.bondable`: it answers
-    ///      "is there anything to do", not "has the milestone been reached".
-    ///      `launches(token).bonded` is the second question.
-    function bondable(address token) external view returns (bool) {
-        Launch storage l = launches[token];
-        if (l.creator == address(0) || l.bonded) return false;
-        return _crossedBond(token, l);
-    }
-
-    /// @dev Has the pool's tick reached the milestone, in the pool's OWN
-    ///      ordering? `token0`: buys push the tick UP, so bonding is at or above
-    ///      `tickBond`. `token1`: the price is inverted, so the same buys push
-    ///      it DOWN and the comparison flips. Shared by {bond} and {bondable} so
-    ///      the crank and the poll cannot disagree.
-    function _crossedBond(address token, Launch storage l) private view returns (bool) {
-        (, int24 tick,,) = stateView.getSlot0(poolIdFor(token, l.hook));
-        return l.tokenIsToken0 ? tick >= l.tickBond : tick <= l.tickBond;
     }
 
     // ---------------------------------------------------------------- views --

@@ -1696,7 +1696,7 @@ abstract contract DeployV4HookedLaunchBase is DeployV4HookedForkBase {
         vm.prank(creatorAddr);
         L.token = D.portal.launch(p, _meta(), L.tokenSalt, L.hookSalt);
 
-        (, , , address locker, address hook, address splitter, , , uint256 posId, , ) =
+        (, , , address locker, address hook, address splitter, , , uint256 posId, ) =
             D.portal.launches(L.token);
         L.locker = locker;
         L.hook = hook;

@@ -522,6 +522,46 @@ amend a hook in place, so each is a new set.
 | **`0x7A17Ab01`** | **creator ceiling 10%** | **live** |
 
 
+### 🔴 NOT YET DEPLOYED — the hook the BOND MILESTONE requires
+
+The block above describes what is ON CHAIN and is not to be overwritten. This
+one describes what the next deploy will splice, and it is here so the two are
+never confused.
+
+```
+hook creation code keccak256 (no constructor args)
+  0x9c0e9a3e70a4c8f14574a74ddb3ed84704f8931d69ba16ffcc6c8916f0c5eef8
+solc              0.8.24
+evm_version       cancun
+optimizer         true, runs=200
+bound to Portal   NOT YET DEPLOYED
+creation code     6,109 bytes   (was 5,331; +778)
+```
+
+**Every salt mined against `0xbe285d66…` is dead for this Portal.** The +778
+bytes are `bindBond`, the `afterSwap` latch and the `extsload` tick reader.
+`hookInitCodeHash`'s SIGNATURE is unchanged — it is still
+`(splitter, buyTaxBps, sellTaxBps)` — so the miner's inputs and
+`tools/hook-salt-miner/` do not change, only the hash they produce.
+
+**Why the milestone needed the hook at all.** Nothing else in this system runs
+on a trade. The Portal has three non-view entry points and none is reachable
+from a swap; the splitter and locker are never called during one, because the
+tax is a `take` and a transfer rather than a call. A permissionless `bond()`
+crank could therefore only observe the price when somebody chose to look, and a
+crossing that begins and ends inside one block would be missed by every
+observer. The measured alternative is recorded here so it is not re-proposed:
+the hook latch AND a Portal-side crank together put the Portal 468 bytes OVER
+EIP-170, because the hook's creation code is spliced into the Portal's runtime
+one byte for one. Only one of them fits, and the crank is the one the hook makes
+unnecessary.
+
+| Portal shape | Portal runtime | EIP-170 margin |
+|---|---|---|
+| crank only, `bonded` in the Portal's struct | 24,180 | 396 |
+| hook latch **and** the Portal keeps `bond()` | 25,044 | **-468, does not build** |
+| **hook latch, no crank** (this one) | **24,355** | **221** |
+
 ## Still outstanding
 
 1. **The treasury holds a balance and is confirmed reachable.**

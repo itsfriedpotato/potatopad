@@ -40,6 +40,34 @@ struct V4SwapParams {
 ///      That absence is asserted from the compiled artifact and driven as a real
 ///      attack, not left to review: see `test/fork/ArgusV4HookedLine.t.sol`,
 ///      suite `HookedC7ExemptionTest`.
+/// @notice The PoolManager's raw storage read, which is how this hook learns the
+///         pool's price without an extra dependency.
+///
+/// @dev 🔴 `extsload` RATHER THAN A `StateView` IMMUTABLE, AND THE REASON IS THE
+///      HOOK'S ADDRESS. Every constructor argument enters this contract's
+///      creation code, and its creation code decides its CREATE2 address, which
+///      must carry the 0x2044 permission mask that is mined off chain. Adding a
+///      `stateView` argument would change {ArgusV4HookedPortal-hookInitCodeHash}'s
+///      SIGNATURE and therefore what the salt miner has to be told. `extsload`
+///      needs nothing the hook does not already hold: `poolManager` is already an
+///      immutable here.
+///
+///      THE SLOT CONSTANT WAS MEASURED, NOT REMEMBERED. `_POOLS_SLOT` is 6 in
+///      v4-core's `PoolManager`, and this was checked against Arc mainnet rather
+///      than against a memory of the source: on the live JOAN pool
+///      (`0x9dda2914…`) `extsload(keccak256(poolId . 6))` decoded to
+///      `sqrtPriceX96 170886778678179934567`, `tick -399112`, identical to what
+///      `StateView.getSlot0` returned for the same id in the same call batch.
+///      `HookedBondTest` re-measures the agreement on every run, because a slot
+///      constant that silently moved would make this hook read a zero tick and
+///      bond nothing, forever, with no error anywhere.
+interface IExtsload {
+    /// @dev `0x1e2eaeaf`. Reverts for no input this hook can produce - a slot
+    ///      that was never written reads zero rather than failing - which is what
+    ///      makes it safe to call from inside `afterSwap`. See the latch there.
+    function extsload(bytes32 slot) external view returns (bytes32);
+}
+
 interface IV4PoolManagerTake {
     /// @dev `0x0b0d9c09`. On a non-zero-address currency this issues a plain
     ///      `transfer(address,uint256)`, which per C-19 does NOT invoke the
@@ -431,6 +459,33 @@ contract ArgusV4TaxHook {
     ///      v4 on Arc. Nothing here may assume an ordering.
     bool public quoteIsToken0;
 
+    // ------------------------------------------------------- the bond milestone --
+
+    /// @notice The tick at which this launch bonds, in the pool's OWN ordering.
+    /// @dev Written once by {bindBond}, from the Portal, in the launch
+    ///      transaction. Meaningless until {bondBound}.
+    int24 public bondTick;
+
+    /// @notice Whether {bondTick} has been set.
+    ///
+    /// @dev 🔴 A SEPARATE FLAG, AND NOT AN OPTIMISATION AWAY FROM `bondTick != 0`.
+    ///      TICK ZERO IS A LEGAL TICK - it is the price at which one raw unit of
+    ///      each currency trades for the other, and a launch can land there. Using
+    ///      zero as "unset" would leave exactly those launches unable to bond,
+    ///      silently, and the bug would be invisible on every other launch. This
+    ///      costs one byte in a slot that has six spare.
+    bool public bondBound;
+
+    /// @notice Whether the price has ever reached {bondTick}.
+    ///
+    /// @dev 🔴 WRITE-ONCE, AND THAT IS THE PRODUCT REQUIREMENT RATHER THAN A
+    ///      CONVENIENCE. There is one assignment to this variable in this
+    ///      contract, in {afterSwap}, and it writes `true`. No setter, no owner,
+    ///      no clear, no upgrade path. A price that falls back below the
+    ///      milestone does NOT un-bond the launch: the flag records that the
+    ///      price was REACHED, not that it is HELD.
+    bool public bonded;
+
     // ------------------------------------------------------- the snipe window --
 
     /// @dev How long the opening tax runs. THREE SECONDS, and that number came
@@ -499,6 +554,15 @@ contract ArgusV4TaxHook {
 
     event PoolBound(bytes32 indexed poolId, address indexed token, bool quoteIsToken0);
 
+    /// @notice The milestone this launch bonds at, recorded in the launch tx.
+    event BondBound(bytes32 indexed poolId, int24 tickBond);
+
+    /// @notice The milestone was reached, on this swap. EMITTED AT MOST ONCE PER
+    ///         POOL, EVER - the latch is checked before the emit.
+    /// @param tick where the price actually was when it latched, which is at or
+    ///        beyond {bondTick} and not necessarily equal to it.
+    event Bonded(bytes32 indexed poolId, int24 tick);
+
     /// @notice Emitted when a swap paid the opening tax on top of the creator's.
     ///
     /// @dev Separate from {TaxTaken} rather than a field on it, because the two
@@ -546,6 +610,10 @@ contract ArgusV4TaxHook {
     error NotBound();
     error WrongPool(bytes32 got, bytes32 want);
     error PoolShapeRejected();
+
+    /// @dev {bindBond} was called for a second time. The milestone is fixed in
+    ///      the launch transaction and there is no setter afterwards.
+    error BondAlreadyBound();
     error QuoteAssetNotInPair();
 
     // ---------------------------------------------------------- constructor --
@@ -661,6 +729,44 @@ contract ArgusV4TaxHook {
         return this.beforeInitialize.selector;
     }
 
+    // ------------------------------------------------------------------ bond --
+
+    /// @notice Record the milestone this launch bonds at. One shot, Portal only.
+    ///
+    /// @dev NOT A CONSTRUCTOR ARGUMENT, AND NOT A `beforeInitialize` ONE EITHER,
+    ///      for two different reasons.
+    ///
+    ///      NOT THE CONSTRUCTOR: every constructor argument enters the creation
+    ///      code and therefore the mined CREATE2 address, so the salt miner would
+    ///      have to be told a DERIVED `int24` and reproduce
+    ///      {ArgusV4Curve-tickForFdv}'s integer arithmetic - `mulDiv`, a floored
+    ///      `sqrt`, a shift and an alignment - exactly, off chain, or mine an
+    ///      address the launch can never deploy. `HookSaltMinerCrossCheck` exists
+    ///      because that class of drift is what actually goes wrong here. This
+    ///      way {ArgusV4HookedPortal-hookInitCodeHash} keeps its signature and the
+    ///      miner is not touched at all.
+    ///
+    ///      NOT `beforeInitialize`: that callback's arguments are the
+    ///      PoolManager's, not the Portal's, so there is nowhere to put a tick.
+    ///      This is a second one-shot bind for the same reason
+    ///      {ArgusV4HookedLocker-bindPosition} and
+    ///      {ArgusV4HookedSplitter-bindRange} are - the Portal knows something
+    ///      after pricing the pool that it could not know before deploying the
+    ///      parts.
+    ///
+    ///      ORDERING IS ENFORCED BY {afterSwap}, NOT HERE. Until this runs,
+    ///      `bondBound` is false and the latch is skipped, so a pool that traded
+    ///      between `initialize` and this call simply cannot bond in that window.
+    ///      Both happen inside {ArgusV4HookedPortal-launch}, so that window does
+    ///      not exist on any launch this Portal makes.
+    function bindBond(int24 tick) external {
+        if (msg.sender != portal) revert NotPortal();
+        if (bondBound) revert BondAlreadyBound();
+        bondBound = true;
+        bondTick = tick;
+        emit BondBound(poolId, tick);
+    }
+
     // -------------------------------------------------------------- afterSwap --
 
     /// @notice Take this launch's tax out of the swap, as a hook delta.
@@ -718,6 +824,44 @@ contract ArgusV4TaxHook {
             if (want == bytes32(0)) revert NotBound();
             bytes32 got = keccak256(abi.encode(key));
             if (got != want) revert WrongPool(got, want);
+        }
+
+        // 🔴 THE BOND LATCH, AND IT SITS AHEAD OF BOTH EARLY RETURNS ON PURPOSE.
+        // Below this, `rate == 0` and `fee == 0` each return early, and a
+        // zero-tax launch outside its snipe window takes the first of them on
+        // EVERY swap. A latch placed after either would bond only the launches
+        // that happened to be charging something on the crossing swap, which is
+        // a milestone that depends on the fee schedule rather than on the price.
+        //
+        // WHY IT IS HERE AT ALL, rather than on a crank: this is the only code
+        // in this system that runs on a trade. The Portal has three non-view
+        // entry points and none is reachable from a swap; nothing calls the
+        // splitter or the locker either, because the tax is a `take` and a
+        // transfer rather than a call. So a permissionless `bond()` could only
+        // observe the price when somebody chose to look, and a crossing that
+        // begins and ends inside one block would be missed by every observer.
+        // Here it cannot be missed: the price cannot move without this line
+        // running immediately afterwards.
+        //
+        // THE COST, MEASURED RATHER THAN WAVED AT. `bonded` and `bondBound` pack
+        // into the slot already holding `token`, `launchedAt` and
+        // `quoteIsToken0`, which `_snipeTaxBps` below already SLOADs on this same
+        // call - so the steady state, after bonding, is a warm read and a branch.
+        // Before bonding it is that plus one `extsload`, which is a `view` on the
+        // canonical PoolManager that cannot revert for an unwritten slot.
+        //
+        // THE ORIENTATION IS READ FROM THE POOL, NOT ASSUMED. `quoteIsToken0` was
+        // learned from the bound key in {beforeInitialize}: when the QUOTE is
+        // currency0 the TOKEN is currency1, a higher valuation is a LOWER tick,
+        // and the crossing is downward. Roughly two Arc pools in five sort that
+        // way, so a hard-coded direction here would bond three-fifths of launches
+        // at block one and the other two-fifths never.
+        if (bondBound && !bonded) {
+            int24 nowTick = _poolTick();
+            if (quoteIsToken0 ? nowTick <= bondTick : nowTick >= bondTick) {
+                bonded = true;
+                emit Bonded(poolId, nowTick);
+            }
         }
 
         // THE CREATOR'S TAX PLUS THE OPENING ONE, and the early return is on
@@ -887,6 +1031,36 @@ contract ArgusV4TaxHook {
     ///      what it cannot do: there is no fixed-point arithmetic to round the
     ///      wrong way, no unbounded loop, and the schedule reaches exactly zero
     ///      rather than approaching it.
+    /// @dev The bound pool's current tick, read straight out of the
+    ///      PoolManager's storage.
+    ///
+    ///      🔴 SLOT 6 AND THE `>> 160` WERE BOTH CHECKED ON CHAIN, on the live
+    ///      JOAN pool, against `StateView.getSlot0` for the same pool id in the
+    ///      same batch: raw word
+    ///      `0x000000002710000000f9e8f80000000000000000000000094387cbcf93b63167`
+    ///      gives `sqrtPriceX96 170886778678179934567` in the low 160 bits and
+    ///      `tick -399112` in the next 24, and StateView returned exactly those.
+    ///      v4 packs `Pool.State.slot0` as
+    ///      `lpFee | protocolFee | tick | sqrtPriceX96` from the top down, and
+    ///      `_pools` is the sixth storage slot of `PoolManager`.
+    ///
+    ///      THE SIGN CAST IS THE PART THAT WOULD FAIL SILENTLY. Ticks are `int24`
+    ///      and the great majority of real Arc pools sit at LARGE NEGATIVE ticks -
+    ///      JOAN is at -399,112 - because an 18-decimal token quoted against a
+    ///      6-decimal view is a ratio far below one. Masking to 24 bits and
+    ///      casting through `uint24` preserves the two's-complement bits, and
+    ///      `int24(uint24(...))` reinterprets rather than clamping. Getting this
+    ///      wrong turns -399,112 into 16,378,104 and no launch ever bonds.
+    function _poolTick() private view returns (int24) {
+        uint256 slot0 = uint256(
+            IExtsload(poolManager).extsload(keccak256(abi.encodePacked(poolId, uint256(6))))
+        );
+        // casting to 'int24' is safe: the mask takes exactly the 24 tick bits and
+        // the cast reinterprets them as the two's-complement value v4 stored.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return int24(uint24(slot0 >> 160));
+    }
+
     function _snipeTaxBps() private view returns (uint256) {
         uint256 startedAt = launchedAt;
         if (startedAt == 0) return 0;

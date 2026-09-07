@@ -498,7 +498,7 @@ abstract contract HookedLineBase is ArcPoolFixture {
         vm.prank(creator);
         L.token = portal.launch(_params(buyBps, sellBps, alloc), _meta(), s, hookSalt);
 
-        (, int24 tickStart, bool t0, address locker, address hook, address splitter,,, uint256 posId,,) =
+        (, int24 tickStart, bool t0, address locker, address hook, address splitter,,, uint256 posId,) =
             portal.launches(L.token);
         L.hook = hook;
         L.splitter = splitter;
@@ -518,7 +518,7 @@ abstract contract HookedLineBase is ArcPoolFixture {
         view
         returns (Launched memory L)
     {
-        (, int24 tickStart, bool t0, address locker, address hook, address splitter,,, uint256 posId,,) =
+        (, int24 tickStart, bool t0, address locker, address hook, address splitter,,, uint256 posId,) =
             p.launches(token);
         L.token = token;
         L.hook = hook;
@@ -2431,28 +2431,31 @@ interface IPositionManagerMin {
 }
 
 /*//////////////////////////////////////////////////////////////////////////
-        B - THE BOND MILESTONE: A TARGET, A LATCH, AND A PERMISSIONLESS CRANK
+        B - THE BOND MILESTONE: LATCHED IN THE HOOK, ON THE SWAP THAT CROSSES
 
-    WHAT IS BEING TESTED IS A SIGNAL, NOT A MIGRATION, and every test here is
-    written to keep that honest. Nothing below asserts that liquidity moved,
-    because nothing moves: the position is locked, the pool has been the venue
-    since the launch block, and `bond()` writes one bit and emits one log.
+    TWO GUARANTEES ARE UNDER TEST HERE AND THEY ARE DIFFERENT CLAIMS.
 
-    🔴 EVERY REFUSAL HERE CARRIES ITS OWN CONTROL, IN THE SAME TEST, because a
-    guard that refuses everything is indistinguishable from a guard that works
-    until the control is present. `test_E1_taxCeilingIsExactlyOneThousand` is
-    the pattern and these follow it: the refused input and the accepted input
-    differ by the smallest step that matters, and BOTH outcomes are asserted.
+      NEVER UN-BONDS.   Once latched the flag is never cleared. `test_B6` sells
+                        the price back below the milestone and asserts it holds.
 
-    🔴 AND EVERY DIRECTIONAL CLAIM IS MADE IN BOTH ORIENTATIONS. Roughly two
-    Arc pools in five sort the token as `currency1`, where a rise in dollars is
-    a FALL in the pool's tick. `ArgusPortal`'s note says getting this backwards
-    makes `bond()` satisfiable at block one; `test_B1` is the test that would
-    catch it, and it would fail on the reversed pair only.
+      NEVER MISSES.     A crossing that begins AND ENDS INSIDE ONE BLOCK is
+                        still recorded. `test_B5` is that test, and it is the
+                        one a crank-based design cannot pass: it buys through
+                        the target and sells back out in the same block, with no
+                        crank anywhere, and the flag is set at the end of it.
+
+    WHAT IS BEING TESTED IS A SIGNAL, NOT A MIGRATION. Nothing below asserts
+    liquidity moved, because nothing moves: the position is locked, the pool has
+    been the venue since the launch block, and the latch is one bit and one log.
+
+    🔴 EVERY REFUSAL CARRIES ITS CONTROL IN THE SAME TEST, per
+    `test_E1_taxCeilingIsExactlyOneThousand`, and every directional claim is
+    made in BOTH orientations - two Arc pools in five sort the token as
+    currency1, where a higher valuation is a LOWER tick.
 //////////////////////////////////////////////////////////////////////////*/
 contract HookedBondTest is HookedLineBase {
-    /// @dev v3's `Bonded` names the pool by address; this line names it by id.
-    event Bonded(address indexed token, bytes32 indexed poolId, uint256 positionId);
+    event Bonded(bytes32 indexed poolId, int24 tick);
+    event BondBound(bytes32 indexed poolId, int24 tickBond);
 
     function setUp() public {
         _fork();
@@ -2461,94 +2464,136 @@ contract HookedBondTest is HookedLineBase {
 
     // ------------------------------------------------------------- helpers --
 
-    function _bondTick(Launched memory L) internal view returns (int24 tickBond) {
-        (,,,,,,,,, tickBond,) = portal.launches(L.token);
-    }
-
-    function _isBonded(Launched memory L) internal view returns (bool bonded) {
-        (,,,,,,,,,, bonded) = portal.launches(L.token);
+    /// @dev The milestone as the PORTAL recorded it: word 9 of `launches`.
+    function _portalBondTick(Launched memory L) internal view returns (int24 t) {
+        (,,,,,,,,, t) = portal.launches(L.token);
     }
 
     function _tickNow(Launched memory L) internal view returns (int24 tick) {
         (, tick,,) = SV.getSlot0(_poolId(L));
     }
 
-    /// @notice Buy the launched token until the price sits exactly ON the bond
-    ///         tick, in whichever direction that is for this pair.
+    /// @notice Buy until the price sits exactly ON the bond tick, either way up.
     ///
     /// @dev THE PRICE LIMIT IS THE INSTRUMENT, NOT THE INPUT SIZE. An exact-in
-    ///      swap with an oversized input and `sqrtPriceLimitX96` set to the bond
+    ///      swap with an oversized input and `sqrtPriceLimitX96` at the bond
     ///      tick's own sqrt price stops AT that price and leaves the rest
-    ///      unconsumed, so the pool lands on `tickBond` EXACTLY rather than
-    ///      somewhere past it - which is what makes `>=` distinguishable from
-    ///      `>` here. Sizing measured rather than guessed: moving a $2,500
-    ///      opening valuation to $100,000 takes about $13,300 against this
-    ///      curve, so 50,000e6 is funded and most of it is not spent.
+    ///      unconsumed, so the pool lands on `tickBond` EXACTLY - which is what
+    ///      makes `>=` distinguishable from `>`. Sizing measured, not guessed:
+    ///      $2,500 to $100,000 against this curve takes about $13,300, so most
+    ///      of the 50,000e6 funded here is never spent.
     ///
-    ///      IT IS ORIENTATION-AGNOSTIC AND THAT IS NOT LUCK. A buy is
-    ///      `!tokenIsToken0` in `zeroForOne` terms, so it walks the tick UP for a
-    ///      currency0 token and DOWN for a currency1 one - and the bond tick sits
-    ///      above the start in the first case and below it in the second. The
-    ///      same limit is therefore correct in both, and a Portal that put the
-    ///      milestone on the wrong SIDE would make this helper walk away from it.
-    function _buyToTheBondTick(Launched memory L) internal {
-        HookedSwapper s = _newSwapper(L, 50_000_000_000, 0);
+    ///      ORIENTATION-AGNOSTIC AND NOT BY LUCK: a buy is `!tokenIsToken0` in
+    ///      `zeroForOne` terms, so it walks the tick UP for a currency0 token and
+    ///      DOWN for a currency1 one - and the milestone sits above the start in
+    ///      the first case and below it in the second. A hook that put the
+    ///      milestone on the wrong side would make this helper walk away from it.
+    function _buyToTheBondTick(Launched memory L) internal returns (HookedSwapper s) {
+        s = _newSwapper(L, 50_000_000_000, 0);
         bool z4o = _buyIsZeroForOne(L);
         vm.prank(address(s));
-        s.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(_bondTick(L)));
+        s.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(_portalBondTick(L)));
     }
 
     // ---------------------------------------------------------------- tests --
 
-    /// @notice B1. A FRESH LAUNCH IS NOT BONDABLE, AND THE MILESTONE SITS ON THE
-    ///         CORRECT SIDE OF THE OPENING PRICE IN BOTH ORIENTATIONS.
+    /// @notice B1. A FRESH LAUNCH IS NOT BONDED, THE HOOK AGREES WITH THE PORTAL
+    ///         ABOUT THE MILESTONE, AND IT SITS ON THE CORRECT SIDE - BOTH WAYS.
     ///
-    /// @dev 🔴 THE TEST THE DIRECTION BUG WOULD FAIL. If `_openPool` compared
-    ///      the two ticks without regard to ordering, the reversed pair would
-    ///      record a milestone BELOW the opening price - which the pool is
-    ///      already sitting at - and `bondable` would answer true in the launch
-    ///      block. The `assertFalse` below is that assertion, and it is made on
-    ///      both pairs so a one-sided fix cannot pass it.
-    function test_B1_aFreshLaunchIsNotBondableAndTheMilestoneIsOnTheRightSide() public {
+    /// @dev 🔴 THE TEST THE DIRECTION BUG WOULD FAIL. The hook decides which way
+    ///      a crossing runs from `quoteIsToken0`, which it learned from the bound
+    ///      key. Hard-code that direction and three-fifths of launches bond in
+    ///      their own block while the other two-fifths never bond at all. The
+    ///      `assertFalse` below is made on BOTH pairs so a one-sided fix cannot
+    ///      pass it.
+    ///
+    ///      IT ALSO PINS THE ONE DUPLICATED NUMBER IN THIS DESIGN. `tickBond`
+    ///      lives on the Portal (for readers) and on the hook (for the latch).
+    ///      They cannot drift - the Portal computes it once and hands it over in
+    ///      the same transaction - and this asserts it rather than trusting it.
+    function test_B1_aFreshLaunchIsUnbondedAndTheMilestoneIsOnTheRightSide() public {
         _assertFreshLaunch(true);
         _assertFreshLaunch(false);
     }
 
     function _assertFreshLaunch(bool tokenIs0) private {
         Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], tokenIs0);
-        int24 tickBond = _bondTick(L);
+        ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
 
-        // The milestone is a HIGHER VALUATION, which is a higher tick for a
-        // currency0 token and a LOWER one for a currency1 token.
+        assertTrue(h.bondBound(), "the Portal did not bind the milestone into the hook");
+        assertEq(h.bondTick(), _portalBondTick(L), "the hook and the Portal disagree about the milestone");
+
+        // A higher VALUATION is a higher tick for a currency0 token and a lower
+        // one for a currency1 token.
         if (tokenIs0) {
-            assertGt(tickBond, L.tickStart, "tickBond must sit above tickStart when the token is currency0");
+            assertGt(h.bondTick(), L.tickStart, "tickBond must sit above tickStart when the token is currency0");
         } else {
-            assertLt(tickBond, L.tickStart, "tickBond must sit below tickStart when the token is currency1");
+            assertLt(h.bondTick(), L.tickStart, "tickBond must sit below tickStart when the token is currency1");
         }
 
-        // The pool opened AT `tickStart`, so it has not reached the milestone.
         assertEq(_tickNow(L), L.tickStart, "fixture: the pool did not open at tickStart");
-        assertFalse(portal.bondable(L.token), "a launch is bondable in its own block");
-        assertFalse(_isBonded(L), "a launch is born bonded");
-
-        // AND THE CRANK AGREES WITH THE POLL. `bond` returning false here is the
-        // whole of the idempotency design: it is a no-op, not a refusal.
-        assertFalse(portal.bond(L.token), "bond() latched a milestone that has not been reached");
-        assertFalse(_isBonded(L), "bond() latched anyway");
+        assertFalse(h.bonded(), "a launch is born bonded");
     }
 
-    /// @notice B2. A MILESTONE AT OR BELOW THE OPENING VALUATION IS REFUSED, AND
-    ///         AN ORDINARY ONE IS ACCEPTED.
+    /// @notice B2. THE SLOT AND THE SIGN THE WHOLE LATCH RESTS ON.
     ///
-    /// @dev THE CONTROL IS THE SECOND HALF. Three refusals on their own are
-    ///      equally consistent with `launch` being broken for every input, so
-    ///      the same shape at a legal milestone must launch, in the same test.
-    function test_B2_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted() public {
+    /// @dev 🔴 THE HOOK LEARNS THE PRICE BY READING THE POOL MANAGER'S RAW
+    ///      STORAGE, AND BOTH HALVES OF THAT READ FAIL SILENTLY. `_pools` is slot
+    ///      6 and the tick is the 24 bits above `sqrtPriceX96`. A wrong slot
+    ///      reads zero; a wrong sign cast turns -399,112 into 16,378,104. Neither
+    ///      reverts, neither logs, and both produce a hook that mis-bonds every
+    ///      launch it ever serves.
+    ///
+    ///      THIS PINS THE ARITHMETIC AGAINST AN INDEPENDENT IMPLEMENTATION -
+    ///      `StateView.getSlot0`, a different contract by different authors - at
+    ///      a REAL NEGATIVE TICK on a live pool, which is the case a positive-only
+    ///      test would miss entirely.
+    ///
+    ///      🔴 AND THE HOOK'S OWN USE OF IT IS PINNED BY BEHAVIOUR, not by this
+    ///      test, because `_poolTick` is `private` and the hook cannot be
+    ///      subclassed for a harness - its constructor asserts its own CREATE2
+    ///      address carries the 0x2044 mask, so an arbitrarily-placed subclass
+    ///      cannot be deployed at all. The two defects are caught anyway, each by
+    ///      a different test, and it is worth saying which:
+    ///
+    ///        WRONG SLOT -> every read is 0, so nothing ever crosses.
+    ///                      `test_B7`'s control goes red.
+    ///        WRONG SIGN -> -399,112 reads as 16,378,104, which is above every
+    ///                      milestone, so the FIRST swap of every launch bonds.
+    ///                      `test_B1` goes red.
+    function test_B2_theExtsloadSlotAndSignAgreeWithStateView() public {
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        bytes32 id = _poolId(L);
+
+        (, int24 fromStateView,,) = SV.getSlot0(id);
+        assertLt(fromStateView, int24(0), "fixture: this pool should sit at a large NEGATIVE tick");
+        assertEq(_tickByExtsload(id), fromStateView, "slot 6 / sign cast disagrees with StateView");
+
+        // Again after a real swap has moved the price, so this is not one point.
+        _buyToTheBondTick(L);
+        (, fromStateView,,) = SV.getSlot0(id);
+        assertEq(_tickByExtsload(id), fromStateView, "the two readers diverge once the price moves");
+    }
+
+    /// @dev The same read `ArgusV4TaxHook._poolTick` performs, spelled out here so
+    ///      the constant and the cast are asserted rather than assumed.
+    function _tickByExtsload(bytes32 id) private view returns (int24) {
+        (bool ok, bytes memory ret) = ArcV4.POOL_MANAGER.staticcall(
+            abi.encodeWithSignature("extsload(bytes32)", keccak256(abi.encodePacked(id, uint256(6))))
+        );
+        assertTrue(ok, "extsload reverted");
+        return int24(uint24(abi.decode(ret, (uint256)) >> 160));
+    }
+
+    /// @notice B3. A MILESTONE AT OR BELOW THE OPENING VALUATION IS REFUSED, AND
+    ///         AN ORDINARY ONE IS ACCEPTED.
+    function test_B3_aBondFdvAtOrBelowTheStartIsRefusedAndALegalOneIsAccepted() public {
         _expectInvalidConfig(FDV);
         _expectInvalidConfig(FDV - 1);
         _expectInvalidConfig(0);
 
-        // THE CONTROL.
+        // THE CONTROL. Three refusals alone are equally consistent with `launch`
+        // being broken for every input.
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
@@ -2568,23 +2613,16 @@ contract HookedBondTest is HookedLineBase {
         );
     }
 
-    /// @notice B3. A MILESTONE THAT IS STRICTLY HIGHER AND STILL SNAPS ONTO THE
+    /// @notice B4. A MILESTONE THAT IS STRICTLY HIGHER AND STILL SNAPS ONTO THE
     ///         OPENING TICK IS REFUSED - AND ONE SPACING FURTHER IS ACCEPTED.
     ///
-    /// @dev 🔴 THIS IS THE GAP THE FDV CHECK CANNOT SEE, AND IT IS REACHABLE
-    ///      FROM INPUT THAT CHECK HAS ALREADY ADMITTED. `bondFdv > startFdv`
-    ///      passes at +0.1%, and then {ArgusV4Curve-tickForFdv} snaps both
-    ///      valuations to the same multiple of 200 - about 2% - so the launch
-    ///      arrives at `_openPool` with `tickBond == tickStart`. A milestone
-    ///      already met is not a milestone, and the tick-level assertion is the
-    ///      only thing between that input and a token bondable in its own block.
-    ///
-    ///      +0.1% AND +5% ARE THE TWO SIDES OF ONE BOUNDARY, asserted together:
-    ///      the first must revert `TickRangeInvalid` and the second must launch.
-    ///      Without the second half this test passes against a Portal that
-    ///      refuses every milestone there is.
-    function test_B3_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted() public {
-        // +0.1%: strictly greater, same tick after the snap.
+    /// @dev 🔴 THE GAP THE FDV CHECK CANNOT SEE, REACHABLE FROM INPUT IT HAS
+    ///      ALREADY ADMITTED. `bondFdv > startFdv` passes at +0.1%, and then
+    ///      {ArgusV4Curve-tickForFdv} snaps both to the same multiple of 200 -
+    ///      about 2% - so `_openPool` gets `tickBond == tickStart`. That launch
+    ///      would hand the hook a milestone the pool is already sitting on, and
+    ///      the first swap of its life would bond it.
+    function test_B4_aBondFdvInsideOneSpacingIsRefusedAndOneOutsideIsAccepted() public {
         bytes32 s = _saltFor(creator, true);
         (bytes32 hs,,) = _mineHook(creator, s, 500);
         vm.prank(creator);
@@ -2600,172 +2638,210 @@ contract HookedBondTest is HookedLineBase {
         address t = portal.launch(
             _paramsFull(SUPPLY, FDV, FDV * 105 / 100, 500, [uint16(3000), 2000, 0, 5000]), _meta(), s2, hs2
         );
-
-        (, int24 tickStart,,,,,,,, int24 tickBond,) = portal.launches(t);
+        (, int24 tickStart,,,,,,,, int24 tickBond) = portal.launches(t);
         assertGt(tickBond, tickStart, "the accepted milestone did not land above the opening tick");
     }
 
-    /// @notice B4. A REAL BUY CROSSES THE MILESTONE AND `bond` LATCHES IT, IN
-    ///         BOTH ORIENTATIONS.
+    /// @notice 🔴 B5. THE CROSSING IS RECORDED EVEN THOUGH IT BEGINS AND ENDS
+    ///         INSIDE ONE BLOCK, WITH NOBODY WATCHING.
     ///
-    /// @dev EVERY STEP IS READ OFF THE CHAIN. The crossing is a real v4 swap
-    ///      through the real hook, the tick is read from `StateView`, and the
-    ///      flag is read back out of `launches` rather than taken from `bond`'s
-    ///      return value alone.
-    function test_B4_aRealBuyCrossesTheMilestoneAndBondLatchesIt() public {
-        _assertCrossingLatches(true);
-        _assertCrossingLatches(false);
+    /// @dev THIS IS THE TEST A CRANK CANNOT PASS, and it is the reason the latch
+    ///      is in the hook rather than on a permissionless `bond()`. The buy and
+    ///      the sell happen at the same `block.number` and the same
+    ///      `block.timestamp`; no crank is called at any point; and by the end of
+    ///      the block the price is back BELOW the milestone. An observer polling
+    ///      once per block - or once per swap, from outside - sees a price that
+    ///      never reached the target. The flag is set anyway, because the hook
+    ///      ran INSIDE the buy.
+    ///
+    ///      THE THREE ASSERTIONS ARE THREE DIFFERENT CLAIMS: the price really did
+    ///      come back (so the window really did close), an outside observer
+    ///      really would have missed it (so the test is not vacuous), and the
+    ///      flag is set regardless.
+    ///
+    ///      Both orientations, because the crossing runs the other way in a
+    ///      reversed pair and a hook that only latched upward crossings would
+    ///      pass this on one of them.
+    function test_B5_aCrossingInsideOneBlockIsNotMissed() public {
+        _assertSameBlockCrossingLatches(true);
+        _assertSameBlockCrossingLatches(false);
     }
 
-    function _assertCrossingLatches(bool tokenIs0) private {
+    function _assertSameBlockCrossingLatches(bool tokenIs0) private {
         Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], tokenIs0);
-        int24 tickBond = _bondTick(L);
+        ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
+        uint256 blockAtStart = block.number;
 
-        assertFalse(portal.bondable(L.token), "bondable answered true before the buy");
-        _buyToTheBondTick(L);
+        HookedSwapper s = _buyToTheBondTick(L);
+        assertTrue(h.bonded(), "the crossing swap did not latch the milestone");
 
-        // The pool really is at the milestone, measured rather than assumed.
-        int24 reached = _tickNow(L);
-        if (tokenIs0) {
-            assertGe(reached, tickBond, "the buy did not reach the milestone");
-        } else {
-            assertLe(reached, tickBond, "the buy did not reach the milestone");
-        }
-
-        assertTrue(portal.bondable(L.token), "the milestone is met and bondable says no");
-
-        vm.expectEmit(true, true, true, true, address(portal));
-        emit Bonded(L.token, _poolId(L), L.positionId);
-
-        // PERMISSIONLESS: a stranger cranks it, not the creator and not us.
-        vm.prank(stranger);
-        assertTrue(portal.bond(L.token), "bond() did not latch a met milestone");
-
-        assertTrue(_isBonded(L), "the flag was not written");
-        assertFalse(portal.bondable(L.token), "bondable stayed true after bonding");
-    }
-
-    /// @notice B5. A SECOND `bond` DOES NOT REVERT AND DOES NOT EMIT AGAIN.
-    ///
-    /// @dev 🔴 THE DELIBERATE BREAK FROM THE v3 LINE, MEASURED. `ArgusPortal`
-    ///      reverts `AlreadyBonded()` here. A permissionless milestone invites
-    ///      more than one watcher, and under that shape the loser of a race pays
-    ///      gas for a FAILED transaction having done nothing wrong. This returns
-    ///      instead - and `recordLogs` is what proves the difference is only in
-    ///      the revert and not in the log: an indexer must still see exactly one
-    ///      `Bonded`, or "bonded" becomes a state that happens repeatedly.
-    function test_B5_bondIsIdempotentAndEmitsAtMostOnce() public {
-        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
-        _buyToTheBondTick(L);
-
-        vm.prank(stranger);
-        assertTrue(portal.bond(L.token), "the first crank did not latch");
-
-        vm.recordLogs();
-        vm.prank(creator);
-        assertTrue(portal.bond(L.token), "the second crank must still answer true");
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        bytes32 sig = keccak256("Bonded(address,bytes32,uint256)");
-        for (uint256 i; i < logs.length; ++i) {
-            assertTrue(
-                logs[i].emitter != address(portal) || logs[i].topics[0] != sig,
-                "the second crank emitted a second Bonded"
-            );
-        }
-        assertTrue(_isBonded(L), "the flag was cleared by a second call");
-    }
-
-    /// @notice B6. A PRICE THAT FALLS BACK DOES NOT UN-BOND THE LAUNCH.
-    ///
-    /// @dev THE FLAG RECORDS THAT THE PRICE WAS REACHED, NOT THAT IT IS HELD,
-    ///      and nothing on this contract can clear it. Asserted with a real sell
-    ///      that puts the tick back below the milestone, so this is a
-    ///      measurement rather than a reading of the source.
-    function test_B6_aPriceThatFallsBackDoesNotUnbond() public {
-        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
-        _buyToTheBondTick(L);
-        vm.prank(stranger);
-        assertTrue(portal.bond(L.token), "the crank did not latch");
-
-        // Sell back toward the opening tick. The limit is `tickStart` so the
-        // swap cannot overshoot past where the launch opened.
-        HookedSwapper s = _newSwapper(L, 0, IERC20(L.token).totalSupply() / 4);
-        bool sellZ4O = !_buyIsZeroForOne(L);
+        // Straight back out, same block, no warp, no crank.
         vm.prank(address(s));
         s.swap(
             _key(L),
-            sellZ4O,
+            !_buyIsZeroForOne(L),
             -int256(IERC20(L.token).balanceOf(address(s))),
             TickMath.getSqrtRatioAtTick(L.tickStart)
         );
 
-        assertLt(_tickNow(L), _bondTick(L), "the sell did not put the price back below the milestone");
-        assertTrue(_isBonded(L), "the launch un-bonded when the price fell");
-        assertFalse(portal.bondable(L.token), "bondable answered true for an already-bonded launch");
+        assertEq(block.number, blockAtStart, "fixture: the two swaps were not in the same block");
+
+        // AN OUTSIDE OBSERVER WOULD SEE NOTHING. This is the assertion that makes
+        // the test about the hook rather than about the swap: at the end of the
+        // block the price is back on the wrong side of the milestone, so any
+        // reader comparing the CURRENT tick to the target answers "not reached".
+        int24 endTick = _tickNow(L);
+        if (tokenIs0) {
+            assertLt(endTick, h.bondTick(), "the price did not retrace, so nothing was missed to begin with");
+        } else {
+            assertGt(endTick, h.bondTick(), "the price did not retrace, so nothing was missed to begin with");
+        }
+
+        assertTrue(h.bonded(), "the launch un-bonded when the price retraced inside the same block");
     }
 
-    /// @notice B7. AN ADDRESS THIS PORTAL NEVER LAUNCHED IS REFUSED BY `bond`
-    ///         AND ANSWERED `false` BY `bondable`.
+    /// @notice B6. IT LATCHES ONCE, EMITS ONCE, AND NEVER UN-BONDS.
     ///
-    /// @dev 🔴 THE ONE REFUSAL ON `bond`, AND IT IS NOT SYMMETRIC WITH
-    ///      `bondable` ON PURPOSE. A crank aimed at the wrong address is a
-    ///      MISTAKE and should say so; a poll about an address that turns out
-    ///      not to be ours is a fair question and gets an answer. Without the
-    ///      `creator` check the zero `Launch` would carry `tickBond == 0`, and
-    ///      an uninitialised pool reads `tick == 0`, so `0 >= 0` would report a
-    ///      brand-new nothing as BONDABLE - which is the first assertion here.
-    function test_B7_anUnknownTokenIsRefusedByBondAndFalseFromBondable() public {
-        address ghost = address(0xDEADBEEF);
-        assertFalse(portal.bondable(ghost), "bondable answered true for an address never launched");
-
-        vm.expectRevert(ArgusV4HookedPortal.UnknownToken.selector);
-        portal.bond(ghost);
-
-        // THE CONTROL: the same two calls against a real launch do not refuse.
+    /// @dev THE FIRST GUARANTEE, ISOLATED. `recordLogs` is what separates "the
+    ///      flag is still true" from "the flag is being re-set on every swap":
+    ///      an indexer must see exactly ONE `Bonded` for the life of the pool, or
+    ///      "when did it bond" stops having an answer. Twelve further swaps run
+    ///      after the latch, in both directions, across a warp.
+    function test_B6_theLatchIsOneShotAndSurvivesAPriceCollapse() public {
         Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
-        assertFalse(portal.bondable(L.token), "fixture: a fresh launch should not be bondable");
-        assertFalse(portal.bond(L.token), "bond reverted or latched on a real, unbonded launch");
+        ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
+
+        vm.recordLogs();
+        HookedSwapper s = _buyToTheBondTick(L);
+        assertTrue(h.bonded(), "the crossing did not latch");
+        assertEq(_countBonded(L), 1, "the crossing swap did not emit exactly one Bonded");
+
+        // Sell all the way back down, then trade both ways for a while.
+        vm.recordLogs();
+        vm.prank(address(s));
+        s.swap(
+            _key(L),
+            !_buyIsZeroForOne(L),
+            -int256(IERC20(L.token).balanceOf(address(s))),
+            TickMath.getSqrtRatioAtTick(L.tickStart)
+        );
+        assertLt(_tickNow(L), h.bondTick(), "the sell did not put the price back below the milestone");
+
+        vm.warp(block.timestamp + 7 days);
+        for (uint256 i; i < 6; ++i) {
+            HookedSwapper t = _newSwapper(L, 1_000_000, 0);
+            vm.prank(address(t));
+            t.swap(_key(L), _buyIsZeroForOne(L), -int256(uint256(1_000_000)), _limit(_buyIsZeroForOne(L)));
+        }
+
+        assertTrue(h.bonded(), "the launch un-bonded");
+        assertEq(_countBonded(L), 0, "Bonded was emitted a second time");
     }
 
-    /// @notice B8. THE MILESTONE IS READABLE AT THE OFFSETS THIS LINE PUBLISHES.
+    /// @dev How many `Bonded` logs this pool's hook emitted since `recordLogs`.
+    function _countBonded(Launched memory L) private returns (uint256 n) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 sig = keccak256("Bonded(bytes32,int24)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == L.hook && logs[i].topics[0] == sig) ++n;
+        }
+    }
+
+    /// @notice B7. A SWAP THAT STOPS SHORT DOES NOT LATCH - AND ONE TICK FURTHER
+    ///         DOES.
     ///
-    /// @dev WHAT AN INTEGRATOR ACTUALLY GETS, asserted as a SHAPE: eleven words
-    ///      out of `launches`, with the milestone and the flag at the END, so a
-    ///      reader built against the nine-word shape still decodes the first
-    ///      nine correctly rather than reading `tokenIsToken0` as an address.
-    ///      That ordering is a deliberate break from the v3 line's - see the
-    ///      note on {ArgusV4HookedPortal.Launch} - and this is what pins it.
-    function test_B8_theMilestoneIsReadableAtTheDocumentedOffsets() public {
+    /// @dev THE BOUNDARY, BOTH SIDES, IN ONE TEST. Without the second half this
+    ///      passes against a hook whose latch never fires at all. The two swaps
+    ///      differ by ONE TICK SPACING at the limit, which is the smallest step
+    ///      the pool can be stopped on either side of the target.
+    function test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes() public {
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
+        int24 target = h.bondTick();
+
+        // SHORT: stop one spacing below the milestone.
+        HookedSwapper s = _newSwapper(L, 50_000_000_000, 0);
+        bool z4o = _buyIsZeroForOne(L);
+        vm.prank(address(s));
+        s.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(target - 200));
+        assertLt(_tickNow(L), target, "fixture: the short swap did not stop short");
+        assertFalse(h.bonded(), "a swap that stopped short of the milestone latched it");
+
+        // THE CONTROL: the same shape, one spacing further, latches.
+        HookedSwapper s2 = _newSwapper(L, 50_000_000_000, 0);
+        vm.prank(address(s2));
+        s2.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(target));
+        assertGe(_tickNow(L), target, "fixture: the second swap did not reach the milestone");
+        assertTrue(h.bonded(), "the milestone was reached and the hook did not latch");
+    }
+
+    /// @notice B8. THE MILESTONE IS BOUND ONCE, BY THE PORTAL, AND BY NOBODY ELSE.
+    ///
+    /// @dev TWO REFUSALS AND A CONTROL. A stranger cannot bind one, and the
+    ///      Portal cannot bind a second - so the target a launch published in its
+    ///      own transaction is the target it keeps. Without the control, a hook
+    ///      whose `bindBond` always reverted would pass both halves.
+    function test_B8_bindBondIsPortalOnlyAndOneShot() public {
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
+        int24 bound = h.bondTick();
+
+        vm.prank(stranger);
+        vm.expectRevert(ArgusV4TaxHook.NotPortal.selector);
+        h.bindBond(bound + 200);
+
+        vm.prank(address(portal));
+        vm.expectRevert(ArgusV4TaxHook.BondAlreadyBound.selector);
+        h.bindBond(bound + 200);
+
+        // THE CONTROL: the binding that DID happen is intact and is the Portal's.
+        assertEq(h.bondTick(), bound, "the milestone moved");
+        assertTrue(h.bondBound(), "the milestone is not bound at all");
+    }
+
+    /// @notice B9. THE PORTAL PUBLISHES ITS STRUCT WIDTH, AND IT IS THE TRUTH.
+    ///
+    /// @dev 🔴 THE DISCRIMINATOR TWO LIVE HOOKED PORTALS MAKE NECESSARY. The
+    ///      older hooked Portal `0x7A17Ab01…`, which has `JOAN` on it, answers
+    ///      `launches()` in 288 bytes - nine words - and REVERTS on
+    ///      `LAUNCH_STRUCT_WORDS()`; measured by `cast call`, not read off its
+    ///      source. A keeper or a front end therefore asks this first and learns
+    ///      the shape before decoding anything.
+    ///
+    ///      ASSERTED AGAINST THE COMPILED ABI rather than against a literal, so
+    ///      the constant cannot drift from the struct it describes: the day
+    ///      somebody adds a field and forgets this number, this test says so.
+    function test_B9_theLaunchStructWidthIsPublishedAndCorrect() public {
         Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
 
-        (
-            address creator_,
-            int24 tickStart,
-            bool tokenIsToken0,
-            address locker,
-            address hook,
-            address splitter,
-            uint16 buyTaxBps,
-            uint16 sellTaxBps,
-            uint256 positionId,
-            int24 tickBond,
-            bool bonded
-        ) = portal.launches(L.token);
+        (bool ok, bytes memory ret) =
+            address(portal).staticcall(abi.encodeWithSignature("launches(address)", L.token));
+        assertTrue(ok, "launches() reverted");
+        assertEq(ret.length % 32, 0, "launches() did not return whole words");
+        assertEq(
+            ret.length / 32,
+            uint256(portal.LAUNCH_STRUCT_WORDS()),
+            "LAUNCH_STRUCT_WORDS does not match what launches() actually returns"
+        );
+        assertEq(uint256(portal.LAUNCH_STRUCT_WORDS()), 10, "the published width is not ten");
+    }
 
-        // Words 0..8 are what they have always been.
-        assertEq(creator_, creator, "word 0 is not the creator");
-        assertEq(tickStart, L.tickStart, "word 1 is not tickStart");
-        assertEq(tokenIsToken0, L.tokenIsToken0, "word 2 is not tokenIsToken0");
-        assertEq(locker, L.locker, "word 3 is not the locker");
-        assertEq(hook, L.hook, "word 4 is not the hook");
-        assertEq(splitter, L.splitter, "word 5 is not the splitter");
-        assertEq(uint256(buyTaxBps), 500, "word 6 is not buyTaxBps");
-        assertEq(uint256(sellTaxBps), 500, "word 7 is not sellTaxBps");
-        assertEq(positionId, L.positionId, "word 8 is not positionId");
+    /// @notice B10. THE FLAG IS REACHABLE FROM ONE CALL A READER ALREADY MAKES.
+    ///
+    /// @dev THE ARGUMENT FOR PUTTING `bonded` ON THE HOOK RATHER THAN MIRRORING
+    ///      IT INTO THE PORTAL'S STRUCT, made as a measurement instead of a
+    ///      claim. Word 4 of `launches` is the hook, and every reader that wants
+    ///      the flag is already decoding it - `board.ts` needs it for `poolIdFor`
+    ///      and the keeper's table has `hookWord: 4`. So the flag costs no extra
+    ///      round trip, which is what made a 270-byte read-through on the Portal
+    ///      not worth its EIP-170 margin.
+    function test_B10_theFlagIsReachableFromTheLaunchRecordAlone() public {
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        _buyToTheBondTick(L);
 
-        // And the two new ones are APPENDED, not inserted.
-        assertGt(tickBond, tickStart, "word 9 is not the milestone");
-        assertFalse(bonded, "word 10 is not the flag");
+        // Exactly what an integrator holding only the token address does.
+        (,,,, address hook,,,,, int24 tickBond) = portal.launches(L.token);
+        assertTrue(ArgusV4TaxHook(hook).bonded(), "the flag is not reachable from the launch record");
+        assertEq(tickBond, ArgusV4TaxHook(hook).bondTick(), "the two copies of the milestone disagree");
     }
 }
