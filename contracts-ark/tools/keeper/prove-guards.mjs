@@ -346,6 +346,32 @@ const MUTANTS = [
     control: "says a near-dead pad is inside the band",
     note: "the band without the multiple is the shrug the report already gave: true, and it decides nothing",
   },
+  // 🔴 THE TWO BELOW ARE THE PRE-FIX SOURCE OF THE 2026-09-06 SELECTOR DEFECT.
+  // The refusal they guard was green for its whole life and could never fire:
+  // the probe sent `rewardMode()`, which is the TOKEN's getter, and the tracker
+  // reverts on it. What made that survivable was the MOCK - it answered
+  // `rewardMode()` on the creator address, so the suite proved the refusal
+  // against a contract that does not exist. Both mutants restore the exact
+  // pre-fix line; neither can be killed by a mock that is not derived from the
+  // compiled artifact.
+  {
+    id: "M26-probe-the-tokens-getter",
+    file: F.plan,
+    from: "  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.trackerMode), rpc.call(creator, SEL.payoutAsset)]);",
+    to: "  const [rm, pa] = await Promise.all([rpc.call(creator, SEL.rewardMode), rpc.call(creator, SEL.payoutAsset)]);",
+    kills: "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "the pre-fix line, verbatim. A real IN_KIND tracker reads as 'not a reward tracker' and the keeper cranks it",
+  },
+  {
+    id: "M27-the-selector-is-not-checked-against-the-abi",
+    file: F.abi,
+    from: '  trackerMode: sig4("mode()"),',
+    to: '  trackerMode: sig4("rewardMode()"),',
+    kills: "probes a getter the real tracker actually has",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "proves the artifact check is live: point the probe at a selector the compiled tracker lacks and it must say so",
+  },
 ];
 
 // ------------------------------------------------------------------- run --
