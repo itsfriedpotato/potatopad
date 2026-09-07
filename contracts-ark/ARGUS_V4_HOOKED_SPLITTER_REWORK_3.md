@@ -109,14 +109,25 @@ solvency clamp and turns it red on `INSOLVENT`.
 
 **`test_A1` is RED on `f3969f8` and GREEN here** (`tools/hooked-splitter/prove-immutable-anchor.sh`).
 
-### ⚠️ Its first version passed on both trees, and its own control caught that
+### ⚠️ The `assertGt(used, 0)` control is what stands between this detector and a false pass
 
-The first fixture used `[5000, 0, 0, 5000]`. The principal add **reverted** there
-(`PrincipalAddFailed`), the whole offer came back, and `parked == residue` held for the degenerate
-reason that **nothing was consumed** — true on both contracts, distinguishing nothing. The
-`assertGt(used, 0)` control failed and the fixture was changed to `[2000, 0, 0, 8000]`, the
-allocation `test_Q1` measures as producing a real add. Without that control this section would have
-reported a fix that had never been tested.
+`test_A1` compares `parked` against the residue. In a run where the principal add consumes nothing,
+the whole offer comes back and `parked == residue` holds for a degenerate reason that is true on both
+contracts and distinguishes nothing. `assertGt(used, 0)` is the control that refuses such a run.
+
+**This section previously carried an account of a near-miss during this round's own development,
+attributing a degenerate first version to the allocation `[5000, 0, 0, 5000]`. That account was
+checked by the independent verification of this branch and it DOES NOT REPRODUCE** — the add does not
+revert at that allocation on either tree, `used` is nowhere near zero, and the detector works there.
+It has been deleted rather than rewritten, because nothing this round can produce would establish
+what actually made that first version degenerate, and a reader who cannot tell would have no way to
+judge whether the shipped fixture is safe from the same failure.
+
+What is established, and by a run rather than by recollection: the verification installed a locker
+into `test_A1` that forwards twice and consumes nothing, and the control **fired** on
+`CONTROL: the add consumed no token, so a parked==offered run proves nothing: 0 <= 0`. See
+`VERIFY_V4_HOOKED_SPLITTER_REWORK_3.md` §1.2 and §1.3. **The control is live; the story about how it
+was found is not evidence and is gone.**
 
 ### ⚠️ `test_Q2` does NOT detect A-1 on this fixture
 
@@ -221,11 +232,32 @@ extreme tick. Measured (`test_N2`, `test_N7`), token-as-currency0, `tickLower = 
 | leg | conservative anchor | priced at that anchor | usable? |
 |---|---|---|---|
 | **quote in** (crank buys) | the **launch tick** | **0.893× spot** | ✅ real |
-| token in (crank sells) | the extreme tick | **0** against 8.93e26 at spot | ❌ vacuous |
+| token in (crank sells) | the extreme tick | **0** against 8.93e26 at spot | ❌ vacuous *(but see below: it is not the only immutable end)* |
 
-So the anchor is applied to the **quote-in leg only**, and the reason is measured rather than
-stylistic: **an anchor that is vacuous is not a safer anchor.** Anchoring the token leg would cap
-every sale at nothing, for ever, on a contract with no owner.
+So the anchor is applied to the **quote-in leg only**. **This section previously gave the reason as
+"an anchor that is vacuous is not a safer anchor", and that reason is REFUTED — the extreme tick is
+not the sell leg's only immutable anchor.** The premise reproduces (`depth0` at `tickUpper` really is
+0), but the inference over it does not, and the independent verification measured the other end:
+
+```
+token-side depth AT SPOT      : 893,078,702,088,980,410,644,294,571
+token-side depth AT tickLower : 999,999,999,999,999,999,745,830,431      <- 1.119x spot
+token-side depth AT tickUpper : 0
+```
+
+`depth0 = L·Q96/sqrtP` is **maximised at the lowest in-range price**, so `depth0(L, sqrtLowerX96)` is
+immutable, is 1.119× spot rather than zero, and is **exactly the ceiling the attacker can already
+reach**, because pushing spot below `tickLower` leaves the range and `_refuse` fires. The audit's §13
+supply-denominated cap is a second such candidate. Either would remove the attacker's axis on this
+leg.
+
+**The true reason both are rejected, which is the argument this section should have made:** they are
+*looser* than spot, by `sqrtP_spot / sqrtStart`, and **that ratio grows without limit as a launch
+succeeds** — a price up 100× would carry a permanently 10×-oversized sell-side netting cap, for ever,
+on a contract with no owner. The buy-side anchor costs 0.893×, which is *tighter*; the sell-side one
+would cost 1.119× **and rising**. That asymmetry is the whole of it. **Leaving the sell leg on spot is
+a CHOICE, not a constraint, and the client is entitled to see the two rejected alternatives and the
+measurement that rejects them.**
 
 **And the quote leg is the one that needed it.** The sell leg barely inflates and is self-limiting —
 1.057× at a 16× front-run, and at 64× the price leaves the range entirely and the crank **refuses**.
@@ -301,7 +333,14 @@ them; what is unbounded is how many it may have.
 | **MB2** | the zero-liquidity misallocation — `_refuse` stops carrying | `test_R5` |
 | ~~MR8~~ | retired: it mutated the balance-delta code A-1 deleted | — |
 
-`MR7` was repointed at `_refuse`, and `MS9` at the renamed local.
+`MR7` was repointed at `_refuse`. *(This sentence previously also claimed `MS9` was repointed at a
+renamed local. It was not: `MS9` is byte-identical between `f3969f8` and `76804be`, and the
+independent verification checked it. The claim is deleted.)*
+
+**On integration into `arc-chain` the registry is 58, not 44.** arc-chain carries fourteen Portal
+mutants of its own, `MP3` through `MP16`, which this round never saw. They are disjoint from these
+by construction: every mutant added here edits `ArgusV4HookedSplitter.sol` and every one of theirs
+edits `ArgusV4HookedPortal.sol`, and neither round touched the other's file. `MR8` stays retired.
 
 ### ⚠️ Three of the four new mutants were WEAK on their first run, and two were my defect
 
@@ -314,19 +353,57 @@ them; what is unbounded is how many it may have.
 - The third symptom was a **429**: MB1 also failed once on a run where the endpoint throttled, and
   passed on re-run with the same code. A red from a fork run must be read before it is believed.
 
+### ⚠️ AND THE FIX FOR THE FIRST OF THOSE IS NOT AS GOOD AS THIS SECTION IMPLIES
+
+The independent verification's §5 reports three things about this set that are not visible from here,
+and none is repaired in this round, because changing a `mustPass` is changing an instrument and that
+is a successor round's decision rather than an integration's:
+
+- **`MA1` and `MB1` now name `test_S2` as their `mustPass`, and `test_S2` exercises only
+  `bindRange`'s access control.** Neither mutation is on its path, so it is *structurally
+  insensitive* to them: it confirms the harness ran, not that the mutation was targeted. The fix for
+  "a control that cannot execute" chose a control that cannot react.
+- **`MB2`'s `mustSay` lists four alternative messages**, any one of which satisfies it — weaker
+  attribution than the single message every other mutant uses.
+- **No mutant isolates bound 1.** `MA1` removes both bounds together, so the distinct failure mode of
+  removing bound 1 alone — an arithmetic underflow inside `PrincipalDelivered`, inside the `try`'s
+  success branch, which takes the whole `distribute()` down as a permanent crank DoS rather than a
+  mis-park — is covered in aggregate and never attributed.
+
 ---
 
 ## 6. THE FROZEN SEAM
 
+**This section previously printed a transcript reading
+`== TEN FROZEN CONTRACTS: vs origin/arc-chain ==   10/10 identical`. That transcript has been
+DELETED, because the independent verification re-ran the same gate and got `9/10` and exit 1.** It
+was not wrong when it was taken and it was not a defect in this branch: `audit-frozen-bytecode.sh`
+compared against `origin/arc-chain`, arc-chain gained four commits touching `ArgusV4Portal.sol` for
+the creator's dev buy, and the gate's verdict changed underneath a branch that had not moved. A
+transcript whose truth depends on the day it was taken is not evidence, and no replacement transcript
+is printed here in its place.
+
+**The gate has been repaired rather than re-run.** `FROZEN_BASE` now defaults to a pinned commit and
+the script prints the two short hashes it actually compared, so the verdict is a property of the
+branch instead of a property of the calendar. Advance the pin deliberately, or pass `FROZEN_BASE=`
+to compare against something else; either way the transcript says which.
+
+What this branch does claim about the seam is a **source-hash** statement, which no baseline drift
+can invalidate, and the independent verification reproduced all four of these:
+
 ```
-== TEN FROZEN CONTRACTS: vs origin/arc-chain ==   10/10 identical
-IDENTICAL  ArgusV4TaxHook vs df5ddbb (audited)    ba747ce3ff55c0eeec5b9641
-IDENTICAL  ArgusV4TaxHook vs 7dbed1b (pre-rework) ba747ce3ff55c0eeec5b9641
-CONTROL FIRES: perturbed ArgusFeeLocker  4108fb3b7846 != eed954b52027
-CONTROL FIRES: perturbed ArgusV4TaxHook  0d318dd1b921 != ba747ce3ff55
+f3969f8 -> 76804be
+IDENTICAL   ArgusV4HookedPortal      8b028785cdb513c3f306941a
+IDENTICAL   ArgusV4HookedLocker      6bd10bceee368c80139449fb
+IDENTICAL   ArgusV4TaxHook           246bc14bcebcd57405e50fb1   (= df5ddbb = 7dbed1b)
+*** MOVED   ArgusV4HookedSplitter    8295e817c2fd4e1d8a2dc356 -> 057e3f67ae19afed1721a115
 ```
 
-**`ArgusV4TaxHook` is untouched. `ArgusV4HookedPortal` is untouched.**
+**`ArgusV4TaxHook` is untouched. `ArgusV4HookedPortal` is untouched. `ArgusV4HookedSplitter.sol` is
+the only contract this round changed.** On integration the splitter's source hash moves once more,
+because two of its comment blocks were corrected — the stale header above `_deliverPrincipal` and the
+sell-leg justification in `_capPlan`, both below. **No executable line changed**, and `forge build`
+was clean on both sides of the correction.
 
 ---
 
@@ -337,20 +414,33 @@ build artifacts** — were removed from the index and `contracts-ark/out-*/` and
 `contracts-ark/cache-*/` added to `.gitignore`. They are outputs of the mutation harness, regenerated
 on every run.
 
+**They were committed by this round's own `8ce2e91` and removed again by its `650def8`, and the
+`.gitignore` comment saying an earlier round left them is corrected.** Net effect on the branch is
+zero — `git diff --diff-filter=D f3969f8 76804be` returns nothing — which is worth saying plainly,
+because "261 artifacts removed" reads as a cleanup of somebody else's mess and it was not.
+
 ---
 
 ## 8. WHAT I DID NOT DO, AND WHY
 
-- 🔴 **F-6 / A-7 at −50 ticks. DEFERRED, NOT INVESTIGATED.** Both prior rounds probed at −400 ticks,
-  where the uncapped swap reads exactly 0; the audit reports 43.7 USDC swapping **uncapped** at −50.
-  `_refuse` changes what happens once the refusal fires, and it does **not** change where the refusal
-  fires. This round did not measure at −50 and makes no claim about it. **It is the first thing a
-  successor round should take.**
+- ✅ **F-6 / A-7 at −50 ticks. DEFERRED HERE, AND SINCE CLOSED BY THE INDEPENDENT VERIFICATION.**
+  This round did not measure at −50 and made no claim about it, reasoning only that `_refuse` changes
+  what happens once the refusal fires and not where it fires. That reasoning was correct, and it has
+  now been replaced by a measurement: `test/fork/VerifyF6Sweep.t.sol` sweeps −50, −100, −200, −300,
+  −390 and −400 and finds in-range liquidity is `0` at every one of them on both trees, so
+  `_capPlan`'s first refusal fires before the depth branch is ever reached. **The misallocation on
+  `f3969f8` was offset-INDEPENDENT and so is its closure**, which is broader than this round claimed.
+  The instrument carries a positive control on `d9ebb4f`, where it reproduces the audit's A-7 table to
+  the digit, so its absence on both rework trees is a finding rather than a blind spot. **This item is
+  no longer the first thing a successor round should take.**
 - **F-2's residual.** §4.3, in full, with the numbers to decide on.
 - **F-3.** Untouched. Rework 2 §4 remains the client decision. The immutable anchor tightens the
   buy-side leg of it and does not close it.
 - **The token-in leg's cap denominator** is still spot-anchored, with the residual bounded by
-  `sqrtP_spot / sqrtStart` and self-limited by the refusal. §4.2.
+  `sqrtP_spot / sqrtStart` and self-limited by the refusal. §4.2. **Two immutable alternatives exist
+  and are now named and priced there** — `depth0` at `sqrtLowerX96`, and the audit's §13
+  supply-denominated cap — and both are rejected for being looser than spot by a ratio that grows as
+  the launch succeeds. This item is a decision, not an unexamined gap.
 - **One pool, one pin, one fee tier.** Everything is Arc 5042 at 19,370,000.
 
 ### Caveats that apply to every figure above

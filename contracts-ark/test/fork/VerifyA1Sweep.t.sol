@@ -118,6 +118,22 @@ contract VerifyA1SweepTest is HookedLineBase {
 
     function _row(uint16[4] memory alloc, uint16 tax) private returns (bool twoFwd, bool hadHarvest) {
         uint256 snap = vm.snapshotState();
+        // 🔴 A ROW THAT SELLS A `dividendBps` MUST WIRE A TRACKER, because the
+        //    Portal now REFUSES the launch that does not. F-10: a launch at
+        //    `dividendBps != 0` against `rewardTracker() == address(0)` reverts
+        //    `InvalidConfig()`, so that the permanent {FeeConfigured} event
+        //    cannot advertise a share to holders that reaches nobody. This
+        //    sweep was written against a tree without that guard and its
+        //    four-way row `[2500,2500,2500,2500]` was stranded by it.
+        //
+        //    Setting the mode is the fix rather than dropping the dividend from
+        //    the row, because the row exists to put a FOURTH live bucket in the
+        //    allocation - a row with the dividend zeroed would duplicate one of
+        //    the other seven and measure the axis one point less widely. The
+        //    guard is untouched: this row now satisfies it instead of evading
+        //    it. `vm.revertToState` below puts the registry back, so every
+        //    other row still launches under `RewardMode.NONE` as before.
+        _setMode(alloc[2] == 0 ? RewardMode.NONE : RewardMode.QUOTE, 0);
         Launched memory L = _launchWith(tax, alloc, true);
         _prime(L);
         _tradeBothWays(L);

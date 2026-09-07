@@ -1112,19 +1112,32 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         //        the position's own liquidity, and of nothing the attacker
         //        touches.
         //
-        //      - TOKEN IN (the crank SELLS). Its conservative anchor is the
-        //        EXTREME tick, where this denominator prices at ZERO - measured
-        //        `depth0 at tickUpper = 0` against 8.93e26 at spot. Anchoring
-        //        there would cap every sale at nothing, for ever, on a contract
-        //        with no owner. So SPOT IS KEPT, and the residual is disclosed
-        //        rather than papered over: it is bounded by
-        //        `sqrtP_spot / sqrtStart`, and a front-run large enough to
-        //        realise it pushes the price out of the range entirely, where
-        //        the refusal below fires instead. `test_N1` measured 1.057x at
-        //        16x and a REFUSAL at 64x.
+        //      - TOKEN IN (the crank SELLS). SPOT IS KEPT HERE, AND THAT IS A
+        //        CHOICE RATHER THAN A CONSTRAINT. Its CONSERVATIVE anchor is
+        //        the extreme tick, where this denominator prices at ZERO -
+        //        measured `depth0 at tickUpper = 0` against 8.93e26 at spot -
+        //        so that end is unusable. But it is not the only immutable end.
+        //        `depth0 = L*Q96/sqrtP` is MAXIMISED at the lowest in-range
+        //        price, so `depth0(L, sqrtLowerX96)` is equally immutable,
+        //        measures 1.119x spot on the launch fixture rather than zero,
+        //        and is exactly the ceiling an attacker can already reach,
+        //        because pushing spot below `tickLower` leaves the range and
+        //        the refusal below fires. The audit's supply-denominated cap is
+        //        a second such candidate.
         //
-        //    An anchor that is vacuous is not a safer anchor. It is a different
-        //    defect, and this is the file that must not acquire one.
+        //        BOTH ARE REJECTED FOR THE SAME MEASURED REASON: they are
+        //        LOOSER than spot, by `sqrtP_spot / sqrtStart`, and that ratio
+        //        grows without limit as a launch succeeds - a price up 100x
+        //        would carry a permanently 10x-oversized sell-side cap, for
+        //        ever, on a contract with no owner. The buy-side anchor is
+        //        TIGHTER than spot (0.893x) and that is why it is taken and
+        //        this one is not.
+        //
+        //        The residual on this leg is therefore disclosed rather than
+        //        papered over: it is bounded by `sqrtP_spot / sqrtStart`, and a
+        //        front-run large enough to realise it pushes the price out of
+        //        the range entirely, where the refusal below fires instead.
+        //        `test_N1` measured 1.057x at 16x and a REFUSAL at 64x.
         uint256 depth;
         if (selling) {
             depth = inputIsCurrency0
@@ -1461,20 +1474,11 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      and revoked immediately after, so there is no standing spend
     ///      authority on a contract with no owner.
     ///
-    ///      🔴 THE RESIDUE IS MEASURED, NOT REPORTED. C-2 - a delta is an
-    ///      instruction, only a balance is a receipt - is the rule this repo
-    ///      enforces on the swap output and on the harvest, and
-    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-8 is that it was not enforced
-    ///      here: the locker's RETURNED `residue*` was parked as though it were
-    ///      money in hand. If the locker's forward-back ever failed, this
-    ///      contract would park - and account for - funds it does not hold, and
-    ///      `accounted > balance` is the one state that bricks {distribute} on
-    ///      its first line with no owner to unstick it.
-    ///
-    ///      What is parked is now `balanceAfter - balanceBefore` on each leg,
-    ///      bounded above by what was offered. The locker's report is used for
-    ///      nothing but the {PrincipalDelivered} event's `liquidityAdded`, which
-    ///      is a v4 quantity this contract cannot measure for itself.
+    ///      WHERE THE RESIDUE COMES FROM, AND WHAT BOUNDS IT, is documented at
+    ///      the call site below, in the block marked A-1. It is worth reading
+    ///      before this function is changed: the number is taken from the
+    ///      locker's report rather than from a balance delta, and the reason is
+    ///      that a balance delta cannot tell the locker's two forwards apart.
     function _deliverPrincipal(uint256 quote6, uint256 token18, uint160 sqrtPriceX96) private {
         if (quote6 == 0 && token18 == 0) return;
 
