@@ -19,7 +19,10 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {describe, it} from "node:test";
+import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
@@ -738,37 +741,163 @@ describe("silent failure - the discovery layer", () => {
  * §10.5's proposed funding fix works in QUOTE and DESTROYS THE MONEY in IN_KIND.
  * Both contracts are frozen, so the keeper's only available move is to see the
  * trap and refuse to spring it.
+ *
+ * 🔴 THE MOCK BELOW IS DERIVED FROM THE COMPILED ARTIFACT, NOT WRITTEN BY HAND,
+ * AND THAT IS THE POINT OF THIS BLOCK.
+ *
+ * These tests were green for the whole life of the defect they exist to catch.
+ * The probe sent `rewardMode()`; `ArgusV4RewardTracker` has no such function.
+ * The tests passed anyway because the hand-written fake answered `rewardMode()`
+ * on the creator address - so the suite exercised the refusal against a contract
+ * that does not exist, while a real tracker fell through the branch that does
+ * NOT refuse. A mock that answers a selector its subject does not have is not a
+ * weak test; it is a false witness, and it vouched for a dead instrument through
+ * one prover, one mutation and one review.
+ *
+ * So `answerableByRealTracker` reads `out/ArgusV4RewardTracker.sol/…json` and
+ * lets the fake answer ONLY the selectors the real contract answers. Everything
+ * else REVERTS, which is what the real contract does: its ABI carries exactly
+ * one `constructor` and one `receive` and NO `fallback`, so an unknown selector
+ * has nowhere to land.
  */
 describe("the IN_KIND stranding trap", () => {
   const LOCKER = "0x1cc0000000000000000000000000000000000001";
   const TRACKER = "0x4444444444444444444444444444444444444444";
   const EOA = "0xeeee000000000000000000000000000000000001";
+  const PLAIN = "0xc0de000000000000000000000000000000000001";
+  const HALF = "0xbabe000000000000000000000000000000000001";
 
-  const routeChain = (creator, mode, code = "0x60006000") => (method, params) => {
-    if (method === "eth_getCode") return {result: params[0].toLowerCase() === creator.toLowerCase() ? code : "0x"};
-    const to = (params?.[0]?.to ?? "").toLowerCase();
-    const data = params?.[0]?.data ?? "";
-    if (to === LOCKER && data.startsWith(SEL.creator)) return {result: ret(aWord(creator))};
-    if (to === LOCKER && data.startsWith(SEL.claimableNative18)) return {result: ret(w(7n * 10n ** 18n))};
-    if (to === creator.toLowerCase() && data.startsWith(SEL.rewardMode)) return {result: ret(w(mode))};
-    if (to === creator.toLowerCase() && data.startsWith(SEL.payoutAsset)) return {result: ret(aWord(TRACKER))};
-    return {result: "0x"};
+  // `fileURLToPath`, never `.pathname`: this tree lives under a directory with a
+  // space in its name and `.pathname` percent-encodes it into an ENOENT.
+  const ART = path.join(
+    path.dirname(path.dirname(fileURLToPath(import.meta.url))),
+    "..",
+    "out",
+    "ArgusV4RewardTracker.sol",
+    "ArgusV4RewardTracker.json"
+  );
+
+  /** A HARD REQUIREMENT, NOT A SKIP. A skip here is how this defect survived:
+   *  the question "does the mock resemble the contract" has to be answered, and
+   *  a suite that answers it with "could not check" while printing green is the
+   *  same dead instrument in a new costume. `make build` writes this file. */
+  function trackerAbi() {
+    if (!fs.existsSync(ART)) {
+      assert.fail(
+        `the compiled tracker artifact is missing (${ART}).\n` +
+          `These tests derive their fake from the REAL contract's ABI and will not ` +
+          `fall back to a hand-written selector list. Run \`make build\` (or \`forge build\`) first.`
+      );
+    }
+    return JSON.parse(fs.readFileSync(ART, "utf8")).abi;
+  }
+
+  /** Canonical Solidity signature for one ABI entry, tuples included. */
+  const canon = (i) =>
+    i.type === "tuple" || i.type.startsWith("tuple")
+      ? `(${(i.components ?? []).map(canon).join(",")})${i.type.slice(5)}`
+      : i.type;
+
+  /** Every selector the REAL `ArgusV4RewardTracker` answers. */
+  function answerableByRealTracker() {
+    return new Set(
+      trackerAbi()
+        .filter((e) => e.type === "function")
+        .map((e) => sig4(`${e.name}(${(e.inputs ?? []).map(canon).join(",")})`))
+    );
+  }
+
+  const REVERT = {error: {code: 3, message: "execution reverted", data: "0x"}};
+
+  /**
+   * The chain under test. `creator` is the locker's creator slot; `shape` says
+   * what sort of thing sits there.
+   *
+   *   "tracker" - answers exactly what the real tracker answers, and reverts on
+   *               everything else, INCLUDING `rewardMode()`
+   *   "plain"   - a contract that is not a tracker: reverts on both getters
+   *   "half"    - answers `mode()` and nothing else. The two-sidedness control:
+   *               refusing this one would brick a healthy launch
+   *   "eoa"     - no code at all
+   */
+  const routeChain = (creator, mode, shape) => {
+    const answerable = shape === "tracker" ? answerableByRealTracker() : null;
+    return (method, params) => {
+      if (method === "eth_getCode") {
+        const hit = params[0].toLowerCase() === creator.toLowerCase();
+        return {result: hit && shape !== "eoa" ? "0x60006000" : "0x"};
+      }
+      const to = (params?.[0]?.to ?? "").toLowerCase();
+      const data = params?.[0]?.data ?? "";
+      if (to === LOCKER && data.startsWith(SEL.creator)) return {result: ret(aWord(creator))};
+      if (to === LOCKER && data.startsWith(SEL.claimableNative18)) return {result: ret(w(7n * 10n ** 18n))};
+      if (to === creator.toLowerCase()) {
+        const sel = data.slice(0, 10);
+        if (shape === "tracker") {
+          // 🔴 The whole fix, expressed as a fake: a selector the real contract
+          // does not have is a REVERT, not an answer.
+          if (!answerable.has(sel)) return REVERT;
+          if (sel === SEL.trackerMode) return {result: ret(w(mode))};
+          if (sel === SEL.payoutAsset) return {result: ret(aWord(TRACKER))};
+          return {result: ret(w(0))};
+        }
+        if (shape === "half") return sel === SEL.trackerMode ? {result: ret(w(mode))} : REVERT;
+        return REVERT; // "plain"
+      }
+      return {result: "0x"};
+    };
   };
 
-  /** KILLED BY: `M21-in-kind-creator-does-not-strand`. */
+  // --- the mock's own honesty, checked against the artifact -----------------
+
+  /**
+   * THE CONTROL THAT WOULD HAVE CAUGHT THE DEFECT, AND THE ONE THIS BLOCK
+   * LACKED. It asserts the shape of the real contract rather than of the fake:
+   * the tracker answers `mode()` and `payoutAsset()` and does NOT answer
+   * `rewardMode()`. If the tracker ever grows a `rewardMode()`, this fails and
+   * says so instead of the probe quietly starting to work for a new reason.
+   */
+  it("probes a getter the real tracker actually has", () => {
+    const abi = trackerAbi();
+    const fns = new Set(abi.filter((e) => e.type === "function").map((e) => e.name));
+
+    assert.ok(fns.has("mode"), "ArgusV4RewardTracker must declare mode()");
+    assert.ok(fns.has("payoutAsset"), "ArgusV4RewardTracker must declare payoutAsset()");
+    assert.ok(!fns.has("rewardMode"), "the tracker has grown a rewardMode(); this probe's premise has changed");
+
+    const answerable = answerableByRealTracker();
+    assert.ok(answerable.has(SEL.trackerMode), "the probe must send a selector the tracker answers");
+    assert.ok(!answerable.has(SEL.rewardMode), "rewardMode() is the TOKEN's getter and the tracker cannot answer it");
+    assert.notEqual(SEL.trackerMode, SEL.rewardMode, "two different getters, two different selectors");
+
+    // And the reason an unanswerable selector is a REVERT rather than empty
+    // success, which is what makes the fake above faithful.
+    assert.ok(
+      !abi.some((e) => e.type === "fallback"),
+      "the tracker has gained a fallback(); an unknown selector no longer reverts and this fake is now wrong"
+    );
+  });
+
+  // --- the refusal, and every control that keeps it honest ------------------
+
+  /** KILLED BY: `M21-in-kind-creator-does-not-strand`, `M26-probe-the-tokens-getter`. */
   it("sees an IN_KIND reward tracker sitting in a locker's creator slot", async () => {
-    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 2)), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 2, "tracker")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
     assert.equal(r.strands, true, "an IN_KIND tracker as creator MUST be flagged as stranding");
     assert.equal(r.ok, false, "and it must be a problem, so the run exits non-zero");
     assert.equal(r.route, "tracker-in-kind");
+    // The refusal has to NAME the reason. An operator reading `strands: true`
+    // with no sentence beside it cannot make the call §9.6 leaves to them.
+    assert.match(r.why, /IN_KIND REWARD TRACKER/);
     assert.match(r.why, /NOTHING CAN EVER CLAIM IT/);
+    assert.match(r.why, /will NOT crank collect\(\)/);
     assert.equal(r.parkedNative18, 7n * 10n ** 18n, "the amount already stranded must be reported, not just the risk");
   });
 
   /** THE POSITIVE CONTROL. A QUOTE tracker in the same slot is the fix WORKING,
    *  and must not be refused - otherwise the guard has only learned to say no. */
   it("does NOT refuse a QUOTE tracker in the same slot", async () => {
-    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 1)), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 1, "tracker")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
     assert.equal(r.strands, false);
     assert.equal(r.ok, true);
     assert.equal(r.route, "tracker-quote");
@@ -776,10 +905,37 @@ describe("the IN_KIND stranding trap", () => {
 
   /** THE SECOND CONTROL. The common case - an EOA creator - must be cheap and silent. */
   it("calls an ordinary EOA creator an ordinary EOA creator", async () => {
-    const r = await inspectCreatorRoute(fakeRpc(routeChain(EOA, 0, "0x")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(EOA, 0, "eoa")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
     assert.equal(r.route, "eoa");
     assert.equal(r.strands, false);
     assert.equal(r.ok, true);
+  });
+
+  /**
+   * THE THIRD CONTROL, AND THE ONE THE OLD BLOCK DID NOT HAVE. A healthy
+   * creator that is a CONTRACT - a multisig, a treasury, a splitter - must be
+   * cranked, not refused. Without this, "refuses an IN_KIND tracker" is equally
+   * consistent with "refuses anything with code", which would stop the keeper
+   * on every contract-held launch on the pad.
+   */
+  it("does NOT refuse an ordinary contract creator", async () => {
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(PLAIN, 0, "plain")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    assert.equal(r.route, "contract");
+    assert.equal(r.strands, false);
+    assert.equal(r.ok, true, "a contract creator that is not a tracker must not stop the crank");
+    assert.match(r.why, /is not a reward tracker/);
+    assert.match(r.why, /mode\(\) does not answer/);
+  });
+
+  /** THE FOURTH CONTROL: two-sidedness, which is 151 bytes of the Solidity gate
+   *  §6.3 priced and is free here. A contract answering ONLY `mode()` is not a
+   *  tracker, and refusing it would brick a legitimate launch. */
+  it("does NOT refuse a contract that answers only one of the two getters", async () => {
+    const r = await inspectCreatorRoute(fakeRpc(routeChain(HALF, 2, "half")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    assert.equal(r.route, "contract", "a half-answering contract is not a tracker");
+    assert.equal(r.strands, false);
+    assert.equal(r.ok, true);
+    assert.match(r.why, /payoutAsset\(\) does not answer/);
   });
 
   /** The refusal must reach the DECISION, not merely the report. */
@@ -809,6 +965,25 @@ describe("the IN_KIND stranding trap", () => {
     const allowed = await planCollect(rpc2, launch, {...ctx, creatorRoute: {strands: false, route: "eoa", why: "eoa"}});
     assert.equal(allowed.ok, true);
     assert.equal(allowed.act, true, "the identical harvest on a safe route must still crank");
+  });
+
+  /**
+   * THE END-TO-END STATEMENT, and the one sentence the old block could not say:
+   * drive the WHOLE probe against a fake that answers exactly what the real
+   * tracker answers, and show the two verdicts differ ONLY by the mode. Same
+   * transport, same shape, same everything - `mode()` returns 2 in one and 1 in
+   * the other. If the probe ever again sends a selector the tracker lacks, BOTH
+   * fall to "contract" and this fails.
+   */
+  it("separates IN_KIND from QUOTE on a fake that answers only what the real tracker answers", async () => {
+    const inKind = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 2, "tracker")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    const quote = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 1, "tracker")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+
+    assert.equal(inKind.creatorIsRewardTracker, true, "the probe did not recognise a real-shaped tracker at all");
+    assert.equal(quote.creatorIsRewardTracker, true);
+    assert.equal(inKind.creatorRewardMode, 2);
+    assert.equal(quote.creatorRewardMode, 1);
+    assert.notEqual(inKind.strands, quote.strands, "the verdict must turn on the mode and on nothing else");
   });
 });
 

@@ -232,7 +232,23 @@ export const SEL = {
 
   // --- v4 token / tracker
   rewardTracker: sig4("rewardTracker()"),
+  // 🔴 THESE TWO ARE NOT THE SAME GETTER AND THEY LIVE ON DIFFERENT CONTRACTS.
+  // The reward MODE is declared twice in this system, under two names:
+  //
+  //   ArgusV4LaunchToken.sol:183    `RewardMode public rewardMode;`  -> rewardMode() 0x978c51a5
+  //   ArgusV4RewardTracker.sol:211  `RewardMode public mode;`        -> mode()       0x295a5212
+  //
+  // So `rewardMode()` answers ON THE TOKEN and NOWHERE ELSE, and `mode()` answers
+  // ON THE TRACKER and nowhere else - read off the compiled ABIs, not from memory:
+  // the tracker's 35 functions include `mode` and `payoutAsset` and do NOT include
+  // `rewardMode`; the token's 20 include `rewardMode` and do NOT include either
+  // other name. Sending the wrong one is not a soft miss: the tracker has a
+  // `receive()` and NO `fallback()` (its ABI carries exactly `constructor` and
+  // `receive`), so an unknown selector REVERTS, and a probe that treats a revert
+  // as "not a tracker" silently answers no about every real tracker there is.
+  // That is exactly what `inspectCreatorRoute` did until 2026-09-06.
   rewardMode: sig4("rewardMode()"),
+  trackerMode: sig4("mode()"),
   distribute: sig4("distribute(address[])"),
   withdrawableOf: sig4("withdrawableOf(address)"),
   withdrawFor: sig4("withdrawFor(address)"),
