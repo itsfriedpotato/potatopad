@@ -189,6 +189,33 @@ prove:
 anchors:
 	node tools/hooked-line/prove-mutant-anchors.mjs
 
+# THE KEEPER, AND WHY IT IS IN `verify` RATHER THAN BESIDE IT.
+#
+# `test` is `forge test`, so until 2026-09-07 the entire keeper was outside the
+# gate: 56 tests and two provers that nobody's `make verify` ever ran.
+#
+# 🔴 THAT IS BACKWARDS, AND MEASURABLY SO. The keeper is the ONE component in
+# this program where the test-double defect class actually happened. Its section
+# 9 refusal probed `rewardMode()` on a tracker that exposes `mode()`; the probe
+# reverted, the keeper took the branch that does NOT refuse, and four tests, one
+# mutant and one human review all passed - every one of them against a
+# hand-written fake answering a selector the real contract does not have. A
+# census of 206 Solidity doubles on the mainline and 219 on the hooked line
+# found ZERO such divergences, because a Solidity double reaches production
+# through a declared interface and that interface constrains the real contract
+# too. The keeper is JavaScript with no compiler in between. There is no
+# interface to be wrong.
+#
+# So the component with the weakest structural guarantee was the one with no
+# tests in the gate. `prove-rpc-fakes.mjs` is what replaced the missing compiler:
+# every answered selector must exist on the compiled artifact and every declared
+# revert must not. `prove-guards.mjs` addresses tests by NAME, which is what
+# makes it the proof that a refactor did not quietly change what they mean.
+keeper:
+	node tools/keeper/keeper.test.mjs
+	node tools/keeper/prove-rpc-fakes.mjs
+	node tools/keeper/prove-guards.mjs
+
 # What a reviewer should run. NOTE: this repo has NO CI RUNNER - there is not a
 # single workflow file outside vendored lib/ - so nothing runs this
 # automatically. "It runs in CI" means "it runs here, when someone types it".
@@ -196,7 +223,9 @@ anchors:
 # `anchors` is FIRST and that is deliberate. It is the cheapest thing here by
 # three orders of magnitude, and a rotted anchor makes every mutation result
 # downstream of it a smaller number that still reads as a pass.
-verify: anchors census test
+# `keeper` sits between `census` and `test` because it needs neither forge nor a
+# fork, so it fails in seconds rather than after the suite.
+verify: anchors census keeper test
 
 fmt:
 	forge fmt
