@@ -494,10 +494,12 @@ run fails identically:
 ```
 
 `forge test` runs suites in parallel and each one calls `createSelectFork`, so a full fork run is a
-burst. After a day of repeated full runs plus five mutation passes this branch hit the limit, and
-**neither a ten-minute backoff nor `--threads 4` cleared it**; the documented alternate
-(`arc-mainnet-rpc.baracat.meme`) answered **502**. A `curl` to the endpoint succeeds while `forge`
-still fails, so a hand probe is not a valid readiness check for a fork run.
+burst. After a day of repeated full runs plus five mutation passes this branch hit the limit. A
+ten-minute backoff did not clear it and neither did `--threads 4`; the documented alternate
+(`arc-mainnet-rpc.baracat.meme`) answered **502**. **A fifteen-minute backoff with `--threads 2`
+did**, and the suite then ran clean: `496 tests passed, 0 failed`, exit 0, in 154s. A `curl` to the
+endpoint succeeds while `forge` still fails, so a hand probe is not a valid readiness check for a
+fork run — the only readiness check is the run.
 
 **This is what made the mutation harness look non-deterministic.** Run 4 reported `MH9` and `MR10`
 weak; run 5, on identical code, reported **41/41**. Both of run 4's reports said the *mustPass* test
@@ -510,11 +512,15 @@ Two things follow, and they are for whoever reviews this next:
 - **A red from a fork run must be read before it is believed.** A `createSelectFork` failure is an
   endpoint verdict, not a code verdict. A green cannot be manufactured this way, so greens are safe.
 - **Every number in this document was measured on a run that completed.** The full fork suite reached
-  **496/496 on three separate runs**, `41/41` on run 5 with a clean restore, the audit's 19 green on
-  their own, and `make verify` exit 0. The suite could not be re-run a fourth time at the end of the
-  session because of the throttle above, and that is a limit of the endpoint on this machine today —
-  **not an unreproduced result.** §12 of the audit says an archive RPC is the standing gap on this
-  line; this is the same gap wearing a different hat.
+  **496/496 on four separate runs** — the fourth after waiting the throttle out, which is what
+  settled that the 429s were the endpoint and not the branch — plus `41/41` on mutation run 5 with a
+  clean restore, the audit's 19 green on their own, and `make verify` exit 0.
+
+  ⚠️ I wrote the previous sentence once saying the suite "could not be re-run a fourth time". That
+  was true when written and false twenty minutes later, and it is corrected rather than quietly
+  deleted: **"I could not reproduce it" is a statement with a shelf life, and it belongs in a report
+  only with the backoff already spent.** §12 of the audit names an archive RPC as the standing gap on
+  this line; this is the same gap wearing a different hat.
 
 ---
 
