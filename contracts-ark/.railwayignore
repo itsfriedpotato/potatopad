@@ -13,6 +13,11 @@
 tools/.cache/
 .watch-state.json
 *.cursor.json
+tools/keeper/state.json
+# The sweeper's launch list. Also gitignored, and restated here for the same
+# reason the keys above are: its absence from the image is what makes starting
+# the wrong one of this image's two programs loud instead of silent.
+tools/watch.config.json
 
 # Not part of the keeper runtime. Excluded to keep the upload small and the
 # image surface narrow, not for secrecy.

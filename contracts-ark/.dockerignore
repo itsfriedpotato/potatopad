@@ -12,6 +12,16 @@
 tools/.cache/
 .watch-state.json
 *.cursor.json
+# The fee keeper's cache. Gitignored, but .dockerignore does not read .gitignore
+# and `COPY tools/` would otherwise bake one developer's block cursors, holder
+# candidate sets and skip ledger into the image for everyone.
+tools/keeper/state.json
+# 🔴 THE SWEEPER'S LAUNCH LIST, AND IT IS NOT HERE FOR TIDINESS. This image holds
+# two programs, and the sweeper's refusal to boot without this file is what makes
+# "started the wrong one" loud instead of silent. A developer with a local copy
+# would bake it in and quietly remove that property from every image built on
+# their machine. Pass it as KEEPER_CONFIG_JSON instead.
+tools/watch.config.json
 
 # Everything the keeper does not run.
 src/

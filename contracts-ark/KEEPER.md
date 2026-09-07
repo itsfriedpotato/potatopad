@@ -11,6 +11,11 @@ between them the later one is used and the movement is stated.
 This file is written so it works whether the client runs the keeper or we do.
 Where the two differ, both are stated.
 
+🔴 **This file is what the keeper does. `FEE_KEEPER_HOSTING.md` is where it
+runs**: the scheduler, the container, the volume, the deploy-day seed step, and
+the fact that two different programs in this repository are called "the keeper"
+while the shared image's default command is the other one.
+
 ---
 
 ## 0. THE ONE PARAGRAPH TO READ FIRST
@@ -105,6 +110,21 @@ and redacting the private key while logging the RPC key redacts nothing.
 | `--max-idle SECONDS` | `21600` (6h) | crank an idle locker even under that threshold, provided the harvest still clears 2× its cost. **This is the only number in the tool that is a product decision rather than a measurement.** |
 | `--min-payout-multiple N` | `2` | pay a holder only when they are owed at least N× what paying them costs |
 | `--state FILE` | `tools/keeper/state.json` | the cache: deployer nonce high-water marks, last-collect blocks, holder candidate sets, the skip ledger |
+
+### Running it on a schedule
+
+🔴 **It is single-shot. There is no `--loop`, no `--interval` and no
+`setInterval` anywhere in it, so something outside it has to decide the cadence.**
+That is deliberate on a tool whose job is bookkeeping, and it means the keeper
+does nothing at all until it is scheduled. Fees then accrue inside the position
+indefinitely and the pad looks like one whose fee mechanism does not work.
+
+`tools/fee-keeper-entrypoint.sh` is the wrapper that schedules it, in the same
+container image as the sweeper but under a different start command. It defaults
+to one run and the keeper's own exit code, so a scheduler sees 0, 1 or 2; setting
+`FEE_KEEPER_INTERVAL` makes it loop instead for a platform that has none.
+**`FEE_KEEPER_HOSTING.md` is the runbook**, and it leads with the step that fails
+silently: the new deploy's deployer must be added to `pads.json` on the day.
 
 ---
 
@@ -205,6 +225,13 @@ budget. It prints `sized on the STRUCTURAL BOUND` when it does.
 200 is safe in practice today, because `setShare`'s work is fixed and no holder
 can inflate it. It is **observed-safe, not bound-safe**, and the difference is the
 whole of finding F-9.
+
+🔴 **THE WALLET DOES NOT REFILL ITSELF, AND THAT IS THE ASSUMPTION AN OPERATOR IS
+MOST LIKELY TO GET WRONG.** The keeper harvests fees and receives none of them:
+`collect()` sends the quote side to `treasury` and `creator`, both written once at
+`initialize` with no setter, and it takes no recipient argument. The balance
+drains monotonically and somebody has to top it up, which is what the $10 alert
+is for.
 
 Top it up from any address. There is nothing to configure — the keeper's wallet
 is an ordinary EOA.
