@@ -100,7 +100,7 @@ const portalAbi = parseAbi([
   // and `TokenCreated` carries a `bytes32 poolId` rather than an `address pool`
   // because v4 has no per-pool contract to name.
   "struct TokenMeta { string imageURI; string website; string twitter; string telegram; string description; }",
-  "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint16 buyTaxBps; uint16 sellTaxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; uint16 liquidityBps; }",
+  "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint256 bondFdvUsdc6; uint16 buyTaxBps; uint16 sellTaxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; uint16 liquidityBps; }",
   "function launch(LaunchParams p, TokenMeta meta, bytes32 salt, bytes32 hookSalt) payable returns (address token)",
   "function TOTAL_FEE_FLOOR_BPS() view returns (uint16)",
   "function treasuryBps() view returns (uint16)",
@@ -233,6 +233,28 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 /// the way from ~81% to ~76%, which is also the new ceiling on a dev buy.
 const SUPPLY = 1_000_000_000n * 10n ** 18n; // 1,000,000,000 tokens, 18dp
 const START_FDV_USDC6 = 2_500n * 10n ** 6n; // $2,500
+
+/// The bond milestone, sent with every launch on the bonded Portal.
+///
+/// 🔴 THIS FIELD IS NOT OPTIONAL AND ITS ABSENCE IS WHY LAUNCHES REVERTED.
+/// `V4HookedLaunchParams` gained `bondFdvUsdc6` between `startFdvUsdc6` and
+/// `buyTaxBps`. The struct here was missing it, so every field after the start
+/// FDV encoded one slot early - the Portal read the tax rates out of the bond
+/// valuation's slot - and `launch` reverted with a bare `execution reverted`
+/// that named nothing. A missing field in a struct ABI does not fail to
+/// encode; it encodes something else.
+///
+/// `ArgusV4HookedPortal:819` refuses `bondFdvUsdc6 <= startFdvUsdc6`, and
+/// :1244 refuses the case where both valuations snap to the SAME tick - two
+/// FDVs closer together than one spacing (about 2%) are one tick, and a
+/// milestone already met is not a milestone. 45,000 against 2,500 is 18x, so
+/// it clears both by a wide margin.
+///
+/// It matches `V4_CURVE_TARGET_USDC6` in lib/v4Curve.ts, and now the two are
+/// the SAME number for a different reason than before: that constant used to
+/// be a product figure nothing on chain knew, and this Portal records the
+/// milestone per launch and latches `bonded` on it inside the hook. The board
+/// reads the chain's `tickBond` rather than this constant.
 const BOND_FDV_USDC6 = 45_000n * 10n ** 6n; // $45,000
 
 /// Taxes on Argus are permanent. There is no expiry, so this is a constant
@@ -1164,6 +1186,7 @@ export default function CreatePage() {
         symbol: form.ticker.trim(),
         totalSupply: SUPPLY,
         startFdvUsdc6: START_FDV_USDC6,
+        bondFdvUsdc6: BOND_FDV_USDC6,
         buyTaxBps,
         sellTaxBps,
         creatorBps,
