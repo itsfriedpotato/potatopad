@@ -1529,27 +1529,34 @@ contract HookedNettingTest is HookedLineBase {
     ///           only by a contrived input.
     ///        2. WHAT IS NOT PROCESSED IS CARRIED, not lost: the crank reports it
     ///           and the next block's crank picks it up as ordinary revenue.
-    ///        3. THE BUDGET IS PER WINDOW, NOT PER CALL AND NOT PER BLOCK. A
-    ///           second crank in the SAME block finds the budget spent and does
-    ///           no further swap - which is the difference from a per-call cap,
-    ///           where a displaced price is drained by calling repeatedly - AND
-    ///           so does a crank in the NEXT block, which is the difference from
-    ///           the per-block cap this test used to pin.
+    ///        3. THE BUDGET IS MINTED BY FEE ARRIVAL AND BY NOTHING ELSE. A
+    ///           second crank in the SAME block finds it spent - the difference
+    ///           from a per-call cap - and so does a crank in the next block,
+    ///           and in the block after the window this test used to pin, and
+    ///           1,024 blocks later. It comes back when FEES DO.
     ///
-    ///      🔴 THE LAST CLAUSE INVERTED WITH THE F-2 FIX, DELIBERATELY. It read:
+    ///      🔴 THIS CLAUSE HAS NOW INVERTED TWICE, AND BOTH INVERSIONS ARE THE
+    ///      SAME FINDING GETTING CLOSER TO ITS ROOT. It originally read:
     ///
     ///          vm.roll(block.number + 1);
     ///          assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill on a new block");
     ///
-    ///      i.e. it PINNED the refill that `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-2
-    ///      showed is the defect: a budget that refills every block does not
-    ///      bound cumulative volume against one displacement, which is the only
-    ///      axis the multi-block campaign rides. The budget now refills once per
-    ///      {ArgusV4HookedSplitter-SWAP_WINDOW_BLOCKS}, and both halves of that
-    ///      are asserted below - it does NOT refill at block+1, and it DOES at
-    ///      block+8. Asserting only the second half would pass on the old
-    ///      per-block code.
-    function test_V7_theSwapCapBindsCarriesAndIsSpentPerWindowNotPerBlock() public {
+    ///      pinning the per-BLOCK refill that `AUDIT_V4_HOOKED_SPLIT_LOCKER.md`
+    ///      F-2 showed is the defect. Rework 2 replaced it with a per-WINDOW
+    ///      refill and pinned that instead:
+    ///
+    ///          (uint64 openedAt,) = sp.swapWindow();
+    ///          vm.roll(uint256(openedAt) + 8);
+    ///          assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill when the window rolled");
+    ///
+    ///      which is the same defect with a longer period: `test_M4` measured
+    ///      the attacker paying nothing at all to wait it out. REWORK 3 REMOVES
+    ///      TIME FROM THE MECHANISM, so the assertion below rolls 1,024 blocks
+    ///      - 128 of rework 2's windows - and requires the budget to be STILL
+    ///      ZERO, then requires a fee arrival to refill it. Each version is
+    ///      strictly stronger than the one before it and each would go RED on
+    ///      the contract it replaced.
+    function test_V7_theSwapCapBindsCarriesAndIsMintedByFeesNotByTime() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launchWith(500, [uint16(10_000), 0, 0, 0], true);
         _prime(L);
@@ -1590,17 +1597,24 @@ contract HookedNettingTest is HookedLineBase {
         (bool nettedNextBlock,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
         assertFalse(nettedNextBlock, "a crank one block later swapped again");
 
-        // 5 - IT REFILLS WHEN THE WINDOW ROLLS, AND THE CARRIED REVENUE IS
-        //     PROCESSED. The window is anchored on the spend in the block the
-        //     crank at the top of this test ran in, so rolling to that block
-        //     plus the window length is the first block that may swap again.
-        (uint64 openedAt,) = sp.swapWindow();
-        vm.roll(uint256(openedAt) + 8);
-        assertEq(sp.swapBudgetRemainingPpm(), 5_000, "the budget did not refill when the window rolled");
+        // 5 - AND NEITHER DOES 1,024 BLOCKS LATER. 128 of rework 2's windows
+        //     pass and the budget does not move, because no fee arrived. This
+        //     is the assertion the rework-2 contract fails.
+        vm.roll(block.number + 1024);
+        assertEq(sp.swapBudgetRemainingPpm(), 0, "the budget refilled with the passage of time");
+        vm.recordLogs();
+        sp.distribute();
+        (bool nettedLater,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
+        assertFalse(nettedLater, "a crank 1,024 blocks later swapped again");
+
+        // 6 - IT REFILLS WHEN FEES ARRIVE, AND THE CARRIED REVENUE IS THEN
+        //     PROCESSED. Trading is what mints budget, so trading is what is
+        //     done here - not `vm.roll`.
+        _tradeBothWays(L);
         vm.recordLogs();
         (uint256 q2,) = sp.distribute();
         (bool nettedNext,,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
-        assertTrue(nettedNext, "the crank after the window rolled did not net");
+        assertTrue(nettedNext, "the crank after a fee arrival did not net");
         assertGt(q2, 0, "the carried revenue was never processed");
     }
 
@@ -1824,6 +1838,20 @@ contract HookedLiquidityBucketTest is HookedLineBase {
     ///      the ratio could not tell them apart. The loop below drains the carry
     ///      first, using the crank's own `Distributed` event, and only then takes
     ///      the ratio.
+
+    /// @dev Everything sitting at the splitter that is NOT already owed to
+    ///      somebody, valued in quote units. This is the crank's own definition
+    ///      of an arrival (`balance - accounted`), read from outside.
+    function _unaccountedValue(Launched memory L, ArgusV4HookedSplitter sp)
+        internal
+        view
+        returns (uint256)
+    {
+        uint256 q = IERC20(ArgusUnits.USDC).balanceOf(L.splitter) - sp.accountedQuote6();
+        uint256 t = IERC20(L.token).balanceOf(L.splitter) - sp.accountedToken18();
+        return q + _valueOf(L, t);
+    }
+
     function _oneAllocation(uint16 liqBps) internal {
         _setMode(RewardMode.NONE, 0);
         uint16 creatorBps = 10_000 - liqBps;
@@ -1877,10 +1905,36 @@ contract HookedLiquidityBucketTest is HookedLineBase {
         // GENERATION 2: nothing has traded, so whatever arrives now came back
         // from generation 1 itself - which on this design is the netting swap's
         // own 1% pool fee, credited to the locked position and harvested here.
-        vm.roll(block.number + 8); // a fresh swap-budget window, as above
+        //
+        // 🔴 MEASURED AS WHAT THE HARVEST BROUGHT IN, NOT AS WHAT A CRANK
+        // PROCESSED, AND THAT IS AN INSTRUMENT CORRECTION - THE THIRD THIS TEST
+        // HAS MADE ON ITSELF. It read:
+        //
+        //     vm.roll(block.number + 8); // a fresh swap-budget window
+        //     ArgusV4HookedLocker(L.locker).collect();
+        //     (uint256 q2, uint256 t2) = sp.distribute();
+        //     uint256 gen2 = q2 + _valueOf(L, t2);
+        //
+        // A crank processes whatever is UNACCOUNTED, which is generation 2's
+        // arrival PLUS anything generation 1 left carried. So the numerator
+        // silently included generation-1 principal, and the ratio could not
+        // tell recursion from carry-forward - the exact confusion the header
+        // above records this test already having had once, surviving in the
+        // other half of the fraction. It went unseen because rework 2's budget
+        // refilled on a timer, so the `vm.roll(+8)` above usually drained the
+        // carry to nothing before the numerator was taken; rework 3 mints
+        // budget from fee arrival instead, nothing arrives here by
+        // construction, and the contamination became visible at once
+        // (39,144 ppm against a 10,000 ppm bar).
+        //
+        // The arrival is the honest numerator on ANY of the three designs, and
+        // it removes the swap cap from the measurement entirely rather than
+        // arranging for it not to bind.
+        // `tools/hooked-splitter/prove-q2-numerator.sh` runs this file against
+        // the rework-2 contract and shows the verdict unchanged.
+        uint256 beforeHarvest = _unaccountedValue(L, sp);
         ArgusV4HookedLocker(L.locker).collect();
-        (uint256 q2, uint256 t2) = sp.distribute();
-        uint256 gen2 = q2 + _valueOf(L, t2);
+        uint256 gen2 = _unaccountedValue(L, sp) - beforeHarvest;
 
         uint256 treasuryTook = (treasury.balance - treasuryStart) / ArgusUnits.SCALE
             + _valueOf(L, IERC20(L.token).balanceOf(treasury) - treasuryTokenStart);

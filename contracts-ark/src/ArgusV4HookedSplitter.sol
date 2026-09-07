@@ -322,64 +322,81 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      +4,674 ppm, so the choice is not a coin-flip between two adjacent
     ///      rungs.
     ///
-    ///      🔴 PER BLOCK, NOT PER CALL, AND THE DIFFERENCE IS THE WHOLE POINT.
-    ///      A per-call cap is drained by calling repeatedly inside ONE
-    ///      transaction while the price is still displaced. This budget is
-    ///      shared by every call in a block, so one displacement buys one
-    ///      capped swap. What it does NOT bound is a campaign spanning many
-    ///      blocks, and that is accepted rather than overlooked: at this cap
-    ///      each individual sandwich LOSES money, so repeating it multiplies the
-    ///      attacker's loss rather than their profit. §6 states it as a limit.
+    ///      🔴 IT IS NOW A CEILING ON ACCUMULATED CREDIT, NOT A PER-BLOCK
+    ///      ALLOWANCE, AND THE DIFFERENCE IS THE WHOLE OF F-2. A per-call cap is
+    ///      drained by calling repeatedly inside one transaction; a per-block
+    ///      cap is drained by calling once per block; a per-window cap is
+    ///      drained by waiting out the window, which costs nothing. This number
+    ///      is the most credit {SWAP_CREDIT_MULTIPLE} may ever bank, so ONE
+    ///      displacement meets at most ONE capped fill however long it is held
+    ///      and however many times `distribute()` is called - and at this cap
+    ///      that fill LOSES the attacker money. Buying a second fill means
+    ///      minting a second cap of credit, which means paying for it.
     uint256 internal constant SWAP_CAP_PPM = 5_000;
 
-    /// @notice The number of blocks {SWAP_CAP_PPM} is a budget FOR.
+    /// @notice How much netting swap ONE unit of arrived fee buys.
     ///
-    /// @dev 🔴 THIS IS THE F-2 FIX, AND THE THING IT CHANGES IS THE AXIS.
-    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-2 falsified the previous
-    ///      design's acceptance of the multi-block campaign. That acceptance
-    ///      argued each rung of a repeated sandwich loses money, which assumed
-    ///      each rung is a FULL sandwich. It is not: an attacker who HOLDS the
-    ///      displacement across blocks pays the round trip ONCE and collects the
-    ///      adverse fill K times, and `distribute()` is permissionless so they
-    ///      run the cranks themselves. Measured on this branch (`test_M3`): k=0
-    ///      loses 198 ppm of depth, k=2 breaks even at 10,123 ppm of CUMULATIVE
-    ///      victim volume, k=12 wins 1,028 ppm.
+    /// @dev 🔴 THIS IS THE F-2 FIX, AND THE THING IT CHANGES IS THE UNIT.
+    ///      `AUDIT_V4_HOOKED_SPLIT_LOCKER.md` F-2 falsified the acceptance of
+    ///      the multi-block campaign: an attacker who HOLDS a displacement pays
+    ///      the round trip ONCE and collects the adverse fill K times, and
+    ///      `distribute()` is permissionless so they run the cranks
+    ///      themselves.
     ///
-    ///      A PER-BLOCK BUDGET BOUNDS PER-BLOCK VOLUME. The attacker's axis is
-    ///      CUMULATIVE volume against ONE displacement, and a budget that
-    ///      refills every block does not bound it at all - it only decides how
-    ///      many blocks they need. Making the budget cumulative over a WINDOW
-    ///      bounds the quantity they actually ride: at most {SWAP_CAP_PPM} of
-    ///      depth may be swapped per {SWAP_WINDOW_BLOCKS}, however many cranks
-    ///      that takes and whoever calls them.
+    ///      REWORK 2 ANSWERED THAT WITH TIME - a cumulative budget over eight
+    ///      blocks - AND TIME IS THE ATTACKER'S VARIABLE, NOT OURS. Any bound
+    ///      of the form "X per period" is chosen by the attacker, because they
+    ///      choose how many periods to hold and HOLDING IS NOT BILLED. Measured
+    ///      on the shipped rework-2 contract, `test_M4`: at a gap of ONE block
+    ///      the window binds and the campaign loses 101 ppm; at a gap of 32,
+    ///      256 or 1,024 blocks it collects four full budgets and wins 194 ppm,
+    ///      byte-identical at all three. The bound was outrun by waiting, and
+    ///      waiting cost nothing.
     ///
-    ///      🔴 WHAT IT BUYS, MEASURED, AND WHAT IT DOES NOT. `test_M4` on this
-    ///      branch spaced the campaign's cranks 1, 32, 256 and 1,024 blocks
-    ///      apart and the attacker's P&L was BYTE-IDENTICAL every time - because
-    ///      a fork has no arbitrage, so a displacement bought once is still
-    ///      there a thousand blocks later. Against that attacker NO time-based
-    ///      bound helps, and this one does not either. Its value is that every
-    ///      block between two cranks is a block of arbitrage the attacker must
-    ///      out-run, and `test_M6` measures the exchange rate: the campaign is
-    ///      killed by ~43 bps of quote depth arbed per block at one crank per
-    ///      block, and by under 5 bps per block at one crank per eight. THE
-    ///      BOUND IS ON THE ATTACKER'S RATE, AND THEREFORE ON THEIR EXPOSURE,
-    ///      NOT ON THEIR TOTAL. An absolute bound needs a reference price the
-    ///      pool cannot be manipulated into - i.e. an oracle - and the hook that
-    ///      could observe one is frozen and audited. `§F-2` of
-    ///      `ARGUS_V4_HOOKED_SPLITTER_REWORK_2.md` states the residual.
+    ///      THE UNIT IS NOW FEE ACCRUAL. The budget is not a rate, it is a
+    ///      CREDIT, and it is minted only by fees ARRIVING at this contract:
     ///
-    ///      SIZED FROM THE HONEST SIDE, WITH THE MARGIN REPORTED. `test_M1`
-    ///      measures a launch under continuous two-way trading accruing a token
-    ///      leg at 197 ppm of depth PER BLOCK. Eight blocks gives the crank 625
-    ///      ppm per block of conversion capacity against that - a margin of
-    ///      3.17x - so the crank keeps up with its own revenue and the only cost
-    ///      is that distribution arrives in bursts. Sixteen would double the
-    ///      attacker's cost and halve that margin to 1.6x, which is inside the
-    ///      noise of a single accrual measurement; four would halve the benefit
-    ///      for a margin nothing needs. Eight is the largest window that keeps
-    ///      the honest margin above 3x.
-    uint256 internal constant SWAP_WINDOW_BLOCKS = 8;
+    ///          cumulative swapped <= SWAP_CREDIT_MULTIPLE x cumulative
+    ///                                escrowed + one {SWAP_CAP_PPM} allowance
+    ///
+    ///      Blocks mint nothing. Cranking mints nothing. Holding a displacement
+    ///      for a thousand blocks mints nothing. The ONLY thing that mints
+    ///      budget is value arriving at this address, and on a live pool that
+    ///      value is the position's 1% LP fee - so budget is bought with
+    ///      trading volume, which is the one thing the attacker cannot get for
+    ///      free. They may buy it directly (donate to this contract, or trade
+    ///      and pay the fee), and then they have paid for it; or they may wait
+    ///      for organic volume to mint it, and that same volume is what arbs
+    ///      their displacement away.
+    ///
+    ///      🔴 THE CEILING IS STILL {SWAP_CAP_PPM} AND THAT IS DELIBERATE.
+    ///      Credit accumulates to at most one cap, so however long a launch
+    ///      sits quiet, ONE displacement still meets at most one capped fill -
+    ///      which is the sandwich bound `HookedSandwichLadderTest` measured and
+    ///      the trough of the attacker's loss curve. Without the ceiling a
+    ///      month of quiet accrual would be one enormous fill.
+    ///
+    ///      🔴 THE MULTIPLE, AND BOTH DIRECTIONS IT CAN BE WRONG IN.
+    ///
+    ///      TOO HIGH and the attacker's cost never reaches parity: they mint
+    ///      budget cheaply and the escrow term stops binding. Measured
+    ///      (`test_N4`): buying one extra capped fill by donating costs
+    ///      {SWAP_CAP_PPM} / MULTIPLE ppm of depth and yields ~98 ppm, so
+    ///      parity sits near MULTIPLE = 51. Four is an order of magnitude
+    ///      below that.
+    ///
+    ///      TOO LOW and an honest BACKLOG never drains, permanently, on a
+    ///      contract with no owner. A crank converts at most its own arrival,
+    ///      so MULTIPLE = 1 lets each arrival pay for exactly itself and leaves
+    ///      no capacity for anything a capped crank had to carry - the backlog
+    ///      would stand forever. MULTIPLE = 4 gives every arrival three parts
+    ///      of drainage for one part of its own need, so a burst of four times
+    ///      the ceiling clears inside a handful of ordinary cranks
+    ///      (`test_N5` measures the drain).
+    ///
+    ///      A power of two, so the mint is a shift and carries no rounding of
+    ///      its own.
+    uint256 internal constant SWAP_CREDIT_MULTIPLE = 4;
 
     /// @dev A belt on top of the size cap, in ppm of `sqrtPriceX96`. The size
     ///      cap is computed from the pool's CURRENT in-range liquidity, so it
@@ -495,9 +512,33 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      unlock on a contract that can never be patched.
     bool private _unlocking;
 
-    /// @notice The netting swap's per-block budget. See {SWAP_CAP_PPM}.
-    uint64 private _swapBlock;
-    uint32 private _swapPpmUsed;
+    /// @notice The netting swap budget, in ppm of depth, UNSPENT. See
+    ///         {SWAP_CREDIT_MULTIPLE}. Seeded with one {SWAP_CAP_PPM} at
+    ///         {initialize} - the "one allowance" of the invariant - and after
+    ///         that it moves only two ways: minted by fees arriving, spent by a
+    ///         netting swap that returned.
+    uint32 private _swapCreditPpm;
+
+    /// @notice The unaccounted balance this contract held at the end of the
+    ///         last crank that swapped, per leg.
+    ///
+    /// @dev 🔴 THE MARK IS WHAT MAKES THE CREDIT NON-CIRCULAR, AND WITHOUT IT
+    ///      THE WHOLE CONSTRUCTION IS VACUOUS. An "arrival" is
+    ///      `balance - accounted`, so a leg CARRIED by a capped crank looks
+    ///      exactly like a fresh fee next crank. Minting from the raw arrival
+    ///      would therefore let the attacker mint budget by cranking - the pot
+    ///      they are draining would pay for its own draining - and the bound
+    ///      would be weaker than the per-block cap it replaced. Minting from
+    ///      `arrival - mark` mints from genuinely NEW value and nothing else.
+    ///
+    ///      IT IS ADVANCED ONLY BY A CRANK THAT SWAPPED, and that direction is
+    ///      chosen rather than incidental. A stale-high mark UNDER-credits (the
+    ///      subtraction saturates at zero); a stale-low mark would
+    ///      OVER-credit. So a failed netting, and an F-6 refusal, both leave
+    ///      the mark alone - their arrival is still owed its credit and will
+    ///      mint when a crank finally converts it.
+    uint256 private _escrowMarkQuote6;
+    uint256 private _escrowMarkToken18;
 
     // --------------------------------------------------------------- events --
 
@@ -634,6 +675,14 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         dividendBps = cfg.allocation[2];
         liquidityBps = cfg.allocation[3];
 
+        // THE "ONE ALLOWANCE" OF THE F-2 INVARIANT. A launch has escrowed
+        // nothing yet, so without this the first crank could convert only what
+        // its own first arrival minted. One cap is the same quantity a single
+        // displacement may ever meet, so seeding it costs the bound nothing
+        // and it is what keeps `swapBudgetRemainingPpm()` honest on a fresh
+        // splitter.
+        _swapCreditPpm = uint32(SWAP_CAP_PPM);
+
         // A TRACKER READ MUST NOT BE ABLE TO FAIL A LAUNCH, and the reasoning is
         // {ArgusV4LaunchToken-_wireRewards}'s verbatim: losing rewards is
         // recoverable by launching again, a launch that reverts after the Portal
@@ -709,6 +758,19 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         ///      a local: `_net` is at the 0.8.24 stack limit and `via_ir` is off
         ///      repo-wide.
         uint32 swapPpm;
+        /// @dev The credit {_capPlan} found this crank's NEW arrivals mint, in
+        ///      ppm of depth. Computed by the planner and applied by
+        ///      {_commitCap}, for the same reason `swapPpm` is: nothing about
+        ///      the budget is written until a swap has returned.
+        uint32 mintPpm;
+        /// @dev Whether this crank CONSUMED any of what arrived. `distribute`
+        ///      re-marks the escrow only when it is true - see
+        ///      {_escrowMarkQuote6}. It is a measurement of the crank's own
+        ///      outcome rather than of which branch it took, which is what
+        ///      makes the three non-processing outcomes - a failed netting, an
+        ///      F-6 refusal, and a crank with no budget - all leave the mark
+        ///      alone without any of them being named here.
+        bool processed;
     }
 
     /// @notice Split and pay out everything that has arrived since the last
@@ -753,6 +815,29 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
 
         (uint256 liqQuote6, uint256 liqToken18) = _allocate(c);
         _deliverPrincipal(liqQuote6 + pq, liqToken18 + pt, c.sqrtPriceX96);
+
+        // 🔴 RE-MARK THE ESCROW, AND DO IT BY MEASURING THE BALANCE RATHER THAN
+        // BY TRUSTING THE CARRY. Everything this crank distributed is now
+        // either gone or ACCOUNTED, so what is left unaccounted is exactly what
+        // the next crank must not mint a second time. Deriving it from
+        // `c.carried*` would be a delta; this is a receipt, which is the repo's
+        // standing rule (C-2) and the only form that survives a payout path
+        // this line has not been re-read against.
+        //
+        // ONLY WHEN SOMETHING WAS PROCESSED. See {_escrowMarkQuote6} for why
+        // that direction is the safe one, and `Crank.processed` for why the
+        // condition is the crank's outcome rather than its branch.
+        if (c.processed) {
+            uint256 bq = IERC20(quoteAsset).balanceOf(address(this));
+            uint256 bt = IERC20(token).balanceOf(address(this));
+            uint256 aq = accountedQuote6;
+            uint256 at = accountedToken18;
+            // Saturating, not checked: `balance >= accounted` is an invariant
+            // (`test_E1`) and not a thing to revert a whole crank over on a
+            // contract with no owner and no pause.
+            _escrowMarkQuote6 = bq > aq ? bq - aq : 0;
+            _escrowMarkToken18 = bt > at ? bt - at : 0;
+        }
 
         return (c.quote6, c.token18);
     }
@@ -951,6 +1036,15 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         // THE TREASURY, IN KIND, ON THE ARRIVALS THIS CRANK IS DISTRIBUTING.
         _pushQuote(treasury, c.quote6 - qn);
         _pushToken(treasury, c.token18 - tn);
+
+        // 🔴 DID THIS CRANK CONSUME ANY OF WHAT ARRIVED? That, and not which
+        // branch ran, is what decides whether the escrow may be re-marked -
+        // see {_escrowMarkQuote6}. Both legs are the PROCESSED amounts by this
+        // line; the failed-netting path zeroed them and returned above, and an
+        // F-6 refusal reaches here with both at zero because {_capPlan} scaled
+        // them away. So the three outcomes that must not re-mark all report
+        // false without any of them being tested for by name.
+        c.processed = c.quote6 != 0 || c.token18 != 0;
     }
 
     /// @dev The two arrival legs less the treasury's cut.
@@ -1088,21 +1182,23 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             : ArgusV4Liquidity.depth1(c.liquidity, c.sqrtPriceX96);
         if (depth == 0) return (true, 0);
 
-        // THE BUDGET IS CUMULATIVE OVER A WINDOW, NOT PER BLOCK. The window is
-        // anchored on the FIRST spend rather than on a global grid of
-        // `block.number / W`, which is what stops an attacker straddling an
-        // epoch boundary to collect two budgets in two adjacent blocks.
-        uint256 used = block.number - _swapBlock < SWAP_WINDOW_BLOCKS ? _swapPpmUsed : 0;
-        uint256 remaining = used >= SWAP_CAP_PPM ? 0 : SWAP_CAP_PPM - used;
+        // THE BUDGET IS A CREDIT MINTED BY FEE ARRIVAL, NOT A RATE REFILLED BY
+        // TIME. `block.number` appears nowhere in this function any more, and
+        // that is the whole of the F-2 answer: the attacker chooses how long to
+        // hold and cannot choose how much fee arrives.
+        c.mintPpm = uint32(_mintablePpm(c, selling, depth));
+
+        uint256 avail = uint256(_swapCreditPpm) + c.mintPpm;
+        if (avail > SWAP_CAP_PPM) avail = SWAP_CAP_PPM;
 
         uint256 wantPpm = Math.mulDiv(amountIn, PPM, depth);
-        if (wantPpm <= remaining) {
+        if (wantPpm <= avail) {
             c.swapPpm = uint32(wantPpm);
             return (false, amountIn);
         }
 
-        c.swapPpm = uint32(remaining);
-        allowed = Math.mulDiv(depth, remaining, PPM);
+        c.swapPpm = uint32(avail);
+        allowed = Math.mulDiv(depth, avail, PPM);
         capped = true;
 
         uint256 keepQuote = Math.mulDiv(c.quote6, allowed, amountIn);
@@ -1113,20 +1209,65 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         c.token18 = keepToken;
     }
 
+
+    /// @dev What this crank's GENUINELY NEW arrivals mint, in ppm of `depth`.
+    ///
+    ///      Both legs are counted, valued in the swap's INPUT currency at spot,
+    ///      so the number is directly comparable with `wantPpm` - which is what
+    ///      makes "an arrival always mints at least its own conversion" a
+    ///      statement about arithmetic rather than a hope. The swap consumes at
+    ///      most one leg, less the treasury's cut; the mint counts both legs and
+    ///      multiplies by {SWAP_CREDIT_MULTIPLE}.
+    ///
+    ///      🔴 BOTH SIDES ARE PPM OF THE SAME `depth`, AND THAT IS WHY THIS
+    ///      CONSTRUCTION DOES NOT CARE WHETHER THE CAP'S DENOMINATOR CAN BE
+    ///      INFLATED. `mint` and `want` are each `something x PPM / depth`, so
+    ///      the RATIO between them is depth-free: a front-run that doubles the
+    ///      depth doubles the cap and halves the minted ppm by the same factor.
+    ///      `test_N1` measures exactly that - the absolute cap moves and the
+    ///      allowance does not.
+    ///
+    ///      The subtraction saturates rather than reverting. A mark above the
+    ///      current arrival is a leg that was partly paid out by a crank which
+    ///      did not swap; the right answer there is "nothing new", not a
+    ///      revert on a contract with no owner.
+    function _mintablePpm(Crank memory c, bool selling, uint256 depth)
+        private
+        view
+        returns (uint256)
+    {
+        uint256 mq = _escrowMarkQuote6;
+        uint256 mt = _escrowMarkToken18;
+        uint256 newQuote6 = c.quote6 > mq ? c.quote6 - mq : 0;
+        uint256 newToken18 = c.token18 > mt ? c.token18 - mt : 0;
+        if (newQuote6 == 0 && newToken18 == 0) return 0;
+
+        uint256 escrowedIn = selling
+            ? newToken18 + _tokenValueOf(newQuote6, c.sqrtPriceX96)
+            : newQuote6 + _quoteValueOf(newToken18, c.sqrtPriceX96);
+        if (escrowedIn == 0) return 0;
+
+        uint256 ppm = Math.mulDiv(escrowedIn, PPM, depth);
+        // Clamped BEFORE the multiply, so a colossal arrival cannot overflow
+        // its way to a small number.
+        if (ppm >= SWAP_CAP_PPM) return SWAP_CAP_PPM;
+        ppm *= SWAP_CREDIT_MULTIPLE;
+        return ppm > SWAP_CAP_PPM ? SWAP_CAP_PPM : ppm;
+    }
+
     /// @dev Spend the planned budget. Reached ONLY from {_net}, and only after
     ///      {_swap} has returned `ok` - so a swap that reverted, or that was
     ///      never attempted, costs the block nothing.
     function _commitCap(Crank memory c) private {
+        // MINT FIRST, THEN SPEND, AND CEIL BETWEEN THE TWO. Ceiling the sum
+        // rather than the stored credit is what bounds ONE displacement to one
+        // cap: an arrival larger than the ceiling mints the ceiling and no
+        // more, and the excess is carried rather than banked.
+        uint256 credit = uint256(_swapCreditPpm) + c.mintPpm;
+        if (credit > SWAP_CAP_PPM) credit = SWAP_CAP_PPM;
+
         uint32 want = c.swapPpm;
-        if (want == 0) return;
-        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) {
-            // A new window, anchored HERE - on the spend, not on a block grid.
-            _swapBlock = uint64(block.number);
-            _swapPpmUsed = want;
-            return;
-        }
-        uint32 used = _swapPpmUsed;
-        _swapPpmUsed = used >= SWAP_CAP_PPM ? uint32(SWAP_CAP_PPM) : used + want;
+        _swapCreditPpm = uint32(credit > want ? credit - want : 0);
     }
 
     /// @dev The swap itself. ONE `unlock`, one `swap`, and both legs settled.
@@ -1573,21 +1714,25 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         return keccak256(abi.encode(poolKey()));
     }
 
-    /// @notice The netting swap budget still available in THIS block, in ppm of
-    ///         depth. A keeper reads it to know whether a crank will be capped.
+    /// @notice The netting swap budget BANKED right now, in ppm of depth, not
+    ///         counting what this crank's own arrivals would mint. A keeper
+    ///         reads it to know whether a crank will be capped.
+    ///
+    /// @dev IT DOES NOT MOVE WITH `block.number` ANY MORE, AND THAT IS THE
+    ///      POINT. Reading it twice a thousand blocks apart with no crank in
+    ///      between returns the same number.
     function swapBudgetRemainingPpm() external view returns (uint256) {
-        if (block.number - _swapBlock >= SWAP_WINDOW_BLOCKS) return SWAP_CAP_PPM;
-        return _swapPpmUsed >= SWAP_CAP_PPM ? 0 : SWAP_CAP_PPM - _swapPpmUsed;
+        return _swapCreditPpm;
     }
 
-    /// @notice The block the current swap-budget window opened on, and the ppm
-    ///         of depth spent inside it. Zero and zero before the first swap.
+    /// @notice The escrow mark: the unaccounted balance left by the last crank
+    ///         that swapped, per leg. Fee arrivals above this are what mint
+    ///         swap budget.
     /// @dev Exposed so the F-2 bound is auditable from off chain without
-    ///      inferring it from two calls to {swapBudgetRemainingPpm} in different
-    ///      blocks - which cannot distinguish "the window rolled" from "nobody
-    ///      cranked".
-    function swapWindow() external view returns (uint64 openedAtBlock, uint32 ppmUsed) {
-        return (_swapBlock, _swapPpmUsed);
+    ///      inferring it from two calls to {swapBudgetRemainingPpm} - which
+    ///      cannot distinguish "nothing arrived" from "nobody cranked".
+    function escrowMark() external view returns (uint256 quoteUsdc6, uint256 tokenAmount18) {
+        return (_escrowMarkQuote6, _escrowMarkToken18);
     }
 
     // ------------------------------------------------------------- internal --
