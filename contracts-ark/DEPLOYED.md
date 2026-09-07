@@ -522,21 +522,64 @@ amend a hook in place, so each is a new set.
 | **`0x7A17Ab01`** | **creator ceiling 10%** | **live** |
 
 
-### 🔴 NOT YET DEPLOYED — the hook the BOND MILESTONE requires
+### The BOND MILESTONE line — DEPLOYED 2026-09-07
 
-The block above describes what is ON CHAIN and is not to be overwritten. This
-one describes what the next deploy will splice, and it is here so the two are
-never confused.
+Deployed at block **19,690,658**, tx `0x1cedd8c2278869819d4ccccf1253cd491043246185618f7522c1e72be04b245a`,
+from `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, 0.488 USDC of gas across
+seven transactions. The block above describes the OLDER line and is not to be
+overwritten; both are live and both have tokens on them.
 
 ```
+ArgusV4HookedPortal     0xa36c443A797771Df82533B8B4A86F0AFfd970862
+ArgusV4LaunchConfig     0x9b7045a47a2884AFDC214B98828093D9611f744b
+ArgusV4RewardTracker    0x9691c9a7f56F0A453BA26a8C6a75A306e6f581d9
+ArgusV4LaunchToken      0x0d8b98C33C80d7f376e503d5801fBf9717b682Da
+ArgusV4HookedLocker     0x602A6bb75C26d6f8B17d83e9A0a4F66D7AA0a13D
+ArgusV4HookedSplitter   0x8557DF2c0aa88218e581cD455421D2F52a572854
+
+treasury                0x934DEA9Ab179De155db10519aA89a8C418C50705 @ 1000 bps
+devBuyMaxBps            10000  (the supply cap is DISABLED on this line)
+Portal runtime          24,324 bytes, margin 252
+Portal extcodehash      0x3303ff997109223149c08fbbca6b34cba95dc860699be835d83fd76e5a302acb
+
 hook creation code keccak256 (no constructor args)
   0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae
 solc              0.8.24
 evm_version       cancun
 optimizer         true, runs=200
-bound to Portal   NOT YET DEPLOYED
+bound to Portal   0xa36c443A797771Df82533B8B4A86F0AFfd970862
 creation code     6,078 bytes   (was 5,331; +747)
 ```
+
+**🔴 THE HOOK PIN MOVED THREE TIMES ACROSS THE DEPLOY RUNS, AND THAT WAS NOT
+NON-DETERMINISM.** Three consecutive runs of the same script printed
+`0x9c0e9a3e…`, then `0xf9ced1b5…`, then `0x20806181…`. The hook links no
+library and has no constructor args in this hash, so the obvious readings —
+a metadata drift, an unlinked placeholder — were both wrong. The cause was
+mundane and worth recording because it is invisible from the output: the hook's
+SOURCE was being edited between runs, in the same worktree, while the operator
+was re-running the deploy. Each run compiled a different tree. Only the third
+run broadcast, so the recorded pin is the one that matters, and it was
+confirmed after the fact by hashing `type(ArgusV4TaxHook).creationCode` from
+the committed tree and getting the same value.
+
+The lesson is not about hashing. **A deploy script's output is a statement about
+the tree at the instant it compiled**, so a shared worktree with an agent editing
+in it can produce a provenance block that describes no commit. Freeze the tree
+before broadcasting.
+
+**Verified on chain after deployment**, not taken from the script's own output:
+`LAUNCH_STRUCT_WORDS()` answers **10**, `treasury()` is `0x934DEA9A…`,
+`treasuryBps()` is **1000**, and the first launch on it records
+`tickBond 376400` against `tickStart 405400` with its hook reporting
+`bondBound true`, `bonded false`.
+
+**There is no `verify-hook-provenance.mjs`.** The deploy script's natspec says
+`tools/v4-hooked-deploy/verify-hook-provenance.mjs` re-derives this hash from the
+recorded settings and the committed source. That file does not exist; the
+directory holds `mutants.json`, `prove-deploy-mutants.mjs` and
+`prove-restore-safety.sh`. Re-derive it by hand until somebody writes it:
+`cast keccak $(jq -r .bytecode.object out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json)`.
 
 **Every salt mined against `0xbe285d66…` is dead for this Portal.** The +747
 bytes are `bindBond`, the `afterSwap` latch and the try/catch'd `extsload` tick
