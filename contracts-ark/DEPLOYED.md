@@ -185,12 +185,72 @@ payoutDecimals()                         <- must be 6
 means deploying a new set of five and abandoning every token launched from the
 old Portal.
 
-## The v4 HOOKED line — NOT DEPLOYED, and its provenance recorded in advance
+## The v4 HOOKED line — DEPLOYED 2026-09-07, blocks 19,663,687-19,663,707
 
-**Nothing below is on chain.** `script/DeployArgusV4Hooked.s.sol` exists and has
-been rehearsed on a fork at pin 19,370,000; no transaction has been broadcast on
-any network. This section is here **before** the deploy rather than after it,
-because one of its five lines cannot be recovered afterwards.
+**This is live on Arc mainnet.** Deployed by
+`0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, the deployer of record, in seven
+transactions costing 0.617 USDC total at 40 gwei.
+
+Everything below the addresses was written BEFORE the deploy, which is why the
+hook creation-code hash could be checked against the chain rather than taken from
+it. The deploy printed `0xc1d86d94…` and this file already said `0xc1d86d94…`.
+
+### The addresses
+
+| contract | address | runtime extcodehash |
+|---|---|---|
+| `ArgusV4DevBuy` (library, CREATE2) | `0x45Ac73afe111526dFE26a9378B26cbbd81918811` | — |
+| `ArgusV4LaunchConfig` | `0x3AB90189Ddfc9a431ef79727878A1A9Ede2D793F` | `0x8a54129fd839ee81050e9ee37b3c135dcf3150b22be1eed33d2acb767e51628f` |
+| `ArgusV4RewardTracker` (impl) | `0x492e7AC692AE046ecE4B947Cd5eC4D24BD7924b3` | `0x010f60c54e17ed11d3476328cc14a594cc927a5307bde24d236a92cf6e559142` |
+| `ArgusV4LaunchToken` (impl) | `0xbADaC165AAc2A21485E456CB27571F2295e0A8eE` | `0xa4f9fd49f62c005516ee80790309b01c3f1b379a835c3cacd5f832deb3fa6f2a` |
+| `ArgusV4HookedLocker` (impl) | `0xa6a816FA21BbCa12057317CD8f8DA726D7ae29B5` | `0x1c32d6a206b7fc633a574c8c3dd416ac558082fb633a97a81e0d4b57b7e9476d` |
+| `ArgusV4HookedSplitter` (impl) | `0xa5846F00C180c04Ad5f135b67F703a6f3eB318C3` | `0x4314c5124f5cfe28a6503a3be7097a63d1a2c68a8bf7620c2d200c38461ec867` |
+| **`ArgusV4HookedPortal`** | **`0x056B278ebB887561249bb05315CEbbb1736CEadF`** | `0xe244343967c1fa0311f8bcfc12b4614a7b704825e28459c6a5d81f60dc0364e4` |
+
+Deploy transactions, in order:
+`0xa1d97dd823031f9f7a4b79292dada1bebc17f7bb06bb3b01f731a96da0a7f2be` (library),
+`0xc8650bc82789f639f342f7bdbc8938de90e1a043852d8956a53e831bef785a87`,
+`0x936988b8f2d8eeb300a9dcd07e62f5ec021ec2477a414cbacccde850f3629abf`,
+`0xc87971615965f757737c9d87d31b781a49d111f1b28af3e2d0787db6320b5daa`,
+`0x79ccdc3b8ca97c0044b118e088bd06e504fae97b3bf52677be99947a9b884a1a`,
+`0x0612bd874a9b7a77bf089a99eb1e521c25ae31a590707b04910b90ba3fd9487e`,
+`0x6e8e09c944b9093f31dd88152eed50ff8c0ea0b1c56b389b05625a419edaa01e`.
+
+### The Portal's ten immutables, read back off chain after the deploy
+
+Read with `cast call` against `0x056B278e…`, not copied from the deploy log:
+
+```
+1  poolManager      0x8366a39CC670B4001A1121B8F6A443A643e40951
+2  positionManager  0x6049c9a0e26405C0985f9E3685C87d0aE917f82B
+3  stateView        0xF3334192D15450CdD385c8B70e03f9A6bD9E673b
+4  tokenImpl        0xbADaC165AAc2A21485E456CB27571F2295e0A8eE
+5  lockerImpl       0xa6a816FA21BbCa12057317CD8f8DA726D7ae29B5
+6  splitterImpl     0xa5846F00C180c04Ad5f135b67F703a6f3eB318C3
+7  quoteAsset       0x3600000000000000000000000000000000000000
+8  treasury         0x934DEA9Ab179De155db10519aA89a8C418C50705
+9  treasuryBps      1000
+10 devBuyMaxBps     10000
+```
+
+Portal runtime on chain: **24,126 bytes**, which is what `forge build --sizes`
+measures for this tree. EIP-170 margin 450.
+
+### 🔴 `devBuyMaxBps` is 10000, and that means the supply cap is OFF
+
+This was a decision, not an inherited default, and it was made in answer to the
+question this file's predecessor and the deploy script's own postflight both
+asked out loud. The previous 2000 came from the HOOKLESS line's worked `.env`.
+
+At 10000 the guard reads `tokensOut > supply`, which no swap can satisfy, so the
+branch is unreachable: **a creator may buy as much of their own token as the
+price bound allows, inside `launch()`, before the pool is visible to anybody.**
+
+What still bounds an opening buy is `DEV_BUY_MAX_TICK_MOVE`, 13,863 ticks =
+4.00x of price travel, and it is the better-behaved instrument: it stops the swap
+and refunds the remainder, where the supply cap reverted the whole launch.
+
+It is immutable. Restoring a cap means deploying a new set.
 
 ### 🔴 The hook creation-code hash, and why it is written down now
 
@@ -260,9 +320,26 @@ and a `forge script` run does neither, so on a deploy the eye check is the hash
 the script prints against the one above.
 
 The hash is a property of this tree, **not of a chain** — it is valid before any
-deploy and it is what a future verifier re-derives. When the line is deployed,
-add the Portal address it is bound to; the deploy script prints all five lines
-together and refuses the run unless the Portal it just built agrees with them.
+deploy and it is what a future verifier re-derives. The deploy script prints all
+five lines together and refuses the run unless the Portal it just built agrees
+with them.
+
+🔴 **BOUND TO PORTAL `0x056B278ebB887561249bb05315CEbbb1736CEadF`**, as of the
+2026-09-07 deploy. The five lines the broadcast printed:
+
+```
+hook creation code keccak256 (no constructor args)
+  0xc1d86d94708c4703c70654b7adfda55a51e8dca68d55c51aca8d43a0b63dc46a
+solc              0.8.24
+evm_version       cancun
+optimizer         true, runs=200
+bound to Portal   0x056B278ebB887561249bb05315CEbbb1736CEadF
+```
+
+That hash is identical to the one recorded in this file before the deploy, and
+identical across three separate rehearsals run from two different senders. It was
+therefore checked rather than transcribed, which is the whole reason this block
+was written in advance.
 `test_F1`/`test_F2`/`test_F3` in `test/fork/DeployArgusV4HookedScript.t.sol`
 re-derive it from three independent sources.
 
@@ -285,8 +362,13 @@ from `1000`. **The script is the typo defence, not the contract.**
 
 ## Still outstanding
 
-1. **The treasury has never been used** (nonce 0, zero balance at deploy time).
-   Confirm the key is held before revenue accrues to it. It is immutable.
+1. **The treasury holds a balance and is confirmed reachable.**
+   `0x934DEA9Ab179De155db10519aA89a8C418C50705` is an EOA (code `0x`) holding
+   360.4 USDC at deploy time and is not on Arc's node-level blocklist
+   (`isBlocklisted` → false on `0x1800…0001`). Holding a balance it received is
+   empirical proof it can receive, which is a stronger check than the blocklist
+   read on its own, since a known-good address also reads `false`. Confirm the
+   KEY is held; the address is immutable.
 2. **Nothing is cranking.** `swapBack()`, `dispatch()`, `collect()` and
    `distributeDividend()` are permissionless and only happen because something
    sends them. `tools/sweep.mjs` does this and has never run for real. Until it
