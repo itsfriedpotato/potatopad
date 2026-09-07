@@ -67,6 +67,9 @@ export default {
         /// goes one step DARKER than bone, for the same reason.
         cream:   "rgb(var(--cream-rgb) / <alpha-value>)",
         muted:   "rgb(var(--muted-rgb) / <alpha-value>)",
+        /// Below muted, for placeholders only. See the note in globals.css: a
+        /// placeholder that matches body text makes an empty form look filled.
+        hint:    "rgb(var(--hint-rgb) / <alpha-value>)",
         gain:    "rgb(var(--gain-rgb) / <alpha-value>)",
         loss:    "rgb(var(--loss-rgb) / <alpha-value>)",
       },

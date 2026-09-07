@@ -104,6 +104,19 @@
   --bone-rgb:    211 210 205;
   --cream-rgb:   237 235 227;
   --muted-rgb:   182 181 176;
+  /* A FOURTH RUNG, BELOW MUTED, AND IT EXISTS BECAUSE THE CONTRAST LIFT BROKE
+     PLACEHOLDERS. Inputs were already `placeholder:text-muted`, which was right
+     when muted was 154 and bone was 177. Lifting the ladder to 182 on 211 left a
+     29-point gap, and at that distance an empty field reads as a filled one:
+     every screenshot of /create showed "Arcadia" and "https://arcadia.com" as
+     though somebody had typed them.
+
+     A placeholder is a HINT, not content, and every field here carries a real
+     label above it, so this rung is deliberately below the body-text floor the
+     rest of the ladder holds. It is the one place where being harder to read is
+     the correct answer, because the alternative is a form that lies about its
+     own state. */
+  --hint-rgb:    128 127 123;
   --gain-rgb:    127 176 105;
   --loss-rgb:    229 139 114;
 
@@ -118,6 +131,7 @@
   --bone:    rgb(var(--bone-rgb));
   --cream:   rgb(var(--cream-rgb));
   --muted:   rgb(var(--muted-rgb));
+  --hint:    rgb(var(--hint-rgb));
   --gain:    rgb(var(--gain-rgb));
   --loss:    rgb(var(--loss-rgb));
 
@@ -207,6 +221,8 @@
   --bone-rgb:    43 43 49;
   --cream-rgb:   22 22 26;
   --muted-rgb:   82 82 90;
+  /* Same job on the light theme, one rung the other way. */
+  --hint-rgb:    134 134 142;
   --gain-rgb:    47 125 50;
   --loss-rgb:    179 64 42;
 

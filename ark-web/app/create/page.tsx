@@ -285,6 +285,7 @@ function activePreset(buyTax: number, sellTax: number, alloc: Alloc): string | n
 type FormState = {
   name: string;
   ticker: string;
+  description: string;
   website: string;
   x: string;
   telegram: string;
@@ -306,6 +307,7 @@ function initialState(wallet = ""): FormState {
   return {
     name: "",
     ticker: "",
+    description: "",
     website: "",
     x: "",
     telegram: "",
@@ -935,7 +937,7 @@ export default function CreatePage() {
                 type="text"
                 value={form.name}
                 onChange={(e) => set("name", e.target.value)}
-                placeholder="Arcadia"
+                placeholder="Token name"
                 maxLength={32}
                 className={inputClass}
               />
@@ -948,48 +950,35 @@ export default function CreatePage() {
                 // shouted everywhere the site renders them, and a ticker
                 // containing a space is not a ticker.
                 onChange={(e) => set("ticker", e.target.value.toUpperCase().replace(/\s/g, ""))}
-                placeholder="ARCADIA"
+                placeholder="SYMBOL"
                 maxLength={10}
                 className={`${inputClass} font-display text-[17px] tracking-[0.04em]`}
               />
             </Field>
           </div>
 
-          <div className="mt-5 grid gap-5 sm:grid-cols-3">
-            <Field label="Website (optional)">
-              <input
-                type="text"
-                inputMode="url"
-                value={form.website}
-                onChange={(e) => set("website", e.target.value.trim())}
-                placeholder="https://arcadia.com"
-                maxLength={100}
-                className={inputClass}
-              />
-            </Field>
-            <Field label="X (optional)">
-              <input
-                type="text"
-                value={form.x}
-                // Accepts @handle, a bare handle, or a full URL; normalising is
-                // left to submit so the field never fights the person typing.
-                onChange={(e) => set("x", e.target.value.trim())}
-                placeholder="x.com/arcadia"
-                maxLength={100}
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Telegram (optional)">
-              <input
-                type="text"
-                value={form.telegram}
-                onChange={(e) => set("telegram", e.target.value.trim())}
-                placeholder="t.me/arcadia"
-                maxLength={100}
-                className={inputClass}
-              />
-            </Field>
-          </div>
+
+          {/* AFTER NAME AND TICKER, BEFORE THE IMAGE AND THE SOCIALS. It is the
+              second thing a creator knows about their token and the first thing
+              a reader wants after the name, so it sits where the eye already is
+              rather than at the end of a form. */}
+          <Field label="Description" className="mt-5">
+            <textarea
+              value={form.description}
+              onChange={(e) => set("description", e.target.value)}
+              placeholder="A short description of the token"
+              maxLength={280}
+              rows={3}
+              // `resize-y`: a description can be one line or five and the box
+              // should not fight either, but horizontal resize would break the
+              // grid it sits in.
+              className={`${inputClass} resize-y leading-relaxed`}
+            />
+            <p className="mt-1.5 flex justify-between text-[11px] text-muted">
+              <span>Optional. Shown on the token page.</span>
+              <span className="tabular-nums">{form.description.length}/280</span>
+            </p>
+          </Field>
 
           <Field label="Token image" className="mt-5">
             <div
@@ -1005,7 +994,7 @@ export default function CreatePage() {
               }}
               // Wraps rather than crushing the filename to a few pixels once the
               // 64px thumb and both buttons have taken their width on a phone.
-              className={`flex flex-wrap items-center gap-4 rounded-[6px] border border-dashed p-4 transition-colors ${
+              className={`flex flex-wrap items-center gap-3 rounded-[6px] border border-dashed px-3 py-2.5 transition-colors ${
                 dragging ? "border-gold bg-page" : "border-line bg-page"
               }`}
             >
@@ -1019,10 +1008,10 @@ export default function CreatePage() {
                   // square is a drop target; after choosing it is the artwork the
                   // creator is deciding whether to keep, and it goes on chain
                   // permanently. 64px is too small to judge one at.
-                  className="h-24 w-24 shrink-0 rounded-[6px] border border-line object-cover"
+                  className="h-14 w-14 shrink-0 rounded-[6px] border border-line object-cover"
                 />
               ) : (
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[20px] text-gold">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-line bg-card text-[15px] text-gold">
                   &#9633;
                 </div>
               )}
@@ -1042,19 +1031,6 @@ export default function CreatePage() {
                     else. */}
                 <p className={`text-[14px] text-bone ${image ? "truncate" : ""}`}>
                   {image ? image.name : "Drop an image, or choose a file"}
-                </p>
-                {!image && (
-                  <p className="mt-0.5 text-[12px] text-muted">
-                    Square, 400px or larger. PNG, JPG, GIF or WebP.
-                  </p>
-                )}
-                {/* Given its own line and its own weight because it is the only
-                    irreversible thing on this screen. At the tail of a three-line
-                    paragraph it read as filler, which is the one way a permanence
-                    warning must not read. */}
-                <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                  Written into the token at launch and{" "}
-                  <span className="text-muted">cannot be changed afterwards.</span>
                 </p>
               </div>
 
@@ -1090,6 +1066,16 @@ export default function CreatePage() {
                 onChange={(e) => applyFile(e.target.files?.[0] ?? null)}
               />
             </div>
+            {/* BELOW THE BOX, NOT INSIDE IT. Three stacked lines of guidance beside
+                a 64px thumbnail made the image the tallest control on the card,
+                which is backwards: it is one decision out of six. The permanence
+                warning still gets its own line, because it is the only
+                irreversible thing on this screen and at the tail of a paragraph
+                it reads as filler. */}
+            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+              Square, 400px or larger. PNG, JPG, GIF or WebP. Written into the token
+              at launch and cannot be changed afterwards.
+            </p>
           </Field>
 
           {imageFault && <ErrorLine>{imageFault}</ErrorLine>}
@@ -1114,6 +1100,46 @@ export default function CreatePage() {
               )}
             </p>
           )}
+
+          {/* SOCIALS LAST. They are optional, they are the only fields
+              here that can be changed after launch by changing the account
+              they point at, and putting them above the image pushed the one
+              irreversible decision on this card below the fold. */}
+          <div className="mt-5 grid gap-5 sm:grid-cols-3">
+            <Field label="Website (optional)">
+              <input
+                type="text"
+                inputMode="url"
+                value={form.website}
+                onChange={(e) => set("website", e.target.value.trim())}
+                placeholder="https://"
+                maxLength={100}
+                className={inputClass}
+              />
+            </Field>
+            <Field label="X (optional)">
+              <input
+                type="text"
+                value={form.x}
+                // Accepts @handle, a bare handle, or a full URL; normalising is
+                // left to submit so the field never fights the person typing.
+                onChange={(e) => set("x", e.target.value.trim())}
+                placeholder="x.com/"
+                maxLength={100}
+                className={inputClass}
+              />
+            </Field>
+            <Field label="Telegram (optional)">
+              <input
+                type="text"
+                value={form.telegram}
+                onChange={(e) => set("telegram", e.target.value.trim())}
+                placeholder="t.me/"
+                maxLength={100}
+                className={inputClass}
+              />
+            </Field>
+          </div>
         </Section>
 
         {/* 2 ---------------------------------------------------------- */}
@@ -1552,7 +1578,7 @@ const FOCUS =
 
 const inputClass =
   "w-full rounded-[6px] border border-line bg-page px-3 py-2.5 text-[15px] text-bone " +
-  "placeholder:text-muted focus:border-gold focus:outline-none transition-colors";
+  "placeholder:text-hint focus:border-gold focus:outline-none transition-colors";
 
 const ghostBtn =
   "rounded-[5px] border border-line bg-card px-3 py-1.5 text-[12px] text-bone " +
