@@ -18,10 +18,15 @@ import {
 import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 
 /// The deployed Portal, and the fee split recorded from it in
-/// contracts-ark/DEPLOYED.md. ArgusPortal, deployed 2026-09-02 at block
-/// 18,817,867. Argus Portal it replaced answered `arkFeeBps()`; this one
-/// answers `argusFeeBps()`, so the read below is not merely renamed - pointed
-/// at the old pad it would revert, and the address guard is what catches that.
+/// contracts-ark/DEPLOYED.md. `ArgusV4HookedPortal`, deployed 2026-09-07 at
+/// block 19,663,707.
+///
+/// 🔴 THE TWO NAMES CHANGED WITH THE LINE, which is why this is not a
+/// rename. The hookless pads answered `argusFeeBps()` and `lockerTreasuryBps()`;
+/// this Portal has NEITHER, and answers `TOTAL_FEE_FLOOR_BPS()` and
+/// `treasuryBps()` instead. Pointed at an old pad these reads revert, and the
+/// address guard below is what catches that rather than showing one line's
+/// economics over another line's launch.
 ///
 /// Used ONLY as a fallback when the live read fails, and only when the app is
 /// still pointed at that exact Portal. Both values are immutables with no
@@ -37,8 +42,8 @@ import {ARGUS_LAUNCH_PORTAL, arc} from "@/lib/arc";
 /// is right, because these figures were recorded from the old one and no reading
 /// of the new one has happened yet. Recording the new Portal's terms here is a
 /// deliberate edit made against its deployment, never a copy of these.
-const RECORDED_PORTAL = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
-const RECORDED_TERMS = {argusFeeBps: 100, lockerTreasuryBps: 1000};
+const RECORDED_PORTAL = "0x056b278ebb887561249bb05315cebbb1736ceadf";
+const RECORDED_TERMS = {poolFeeBps: 100, treasuryBps: 1000};
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 
@@ -82,13 +87,28 @@ import {useWallet} from "@/lib/wallet";
 /// because one `launch` call initializes four clones and any of them can be the
 /// one that rejects.
 const portalAbi = parseAbi([
-  "struct TokenMeta { string imageURI; string website; string twitter; string telegram; }",
-  "struct TaxConfig { uint16 buyTaxBps; uint16 sellTaxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; address creatorWallet; uint32 taxDuration; uint96 minimumShareBalance; }",
-  "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint256 bondFdvUsdc6; TaxConfig tax; }",
-  "function launch(LaunchParams p, TokenMeta meta, bytes32 salt) payable returns (address token)",
-  "function argusFeeBps() view returns (uint16)",
-  "function lockerTreasuryBps() view returns (uint16)",
-  "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, address pool, string imageURI, string website, string twitter, string telegram)",
+  // 🔴 THE HOOKED LINE'S SHAPES, AND EVERY ONE OF THEM DIFFERS FROM THE
+  // HOOKLESS LINE'S. `meta` gained `description`; `LaunchParams` is FLAT, with
+  // one `taxBps` where there were two rates and a FOUR-way allocation where
+  // there were three; `launch` takes a fourth argument, the mined hook salt;
+  // and `TokenCreated` carries a `bytes32 poolId` rather than an `address pool`
+  // because v4 has no per-pool contract to name.
+  "struct TokenMeta { string imageURI; string website; string twitter; string telegram; string description; }",
+  "struct LaunchParams { string name; string symbol; uint256 totalSupply; uint256 startFdvUsdc6; uint16 taxBps; uint16 creatorBps; uint16 burnBps; uint16 dividendBps; uint16 liquidityBps; }",
+  "function launch(LaunchParams p, TokenMeta meta, bytes32 salt, bytes32 hookSalt) payable returns (address token)",
+  "function TOTAL_FEE_FLOOR_BPS() view returns (uint16)",
+  "function treasuryBps() view returns (uint16)",
+  // THE REGISTRY SEAM, DERIVED RATHER THAN NAMED. The hooked line has its OWN
+  // ArgusV4LaunchConfig and a creator configured on the hookless line's is NOT
+  // configured here - the Portal reverts and cannot say why. Reaching it as
+  // Portal -> tokenImpl -> launchConfig means this screen can never write a
+  // reward mode into a registry that belongs to a different Portal.
+  "function tokenImpl() view returns (address)",
+  "function launchConfig() view returns (address)",
+  "struct RewardConfig { uint8 mode; uint96 minimumShareBalance; }",
+  "function configFor(address creator) view returns (uint8 mode, uint96 minimumShareBalance)",
+  "function setConfig(RewardConfig cfg)",
+  "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, bytes32 poolId, string imageURI, string website, string twitter, string telegram)",
   // ArgusPortal
   "error InvalidConfig()",
   "error TickRangeInvalid()",
@@ -99,6 +119,22 @@ const portalAbi = parseAbi([
   "error SeedFailed()",
   "error DevBuyFailed()",
   "error DevBuyExceedsCap()",
+  // The hook, the splitter and the registry. A launch CREATE2s a hook and
+  // clones a splitter, so any of them can be the one that rejects, and without
+  // these viem shows a bare selector for the two failures a creator can
+  // actually cause: an unmined salt and an unconfigured reward mode.
+  "error HookSaltInvalid(address produced, uint160 mask)",
+  "error HookDeployFailed()",
+  "error HookAddressNotValid(address self)",
+  "error HookPermissionsRejected(uint160 mask)",
+  "error InvalidAllocation()",
+  "error DividendWithoutRewardTracker()",
+  "error RewardTrackerWithoutDividend()",
+  "error InvalidTreasuryShare()",
+  "error QuoteConsumed()",
+  "error RefundFailed()",
+  "error SupplyTooLarge()",
+  "error PoolShapeRejected()",
   // ArgusTaxToken / ArkTaxProcessor / ArgusDividendTracker, via initialize
   "error TaxTooHigh()",
   "error ZeroTaxNotAllowed()",
@@ -119,11 +155,19 @@ const REVERT_COPY: Record<string, string> = {
     "Every candidate address for your token already has a pool standing on it. Submit again to grind a fresh salt.",
   PoolMispriced: "Someone created and priced your token's pool first. Submit again for a new address.",
   NotSingleSided: "The launch would have consumed quote liquidity, so it was refused. Report this.",
-  TaxTooHigh: "A tax leg is above the 10% ceiling.",
-  ZeroTaxNotAllowed: "Buy and sell tax cannot both be zero.",
   AllocationMustSumTo10000: "Creator, buyback and dividends must add up to exactly 100%.",
   CreatorWalletRequired: "A creator share above 0% needs a creator funds wallet.",
   ZeroAddress: "An address the launch needs came through as zero.",
+  HookSaltInvalid:
+    "The hook salt was refused. Submit again to mine a fresh one; if it keeps happening the pad has been redeployed and this page is holding a stale address.",
+  HookDeployFailed:
+    "The hook could not be created at the address the salt was mined for. Submit again for a fresh salt.",
+  InvalidAllocation: "Creator, buyback, dividends and liquidity must add up to exactly 100%.",
+  DividendWithoutRewardTracker:
+    "A dividend share needs a reward mode set first. This screen writes it for you, so seeing this means that step did not land.",
+  RewardTrackerWithoutDividend:
+    "You have a reward mode set but no dividend share. Give dividends a share, or clear the reward mode.",
+  TaxTooHigh: "The tax is above the 9% ceiling this line allows.",
 };
 
 const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
@@ -176,13 +220,13 @@ const BOND_FDV_USDC6 = 45_000n * 10n ** 6n; // $45,000
 /// the write path passes through, never a control on this screen.
 const TAX_DURATION_SECONDS = 0;
 
-const MAX_TAX = 10;
+const MAX_TAX = 9;
 /// Every launch carries a tax. The contract only requires buy + sell > 0, so
 /// this floor is a product decision rather than a constraint: a token with a 0%
 /// leg is a plain token wearing the tax launch mode, and the mode should not
 /// offer that shape. Both legs therefore start AT the floor, so the default is
 /// the gentlest real configuration rather than the loudest one.
-const MIN_TAX = 1;
+const MIN_TAX = 0;
 
 /// `TaxConfig.minimumShareBalance` is a `uint96`. Past this the ABI encoder
 /// throws in the browser, which would read as a broken button rather than a bad
@@ -212,7 +256,7 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 /* ------------------------------------------------------------------ */
 
-type Alloc = {creator: number; buyback: number; dividends: number};
+type Alloc = {creator: number; buyback: number; dividends: number; liquidity: number};
 
 /// Where the allocation starts, and where "Custom" puts it back.
 ///
@@ -220,10 +264,21 @@ type Alloc = {creator: number; buyback: number; dividends: number};
 /// initialises to it, and the two drifting apart would make the button land on
 /// a split the form never offers.
 ///
-/// It deliberately matches no preset - all three destinations get a share -
-/// which is what makes it the honest neutral. Anything that matched one would
-/// mean picking Custom selected a preset.
-const DEFAULT_ALLOC: Alloc = {creator: 50, buyback: 25, dividends: 25};
+/// It deliberately matches no preset - every destination gets a share - which
+/// is what makes it the honest neutral. Anything that matched one would mean
+/// picking Custom selected a preset.
+///
+/// 🔴 THE PORTAL TAKES FOUR SHARES; THIS SCREEN OFFERS THREE. `liquidity`
+/// is the share that goes back into the pool instead of being paid out, and the
+/// Portal requires all four to sum to exactly 10000 (`InvalidAllocation`).
+///
+/// IT IS PINNED AT ZERO AND HAS NO CONTROL, deliberately, so that it can ship
+/// as its own thing rather than arriving unannounced in a row of sliders. Three
+/// shares summing to 100 with a fourth at zero is a legal split, so nothing is
+/// worked around here: the field is sent, it is sent as 0, and the sum still
+/// closes. Turning it on is re-adding one `SliderField` - the type, the launch
+/// params and the donut segment are all already carrying it.
+const DEFAULT_ALLOC: Alloc = {creator: 50, buyback: 25, dividends: 25, liquidity: 0};
 
 /// Ready-made tax configurations, and the one thing they must not do is lie.
 ///
@@ -239,26 +294,23 @@ const TAX_PRESETS = [
   {
     id: "creator",
     label: "Creator-Backed",
-    blurb: "1/1 to the creator",
-    buyTax: 1,
-    sellTax: 1,
-    alloc: {creator: 100, buyback: 0, dividends: 0},
+    blurb: "1% to the creator",
+    tax: 1,
+    alloc: {creator: 100, buyback: 0, dividends: 0, liquidity: 0},
   },
   {
     id: "diamond",
     label: "Diamond Hands",
-    blurb: "3/3 to dividends",
-    buyTax: 3,
-    sellTax: 3,
-    alloc: {creator: 0, buyback: 0, dividends: 100},
+    blurb: "3% to dividends",
+    tax: 3,
+    alloc: {creator: 0, buyback: 0, dividends: 100, liquidity: 0},
   },
   {
     id: "deflationary",
     label: "Deflationary",
-    blurb: "3/3 to buyback",
-    buyTax: 3,
-    sellTax: 3,
-    alloc: {creator: 0, buyback: 100, dividends: 0},
+    blurb: "3% to buyback",
+    tax: 3,
+    alloc: {creator: 0, buyback: 100, dividends: 0, liquidity: 0},
   },
 ] as const;
 
@@ -270,14 +322,16 @@ const TAX_PRESETS = [
 /// selection back out of the values means the row cannot disagree with the form
 /// underneath it, and "Custom" needs no bookkeeping at all - it is simply what
 /// no match looks like.
-function activePreset(buyTax: number, sellTax: number, alloc: Alloc): string | null {
+function activePreset(tax: number, alloc: Alloc): string | null {
   const hit = TAX_PRESETS.find(
     (p) =>
-      p.buyTax === buyTax &&
-      p.sellTax === sellTax &&
+      p.tax === tax &&
       p.alloc.creator === alloc.creator &&
       p.alloc.buyback === alloc.buyback &&
-      p.alloc.dividends === alloc.dividends
+      p.alloc.dividends === alloc.dividends &&
+      // The fourth share is compared like the other three. Leaving it out would
+      // let a split that differs ONLY in liquidity claim a preset's name.
+      p.alloc.liquidity === alloc.liquidity
   );
   return hit ? hit.id : null;
 }
@@ -289,8 +343,7 @@ type FormState = {
   website: string;
   x: string;
   telegram: string;
-  buyTax: number;
-  sellTax: number;
+  tax: number;
   alloc: Alloc;
   creatorWallet: string;
   minShareBalance: string;
@@ -311,11 +364,11 @@ function initialState(wallet = ""): FormState {
     website: "",
     x: "",
     telegram: "",
-    // Both start at the floor: the smallest configuration that is still a tax
-    // token. A creator who wants more moves the slider deliberately, which is
-    // the right way round for a number that can never be raised after launch.
-    buyTax: MIN_TAX,
-    sellTax: MIN_TAX,
+    // Starts at the floor, which on this line is ZERO: a token with no tax at
+    // all is a legal configuration here, and defaulting to one means the rate a
+    // creator ships is a rate they moved a slider to choose. It can never be
+    // changed after launch.
+    tax: MIN_TAX,
     alloc: {...DEFAULT_ALLOC},
     creatorWallet: wallet,
     minShareBalance: "1000",
@@ -524,7 +577,7 @@ export default function CreatePage() {
   const [portalState, setPortalState] = useState<PortalState>("checking");
   const [creatorProbe, setCreatorProbe] = useState<CreatorProbe>("idle");
   const [terms, setTerms] = useState<
-    {argusFeeBps: number; lockerTreasuryBps: number; confirmed: boolean} | null
+    {poolFeeBps: number; treasuryBps: number; confirmed: boolean} | null
   >(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -535,7 +588,11 @@ export default function CreatePage() {
   /// address and then switched accounts in their wallet.
   useEffect(() => {
     if (!account) return;
-    setForm((f) => (f.creatorWallet.trim() === "" ? {...f, creatorWallet: account} : f));
+    // ALWAYS the connected account on this line, not just when the field is
+    // blank. The hooked Portal takes the creator from `msg.sender`, so a
+    // `creatorWallet` that is anything else is a number this screen would show
+    // and the chain would ignore.
+    setForm((f) => (f.creatorWallet === account ? f : {...f, creatorWallet: account}));
   }, [account]);
 
   /// The `ensureArc` here is kept deliberately and is NOT something the shared
@@ -579,12 +636,12 @@ export default function CreatePage() {
       }
       setPortalState("live");
       try {
-        const [argusFee, locker] = await Promise.all([
-          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "argusFeeBps"}),
-          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "lockerTreasuryBps"}),
+        const [poolFee, treasury] = await Promise.all([
+          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "TOTAL_FEE_FLOOR_BPS"}),
+          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "treasuryBps"}),
         ]);
         if (alive) {
-          setTerms({argusFeeBps: Number(argusFee), lockerTreasuryBps: Number(locker), confirmed: true});
+          setTerms({poolFeeBps: Number(poolFee), treasuryBps: Number(treasury), confirmed: true});
         }
       } catch {
         // The read failed, most often because the RPC is rate limiting. These
@@ -777,23 +834,26 @@ export default function CreatePage() {
 
   /* -- validation, mirrored from chain ----------------------------- */
 
-  const buyTaxBps = Math.round(form.buyTax * 100);
-  const sellTaxBps = Math.round(form.sellTax * 100);
+  const taxBps = Math.round(form.tax * 100);
   const creatorBps = form.alloc.creator * 100;
   const burnBps = form.alloc.buyback * 100;
   const dividendBps = form.alloc.dividends * 100;
+  const liquidityBps = form.alloc.liquidity * 100;
 
-  // ArgusTaxToken.initialize, TaxTooHigh / ZeroTaxNotAllowed. Both legs are
-  // capped at MAX_TAX_BPS and their SUM must be non-zero. The sliders already
-  // cannot exceed 10%, so the ceiling check is a belt on a fixed range rather
-  // than a live error.
-  const taxTooHigh = buyTaxBps > 1_000 || sellTaxBps > 1_000;
-  const taxError = buyTaxBps + sellTaxBps === 0;
-  // ArgusTaxToken.initialize, AllocationMustSumTo10000: exact equality, not <=.
-  const allocTotal = form.alloc.creator + form.alloc.buyback + form.alloc.dividends;
+  // 🔴 ONE RATE, AND ZERO IS LEGAL. The hooked line charges a single
+  // `taxBps` on both sides rather than separate buy and sell legs, it is capped
+  // at 900 (9%), and `0` means NO TAX AT ALL rather than an unset field - the
+  // Portal accepts it deliberately (`TOTAL_FEE_FLOOR_BPS` is the pool's own 1%,
+  // which stands whatever the creator picks). So there is no "both legs zero"
+  // error to raise here any more, and raising one would refuse a launch the
+  // chain would have accepted.
+  const taxTooHigh = taxBps > 900;
+  // ArgusV4HookedPortal, InvalidAllocation: exact equality, and FOUR shares.
+  const allocTotal =
+    form.alloc.creator + form.alloc.buyback + form.alloc.dividends + form.alloc.liquidity;
   // Read back out of the form rather than remembered - see `activePreset`.
-  const active = activePreset(form.buyTax, form.sellTax, form.alloc);
-  const allocError = creatorBps + burnBps + dividendBps !== 10_000;
+  const active = activePreset(form.tax, form.alloc);
+  const allocError = creatorBps + burnBps + dividendBps + liquidityBps !== 10_000;
   // ArgusTaxToken.initialize, CreatorWalletRequired: a creator share needs
   // somewhere to send it.
   const walletRequired = creatorBps > 0;
@@ -834,7 +894,6 @@ export default function CreatePage() {
 
   const blocked =
     allocError ||
-    taxError ||
     taxTooHigh ||
     walletMissing ||
     walletMalformed ||
@@ -901,34 +960,24 @@ export default function CreatePage() {
 
       // 3. Params. Field order lives in `portalAbi` above; this object is keyed
       //    by name, so the two cannot silently disagree about position.
+      //
+      //    🔴 FLAT, AND WITH NO CREATOR WALLET. The hooked Portal takes the
+      //    creator from `msg.sender` (`ArgusV4HookedPortal:1027` and `:1191`),
+      //    so there is no address to pass and no way to send the creator share
+      //    somewhere the launching wallet is not. `bondFdvUsdc6`, `taxDuration`
+      //    and `minimumShareBalance` are gone from the launch entirely: the
+      //    first has no bonding on this line, and the last lives in the reward
+      //    registry, written by the step below rather than passed here.
       const params = {
         name: form.name.trim(),
         symbol: form.ticker.trim(),
         totalSupply: SUPPLY,
         startFdvUsdc6: START_FDV_USDC6,
-        bondFdvUsdc6: BOND_FDV_USDC6,
-        tax: {
-          buyTaxBps,
-          sellTaxBps,
-          creatorBps,
-          burnBps,
-          dividendBps,
-          // The ZERO ADDRESS, not "", when there is no creator share. The chain
-          // accepts zero there (the check is `creatorBps > 0 && wallet == 0`),
-          // but viem's encoder throws on an empty string for an `address`.
-          //
-          // `getAddress` normalises a lowercase or uppercase paste into the
-          // checksummed form the encoder demands. It is safe to reach for here,
-          // and anywhere else `addressProblem` has already run and passed, and
-          // NOWHERE ELSE: that check is what rejects a mixed-case input whose
-          // checksum does not verify, which is the typo case this call would
-          // otherwise wave through. The A-6 probe is the other such caller.
-          creatorWallet: walletRequired
-            ? getAddress(form.creatorWallet.trim())
-            : ZERO_ADDRESS,
-          taxDuration: TAX_DURATION_SECONDS,
-          minimumShareBalance: minShareUnits ?? 0n,
-        },
+        taxBps,
+        creatorBps,
+        burnBps,
+        dividendBps,
+        liquidityBps,
       } as const;
 
       const meta = {
@@ -936,6 +985,9 @@ export default function CreatePage() {
         website: normaliseUrl(form.website),
         twitter: normaliseHandle(form.x),
         telegram: normaliseTelegram(form.telegram),
+        // Rides the event, is never stored, and is the reason `V4TokenMeta`
+        // grew a fifth field on this line.
+        description: wantDescription,
       } as const;
 
       // A fresh 32 bytes per attempt. The Portal grinds from
@@ -944,7 +996,83 @@ export default function CreatePage() {
       // that just lost.
       const salt = toHex(crypto.getRandomValues(new Uint8Array(32)));
 
-      // 4. Simulate first. This is where a revert becomes a NAME instead of a
+      // 4. THE REWARD MODE, WRITTEN BEFORE THE LAUNCH AND ONLY WHEN NEEDED.
+      //
+      //    A launch with `dividendBps != 0` reverts unless this creator already
+      //    carries a reward mode in THIS line's registry, and the Portal cannot
+      //    say which of its reasons applied. Day-one population is zero, so
+      //    every creator hits this on their first dividend launch.
+      //
+      //    The registry is DERIVED from the Portal rather than named here, so
+      //    it cannot be written into the hookless line's registry by mistake -
+      //    being configured there does not count here.
+      if (dividendBps > 0) {
+        setPhase({kind: "busy", step: "Checking your reward mode"});
+        const tokenImpl = await pc.readContract({
+          address: ARGUS_LAUNCH_PORTAL,
+          abi: portalAbi,
+          functionName: "tokenImpl",
+        });
+        const registry = await pc.readContract({
+          address: tokenImpl,
+          abi: portalAbi,
+          functionName: "launchConfig",
+        });
+        const [mode] = await pc.readContract({
+          address: registry,
+          abi: portalAbi,
+          functionName: "configFor",
+          args: [addr],
+        });
+        // 0 is RewardMode.NONE. Anything else is a mode this creator already
+        // chose, and it is NOT overwritten: a creator who picked IN_KIND on a
+        // previous launch keeps it.
+        if (Number(mode) === 0) {
+          setPhase({kind: "busy", step: "Set your reward mode", note: "One transaction, once per wallet."});
+          const cfgSim = await pc.simulateContract({
+            address: registry,
+            abi: portalAbi,
+            functionName: "setConfig",
+            // QUOTE: dividends paid in USDC. `minimumShareBalance` is the
+            // holder floor, and it lives here rather than on the launch.
+            args: [{mode: 1, minimumShareBalance: minShareUnits ?? 0n}],
+            account: addr,
+          });
+          const cfgHash = await wc.writeContract(cfgSim.request);
+          await pc.waitForTransactionReceipt({hash: cfgHash});
+        }
+      }
+
+      // 5. THE HOOK SALT, MINED SERVER-SIDE, AND THERE IS NO DEFAULT.
+      //
+      //    The hook's constructor refuses to exist at an address whose low 14
+      //    bits are not 0x2044, so an unmined salt does not open an untaxed
+      //    pool - it REVERTS. The miner reads the Portal for the splitter
+      //    address and the init code hash rather than rebuilding either, and
+      //    then asks the Portal to agree with what it found, so a stale hash is
+      //    refused here with a sentence instead of on chain as a bare
+      //    `HookDeployFailed()`.
+      //
+      //    🔴 THE TOKEN SALT IS FIXED FIRST AND IS AN INPUT TO THIS. The
+      //    splitter's address derives from (creator, tokenSalt) and the
+      //    splitter's address is inside the hook's init code, so mining before
+      //    the token salt is settled mines for a hook that this launch will
+      //    never deploy.
+      setPhase({kind: "busy", step: "Mining the hook address"});
+      const mineRes = await fetch("/api/hook-salt", {
+        method: "POST",
+        headers: {"content-type": "application/json"},
+        body: JSON.stringify({portal: ARGUS_LAUNCH_PORTAL, creator: addr, tokenSalt: salt, taxBps}),
+      });
+      const mined = await mineRes.json();
+      if (!mineRes.ok || !mined?.hookSalt) {
+        throw new Error(
+          mined?.detail ?? mined?.error ?? "The hook address could not be mined, so nothing was sent."
+        );
+      }
+      const hookSalt = mined.hookSalt as `0x${string}`;
+
+      // 6. Simulate first. This is where a revert becomes a NAME instead of a
       //    failed transaction the creator has already paid for. `account` is
       //    passed because the salt grind keys off `msg.sender`, so simulating
       //    anonymously would predict a different token address.
@@ -953,7 +1081,7 @@ export default function CreatePage() {
         address: ARGUS_LAUNCH_PORTAL,
         abi: portalAbi,
         functionName: "launch",
-        args: [params, meta, salt],
+        args: [params, meta, salt, hookSalt],
         account: addr,
         // Zero, always. On this Portal `msg.value` is the DEV BUY, and this
         // screen offers none. The curve is single-sided and consumes no quote,
@@ -1044,9 +1172,9 @@ export default function CreatePage() {
             exactly why it is READ off the Portal rather than typed here. */}
         {terms && (
           <p className="mt-4 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[6px] border border-line bg-nav px-3 py-2 text-[13px] text-muted">
-            <span className="text-gold">{terms.lockerTreasuryBps / 100}%</span> to treasury
+            <span className="text-gold">{terms.treasuryBps / 100}%</span> to treasury
             <span className="text-muted/40">/</span>
-            <span className="text-gold">{(10_000 - terms.lockerTreasuryBps) / 100}%</span> to
+            <span className="text-gold">{(10_000 - terms.treasuryBps) / 100}%</span> to
             creators
             {/* The qualifier "on locked LP fees, fixed at launch" is gone. It
                 was four-fifths of the line's width restating what the two
@@ -1320,8 +1448,7 @@ export default function CreatePage() {
                     type="button"
                     aria-pressed={on}
                     onClick={() => {
-                      set("buyTax", preset.buyTax);
-                      set("sellTax", preset.sellTax);
+                      set("tax", preset.tax);
                       set("alloc", {...preset.alloc});
                     }}
                     className={`rounded-[6px] border px-3 py-2 text-left transition-colors ${FOCUS} ${
@@ -1361,8 +1488,7 @@ export default function CreatePage() {
                 aria-pressed={active === null}
                 onClick={() => {
                   if (active === null) return;
-                  set("buyTax", MIN_TAX);
-                  set("sellTax", MIN_TAX);
+                  set("tax", MIN_TAX);
                   set("alloc", {...DEFAULT_ALLOC});
                 }}
                 className={`rounded-[6px] border px-3 py-2 text-left transition-colors ${FOCUS} ${
@@ -1380,49 +1506,32 @@ export default function CreatePage() {
           </div>
 
           <h3 className="mb-4 text-[11px] uppercase tracking-[0.09em] text-gold">Rates</h3>
-          {/* SIDE BY SIDE, not stacked. Two sliders each taking a full row with
-              a 24px gap made a two-field group the tallest thing on the page,
-              for two numbers that are read together and set against each other -
-              a creator picking a buy rate is picking it relative to the sell
-              rate, and stacked they were never both in view with their values.
-
-              One column below sm, because a slider needs width more than a
-              phone needs two of them side by side. */}
-          <div className="grid gap-6 sm:grid-cols-2 sm:gap-5">
-            <SliderField
-              label="Buy tax"
-              value={form.buyTax}
-              onChange={(v) => set("buyTax", v)}
-              min={MIN_TAX}
-              max={MAX_TAX}
-              // WHOLE PERCENTS. The slider stepped by 0.01 and the box showed
-              // two decimals, so dragging it landed on 5.81% - a number nobody
-              // chooses and every holder then reads on the token forever. The
-              // contract stores basis points and 5% is 500 either way, so
-              // nothing downstream cares; the precision only ever existed to be
-              // hit by accident.
-              step={1}
-              decimals={0}
-              bounds
-            />
-            <SliderField
-              label="Sell tax"
-              value={form.sellTax}
-              onChange={(v) => set("sellTax", v)}
-              min={MIN_TAX}
-              max={MAX_TAX}
-              // WHOLE PERCENTS. The slider stepped by 0.01 and the box showed
-              // two decimals, so dragging it landed on 5.81% - a number nobody
-              // chooses and every holder then reads on the token forever. The
-              // contract stores basis points and 5% is 500 either way, so
-              // nothing downstream cares; the precision only ever existed to be
-              step={1}
-              decimals={0}
-              bounds
-            />
-          </div>
-          {taxError && <ErrorLine>Set a buy or sell tax above 0%.</ErrorLine>}
-          {taxTooHigh && <ErrorLine>Neither tax may exceed 10%.</ErrorLine>}
+          {/* ONE RATE, NOT TWO, and the pair did not merge - the second one
+              stopped existing. This line charges a single tax on both sides,
+              so a buy/sell split here would be a control over something the
+              contract has no field for. */}
+          <SliderField
+            label="Tax"
+            value={form.tax}
+            onChange={(v) => set("tax", v)}
+            min={MIN_TAX}
+            max={MAX_TAX}
+            // WHOLE PERCENTS. The slider stepped by 0.01 and the box showed two
+            // decimals, so dragging it landed on 5.81% - a number nobody chooses
+            // and every holder then reads on the token forever. The contract
+            // stores basis points and 5% is 500 either way, so nothing
+            // downstream cares; the precision only ever existed to be hit by
+            // accident.
+            step={1}
+            decimals={0}
+            bounds
+          />
+          <p className="mt-3 text-[13px] text-muted">
+            Charged on every buy and every sell, on top of the pool&rsquo;s 1% LP fee.{" "}
+            <span className="text-bone">0% is a real choice</span> and leaves the pool fee as the
+            only cost of trading.
+          </p>
+          {taxTooHigh && <ErrorLine>The tax may not exceed 9%.</ErrorLine>}
 
           <hr className="my-7 border-0 border-t border-gold-lo/20" />
 
@@ -1463,6 +1572,12 @@ export default function CreatePage() {
                 step={1}
                 decimals={0}
               />
+              {/* THE FOURTH DESTINATION IS DELIBERATELY NOT HERE. `liquidity`
+                  is supported end to end - `Alloc` carries it, the launch sends
+                  it, the donut has an arc for it - and it is held back so it can
+                  ship as a feature rather than appear as a fourth slider nobody
+                  announced. Pinned at 0 by DEFAULT_ALLOC. Re-enabling is this
+                  block and nothing else. */}
             </div>
 
             <div className="shrink-0 self-center">
@@ -1548,18 +1663,37 @@ export default function CreatePage() {
 
         {/* 3 ---------------------------------------------------------- */}
         <Section title="Creator funds wallet">
+          {/* 🔴 READ-ONLY, BECAUSE THE CHAIN DOES NOT TAKE AN ADDRESS HERE.
+              `ArgusV4HookedPortal.launch` records `creator: msg.sender`, so the
+              creator share goes to the wallet that signs the launch and there is
+              no field to send it anywhere else. An editable box would be a
+              control over nothing: a creator could type a second address, watch
+              it validate, launch, and find the money arriving somewhere else -
+              permanently, with no setter to correct it.
+
+              The probe below is kept and still earns its place. It now asks
+              whether THIS wallet can be paid, which is a real question: the
+              splitter pushes the creator's quote with a 100,000 gas stipend and
+              parks it to `claimableQuote6` when the push fails. */}
           <Field label="Address">
             <input
               type="text"
-              value={form.creatorWallet}
-              onChange={(e) => set("creatorWallet", e.target.value)}
-              placeholder="0x..."
+              value={form.creatorWallet || "connect a wallet"}
+              readOnly
               spellCheck={false}
               autoComplete="off"
-              className={inputClass}
+              className={`${inputClass} cursor-default text-muted`}
+              aria-describedby="creator-wallet-note"
             />
           </Field>
-          {walletMissing && <ErrorLine>Add an address to receive the creator share.</ErrorLine>}
+          <p id="creator-wallet-note" className="mt-2 text-[13px] text-muted">
+            The creator share is paid in USDC to the wallet that signs the launch. It is written
+            into the token permanently and cannot be changed afterwards, so launch from the wallet
+            you want paid.
+          </p>
+          {walletMissing && (
+            <ErrorLine>Connect the wallet you want the creator share paid to.</ErrorLine>
+          )}
           {walletFault === "shape" && <ErrorLine>That is not a valid 0x address.</ErrorLine>}
           {walletFault === "zero" && (
             <ErrorLine>
@@ -1985,6 +2119,11 @@ const SEGMENTS: {key: keyof Alloc; stroke: string}[] = [
   {key: "creator", stroke: "stroke-gold"},
   {key: "buyback", stroke: "stroke-bone"},
   {key: "dividends", stroke: "stroke-gold-hi"},
+  // The fourth destination. `stroke-line` is the ring's own colour, which would
+  // make this arc invisible against the empty track, so liquidity takes the
+  // muted foreground instead: distinct from all three above and still inside
+  // the warm palette.
+  {key: "liquidity", stroke: "stroke-ash"},
 ];
 
 /// Arc gap in pathLength units. Gold and pale gold are the weak adjacent pair;

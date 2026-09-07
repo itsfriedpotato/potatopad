@@ -151,6 +151,18 @@ const DEPLOYED_PORTALS = [
   /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
   /// every new launch goes.
   ///
+  /// 🔴 THE v4 HOOKED PORTAL, deployed 2026-09-07 at block 19,663,707.
+  /// Every new launch goes here. It is a DIFFERENT PRODUCT from the three
+  /// below, not a newer build of them: `launch` takes FOUR arguments rather
+  /// than three, the fourth being a hook salt that has to be mined, and its
+  /// params are flat with a single `taxBps` and a FOUR-way allocation instead
+  /// of a nested `TaxConfig` with buy and sell rates. A screen that sends the
+  /// old shape here does not misprice a launch, it fails to encode one.
+  ///
+  /// The older Portals stay in the list because reading is what the list is
+  /// for: the tokens they launched are still live and still need their pages.
+  "0x056B278ebB887561249bb05315CEbbb1736CEadF",
+  ///
   /// Deployed 2026-09-04 at block 19,056,397, carrying the fixes from the
   /// audit of the same week: the crank's return-data griefing, the empty-pool
   /// seed theft in the deploy script, the stranded-dividend recovery, the
