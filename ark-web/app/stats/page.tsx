@@ -129,7 +129,19 @@ function DailyChart({
             >
               <div
                 className={`w-full rounded-[2px] transition-colors ${
-                  newest ? "bg-gold" : "bg-gold-lo group-hover/bar:bg-gold"
+                  // 🔴 ONE COLOUR AT TWO OPACITIES, NOT TWO COLOURS. This was
+                  // `gold` for the newest bar and `gold-lo` for the rest, which
+                  // reads as a highlight in dark - where `gold` is the LIGHTER
+                  // of the two - and inverts in light, where it is the darker.
+                  // Worse, in light the pair sits about 1.2 apart: too close to
+                  // look deliberate, far enough to look like a mistake, which
+                  // is exactly how it was reported.
+                  //
+                  // Opacity holds the relationship in both themes because it is
+                  // a relationship rather than a second value: the newest bar is
+                  // always the solid one and the rest are always the same hue
+                  // stepped back from it, whichever way round the palette runs.
+                  newest ? "bg-gold" : "bg-gold/45 group-hover/bar:bg-gold"
                 }`}
                 // A hairline for a zero day. min-height cannot do this: the
                 // element also has to be able to be exactly 100%.

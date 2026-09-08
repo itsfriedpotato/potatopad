@@ -1156,7 +1156,11 @@ export function padFigures(stats: PadStats): Figure[] {
       empty: !stats.graduated,
     },
     {
-      label: "Market cap",
+      // "Total" because this tile sits in a row of pad-wide counters and a bare
+      // "Market cap" beside a token's own market cap elsewhere on the site
+      // reads as the same measurement at two scales. It is the sum across every
+      // launch on both lines.
+      label: "Total market cap",
       known: usd(stats.marketCapUsdc6),
       hint: "Every launch on both lines, priced at full supply from its own pool.",
       empty: !stats.marketCapUsdc6,
