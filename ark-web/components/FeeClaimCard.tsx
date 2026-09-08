@@ -10,6 +10,7 @@ import {
   hasPaidHistory,
   hasPending,
   isCreator as isCreatorOf,
+  claimParkedButton,
   paidFigures,
   paidLifetimeNote,
   paidNote,
@@ -20,6 +21,7 @@ import {
   yoursNote,
   type CreatorPayout,
   type LockerView,
+  type ParkedClaim,
 } from "@/lib/fees";
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
@@ -89,7 +91,13 @@ const splitterFeeAbi = parseAbi([
   /// on them. 18dp of the token, NOT money: it never goes near a dollar
   /// formatter.
   "function claimableToken18(address) view returns (uint256)",
-  "function claim() returns (uint256)",
+  /// TWO OUTPUTS, and no arguments at all. The v3 processor's is
+  /// `claim(address)` - selector 0x1e83409a - which names its beneficiary and
+  /// can therefore be pressed by anyone on the creator's behalf. This one is
+  /// `claim()`, selector 0x4e71d92d, and it pays `msg.sender`. Confirmed on
+  /// chain: `claim(address)` against a live splitter reverts as an unknown
+  /// function, and `claim()` reverts `NothingToClaim()` from every caller.
+  "function claim() returns (uint256 amountUsdc6, uint256 amount18)",
 ]);
 
 const lockerAbi = parseAbi([
@@ -304,10 +312,17 @@ function PaidHistory({
   payout,
   creator,
   symbol,
+  claim,
+  onClaim,
 }: {
   payout: CreatorPayout;
   creator: Address;
   symbol: string;
+  /// Whether to offer the withdrawal, decided by {claimParkedButton}. The
+  /// component does not work it out: which wallet may press this is a statement
+  /// about somebody's money and it belongs where a test can reach it.
+  claim: ParkedClaim;
+  onClaim: () => void;
 }) {
   if (!hasPaidHistory(payout)) return null;
   const lifetime = paidFigures(payout);
@@ -341,12 +356,30 @@ function PaidHistory({
         </p>
       )}
 
+      {/* 🔴 THE CONTROL EXISTS ONLY WHERE PRESSING IT WORKS, which is
+          why this is a bare conditional and not a disabled button with an
+          explanation. `claim()` pays `msg.sender`, so for anybody but the
+          creator it is a transaction that costs gas and moves nothing - and a
+          button that cannot pay the person looking at it is precisely the
+          complaint this card was rewritten to answer. On a healthy launch
+          nothing is parked and nothing renders here at all. */}
+      {claim.show && (
+        <button
+          type="button"
+          onClick={onClaim}
+          disabled={claim.disabled}
+          className={`mt-4 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold transition-colors hover:border-gold hover:text-gold-hi disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
+        >
+          {claim.label}
+        </button>
+      )}
+
       {/* WHO IT BELONGS TO, from the vault rather than from the Portal - the
           splitter is what actually pays, and the log sum above is filtered by
           this same address, so the figure and the name beside it come from one
           source. */}
       <p className="mt-3 text-[10px] leading-relaxed text-muted">
-        Payable to {short(creator)}, and to no other wallet.
+        Payable to {short(creator)} only.
       </p>
     </div>
   );
@@ -599,6 +632,9 @@ export function FeeClaimCard({
           parkedCreatorNative18,
           parkedTreasuryNative18,
           parkedCreatorToken18,
+          // The vault that holds a parked payout, and the only contract with a
+          // `claim()` that can move it. Null on the v3 line.
+          splitter: found.hooked ? found.hooked.splitter : null,
           processor,
           parkedTaxCreatorNative18,
         },
@@ -783,6 +819,70 @@ export function FeeClaimCard({
     // the old provider. Cheap to fix while the witness is being changed here
     // anyway, and the same list is what picks the receipt client now.
   }, [account, chosen, view, pending, load, loadYours]);
+
+  /// Withdraw a payout that a push could not deliver, from the SPLITTER.
+  ///
+  /// 🔴 THE SPLITTER, NOT THE LOCKER, AND THAT DISTINCTION IS THE BUG THIS
+  /// FIXES. `run()` below claims against `view.locker`, which is right on the
+  /// v3 line and impossible on the hooked one: `ArgusV4HookedLocker` has no
+  /// `claim()` at all. Confirmed by `eth_call` against $LOCK's live pair -
+  /// `claim()` on the locker reverts as an unknown function, `claim()` on the
+  /// splitter reverts `NothingToClaim()`, which is the function running and
+  /// finding the balance empty. So a hooked creator whose payout had parked had
+  /// no working control on this page; the money was readable and unreachable.
+  ///
+  /// NO ARGUMENT AND NO BENEFICIARY. `claim()` pays `msg.sender` out of
+  /// `msg.sender`'s own two mappings, so unlike `claimTax` below this cannot be
+  /// run on somebody's behalf and the control is gated on the connected wallet
+  /// BEING the creator - see {claimParkedButton}. There is nothing here to
+  /// redirect and nothing a stranger could take.
+  const claimParked = useCallback(async () => {
+    if (!account || !view) return;
+    // Captured BEFORE the first await, the same rule `claimTax` follows: `view`
+    // is state, so a re-render between the network prompt and the signature
+    // could otherwise send this at a different launch's vault than the one the
+    // reader was looking at.
+    const splitter = view.splitter;
+    if (!splitter) return;
+
+    setError(null);
+    setTxHash(null);
+    try {
+      await ensureArc(walletClient(chosen?.provider));
+      const wc = walletClient(chosen?.provider);
+      setBusy("Claiming");
+      const hash = await wc.writeContract({
+        account,
+        address: splitter,
+        abi: splitterFeeAbi,
+        functionName: "claim",
+        chain: arc,
+      });
+      setTxHash(hash);
+      // The wallet is asked for the receipt first, our own node second - the
+      // same witness order and the same timeout the other two handlers use,
+      // because the wallet broadcast this and is the one party guaranteed to
+      // have heard of it.
+      const receiptOn = walletPublicClient(chosen?.provider) ?? publicClient();
+      const receipt = await receiptOn
+        .waitForTransactionReceipt({hash, timeout: 90_000})
+        .catch(() => null);
+      if (receipt && receipt.status === "reverted") {
+        setError("The claim reverted on chain and nothing moved.");
+        return;
+      }
+      // BOTH LEGS MOVE IN ONE TRANSACTION - `claim()` zeroes the quote mapping
+      // and the token mapping together - so one reload settles both figures,
+      // and an unconfirmed claim needs no sentence: the refreshed reads are the
+      // answer either way.
+      await load();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Transaction failed.";
+      setError(msg.split(/\r?\n/)[0].slice(0, 160));
+    } finally {
+      setBusy(null);
+    }
+  }, [account, chosen, view, load]);
 
   /// Withdraw the creator's swept TAX from the processor.
   ///
@@ -974,6 +1074,17 @@ export function FeeClaimCard({
   // balance. If it has, the section below must not print the same number again
   // under a second heading.
   const parked = parkedRows(v, hasPaidHistory(payout));
+  // Whether this reader may withdraw a parked payout. Decided in lib/fees, so
+  // the "only the creator may press this" rule is a tested statement rather
+  // than a condition in JSX.
+  const parkedClaim = claimParkedButton({
+    splitter: v.splitter,
+    creator: v.creator,
+    account,
+    parkedNative18: v.parkedCreatorNative18,
+    parkedToken18: v.parkedCreatorToken18,
+    busy,
+  });
 
   return (
     // THE ONE STATE THAT HAS EARNED IT. Reaching here means `resolveLaunch`
@@ -994,7 +1105,13 @@ export function FeeClaimCard({
           question the owner asked and the one the card could not answer: it
           showed what is waiting and what is still in the pool, and nothing at
           all about the money that had already moved. */}
-      <PaidHistory payout={payout} creator={v.creator} symbol={symbol} />
+      <PaidHistory
+        payout={payout}
+        creator={v.creator}
+        symbol={symbol}
+        claim={parkedClaim}
+        onClaim={() => void claimParked()}
+      />
 
       <div className="mt-5">
         {/* "Earned, still in the pool", DELIBERATELY NOT "still to be claimed".

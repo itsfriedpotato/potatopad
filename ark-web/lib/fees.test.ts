@@ -7,6 +7,7 @@ import {toNative18} from "./arc";
 import {
   anyParked,
   canClaim,
+  claimParkedButton,
   feeButton,
   feeFigures,
   hasPaidHistory,
@@ -72,6 +73,10 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // The hooked line's token-leg park. Null is the v3 default - `ArgusFeeLocker`
     // has no such mapping to read - and the tests that care set it.
     parkedCreatorToken18: null,
+    // The v3 default: no splitter, so the parked-claim control never appears
+    // and the locker's own button at the foot of the card is the one that acts.
+    // The hooked tests set it.
+    splitter: null,
     ...over,
   };
 }
@@ -786,7 +791,7 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // moved, and reported the site as broken. Their tax had already been pushed
     // to their wallet. The claimable zero was correct and unreadable.
     const note = paidNote(payout());
-    assert.match(note, /already been sent/i);
+    assert.match(note, /All sent/i);
   });
 
   it("says nothing is waiting when the history is empty", () => {
@@ -794,7 +799,7 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // them is what lets each figure carry its own explanation instead of one
     // sentence trying to cover both.
     const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n}));
-    assert.match(note, /Nothing is waiting/i);
+    assert.match(note, /^Nothing waiting$/i);
   });
 
   it("gives those two states different sentences", () => {
@@ -809,10 +814,21 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
 
   it("puts the parked case first, because it is the only one with an action", () => {
     const note = paidNote(payout({parkedNative18: 5n * 10n ** 18n}));
-    assert.match(note, /waiting here for that wallet/i);
+    assert.match(note, /could not be delivered/i);
   });
 
-  it("never invites the reader to press a claim button", () => {
+  it("leaves the invitation to the control, which knows who is connected", () => {
+    // 🔴 RE-AIMED, NOT RELAXED. This used to say the card may never
+    // invite a claim, because on the hooked line no button could honour one -
+    // `run()` claims against the LOCKER and `ArgusV4HookedLocker` has no
+    // `claim()`. That is now wired to the splitter, so the invitation is
+    // honourable - but only in one state, and `paidNote` cannot tell whether it
+    // is in that state: it is pure prose about a launch, with no idea which
+    // wallet is connected. So the sentence stays neutral for every reader and
+    // {claimParkedButton} carries the invitation, gated and tested above.
+    //
+    // The rule underneath is unchanged and is the one this whole thread began
+    // with: never promise an action the page cannot perform.
     // 🔴 NOTHING ON THIS CARD CAN MOVE A PARKED BALANCE ON THE HOOKED LINE.
     // The claim button targets the LOCKER and `ArgusV4HookedLocker` has no
     // `claim()`; the splitter's `claim()` is not wired here. A sentence telling
@@ -844,8 +860,9 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // balance most likely to have something in it, because parking IS the
     // failure path.
     const note = paidNote(payout({parkedNative18: null, parkedToken18: null}));
-    assert.match(note, /withheld/i);
-    assert.doesNotMatch(note, /already/i);
+    assert.match(note, /could not be read/i);
+    // Must not read as a zero, and must not read as a payment either.
+    assert.doesNotMatch(note, /sent|waiting/i);
   });
 
   it("is silent when there is no history to talk about", () => {
@@ -862,11 +879,11 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
 
 describe("paidLifetimeNote says what the lifetime figure counts", () => {
   it("names the number of payments, so the figure reads as a running stream", () => {
-    assert.match(paidLifetimeNote(payout({payments: 13})), /across 13 payments/i);
+    assert.equal(paidLifetimeNote(payout({payments: 13})), "Across 13 payments");
   });
 
   it("says payment, singular, for one", () => {
-    assert.match(paidLifetimeNote(payout({payments: 1})), /across 1 payment\b/i);
+    assert.equal(paidLifetimeNote(payout({payments: 1})), "Across 1 payment");
   });
 
   it("drops the count rather than printing a zero or null one beside real money", () => {
@@ -875,7 +892,7 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
     for (const n of [null, 0]) {
       const note = paidLifetimeNote(payout({payments: n}));
       assert.doesNotMatch(note, /across/i);
-      assert.match(note, /Sent to the creator/i);
+      assert.equal(note, "");
     }
   });
 
@@ -885,14 +902,14 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
     // fees are sent to you automatically once the first ones come in", on a
     // launch where the first ones can never come. Seen on the real page.
     const note = paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
-    assert.match(note, /sends its creator none of its tax/i);
+    assert.match(note, /pays its creator nothing/i);
     assert.doesNotMatch(note, /yet/i);
   });
 
   it("believes the money over the configuration when the two disagree", () => {
     // A share read as zero beside payments that demonstrably happened is a bad
     // read of the share, not a launch that paid out by accident.
-    assert.doesNotMatch(paidLifetimeNote(payout({creatorBps: 0})), /sends its creator none/i);
+    assert.doesNotMatch(paidLifetimeNote(payout({creatorBps: 0})), /pays its creator nothing/i);
   });
 
   it("treats an unread share as the ordinary case, not as zero", () => {
@@ -907,6 +924,40 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
 
   it("is silent when there is no history", () => {
     assert.equal(paidLifetimeNote(payout({paidQuote6: null})), "");
+  });
+});
+
+/// 🔴 THE CUT MUST NOT COST THE DISTINCTION. The two sub-lines were
+/// four lines of prose and are now four words each, at the owner's word. What
+/// makes that safe is that the tiles are read TOGETHER - so this asserts the
+/// property on the PAIR rather than on either line, which is the thing that has
+/// to survive this shortening and the next one.
+describe("the three zero-states stay distinguishable as pairs", () => {
+  const pair = (p: CreatorPayout) => `${paidLifetimeNote(p)}|${paidNote(p)}`;
+
+  it("tells apart already-paid, nothing-yet, and never", () => {
+    const alreadyPaid = pair(payout());
+    const nothingYet = pair(payout({paidQuote6: 0n, paidToken18: 0n}));
+    const never = pair(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    assert.notEqual(alreadyPaid, nothingYet);
+    assert.notEqual(nothingYet, never);
+    assert.notEqual(alreadyPaid, never);
+  });
+
+  it("never leaves a $0.00 tile with nothing said about it", () => {
+    // A zero with no words beside it is the exact state a creator misread as a
+    // broken site. Whichever of the two lines carries it, SOMETHING must.
+    for (const p of [
+      payout({paidQuote6: 0n, paidToken18: 0n}),
+      payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}),
+      payout({parkedNative18: 5n}),
+      payout({parkedNative18: null, parkedToken18: null}),
+    ]) {
+      assert.ok(
+        paidLifetimeNote(p).length > 0 || paidNote(p).length > 0,
+        "both sub-lines are empty on a state that needs explaining"
+      );
+    }
   });
 });
 
@@ -970,6 +1021,93 @@ describe("parkedRows", () => {
   });
 });
 
+/* --------------------------------------------------------- the parked claim -- */
+
+const SPLITTER = "0x5555555555555555555555555555555555555555" as Address;
+
+/// A hooked launch with a payout the push could not deliver. Every test here
+/// changes exactly the one thing it is about.
+function claimIn(over: Partial<Parameters<typeof claimParkedButton>[0]> = {}) {
+  return claimParkedButton({
+    splitter: SPLITTER,
+    creator: CREATOR,
+    account: CREATOR,
+    parkedNative18: toNative18(5_000_000n),
+    parkedToken18: 0n,
+    busy: null,
+    ...over,
+  });
+}
+
+describe("claimParkedButton offers the withdrawal only where it works", () => {
+  it("offers it to the creator when something is parked", () => {
+    // The state the whole control exists for, and the one that cannot be
+    // reached on chain today: no live launch has a parked balance, so this
+    // assertion is the only place the happy path is exercised at all.
+    const b = claimIn();
+    assert.equal(b.show, true);
+    assert.equal(b.disabled, false);
+    assert.match(b.label, /claim/i);
+  });
+
+  it("🔴 hides it from every wallet that is not the creator", () => {
+    // `claim()` takes NO ARGUMENTS and pays `msg.sender` out of `msg.sender`'s
+    // own mappings - unlike the v3 processor's `claim(address)`, which names
+    // its beneficiary and is safe to hand to a passing visitor. Verified on
+    // chain: `claim()` on $LOCK's splitter reverts NothingToClaim() from the
+    // creator, the treasury and a stranger alike, because nothing is parked for
+    // any of them. A stranger pressing this spends gas to learn that.
+    assert.equal(claimIn({account: STRANGER}).show, false);
+    assert.equal(claimIn({account: TREASURY}).show, false);
+    assert.equal(claimIn({account: null}).show, false);
+  });
+
+  it("matches the creator case-insensitively", () => {
+    // `readContract` answers checksummed and `requestAddresses` may answer
+    // lowercase. A `===` here hides the button from the one wallet that can
+    // press it, which is the failure this control was added to end.
+    assert.equal(claimIn({account: CREATOR.toUpperCase() as Address}).show, true);
+  });
+
+  it("hides it when nothing is parked, rather than disabling it", () => {
+    // THE HEALTHY STATE, and it is the overwhelmingly common one: pushes
+    // succeed for an EOA, so a working launch parks nothing and this control
+    // never renders. A greyed button with a sentence under it would be four
+    // elements reporting an absence.
+    assert.equal(claimIn({parkedNative18: 0n, parkedToken18: 0n}).show, false);
+  });
+
+  it("offers it for a TOKEN-only park", () => {
+    // `claim()` pays both legs and reverts only when BOTH are zero, so a
+    // creator with only tokens waiting is entitled to the control. Gating on
+    // the quote leg alone would strand them.
+    assert.equal(claimIn({parkedNative18: 0n, parkedToken18: 10n ** 18n}).show, true);
+  });
+
+  it("treats an unread leg as nothing, never as maybe", () => {
+    // Null is "not read". Offering to spend gas on a maybe is the one direction
+    // that costs the reader money, so this is the single place in this file
+    // where a null is allowed to read as a zero - and it is safe because the
+    // cost of being wrong is a refresh, not a failed transaction.
+    assert.equal(claimIn({parkedNative18: null, parkedToken18: null}).show, false);
+    assert.equal(claimIn({parkedNative18: null, parkedToken18: 1n}).show, true);
+  });
+
+  it("hides it on the v3 line, which has no splitter to call", () => {
+    // There the locker holds the parked balance and the button at the foot of
+    // the card already claims it. Two controls for one balance is how a reader
+    // concludes there are two balances.
+    assert.equal(claimIn({splitter: null}).show, false);
+  });
+
+  it("stays visible but inert while a transaction is in flight", () => {
+    const b = claimIn({busy: "Claiming"});
+    assert.equal(b.show, true);
+    assert.equal(b.disabled, true);
+    assert.match(b.label, /Claiming/);
+  });
+});
+
 /* ----------------------------------------------------------------- wiring -- */
 
 describe("FeeClaimCard uses this module rather than a private copy", () => {
@@ -995,6 +1133,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
       "hasPaidHistory",
       "paidFigures",
       "paidNote",
+      "claimParkedButton",
     ]) {
       assert.ok(src.includes(name), `FeeClaimCard no longer uses ${name}`);
     }
@@ -1106,6 +1245,43 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // put a sentence about a claim under a figure about a payment.
     assert.match(src, /label="Paid to the creator"[\s\S]{0,160}?note=\{paidLifetimeNote\(payout\)\}/);
     assert.match(src, /label="Still to be claimed"[\s\S]{0,160}?note=\{paidNote\(payout\)\}/);
+  });
+
+  it("claims a parked payout against the SPLITTER, never the locker", () => {
+    // 🔴 THE BUG, PINNED AT THE SOURCE. `run()` writes `claim` to
+    // `view.locker`, which is correct on the v3 line and impossible on the
+    // hooked one - that locker has no `claim()`, confirmed by `eth_call`
+    // against the live pair. The new handler must target the splitter, and a
+    // future edit that "simplifies" the two handlers back into one address is
+    // exactly what this catches.
+    // Ordered substrings rather than one multi-line regex: the block spans a
+    // prettier-wrapped writeContract call, so a regex pinning the exact
+    // newlines breaks on reformatting and says nothing about the address.
+    const handler = src.slice(src.indexOf("const claimParked = useCallback"));
+    assert.ok(handler.length > 0, "the parked-claim handler is gone");
+    const body = handler.slice(0, handler.indexOf("}, [account"));
+    assert.ok(body.includes("const splitter = view.splitter"), "it no longer reads view.splitter");
+    assert.ok(body.includes("address: splitter,"), "the claim is no longer sent to the splitter");
+    assert.ok(!body.includes("view.locker"), "the parked claim still touches the locker");
+  });
+
+  it("takes the claim signature with NO argument, which is what pays msg.sender", () => {
+    // `claim(address)` is the v3 processor's shape and reverts as an unknown
+    // function against a splitter - verified on chain. Transcribing it here
+    // would build a transaction that cannot succeed.
+    assert.ok(
+      src.includes('"function claim() returns (uint256 amountUsdc6, uint256 amount18)"'),
+      "the splitter claim signature is no longer the no-argument form"
+    );
+  });
+
+  it("gates the parked control on claimParkedButton rather than on inline JSX", () => {
+    // Which wallet may press a button that moves money is a statement about
+    // somebody's money. Inlined as a ternary it is untestable, and the version
+    // of it that shipped - a claim aimed at a contract with no claim() - is
+    // what that costs.
+    assert.ok(src.includes("claimParkedButton({"), "the control no longer asks lib/fees");
+    assert.ok(src.includes("{claim.show && ("), "the control is no longer gated on claim.show");
   });
 
   it("names the wallet the money belongs to, from the vault and not the Portal", () => {

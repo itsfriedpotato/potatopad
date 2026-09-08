@@ -71,6 +71,15 @@ export type LockerView = {
   /// is "this line does not have one", which reads the same as "not read" to
   /// every consumer: withhold, do not print a zero.
   parkedCreatorToken18: bigint | null;
+  /// The hooked line's fee vault, which is the contract that actually holds a
+  /// parked payout and the only one with a `claim()` to withdraw it. NULL ON
+  /// THE v3 LINE, where the locker plays that part and `locker` above is the
+  /// address to call. Kept as its own field rather than overwriting `locker`
+  /// because the two are different contracts with different ABIs on the same
+  /// launch - `collect()` and `positionId()` are the locker's on BOTH lines,
+  /// and claiming against the wrong one of them is the defect this field was
+  /// added to fix.
+  splitter: Address | null;
 
   /// The launch's tax processor, or null when the Portal reports none.
   ///
@@ -275,73 +284,66 @@ export function hasPaidHistory(p: CreatorPayout): boolean {
   return p.paidQuote6 !== null;
 }
 
-/// The one sentence that separates the two zeros.
+/// The line under the CLAIMABLE figure.
 ///
-/// FIVE STATES, and the order is the argument:
+/// 🔴 THE DISTINCTION IS CARRIED BY THE PAIR OF TILES, NOT BY
+/// EITHER LINE ALONE, and that is what makes four words enough. Read together
+/// the three states are unambiguous:
 ///
-///  1. Something is parked. That is the exception path and it outranks
-///     everything else, because it is the only state with an action in it.
-///  2. The parked figure could not be read. Withheld, and said so - the same
-///     rule {yoursNote} follows, for the same reason: a wallet whose balance
-///     failed to read is exactly the wallet most likely to have something in it.
-///  3. Paid something, nothing parked. THE HEALTHY CASE, and the whole point of
-///     this block: the zero beside it is a zero because the money already left.
-///  4. Paid nothing, nothing parked, and the creator's share is ZERO. A third
-///     zero, and the one that was wrong: it is not "not yet", it is "not ever".
-///  5. Paid nothing, nothing parked, and there IS a share. Also a true zero.
-///  6. No history. The block does not render; empty string keeps the caller's
-///     check a falsy test.
+///   Across 13 payments   /  All sent, nothing waiting   -> paid, and up to date
+///   Nothing paid yet     /  Nothing waiting             -> nothing has accrued
+///   Pays its creator nothing /  (silent)                -> and never will
+///
+/// That is the distinction this whole card exists for: a creator pressed
+/// "Claim tax", nothing moved, and they reported the site as broken, because a
+/// zero with nothing beside it cannot say whether the money already arrived.
+/// Shortening the words is fine; collapsing any two of those three rows is not.
+///
+/// ORDER IS THE ARGUMENT. A parked balance outranks everything, because it is
+/// the only state with an action in it. An unread balance is withheld rather
+/// than called zero - the same rule {yoursNote} follows, and for the same
+/// reason: a balance that failed to read is exactly the one most likely to have
+/// something in it, since parking IS the failure path.
 export function paidNote(p: CreatorPayout): string {
   if (p.paidQuote6 === null) return "";
   if ((p.parkedNative18 ?? 0n) > 0n || (p.parkedToken18 ?? 0n) > 0n) {
-    return "A payment could not reach the creator's wallet, so it is waiting here for that wallet, and no other, to withdraw it.";
+    return "A payout could not be delivered";
   }
-  if (p.parkedNative18 === null) {
-    return "This could not be read, so it is withheld rather than shown as zero.";
-  }
-  // NOTHING, because the tile beside this one has already explained the zero
-  // and repeating it here would fill the card with two sentences saying the
-  // same thing about a launch that pays its creator nothing.
+  if (p.parkedNative18 === null) return "Could not be read";
+  // NOTHING, because the tile beside this one has already said it and two
+  // sentences about one launch paying its creator nothing is the wordiness
+  // this pass exists to remove.
   if (p.creatorBps === 0) return "";
-  if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) {
-    // 🔴 NO INTERNALS IN COPY A CREATOR READS, and no promise of a
-    // button either. On the hooked line nothing on this card can move a parked
-    // balance - the claim button targets the locker, which has no `claim()`
-    // there - so a sentence inviting the reader to claim would repeat the exact
-    // complaint this work started from.
-    return "Nothing is waiting, because it has already been sent. This stays at zero while everything is working.";
-  }
-  return "Nothing is waiting. Payouts are sent automatically as they come in.";
+  if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) return "All sent, nothing waiting";
+  return "Nothing waiting";
 }
 
-/// The line under the LIFETIME figure: what it counts, and over what.
+
+/// The line under the LIFETIME figure: what it counts.
 ///
-/// 🔴 THE SUB-LINE IS WHERE THE TWO ZEROS ARE TOLD APART, which is
-/// the whole task. A tile reading "$0.00" is ambiguous until something beside it
-/// says whether the launch has paid nothing YET or pays its creator nothing
-/// EVER, and six of the eighteen live launches are the second kind - $ARK sends
-/// its whole tax to buybacks and dividends. Saying it here rather than in a
-/// tooltip is deliberate: a figure whose meaning is one hover away is a figure
-/// most readers will misread.
+/// "Across 13 payments" and not a sentence. The heading says who was paid and
+/// the figure says how much, so the only thing left worth a reader's eye is
+/// that the stream RAN - thirteen times, not once. See {paidNote} for the
+/// three-state distinction the two lines carry between them.
 ///
-/// The count is DISTINCT PAYMENTS, so "across 13 payments" is the number of
-/// times money moved, not the number of log rows it took to record it.
+/// The count is DISTINCT PAYMENTS, so it is the number of times money moved,
+/// not the number of log rows it took to record it.
 export function paidLifetimeNote(p: CreatorPayout): string {
   if (p.paidQuote6 === null) return "";
   if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) {
     const n = p.payments;
-    if (n === null || n <= 0) return "Sent to the creator's wallet since this launch opened.";
-    return `Sent to the creator's wallet since this launch opened, across ${n} ${
-      n === 1 ? "payment" : "payments"
-    }.`;
+    // NOTHING rather than a sentence when the count is missing. The figure
+    // above is already the whole claim; "since this launch opened" is what a
+    // lifetime total MEANS, and the heading already says who it went to. This
+    // branch is defensive anyway - the count comes off the same walk as the
+    // money, so money without a count is not reachable from the card.
+    if (n === null || n <= 0) return "";
+    return `Across ${n} ${n === 1 ? "payment" : "payments"}`;
   }
-  // Believing the money over the configuration, the same way {paidNote} does:
-  // reached only where the walk completed and found nothing.
-  if (p.creatorBps === 0) {
-    return "This launch sends its creator none of its tax. The whole of it goes to the buckets shown beside the tax rates, so this stays at zero.";
-  }
-  return "Nothing has reached the creator's wallet yet. This counts every payment since the launch opened.";
+  if (p.creatorBps === 0) return "This launch pays its creator nothing";
+  return "Nothing paid yet";
 }
+
 
 /// The two dollar figures of the lifetime block, as strings.
 ///
@@ -370,6 +372,70 @@ export function parkedRows(
   const creator = !creatorShownAbove && view.parkedCreatorNative18 > 0n;
   const treasury = view.parkedTreasuryNative18 > 0n;
   return {show: creator || treasury, creator, treasury};
+}
+
+/* ------------------------------ the parked claim --------------------------- */
+
+/// Whether the card may offer to withdraw a parked payout, and what the control
+/// says.
+///
+/// 🔴 `claim()` PAYS `msg.sender` AND NOBODY ELSE. The hooked splitter's
+/// claim takes NO ARGUMENTS - `claim()`, selector 0x4e71d92d - unlike the v3
+/// processor's `claim(address)`, which names its beneficiary and is therefore
+/// safe to offer to a passing visitor. Here a stranger pressing it sends a
+/// transaction that reads THEIR empty balance, reverts `NothingToClaim()`, and
+/// costs them gas to learn nothing. Verified on chain by `eth_call` against
+/// $LOCK's splitter from three different addresses: all three revert with
+/// 0x969bf728, which is `NothingToClaim()`.
+///
+/// So the control EXISTS ONLY WHERE PRESSING IT WORKS. Not disabled, not
+/// explained - absent. That is the rule this whole card was rewritten around:
+/// a creator pressed a claim button, nothing moved, and they reported the site
+/// as broken. A button that cannot pay the person looking at it is that bug
+/// with a different label.
+///
+/// FOUR THINGS MUST ALL HOLD, and each of them fails closed:
+///
+///  1. A splitter to call. Null on the v3 line, whose parked balances are the
+///     locker's and are already served by the button at the foot of the card.
+///  2. Something actually parked, in EITHER leg. `claim()` pays both and
+///     reverts only when both are zero, so a creator with only tokens waiting
+///     still gets the control. A leg that could not be READ counts as nothing
+///     here - null is not a balance, and offering to spend gas on a maybe is
+///     the one direction that costs the reader money.
+///  3. The connected wallet IS the creator. This is the `msg.sender` rule
+///     above, and it is why the card reads the creator off the splitter rather
+///     than off the Portal: the address that gates the button and the address
+///     the parked balance was read for have to be the same one.
+///  4. No transaction already in flight.
+export type ParkedClaim = {show: boolean; label: string; disabled: boolean};
+
+export function claimParkedButton(input: {
+  /// The hooked line's fee vault, or null where there is none to call.
+  splitter: Address | null;
+  /// The creator as the VAULT reports it, not as the Portal does.
+  creator: Address;
+  account: Address | null;
+  /// Native 18dp, the same scale {LockerView.parkedCreatorNative18} carries.
+  parkedNative18: bigint | null;
+  /// 18dp of the launched token.
+  parkedToken18: bigint | null;
+  /// The verb of a transaction in flight, or null.
+  busy: string | null;
+}): ParkedClaim {
+  const {splitter, creator, account, parkedNative18, parkedToken18, busy} = input;
+  const hidden = {show: false, label: "", disabled: true};
+
+  if (splitter === null) return hidden;
+  // Null is NOT a balance. See rule 2.
+  if ((parkedNative18 ?? 0n) <= 0n && (parkedToken18 ?? 0n) <= 0n) return hidden;
+  // Case-insensitive for the same reason {isCreator} is: `readContract` answers
+  // checksummed and `requestAddresses` may answer lowercase, and a `===` here
+  // would hide the button from the one wallet that can press it.
+  if (!account || account.toLowerCase() !== creator.toLowerCase()) return hidden;
+
+  if (busy !== null) return {show: true, label: `${busy}...`, disabled: true};
+  return {show: true, label: "Claim what is waiting", disabled: false};
 }
 
 /* --------------------------------- states --------------------------------- */
