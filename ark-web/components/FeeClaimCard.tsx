@@ -4,16 +4,20 @@ import {useCallback, useEffect, useState} from "react";
 import {formatUnits, parseAbi, toEventSelector, type Address} from "viem";
 
 import {
-  anyParked,
   canClaim,
   feeButton,
   feeFigures,
+  hasPaidHistory,
   hasPending,
   isCreator as isCreatorOf,
+  paidFigures,
+  paidNote,
+  parkedRows,
   pendingNote,
   usd,
   usdFromNative18,
   yoursNote,
+  type CreatorPayout,
   type LockerView,
 } from "@/lib/fees";
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
@@ -76,6 +80,14 @@ const splitterFeeAbi = parseAbi([
   "function treasury() view returns (address)",
   "function treasuryBps() view returns (uint16)",
   "function claimableQuote6(address) view returns (uint256)",
+  /// THE OTHER HALF OF THE SAME PARK, and it was not being read at all. A push
+  /// of the LAUNCHED TOKEN can fail exactly the way a quote push can -
+  /// `_pushToken` parks into this mapping and `claim()` pays both legs in one
+  /// transaction - so a card reading only the quote side can tell a creator
+  /// there is nothing waiting while tokens sit in the splitter with their name
+  /// on them. 18dp of the token, NOT money: it never goes near a dollar
+  /// formatter.
+  "function claimableToken18(address) view returns (uint256)",
   "function claim() returns (uint256)",
 ]);
 
@@ -232,7 +244,86 @@ function Shell({eyebrow = null, children}: {eyebrow?: string | null; children: R
 
 /* --------------------------------- card ---------------------------------- */
 
-export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) {
+/// The launch's lifetime tax payout, and the two figures either side of it.
+///
+/// 🔴 THE HEADLINE IS "PAID TO THE CREATOR", NOT "PAID TO YOU". Anybody
+/// can open this page, and for everybody but one wallet "you" is false. This
+/// card already carries a scar from a figure a reader took to be theirs - see
+/// the note on the two pots below - and the honest heading costs nothing,
+/// because the creator's address is a pill at the top of the same page.
+///
+/// THE PAIR IS THE POINT. A creator pressed "Claim tax", nothing moved, and
+/// they reported the site as broken; their tax had already been pushed to their
+/// wallet, so zero was the correct claimable figure and it was also unreadable
+/// as good news. The lifetime total beside it is what turns "$0.00 waiting" from
+/// an alarm into a receipt. {paidNote} chooses which of those two zeros is being
+/// looked at.
+function PaidHistory({
+  payout,
+  symbol,
+}: {
+  payout: CreatorPayout;
+  symbol: string;
+}) {
+  if (!hasPaidHistory(payout)) return null;
+  const lifetime = paidFigures(payout);
+  const note = paidNote(payout);
+  const paidToken18 = payout.paidToken18 ?? 0n;
+  const parkedToken18 = payout.parkedToken18 ?? 0n;
+
+  return (
+    <div className="mt-5 border-b border-line pb-5">
+      <Eyebrow>Paid to the creator</Eyebrow>
+      {/* Lifetime, and it says so, because "paid" without a span invites the
+          reading "this week" - which is the reading a truncated log walk would
+          have made true by accident. */}
+      <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">{lifetime.paid}</p>
+      {paidToken18 > 0n && (
+        <p className="mt-2 text-[10px] leading-relaxed text-muted">
+          Plus{" "}
+          {Number(formatUnits(paidToken18, 18)).toLocaleString("en-US", {
+            maximumFractionDigits: 2,
+          })}{" "}
+          {symbol}, paid in the token rather than in USDC.
+        </p>
+      )}
+      <div className="mt-3 space-y-2">
+        <Row label="Still to be claimed" value={lifetime.parked} />
+        {parkedToken18 > 0n && (
+          <Row
+            label="Also waiting, in tokens"
+            value={`${Number(formatUnits(parkedToken18, 18)).toLocaleString("en-US", {
+              maximumFractionDigits: 2,
+            })} ${symbol}`}
+          />
+        )}
+      </div>
+      {note && <p className="mt-2.5 text-[10px] leading-relaxed text-muted">{note}</p>}
+    </div>
+  );
+}
+
+export function FeeClaimCard({
+  token,
+  symbol,
+  /// Lifetime tax paid to this launch's creator, summed on the SERVER from the
+  /// splitter's `Paid` and `Claimed` logs - see lib/payouts.ts. It arrives as a
+  /// prop rather than being read here because it is an eighteen-page
+  /// `eth_getLogs` walk today and one page more every twelve hours, which is not
+  /// something to run in every visitor's browser through our own rate-limited
+  /// proxy. It is also not a per-viewer figure: it is a fact about the launch,
+  /// the same for everyone looking.
+  ///
+  /// Decimal strings, because bigints do not cross the server/client boundary.
+  /// Null - or absent - means the walk did not cover the launch's whole history,
+  /// and the block simply does not render. Never zero. A partial sum is a
+  /// smaller, plausible, wrong number and this card must not print one.
+  creatorPaid = null,
+}: {
+  token: Address;
+  symbol: string;
+  creatorPaid?: {quote6: string; token18: string} | null;
+}) {
   /// Read from the shared context in lib/wallet.tsx, not held here. This card
   /// was the worst case of the old per-panel state: a creator who had just
   /// connected in the trade panel one section above was told "Connect to see
@@ -302,7 +393,12 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
       // every split, threshold and button decision in native units; handing it a
       // 6-decimal figure would understate a creator's parked fees by 1e12 and
       // the card would say they have nothing.
-      const [parkedCreatorNative18, parkedTreasuryNative18] = found.hooked
+      //
+      // The third entry is the creator's TOKEN leg, and it exists only on the
+      // hooked line. `null` on the v3 locker is a statement about the contract,
+      // not about the balance: `ArgusFeeLocker` parks one currency and has no
+      // `claimableToken18` to ask.
+      const [parkedCreatorNative18, parkedTreasuryNative18, parkedCreatorToken18] = found.hooked
         ? await Promise.all([
             pc
               .readContract({
@@ -320,6 +416,17 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
                 args: [treasury],
               })
               .then((v) => (v as bigint) * 1_000_000_000_000n),
+            pc
+              .readContract({
+                address: found.hooked.splitter,
+                abi: splitterFeeAbi,
+                functionName: "claimableToken18",
+                args: [creator],
+              })
+              // NULL, NOT 0n. A failed read here must not become "no tokens are
+              // waiting for you" - it is the same rule the parked quote leg and
+              // `loadYours` follow, and the reason this whole card exists.
+              .catch(() => null),
           ])
         : await Promise.all([
             pc.readContract({
@@ -334,6 +441,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
               functionName: "claimableNative18",
               args: [treasury],
             }),
+            Promise.resolve(null),
           ]);
 
       // The creator's swept tax, waiting to be claimed - on the builds that
@@ -431,6 +539,7 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           pendingTokenRaw18,
           parkedCreatorNative18,
           parkedTreasuryNative18,
+          parkedCreatorToken18,
           processor,
           parkedTaxCreatorNative18,
         },
@@ -789,6 +898,22 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
   const earnedTotal = usd(v.pendingQuoteUsdc6);
   const btn = feeButton({view: v, account, yoursNative18, busy});
 
+  // The server's log walk and the card's own live reads, joined into the one
+  // shape lib/fees.ts decides from. The strings are parsed here rather than in
+  // `lib/fees` so every figure that file reasons about is a bigint with its
+  // scale in its name: `quote6` is SIX decimals off `Paid`, `parkedNative18` is
+  // eighteen off `claimableQuote6 * 1e12`, and mixing them is the 1e12 error.
+  const payout: CreatorPayout = {
+    paidQuote6: creatorPaid ? BigInt(creatorPaid.quote6) : null,
+    paidToken18: creatorPaid ? BigInt(creatorPaid.token18) : null,
+    parkedNative18: v.parkedCreatorNative18,
+    parkedToken18: v.parkedCreatorToken18,
+  };
+  // Whether the block above has already spoken for the creator's parked
+  // balance. If it has, the section below must not print the same number again
+  // under a second heading.
+  const parked = parkedRows(v, hasPaidHistory(payout));
+
   return (
     // THE ONE STATE THAT HAS EARNED IT. Reaching here means `resolveLaunch`
     // got an answer from a Portal in the published list and that answer named
@@ -804,8 +929,21 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
           section exists to end. */}
       <TaxClaim view={v} account={account} busy={busy} onClaim={claimTax} />
 
+      {/* WHAT HAS ACTUALLY BEEN PAID, above the pool figure, because it is the
+          question the owner asked and the one the card could not answer: it
+          showed what is waiting and what is still in the pool, and nothing at
+          all about the money that had already moved. */}
+      <PaidHistory payout={payout} symbol={symbol} />
+
       <div className="mt-5">
-        <Eyebrow>Earned, still in the pool</Eyebrow>
+        {/* "Earned, still in the pool", DELIBERATELY NOT "still to be claimed".
+            This figure is uncollected Uniswap fees sitting in the locked
+            position: nobody claims it, `collect()` harvests it and the splitter
+            routes it onward in the same transaction. Renaming it to match the
+            claim vocabulary above would make the label state something false
+            about where the money is and who can move it. The claim question is
+            answered by the block above instead, which is a different pot. */}
+        <Eyebrow>Earned, not yet paid out</Eyebrow>
         {v.pendingKnown && (
           // ONE figure, deliberately larger than every other number on the card.
           // Two matched figures read as a pair to be reconciled, and these two
@@ -842,13 +980,16 @@ export function FeeClaimCard({token, symbol}: {token: Address; symbol: string}) 
             have it. */}
       </div>
 
-      {anyParked(v) && (
+      {parked.show && (
         <div className="mt-5 border-t border-line pt-5">
           <Eyebrow>Parked in the vault</Eyebrow>
           <div className="mt-3 space-y-2">
-            {/* Native 18dp on the way in. `feeFigures` did the 1e12 conversion. */}
-            <Row label="Creator" value={figures.parkedCreator} />
-            <Row label="Treasury" value={figures.parkedTreasury} />
+            {/* Native 18dp on the way in. `feeFigures` did the 1e12 conversion.
+                The creator's row is dropped when the block above is already
+                showing that balance as "Still to be claimed" - see
+                {parkedRows}. */}
+            {parked.creator && <Row label="Creator" value={figures.parkedCreator} />}
+            {parked.treasury && <Row label="Treasury" value={figures.parkedTreasury} />}
           </div>
           <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
             A collect could not pay these directly, so they wait here. Only the wallet they belong

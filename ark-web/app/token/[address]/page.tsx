@@ -6,6 +6,10 @@ import {FeeClaimCard} from "@/components/FeeClaimCard";
 import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+/// The same money formatter the Fees card prints with, so a dollar figure means
+/// the same thing in both cards on this page - including the "<$0.01" floor,
+/// which is what stops a real dividend rendering as "$0.00".
+import {usd} from "@/lib/fees";
 import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
 import {ChartRange} from "./ChartRange";
 import {LiveRefresh} from "@/components/LiveRefresh";
@@ -382,6 +386,114 @@ function OutLink({href, children}: {href: string; children: React.ReactNode}) {
       {children}
       <span aria-hidden>&#8599;</span>
     </a>
+  );
+}
+
+/// What the tax has ACTUALLY delivered, under the shares that say where it goes.
+///
+/// WHY IT SITS DIRECTLY BELOW THE DONUT. The allocation above is a PLAN: fixed
+/// at launch, unchangeable, and true of every trade that ever happens. It says
+/// nothing about whether any of it has happened yet. A holder reading
+/// "Dividends 50%" has no way to tell a launch paying out weekly from one whose
+/// splitter has never been cranked, and that is the question the owner asked -
+/// how much bought back, how much paid in dividends. Promise, then receipt, in
+/// that order, in one card.
+///
+/// 🔴 A ROW ONLY EXISTS WHERE THE BUCKET DOES, AND ONLY WHERE IT WAS READ.
+/// Three states are being kept apart and only one of them is a number:
+///
+///   - the launch has no such bucket (`burn`/`liquidity` at zero bps, or no
+///     tracker at all). The row is absent, the same way {TaxAllocation} drops an
+///     empty share rather than drawing it at 0%, because a launch that cannot
+///     ever buy back is not a launch that has not bought back YET.
+///   - the read did not land. Absent, never "$0.00". A dividend total that
+///     failed to load and rendered as zero would tell every holder of a paying
+///     token that they have been paid nothing.
+///   - the bucket exists, was read, and is zero. THAT is a figure, and it prints.
+///     It is the difference between "not started" and "not built", which is the
+///     whole point of putting receipts under the plan.
+function Delivered({
+  burnBps,
+  burned,
+  payouts,
+  symbol,
+}: {
+  burnBps: number;
+  /// The formatted balance at the burn address, or null when nothing is there
+  /// or the read failed. SAME NUMBER as the "Burned" tile in the stats row
+  /// above, deliberately: it is one balance, and computing a second one is how
+  /// two figures on one page end up disagreeing about the same tokens.
+  burned: string | null;
+  payouts: Extract<TokenRead, {kind: "ok"}>["payouts"];
+  symbol: string;
+}) {
+  // 🔴 NO SUB-NOTES. Each row carried a second line - "held at the burn
+  // address", "more has arrived and is waiting to settle" - and three of them
+  // stacked turned a four-line block into eight, with the labels wrapping to
+  // two and three lines around them. The figures are the point; the commentary
+  // was answering questions nobody had asked yet.
+  const rows: {label: string; value: string}[] = [];
+
+  if (burnBps > 0 && burned) {
+    rows.push({
+      label: "Bought back and burned",
+      // 🔴 "0" HERE IS A TRUNCATION, NOT A ZERO, and printing it as one was
+      // wrong on three live launches. `burned` is null when the burn address
+      // holds exactly nothing, so the string "0" can ONLY mean a balance below
+      // one whole token: $SQUIRREL, $JERRY and $CASH each hold 250,239,775 base
+      // units there - two ten-billionths of a token, launch dust rather than a
+      // buyback - and this row read "Bought back and burned: 0 SQUIRREL", which
+      // states a zero balance that is not zero. A holder takes the same meaning
+      // from either wording; the sentence just has to stop being false.
+      value: burned === "0" ? `under 1 ${symbol}` : `${burned} ${symbol}`,
+    });
+  }
+
+  if (payouts.dividendsPaidUsdc6 !== null) {
+    // What has REACHED holders, not what the tracker has been handed.
+    // `totalDeposited` runs ahead of `totalPaid` by whatever has not settled to
+    // an account yet - $LOCK carries $25.64 of a $223.45 stream in that gap -
+    // and this row is a receipt, so it reports the smaller, truer figure. The
+    // deposited side is read in ./chain.ts and deliberately not shown: a second
+    // number here needed a sentence to explain it, and the sub-notes came out.
+    rows.push({
+      label: "Dividends paid to holders",
+      value: usd(BigInt(payouts.dividendsPaidUsdc6)),
+    });
+  }
+
+  if (payouts.liquidityAddedUsdc6 !== null) {
+    // The quote side only. The token leg that went in beside it is real and is
+    // NOT summed with this one - dollars against 18dp of the launch token, which
+    // is the 1e12 error - so it is left out of a one-line row rather than folded
+    // into it. UNEXERCISED: every live launch reads `liquidityBps == 0`, so this
+    // row has never rendered on Arc.
+    rows.push({
+      label: "Put back into liquidity",
+      value: usd(BigInt(payouts.liquidityAddedUsdc6)),
+    });
+  }
+
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="mt-4 border-t border-line pt-4">
+      <p className="text-[10px] uppercase tracking-[0.1em] text-muted">Delivered so far</p>
+      {/* 🔴 ONE LINE EACH, AND THE LABEL TRUNCATES RATHER THAN WRAPS.
+          "Dividends paid to holders" was breaking across three lines while its
+          figure sat on the first, so the two stopped reading as a pair.
+          `whitespace-nowrap` on the value and `truncate` on the label keeps
+          every row one line tall and every figure on the same right edge,
+          which is what makes a column of numbers scannable. */}
+      <ul className="mt-3 space-y-2.5">
+        {rows.map((r) => (
+          <li key={r.label} className="flex items-baseline justify-between gap-3 text-[13px]">
+            <span className="min-w-0 truncate text-muted">{r.label}</span>
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-bone">{r.value}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -933,27 +1045,30 @@ function ArgusLaunch({
                 null
               )}
 
+              {/* 🔴 THE HEALTHY CASE NOW SAYS NOTHING, BECAUSE THE CHART BELOW
+                  ALREADY SAYS IT. This read "Part of the tax reaches holders as
+                  USDC dividends..." directly above a chart captioned "Where the
+                  tax goes" carrying a Dividends row. Two statements of one fact,
+                  and the prose was the weaker of them.
+
+                  The other two branches STAY, because each carries something the
+                  chart cannot: that the tax is currently zero so nothing new is
+                  arriving, and that a launch has no holder share at all. The
+                  chart drops empty rows, so "no dividends" reads there as an
+                  absence rather than as a statement.
+
+                  Present tense only while there is a tax to take a share of.
+                  With both rates at zero the sentence describes a flow that has
+                  stopped, and the configuration is the only part still true. */}
               {hasDividends ? (
-                // Present tense only while there is a tax to take a share of.
-                // With both rates at zero the sentence describes a flow that has
-                // stopped, and the launch's configuration is the only part of it
-                // still true.
-                <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                  {taxed ? (
-                    <>
-                      Part of the tax reaches holders as <span className="text-gold">USDC</span>{" "}
-                      dividends, paid out through this launch&apos;s{" "}
-                      <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
-                    </>
-                  ) : (
-                    <>
-                      This launch was built to pay holders <span className="text-gold">USDC</span>{" "}
-                      dividends through its{" "}
-                      <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
-                      No tax is being charged now, so nothing new is reaching it.
-                    </>
-                  )}
-                </p>
+                taxed ? null : (
+                  <p className="mt-3 text-[13px] leading-relaxed text-muted">
+                    This launch was built to pay holders <span className="text-gold">USDC</span>{" "}
+                    dividends through its{" "}
+                    <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
+                    No tax is being charged now, so nothing new is reaching it.
+                  </p>
+                )
               ) : (
                 // Not silence. The old page told every visitor that holders are
                 // paid in USDC, which is only true of a launch that configured a
@@ -972,11 +1087,27 @@ function ArgusLaunch({
                   answer. Renders nothing on the v3 line, where the split lives
                   on a processor this page does not read. */}
               {read.allocation && <TaxAllocation allocation={read.allocation} />}
+
+              {/* The receipts under the plan. Renders nothing at all on a
+                  launch with no burn share, no tracker and no liquidity share,
+                  which keeps the card exactly as it was for those. */}
+              <Delivered
+                burnBps={read.allocation?.burn ?? 0}
+                burned={burned}
+                payouts={read.payouts}
+                symbol={symbol}
+              />
             </Card>
 
             {/* Resolves its own locker through the Portal and renders its own
-                empty and unreadable states, so it is safe beside anything. */}
-            <FeeClaimCard token={read.address} symbol={symbol} />
+                empty and unreadable states, so it is safe beside anything.
+
+                `creatorPaid` is the one figure it cannot read for itself at a
+                sensible price: an eighteen-page `eth_getLogs` walk, summed on
+                the server with a per-process cache. Null when the walk did not
+                cover the launch's whole history, and the card then shows no
+                lifetime figure rather than a partial one. */}
+            <FeeClaimCard token={read.address} symbol={symbol} creatorPaid={read.creatorPaid} />
           </div>
 
           {/* The Pool card used to live here and showed, for every token, the

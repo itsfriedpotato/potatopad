@@ -61,6 +61,16 @@ export type LockerView = {
   /// Parked in the locker because a direct payment failed. Native 18dp.
   parkedCreatorNative18: bigint;
   parkedTreasuryNative18: bigint;
+  /// The creator's parked LAUNCHED-TOKEN leg, 18dp, or null where the line has
+  /// no such mapping to read.
+  ///
+  /// NOT MONEY, and it is a separate field rather than a second native figure
+  /// for that reason: `claimableToken18` is a token balance, so it is rendered
+  /// with the symbol beside it and never passed to a dollar formatter. Only the
+  /// hooked line parks a token leg - `ArgusFeeLocker` has one currency - so null
+  /// is "this line does not have one", which reads the same as "not read" to
+  /// every consumer: withhold, do not print a zero.
+  parkedCreatorToken18: bigint | null;
 
   /// The launch's tax processor, or null when the Portal reports none.
   ///
@@ -201,8 +211,116 @@ export function feeFigures(view: LockerView, yoursNative18: bigint | null): FeeF
 /// Whether the "Parked in the vault" block appears at all. Both sides, because
 /// a visitor who is neither should still see that the vault is holding
 /// somebody's money.
+/// Expressed through {parkedRows} rather than beside it, so the question "is
+/// there anything to show" and the question "which rows" cannot drift into
+/// disagreeing - a section that renders with every row hidden is an empty box
+/// with a heading on it.
 export function anyParked(view: LockerView): boolean {
-  return view.parkedCreatorNative18 > 0n || view.parkedTreasuryNative18 > 0n;
+  return parkedRows(view, false).show;
+}
+
+/* ------------------------------ lifetime paid ------------------------------ */
+
+/**
+ * What a launch has actually paid its creator, and what is still waiting.
+ *
+ * WHY THESE TWO SIT TOGETHER. A creator pressed "Claim tax", nothing happened,
+ * and they reported the site as broken. Nothing was broken: their tax had
+ * already been pushed to their wallet, so the claimable figure was correctly
+ * zero. A zero with no history beside it cannot tell the difference between
+ * "you were already paid" and "nothing has ever accrued", and those are opposite
+ * pieces of news. Neither number answers on its own; the pair does.
+ *
+ * THE SCALES, NAMED, because the quote leg here is SIX decimals and every other
+ * figure the card handles is native eighteen. `Paid(to, quoteAsset, amount)`
+ * carries `amountUsdc6` - see `_pushQuote` - so it goes through {usd} and never
+ * {usdFromNative18}, which would render $197.80 as $197,803,814.00.
+ */
+export type CreatorPayout = {
+  /// Lifetime received: `Paid` plus `Claimed`, both currencies. NULL when the
+  /// log walk did not cover the launch's whole history - never zero. See
+  /// lib/payouts.ts for why a partial walk is withheld rather than shown.
+  paidQuote6: bigint | null;
+  paidToken18: bigint | null;
+  /// Waiting in the splitter because a push could not land. Native 18dp for the
+  /// quote leg, to match {LockerView.parkedCreatorNative18} which is the same
+  /// money. Null is "not read".
+  parkedNative18: bigint | null;
+  /// The token leg of the same park, 18dp of the LAUNCHED token, not money.
+  parkedToken18: bigint | null;
+};
+
+/// Whether the lifetime block has anything to say. It needs the walk to have
+/// completed; a parked balance on its own is already covered by the "Parked in
+/// the vault" section and does not need a second home.
+export function hasPaidHistory(p: CreatorPayout): boolean {
+  return p.paidQuote6 !== null;
+}
+
+/// The one sentence that separates the two zeros.
+///
+/// FIVE STATES, and the order is the argument:
+///
+///  1. Something is parked. That is the exception path and it outranks
+///     everything else, because it is the only state with an action in it.
+///  2. The parked figure could not be read. Withheld, and said so - the same
+///     rule {yoursNote} follows, for the same reason: a wallet whose balance
+///     failed to read is exactly the wallet most likely to have something in it.
+///  3. Paid something, nothing parked. THE HEALTHY CASE, and the whole point of
+///     this block: the zero beside it is a zero because the money already left.
+///  4. Paid nothing, nothing parked. Also a true zero, and a different one.
+///  5. No history. The block does not render; empty string keeps the caller's
+///     check a falsy test.
+export function paidNote(p: CreatorPayout): string {
+  if (p.paidQuote6 === null) return "";
+  if ((p.parkedNative18 ?? 0n) > 0n || (p.parkedToken18 ?? 0n) > 0n) {
+    return "A payment could not reach the creator's wallet, so it is waiting in the vault. Only that wallet can withdraw it.";
+  }
+  if (p.parkedNative18 === null) {
+    return "Whether anything is waiting could not be read, so that figure is withheld rather than shown as zero.";
+  }
+  if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) {
+    // 🔴 NO INTERNALS IN COPY A CREATOR READS. This said the tax goes to
+    // their wallet "as the splitter is cranked", which names two things that
+    // exist only in our contracts - a creator has no idea what a splitter is
+    // or what cranking one means, and a sentence they cannot parse reads as an
+    // excuse rather than an explanation. The fact they need is that the money
+    // already arrived and there is nothing for them to do.
+    return "Nothing is waiting. Your fees have already been sent to you automatically, so this stays at zero while everything is working.";
+  }
+  // 🔴 SAME RULE AS THE BRANCH ABOVE: no internals. "The next time the
+  // splitter is cranked" names a contract and an operation a creator has never
+  // heard of, to explain a delay they only need to know is temporary.
+  return "Nothing has been paid out yet and nothing is waiting. Your fees are sent to you automatically once the first ones come in.";
+}
+
+/// The two dollar figures of the lifetime block, as strings.
+///
+/// `paid` is 6dp and `parked` is native 18dp, and they are converted by
+/// different functions on purpose - see the note on {CreatorPayout}. "-" for a
+/// figure that was not read, the same placeholder {FeeFigures.yours} uses.
+export function paidFigures(p: CreatorPayout): {paid: string; parked: string} {
+  return {
+    paid: p.paidQuote6 === null ? "-" : usd(p.paidQuote6),
+    parked: p.parkedNative18 === null ? "-" : usdFromNative18(p.parkedNative18),
+  };
+}
+
+/// Which rows the "Parked in the vault" section shows, given that the block
+/// above may already have shown the creator's side.
+///
+/// WITHOUT THIS THE SAME NUMBER APPEARS TWICE. "Still to be claimed: $5.00" and
+/// "Parked in the vault - Creator: $5.00" are one balance, and a creator reading
+/// both concludes there are two of them. So when the lifetime block is on
+/// screen it owns the creator's row, and this section falls back to what it
+/// alone can say: the treasury's.
+export function parkedRows(
+  view: LockerView,
+  creatorShownAbove: boolean
+): {show: boolean; creator: boolean; treasury: boolean} {
+  const creator = !creatorShownAbove && view.parkedCreatorNative18 > 0n;
+  const treasury = view.parkedTreasuryNative18 > 0n;
+  return {show: creator || treasury, creator, treasury};
 }
 
 /* --------------------------------- states --------------------------------- */
