@@ -39,10 +39,17 @@
   against whichever `-rgb` is in scope, because custom property substitution
   happens at computed-value time, per element.
 
-  Dark is the values on bare `:root`, with NO attribute involved, because that is
-  what the server renders before any script has run. `:root[data-theme="light"]`
-  is the only light selector; it is written with the `:root` prefix so it wins on
+  LIGHT is the values on bare `:root`, with NO attribute involved, because that is
+  what the server renders before any script has run. `:root[data-theme="dark"]`
+  is the only dark selector; it is written with the `:root` prefix so it wins on
   specificity rather than on source order.
+
+  🔴 THE DEFAULT IS A BLOCK, NOT A FLAG, AND THAT IS WHY THE SIDES SWAPPED
+  RATHER THAN THE SCRIPT. Making light the default by having the inline script
+  stamp `data-theme="light"` would have been one line and wrong: the server
+  would still have rendered the bare block, so every page load would paint DARK
+  and then flip. Barely visible on a fast machine, a strobe on a phone, on every
+  navigation. Whichever theme is the default has to BE the bare block.
 
   One trap, if anyone ever wants a theme scoped to a SUBTREE - a light card inside
   a dark page, an embedded preview - rather than to <html>. It is tempting to read
@@ -60,6 +67,121 @@
   the `:root` anchor the extra thirteen lines can never fire.
 */
 :root {
+  /* 🔴 IN LIGHT THE EDGE CARRIES THE LADDER, NOT THE FILL, AND THAT IS A
+     DECISION RATHER THAN AN OVERSIGHT. DO NOT DARKEN `--page` TO BUY DEPTH.
+
+     The arithmetic that tempts you: `card` is white and cannot rise, so the
+     only way to open a fill gap is to push `page` down, and reaching parity
+     with dark's step needs about #D1D2D3. That was measured and it works - it
+     also turns a near-white product into a visibly grey one, and the owner
+     asked for the opposite in those words: "still background needs to be
+     brighter". A ladder nobody wants to look at is not an improvement.
+
+     So the fill gap stays deliberately flat at 1.09 and every surface is
+     bounded instead: `line` went 228 -> 205, which is 1.56 against a white card
+     where it used to be 1.27. That is what a hairline theme IS - separation
+     from edges, not from steps - and it is why this direction was picked.
+
+     The other half of the fix is `--bg-art`, turned down to 0.3 below. It was
+     shipping at full opacity and greying the page well under the near-white
+     this token declares, which is what "dull" actually was in this theme. The
+     note on `body::before` always said that layer is turned down in light; it
+     simply never was. */
+  --page-rgb:    245 245 247;
+  --nav-rgb:     255 255 255;
+  --card-rgb:    255 255 255;
+  /* DARKER, and the direction is arithmetic rather than a mirror of dark.
+     A border LIGHTER than a white card is impossible - white is the ceiling -
+     and the best ratio anything lighter than this page can reach against it is
+     1.09. So light's border has to descend where dark's had to rise.
+
+     228 228 233 measured 1.27 on the card and 1.16 on the page, which is the
+     same invisible hairline dark had. This is the value the block above commits
+     to: 1.58 on `card`, 1.45 on `page`. Soft, but an edge rather than a
+     suggestion, and it leaves the near-white page the owner asked to keep.
+
+     If the edge is carrying the whole ladder here - and per the block above it
+     is, since the fill gap stays at 1.09 - then 183 184 185 is the same
+     direction at 1.99 on card and 1.82 on page, and is available without
+     touching `page`. Left at 205 because that is the shipped decision, not
+     because 205 is where the arithmetic stops. */
+  --line-rgb:    205 205 210;
+  --gold-rgb:    109 40 217;
+  --gold-hi-rgb: 76 29 149;
+  /* Deliberately the same violet as dark: it is the one value that reads
+     correctly on both grounds, and it is restated rather than inherited so a
+     future edit to the dark set cannot drag light along silently. */
+  --gold-lo-rgb: 124 58 237;
+  --gold-on-rgb: 255 255 255;
+  /* Light needed almost nothing: `bone` was already 14.07:1 on card, which is
+     why this theme did not read as dim. Only `muted` moves, 6.73 -> 7.74, so
+     the two themes land on the same rung for the same token. */
+  --bone-rgb:    43 43 49;
+  --cream-rgb:   22 22 26;
+  --muted-rgb:   82 82 90;
+  /* Same job on the light theme, one rung the other way. */
+  --hint-rgb:    134 134 142;
+  /* PULLED APART BY LUMINANCE, and this one is not a surface decision - it is
+     the same defect dark had and it wants fixing whatever the rest of the theme
+     does.
+
+     47 125 50 and 179 64 42 measured 1.11 against EACH OTHER. Both pass on
+     white, and that was never the problem: a green and a red at the same
+     lightness are the same swatch in greyscale, and the same swatch to a reader
+     whose colour vision compresses the red-green axis. Up and down is the one
+     pair in a trading interface that must never collapse, and hue was carrying
+     the whole distinction alone.
+
+     `loss` DOES NOT MOVE. It was already the correctly-placed one, and pinning
+     it means the fix costs a single value:
+
+       gain  22 94 46    7.85 card / 7.21 page / 6.49 surface-2 / 7.03 hovered row
+       loss  179 64 42   5.70 card / 5.24 page / 4.71 surface-2 / 5.10 hovered row
+       gain vs loss  1.38   (was 1.11)
+
+     That also puts `gain` as the stronger of the pair, which is the ordering
+     dark uses. Contrast rank is the thing worth matching across themes;
+     lightness cannot be, since it has to invert between a dark ground and a
+     light one. */
+  --gain-rgb:    22 94 46;
+  --loss-rgb:    179 64 42;
+
+  /* 🔴 A 3px RAIL NEEDS MORE THAN A HAIRLINE'S CONTRAST. This was
+     `var(--line)`, which is 1.58 on a white card - correct for a 1px border
+     and invisible as a three-pixel bar. On /create the tax and allocation
+     sliders draw their track with it, so the thumbs floated with no rail
+     between them and the range labels. 2.06 is where three pixels start to
+     read, and the violet fill still separates from it at 3.45. */
+  --bar-track: #B4B4BC;
+  /* LEFT ALONE, and that is a measurement rather than an omission. The dark
+     theme's equivalent had to be rebuilt because it was a lift off `page` and a
+     groove off `card` at the same time - inverted for half its twelve call
+     sites. This one is darker than BOTH its parents already, 1.11 under the page
+     and 1.21 under the card, so it is on the same side of each and the bug dark
+     had does not exist here. It only needs revisiting if `page` ever drops below
+     it. */
+  --surface-2: #E9E9EE;
+  /* The only half of the avatar that moves; the six discs above stay put. */
+  --tint-ink: var(--gold-on);
+  /* 1, not 0.14. The dark plate faded to 14% over a near-white page was a
+     value derived from layer arithmetic and never seen; rendered, it is a
+     grey haze rather than filaments. Light gets its own LIGHT-BUILT plate
+     instead, so the layer runs at full strength in both themes and the
+     knob stays only for anyone who wants to tune one down later. */
+  /* Turned DOWN, which is what the note on `body::before` always said this
+     value was for and what it was not doing. At 1 the light artwork greys the
+     whole page to well below its own `--page` token, so the site read dull in
+     the theme whose text ramp is its best. At 0.3 the filaments still show at
+     the margins and the page reads as the near-white it is declared to be. */
+  --bg-art: 0.3;
+  --bg-art-url: url("/brand/bg-argus-light.jpg");
+  --hero-art: url("/brand/hero-argus-wide-light.png");
+  --shadow: rgb(0 0 0 / 0.14);
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
   /* THE DARK SET IS "HAIRLINE", AND THE PROBLEM IT SOLVES IS NOT A TEXT ONE.
 
      The report was that dark "looks dull", and the obvious reading - low
@@ -326,115 +448,6 @@
   --shadow: rgb(0 0 0 / 0.6);
 
   color-scheme: dark;
-}
-
-:root[data-theme="light"] {
-  /* 🔴 IN LIGHT THE EDGE CARRIES THE LADDER, NOT THE FILL, AND THAT IS A
-     DECISION RATHER THAN AN OVERSIGHT. DO NOT DARKEN `--page` TO BUY DEPTH.
-
-     The arithmetic that tempts you: `card` is white and cannot rise, so the
-     only way to open a fill gap is to push `page` down, and reaching parity
-     with dark's step needs about #D1D2D3. That was measured and it works - it
-     also turns a near-white product into a visibly grey one, and the owner
-     asked for the opposite in those words: "still background needs to be
-     brighter". A ladder nobody wants to look at is not an improvement.
-
-     So the fill gap stays deliberately flat at 1.09 and every surface is
-     bounded instead: `line` went 228 -> 205, which is 1.56 against a white card
-     where it used to be 1.27. That is what a hairline theme IS - separation
-     from edges, not from steps - and it is why this direction was picked.
-
-     The other half of the fix is `--bg-art`, turned down to 0.3 below. It was
-     shipping at full opacity and greying the page well under the near-white
-     this token declares, which is what "dull" actually was in this theme. The
-     note on `body::before` always said that layer is turned down in light; it
-     simply never was. */
-  --page-rgb:    245 245 247;
-  --nav-rgb:     255 255 255;
-  --card-rgb:    255 255 255;
-  /* DARKER, and the direction is arithmetic rather than a mirror of dark.
-     A border LIGHTER than a white card is impossible - white is the ceiling -
-     and the best ratio anything lighter than this page can reach against it is
-     1.09. So light's border has to descend where dark's had to rise.
-
-     228 228 233 measured 1.27 on the card and 1.16 on the page, which is the
-     same invisible hairline dark had. This is the value the block above commits
-     to: 1.58 on `card`, 1.45 on `page`. Soft, but an edge rather than a
-     suggestion, and it leaves the near-white page the owner asked to keep.
-
-     If the edge is carrying the whole ladder here - and per the block above it
-     is, since the fill gap stays at 1.09 - then 183 184 185 is the same
-     direction at 1.99 on card and 1.82 on page, and is available without
-     touching `page`. Left at 205 because that is the shipped decision, not
-     because 205 is where the arithmetic stops. */
-  --line-rgb:    205 205 210;
-  --gold-rgb:    109 40 217;
-  --gold-hi-rgb: 76 29 149;
-  /* Deliberately the same violet as dark: it is the one value that reads
-     correctly on both grounds, and it is restated rather than inherited so a
-     future edit to the dark set cannot drag light along silently. */
-  --gold-lo-rgb: 124 58 237;
-  --gold-on-rgb: 255 255 255;
-  /* Light needed almost nothing: `bone` was already 14.07:1 on card, which is
-     why this theme did not read as dim. Only `muted` moves, 6.73 -> 7.74, so
-     the two themes land on the same rung for the same token. */
-  --bone-rgb:    43 43 49;
-  --cream-rgb:   22 22 26;
-  --muted-rgb:   82 82 90;
-  /* Same job on the light theme, one rung the other way. */
-  --hint-rgb:    134 134 142;
-  /* PULLED APART BY LUMINANCE, and this one is not a surface decision - it is
-     the same defect dark had and it wants fixing whatever the rest of the theme
-     does.
-
-     47 125 50 and 179 64 42 measured 1.11 against EACH OTHER. Both pass on
-     white, and that was never the problem: a green and a red at the same
-     lightness are the same swatch in greyscale, and the same swatch to a reader
-     whose colour vision compresses the red-green axis. Up and down is the one
-     pair in a trading interface that must never collapse, and hue was carrying
-     the whole distinction alone.
-
-     `loss` DOES NOT MOVE. It was already the correctly-placed one, and pinning
-     it means the fix costs a single value:
-
-       gain  22 94 46    7.85 card / 7.21 page / 6.49 surface-2 / 7.03 hovered row
-       loss  179 64 42   5.70 card / 5.24 page / 4.71 surface-2 / 5.10 hovered row
-       gain vs loss  1.38   (was 1.11)
-
-     That also puts `gain` as the stronger of the pair, which is the ordering
-     dark uses. Contrast rank is the thing worth matching across themes;
-     lightness cannot be, since it has to invert between a dark ground and a
-     light one. */
-  --gain-rgb:    22 94 46;
-  --loss-rgb:    179 64 42;
-
-  --bar-track: var(--line);
-  /* LEFT ALONE, and that is a measurement rather than an omission. The dark
-     theme's equivalent had to be rebuilt because it was a lift off `page` and a
-     groove off `card` at the same time - inverted for half its twelve call
-     sites. This one is darker than BOTH its parents already, 1.11 under the page
-     and 1.21 under the card, so it is on the same side of each and the bug dark
-     had does not exist here. It only needs revisiting if `page` ever drops below
-     it. */
-  --surface-2: #E9E9EE;
-  /* The only half of the avatar that moves; the six discs above stay put. */
-  --tint-ink: var(--gold-on);
-  /* 1, not 0.14. The dark plate faded to 14% over a near-white page was a
-     value derived from layer arithmetic and never seen; rendered, it is a
-     grey haze rather than filaments. Light gets its own LIGHT-BUILT plate
-     instead, so the layer runs at full strength in both themes and the
-     knob stays only for anyone who wants to tune one down later. */
-  /* Turned DOWN, which is what the note on `body::before` always said this
-     value was for and what it was not doing. At 1 the light artwork greys the
-     whole page to well below its own `--page` token, so the site read dull in
-     the theme whose text ramp is its best. At 0.3 the filaments still show at
-     the margins and the page reads as the near-white it is declared to be. */
-  --bg-art: 0.3;
-  --bg-art-url: url("/brand/bg-argus-light.jpg");
-  --hero-art: url("/brand/hero-argus-wide-light.png");
-  --shadow: rgb(0 0 0 / 0.14);
-
-  color-scheme: light;
 }
 
 body {

@@ -54,8 +54,8 @@ export const metadata: Metadata = {
 ///
 /// The whole body is inside the try because the storage read is the only thing
 /// in it that can throw, and there is nothing left to do if it does.
-const THEME_SCRIPT = `(function(){try{if(localStorage.getItem("ark:theme")==="light")` +
-  `document.documentElement.setAttribute("data-theme","light")}catch(e){}})()`;
+const THEME_SCRIPT = `(function(){try{if(localStorage.getItem("ark:theme")==="dark")` +
+  `document.documentElement.setAttribute("data-theme","dark")}catch(e){}})()`;
 
 export default function RootLayout({children}: {children: React.ReactNode}) {
   return (

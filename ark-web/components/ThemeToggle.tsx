@@ -52,11 +52,16 @@ const ICON: Record<Pref, React.ReactElement> = {
 /// window.localStorage at all. An unreadable store reads as "dark", which is
 /// the same answer a first-time visitor gets, so a locked-down browser loses
 /// the memory of the choice and nothing else.
+/// 🔴 LIGHT IS THE DEFAULT, SO THE STORED VALUE THIS ASKS ABOUT IS "dark".
+/// It reads the OPT-OUT, not the opt-in, and it has to match the inline script
+/// in app/layout.tsx exactly - that script is what paints the first frame, and
+/// a toggle that disagreed with it would show the moon while the page rendered
+/// light. Both ask the same question of the same key.
 function readPref(): Pref {
   try {
-    return window.localStorage.getItem(KEY) === "light" ? "light" : "dark";
+    return window.localStorage.getItem(KEY) === "dark" ? "dark" : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 
@@ -76,11 +81,16 @@ function writePref(p: Pref) {
 }
 
 /// Writes the attribute the palette hangs off. Only ever ADDS data-theme="light"
-/// or REMOVES the attribute: dark is the absence of it, and stamping
-/// data-theme="dark" would quietly make the contract's "an unknown or missing
-/// theme is dark" a statement about a value that now exists.
+/// or REMOVES the attribute: LIGHT is the absence of it, and stamping
+/// data-theme="light" would quietly make the contract's "an unknown or missing
+/// theme is light" a statement about a value that now exists.
+///
+/// 🔴 THE SIDES SWAPPED WHEN LIGHT BECAME THE DEFAULT, and the attribute has
+/// to follow the CSS rather than the other way round: light is the bare `:root`
+/// block because that is what the server paints before any script runs, so the
+/// only thing worth stamping is the opt-out.
 function paint(p: Pref) {
-  if (p === "light") document.documentElement.setAttribute("data-theme", "light");
+  if (p === "dark") document.documentElement.setAttribute("data-theme", "dark");
   else document.documentElement.removeAttribute("data-theme");
 }
 
