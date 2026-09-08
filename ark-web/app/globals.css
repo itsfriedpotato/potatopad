@@ -60,13 +60,78 @@
   the `:root` anchor the extra thirteen lines can never fire.
 */
 :root {
-  --page-rgb:    16 19 24;
-  --nav-rgb:     17 20 27;
-  --card-rgb:    39 42 47;
-  --line-rgb:    11 14 19;
+  /* THE DARK SET IS "HAIRLINE", AND THE PROBLEM IT SOLVES IS NOT A TEXT ONE.
+
+     The report was that dark "looks dull", and the obvious reading - low
+     contrast text - is wrong. `bone` on `card` measured 9.51:1 here, past AAA,
+     and every text pair in the theme already passed. What failed was the
+     STRUCTURE around the text. Measured on the values this replaces:
+
+       card vs page       1.29   the board is one flat field
+       nav vs page        1.01   the bar is mathematically invisible
+       surface-2 vs card  1.16   and INVERTED: the lift was DARKER than the
+                                 thing it was supposed to lift off
+       line vs card       1.34   edges do not read
+       line vs page       1.04   a border on the page does not exist
+
+     A page of cards should have a visible ladder and this one had a single
+     rung. So the surfaces step, and `line` changes sign - see its own note,
+     which is the only genuinely surprising value in the file.
+
+     "Hairline" is one of three directions built and measured against the real
+     board before one was picked. Its thesis is that a visible BORDER separates,
+     so the surfaces lift once and then stop rather than climbing a third time.
+
+     Every value below is SOLVED - the colour that hits a target ratio - rather
+     than chosen because it looked right. The targets, holding as written:
+
+       card vs page        1.49   depth reads
+       surface-2 vs card   1.15   a lift, and now the right way up
+       nav vs page         1.21   the bar is findable
+       line vs card        2.14   every card edge reads
+       line vs page        3.18   and so does every edge on the page
+       bone on card        6.74   cream 8.68, muted 5.33: AA or better
+       muted on surface-2  4.65   the tightest text pair in the set
+       gold on card        4.62   and THIS is what caps the ladder: at a 1.60
+                                  card lift the accent drops to 4.46 and fails
+                                  AA, so 1.49 is the most depth the violet can
+                                  survive as small text. */
+  --page-rgb:    15 18 23;
+  --nav-rgb:     38 36 34;
+  --card-rgb:    53 51 49;
+  /* INVERTED, AND IT IS THE ONE VALUE HERE THAT CHANGED DIRECTION RATHER THAN
+     DEGREE.
+
+     It was 11 14 19: darker than `page` at 16 19 24, and darker than `card`. A
+     border drawn below the luminance of the surface it bounds cannot be made to
+     read, and that is arithmetic rather than taste. The old page's relative
+     luminance is 0.0064, so the best ratio ANY darker colour can reach against
+     it is (0.0064 + 0.05) / 0.05 = 1.13; against the old card the ceiling is
+     1.46. The 3:1 that WCAG 1.4.11 asks of a boundary carrying state was not
+     merely missed here, it was unreachable without changing the sign.
+
+     So `line` is now lighter than everything it bounds: 2.14 on `card`, 3.18 on
+     `page`. 2:1 rather than 3:1 on the card edge is deliberate. 1.4.11 wants 3:1
+     where a boundary is the SOLE cue for a component, and a card also has its
+     own fill, so its border is reinforcement rather than the cue. Solved at 3:1
+     the whole board reads as a wireframe - that was built and looked at. The
+     places where a border IS the only cue, the graduated ring and the focus
+     ring, already use `gold` and `gold-hi` and are untouched by this.
+
+     One consequence is silent and worth knowing: the @layer base rule at the top
+     of this file points every element's default border-color at this token, so
+     anywhere a border WIDTH is set without a colour now shows a mid grey rather
+     than near-black. There is one such place today, /create's dashed dropzone,
+     and it goes from invisible to legible. That is the fix rather than a
+     regression, but it is a visible change nobody asked for by name. */
+  --line-rgb:    102 100 98;
   --gold-rgb:    167 139 250;
   --gold-hi-rgb: 221 214 254;
-  --gold-lo-rgb: 124 58 237;
+  /* LIFTED OFF THE FLOOR. It was 124 58 237, which measured 2.53:1 on the old
+     card while being used as a BORDER: the tax pill's ring on every card on the
+     board, and the note panels in /create and /docs. That was the weakest pair
+     in the interface. Solved to 3:1 on the new card instead. */
+  --gold-lo-rgb: 149 95 240;
   /* INK ON THE VIOLET BUTTON, and it is near-black rather than a dark violet
      for a reason that is not aesthetic.
 
@@ -84,26 +149,29 @@
      #6D28D9 at 7.10:1, which is the same shape of pair at the same contrast.
      Dark was the outlier, not the rule. */
   --gold-on-rgb: 13 13 18;
-  /* LIFTED, and the dark theme was the one that needed it.
-     Measured on `card`, which is where most text on this site actually sits and
-     is the tighter of the two grounds in dark:
+  /* RE-SOLVED DOWNWARD, AND THAT IS NOT A CONTRAST CUT.
 
-       bone   177,177,169  ->  211,210,205    6.67:1  ->  9.51:1
-       muted  154,153,148  ->  182,181,176    5.04:1  ->  7.01:1
+     These were lifted once before, to 211/182 from 177/154, because dark read as
+     dim against a `card` of 39 42 47. That fix was right for that card. The card
+     is now 53 51 49, so the same ink would sit higher than it needs to and the
+     surfaces below it would have to fight it: every point `bone` climbs is a
+     point of luminance the ladder cannot spend.
 
-     Both passed AA before and both read as dim, which is the gap between a
-     ratio clearing 4.5 and text being comfortable at 10-12px. The report was
-     that light mode looked fine and dark did not, and the numbers agree rather
-     than contradict: light `bone` was already 14.07:1 on card while dark's was
-     6.67:1. The two themes were never actually matched on these two tokens, so
-     this is dark catching up rather than a new direction.
+     Each of these is now solved against the ground it actually has to work on,
+     which for `muted` is `surface-2` rather than `card` - that is the brightest
+     surface small text ever lands on, in the table head and the row hover, and
+     it is the pair that breaks first:
 
-     cream is untouched at 12.06:1. The ladder is now 12.06 / 9.51 / 7.01 with
-     real space between the rungs, and none of it is white on black - these are
-     warm greys and the accent stays violet. */
-  --bone-rgb:    211 210 205;
-  --cream-rgb:   237 235 227;
-  --muted-rgb:   182 181 176;
+       bone   on card       6.74      on surface-2  5.88
+       cream  on card       8.68
+       muted  on card       5.33      on surface-2  4.65
+
+     Lower numbers than the set they replace and the same rendered result, since
+     what a reader sees is the pair and not the ink. Still warm greys, and the
+     accent is still violet. */
+  --bone-rgb:    193 189 185;
+  --cream-rgb:   222 218 214;
+  --muted-rgb:   172 168 164;
   /* A FOURTH RUNG, BELOW MUTED, AND IT EXISTS BECAUSE THE CONTRAST LIFT BROKE
      PLACEHOLDERS. Inputs were already `placeholder:text-muted`, which was right
      when muted was 154 and bone was 177. Lifting the ladder to 182 on 211 left a
@@ -116,9 +184,34 @@
      rest of the ladder holds. It is the one place where being harder to read is
      the correct answer, because the alternative is a form that lies about its
      own state. */
-  --hint-rgb:    128 127 123;
-  --gain-rgb:    127 176 105;
-  --loss-rgb:    229 139 114;
+  --hint-rgb:    129 125 121;
+  /* PULLED APART BY LUMINANCE, NOT ONLY BY HUE, AND THIS IS INDEPENDENT OF THE
+     SURFACE WORK ABOVE.
+
+     They were 127 176 105 and 229 139 114: a green at 5.70:1 on the old card and
+     a red at 5.67:1. Both pass, and they measured 1.01:1 AGAINST EACH OTHER -
+     which is to say up and down were the same brightness. Rendered in greyscale
+     they are the same swatch, and for a reader whose colour vision compresses
+     the red-green axis they are the same swatch on screen. A gain and a loss are
+     the one pair in a trading interface that must never be confusable, and hue
+     was carrying the entire distinction alone.
+
+     Solved as a ramp instead, with the darker of the two pinned so it still
+     clears 4.5 on `surface-2` - the brightest ground either can land on, in a
+     hovered table row:
+
+       gain  143 213 168   7.34 on card   6.43 on surface-2
+       loss  232 145 132   5.28 on card   4.62 on surface-2
+       gain vs loss  1.39
+
+     1.39 rather than something wider on purpose. It is enough to survive a
+     greyscale render while leaving both saturated colours: pushed further the
+     solver returns pastels, and a green at 11:1 is a white. Colour was never the
+     only cue in this app either - every figure these paint carries a sign or a
+     word - so this is reinforcement of a cue that exists rather than a
+     replacement for one that does not. */
+  --gain-rgb:    143 213 168;
+  --loss-rgb:    232 145 132;
 
   --page:    rgb(var(--page-rgb));
   --nav:     rgb(var(--nav-rgb));
@@ -145,8 +238,16 @@
      and each takes a value already in the contract table. */
 
   /* The groove: the progress-bar track, which has to read as recessed under a
-     violet fill. Light takes the hairline value. */
-  --bar-track: #1B1E24;
+     violet fill. Light takes the hairline value.
+
+     RE-SOLVED for the new card, and it stays DARKER than what it sits on, which
+     is correct and is not the same defect `surface-2` had below. A groove is not
+     a lift: the bar is a channel cut into the card with the fill sitting in it,
+     so below the card is the direction it is supposed to go. What was wrong was
+     the AMOUNT - #1B1E24 against the old card was 1.16, so the channel was
+     invisible and the violet fill appeared to float on nothing. Solved to 1.51
+     below the new card, which is a groove a reader can actually see. */
+  --bar-track: #12100E;
 
   /* The lift: the note panels, the segmented control and its select, the search
      input, and the index table head and row hover.
@@ -159,8 +260,32 @@
      1.11 against page and 1.21 against card where dark runs 1.11 and 1.16, so
      the surface stays one step off the page toward the card on either ground
      and does not care which parent it lands on. Measured by the agent
-     converting those components and reproduced here. */
-  --surface-2: #1B1E24;
+     converting those components and reproduced here.
+
+     THE DARK VALUE WAS UPSIDE DOWN AND IS THE REASON THIS THEME LOOKED FLAT.
+
+     #1B1E24 is a lift off `page`, which is what the paragraph above describes
+     and what it was solved for. But it is not a lift off `card`, it is 1.16
+     BELOW it - and six of the twelve places this token is used sit on a card,
+     not on the page: the index table head, the row hover, the two search
+     inputs, the sort select and the segmented-control track. Every one of those
+     was drawn as a recess pretending to be a raised surface, on a ground where
+     1.16 in either direction is invisible anyway, so nothing looked broken and
+     the whole ladder quietly lost its top rung.
+
+     The value now sits ABOVE `card` - 1.15 over it, 1.71 over `page` - so it is
+     a lift on both grounds rather than a lift on one and a groove on the other.
+     All twelve call sites were reviewed individually and all twelve wanted the
+     same thing: a surface that reads as sitting on top of its parent. None of
+     them wanted the hairline-only treatment, and none needed re-pointing, so
+     this single value fixes every one of them and no component changed.
+
+     The 1.71 over `page` is the compromise the paragraph above already named:
+     the page-level note panels are now clearly a panel rather than a whisper,
+     which is the correct reading for a box with a border round it. The
+     alternative - a value tuned to `page` - is exactly what was here, and it is
+     what put six on-card surfaces underneath the thing they sat on. */
+  --surface-2: #3E3C3A;
 
   /* The monogram discs on TokenAvatar: a 30-degree hue band centred on gold-lo,
      with lightness solved per hue because at fixed HSL lightness a band this

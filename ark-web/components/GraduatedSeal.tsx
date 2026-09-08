@@ -96,8 +96,10 @@ export function GraduatedSeal({size = 28, corner = false}: GraduatedSealProps) {
   // and the launches row hovers to `card`, which is the first pair again.
   //
   // NOT `gold-lo`, which is what ProgressBar's label beside it uses. gold-lo is
-  // #7C3AED in BOTH themes by contract, and on the dark card that is 2.53:1 -
-  // under the floor for a graphic and nowhere near it for 10px text. The label
+  // now solved to 3:1 on the card so it can carry a border, and measures 3.10:1
+  // on the dark card - which clears the floor for a graphic and is still nowhere
+  // near the 4.5 that 10px text needs. (2.53:1 before the Hairline palette; the
+  // number moved and the conclusion did not.) The label
   // below therefore matches ProgressBar's size, case and tracking exactly and
   // departs from it on colour alone, which is a measurement rather than a
   // preference. app/launches/page.tsx already made the same call for its column

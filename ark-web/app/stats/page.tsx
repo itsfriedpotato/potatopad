@@ -183,9 +183,9 @@ function StatsBody({
       <dl className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {figures.map((f) => (
           <div key={f.label} title={f.hint} className="rounded-card border border-line bg-card p-4">
-            {/* text-gold, never gold-lo as ink. gold-lo is #7C3AED in both themes by
-                contract and measures 2.53:1 on the card ground, which fails AA
-                badly at this size; gold is 5.29:1 on card. */}
+            {/* text-gold, never gold-lo as ink. gold-lo is solved to carry a
+                BORDER at 3:1 and measures 3.10:1 on the card ground, which still
+                fails AA badly at this size; gold is 4.62:1 on card. */}
             <dt className="text-[10px] uppercase tracking-[0.09em] text-gold">{f.label}</dt>
             <dd className="mt-2 font-display text-[28px] font-light leading-none tabular-nums text-cream">
               {/* A dash, not a zero. The two mean different things and only one

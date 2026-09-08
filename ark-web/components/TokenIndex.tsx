@@ -893,9 +893,10 @@ export function TokenIndex({rows: indexRows}: {rows: ArcTokenRow[]}) {
             {/* The row hover was `bg-[#1B1E24]/60`, and the Tailwind opacity
                 modifier does not survive an arbitrary `var()`, so the 60% moves
                 into color-mix rather than being quietly dropped. Worth keeping:
-                the composites measure 1.067:1 against the page in dark and
-                1.063:1 in light, a seven-level step in sRGB either way, so the
-                row lifts off the page by the same amount on both grounds - it
+                the composite measures 1.33:1 against the page in dark and
+                1.063:1 in light. Dark's figure was 1.067 until the Hairline
+                palette turned `surface-2` the right way up: the hover used to be
+                a barely-there DARKENING and is now a real lift - it
                 just lifts by darkening on one and by lightening on the other.
                 Full opacity would give 1.11 and 1.11, which is the header's own
                 weight, and a hover landing exactly on the header colour reads as

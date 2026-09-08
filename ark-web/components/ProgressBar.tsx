@@ -41,11 +41,13 @@ export function ProgressBar({
   return (
     <div>
       <div className="flex items-baseline justify-between mb-1.5">
-        {/* text-gold, never gold-lo as ink. gold.lo is #7C3AED in BOTH themes by
-            design, and against the dark card this label sits on it measures
-            2.53:1 - a fail at any size, and this is 10px. gold is the drop-in at
-            5.29:1 dark and 7.10:1 light. The fill below is unchanged: it is a
-            block, not text, and the .ark-bar rule owns it. */}
+        {/* text-gold, never gold-lo as ink. gold-lo is solved to sit at 3:1 on the
+            card so it can carry a BORDER; on the dark card it measures 3.10:1,
+            which is a pass for a boundary and a fail for 10px text, where the
+            floor is 4.5. gold is the drop-in at 4.62:1 dark and 7.10:1 light.
+            (It was 2.53:1 before the Hairline palette lifted gold-lo off the
+            floor - the number moved, the conclusion did not.) The fill below is
+            unchanged: it is a block, not text, and the .ark-bar rule owns it. */}
         <span className="text-[10px] tracking-[0.09em] uppercase text-gold">{label}</span>
         <span className="text-[11px] text-muted tabular-nums">{text ?? `${clamped.toFixed(0)}%`}</span>
       </div>

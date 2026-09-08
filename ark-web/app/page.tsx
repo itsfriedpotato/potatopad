@@ -304,7 +304,23 @@ function TaxWithSplit({
     <span
       className={`group/tax relative inline-block ${split ? "cursor-help" : ""} ${
         pill
-          ? "shrink-0 rounded-[5px] border border-gold-lo px-1.5 py-[3px] text-[11px] font-normal text-gold"
+          // `gold-hi` rather than `gold`, and it is the one text colour on the
+          // board that is not just following the palette.
+          //
+          // This pill was the weakest pair in the interface: 11px of `gold`
+          // inside a `gold-lo` ring, which measured 5.29:1 for the text and
+          // 2.53:1 for the border on the old card. It is also violet-on-violet,
+          // so the two separate almost entirely by lightness and there is no hue
+          // difference doing any work - the same trap `gold-on` was moved off
+          // for the button ink, one screen away from here.
+          //
+          // The Hairline palette fixes the ring on its own by solving `gold-lo`
+          // to 3:1 (3.10 now), which is the floor for a boundary. It does not
+          // fix the ink: `gold` on the lifted card is 4.62:1, a pass by 0.12 at
+          // a size where the floor exists precisely because small text is hard.
+          // `gold-hi` is the drop-in at 9.06:1 and is already what every other
+          // small violet mark on a card uses.
+          ? "shrink-0 rounded-[5px] border border-gold-lo px-1.5 py-[3px] text-[11px] font-normal text-gold-hi"
           : ""
       } ${className}`}
     >

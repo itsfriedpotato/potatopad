@@ -138,14 +138,35 @@ function tradingViewGlobal(): TvGlobal | undefined {
   return (window as unknown as {TradingView?: TvGlobal}).TradingView;
 }
 
-/// THE ONE PLACE IN THIS APP THAT CANNOT READ A TOKEN. Everywhere else a colour
-/// is a Tailwind class resolving to a CSS custom property, so both themes fall
-/// out of `[data-theme="light"]` on <html> for free. TradingView is configured
-/// in JavaScript with hex strings and paints into its own iframe, so it can see
-/// neither our classes nor our variables: the two palettes have to be stated
-/// here, by hand, and kept equal to THEME-CONTRACT.md by eye. Values below are
-/// copied from that table rather than re-picked, so a change there is a change
-/// here and nowhere in between.
+/// THIS USED TO SAY IT WAS THE ONE PLACE IN THE APP THAT CANNOT READ A TOKEN,
+/// AND THAT WAS NOT TRUE. It cost the chart a palette drift nobody saw for weeks.
+///
+/// The reasoning was that TradingView paints into its own iframe, so it cannot
+/// see our classes or our custom properties. Both halves of that are correct and
+/// the conclusion does not follow: the widget is CONFIGURED from our document,
+/// by the code below, where `getComputedStyle(document.documentElement)` resolves
+/// every token in globals.css perfectly well. Only the painting happens over
+/// there; the colour strings are chosen over here. So they are read rather than
+/// restated, and the two hand-maintained tables are gone.
+///
+/// WHAT THE HAND-MAINTAINED VERSION ACTUALLY COST, since "it might drift" is
+/// cheap to say and this one had already drifted in production:
+///
+///   - `muted` was pinned at #9A9994, which is the value that token held BEFORE
+///     the contrast lift moved it to #B6B5B0. Every scale label and the crosshair
+///     had been rendering a rung dimmer than the rest of the app ever since, on
+///     the live site, with nothing to indicate it.
+///   - the plot ground was pinned to `page` with a comment saying it was so the
+///     chart "reads as part of the card rather than a window cut into it". The
+///     chart is mounted inside a <Card>, and `page` was DARKER than `card`, so
+///     the comment described the opposite of what shipped. It read as exactly the
+///     window it said it was avoiding. It is `card` now, which is what that
+///     sentence always meant.
+///   - gridlines carried a note explaining that they deliberately did NOT use
+///     `line`, because dark's `line` was darker than dark's page and would
+///     "invert the gridlines' polarity". That was a true observation about a real
+///     defect, worked around locally. `line` is lighter than what it bounds now,
+///     so the reason is gone and so is the workaround.
 ///
 /// `filter: invert()` on the container is the obvious shortcut and is wrong for
 /// a reason worth writing down: it would swap the candle colours too, so green
@@ -154,15 +175,11 @@ function tradingViewGlobal(): TvGlobal | undefined {
 type ChartTheme = "dark" | "light";
 
 type ChartPalette = {
-  /// `page`. The plot ground and the price/time scale background, so the chart
-  /// reads as part of the card rather than a window cut into it.
+  /// `card`. The plot ground and the price/time scale background, so the chart
+  /// reads as part of the card rather than a window cut into it - the card it is
+  /// actually mounted in, which is the part that used to be wrong.
   page: string;
-  /// Gridlines and scale rules. In light this is the `line` token. In dark it
-  /// deliberately is NOT: `line` is #0B0E13, which is DARKER than dark's page
-  /// #101318, so using it would invert the gridlines' polarity and sink them
-  /// into the background. Dark keeps the lighter-than-page grey it has always
-  /// had. The contract's `line` is a hairline between surfaces; a gridline over
-  /// a plot is a different job and the same value does not do both.
+  /// `line`. Gridlines and scale rules, in both themes.
   grid: string;
   /// `muted`. Scale labels and the crosshair.
   muted: string;
@@ -172,28 +189,29 @@ type ChartPalette = {
   /// takes no opacity property here, so the alpha lives in the colour.
   goldFillTop: string;
   goldFillBottom: string;
-  /// `gain` / `loss`. Candles, wicks and the volume histogram. The dark pair is
-  /// the corrected one (~5.7:1 on the card surface); the mockup's original green
-  /// and red measured 3.63:1 and 2.37:1 and are not used anywhere.
+  /// `gain` / `loss`. Candles, wicks and the volume histogram.
   gain: string;
   loss: string;
 };
 
-const PALETTES: Record<ChartTheme, ChartPalette> = {
+/// Only reachable when there is no document to read - a server render, or a
+/// stylesheet that has not landed. Kept equal to globals.css so the fallback is
+/// not itself a drift, but nothing in a browser should ever see these.
+const FALLBACK: Record<ChartTheme, ChartPalette> = {
   dark: {
-    page: "#101318",
-    grid: "#1B1E24",
-    muted: "#9A9994",
+    page: "#353331",
+    grid: "#666462",
+    muted: "#ACA8A4",
     gold: "#A78BFA",
     goldFillTop: "rgba(167, 139, 250, 0.22)",
     goldFillBottom: "rgba(167, 139, 250, 0)",
-    gain: "#7FB069",
-    loss: "#E58B72",
+    gain: "#8FD5A8",
+    loss: "#E89184",
   },
   light: {
-    page: "#F5F5F7",
+    page: "#FFFFFF",
     grid: "#E4E4E9",
-    muted: "#5B5B63",
+    muted: "#52525A",
     gold: "#6D28D9",
     goldFillTop: "rgba(109, 40, 217, 0.22)",
     goldFillBottom: "rgba(109, 40, 217, 0)",
@@ -201,6 +219,70 @@ const PALETTES: Record<ChartTheme, ChartPalette> = {
     loss: "#B3402A",
   },
 };
+
+/// The palette, read off <html> at the moment it is needed.
+///
+/// `theme` selects the fallback only. The DOM is the source of truth for the
+/// colours themselves, and it is already correct whenever this runs: the swap
+/// path is driven by a MutationObserver on the theme attribute, so the attribute
+/// has changed before anything here is called, and the construction path reads
+/// domTheme() off the same element.
+function readPalette(theme: ChartTheme): ChartPalette {
+  const fb = FALLBACK[theme];
+  if (typeof document === "undefined") return fb;
+  const cs = getComputedStyle(document.documentElement);
+
+  /// NORMALISED TO HEX, AND THIS IS THE ONE THING HERE THAT IS NOT COSMETIC.
+  ///
+  /// globals.css writes its colours as `rgb(var(--x-rgb))`, and the channels are
+  /// space separated, so getComputedStyle hands back the CSS Color 4 form -
+  /// "rgb(53 51 49)", not "rgb(53, 51, 49)". Chrome resolves it happily because
+  /// it is Chrome's own serialisation. TradingView does not get it from Chrome:
+  /// these strings are passed into the library as configuration and IT parses
+  /// them, inside its own iframe, with its own colour parser. A parser that
+  /// predates Color 4 reads "rgb(53 51 49)" as malformed, and the failure mode
+  /// is not a warning, it is the widget falling back to TradingView grey.
+  ///
+  /// Hex is the form the hand-maintained tables used and the form every parser
+  /// has always accepted, so the values are converted rather than passed
+  /// through. Anything that is not a plain rgb()/rgba() triple - a hex literal
+  /// somebody writes into globals.css later, a named colour - is returned
+  /// untouched, since those already parse everywhere.
+  const toHex = (v: string): string => {
+    const m = v.match(/^rgba?\(([^)]+)\)$/i);
+    if (m === null) return v;
+    const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return v;
+    return "#" + parts.slice(0, 3)
+      .map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0"))
+      .join("");
+  };
+
+  const tok = (name: string, fallback: string): string => {
+    const raw = cs.getPropertyValue(name).trim();
+    return raw === "" ? fallback : toHex(raw);
+  };
+
+  /// The area fill needs an alpha, and a custom property holding `rgb(...)`
+  /// cannot be given one. `--gold-rgb` exists for exactly this: it is the bare
+  /// channels, "167 139 250". Rejoined with commas rather than passed through as
+  /// spaces because TradingView parses these strings itself and the legacy
+  /// comma form is the one every build of the library accepts.
+  const channels = tok("--gold-rgb", "").split(/[\s,]+/).filter(Boolean);
+  const fill = (alpha: string, fallback: string): string =>
+    channels.length === 3 ? `rgba(${channels.join(", ")}, ${alpha})` : fallback;
+
+  return {
+    page: tok("--card", fb.page),
+    grid: tok("--line", fb.grid),
+    muted: tok("--muted", fb.muted),
+    gold: tok("--gold", fb.gold),
+    goldFillTop: fill("0.22", fb.goldFillTop),
+    goldFillBottom: fill("0", fb.goldFillBottom),
+    gain: tok("--gain", fb.gain),
+    loss: tok("--loss", fb.loss),
+  };
+}
 
 /// The theme, read from the DOM rather than from localStorage. The attribute is
 /// the source of truth and the stored preference is not: the toggle has a
@@ -256,8 +338,9 @@ function domTheme(): ChartTheme {
 /// has measured it. A second, rAF-deferred apply IS now in place at the single
 /// call site below; the comment there says why, and says what would remove it.
 function applyPalette(widget: TvWidget, theme: ChartTheme): void {
-  widget.applyOverrides(chartOverrides(PALETTES[theme]));
-  widget.applyStudiesOverrides(studyOverrides(PALETTES[theme]));
+  const palette = readPalette(theme);
+  widget.applyOverrides(chartOverrides(palette));
+  widget.applyStudiesOverrides(studyOverrides(palette));
 }
 
 function swapChartTheme(
@@ -587,7 +670,7 @@ export function AdvancedChart({
     // correct at this instant: the state may still be one render behind the
     // attribute on the very first mount.
     const builtTheme = domTheme();
-    const palette = PALETTES[builtTheme];
+    const palette = readPalette(builtTheme);
     chartReadyRef.current = false;
     shownThemeRef.current = builtTheme;
 
