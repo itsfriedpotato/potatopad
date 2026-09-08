@@ -420,6 +420,17 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
       <article
         className={[
           "relative overflow-hidden rounded-card bg-card transition-colors duration-[120ms]",
+          // 🔴 ELEVATION, NOT A COLOUR CHANGE, AND IT IS ON HOVER TOO. The
+          // card sat flat on the page and its only separation was a hairline.
+          // A contact shadow plus an ambient one lifts it without touching a
+          // single token, so it costs nothing in contrast terms - the border
+          // still does the structural work the theme was built around, and
+          // this is the depth on top of it.
+          //
+          // `--elev` is theme-aware. A shadow is a relationship with its
+          // ground, not a value: the dark alphas on a near-white page read as
+          // a grey smudge, and the light ones on near-black are simply absent.
+          "shadow-[var(--elev)] hover:shadow-[var(--elev-hi)]",
           graduated ? "border border-gold" : "border border-line hover:border-gold-lo",
         ].join(" ")}
       >

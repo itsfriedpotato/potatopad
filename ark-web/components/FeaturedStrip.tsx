@@ -72,8 +72,21 @@ export function pickFeatured(entries: BoardEntry[]): BoardEntry[] {
 export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
   if (tokens.length === 0) return null;
 
+  // 🔴 THE WASH IS ON THE SECTION, NOT ON THE CARDS, AND IT IS VERY FAINT
+  // ON PURPOSE. These four cards carry USER-SUPPLIED ART - a pure white ARCASH
+  // plate beside a dark render beside a photo - and a tint strong enough to be
+  // obvious behind them fights every one of those images differently. Tinting
+  // the CONTAINER groups the row without touching what sits inside it.
+  //
+  // The gradient fades to TRANSPARENT rather than to a second colour, so it
+  // reads as a lit surface in both themes instead of a coloured panel that
+  // happens to work in one. It carries no text of its own, so it costs nothing
+  // in contrast terms - the strip's measured ratios are unchanged.
   return (
-    <section className="mt-10" aria-labelledby="featured-heading">
+    <section
+      className="relative mt-10 rounded-card border border-line/70 bg-[radial-gradient(120%_140%_at_0%_0%,rgb(var(--gold-rgb)/0.07),transparent_62%)] px-3 py-4 sm:px-4 sm:py-5"
+      aria-labelledby="featured-heading"
+    >
       <div className="flex items-baseline justify-between gap-4">
         <h2 id="featured-heading" className="text-[10px] uppercase tracking-[0.14em] text-gold">
           Featured
@@ -89,7 +102,7 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
           <li key={t.address}>
             <Link
               href={`/token/${t.address}`}
-              className="block h-full overflow-hidden rounded-card border border-line bg-card p-4 transition-colors lg:p-0
+              className="block h-full overflow-hidden rounded-card border border-line bg-card p-4 shadow-[var(--elev)] transition-[box-shadow,border-color] hover:shadow-[var(--elev-hi)] lg:p-0
                 hover:border-gold-lo
                 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
             >
@@ -162,7 +175,7 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                   </span>
                 </div>
 
-                <div className="min-w-0 lg:flex-1 lg:p-4">
+                <div className="min-w-0 lg:flex-1 lg:py-4 lg:pl-3 lg:pr-3">
                   <h3 className="mt-3 min-w-0 truncate font-display text-[18px] leading-none text-bone lg:mt-0">
                     <span className="sr-only">{t.name}, </span>${t.symbol}
                   </h3>
@@ -213,16 +226,37 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                       10,000, so a launch past its bond tick with the flag unlatched
                       reads exactly 100 and used to print "100% boarded" - a token
                       that has finished the curve, described as still on it. */}
-                  <p className="mt-3 text-[11px] leading-none text-muted">
-                    {launchStage(t) === "bonded"
-                      ? "Graduated"
-                      : launchStage(t) === "bondable"
-                        ? "Ready to bond"
-                        : launchStage(t) === "unknown"
-                          ? "On the curve"
-                          : launchStage(t) === "curve-complete"
-                            ? "Past milestone"
-                            : `${Math.min(100, Math.round((t.boardingBps ?? 0) / 100))}% of milestone`}
+                  {/* 🔴 A PILL, AND THE ACCENT ONE ONLY FOR GRADUATED. This was
+                      grey body text, so "Graduated" and "46% of milestone" read
+                      as the same kind of fact when they are not: one is a state
+                      the token reached and cannot leave, the other is a
+                      position on a journey. A bordered chip makes it a STATUS
+                      rather than a sentence, and reserving the accent for
+                      graduation means the board can be scanned for it.
+
+                      Border and text, no fill. A filled chip on a card that
+                      already carries user-supplied art competes with it, and
+                      the theme takes its structure from edges anyway. */}
+                  <p className="mt-3">
+                    <span
+                      className={[
+                        "inline-flex items-center rounded-[5px] border px-1.5 py-0.5",
+                        "whitespace-nowrap text-[10px] leading-none tabular-nums",
+                        launchStage(t) === "bonded"
+                          ? "border-gold-lo text-gold"
+                          : "border-line text-muted",
+                      ].join(" ")}
+                    >
+                      {launchStage(t) === "bonded"
+                        ? "Graduated"
+                        : launchStage(t) === "bondable"
+                          ? "Ready to bond"
+                          : launchStage(t) === "unknown"
+                            ? "On the curve"
+                            : launchStage(t) === "curve-complete"
+                              ? "Past milestone"
+                              : `${Math.min(100, Math.round((t.boardingBps ?? 0) / 100))}% of milestone`}
+                    </span>
                   </p>
                 </div>
               </div>

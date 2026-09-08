@@ -179,6 +179,15 @@
   --shadow: rgb(0 0 0 / 0.14);
 
   color-scheme: light;
+
+  /* 🔴 ELEVATION IS TWO SHADOWS AND A DIFFERENT ONE PER THEME, because a
+     shadow is a relationship with its ground rather than a colour. On the
+     near-white light page a tight, faint pair reads as a lifted edge; the
+     same values on near-black are invisible, and the dark values on white
+     read as a grey smudge. The contact shadow does the lifting and the
+     ambient one gives it somewhere to sit. */
+  --elev: 0 1px 2px rgb(16 18 24 / 0.06), 0 6px 16px rgb(16 18 24 / 0.05);
+  --elev-hi: 0 1px 3px rgb(16 18 24 / 0.09), 0 12px 28px rgb(16 18 24 / 0.09);
 }
 
 :root[data-theme="dark"] {
@@ -448,6 +457,11 @@
   --shadow: rgb(0 0 0 / 0.6);
 
   color-scheme: dark;
+
+  /* Deeper and softer: a shadow on a near-black ground needs the alpha or
+     it does not exist at all. See the note beside the light values. */
+  --elev: 0 1px 2px rgb(0 0 0 / 0.45), 0 8px 22px rgb(0 0 0 / 0.35);
+  --elev-hi: 0 1px 3px rgb(0 0 0 / 0.55), 0 16px 36px rgb(0 0 0 / 0.45);
 }
 
 body {
