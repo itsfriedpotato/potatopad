@@ -417,6 +417,23 @@ const TAX_PRESETS = [
     sellTax: 3,
     alloc: {creator: 0, buyback: 100, dividends: 0, liquidity: 0},
   },
+  {
+    // 🔴 THE ONE PRESET WHERE NOBODY IS PAID. The other three route the
+    // tax to a party - the creator, holders, or the burn address. This one
+    // routes all of it back into the pool, so the tax never leaves the token:
+    // every trade permanently deepens the book it was charged on.
+    //
+    // "Permanently" is the load-bearing word and it is a property of the
+    // LOCKER, not of this preset. The position was locked at launch and the
+    // lock prevents withdrawal, not addition, so liquidity added here can only
+    // ever grow. Nobody can pull it out later, including the creator.
+    id: "autolp",
+    label: "Auto-LP",
+    blurb: "3% back into the pool",
+    buyTax: 3,
+    sellTax: 3,
+    alloc: {creator: 0, buyback: 0, dividends: 0, liquidity: 100},
+  },
 ] as const;
 
 /// Which preset the form currently matches, or null for none.
@@ -1785,9 +1802,20 @@ export default function CreatePage() {
                 <span className={`block text-[12px] ${active === null ? "text-gold-hi" : "text-bone"}`}>
                   Custom
                 </span>
-                <span className="mt-0.5 block text-[10px] text-muted">
-                  {active === null ? "your own split" : "start from defaults"}
-                </span>
+                {/* 🔴 ONE STRING, BECAUSE THE OTHER ONE MOVED THE ROW. This
+                    read "your own split" when Custom was active and "start from
+                    defaults" when it was not, which are different WIDTHS - and
+                    with a fifth preset the row sits right on its wrap
+                    threshold, so selecting any other preset lengthened this
+                    card and pushed Custom onto a second line. Clicking a
+                    preset made the control it was in jump.
+
+                    The fix is not a min-width. Every other card here describes
+                    WHAT IT IS - "1% to the creator", "3% back into the pool" -
+                    and this one alone described what clicking it would do. Now
+                    it says what it is too, which is both consistent and a
+                    constant. */}
+                <span className="mt-0.5 block text-[10px] text-muted">your own split</span>
               </button>
             </div>
           </div>
@@ -1867,12 +1895,36 @@ export default function CreatePage() {
                 step={1}
                 decimals={0}
               />
-              {/* THE FOURTH DESTINATION IS DELIBERATELY NOT HERE. `liquidity`
-                  is supported end to end - `Alloc` carries it, the launch sends
-                  it, the donut has an arc for it - and it is held back so it can
-                  ship as a feature rather than appear as a fourth slider nobody
-                  announced. Pinned at 0 by DEFAULT_ALLOC. Re-enabling is this
-                  block and nothing else. */}
+              {/* 🔴 THE FOURTH DESTINATION, UNHIDDEN. It was held back so it
+                  could ship as a feature rather than appear as a slider nobody
+                  announced, and it was supported end to end the whole time:
+                  `Alloc` carries it, `launch` sends it, the donut has an arc
+                  for it, and the splitter has always paid it.
+
+                  Audited before this was shown. It is not dead code - it is the
+                  fallback a launch already takes when its dividend share cannot
+                  be delivered (`liq += div` when there is no reachable
+                  tracker), and it has run on mainnet: LOCK's splitter parked
+                  two wei of principal through this path with `liquidityBps` at
+                  zero. The delivery fails SAFE - a reverting `addLiquidity`
+                  parks rather than reverting, so the creator, burn and dividend
+                  legs are untouched - and parked principal is retried on the
+                  next `distribute()` rather than stranded.
+
+                  Still true and worth knowing: no test asserts the position's
+                  liquidity actually GREW. The suite checks the amounts that
+                  left the splitter, and `PrincipalDelivered`'s third field,
+                  the liquidity added, is decoded and discarded. So this is
+                  proven to move money out; it is not proven to land it. */}
+              <SliderField
+                label="Liquidity"
+                swatch="bg-muted"
+                value={form.alloc.liquidity}
+                onChange={(v) => setAlloc("liquidity", v)}
+                max={100}
+                step={1}
+                decimals={0}
+              />
             </div>
 
             <div className="shrink-0 self-center">
@@ -2510,7 +2562,14 @@ const SEGMENTS: {key: keyof Alloc; stroke: string}[] = [
   // make this arc invisible against the empty track, so liquidity takes the
   // muted foreground instead: distinct from all three above and still inside
   // the warm palette.
-  {key: "liquidity", stroke: "stroke-ash"},
+  // 🔴 `ash` IS NOT A COLOUR. It is in neither tailwind.config.ts nor
+  // globals.css, so this arc has never had a stroke - it inherited whatever the
+  // SVG default is. Nobody saw it because `liquidity` was pinned at 0, which
+  // gave the arc zero length: a styling bug hidden behind a feature flag, and it
+  // would have shipped the moment the slider was unhidden. `muted` is a real
+  // token and is the fourth distinct value in this set after gold, bone and
+  // gold-hi.
+  {key: "liquidity", stroke: "stroke-muted"},
 ];
 
 /// Arc gap in pathLength units. Gold and pale gold are the weak adjacent pair;
