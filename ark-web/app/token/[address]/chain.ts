@@ -6,6 +6,7 @@ import {DEAD} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
 import {ARC_V4, poolIdFor, stateViewAbi} from "@/lib/v4";
+import {bondProgressBps} from "@/lib/v4Curve";
 
 /* ------------------------------------------------------------------------- *
  * Every figure app/token/[address] renders, read from Arc at request time.
@@ -582,19 +583,11 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     // direction-agnostic for the same reason: the Portal refuses a launch whose
     // ticks are not ordered the way the token's side implies, so numerator and
     // denominator carry the same sign either way.
-    const tickStartV4 = launch[1] as number;
-    const tickBondV4 = launch[2] as number;
-    const tickNowV4 = slotR.result[1] as number;
-    const boardingV4 =
-      tickBondV4 === tickStartV4
-        ? null
-        : Math.max(
-            0,
-            Math.min(
-              10_000,
-              Math.round(((tickNowV4 - tickStartV4) / (tickBondV4 - tickStartV4)) * 10_000)
-            )
-          );
+    const boardingV4 = bondProgressBps(
+      slotR.result[1] as number,
+      launch[1] as number,
+      launch[2] as number
+    );
 
     return {
       ...base,

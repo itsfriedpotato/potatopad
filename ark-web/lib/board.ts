@@ -7,7 +7,7 @@ import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
 import {ARC_V4, poolIdFor} from "@/lib/v4";
 import {bondedLaunchesAbi, hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
-import {curveProgressBps} from "@/lib/v4Curve";
+import {bondProgressBps, curveProgressBps} from "@/lib/v4Curve";
 
 /// One card on the board, built ENTIRELY from chain reads.
 ///
@@ -587,13 +587,10 @@ async function readBoardWith(
     // way - so the numerator and denominator carry the same sign and the
     // fraction is positive as price moves toward the milestone either way.
     if (p.tickBond !== null && p.tickBond !== p.tickStart) {
-      boardingBps = Math.max(
-        0,
-        Math.min(
-          10_000,
-          Math.round(((tickNow - p.tickStart) / (p.tickBond - p.tickStart)) * 10_000)
-        )
-      );
+      // Measured in MARKET CAP, not in ticks - see {bondProgressBps}. The
+      // expression lives in one function so this card and the token page cannot
+      // drift apart about the same token, which two copies of it would.
+      boardingBps = bondProgressBps(tickNow, p.tickStart, p.tickBond);
     } else if (p.poolId !== null) {
       boardingBps = curveProgressBps(capUsdc6);
     }

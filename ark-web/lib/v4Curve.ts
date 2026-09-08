@@ -51,3 +51,71 @@ export function curveProgressBps(marketCapUsdc6: bigint | null): number | null {
     const bps = Number((travelled * 10_000n) / span);
     return bps > 10_000 ? 10_000 : bps;
 }
+
+/// How far a launch has travelled from its opening valuation toward its bond
+/// milestone, in basis points, measured IN MARKET CAP rather than in ticks.
+///
+/// 🔴 IT USED TO BE A TICK RATIO, AND THAT WAS TRUE BUT MISLEADING. Ticks
+/// are logarithmic in price: a Uniswap price moves by a constant RATIO per
+/// tick, not a constant amount. So `(tickNow - tickStart) / (tickBond -
+/// tickStart)` is linear in MULTIPLES, and against a milestone the reader has
+/// been told is "$45K" it reads wrong in the direction that matters. On a real
+/// launch, 29,000 ticks of span:
+///
+///     tick progress   multiple   market cap
+///        25%            2.06x      $5,162
+///        50%            4.26x     $10,657
+///        75%            8.80x     $22,003
+///       100%           18.17x     $45,429
+///
+/// A trader at $22K saw "75% of milestone" beside a $45K target and reasonably
+/// concluded they were three quarters of the way there in money. They were at
+/// 45%. The last quarter of that bar was half the total gain.
+///
+/// THE UNIT ON SCREEN DECIDES THE UNIT OF THE BAR. The figure sits beside a
+/// market cap in dollars and a milestone quoted in dollars, so it is measured
+/// in dollars. The tick view is the honest AMM view of a mechanism the reader
+/// is not looking at.
+///
+/// SUPPLY CANCELS, so this needs no extra chain read. Market cap is
+/// `supply * price`, and the same supply is on both sides of the ratio:
+///
+///     progress = (capNow - capStart) / (capBond - capStart)
+///              = (priceNow - priceStart) / (priceBond - priceStart)
+///              = (r - 1) / (R - 1)      with r, R as price ratios from the open
+///
+/// and a price ratio is `1.0001 ** deltaTick`.
+///
+/// 🔴 DIRECTION IS TAKEN FROM `tickBond`, NOT ASSUMED. When the token is
+/// currency1 its price RISES AS THE TICK FALLS, and `tickBond` then sits BELOW
+/// `tickStart` - about two Arc pools in five sort that way. The Portal refuses a
+/// launch whose ticks are not ordered to match its side
+/// (`ArgusV4HookedPortal:1244`), so the sign of `tickBond - tickStart` is
+/// exactly the direction of increase, and multiplying by it turns both
+/// orientations into the same rising ratio.
+///
+/// BOTH MEASURES STILL REACH 100% AT THE SAME INSTANT. At the bond tick, r == R
+/// and this returns 10000, which is the same moment the hook latches `bonded`.
+/// The two only disagree in the middle, so changing this cannot desynchronise
+/// the bar from the actual bonding event.
+export function bondProgressBps(
+  tickNow: number,
+  tickStart: number,
+  tickBond: number
+): number | null {
+  if (!Number.isFinite(tickNow) || !Number.isFinite(tickStart) || !Number.isFinite(tickBond)) {
+    return null;
+  }
+  // Equal ticks is the "no milestone" case, not zero progress: the Portal
+  // refuses a launch whose bond tick equals its start tick, so a record where
+  // they match came from a line that has no milestone at all.
+  if (tickBond === tickStart) return null;
+
+  const dir = tickBond > tickStart ? 1 : -1;
+  const R = Math.pow(1.0001, (tickBond - tickStart) * dir);
+  if (!(R > 1)) return null;
+
+  const r = Math.pow(1.0001, (tickNow - tickStart) * dir);
+  const bps = Math.round(((r - 1) / (R - 1)) * 10_000);
+  return bps < 0 ? 0 : bps > 10_000 ? 10_000 : bps;
+}
