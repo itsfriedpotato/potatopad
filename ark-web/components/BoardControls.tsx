@@ -30,10 +30,15 @@ export type BoardRow = {
   /// WHAT IT IS NOT: a global chronology across Portals. `lib/board.ts` takes
   /// the Portals newest-first and each Portal's launches newest-first inside
   /// that, but an older Portal keeps running after a newer one ships and can
-  /// launch a token later than one already on the new Portal. Exactly one Portal
-  /// has ever been deployed, so today this ordering and real chronology are the
-  /// same list; the day a second Portal launches anything, they stop being, and
-  /// nothing short of a per-token block lookup could reconcile them.
+  /// launch a token later than one already on the new Portal. TWO ARE NOW LIVE -
+  /// the bonded hooked Portal shipped 2026-09-07 - so that day has arrived and
+  /// this ordering and real chronology are no longer guaranteed to be the same
+  /// list. Nothing short of a per-token block lookup could reconcile them.
+  ///
+  /// What survives is the part people actually read: every new launch goes to
+  /// ARGUS_PORTALS[0], so the newest rows are right, and so are the oldest. The
+  /// divergence is at the Portal boundary in the middle, and it needs someone to
+  /// have called the older Portal directly after 2026-09-07 to exist at all.
   order: number;
   /// Block of the newest BUY inside the walk's lookback, or null for a token
   /// with none. Null is NOT "never traded" - see `lib/lastTrade.ts`, which only
@@ -43,7 +48,7 @@ export type BoardRow = {
 };
 
 type Filter = "all" | "boarding" | "graduated";
-type Sort = "lastTrade" | "marketCap" | "boarding" | "new";
+type Sort = "lastTrade" | "marketCap" | "boarding" | "new" | "oldest";
 
 const FILTERS: {id: Filter; label: string}[] = [
   {id: "all", label: "All"},
@@ -67,11 +72,18 @@ const FILTERS: {id: Filter; label: string}[] = [
 /// costs a round trip nothing else was going to make - one `eth_getLogs` in the
 /// ordinary case, three at worst - and `lib/lastTrade.ts` is shaped entirely
 /// around keeping it that cheap.
+///
+/// "Oldest" is "New" read backwards - the same field, the same comparator with
+/// its operands swapped - so it inherits both the zero cost and, exactly, the
+/// caveat below about launch index not being a global chronology. It is here
+/// because the first launches on a pad are the ones with the most history
+/// behind them, and until now the only route to them was the last page.
 const SORTS: {id: Sort; label: string}[] = [
   {id: "lastTrade", label: "Last trade"},
   {id: "marketCap", label: "Market cap"},
   {id: "boarding", label: "Closest to graduating"},
   {id: "new", label: "New"},
+  {id: "oldest", label: "Oldest"},
 ];
 
 /// Card grid or one row per token. Stored per visitor - see `readView`.
@@ -206,6 +218,10 @@ export function BoardControls({
       // order with no ties in it - two rows cannot share an index - so the
       // fallback never fires here either.
       new: (a, b) => a.order - b.order,
+      // The same total order, reversed. Not `-by.new(a, b)`, which would read as
+      // a relationship the type does not enforce: `by` is a plain record, so
+      // nothing stops a later edit changing `new` and silently redefining this.
+      oldest: (a, b) => b.order - a.order,
     };
     // Tie-break on address so the order is stable and a re-render cannot
     // reshuffle equal rows.

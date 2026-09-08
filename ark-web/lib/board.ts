@@ -245,9 +245,10 @@ const MAX_ROWS = 60;
 /// therefore adds no reads at all until it launches something. `allowFailure` on
 /// that one call is also what isolates a broken Portal from a working one.
 /// `portals` is a TEST SEAM with a default, not a knob: the app always omits it.
-/// Only one Portal has ever been deployed, so a Portal that fails while another
-/// answers - the case this function is being reshaped for - cannot be produced
-/// from the real list.
+/// TWO Portals are now deployed - the bonded hooked one shipped 2026-09-07 - so
+/// a Portal that fails while another answers, the case this function was
+/// reshaped for, is now reachable from the real list and no longer only from a
+/// test double.
 async function readBoardWith(
   pc: BoardReader,
   portals: readonly Address[] = ARGUS_PORTALS
