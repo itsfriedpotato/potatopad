@@ -195,8 +195,17 @@ function CardArt({
           which is how this was reported, as a missing feature rather than an
           unreadable one. The bar keeps the at-a-glance comparison BETWEEN
           cards; the label makes one card legible on its own. */}
+      {/* 🔴 THE BADGE TAKES `text-white`, NOT `text-bone`, AND THE SCRIM IS
+          WHY. It paints a FIXED black scrim so it can sit on arbitrary token
+          art, and a fixed background needs a fixed foreground. `bone` is a
+          THEME token - 211 210 205 in dark, 43 43 49 in light - so once light
+          became the default this was near-black ink on a near-black scrim.
+          Measured over the real art: 1.44 on a tan image, 1.42 on a dark one.
+          It failed whatever the token looked like, which is what makes it a
+          pairing bug rather than an image one. White is 9.78 and 20.01 on those
+          same two. */}
       {progressLabel ? (
-        <span className="absolute bottom-[10px] left-2 rounded-[4px] bg-black/60 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-bone">
+        <span className="absolute bottom-[10px] left-2 rounded-[4px] bg-black/60 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-white">
           {progressLabel}
         </span>
       ) : null}
