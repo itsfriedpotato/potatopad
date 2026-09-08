@@ -11,6 +11,7 @@ import {ChartRange} from "./ChartRange";
 import {LiveRefresh} from "@/components/LiveRefresh";
 import {AddressPill, CopyAddress} from "./CopyAddress";
 import {SocialLinks} from "@/components/SocialLinks";
+import {TaxAllocation} from "@/components/TaxAllocation";
 import {readTokenSocials, type TokenSocials} from "@/lib/tokenSocials";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
@@ -965,6 +966,12 @@ function ArgusLaunch({
                 </p>
               )}
 
+              {/* The breakdown, in the empty half of this card. The rates above
+                  say how much a trade costs; this says who it reaches, which is
+                  the question the rates immediately raise and the card did not
+                  answer. Renders nothing on the v3 line, where the split lives
+                  on a processor this page does not read. */}
+              {read.allocation && <TaxAllocation allocation={read.allocation} />}
             </Card>
 
             {/* Resolves its own locker through the Portal and renders its own

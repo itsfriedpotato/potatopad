@@ -137,6 +137,9 @@ const splitterRangeAbi = parseAbi([
   "function sqrtLowerX96() view returns (uint160)",
   "function sqrtUpperX96() view returns (uint160)",
   "function dividendBps() view returns (uint16)",
+  "function creatorBps() view returns (uint16)",
+  "function burnBps() view returns (uint16)",
+  "function liquidityBps() view returns (uint16)",
 ]);
 
 /// 🔴 THE HOOKED LINE KEEPS ITS TRACKER ON THE TOKEN, NOT IN THE PORTAL.
@@ -267,6 +270,14 @@ export type TokenRead =
       /// that renders null as "no dividends" repeats the original bug in a
       /// smaller way.
       dividendBps: number | null;
+      /// The rest of the allocation, as shares OF THE TAX summing to 10,000.
+      ///
+      /// 🔴 ALL FOUR OR NONE. They are rendered as a breakdown that must add
+      /// up, so a partial read is worse than no read: three parts of four shown
+      /// as a whole is a chart that lies about where a quarter of the money
+      /// goes. The consumer checks `allocation !== null` once rather than four
+      /// separate nulls, which is why this is one object and not four fields.
+      allocation: {creator: number; burn: number; dividends: number; liquidity: number} | null;
       name: string;
       symbol: string;
       decimals: number;
@@ -526,6 +537,9 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
             abi: splitterRangeAbi,
             functionName: "dividendBps" as const,
           },
+          {address: hooked.splitter, abi: splitterRangeAbi, functionName: "creatorBps" as const},
+          {address: hooked.splitter, abi: splitterRangeAbi, functionName: "burnBps" as const},
+          {address: hooked.splitter, abi: splitterRangeAbi, functionName: "liquidityBps" as const},
           {address, abi: tokenTrackerAbi, functionName: "rewardTracker" as const},
           {
             address: pc.chain.contracts.multicall3.address,
@@ -535,13 +549,13 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         ],
       });
     } catch {
-      return {...base, dividendBps: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
+      return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
     }
 
     // Destructured positionally, so the order here must match the array above.
-    const [slotR, liqR, loR, hiR, divR, trkR, blkR] = v4;
+    const [slotR, liqR, loR, hiR, divR, creR, burR, lqbR, trkR, blkR] = v4;
     if (slotR.status !== "success") {
-      return {...base, dividendBps: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
+      return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
     }
 
     const sqrt = slotR.result[0] as bigint;
@@ -588,6 +602,18 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       // the hooked normalisation put in the Portal struct's tracker slot.
       tracker: trkR.status === "success" ? (trkR.result as Address) : base.tracker,
       dividendBps: divR.status === "success" ? Number(divR.result as number) : null,
+      allocation:
+        divR.status === "success" &&
+        creR.status === "success" &&
+        burR.status === "success" &&
+        lqbR.status === "success"
+          ? {
+              creator: Number(creR.result as number),
+              burn: Number(burR.result as number),
+              dividends: Number(divR.result as number),
+              liquidity: Number(lqbR.result as number),
+            }
+          : null,
       boardingBps: boardingV4,
       poolRead: {
         kind: "ok",
@@ -619,7 +645,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     };
   }
 
-  if (mainPool === ZERO) return {...base, dividendBps: null, boardingBps: null, poolRead: {kind: "unset"}, block: null};
+  if (mainPool === ZERO) return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unset"}, block: null};
 
   // Round 3. Price, depth and the block they were taken at, together in one
   // call. The pool is mainPool() from the token itself, which setMainPool has
@@ -642,7 +668,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       ],
     });
   } catch {
-    return {...base, dividendBps: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
+    return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
   }
 
   // `liquidity()` is deliberately NOT read. Nothing on this page renders in-range
@@ -656,7 +682,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     feeR.status !== "success" ||
     depthR.status !== "success"
   ) {
-    return {...base, dividendBps: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
+    return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
   }
 
   // CURVE PROGRESS, and it needs the pool's tick, so it cannot be computed with
@@ -710,6 +736,9 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     // The consumer falls back to that check when this is null, which keeps the
     // v3 line behaving exactly as it did while the hooked line stops lying.
     dividendBps: null,
+    // The v3 line's split lives on its processor and is not read here. Null
+    // means "not read", so the breakdown simply does not render for those.
+    allocation: null,
     boardingBps,
     poolRead: {
       kind: "ok",
