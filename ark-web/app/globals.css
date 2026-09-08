@@ -124,7 +124,7 @@
      than near-black. There is one such place today, /create's dashed dropzone,
      and it goes from invisible to legible. That is the fix rather than a
      regression, but it is a visible change nobody asked for by name. */
-  --line-rgb:    205 207 214;
+  --line-rgb:    98 101 108;
   --gold-rgb:    167 139 250;
   --gold-hi-rgb: 221 214 254;
   /* LIFTED OFF THE FLOOR. It was 124 58 237, which measured 2.53:1 on the old
@@ -210,8 +210,8 @@
      only cue in this app either - every figure these paint carries a sign or a
      word - so this is reinforcement of a cue that exists rather than a
      replacement for one that does not. */
-  --gain-rgb:    20 106 30;
-  --loss-rgb:    210 70 52;
+  --gain-rgb:    143 213 168;
+  --loss-rgb:    232 145 132;
 
   --page:    rgb(var(--page-rgb));
   --nav:     rgb(var(--nav-rgb));
