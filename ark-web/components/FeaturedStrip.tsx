@@ -89,7 +89,7 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
           <li key={t.address}>
             <Link
               href={`/token/${t.address}`}
-              className="block h-full rounded-card border border-line bg-card p-4 transition-colors
+              className="block h-full overflow-hidden rounded-card border border-line bg-card p-4 transition-colors lg:p-0
                 hover:border-gold-lo
                 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
             >
@@ -129,8 +129,8 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                   horizontal edge, and the row stopped reading as a grid. These
                   four are uniform and in a row of their own, so every edge lines
                   up and the objection does not apply. */}
-              <div className="lg:flex lg:items-center lg:gap-3">
-                <div className="lg:w-[42%] lg:shrink-0">
+              <div className="lg:flex lg:h-full lg:items-stretch lg:gap-0">
+                <div className="lg:w-1/2 lg:shrink-0 lg:self-stretch">
                   {/* The disc is the same component at both tiers, asked for a
                       bigger box on the wide one. `object-cover` crops rather
                       than distorts, and a round frame keeps a wide wordmark
@@ -138,12 +138,31 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                   <span className="block lg:hidden">
                     <TokenAvatar src={t.logo} symbol={t.symbol} size={32} address={t.address} />
                   </span>
-                  <span className="hidden lg:block">
-                    <TokenAvatar src={t.logo} symbol={t.symbol} size={96} address={t.address} />
+                  {/* 🔴 FULL BLEED, AND IT MAKES THE CARD SHORTER RATHER THAN
+                      TALLER. A disc inside the card's padding was the first
+                      attempt and it did not dominate - it read as an icon with a
+                      lot of room around it. Reaching the card's own edges is what
+                      makes the art the subject, and because every figure now sits
+                      BESIDE it instead of under it, the card loses the two rows
+                      the stacked layout needed. Dominant without costing height,
+                      which is the whole ask.
+
+                      `object-cover` crops rather than distorts. That matters most
+                      on the wordmark logos - ARCASH is a wide black-on-white
+                      plate - which is why the art keeps the card's full height and
+                      is cropped horizontally rather than letterboxed. */}
+                  <span className="hidden h-full w-full lg:block">
+                    <TokenAvatar
+                      src={t.logo}
+                      symbol={t.symbol}
+                      size={200}
+                      address={t.address}
+                      fill
+                    />
                   </span>
                 </div>
 
-                <div className="min-w-0 lg:flex-1">
+                <div className="min-w-0 lg:flex-1 lg:p-4">
                   <h3 className="mt-3 min-w-0 truncate font-display text-[18px] leading-none text-bone lg:mt-0">
                     <span className="sr-only">{t.name}, </span>${t.symbol}
                   </h3>
@@ -166,38 +185,47 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                       {t.symbol} / {QUOTE_SYMBOL}
                     </span>
                   </p>
+
+                  {/* THE FIGURES LIVE IN THE TEXT HALF, and they have to: the
+                      art now fills the card's full height, so anything left as a
+                      sibling AFTER the row is pushed past the card's own edge and
+                      `overflow-hidden` simply eats it. The market cap and the stage
+                      were doing exactly that - present in the DOM, clipped on
+                      screen. Beside the art rather than under it is also what buys
+                      the height back: the card carries the same four facts in two
+                      rows fewer. */}
+                  {/* One figure, so there is no second column for it to collide
+                      with and nothing here inherits the board card's wrap problem. */}
+                  <div className="mt-4">
+                    <div className="text-[10px] text-muted">Market Cap</div>
+                    <div className="mt-1 whitespace-nowrap text-[15px] font-medium tabular-nums text-bone">
+                      {formatCompactUsd(BigInt(t.marketCapUsdc6))}
+                    </div>
+                  </div>
+                  {/* Graduated is said in WORDS here rather than with the seal the
+                      board card wears. The seal overhangs its card's corner and
+                      needs `pr-11` of clearance inside a ticker row; at this width
+                      that clearance is most of the card. The word costs a line and
+                      reads at any size. */}
+                  {/* THE SAME FOUR STATES THE BOARD CARD DRAWS, from the same
+                      derivation, because a token cannot be "100% boarded" here and
+                      "Ready to bond" ten pixels below. `boardingBps` clamps at
+                      10,000, so a launch past its bond tick with the flag unlatched
+                      reads exactly 100 and used to print "100% boarded" - a token
+                      that has finished the curve, described as still on it. */}
+                  <p className="mt-3 text-[11px] leading-none text-muted">
+                    {launchStage(t) === "bonded"
+                      ? "Graduated"
+                      : launchStage(t) === "bondable"
+                        ? "Ready to bond"
+                        : launchStage(t) === "unknown"
+                          ? "On the curve"
+                          : launchStage(t) === "curve-complete"
+                            ? "Past milestone"
+                            : `${Math.min(100, Math.round((t.boardingBps ?? 0) / 100))}% of milestone`}
+                  </p>
                 </div>
               </div>
-              {/* One figure, so there is no second column for it to collide
-                  with and nothing here inherits the board card's wrap problem. */}
-              <div className="mt-4">
-                <div className="text-[10px] text-muted">Market Cap</div>
-                <div className="mt-1 whitespace-nowrap text-[15px] font-medium tabular-nums text-bone">
-                  {formatCompactUsd(BigInt(t.marketCapUsdc6))}
-                </div>
-              </div>
-              {/* Graduated is said in WORDS here rather than with the seal the
-                  board card wears. The seal overhangs its card's corner and
-                  needs `pr-11` of clearance inside a ticker row; at this width
-                  that clearance is most of the card. The word costs a line and
-                  reads at any size. */}
-              {/* THE SAME FOUR STATES THE BOARD CARD DRAWS, from the same
-                  derivation, because a token cannot be "100% boarded" here and
-                  "Ready to bond" ten pixels below. `boardingBps` clamps at
-                  10,000, so a launch past its bond tick with the flag unlatched
-                  reads exactly 100 and used to print "100% boarded" - a token
-                  that has finished the curve, described as still on it. */}
-              <p className="mt-3 text-[11px] leading-none text-muted">
-                {launchStage(t) === "bonded"
-                  ? "Graduated"
-                  : launchStage(t) === "bondable"
-                    ? "Ready to bond"
-                    : launchStage(t) === "unknown"
-                      ? "On the curve"
-                      : launchStage(t) === "curve-complete"
-                        ? "Past milestone"
-                        : `${Math.min(100, Math.round((t.boardingBps ?? 0) / 100))}% of milestone`}
-              </p>
             </Link>
           </li>
         ))}

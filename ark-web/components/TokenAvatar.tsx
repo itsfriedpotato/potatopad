@@ -32,6 +32,12 @@ const OPTIMIZED_HOSTS = new Set([
 /// pure and this file is "use client", which made every one of them unusable
 /// from a server component - see the note at the top of that module.
 
+/// 🔴 `fill` DROPS THE DISC, NOT THE FALLBACK. The featured strip needs the
+/// art to reach its card's edges, which a fixed-size circle cannot do - but the
+/// monogram, the tint and the broken-image handling all still have to work, and
+/// re-implementing them beside this component is how those three quietly drift
+/// apart. So the shape is a parameter and everything else is shared: `size`
+/// still drives the monogram's font size, it just stops driving the box.
 type TokenAvatarProps = {
   /// A resolved, directly renderable https URL, or null. Null is the normal
   /// case for about a third of Arc tokens, which expose neither logo() nor
@@ -46,6 +52,10 @@ type TokenAvatarProps = {
   /// seeding off the symbol paints all three the same disc. The address is the
   /// one thing on a row that cannot be forged.
   address?: string;
+  /// Fill the parent instead of drawing a `size`-square disc. The parent must
+  /// establish the box; this takes all of it, square corners and no border,
+  /// because at full bleed the card's own edge is the frame.
+  fill?: boolean;
 };
 
 /// A token's logo, or a monogram when there is no logo to draw.
@@ -54,7 +64,7 @@ type TokenAvatarProps = {
 /// on the server; the handler is what forces the boundary, so the component is
 /// kept small enough that the cost is a few hundred bytes per page rather than
 /// the table around it.
-export function TokenAvatar({src, symbol, size, address}: TokenAvatarProps) {
+export function TokenAvatar({src, symbol, size, address, fill = false}: TokenAvatarProps) {
   // The URL that failed, not a boolean. A row keyed by address can be handed a
   // different src on a re-sort or a refreshed index, and a boolean would keep
   // the monogram pinned to a URL that has nothing to do with the failure.
@@ -96,8 +106,12 @@ export function TokenAvatar({src, symbol, size, address}: TokenAvatarProps) {
     // image arrives, fails, or never existed.
     <span
       aria-hidden="true"
-      style={{width: size, height: size, background: tint}}
-      className="grid shrink-0 select-none place-items-center overflow-hidden rounded-full border border-line"
+      style={fill ? {background: tint} : {width: size, height: size, background: tint}}
+      className={
+        fill
+          ? "grid h-full w-full select-none place-items-center overflow-hidden"
+          : "grid shrink-0 select-none place-items-center overflow-hidden rounded-full border border-line"
+      }
     >
       {image ? (
         <Image
