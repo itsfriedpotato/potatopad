@@ -38,6 +38,16 @@ export const ARC = {
 /// balance, just somebody else's.
 export const DEAD: Address = "0x000000000000000000000000000000000000dEaD";
 
+/// What every Argus launch is priced in, as a label.
+///
+/// 🔴 ONE COPY, BECAUSE A SECOND ONE IS A CLAIM THAT CAN GO STALE. It lived
+/// as a local const in app/page.tsx, and the featured strip was about to
+/// declare its own. Two hardcoded "USDC" strings agree until the day a Portal
+/// ships against a different quote asset, at which point one card row says one
+/// thing and another says the other. The quote asset is a Portal IMMUTABLE, so
+/// if that day comes this should be read from it rather than typed anywhere.
+export const QUOTE_SYMBOL = "USDC";
+
 /// Native (18dp) <-> the 6dp ERC-20 view. One balance, two scales.
 export const USDC_SCALE = 1_000_000_000_000n; // 1e12
 export const toUsdc6 = (native18: bigint) => native18 / USDC_SCALE;

@@ -3,6 +3,7 @@ import Link from "next/link";
 import {formatCompactUsd} from "@/lib/arc";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {launchStage, type BoardEntry} from "@/lib/board";
+import {QUOTE_SYMBOL} from "@/lib/arc";
 
 /// The largest launches, above the board.
 ///
@@ -111,10 +112,62 @@ export function FeaturedStrip({tokens}: {tokens: BoardEntry[]}) {
                   It costs one line of card height, which every card pays
                   equally, so the row still ends level. `truncate` stays as the
                   backstop for a ticker longer than anything launched so far. */}
-              <TokenAvatar src={t.logo} symbol={t.symbol} size={32} address={t.address} />
-              <h3 className="mt-3 min-w-0 truncate font-display text-[18px] leading-none text-bone">
-                <span className="sr-only">{t.name}, </span>${t.symbol}
-              </h3>
+              {/* 🔴 THE ART GOES BESIDE THE TEXT ONLY WHERE THE CARD IS WIDE
+                  ENOUGH TO CARRY IT, AND THE NOTE ABOVE IS WHY THE BREAKPOINT IS
+                  `lg` AND NOT `sm`. Half of a 128px card is 64px against the
+                  79px "$ARCASH" needs, so a sideways layout at the narrow tiers
+                  reintroduces the exact truncation that moved the avatar above
+                  the ticker in the first place. Measured across the ladder:
+                  ~130px per card at 640, ~224 at 1024, ~345 at 1280 and up. Only
+                  the last of those leaves a half-width text column with room to
+                  spare, so the split starts there and the stacked layout stands
+                  everywhere below it.
+
+                  This is the one place on the site where a sideways card works.
+                  The same layout was tried on the main board and reverted: there
+                  a graduated card sat in a row beside portrait ones sharing no
+                  horizontal edge, and the row stopped reading as a grid. These
+                  four are uniform and in a row of their own, so every edge lines
+                  up and the objection does not apply. */}
+              <div className="lg:flex lg:items-center lg:gap-3">
+                <div className="lg:w-[42%] lg:shrink-0">
+                  {/* The disc is the same component at both tiers, asked for a
+                      bigger box on the wide one. `object-cover` crops rather
+                      than distorts, and a round frame keeps a wide wordmark
+                      like ARCASH from being read as a full-bleed panel. */}
+                  <span className="block lg:hidden">
+                    <TokenAvatar src={t.logo} symbol={t.symbol} size={32} address={t.address} />
+                  </span>
+                  <span className="hidden lg:block">
+                    <TokenAvatar src={t.logo} symbol={t.symbol} size={96} address={t.address} />
+                  </span>
+                </div>
+
+                <div className="min-w-0 lg:flex-1">
+                  <h3 className="mt-3 min-w-0 truncate font-display text-[18px] leading-none text-bone lg:mt-0">
+                    <span className="sr-only">{t.name}, </span>${t.symbol}
+                  </h3>
+                  {/* The pair, on the wide tier only. It says what trades
+                      against what, which is the fact a strip of four headline
+                      tokens is otherwise missing - every launch here quotes in
+                      USDC, so the row worth noticing is the one that does not.
+                      Hidden below `lg` because the narrow card has no width to
+                      spend on a second line of identity. */}
+                  <p className="mt-1.5 hidden items-center gap-1.5 text-[10px] text-muted lg:flex">
+                    <img
+                      src="/quote/usdc.png"
+                      alt=""
+                      width={12}
+                      height={12}
+                      loading="lazy"
+                      className="h-3 w-3 shrink-0 rounded-full"
+                    />
+                    <span className="truncate">
+                      {t.symbol} / {QUOTE_SYMBOL}
+                    </span>
+                  </p>
+                </div>
+              </div>
               {/* One figure, so there is no second column for it to collide
                   with and nothing here inherits the board card's wrap problem. */}
               <div className="mt-4">

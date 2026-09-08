@@ -9,7 +9,7 @@ import {TokenAvatar} from "@/components/TokenAvatar";
 import {hasRenderableLogo, logoMonogram, logoTint} from "@/lib/logo";
 import {pct} from "@/lib/fees";
 import {launchAge, readLaunchDates} from "@/lib/launchDates";
-import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {QUOTE_SYMBOL, formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 
 /// The two rules the card/list switch hangs off, and the script that applies the
 /// stored choice before anything paints.
@@ -219,7 +219,7 @@ function CardArt({
 /// corner badge and anything else that states the quote asset cannot drift
 /// apart, and so the day a second quote exists there is one place that is
 /// obviously wrong rather than a string to hunt for.
-const QUOTE_SYMBOL = "USDC";
+
 
 /// The tax breakdown, as rows, ordered by size so the biggest destination is
 /// read first.
