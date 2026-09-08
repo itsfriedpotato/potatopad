@@ -6,6 +6,7 @@ import {RiskGate} from "@/components/RiskGate";
 import Script from "next/script";
 
 import {Analytics} from "@/components/Analytics";
+import {TELEGRAM, X_MARK} from "@/components/SocialLinks";
 import {GA_ID} from "@/lib/gaId";
 import {WalletProvider} from "@/lib/wallet";
 
@@ -125,21 +126,36 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
                     site is the same identity, which is exactly the claim a
                     launchpad's social links are making. */}
                 <span className="flex gap-x-6 border-l border-line pl-6">
+                  {/* 🔴 THE MARKS CARRY AN ACCESSIBLE NAME, because replacing
+                      the words with glyphs takes the link's name away with them.
+                      An <svg> is not text: without `aria-label` a screen reader
+                      announces these as "link" and "link", and a keyboard user
+                      tabbing the footer gets two unlabelled stops. The paths are
+                      imported rather than pasted - see the note on their export
+                      in components/SocialLinks.tsx. */}
                   <a
                     href="https://x.com/arguspad"
                     target="_blank"
                     rel="me noopener noreferrer"
-                    className="hover:text-bone"
+                    aria-label="Argus on X"
+                    title="Argus on X"
+                    className="inline-flex items-center transition-colors hover:text-bone"
                   >
-                    X
+                    <svg aria-hidden width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                      <path d={X_MARK} />
+                    </svg>
                   </a>
                   <a
                     href="https://t.me/argus_arc"
                     target="_blank"
                     rel="me noopener noreferrer"
-                    className="hover:text-bone"
+                    aria-label="Argus on Telegram"
+                    title="Argus on Telegram"
+                    className="inline-flex items-center transition-colors hover:text-bone"
                   >
-                    Telegram
+                    <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                      <path d={TELEGRAM} />
+                    </svg>
                   </a>
                 </span>
               </span>
