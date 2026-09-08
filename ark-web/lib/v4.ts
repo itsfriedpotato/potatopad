@@ -38,11 +38,36 @@ import {encodeAbiParameters, keccak256, parseAbi, type Address, type Hex} from "
 
 /// Arc's v4 deployment. These are not the canonical mainnet addresses: probing
 /// those alone gives the wrong answer, because they are empty on Arc.
+///
+/// `universalRouter` is the one that ACTUALLY CARRIES OUR POOLS' TRADES, and it
+/// was chosen from live logs rather than from a document: every `Swap` on the
+/// LOCK pool in the last 9,000 blocks names it in topic 2, and its
+/// `poolManager()` returns the singleton above. `ARC.UNIVERSAL_ROUTER` in
+/// lib/arc.ts is a DIFFERENT address that also answers `poolManager()` - there
+/// are two v4 routers on this chain - and nothing in the app reads it. Do not
+/// reconcile the two by picking the other one.
 export const ARC_V4 = {
     poolManager: "0x8366a39CC670B4001A1121B8F6A443A643e40951" as Address,
     positionManager: "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B" as Address,
     stateView: "0xF3334192D15450CdD385c8B70e03f9A6bD9E673b" as Address,
+    universalRouter: "0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1" as Address,
+    /// Canonical, and PRESENT on Arc - which contradicts `ARC_V4_NOTES.md`,
+    /// written while it was still unlocated. Verified two ways: it holds code at
+    /// the canonical address, and that address appears as an immutable inside
+    /// `universalRouter`'s own runtime bytecode, so it is the Permit2 that
+    /// router will actually consult.
+    permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3" as Address,
 } as const;
+
+/// The pool every Argus v4 launch opens, as the Portal's own constants.
+///
+/// ONE COPY, because these are two thirds of a PoolId. They lived as a
+/// module-local pair in the token page's chain.ts and as bare literals in
+/// lib/board.ts, and a pool id built from a different spacing is not a wrong
+/// number - it names a pool that does not exist, and every read against it
+/// answers zero without failing.
+export const V4_POOL_FEE = 10_000;
+export const V4_TICK_SPACING = 200;
 
 /// The 6-decimal ERC-20 view of Arc's gas token, which is what v4 pools quote.
 export const USDC_6: Address = "0x3600000000000000000000000000000000000000";
@@ -119,6 +144,36 @@ export const stateViewAbi = parseAbi([
     "function getLiquidity(bytes32 poolId) view returns (uint128)",
     "function poolManager() view returns (address)",
 ]);
+
+/// The two reads that make a v4 pool readable at all, as multicall entries.
+///
+/// 🔴 THIS IS WHAT `slot0()` AND `liquidity()` BECOME, and it is a
+/// function rather than a note because getting there by hand is what broke the
+/// trade panel: it called both of those on the address the page hands it, that
+/// address is the singleton PoolManager, and the PoolManager has neither
+/// getter. All three of its reads reverted, every quote on the v4 line read
+/// "Could not read the pool", and nobody could buy or sell from the site.
+///
+/// Returned as descriptors rather than executed so that a caller batching other
+/// reads at the same block - the token page reads a splitter's range in the
+/// same call - can spread them into its own multicall instead of paying a
+/// second round trip to keep one copy of the address and the ABI.
+export function v4StateCalls(poolIdHex: Hex) {
+    return [
+        {
+            address: ARC_V4.stateView,
+            abi: stateViewAbi,
+            functionName: "getSlot0",
+            args: [poolIdHex],
+        },
+        {
+            address: ARC_V4.stateView,
+            abi: stateViewAbi,
+            functionName: "getLiquidity",
+            args: [poolIdHex],
+        },
+    ] as const;
+}
 
 /// The PoolManager's `Swap`, for replaying trades. `id` is indexed, which is
 /// what makes filtering by pool possible at all now that every pool shares one

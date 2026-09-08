@@ -4,7 +4,7 @@ import {cache} from "react";
 import {isAddress, parseAbi, type Address} from "viem";
 
 import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
-import {ARC_V4, poolIdFor} from "@/lib/v4";
+import {ARC_V4, poolIdFor, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
 import {bondedLaunchesAbi, hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 import {bondProgressBps, curveProgressBps} from "@/lib/v4Curve";
@@ -476,7 +476,16 @@ async function readBoardWith(
         // at the same fee.
         pool: ZERO_ADDRESS,
         processor: splitter,
-        poolId: poolIdFor(address, {fee: 10_000, tickSpacing: 200, hooks: hook}).id,
+        // The fee and spacing are the PORTAL's constants and they are two
+        // thirds of this id, so they come from lib/v4.ts rather than being
+        // typed here. A literal that drifts from the one the token page uses
+        // does not produce a wrong price, it names a pool that does not exist
+        // and reads zero.
+        poolId: poolIdFor(address, {
+          fee: V4_POOL_FEE,
+          tickSpacing: V4_TICK_SPACING,
+          hooks: hook,
+        }).id,
         buyTaxBps,
         sellTaxBps,
       });

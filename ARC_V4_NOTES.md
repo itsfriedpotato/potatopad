@@ -62,8 +62,24 @@ and its `poolManager()` returns the singleton above.
 **StateView: `0xF3334192D15450CdD385c8B70e03f9A6bD9E673b`** — this line said StateView was
 "still unlocated" long after it was found and put into production. It is 3,531 bytes, its
 `poolManager()` returns the singleton, and the live site reads every hooked token's price
-through it. Corrected 2026-09-07. **Permit2** genuinely is still unlocated, and neither
-blocks minting a position, so the Arc side is not gated on discovery.
+through it. Corrected 2026-09-07.
+
+**Permit2: `0x000000000022D473030F116dDEE9F6B43aC78BA3`** — the canonical address, and it IS
+deployed here. This line said Permit2 was "still unlocated", and on 2026-09-07 I re-asserted
+that while correcting the StateView claim sitting beside it - I checked one and copied the
+other forward, which made the file wrong in a fresh way. It has code at that address, and it
+is also an immutable inside the UniversalRouter below, so the router could not work without
+it. Neither this nor StateView ever blocked minting a position.
+
+**UniversalRouter: `0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1`** — what real trades on our own
+pools go through; its `poolManager()` returns the singleton. The v3 `SwapRouter02` does NOT
+work for hooked launches: there is no v3 pool for them at all, and `getPool()` on the v3
+factory returns the zero address.
+
+🔴 ITS `ExactInputSingleParams` STILL CARRIES `sqrtPriceLimitX96`. Uniswap removed that field
+in a later release, so every current example encodes FIVE fields and this deployment rejects
+them by reverting with NO REASON DATA. Six fields, in that order. Found by execution rather
+than by reading, which is the only way it could have been found.
 
 The canonical mainnet V4 addresses (`0x000000000004444c…`, `0x66a9893cC0…`) are **empty
 on Arc** — I wasted a round concluding V4 wasn't here because of it. Do not probe those.

@@ -321,11 +321,14 @@ export function SwapPanel({
          */
         const race = new AbortController();
         const confirmed = await Promise.race([
-          waitForAllowance(receiptOn, tokenIn, account, amountIn, {
+          // The spender is now stated rather than assumed inside the helper.
+          // This route is Uniswap v3 only - it prices an arbitrary Arc token
+          // through its v3 pool - so it is always SwapRouter02 here.
+          waitForAllowance(receiptOn, tokenIn, account, SWAP_ROUTER, amountIn, {
             timeoutMs: 60_000,
             signal: race.signal,
           }),
-          waitForAllowance(pc, tokenIn, account, amountIn, {
+          waitForAllowance(pc, tokenIn, account, SWAP_ROUTER, amountIn, {
             timeoutMs: 60_000,
             signal: race.signal,
           }),

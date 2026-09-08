@@ -5,7 +5,7 @@ import {parseAbi, type Address} from "viem";
 import {DEAD} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
-import {ARC_V4, poolIdFor, stateViewAbi} from "@/lib/v4";
+import {ARC_V4, poolIdFor, v4StateCalls, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
 import {bondProgressBps} from "@/lib/v4Curve";
 
 /* ------------------------------------------------------------------------- *
@@ -126,12 +126,6 @@ function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: n
 /// the v4 read surface, and two copies of an ABI are two things that can drift.
 /// It carries `getLiquidity` as well, which this page now needs.
 
-/// The Portal's own constants for every launch on this line. Read back from
-/// the chain would be better; these are the two the Portal declares `constant`
-/// and asserts against the pool at construction, so they cannot drift.
-const V4_POOL_FEE = 10_000;
-const V4_TICK_SPACING = 200;
-
 /// The splitter publishes the locked range's own bounds, which is what makes the
 /// quote reserve readable without a tick-math implementation in this app.
 const splitterRangeAbi = parseAbi([
@@ -219,6 +213,12 @@ export type PoolRead =
       /// read the singleton - a chart, a swap walk - does not have to rebuild it
       /// and risk rebuilding it differently.
       poolId?: `0x${string}` | null;
+      /// The launch's hook, null on a v3 pool. IT IS THE POOL'S IDENTITY, not a
+      /// decoration: the hook address is one of the five fields hashed into the
+      /// pool id, so a caller that has to build a `PoolKey` - anything placing a
+      /// trade - needs this and cannot derive it from the id. A trade panel
+      /// given only the id can read the pool and not swap through it.
+      hook?: Address | null;
     }
   /// `mainPool()` answered, and its answer was the zero address. WE LOOKED. The
   /// page must not print "we did not manage to look" over this, which is the
@@ -511,18 +511,11 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       v4 = await pc.multicall({
         allowFailure: true,
         contracts: [
-          {
-            address: ARC_V4.stateView as Address,
-            abi: stateViewAbi,
-            functionName: "getSlot0" as const,
-            args: [poolId] as const,
-          },
-          {
-            address: ARC_V4.stateView as Address,
-            abi: stateViewAbi,
-            functionName: "getLiquidity" as const,
-            args: [poolId] as const,
-          },
+          // The two StateView reads, from lib/v4.ts rather than spelled out
+          // again here: the trade panel makes the same pair, and two copies of
+          // "how you read a v4 pool" is how one of them ends up asking the
+          // PoolManager for a `slot0()` it does not have.
+          ...v4StateCalls(poolId),
           {
             address: hooked.splitter,
             abi: splitterRangeAbi,
@@ -614,6 +607,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         // wants the pool itself wants `poolId`.
         pool: ARC_V4.poolManager as Address,
         poolId,
+        hook: hooked.hook,
         tokenIsToken0,
         fee: V4_POOL_FEE,
         priceUsdc6X18: price === null ? null : price.toString(),

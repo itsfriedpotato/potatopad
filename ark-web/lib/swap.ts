@@ -8,20 +8,31 @@ import {
   createPublicClient,
   createWalletClient,
   custom,
+  encodeAbiParameters,
   encodeFunctionData,
   http,
   parseAbi,
   type Address,
+  type Hex,
 } from "viem";
 
 import {arc} from "@/lib/arc";
 import type {Eip1193} from "@/lib/providers";
 import {arcTransport} from "@/lib/rpc";
+import {ARC_V4, type PoolKey} from "@/lib/v4";
 
 /// USDC's 6dp ERC-20 view. On Arc this is ALSO the gas token: the native 18dp
 /// balance and this one are a single balance exactly 1e12 apart. Spending it as
 /// swap input while also paying gas in it is why `maxSpendable` exists below.
 export const USDC: Address = "0x3600000000000000000000000000000000000000";
+
+/// Uniswap **v3**'s SwapRouter02, and it can only ever route a v3 pool.
+///
+/// 🔴 IT ROUTES NOTHING ON THE v4 LINE, and that is not a nuance - the v3
+/// factory answers the zero address for `getPool(USDC, LOCK, 10000)`, so there
+/// is no pool at this router for a hooked launch to trade through. A swap built
+/// here for one of those tokens does not fill badly, it reverts. The v4 line
+/// goes through `ARC_V4.universalRouter` via {encodeV4ExactInSwap}.
 export const SWAP_ROUTER: Address = "0x53BF6B0684Ec7eF91e1387Da3D1a1769bC5A6F77";
 
 const Q96 = 1n << 96n;
@@ -55,6 +66,24 @@ export const poolAbi = parseAbi([
 /// SwapRouter02's struct form: no deadline field, unlike the original router.
 export const routerAbi = parseAbi([
   "function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)",
+]);
+
+/// Permit2's AllowanceTransfer surface, which is all the swap path touches.
+///
+/// `approve` here is the SIGNATURE-FREE route, deliberately. Permit2's headline
+/// feature is a signed permit, and it is the wrong tool for this panel: a
+/// signature is single-use against a nonce, has to be produced through
+/// `eth_signTypedData_v4`, and buys nothing when the transaction that would
+/// carry it is one the user is signing anyway. A plain `approve` costs one more
+/// prompt on a token the wallet has never traded and nothing at all after that.
+export const permit2Abi = parseAbi([
+  "function allowance(address owner, address token, address spender) view returns (uint160 amount, uint48 expiration, uint48 nonce)",
+  "function approve(address token, address spender, uint160 amount, uint48 expiration)",
+]);
+
+/// The UniversalRouter's one entry point.
+export const universalRouterAbi = parseAbi([
+  "function execute(bytes commands, bytes[] inputs, uint256 deadline) payable",
 ]);
 
 export function publicClient() {
@@ -119,6 +148,36 @@ export function walletPublicClient(chosen?: Eip1193 | null) {
 /// Returns false on timeout rather than throwing, so the caller can say
 /// something specific instead of surfacing a library error for a transaction
 /// that may well have landed.
+export type WaitOpts = {
+  timeoutMs?: number;
+  intervalMs?: number;
+  /// Stops the poll early. Callers that ask two clients the same question race
+  /// them, and without this the LOSER keeps polling to its own deadline - about
+  /// forty further `eth_call`s per approval, on the one method Arc meters
+  /// separately and has been observed refusing chain-wide.
+  signal?: AbortSignal;
+};
+
+/// The poll both waiters below share. A read that THROWS is an endpoint
+/// problem, not an answer: it must not be read as "not approved yet" and must
+/// not end the wait early.
+async function pollUntil(
+  ready: () => Promise<boolean>,
+  {timeoutMs = 60_000, intervalMs = 1_500, signal}: WaitOpts = {}
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (signal?.aborted) return false;
+    try {
+      if (await ready()) return true;
+    } catch {
+      // Deliberately swallowed; see above.
+    }
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 export async function waitForAllowance(
   /// Typed by what this function USES, not by which factory made it.
   ///
@@ -137,35 +196,62 @@ export async function waitForAllowance(
   },
   token: Address,
   owner: Address,
+  /// 🔴 A PARAMETER, NOT `SWAP_ROUTER`. This was hardcoded to the v3
+  /// router, which on the v4 line is not the contract being approved at all -
+  /// there the token is approved to PERMIT2. Polling an allowance the user
+  /// never granted returns false until the deadline, and the panel then tells
+  /// somebody who has just approved that their approval "has not landed yet",
+  /// on every trade, forever.
+  spender: Address,
   need: bigint,
-  {
-    timeoutMs = 60_000,
-    intervalMs = 1_500,
-    /// Stops the poll early. Callers that ask two clients the same question
-    /// race them, and without this the LOSER keeps polling to its own deadline
-    /// - about forty further `eth_call`s per approval, on the one method Arc
-    /// meters separately and has been observed refusing chain-wide.
-    signal,
-  }: {timeoutMs?: number; intervalMs?: number; signal?: AbortSignal} = {}
+  opts: WaitOpts = {}
 ): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (signal?.aborted) return false;
-    try {
-      const allowance = await client.readContract({
+  return pollUntil(
+    async () =>
+      (await client.readContract({
         address: token,
         abi: erc20Abi,
         functionName: "allowance",
-        args: [owner, SWAP_ROUTER],
-      });
-      if (allowance >= need) return true;
-    } catch {
-      // A read failed. That is an endpoint problem, not an answer, so it must
-      // not be read as "not approved yet" and must not end the wait early.
-    }
-    if (Date.now() >= deadline) return false;
-    await new Promise((r) => setTimeout(r, intervalMs));
-  }
+        args: [owner, spender],
+      })) >= need,
+    opts
+  );
+}
+
+/// Wait until PERMIT2 can move `need` of `token` on the router's behalf.
+///
+/// A SECOND allowance, and it is not the same question as the one above. The v4
+/// UniversalRouter never calls `transferFrom` on a token itself; it asks Permit2
+/// to, so a trader needs both `token.allowance(user, permit2)` and
+/// `permit2.allowance(user, token, router)`. The second one carries an
+/// EXPIRY as well as an amount, and an expired allowance reads as a perfectly
+/// healthy non-zero number - so this checks the clock too, against the chain's
+/// own rather than the browser's.
+export async function waitForPermit2Allowance(
+  client: {
+    readContract: (args: {
+      address: Address;
+      abi: typeof permit2Abi;
+      functionName: "allowance";
+      args: readonly [Address, Address, Address];
+    }) => Promise<readonly [bigint, number, number]>;
+  },
+  token: Address,
+  owner: Address,
+  spender: Address,
+  need: bigint,
+  nowSeconds: number,
+  opts: WaitOpts = {}
+): Promise<boolean> {
+  return pollUntil(async () => {
+    const [amount, expiration] = await client.readContract({
+      address: ARC_V4.permit2,
+      abi: permit2Abi,
+      functionName: "allowance",
+      args: [owner, token, spender],
+    });
+    return amount >= need && expiration > nowSeconds;
+  }, opts);
 }
 
 /// Gas LIMIT computed through OUR client, so the wallet never has to.
@@ -340,12 +426,22 @@ export function maxSpendable(balanceUsdc6: bigint): bigint {
   return balanceUsdc6 > GAS_BUFFER_USDC6 ? balanceUsdc6 - GAS_BUFFER_USDC6 : 0n;
 }
 
-/// The floor the router enforces, from a quote. Applied to the POOL's own
-/// output, never to a post-tax figure: SwapRouter02 checks amountOutMinimum
-/// against what the pool reported sending, and a taxing token's skim happens
-/// inside that same transfer, after the pool has counted it. Passing the net
-/// figure loosens the floor by exactly the tax and hands that much to a
-/// sandwich.
+/// The floor the router enforces, from a quote.
+///
+/// 🔴 WHICH FIGURE THIS IS APPLIED TO INVERTS BETWEEN THE TWO LINES, and
+/// applying it to the wrong one is a broken button rather than a bad number.
+///
+///   - v3 / SwapRouter02: the GROSS output. The router compares
+///     `amountOutMinimum` against what the POOL reported sending, and
+///     ArgusTaxToken's skim happens inside that same transfer, after the pool
+///     has counted it. Passing the net figure loosens the floor by exactly the
+///     tax and hands that much to a sandwich.
+///   - v4 / UniversalRouter: the NET output. The hook returns a positive delta,
+///     `Hooks.afterSwap` does `swapDelta = swapDelta - hookDelta`, and by the
+///     time `TAKE_ALL` reads the router's credit the tax is already gone.
+///     Passing the gross figure there reverts EVERY swap with
+///     `V4TooLittleReceived`. Measured on Arc: a $25 buy on LOCK is credited
+///     2,208,109.754 tokens where the pool sent 2,276,401.808.
 export function minOut(amountOut: bigint): bigint {
   return (amountOut * (BPS - SLIPPAGE_BPS)) / BPS;
 }
@@ -385,6 +481,138 @@ export function sellSurcharge(amountIn: bigint, balance: bigint, sellTaxBps: num
   const wanted = (amountIn * BigInt(sellTaxBps)) / BPS;
   const remaining = balance > amountIn ? balance - amountIn : 0n;
   return wanted > remaining ? remaining : wanted;
+}
+
+/// What a trader RECEIVES on the v4 line, after the launch's hook has taken its
+/// cut.
+///
+/// ONE FUNCTION FOR BOTH SIDES, and that is the whole difference from the v3
+/// pair above. `ArgusV4TaxHook.afterSwap` charges `|unspecified| * rate / BPS`,
+/// and on an exact-input swap the unspecified leg is the OUTPUT - whichever way
+/// the trade runs. So a v4 buy delivers fewer tokens and a v4 sell delivers
+/// fewer DOLLARS, and there is no token surcharge anywhere on this line.
+///
+/// `rateBps` is the creator's leg plus the opening anti-snipe leg, which the
+/// hook publishes as `currentSnipeTaxBps()` precisely so a front end can show
+/// it. Both are already summed by the caller.
+export function afterHookTax(amountOut: bigint, rateBps: number): bigint {
+  if (rateBps <= 0) return amountOut;
+  if (rateBps >= 10_000) return 0n;
+  return (amountOut * (BPS - BigInt(rateBps))) / BPS;
+}
+
+/// Calldata for a single-hop exact-input swap through the v4 UniversalRouter.
+///
+/// EVERY CONSTANT HERE WAS PROVED BY EXECUTION, not read off a document,
+/// because the encoding fails silently in the shape that matters: a wrong field
+/// makes `execute` revert with EMPTY data, which is indistinguishable from a
+/// dozen other faults. Simulated read-only against Arc with `eth_call` and
+/// state overrides, in both directions on the live LOCK pool.
+///
+/// 🔴 `sqrtPriceLimitX96` IS IN THIS ROUTER'S STRUCT. Uniswap REMOVED that
+/// field from `IV4Router.ExactInputSingleParams` in a later release, and every
+/// current example encodes the five-field version - which this deployment
+/// rejects. The six-field form fills; the five-field form reverts with no
+/// reason string. If a future Arc router is redeployed from newer periphery
+/// this is the line that has to change, and the symptom will be that every
+/// trade fails at signing.
+///
+/// The command and action bytes:
+///   commands `0x10`               V4_SWAP
+///   actions  `0x06` `0x0c` `0x0f` SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
+///
+/// SETTLE_ALL pays from `msg.sender` through Permit2, and TAKE_ALL delivers to
+/// `msg.sender` - which is why this must be called by the TRADER's own wallet
+/// and never through a helper contract.
+export function encodeV4ExactInSwap(args: {
+  key: PoolKey;
+  /// True when the INPUT currency is currency0. Derived from the key by the
+  /// caller rather than from an address comparison here, so the direction and
+  /// the pool id can never be worked out two different ways.
+  zeroForOne: boolean;
+  amountIn: bigint;
+  /// The NET floor - see {minOut}. This is compared against the router's credit
+  /// AFTER the hook has taken its tax.
+  amountOutMinimum: bigint;
+  currencyIn: Address;
+  currencyOut: Address;
+  /// Unix seconds. The router reverts with `TransactionDeadlinePassed()` past
+  /// it, so it must come from the CHAIN's clock and not the browser's - a
+  /// machine whose clock runs slow would otherwise sign a transaction that
+  /// cannot be mined.
+  deadline: bigint;
+}): Hex {
+  const poolKeyType = {
+    type: "tuple",
+    components: [
+      {name: "currency0", type: "address"},
+      {name: "currency1", type: "address"},
+      {name: "fee", type: "uint24"},
+      {name: "tickSpacing", type: "int24"},
+      {name: "hooks", type: "address"},
+    ],
+  } as const;
+
+  const swapParams = encodeAbiParameters(
+    [
+      {
+        type: "tuple",
+        components: [
+          {name: "poolKey", ...poolKeyType},
+          {name: "zeroForOne", type: "bool"},
+          {name: "amountIn", type: "uint128"},
+          {name: "amountOutMinimum", type: "uint128"},
+          {name: "sqrtPriceLimitX96", type: "uint160"},
+          {name: "hookData", type: "bytes"},
+        ],
+      },
+    ],
+    [
+      {
+        poolKey: args.key,
+        zeroForOne: args.zeroForOne,
+        amountIn: args.amountIn,
+        amountOutMinimum: args.amountOutMinimum,
+        // 0 means "no price limit". The floor is amountOutMinimum; a sqrt limit
+        // here would silently partial-fill instead of reverting.
+        sqrtPriceLimitX96: 0n,
+        hookData: "0x",
+      },
+    ]
+  );
+
+  const currencyAndAmount = (currency: Address, amount: bigint) =>
+    encodeAbiParameters(
+      [
+        {name: "currency", type: "address"},
+        {name: "amount", type: "uint256"},
+      ],
+      [currency, amount]
+    );
+
+  const v4Input = encodeAbiParameters(
+    [
+      {name: "actions", type: "bytes"},
+      {name: "params", type: "bytes[]"},
+    ],
+    [
+      "0x060c0f",
+      [
+        swapParams,
+        // SETTLE_ALL's second word is a CEILING on what may be pulled, not the
+        // amount: exact-input means the pool takes exactly `amountIn`, and this
+        // is the guard against a hook that could ask for more.
+        currencyAndAmount(args.currencyIn, args.amountIn),
+        currencyAndAmount(args.currencyOut, args.amountOutMinimum),
+      ],
+    ]
+  );
+
+  return encodeFunctionData({
+    abi: universalRouterAbi,
+    functionName: "execute",
+    args: ["0x10", [v4Input], args.deadline],
+  });
 }
 
 /// Calldata for the swap. Split out so a caller can estimate gas or simulate

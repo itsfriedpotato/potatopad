@@ -16,7 +16,7 @@ import {dirname, join} from "node:path";
 import {describe, it} from "node:test";
 import {fileURLToPath} from "node:url";
 
-import {decodeFunctionData, toFunctionSelector, type Address} from "viem";
+import {decodeAbiParameters, decodeFunctionData, toFunctionSelector, type Address} from "viem";
 
 import {formatTokenPrice} from "./arc";
 import {
@@ -25,13 +25,16 @@ import {
   SWAP_ROUTER,
   USDC,
   afterBuyTax,
+  afterHookTax,
   encodeExactInputSingle,
+  encodeV4ExactInSwap,
   impactBps,
   maxSpendable,
   minOut,
   quoteExactInput,
   routerAbi,
   sellSurcharge,
+  universalRouterAbi,
 } from "./swap";
 
 const Q96 = 1n << 96n;
@@ -718,6 +721,204 @@ describe("encodeExactInputSingle", () => {
 });
 
 /**
+ * The v4 line's calldata, against what the chain actually accepted.
+ *
+ * EVERY EXPECTATION HERE WAS MEASURED, not read off Uniswap's documentation,
+ * and the difference is not academic: the documented struct is REJECTED by the
+ * router deployed on Arc. Both figures below come from `eth_call` against the
+ * live LOCK pool (`0x7c216797…`, hook `0xC55ff646…`) with state overrides
+ * supplying the two allowances - read-only, nothing broadcast - by setting
+ * TAKE_ALL's minimum impossibly high and reading the amount back out of the
+ * `V4TooLittleReceived(uint256,uint256)` revert.
+ *
+ *   $25.00 in  ->  2,276,401.808677739513058196 gross from the pool
+ *              ->  2,208,109.754417407327666451 credited to the trader
+ *
+ * The second is the first less 3%, which is LOCK's buy tax - charged by the
+ * hook out of the OUTPUT. `quoteExactInput` reproduces the gross figure from
+ * slot0 and liquidity at the same block, so the two ends meet.
+ */
+describe("encodeV4ExactInSwap", () => {
+  const KEY = {
+    currency0: USDC,
+    currency1: "0x7c21679715476d5e6d64be0Cf868e21787F35e29" as Address,
+    fee: 10_000,
+    tickSpacing: 200,
+    hooks: "0xC55ff6465BB3571635A6913B520F7B0B811fA044" as Address,
+  } as const;
+
+  const buy = () =>
+    encodeV4ExactInSwap({
+      key: KEY,
+      zeroForOne: true,
+      amountIn: 25_000_000n,
+      amountOutMinimum: 2_185_000_000_000_000_000_000_000n,
+      currencyIn: KEY.currency0,
+      currencyOut: KEY.currency1,
+      deadline: 1_788_880_000n,
+    });
+
+  /// The command and action bytes, out of the calldata rather than out of the
+  /// source that wrote them.
+  function plan(data: `0x${string}`) {
+    const {args} = decodeFunctionData({abi: universalRouterAbi, data});
+    const [commands, inputs, deadline] = args as [`0x${string}`, `0x${string}`[], bigint];
+    const [actions, params] = decodeAbiParameters(
+      [
+        {name: "actions", type: "bytes"},
+        {name: "params", type: "bytes[]"},
+      ],
+      inputs[0],
+    ) as [`0x${string}`, `0x${string}`[]];
+    return {commands, deadline, actions, params};
+  }
+
+  it("asks for a v4 swap, settled and taken in full", () => {
+    const {commands, actions, params, deadline} = plan(buy());
+    // 0x10 is V4_SWAP; 06/0c/0f are SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL.
+    assert.equal(commands, "0x10");
+    assert.equal(actions, "0x060c0f");
+    assert.equal(params.length, 3);
+    assert.equal(deadline, 1_788_880_000n);
+  });
+
+  /**
+   * 🔴 THE SIX-FIELD STRUCT, AND THIS IS THE ASSERTION THAT MATTERS.
+   *
+   * Uniswap REMOVED `sqrtPriceLimitX96` from `IV4Router.ExactInputSingleParams`
+   * in a later release, so every current example - and any agent writing this
+   * from memory - encodes five fields. The UniversalRouter deployed on Arc
+   * still expects six, and rejects the five-field form by reverting with NO
+   * reason data at all, which is indistinguishable from a dozen other faults
+   * and only ever shows up in a user's wallet.
+   *
+   * Decoding the params back with the six-field type is what pins it: the
+   * five-field encoding is 32 bytes shorter and cannot round-trip.
+   */
+  it("keeps sqrtPriceLimitX96 in the swap params, which this router requires", () => {
+    const {params} = plan(buy());
+    const [decoded] = decodeAbiParameters(
+      [
+        {
+          type: "tuple",
+          components: [
+            {
+              name: "poolKey",
+              type: "tuple",
+              components: [
+                {name: "currency0", type: "address"},
+                {name: "currency1", type: "address"},
+                {name: "fee", type: "uint24"},
+                {name: "tickSpacing", type: "int24"},
+                {name: "hooks", type: "address"},
+              ],
+            },
+            {name: "zeroForOne", type: "bool"},
+            {name: "amountIn", type: "uint128"},
+            {name: "amountOutMinimum", type: "uint128"},
+            {name: "sqrtPriceLimitX96", type: "uint160"},
+            {name: "hookData", type: "bytes"},
+          ],
+        },
+      ],
+      params[0],
+    ) as [
+      {
+        poolKey: typeof KEY;
+        zeroForOne: boolean;
+        amountIn: bigint;
+        amountOutMinimum: bigint;
+        sqrtPriceLimitX96: bigint;
+        hookData: `0x${string}`;
+      },
+    ];
+
+    assert.deepEqual(
+      {...decoded.poolKey},
+      {
+        currency0: KEY.currency0,
+        currency1: KEY.currency1,
+        fee: KEY.fee,
+        tickSpacing: KEY.tickSpacing,
+        hooks: KEY.hooks,
+      },
+    );
+    assert.equal(decoded.zeroForOne, true);
+    assert.equal(decoded.amountIn, 25_000_000n);
+    assert.equal(decoded.amountOutMinimum, 2_185_000_000_000_000_000_000_000n);
+    // 0 means no price limit. The floor is amountOutMinimum; a limit here
+    // partial-fills instead of reverting.
+    assert.equal(decoded.sqrtPriceLimitX96, 0n);
+    assert.equal(decoded.hookData, "0x");
+
+    // The five-field form, spelled out so the size difference is not a claim.
+    // 12 words of payload plus the head offset and the hookData length word.
+    assert.equal((params[0].length - 2) / 2, 384);
+  });
+
+  it("settles the input and takes the output, each in its own currency", () => {
+    const {params} = plan(buy());
+    const pair = (p: `0x${string}`) =>
+      decodeAbiParameters(
+        [
+          {name: "currency", type: "address"},
+          {name: "amount", type: "uint256"},
+        ],
+        p,
+      );
+    // SETTLE_ALL caps what may be pulled at the exact input; TAKE_ALL floors
+    // what must come back at the slippage bound.
+    assert.deepEqual(pair(params[1]), [KEY.currency0, 25_000_000n]);
+    assert.deepEqual(pair(params[2]), [KEY.currency1, 2_185_000_000_000_000_000_000_000n]);
+  });
+
+  it("mirrors cleanly when the trade runs the other way", () => {
+    const sell = encodeV4ExactInSwap({
+      key: KEY,
+      zeroForOne: false,
+      amountIn: 1_000n * 10n ** 18n,
+      amountOutMinimum: 10_000n,
+      currencyIn: KEY.currency1,
+      currencyOut: KEY.currency0,
+      deadline: 1_788_880_000n,
+    });
+    const {params, actions} = plan(sell);
+    assert.equal(actions, "0x060c0f");
+    const [currencyIn] = decodeAbiParameters(
+      [
+        {name: "currency", type: "address"},
+        {name: "amount", type: "uint256"},
+      ],
+      params[1],
+    );
+    // The token, not USDC: a sell settles what the seller is giving up.
+    assert.equal(currencyIn, KEY.currency1);
+  });
+
+  /**
+   * The hook's tax, against the measured pair.
+   *
+   * Applied to the OUTPUT on BOTH sides, which is the whole difference from the
+   * v3 pair above: `ArgusV4TaxHook.afterSwap` charges the unspecified leg, and
+   * on an exact-input swap that is what comes out. A v4 sell therefore returns
+   * fewer dollars and takes no token surcharge at all.
+   */
+  it("takes the hook's cut out of the output, matching the chain to a wei", () => {
+    const gross = 2_276_401_808_677_739_513_058_196n;
+    assert.equal(afterHookTax(gross, 300), 2_208_109_754_417_407_327_666_450n);
+    // The chain credited …451; the difference is one base unit of rounding on a
+    // 2.2-million-token fill, and it is the floor that matters here - a quote
+    // that rounded UP would show more than the trader can receive.
+    assert.ok(afterHookTax(gross, 300) <= 2_208_109_754_417_407_327_666_451n);
+
+    // The opening anti-snipe tax is added to the creator's leg by the caller,
+    // so a single rate covers both. 0 and the ceiling are both real inputs.
+    assert.equal(afterHookTax(gross, 0), gross);
+    assert.equal(afterHookTax(gross, 10_000), 0n);
+  });
+});
+
+/**
  * The rule that lib/swap.ts can state but cannot enforce: msg.value is always
  * zero. Any USDC sent as value on this chain goes to a router that cannot wrap
  * or refund it. So read the callers and check.
@@ -778,9 +979,21 @@ describe("swap callers", () => {
 
   /// Only the blocks that actually send the swap. A panel is free to send other
   /// transactions; every rule below is about the router call.
+  ///
+  /// `data: swapData` is in the list because the token page now picks its
+  /// router at runtime - v3's SwapRouter02 or v4's UniversalRouter, depending
+  /// on the launch - so neither the encoder's name nor a router's appears in
+  /// the send block any more. Without this the filter silently selected NOTHING
+  /// there and every rule below went vacuous on the panel that needs them most.
+  /// That a filter can quietly stop matching is why each rule also counts what
+  /// it checked.
   function swapBlocks(file: string): string[] {
     const blocks = sendBlocks(readFileSync(file, "utf8")).filter(
-      (b) => b.includes("encodeExactInputSingle") || b.includes("SWAP_ROUTER"),
+      (b) =>
+        b.includes("encodeExactInputSingle") ||
+        b.includes("encodeV4ExactInSwap") ||
+        b.includes("SWAP_ROUTER") ||
+        /\bdata:\s*swapData\b/.test(b),
     );
     assert.ok(blocks.length > 0, `no swap sendTransaction found in ${file}`);
     return blocks;
@@ -789,11 +1002,26 @@ describe("swap callers", () => {
   /// The contract calls naming one ERC-20 function, whatever the call is spelled
   /// as: `writeContract({...})`, `readContract({...})`, or a simulate in front
   /// of either.
-  function erc20Calls(src: string, fn: string): string[] {
-    return ["writeContract", "readContract", "simulateContract"]
+  ///
+  /// FILTERED BY ABI, because `approve` and `allowance` are not unique to
+  /// ERC-20 any more: Permit2 has both, with the same names and a DIFFERENT
+  /// meaning - its "spender" is the router, not the contract being approved. A
+  /// rule that mixed the two would demand each be the other and could never
+  /// pass.
+  function contractCalls(src: string, fn: string, abi: string): string[] {
+    // `encodeFunctionData` counts: a panel that hands the wallet raw calldata
+    // is making the same call, and a rule blind to that form is a rule any
+    // future refactor can switch off by accident.
+    return ["writeContract", "readContract", "simulateContract", "encodeFunctionData"]
       .flatMap((c) => callBlocks(src, c))
-      .filter((b) => new RegExp(`functionName:\\s*["'\`]${fn}["'\`]`).test(b));
+      .filter(
+        (b) =>
+          new RegExp(`functionName:\\s*["'\`]${fn}["'\`]`).test(b) &&
+          new RegExp(`\\babi:\\s*${abi}\\b`).test(b),
+      );
   }
+
+  const erc20Calls = (src: string, fn: string) => contractCalls(src, fn, "erc20Abi");
 
   it("never sends value with a swap", () => {
     let checked = 0;
@@ -819,39 +1047,81 @@ describe("swap callers", () => {
     }
   });
 
+  /// A bare identifier used as `to:` or as a spender, traced back to the
+  /// `const` it was bound to.
+  ///
+  /// A panel that picks its router at runtime must still be read for WHICH
+  /// routers it can pick. Left unresolved, `to: to` would sail past the one
+  /// rule whose whole job is to say where the money goes.
+  function resolveBinding(src: string, expr: string): string {
+    const bare = expr.trim();
+    if (!/^[A-Za-z_$][\w$]*$/.test(bare)) return bare;
+    const m = new RegExp(`\\bconst ${bare}\\s*=\\s*([^;]+);`).exec(src);
+    return m ? m[1].trim() : bare;
+  }
+
+  /// Every router or spender constant an expression can evaluate to.
+  const namedContracts = (expr: string): string[] => [
+    ...new Set(expr.match(/\bSWAP_ROUTER\b|\bARC_V4\.\w+/g) ?? []),
+  ];
+
   /**
-   * The swap goes TO the router, and the approval goes to the same router.
+   * The swap goes TO a router this app knows, and the approval goes to whatever
+   * that router actually spends through.
    *
-   * An earlier version of this asserted only that the file mentioned
-   * SWAP_ROUTER somewhere, which the import line satisfies on its own: the
-   * `to:` could be replaced with any address and the test stayed green. So this
-   * reads the field, not the file.
+   * An earlier version asserted only that the file mentioned SWAP_ROUTER
+   * somewhere, which the import line satisfies on its own: the `to:` could be
+   * replaced with any address and the test stayed green. So this reads the
+   * field, not the file - and now follows the field through the `const` it is
+   * bound to, because the token panel chooses between two routers.
    *
-   * Approve-here-swap-there is the other half. Both are spelled SWAP_ROUTER
-   * today; if one of them is ever changed alone, the approval lands on a
-   * contract that will not spend it and every swap reverts on allowance.
+   * 🔴 THE PAIRING IS THE POINT AND IT IS NOT THE SAME PAIR ON BOTH
+   * LINES. v3's SwapRouter02 calls `transferFrom` itself, so it is approved
+   * directly. v4's UniversalRouter never does - it asks PERMIT2 to - so on that
+   * line the approval must go to Permit2 and NOT to the router. Approve one and
+   * swap through the other and every trade reverts on allowance, which is a
+   * failure that only appears in a wallet, at the last step, with real money in
+   * front of it.
    */
-  it("sends the swap, and the approval, to the exported router", () => {
+  it("sends the swap, and the approval, to routers that match", () => {
     let checked = 0;
+    /// Which spender each router is approved through. The v3 router spends its
+    /// own allowance; the v4 router spends Permit2's.
+    const SPENDER_FOR: Record<string, string> = {
+      SWAP_ROUTER: "SWAP_ROUTER",
+      "ARC_V4.universalRouter": "ARC_V4.permit2",
+    };
+
     for (const file of CALLERS) {
       const src = readFileSync(file, "utf8");
+      const routers = new Set<string>();
       for (const block of swapBlocks(file)) {
         const to = /\bto:\s*([^,\n}]+)/.exec(block);
         assert.ok(to, `no to: on the swap in ${file}`);
-        assert.equal(to[1].trim(), "SWAP_ROUTER", `${file} sends the swap elsewhere`);
+        const named = namedContracts(resolveBinding(src, to[1]));
+        assert.ok(named.length > 0, `${file} sends the swap to an unrecognised address`);
+        for (const r of named) {
+          assert.ok(r in SPENDER_FOR, `${file} sends the swap to ${r}, which is not a router`);
+          routers.add(r);
+        }
         checked++;
       }
+
       // The approve, and the allowance read that decides whether to send one.
+      const spenders = new Set<string>();
       for (const fn of ["approve", "allowance"]) {
         const calls = erc20Calls(src, fn);
         assert.ok(calls.length > 0, `${file} never calls ${fn}`);
         for (const call of calls) {
           const args = /\bargs:\s*\[([^\]]*)\]/.exec(call);
           assert.ok(args, `${file}: no args on the ${fn} call`);
+          const parts = args[1].split(",").map((a) => a.trim());
+          const named = parts.flatMap((a) => namedContracts(resolveBinding(src, a)));
           assert.ok(
-            args[1].split(",").some((a) => a.trim() === "SWAP_ROUTER"),
-            `${file}: ${fn} names a spender other than SWAP_ROUTER (${args[1].trim()})`,
+            named.length > 0,
+            `${file}: ${fn} names a spender this test cannot resolve (${args[1].trim()})`,
           );
+          for (const s of named) spenders.add(s);
           // The approval is for exactly this trade, which is what both panels
           // claim in a comment and nothing checked. An unlimited approval leaves
           // a router later found to be broken able to move the whole balance
@@ -859,10 +1129,36 @@ describe("swap callers", () => {
           // though it could not.
           if (fn === "approve") {
             assert.ok(
-              args[1].split(",").some((a) => a.trim() === "amountIn"),
+              parts.some((a) => a === "amountIn"),
               `${file}: approve grants something other than amountIn (${args[1].trim()})`,
             );
           }
+        }
+      }
+
+      // Every router this file can swap through has its matching spender
+      // approved, and nothing else is approved at all.
+      const wanted = new Set([...routers].map((r) => SPENDER_FOR[r]));
+      assert.deepEqual(
+        [...spenders].sort(),
+        [...wanted].sort(),
+        `${file} approves ${[...spenders].join(", ")} but swaps through ${[...routers].join(", ")}`,
+      );
+
+      // 🔴 THE SECOND HALF OF THE v4 APPROVAL, and it is the one with no
+      // analogue on the v3 line. Approving Permit2 lets it move the token;
+      // until Permit2 is ALSO told which spender may draw on that, the
+      // UniversalRouter can do nothing and every swap reverts. A file that
+      // swaps through the v4 router and never calls `permit2.approve` has done
+      // exactly half the job, which looks complete right up to the wallet.
+      if (routers.has("ARC_V4.universalRouter")) {
+        const permitApprovals = contractCalls(src, "approve", "permit2Abi");
+        assert.ok(permitApprovals.length > 0, `${file} swaps through v4 but never calls permit2.approve`);
+        for (const call of permitApprovals) {
+          assert.ok(
+            /\bARC_V4\.universalRouter\b/.test(call),
+            `${file}: permit2.approve names a spender other than the v4 router`,
+          );
         }
       }
     }

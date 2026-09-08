@@ -1025,6 +1025,12 @@ function ArgusLaunch({
               symbol={symbol}
               token={read.address}
               pool={pool.pool}
+              // 🔴 NON-NULL PUTS THE PANEL ON THE v4 PATH, and without it
+              // the panel treats `pool` as a pool contract - which on this line
+              // is the singleton PoolManager, answering none of the getters it
+              // asks for. Every v4 token page read "Could not read the pool"
+              // and nobody could trade until this was passed.
+              hook={pool.hook ?? null}
               fee={pool.fee}
               decimals={read.decimals}
               buyTaxBps={read.buyTaxBps}
