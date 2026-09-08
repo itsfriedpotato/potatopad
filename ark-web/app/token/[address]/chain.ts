@@ -3,6 +3,7 @@ import {resolveLogo} from "@/lib/board";
 import {parseAbi, type Address} from "viem";
 
 import {DEAD} from "@/lib/arc";
+import {readPaidTo, readPrincipalAdded} from "@/lib/payouts";
 import {resolveLaunch} from "@/lib/portals";
 import {publicClient, USDC} from "@/lib/swap";
 import {ARC_V4, poolIdFor, v4StateCalls, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
@@ -145,6 +146,35 @@ const splitterRangeAbi = parseAbi([
 /// routing HALF its tax to them. The tracker is a clone the token itself
 /// points at.
 const tokenTrackerAbi = parseAbi(["function rewardTracker() view returns (address)"]);
+
+/// What the dividend tracker has actually moved, as opposed to the share the
+/// allocation promises it.
+///
+/// 🔴 `totalPaid` IS IN PAYOUT-ASSET UNITS, NOT NATIVE. On every launch
+/// deployed so far `payoutAsset()` is the 6-decimal `0x3600` view, so the figure
+/// is 6dp and reads straight into {formatUsd} - $LOCK's tracker answers
+/// 197,802,173 for $197.80. Handing that to a native-18 formatter, or a native
+/// figure to this one, is the 1e12 error. The asset is READ rather than assumed
+/// and the figure is withheld unless it is the quote asset, because a tracker
+/// paying in something else would render its own units as dollars.
+///
+/// `totalDeposited` is read beside it because the pair is the interesting fact:
+/// what arrived, and what has reached holders out of it. On $LOCK they differ
+/// by 1,641 units of dust that has not settled to a holder yet.
+const trackerTotalsAbi = parseAbi([
+  "function totalPaid() view returns (uint256)",
+  "function totalDeposited() view returns (uint256)",
+  "function payoutAsset() view returns (address)",
+]);
+
+/// The splitter's own `creator()`.
+///
+/// READ FROM THE SPLITTER, not taken from `launch[0]`, and the two agreeing is
+/// not the point: the lifetime payout below is a sum of logs FILTERED BY THIS
+/// ADDRESS, and the label beside it on the card says "the creator". A figure and
+/// its caption have to come from one source, or the day they disagree the card
+/// reports one wallet's money under another's name.
+const splitterCreatorAbi = parseAbi(["function creator() view returns (address)"]);
 
 const Q96 = 2n ** 96n;
 
@@ -326,6 +356,35 @@ export type TokenRead =
       /// The block the pool batch was answered at. Null when there was no pool
       /// batch, or when Multicall3's own entry in it failed.
       block: string | null;
+      /// What the tax has ACTUALLY delivered, beside the shares that say where
+      /// it is supposed to go.
+      ///
+      /// 🔴 EVERY FIELD IS NULLABLE AND NULL IS NEVER ZERO. These are the
+      /// figures a creator and a holder check to see whether the thing works, so
+      /// a read that did not land must render as nothing rather than as a
+      /// disappointing number. Three separate sources have to be told apart:
+      /// a real zero (the tracker answered and has paid nothing yet), a launch
+      /// that has no such bucket at all (`burnBps == 0`, no tracker,
+      /// `liquidityBps == 0`), and a read that failed. Only the first is a
+      /// figure; the other two render nothing, and the caller gates on the
+      /// allocation for the second.
+      payouts: {
+        /// The tracker's lifetime payout to holders, 6dp, and what was put in.
+        /// Null unless the tracker answered AND pays in the quote asset - see
+        /// {trackerTotalsAbi}.
+        dividendsPaidUsdc6: string | null;
+        dividendsDepositedUsdc6: string | null;
+        /// Tax put back into the locked position, from the LOCKER's measured
+        /// `PrincipalAdded` delta. Null unless `liquidityBps > 0` and the log
+        /// walk covered the launch's whole history.
+        liquidityAddedUsdc6: string | null;
+        liquidityAddedToken18: string | null;
+      };
+      /// Lifetime tax paid to the creator: `Paid` plus `Claimed` off the
+      /// splitter, summed on the server. Null on the v3 line, which has no
+      /// splitter, and null whenever the walk did not cover the whole history.
+      /// Decimal strings, because this crosses into a client component.
+      creatorPaid: {quote6: string; token18: string} | null;
     };
 
 /* --------------------------------- reading -------------------------------- */
@@ -483,6 +542,17 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     taxExpiry: expiryR.status === "success" ? expiryR.result.toString() : null,
     burnedRaw: burnedR.status === "success" ? burnedR.result.toString() : null,
     chainTime: nowR.status === "success" ? nowR.result.toString() : null,
+    // DEFAULTED HERE, ON THE BASE, so that every early return - and every
+    // return a later edit adds - reports "not read" rather than failing to
+    // compile or, worse, being given a plausible zero to satisfy the type. Only
+    // the hooked branch overrides them, because only that line has a splitter.
+    payouts: {
+      dividendsPaidUsdc6: null,
+      dividendsDepositedUsdc6: null,
+      liquidityAddedUsdc6: null,
+      liquidityAddedToken18: null,
+    },
+    creatorPaid: null,
   };
 
   // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
@@ -540,6 +610,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
             abi: multicall3Abi,
             functionName: "getBlockNumber" as const,
           },
+          {address: hooked.splitter, abi: splitterCreatorAbi, functionName: "creator" as const},
         ],
       });
     } catch {
@@ -547,7 +618,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     }
 
     // Destructured positionally, so the order here must match the array above.
-    const [slotR, liqR, loR, hiR, divR, creR, burR, lqbR, trkR, blkR] = v4;
+    const [slotR, liqR, loR, hiR, divR, creR, burR, lqbR, trkR, blkR, splitterCreatorR] = v4;
     if (slotR.status !== "success") {
       return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
     }
@@ -582,11 +653,75 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       launch[2] as number
     );
 
+    // Round 3, and it has to be a second round: the tracker's address is an
+    // answer from round 2, so nothing could ask it for a total until now. The
+    // two log walks run beside it rather than after it - they touch different
+    // contracts and neither depends on the other.
+    //
+    // NOTHING HERE MAY THROW OR BLOCK THE PAGE. Each part settles to null on its
+    // own, the walks carry their own time budget (see lib/payouts.ts), and a
+    // figure that is not ready is a figure the page does not print.
+    const trackerAddress = trkR.status === "success" ? (trkR.result as Address) : ZERO;
+    const splitterCreator =
+      splitterCreatorR.status === "success" ? (splitterCreatorR.result as Address) : null;
+    const liquidityBps = lqbR.status === "success" ? Number(lqbR.result as number) : 0;
+
+    const [trackerTotals, creatorPaid, principal] = await Promise.all([
+      trackerAddress === ZERO
+        ? Promise.resolve(null)
+        : pc
+            .multicall({
+              allowFailure: true,
+              contracts: [
+                {address: trackerAddress, abi: trackerTotalsAbi, functionName: "totalPaid"},
+                {address: trackerAddress, abi: trackerTotalsAbi, functionName: "totalDeposited"},
+                {address: trackerAddress, abi: trackerTotalsAbi, functionName: "payoutAsset"},
+              ],
+            })
+            .catch(() => null),
+      splitterCreator === null
+        ? Promise.resolve(null)
+        : readPaidTo({
+            splitter: hooked.splitter,
+            who: splitterCreator,
+            portal: found.portal,
+          }).catch(() => null),
+      // GATED ON THE SHARE, and that gate is the honest part. With
+      // `liquidityBps == 0` there is no liquidity bucket to have delivered
+      // anything, so a zero would describe a feature this launch does not have -
+      // the same rule the allocation donut follows by dropping empty buckets.
+      // Every launch on Arc reads zero here today, so this walk never runs.
+      liquidityBps > 0
+        ? readPrincipalAdded({locker: launch[8] as Address, portal: found.portal}).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    // The tracker's units, checked before its numbers are believed as dollars.
+    const payoutAssetR = trackerTotals?.[2];
+    const paysInQuote =
+      payoutAssetR?.status === "success" &&
+      (payoutAssetR.result as Address).toLowerCase() === USDC.toLowerCase();
+    const paidR = trackerTotals?.[0];
+    const depositedR = trackerTotals?.[1];
+
     return {
       ...base,
       // The tracker comes off the TOKEN on this line. `base` carries the zero
       // the hooked normalisation put in the Portal struct's tracker slot.
       tracker: trkR.status === "success" ? (trkR.result as Address) : base.tracker,
+      payouts: {
+        dividendsPaidUsdc6:
+          paysInQuote && paidR?.status === "success" ? (paidR.result as bigint).toString() : null,
+        dividendsDepositedUsdc6:
+          paysInQuote && depositedR?.status === "success"
+            ? (depositedR.result as bigint).toString()
+            : null,
+        liquidityAddedUsdc6: principal ? principal.quote6.toString() : null,
+        liquidityAddedToken18: principal ? principal.token18.toString() : null,
+      },
+      creatorPaid: creatorPaid
+        ? {quote6: creatorPaid.quote6.toString(), token18: creatorPaid.token18.toString()}
+        : null,
       dividendBps: divR.status === "success" ? Number(divR.result as number) : null,
       allocation:
         divR.status === "success" &&

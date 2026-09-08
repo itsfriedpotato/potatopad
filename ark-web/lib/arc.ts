@@ -291,6 +291,36 @@ if (ARGUS_PORTALS.length === 0) {
   );
 }
 
+/// The block each Portal's own code first existed at, lowercased address to
+/// block number.
+///
+/// 🔴 A FLOOR FOR A LOG WALK, AND THAT IS ITS ONLY JOB. Every locker,
+/// splitter and tracker on this pad is a CLONE deployed by a Portal, so none of
+/// them - and none of their events - can predate the Portal that made them.
+/// `lib/payouts.ts` sums a creator's lifetime payouts out of `eth_getLogs`, Arc
+/// caps a request at 10,000 blocks, and a walk that starts too late silently
+/// returns a SMALLER total rather than an error. That is not hypothetical: a
+/// scan of the last two pages of $LOCK's splitter returns 2 payments worth
+/// $14.81, and the full walk from its deployment returns 12 worth $197.80.
+///
+/// MEASURED, NOT TRANSCRIBED. Each of these was found by bisecting
+/// `eth_getCode` over the address on 2026-09-08 against rpc.arc-scan.org. The
+/// prose comments above give 19,663,707 for `0x7A17Ab01`; the chain says
+/// 19,674,154, and the chain is the authority. A value that is too LATE here
+/// undercounts somebody's money in silence, so if one of these is ever edited it
+/// must be re-bisected rather than read off a deploy log.
+///
+/// An address missing from this map is not an error - `lib/payouts.ts` bisects
+/// for the clone's own deployment and falls back to this floor only when the
+/// endpoint will not answer a historical `eth_getCode`. With neither, it reports
+/// the total as unknown rather than as a smaller number.
+export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
+  "0xa36c443a797771df82533b8b4a86f0affd970862": 19_690_658n,
+  "0x7a17ab0106c46c0be30623f3eb7f299cc0058338": 19_674_154n,
+  "0xbed9880a0ba12722ba4b8791c0b6f8c74338246c": 19_056_397n,
+  "0x0f1c7cb26d6cd36bd4189e41947658b39437587a": 18_817_867n,
+};
+
 /// The one Portal a NEW launch goes through.
 ///
 /// A SEPARATE EXPORT rather than `ARGUS_PORTALS[0]` at each call site, and the

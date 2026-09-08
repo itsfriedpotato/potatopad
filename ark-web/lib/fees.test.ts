@@ -9,8 +9,12 @@ import {
   canClaim,
   feeButton,
   feeFigures,
+  hasPaidHistory,
   hasPending,
   isCreator,
+  paidFigures,
+  paidNote,
+  parkedRows,
   pct,
   pendingNote,
   pendingUnreadable,
@@ -18,6 +22,7 @@ import {
   usd,
   usdFromNative18,
   yoursNote,
+  type CreatorPayout,
   type FeeButtonAction,
   type LockerView,
 } from "./fees";
@@ -63,6 +68,9 @@ function view(over: Partial<LockerView> = {}): LockerView {
     pendingTokenRaw18: 0n,
     parkedCreatorNative18: 0n,
     parkedTreasuryNative18: 0n,
+    // The hooked line's token-leg park. Null is the v3 default - `ArgusFeeLocker`
+    // has no such mapping to read - and the tests that care set it.
+    parkedCreatorToken18: null,
     ...over,
   };
 }
@@ -734,6 +742,180 @@ describe("yoursNote", () => {
   });
 });
 
+/* ---------------------------------------------------------- lifetime paid -- */
+
+/// A launch that has paid its creator and has nothing waiting: the ordinary,
+/// healthy state, and the one that was previously indistinguishable on screen
+/// from a launch that had never paid anybody.
+function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
+  return {
+    paidQuote6: 197_803_814n,
+    paidToken18: 0n,
+    parkedNative18: 0n,
+    parkedToken18: 0n,
+    // A launch that DOES pay its creator. Zero is a different sentence and has
+    // its own test; making it the default would hide the ordinary case.
+    creatorBps: 5_000,
+    ...over,
+  };
+}
+
+describe("hasPaidHistory", () => {
+  it("is false until the log walk has covered the whole history", () => {
+    // NOT "there are no payments". A partial walk returns null and the block
+    // does not render, because a partial sum is a smaller, plausible, wrong
+    // number - measured at a fourteenth of the truth on a live launch.
+    assert.equal(hasPaidHistory(payout({paidQuote6: null})), false);
+  });
+
+  it("is true for a complete walk that found nothing", () => {
+    // Zero is a finding. "This launch has paid out nothing yet" is exactly the
+    // news a creator opening a fresh launch needs, and it is the opposite news
+    // from "we could not look".
+    assert.equal(hasPaidHistory(payout({paidQuote6: 0n, paidToken18: 0n})), true);
+  });
+});
+
+describe("paidNote separates the two zeros", () => {
+  it("says the money already left when there is history and nothing waiting", () => {
+    // THE DEFECT THIS PAIR EXISTS FOR. A creator pressed "Claim tax", nothing
+    // moved, and reported the site as broken. Their tax had already been pushed
+    // to their wallet. The claimable zero was correct and unreadable.
+    const note = paidNote(payout());
+    assert.match(note, /already/i);
+    assert.doesNotMatch(note, /nothing has been paid/i);
+  });
+
+  it("says nothing has been paid yet when the history is empty", () => {
+    const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n}));
+    assert.match(note, /Nothing has been paid out yet/i);
+  });
+
+  it("gives those two states different sentences", () => {
+    // The whole feature is that these two "$0.00 to claim" cards do not read
+    // the same. An edit that collapses them passes every other test here.
+    assert.notEqual(paidNote(payout()), paidNote(payout({paidQuote6: 0n, paidToken18: 0n})));
+  });
+
+  it("puts the parked case first, because it is the only one with an action", () => {
+    const note = paidNote(payout({parkedNative18: 5n * 10n ** 18n}));
+    assert.match(note, /waiting in the vault/i);
+  });
+
+  it("notices a parked TOKEN leg even when the quote leg is empty", () => {
+    // `claimableToken18` was not read at all before this change, so a creator
+    // with tokens parked in the splitter was told there was nothing waiting.
+    assert.equal(
+      paidNote(payout({parkedToken18: 10n ** 18n})),
+      paidNote(payout({parkedNative18: 1n}))
+    );
+  });
+
+  it("withholds rather than claims zero when the parked balance was not read", () => {
+    // Same rule as `yoursNote`: a balance that failed to read is exactly the
+    // balance most likely to have something in it, because parking IS the
+    // failure path.
+    const note = paidNote(payout({parkedNative18: null, parkedToken18: null}));
+    assert.match(note, /withheld/i);
+    assert.doesNotMatch(note, /already/i);
+  });
+
+  it("is silent when there is no history to talk about", () => {
+    assert.equal(paidNote(payout({paidQuote6: null})), "");
+  });
+
+  /// 🔴 THE THIRD ZERO, and it shipped wrong. $ARK splits its tax
+  /// 50/50 between buybacks and dividends and gives its creator none of it, so
+  /// the block read "$0.00 - nothing has been paid out yet, your fees are sent
+  /// to you automatically once the first ones come in" under a launch where
+  /// the first ones can never come in. Seen on the real page before this branch
+  /// existed.
+  it("says never rather than not-yet when the creator's share is zero", () => {
+    const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    assert.match(note, /sends none of its tax/i);
+    // The half that was the actual defect: no promise of a payment to come.
+    assert.doesNotMatch(note, /once the first/i);
+  });
+
+  it("believes the money over the configuration when the two disagree", () => {
+    // A share read as zero beside payments that demonstrably happened is a bad
+    // read of the share, not a launch that paid out by accident. The payment is
+    // the harder evidence, so it wins.
+    const note = paidNote(payout({creatorBps: 0}));
+    assert.doesNotMatch(note, /sends none of its tax/i);
+  });
+
+  it("treats an unread share as the ordinary case, not as zero", () => {
+    // Null is "not read". Rendering it as "nothing ever will be" would be the
+    // same defect as the tracker null that told a token paying 100% dividends
+    // that it pays none.
+    assert.equal(
+      paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: null})),
+      paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 5_000}))
+    );
+  });
+});
+
+describe("paidFigures", () => {
+  it("renders the lifetime total from SIX decimals, not eighteen", () => {
+    // 🔴 THE 1e12 TRAP. `Paid(to, quoteAsset, amount)` carries
+    // `amountUsdc6` - `_pushQuote` converts to native only inside the call - so
+    // this figure goes through `usd` and never `usdFromNative18`. Through the
+    // wrong one, $LOCK's real total renders as $197,803,814.00.
+    assert.equal(paidFigures(payout()).paid, "$197.80");
+    assert.notEqual(paidFigures(payout()).paid, usdFromNative18(197_803_814n));
+  });
+
+  it("renders the parked figure from EIGHTEEN, because that is what it holds", () => {
+    // The other side of the same boundary: `parkedNative18` is
+    // `claimableQuote6 * 1e12`, matching `LockerView.parkedCreatorNative18`.
+    assert.equal(paidFigures(payout({parkedNative18: toNative18(5_000_000n)})).parked, "$5.00");
+  });
+
+  it("shows a dash, not a dollar figure, for anything unread", () => {
+    const f = paidFigures(payout({paidQuote6: null, parkedNative18: null}));
+    assert.equal(f.paid, "-");
+    assert.equal(f.parked, "-");
+  });
+
+  it("names a sub-cent total rather than rounding it away to $0.00", () => {
+    assert.equal(paidFigures(payout({paidQuote6: 500n})).paid, "<$0.01");
+  });
+});
+
+describe("parkedRows", () => {
+  it("hides the whole section when nothing is parked", () => {
+    assert.equal(parkedRows(view(), false).show, false);
+  });
+
+  it("drops the creator's row when the lifetime block already showed it", () => {
+    // Otherwise "Still to be claimed: $5.00" and "Parked in the vault -
+    // Creator: $5.00" are one balance printed twice, and a reader concludes
+    // there are two of them.
+    const v = view({parkedCreatorNative18: toNative18(5_000_000n)});
+    assert.deepEqual(parkedRows(v, true), {show: false, creator: false, treasury: false});
+    assert.deepEqual(parkedRows(v, false), {show: true, creator: true, treasury: false});
+  });
+
+  it("keeps the treasury's row either way, because nothing else shows it", () => {
+    const v = view({parkedTreasuryNative18: toNative18(1n)});
+    assert.deepEqual(parkedRows(v, true), {show: true, creator: false, treasury: true});
+  });
+
+  it("agrees with anyParked when nothing has been shown above", () => {
+    // `anyParked` is expressed through this function, so this is a guard against
+    // the two being reimplemented apart rather than a test of arithmetic.
+    for (const v of [
+      view(),
+      view({parkedCreatorNative18: 1n}),
+      view({parkedTreasuryNative18: 1n}),
+      view({parkedCreatorNative18: 1n, parkedTreasuryNative18: 1n}),
+    ]) {
+      assert.equal(parkedRows(v, false).show, anyParked(v));
+    }
+  });
+});
+
 /* ----------------------------------------------------------------- wiring -- */
 
 describe("FeeClaimCard uses this module rather than a private copy", () => {
@@ -747,7 +929,18 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
       "yoursNote",
       "hasPending",
       "canClaim",
-      "anyParked",
+      // `anyParked` was the gate here and `parkedRows` replaced it: the card now
+      // has to decide not only whether anything is parked but whether the block
+      // above has already printed the creator's half of it. `anyParked` is still
+      // exported and is expressed through `parkedRows`, so nothing forked.
+      "parkedRows",
+      // The lifetime block. `paidNote` is the one that separates "you were
+      // already paid" from "nothing has ever accrued", which is the whole
+      // reason the block exists; re-inlining it as a ternary in the JSX would
+      // put that decision back somewhere no test can reach.
+      "hasPaidHistory",
+      "paidFigures",
+      "paidNote",
     ]) {
       assert.ok(src.includes(name), `FeeClaimCard no longer uses ${name}`);
     }
@@ -827,6 +1020,32 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     });
   });
 
+  it("hands the lifetime block its own two figures, from its own object", () => {
+    // A SECOND LEDGER, and a second variable name, because the first one is a
+    // regex over `figures.X` and the lifetime block computes a different object
+    // with the same shape of member names. Calling both `figures` made the
+    // assertion above match rows from two unrelated objects and stop being a
+    // statement about either. `lifetime` is `paidFigures(...)`; `figures` is
+    // `feeFigures(...)`; a row reading from the wrong one is now a diff here.
+    assert.ok(
+      src.includes("const lifetime = paidFigures(payout)"),
+      "the lifetime figures no longer come from paidFigures"
+    );
+    const rows = Object.fromEntries(
+      [...src.matchAll(/<Row\s+label=\{?["`]([^"`]+)["`]\}?\s+value=\{lifetime\.(\w+)\}/g)].map(
+        (m) => [m[1], m[2]]
+      )
+    );
+    // ONE row plus a headline. `lifetime.paid` is the 26px figure rather than a
+    // Row, which is deliberate - see the component - so only the claimable side
+    // appears here.
+    assert.deepEqual(rows, {"Still to be claimed": "parked"});
+    assert.ok(
+      src.includes("{lifetime.paid}"),
+      "the lifetime total is no longer rendered as the block's headline"
+    );
+  });
+
   it("prints each figure exactly once", () => {
     // A field used twice means one of them displaced another: the "Yours"
     // headline rendering `figures.parkedCreator` shows a visitor the CREATOR's
@@ -881,7 +1100,16 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // `src.includes("v.pendingKnown &&")` is still satisfied by the second one
     // after the first has been removed. That was checked - the loose form
     // survived the mutation that ungates the earned rows.
-    assert.ok(src.includes("{anyParked(v) && ("), "parked block no longer gated on anyParked");
+    // `parkedRows` replaced the bare `anyParked` gate here. It answers the same
+    // "is there anything to show" question and additionally decides whether the
+    // creator's row is being printed a second time under a second heading - see
+    // {parkedRows}. `anyParked` is still the exported name for the first half
+    // and is expressed through it, so the two cannot disagree.
+    assert.ok(src.includes("{parked.show && ("), "parked block no longer gated on parkedRows");
+    assert.ok(
+      src.includes("parkedRows(v, hasPaidHistory(payout))"),
+      "the parked block no longer knows whether the lifetime block already showed the creator's balance"
+    );
     assert.ok(src.includes("{v.pendingKnown && ("), "earned rows no longer gated on pendingKnown");
     assert.ok(
       src.includes("{v.pendingKnown && v.pendingTokenRaw18 > 0n && ("),

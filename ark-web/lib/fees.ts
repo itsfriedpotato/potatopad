@@ -248,6 +248,18 @@ export type CreatorPayout = {
   parkedNative18: bigint | null;
   /// The token leg of the same park, 18dp of the LAUNCHED token, not money.
   parkedToken18: bigint | null;
+  /// The launch's CREATOR SHARE of the tax, in basis points, or null when it
+  /// could not be read.
+  ///
+  /// 🔴 ZERO IS A REAL AND COMMON SETTING, AND WITHOUT IT THIS BLOCK
+  /// LIES. Six of the eighteen live launches send their creator nothing at all -
+  /// $ARK splits its tax 50/50 between buybacks and dividends and gives the
+  /// creator none of it - so "nothing has been paid out yet" under a $0.00 is
+  /// true only in the way that a promise of future payment is false. The money
+  /// is not late; it is never coming, and the allocation above the fold already
+  /// says so. Null is "not read", which reads as the ordinary case rather than
+  /// as a claim about the configuration.
+  creatorBps: number | null;
 };
 
 /// Whether the lifetime block has anything to say. It needs the walk to have
@@ -268,8 +280,10 @@ export function hasPaidHistory(p: CreatorPayout): boolean {
 ///     failed to read is exactly the wallet most likely to have something in it.
 ///  3. Paid something, nothing parked. THE HEALTHY CASE, and the whole point of
 ///     this block: the zero beside it is a zero because the money already left.
-///  4. Paid nothing, nothing parked. Also a true zero, and a different one.
-///  5. No history. The block does not render; empty string keeps the caller's
+///  4. Paid nothing, nothing parked, and the creator's share is ZERO. A third
+///     zero, and the one that was wrong: it is not "not yet", it is "not ever".
+///  5. Paid nothing, nothing parked, and there IS a share. Also a true zero.
+///  6. No history. The block does not render; empty string keeps the caller's
 ///     check a falsy test.
 export function paidNote(p: CreatorPayout): string {
   if (p.paidQuote6 === null) return "";
@@ -287,6 +301,15 @@ export function paidNote(p: CreatorPayout): string {
     // excuse rather than an explanation. The fact they need is that the money
     // already arrived and there is nothing for them to do.
     return "Nothing is waiting. Your fees have already been sent to you automatically, so this stays at zero while everything is working.";
+  }
+  // 🔴 A LAUNCH THAT PAYS ITS CREATOR NOTHING, BY DESIGN. Checked
+  // after the money rather than before it: if anything HAS been paid, the
+  // payment is the fact and a share read as zero is the thing to distrust.
+  // Reached only where the walk completed and found nothing, which is exactly
+  // where the sentence below would otherwise promise a payment that the
+  // allocation makes impossible.
+  if (p.creatorBps === 0) {
+    return "This launch sends none of its tax to its creator. The whole of it goes to the buckets shown beside the tax rates, so nothing is owed here and nothing ever will be.";
   }
   // 🔴 SAME RULE AS THE BRANCH ABOVE: no internals. "The next time the
   // splitter is cranked" names a contract and an operation a creator has never

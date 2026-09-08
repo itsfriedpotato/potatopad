@@ -1107,7 +1107,12 @@ function ArgusLaunch({
                 the server with a per-process cache. Null when the walk did not
                 cover the launch's whole history, and the card then shows no
                 lifetime figure rather than a partial one. */}
-            <FeeClaimCard token={read.address} symbol={symbol} creatorPaid={read.creatorPaid} />
+            <FeeClaimCard
+              token={read.address}
+              symbol={symbol}
+              creatorPaid={read.creatorPaid}
+              creatorTaxBps={read.allocation ? read.allocation.creator : null}
+            />
           </div>
 
           {/* The Pool card used to live here and showed, for every token, the

@@ -319,10 +319,20 @@ export function FeeClaimCard({
   /// and the block simply does not render. Never zero. A partial sum is a
   /// smaller, plausible, wrong number and this card must not print one.
   creatorPaid = null,
+  /// The launch's creator share of the tax, in basis points, from the same
+  /// allocation the Taxes card draws its donut from. Null on the v3 line and
+  /// wherever it was not read.
+  ///
+  /// It is here because ZERO CHANGES WHAT THE $0.00 MEANS. Six live launches
+  /// send their creator nothing - $ARK gives its whole tax to buybacks and
+  /// dividends - and without this the block told those creators their fees were
+  /// on the way. See {paidNote}.
+  creatorTaxBps = null,
 }: {
   token: Address;
   symbol: string;
   creatorPaid?: {quote6: string; token18: string} | null;
+  creatorTaxBps?: number | null;
 }) {
   /// Read from the shared context in lib/wallet.tsx, not held here. This card
   /// was the worst case of the old per-panel state: a creator who had just
@@ -908,6 +918,7 @@ export function FeeClaimCard({
     paidToken18: creatorPaid ? BigInt(creatorPaid.token18) : null,
     parkedNative18: v.parkedCreatorNative18,
     parkedToken18: v.parkedCreatorToken18,
+    creatorBps: creatorTaxBps,
   };
   // Whether the block above has already spoken for the creator's parked
   // balance. If it has, the section below must not print the same number again
