@@ -41,10 +41,14 @@ const LOCK = "0x7c21679715476d5e6d64be0cf868e21787f35e29";
 const topicFor = (a: string) => "0x" + a.slice(2).toLowerCase().padStart(64, "0");
 const word = (n: bigint) => n.toString(16).padStart(64, "0");
 
-function paidRow(currency: string, amount: bigint): LogRow {
+let nextTx = 0;
+function paidRow(currency: string, amount: bigint, tx?: string): LogRow {
   return {
     topics: [PAID_TOPIC, topicFor("0x00000000000000000000000000000000000000ff"), topicFor(currency)],
     data: "0x" + word(amount),
+    // A distinct hash per row unless the caller pins one, so the default is the
+    // one-payment-per-row case and a shared hash has to be asked for.
+    transactionHash: tx ?? "0x" + (++nextTx).toString(16).padStart(64, "0"),
   };
 }
 
@@ -136,6 +140,8 @@ describe("sumByCurrency", () => {
     );
     assert.equal(sums.quote6, 197_803_814n);
     assert.equal(sums.token18, 0n);
+    // Twelve distinct transactions, one per crank, all paying in USDC only.
+    assert.equal(sums.payments, 12);
   });
 
   /// 🔴 THE TRUNCATION THIS WHOLE MODULE EXISTS TO PREVENT, AS A TEST. A
@@ -184,10 +190,38 @@ describe("sumByCurrency", () => {
     assert.equal(sums.quote6, 3n);
   });
 
+  it("counts a crank that paid BOTH currencies as one payment, not two", () => {
+    // 🔴 MEASURED, NOT IMAGINED. The treasury on $LOCK's
+    // splitter is paid in USDC and in LOCK by the same crank, and its real
+    // history on 2026-09-08 is 26 `Paid` rows across 13 transactions. Counting
+    // rows would tell that reader they had been paid twice as often as they
+    // were.
+    const sums = sumByCurrency(
+      [paidRow(USDC, 5n, "0xaa"), paidRow(LOCK, 7n, "0xaa"), paidRow(USDC, 9n, "0xbb")],
+      USDC
+    );
+    assert.equal(sums.payments, 2);
+    assert.equal(sums.quote6, 14n);
+    assert.equal(sums.token18, 7n);
+  });
+
+  it("matches transaction hashes case-insensitively", () => {
+    const sums = sumByCurrency([paidRow(USDC, 1n, "0xAB"), paidRow(USDC, 1n, "0xab")], USDC);
+    assert.equal(sums.payments, 1);
+  });
+
+  it("counts an untagged row as its own payment rather than dropping it", () => {
+    // Over-counting how OFTEN somebody was paid is a smaller lie than losing
+    // the money, so a row with no hash still contributes its amount.
+    const sums = sumByCurrency([{topics: [PAID_TOPIC, topicFor(USDC), topicFor(USDC)], data: "0x" + word(4n)}], USDC);
+    assert.equal(sums.payments, 1);
+    assert.equal(sums.quote6, 4n);
+  });
+
   it("is zero on an empty page, and zero is a real answer", () => {
     // The distinction the caller draws: this is "read it, found nothing", which
     // is different from the null a partial walk returns.
-    assert.deepEqual(sumByCurrency([], USDC), {quote6: 0n, token18: 0n});
+    assert.deepEqual(sumByCurrency([], USDC), {quote6: 0n, token18: 0n, payments: 0});
   });
 });
 
@@ -210,19 +244,21 @@ describe("sumPrincipal", () => {
   /// have delivered money into a position whose liquidity did not move is a row
   /// whose amounts describe nothing.
   it("ignores a row whose liquidity did not move, however it accounts for itself", () => {
-    assert.deepEqual(sumPrincipal([row(100n, 100n, 4_000_000n, 5n)]), {quote6: 0n, token18: 0n});
-    assert.deepEqual(sumPrincipal([row(100n, 99n, 4_000_000n, 5n)]), {quote6: 0n, token18: 0n});
+    const nil = {quote6: 0n, token18: 0n, payments: 0};
+    assert.deepEqual(sumPrincipal([row(100n, 100n, 4_000_000n, 5n)]), nil);
+    assert.deepEqual(sumPrincipal([row(100n, 99n, 4_000_000n, 5n)]), nil);
   });
 
   it("adds several mints", () => {
     const sums = sumPrincipal([row(0n, 10n, 1n, 2n), row(10n, 20n, 3n, 4n)]);
-    assert.deepEqual(sums, {quote6: 4n, token18: 6n});
+    assert.deepEqual(sums, {quote6: 4n, token18: 6n, payments: 2});
   });
 
   it("skips a truncated event rather than decoding garbage out of it", () => {
     assert.deepEqual(sumPrincipal([{topics: [PRINCIPAL_ADDED_TOPIC], data: "0x" + word(1n)}]), {
       quote6: 0n,
       token18: 0n,
+      payments: 0,
     });
   });
 });

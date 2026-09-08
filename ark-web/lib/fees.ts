@@ -242,6 +242,12 @@ export type CreatorPayout = {
   /// lib/payouts.ts for why a partial walk is withheld rather than shown.
   paidQuote6: bigint | null;
   paidToken18: bigint | null;
+  /// How many separate payments those sums are made of - distinct transactions,
+  /// not log rows. It is here because it is what turns a figure into a receipt:
+  /// "$223.44 across 13 payments" says the stream is RUNNING, which "$223.44"
+  /// alone does not, and it is the thing a creator checks when they want to know
+  /// whether the last one arrived. Null when the walk did not complete.
+  payments: number | null;
   /// Waiting in the splitter because a push could not land. Native 18dp for the
   /// quote leg, to match {LockerView.parkedCreatorNative18} which is the same
   /// money. Null is "not read".
@@ -288,33 +294,53 @@ export function hasPaidHistory(p: CreatorPayout): boolean {
 export function paidNote(p: CreatorPayout): string {
   if (p.paidQuote6 === null) return "";
   if ((p.parkedNative18 ?? 0n) > 0n || (p.parkedToken18 ?? 0n) > 0n) {
-    return "A payment could not reach the creator's wallet, so it is waiting in the vault. Only that wallet can withdraw it.";
+    return "A payment could not reach the creator's wallet, so it is waiting here for that wallet, and no other, to withdraw it.";
   }
   if (p.parkedNative18 === null) {
-    return "Whether anything is waiting could not be read, so that figure is withheld rather than shown as zero.";
+    return "This could not be read, so it is withheld rather than shown as zero.";
   }
+  // NOTHING, because the tile beside this one has already explained the zero
+  // and repeating it here would fill the card with two sentences saying the
+  // same thing about a launch that pays its creator nothing.
+  if (p.creatorBps === 0) return "";
   if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) {
-    // 🔴 NO INTERNALS IN COPY A CREATOR READS. This said the tax goes to
-    // their wallet "as the splitter is cranked", which names two things that
-    // exist only in our contracts - a creator has no idea what a splitter is
-    // or what cranking one means, and a sentence they cannot parse reads as an
-    // excuse rather than an explanation. The fact they need is that the money
-    // already arrived and there is nothing for them to do.
-    return "Nothing is waiting. Your fees have already been sent to you automatically, so this stays at zero while everything is working.";
+    // 🔴 NO INTERNALS IN COPY A CREATOR READS, and no promise of a
+    // button either. On the hooked line nothing on this card can move a parked
+    // balance - the claim button targets the locker, which has no `claim()`
+    // there - so a sentence inviting the reader to claim would repeat the exact
+    // complaint this work started from.
+    return "Nothing is waiting, because it has already been sent. This stays at zero while everything is working.";
   }
-  // 🔴 A LAUNCH THAT PAYS ITS CREATOR NOTHING, BY DESIGN. Checked
-  // after the money rather than before it: if anything HAS been paid, the
-  // payment is the fact and a share read as zero is the thing to distrust.
-  // Reached only where the walk completed and found nothing, which is exactly
-  // where the sentence below would otherwise promise a payment that the
-  // allocation makes impossible.
+  return "Nothing is waiting. Payouts are sent automatically as they come in.";
+}
+
+/// The line under the LIFETIME figure: what it counts, and over what.
+///
+/// 🔴 THE SUB-LINE IS WHERE THE TWO ZEROS ARE TOLD APART, which is
+/// the whole task. A tile reading "$0.00" is ambiguous until something beside it
+/// says whether the launch has paid nothing YET or pays its creator nothing
+/// EVER, and six of the eighteen live launches are the second kind - $ARK sends
+/// its whole tax to buybacks and dividends. Saying it here rather than in a
+/// tooltip is deliberate: a figure whose meaning is one hover away is a figure
+/// most readers will misread.
+///
+/// The count is DISTINCT PAYMENTS, so "across 13 payments" is the number of
+/// times money moved, not the number of log rows it took to record it.
+export function paidLifetimeNote(p: CreatorPayout): string {
+  if (p.paidQuote6 === null) return "";
+  if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) {
+    const n = p.payments;
+    if (n === null || n <= 0) return "Sent to the creator's wallet since this launch opened.";
+    return `Sent to the creator's wallet since this launch opened, across ${n} ${
+      n === 1 ? "payment" : "payments"
+    }.`;
+  }
+  // Believing the money over the configuration, the same way {paidNote} does:
+  // reached only where the walk completed and found nothing.
   if (p.creatorBps === 0) {
-    return "This launch sends none of its tax to its creator. The whole of it goes to the buckets shown beside the tax rates, so nothing is owed here and nothing ever will be.";
+    return "This launch sends its creator none of its tax. The whole of it goes to the buckets shown beside the tax rates, so this stays at zero.";
   }
-  // 🔴 SAME RULE AS THE BRANCH ABOVE: no internals. "The next time the
-  // splitter is cranked" names a contract and an operation a creator has never
-  // heard of, to explain a delay they only need to know is temporary.
-  return "Nothing has been paid out yet and nothing is waiting. Your fees are sent to you automatically once the first ones come in.";
+  return "Nothing has reached the creator's wallet yet. This counts every payment since the launch opened.";
 }
 
 /// The two dollar figures of the lifetime block, as strings.

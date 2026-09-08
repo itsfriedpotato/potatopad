@@ -13,6 +13,7 @@ import {
   hasPending,
   isCreator,
   paidFigures,
+  paidLifetimeNote,
   paidNote,
   parkedRows,
   pct,
@@ -751,6 +752,9 @@ function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
   return {
     paidQuote6: 197_803_814n,
     paidToken18: 0n,
+    // Thirteen distinct transactions, which is what $LOCK's splitter had really
+    // paid its creator when this was written.
+    payments: 13,
     parkedNative18: 0n,
     parkedToken18: 0n,
     // A launch that DOES pay its creator. Zero is a different sentence and has
@@ -776,30 +780,54 @@ describe("hasPaidHistory", () => {
   });
 });
 
-describe("paidNote separates the two zeros", () => {
+describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", () => {
   it("says the money already left when there is history and nothing waiting", () => {
     // THE DEFECT THIS PAIR EXISTS FOR. A creator pressed "Claim tax", nothing
     // moved, and reported the site as broken. Their tax had already been pushed
     // to their wallet. The claimable zero was correct and unreadable.
     const note = paidNote(payout());
-    assert.match(note, /already/i);
-    assert.doesNotMatch(note, /nothing has been paid/i);
+    assert.match(note, /already been sent/i);
   });
 
-  it("says nothing has been paid yet when the history is empty", () => {
+  it("says nothing is waiting when the history is empty", () => {
+    // What the launch has paid over its LIFE is the other tile's job. Splitting
+    // them is what lets each figure carry its own explanation instead of one
+    // sentence trying to cover both.
     const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n}));
-    assert.match(note, /Nothing has been paid out yet/i);
+    assert.match(note, /Nothing is waiting/i);
   });
 
   it("gives those two states different sentences", () => {
     // The whole feature is that these two "$0.00 to claim" cards do not read
     // the same. An edit that collapses them passes every other test here.
     assert.notEqual(paidNote(payout()), paidNote(payout({paidQuote6: 0n, paidToken18: 0n})));
+    assert.notEqual(
+      paidLifetimeNote(payout()),
+      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n}))
+    );
   });
 
   it("puts the parked case first, because it is the only one with an action", () => {
     const note = paidNote(payout({parkedNative18: 5n * 10n ** 18n}));
-    assert.match(note, /waiting in the vault/i);
+    assert.match(note, /waiting here for that wallet/i);
+  });
+
+  it("never invites the reader to press a claim button", () => {
+    // 🔴 NOTHING ON THIS CARD CAN MOVE A PARKED BALANCE ON THE HOOKED LINE.
+    // The claim button targets the LOCKER and `ArgusV4HookedLocker` has no
+    // `claim()`; the splitter's `claim()` is not wired here. A sentence telling
+    // a creator to claim would be the exact false promise this thread started
+    // from - a creator pressed "Claim tax", nothing moved, and they reported
+    // the site as broken.
+    for (const p of [
+      payout(),
+      payout({paidQuote6: 0n, paidToken18: 0n}),
+      payout({parkedNative18: 5n}),
+      payout({parkedNative18: null}),
+      payout({creatorBps: 0, paidQuote6: 0n, paidToken18: 0n}),
+    ]) {
+      assert.doesNotMatch(paidNote(p), /\bclaim (it|them|now|here)\b|press|button|connect/i);
+    }
   });
 
   it("notices a parked TOKEN leg even when the quote leg is empty", () => {
@@ -824,35 +852,61 @@ describe("paidNote separates the two zeros", () => {
     assert.equal(paidNote(payout({paidQuote6: null})), "");
   });
 
-  /// 🔴 THE THIRD ZERO, and it shipped wrong. $ARK splits its tax
-  /// 50/50 between buybacks and dividends and gives its creator none of it, so
-  /// the block read "$0.00 - nothing has been paid out yet, your fees are sent
-  /// to you automatically once the first ones come in" under a launch where
-  /// the first ones can never come in. Seen on the real page before this branch
-  /// existed.
+  it("stays silent when the lifetime tile already explains the zero", () => {
+    // A launch that pays its creator nothing has TWO zeros and one reason. The
+    // reason belongs beside the lifetime figure; repeating it here would fill
+    // the card with two sentences saying the same thing.
+    assert.equal(paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0})), "");
+  });
+});
+
+describe("paidLifetimeNote says what the lifetime figure counts", () => {
+  it("names the number of payments, so the figure reads as a running stream", () => {
+    assert.match(paidLifetimeNote(payout({payments: 13})), /across 13 payments/i);
+  });
+
+  it("says payment, singular, for one", () => {
+    assert.match(paidLifetimeNote(payout({payments: 1})), /across 1 payment\b/i);
+  });
+
+  it("drops the count rather than printing a zero or null one beside real money", () => {
+    // The sums completed but the count did not survive. "across 0 payments"
+    // next to $197.80 is a contradiction; the money is still the money.
+    for (const n of [null, 0]) {
+      const note = paidLifetimeNote(payout({payments: n}));
+      assert.doesNotMatch(note, /across/i);
+      assert.match(note, /Sent to the creator/i);
+    }
+  });
+
   it("says never rather than not-yet when the creator's share is zero", () => {
-    const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
-    assert.match(note, /sends none of its tax/i);
-    // The half that was the actual defect: no promise of a payment to come.
-    assert.doesNotMatch(note, /once the first/i);
+    // 🔴 $ARK has creatorBps 0 - its whole tax goes to buybacks and
+    // dividends. The block read "$0.00 - nothing has been paid out yet, your
+    // fees are sent to you automatically once the first ones come in", on a
+    // launch where the first ones can never come. Seen on the real page.
+    const note = paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    assert.match(note, /sends its creator none of its tax/i);
+    assert.doesNotMatch(note, /yet/i);
   });
 
   it("believes the money over the configuration when the two disagree", () => {
     // A share read as zero beside payments that demonstrably happened is a bad
-    // read of the share, not a launch that paid out by accident. The payment is
-    // the harder evidence, so it wins.
-    const note = paidNote(payout({creatorBps: 0}));
-    assert.doesNotMatch(note, /sends none of its tax/i);
+    // read of the share, not a launch that paid out by accident.
+    assert.doesNotMatch(paidLifetimeNote(payout({creatorBps: 0})), /sends its creator none/i);
   });
 
   it("treats an unread share as the ordinary case, not as zero", () => {
-    // Null is "not read". Rendering it as "nothing ever will be" would be the
-    // same defect as the tracker null that told a token paying 100% dividends
-    // that it pays none.
+    // Null is "not read". Rendering it as "never" would be the same defect as
+    // the tracker null that told a token paying 100% dividends that it pays
+    // none.
     assert.equal(
-      paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: null})),
-      paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 5_000}))
+      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: null})),
+      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 5_000}))
     );
+  });
+
+  it("is silent when there is no history", () => {
+    assert.equal(paidLifetimeNote(payout({paidQuote6: null})), "");
   });
 });
 
@@ -1026,24 +1080,43 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // with the same shape of member names. Calling both `figures` made the
     // assertion above match rows from two unrelated objects and stop being a
     // statement about either. `lifetime` is `paidFigures(...)`; `figures` is
-    // `feeFigures(...)`; a row reading from the wrong one is now a diff here.
+    // `feeFigures(...)`; a tile reading from the wrong one is a diff here.
     assert.ok(
       src.includes("const lifetime = paidFigures(payout)"),
       "the lifetime figures no longer come from paidFigures"
     );
-    const rows = Object.fromEntries(
-      [...src.matchAll(/<Row\s+label=\{?["`]([^"`]+)["`]\}?\s+value=\{lifetime\.(\w+)\}/g)].map(
+    const tiles = Object.fromEntries(
+      [...src.matchAll(/<Tile[\s\S]{0,120}?label="([^"]+)"[\s\S]{0,80}?value=\{lifetime\.(\w+)\}/g)].map(
         (m) => [m[1], m[2]]
       )
     );
-    // ONE row plus a headline. `lifetime.paid` is the 26px figure rather than a
-    // Row, which is deliberate - see the component - so only the claimable side
-    // appears here.
-    assert.deepEqual(rows, {"Still to be claimed": "parked"});
+    // TWO TILES, and which figure sits in which is the assertion. Swapping them
+    // shows a creator their lifetime earnings as a claimable balance, which is
+    // the misreading the whole block exists to prevent, and every pure test in
+    // this file stays green through it.
+    assert.deepEqual(tiles, {
+      "Paid to the creator": "paid",
+      "Still to be claimed": "parked",
+    });
+  });
+
+  it("gives each tile its own sentence, from the function that answers for it", () => {
+    // The lifetime tile explains its own zero and the claimable tile explains
+    // its own. Feeding both from one function - which is what this replaced -
+    // put a sentence about a claim under a figure about a payment.
+    assert.match(src, /label="Paid to the creator"[\s\S]{0,160}?note=\{paidLifetimeNote\(payout\)\}/);
+    assert.match(src, /label="Still to be claimed"[\s\S]{0,160}?note=\{paidNote\(payout\)\}/);
+  });
+
+  it("names the wallet the money belongs to, from the vault and not the Portal", () => {
+    // The log sum is FILTERED by the splitter's creator, so the figure and the
+    // name printed beside it have to come from that same address or the card
+    // reports one wallet's money under another's name.
     assert.ok(
-      src.includes("{lifetime.paid}"),
-      "the lifetime total is no longer rendered as the block's headline"
+      src.includes("creator={v.creator}"),
+      "the payable-to line no longer comes from the resolved vault's creator"
     );
+    assert.ok(src.includes("Payable to {short(creator)}"), "the payable-to line is gone");
   });
 
   it("prints each figure exactly once", () => {

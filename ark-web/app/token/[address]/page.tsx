@@ -415,6 +415,7 @@ function OutLink({href, children}: {href: string; children: React.ReactNode}) {
 function Delivered({
   burnBps,
   burned,
+  burnedValue,
   payouts,
   symbol,
 }: {
@@ -424,6 +425,8 @@ function Delivered({
   /// above, deliberately: it is one balance, and computing a second one is how
   /// two figures on one page end up disagreeing about the same tokens.
   burned: string | null;
+  /// The burn in DOLLARS. See the note on the row that uses it.
+  burnedValue: string | null;
   payouts: Extract<TokenRead, {kind: "ok"}>["payouts"];
   symbol: string;
 }) {
@@ -434,18 +437,29 @@ function Delivered({
   // was answering questions nobody had asked yet.
   const rows: {label: string; value: string}[] = [];
 
-  if (burnBps > 0 && burned) {
+  // 🔴 GATED ON THE DOLLAR FIGURE, NOT ONLY ON THE BURN. The row prints
+  // money now, so a launch whose price could not be read has a real burn and no
+  // way to say what it was worth. Dropping the row is the honest outcome; an
+  // empty value beside a label is not.
+  if (burnBps > 0 && burned && burnedValue) {
     rows.push({
       label: "Bought back and burned",
-      // 🔴 "0" HERE IS A TRUNCATION, NOT A ZERO, and printing it as one was
-      // wrong on three live launches. `burned` is null when the burn address
-      // holds exactly nothing, so the string "0" can ONLY mean a balance below
-      // one whole token: $SQUIRREL, $JERRY and $CASH each hold 250,239,775 base
-      // units there - two ten-billionths of a token, launch dust rather than a
-      // buyback - and this row read "Bought back and burned: 0 SQUIRREL", which
-      // states a zero balance that is not zero. A holder takes the same meaning
-      // from either wording; the sentence just has to stop being false.
-      value: burned === "0" ? `under 1 ${symbol}` : `${burned} ${symbol}`,
+      // 🔴 DOLLARS HERE, TOKENS IN THE BURNED TILE. The tile above already
+      // prints the token quantity, its share of supply and its value, so
+      // repeating "11.5M ARK" in this row said nothing the reader had not just
+      // read four inches higher. This block answers "what has this launch
+      // DELIVERED", and every other row in it is money - a dollar figure is
+      // what makes the three comparable.
+      //
+      // It also retires a truncation bug rather than papering over it. `burned`
+      // formats to the string "0" for a balance under one whole token, and
+      // $SQUIRREL, $JERRY and $CASH each hold 250,239,775 base units at the
+      // burn address - dust, printed as a flat zero, stating a balance that is
+      // not zero. In dollars that case has nowhere to hide.
+      //
+      // Null when the price could not be read, so the row is dropped rather
+      // than showing a burn worth an unknown amount.
+      value: burnedValue ?? "",
     });
   }
 
@@ -667,6 +681,19 @@ function ArgusLaunch({
   /// Null when the read failed OR when nothing has been burned; the two are
   /// told apart at the render site, which is the only place that difference
   /// can be shown honestly.
+  // 🔴 DUST IS NOT ZERO, AND THIS TILE SAID IT WAS. `formatSupply`
+  // truncates, so a token holding 250,239,775 base units at the burn address -
+  // SQUIRREL, JERRY and CASH all do - rendered as "0 SQUIRREL": a buyback that
+  // is happening, displayed as one that is not.
+  //
+  // It became urgent rather than cosmetic when the Delivered row below started
+  // saying "under 1 SQUIRREL" for the same quantity. One wrong number is a bug;
+  // two numbers on one page disagreeing about the same fact is a reason not to
+  // believe either. The two now use the same treatment.
+  //
+  // `burnedRaw === "0"` stays the null case: a token that has genuinely burned
+  // nothing has no burn to report, and that is different from having burned an
+  // amount too small to print.
   const burned =
     read.burnedRaw === null || read.burnedRaw === "0"
       ? null
@@ -772,7 +799,29 @@ function ArgusLaunch({
       // denominator that is true. It is NOT a share of anything destroyed -
       // nothing was - so a reader who subtracts it from the market cap above is
       // wrong, and the wording has to leave no room for that reading.
-      value: burned ? `${burned} ${symbol}` : read.burnedRaw === null ? "Unavailable" : `0 ${symbol}`,
+      // 🔴 DUST IS NOT ZERO, AND THIS TILE SAID IT WAS. `formatSupply`
+      // truncates, so a token holding 250,239,775 base units at the burn
+      // address - SQUIRREL, JERRY and CASH all do - rendered as "0 SQUIRREL":
+      // a buyback that is happening, shown as one that is not.
+      //
+      // It stopped being cosmetic when the Delivered row started saying
+      // "under 1 SQUIRREL" for that same quantity. One wrong number is a bug;
+      // two numbers on one page disagreeing about one fact is a reason to
+      // believe neither. Same treatment as that row now.
+      //
+      // The check is HERE and not on `burned` itself because two call sites
+      // append the symbol to it - moving it up produced "under 1 SQUIRREL
+      // SQUIRREL". A bare zero from `burnedRaw` stays "Unavailable"/none: a
+      // token that burned nothing is not the same as one that burned too
+      // little to print.
+      value:
+        burned === "0"
+          ? `under 1 ${symbol}`
+          : burned
+            ? `${burned} ${symbol}`
+            : read.burnedRaw === null
+              ? "Unavailable"
+              : `0 ${symbol}`,
       // "of supply", spelled out rather than left as a bare percentage. It is
       // the honest denominator and it is no longer inferable from the row, since
       // the supply figure that used to sit beside it is gone.
@@ -1094,6 +1143,7 @@ function ArgusLaunch({
               <Delivered
                 burnBps={read.allocation?.burn ?? 0}
                 burned={burned}
+                burnedValue={burnedValue}
                 payouts={read.payouts}
                 symbol={symbol}
               />

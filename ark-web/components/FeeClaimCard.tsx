@@ -11,6 +11,7 @@ import {
   hasPending,
   isCreator as isCreatorOf,
   paidFigures,
+  paidLifetimeNote,
   paidNote,
   parkedRows,
   pendingNote,
@@ -258,47 +259,95 @@ function Shell({eyebrow = null, children}: {eyebrow?: string | null; children: R
 /// as good news. The lifetime total beside it is what turns "$0.00 waiting" from
 /// an alarm into a receipt. {paidNote} chooses which of those two zeros is being
 /// looked at.
+/// One tile: a figure, and under it the sentence that says what the figure is.
+///
+/// The sub-line is not decoration. A number alone cannot distinguish "$0.00
+/// because you were already paid" from "$0.00 because nothing has accrued" from
+/// "$0.00 because this launch pays its creator nothing" - and all three are
+/// live states on this pad. Words under the figure settle it for every reader,
+/// where a tooltip settles it only for the ones who hover.
+function Tile({label, value, note}: {label: string; value: string; note: string}) {
+  return (
+    <div className="min-w-0">
+      <Eyebrow>{label}</Eyebrow>
+      {/* break-words, because these are dollars and a launch can earn five
+          figures. tabular-nums so the two tiles' digits line up with each
+          other rather than drifting apart. */}
+      <p className="mt-2 break-words text-[22px] leading-none tabular-nums text-cream">{value}</p>
+      {note && <p className="mt-2 text-[10px] leading-relaxed text-muted">{note}</p>}
+    </div>
+  );
+}
+
+/// The launch's lifetime tax payout beside what is still owed, as two tiles.
+///
+/// 🔴 THE HEADLINE IS "PAID TO THE CREATOR", NOT "PAID TO YOU".
+/// Anybody can open this page, and for everybody but one wallet "you" is false.
+/// This card already carries a scar from a figure a reader took to be theirs -
+/// see the note on the two pots below - and the honest heading costs nothing,
+/// because the footer names the wallet and the creator's address is a pill at
+/// the top of the same page.
+///
+/// THE PAIR IS THE POINT, AND THE SHAPE IS BORROWED. A creator pressed "Claim
+/// tax", nothing moved, and they reported the site as broken; their tax had
+/// already been pushed to their wallet, so zero was the correct claimable figure
+/// and it was also unreadable as good news. Lifetime on the left turns "$0.00
+/// waiting" from an alarm into a receipt. Two tiles, number then explanation,
+/// is the reference layout the owner asked for.
+///
+/// NO CALL TO ACTION IN THE FOOTER, deliberately. The reference says "connect
+/// that wallet to claim"; on the hooked line nothing on this card can move a
+/// parked balance - the claim button targets the LOCKER, and
+/// `ArgusV4HookedLocker` has no `claim()` - so inviting the reader to claim
+/// would be the same false promise the whole thread started from.
 function PaidHistory({
   payout,
+  creator,
   symbol,
 }: {
   payout: CreatorPayout;
+  creator: Address;
   symbol: string;
 }) {
   if (!hasPaidHistory(payout)) return null;
   const lifetime = paidFigures(payout);
-  const note = paidNote(payout);
   const paidToken18 = payout.paidToken18 ?? 0n;
   const parkedToken18 = payout.parkedToken18 ?? 0n;
+  const tokens = (raw: bigint) =>
+    `${Number(formatUnits(raw, 18)).toLocaleString("en-US", {maximumFractionDigits: 2})} ${symbol}`;
 
   return (
     <div className="mt-5 border-b border-line pb-5">
-      <Eyebrow>Paid to the creator</Eyebrow>
-      {/* Lifetime, and it says so, because "paid" without a span invites the
-          reading "this week" - which is the reading a truncated log walk would
-          have made true by accident. */}
-      <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">{lifetime.paid}</p>
-      {paidToken18 > 0n && (
-        <p className="mt-2 text-[10px] leading-relaxed text-muted">
-          Plus{" "}
-          {Number(formatUnits(paidToken18, 18)).toLocaleString("en-US", {
-            maximumFractionDigits: 2,
-          })}{" "}
-          {symbol}, paid in the token rather than in USDC.
+      {/* Two across at every width. The card is a half-column on a desktop and
+          full width on a phone, so the tiles are narrower on the large screen -
+          which is why the figures are 22px rather than the 26px the pool figure
+          below uses, and why both tiles allow their text to wrap. */}
+      <div className="grid grid-cols-2 gap-x-4">
+        <Tile
+          label="Paid to the creator"
+          value={lifetime.paid}
+          note={paidLifetimeNote(payout)}
+        />
+        <Tile label="Still to be claimed" value={lifetime.parked} note={paidNote(payout)} />
+      </div>
+
+      {/* The token legs, under both tiles rather than inside either, because
+          they are the same two facts in a currency that is not money and a
+          22px token quantity beside a dollar figure reads as a second price. */}
+      {(paidToken18 > 0n || parkedToken18 > 0n) && (
+        <p className="mt-3 text-[10px] leading-relaxed text-muted">
+          {paidToken18 > 0n && <>Plus {tokens(paidToken18)} paid in the token itself. </>}
+          {parkedToken18 > 0n && <>{tokens(parkedToken18)} of the token is also waiting.</>}
         </p>
       )}
-      <div className="mt-3 space-y-2">
-        <Row label="Still to be claimed" value={lifetime.parked} />
-        {parkedToken18 > 0n && (
-          <Row
-            label="Also waiting, in tokens"
-            value={`${Number(formatUnits(parkedToken18, 18)).toLocaleString("en-US", {
-              maximumFractionDigits: 2,
-            })} ${symbol}`}
-          />
-        )}
-      </div>
-      {note && <p className="mt-2.5 text-[10px] leading-relaxed text-muted">{note}</p>}
+
+      {/* WHO IT BELONGS TO, from the vault rather than from the Portal - the
+          splitter is what actually pays, and the log sum above is filtered by
+          this same address, so the figure and the name beside it come from one
+          source. */}
+      <p className="mt-3 text-[10px] leading-relaxed text-muted">
+        Payable to {short(creator)}, and to no other wallet.
+      </p>
     </div>
   );
 }
@@ -331,7 +380,7 @@ export function FeeClaimCard({
 }: {
   token: Address;
   symbol: string;
-  creatorPaid?: {quote6: string; token18: string} | null;
+  creatorPaid?: {quote6: string; token18: string; payments: number} | null;
   creatorTaxBps?: number | null;
 }) {
   /// Read from the shared context in lib/wallet.tsx, not held here. This card
@@ -916,6 +965,7 @@ export function FeeClaimCard({
   const payout: CreatorPayout = {
     paidQuote6: creatorPaid ? BigInt(creatorPaid.quote6) : null,
     paidToken18: creatorPaid ? BigInt(creatorPaid.token18) : null,
+    payments: creatorPaid ? creatorPaid.payments : null,
     parkedNative18: v.parkedCreatorNative18,
     parkedToken18: v.parkedCreatorToken18,
     creatorBps: creatorTaxBps,
@@ -944,7 +994,7 @@ export function FeeClaimCard({
           question the owner asked and the one the card could not answer: it
           showed what is waiting and what is still in the pool, and nothing at
           all about the money that had already moved. */}
-      <PaidHistory payout={payout} symbol={symbol} />
+      <PaidHistory payout={payout} creator={v.creator} symbol={symbol} />
 
       <div className="mt-5">
         {/* "Earned, still in the pool", DELIBERATELY NOT "still to be claimed".

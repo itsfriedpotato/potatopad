@@ -90,9 +90,22 @@ export const PRINCIPAL_ADDED_TOPIC =
 /// `Paid(to, token, amount)` carries the launched token's eighteen. Adding them,
 /// or handing the quote leg to a native-18 formatter, is the 1e12 error this
 /// codebase names in four other files.
-export type PayoutSums = {quote6: bigint; token18: bigint};
+export type PayoutSums = {
+  quote6: bigint;
+  token18: bigint;
+  /// How many separate payments the sums are made of.
+  ///
+  /// 🔴 DISTINCT TRANSACTIONS, NOT ROWS. One crank can pay the same
+  /// address in BOTH currencies - `_pushQuote` then `_pushToken` - which is two
+  /// `Paid` logs for one payment, and the treasury on $LOCK's splitter has
+  /// exactly that shape: 26 rows across 13 payments. Counting rows would tell a
+  /// reader they had been paid twice as often as they were. A transaction sits
+  /// in exactly one block and therefore in exactly one page, so per-page counts
+  /// add up across the walk without a set spanning it.
+  payments: number;
+};
 
-export type LogRow = {topics?: string[]; data?: string};
+export type LogRow = {topics?: string[]; data?: string; transactionHash?: string};
 
 /* ---------------------------------- pure ---------------------------------- */
 
@@ -121,14 +134,21 @@ export function sumByCurrency(logs: readonly LogRow[], quoteAsset: string): Payo
   const quote = quoteAsset.toLowerCase();
   let quote6 = 0n;
   let token18 = 0n;
+  const txs = new Set<string>();
+  let untagged = 0;
   for (const l of logs) {
     const currency = l.topics?.[2];
     if (!currency || !l.data || l.data === "0x") continue;
     const amount = BigInt(l.data.slice(0, 66));
     if ("0x" + currency.slice(26).toLowerCase() === quote) quote6 += amount;
     else token18 += amount;
+    // A row with no transaction hash cannot be grouped, so it counts as its own
+    // payment rather than being dropped: over-counting a payment overstates how
+    // OFTEN somebody was paid, which is a smaller lie than losing the money.
+    if (l.transactionHash) txs.add(l.transactionHash.toLowerCase());
+    else untagged++;
   }
-  return {quote6, token18};
+  return {quote6, token18, payments: txs.size + untagged};
 }
 
 /// Sum a page of `PrincipalAdded` logs.
@@ -143,6 +163,7 @@ export function sumByCurrency(logs: readonly LogRow[], quoteAsset: string): Payo
 export function sumPrincipal(logs: readonly LogRow[]): PayoutSums {
   let quote6 = 0n;
   let token18 = 0n;
+  let mints = 0;
   for (const l of logs) {
     const d = l.data;
     if (!d || d.length < 2 + 4 * 64) continue;
@@ -150,8 +171,9 @@ export function sumPrincipal(logs: readonly LogRow[]): PayoutSums {
     if (w(1) <= w(0)) continue;
     quote6 += w(2);
     token18 += w(3);
+    mints++;
   }
-  return {quote6, token18};
+  return {quote6, token18, payments: mints};
 }
 
 /* --------------------------------- transport ------------------------------ */
@@ -259,6 +281,7 @@ type Scan = {
   coveredTo: bigint;
   quote6: bigint;
   token18: bigint;
+  payments: number;
   /// Whether the span [from, coveredTo] has ever been walked with no gap. Until
   /// this is true the sums are a floor on the truth, not the truth, and callers
   /// are given null.
@@ -281,7 +304,9 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
   const running = inflight.get(w.key);
   if (running) {
     const done = await running;
-    return done && done.complete ? {quote6: done.quote6, token18: done.token18} : null;
+    return done && done.complete
+      ? {quote6: done.quote6, token18: done.token18, payments: done.payments}
+      : null;
   }
 
   const task = (async (): Promise<Scan | null> => {
@@ -301,7 +326,14 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
     // A different floor is a different sum. Never extend one walk with another's
     // watermark: the result would be a total over a span nobody chose.
     if (!scan || scan.from !== start) {
-      scan = {from: start, coveredTo: start - 1n, quote6: 0n, token18: 0n, complete: false};
+      scan = {
+        from: start,
+        coveredTo: start - 1n,
+        quote6: 0n,
+        token18: 0n,
+        payments: 0,
+        complete: false,
+      };
       scans.set(w.key, scan);
     }
 
@@ -329,6 +361,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
       for (const s of sums) {
         scan.quote6 += s.quote6;
         scan.token18 += s.token18;
+        scan.payments += s.payments;
       }
       scan.coveredTo = batch[batch.length - 1][1];
     }
@@ -344,7 +377,9 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
   inflight.set(w.key, task);
   try {
     const done = await task;
-    return done && done.complete ? {quote6: done.quote6, token18: done.token18} : null;
+    return done && done.complete
+      ? {quote6: done.quote6, token18: done.token18, payments: done.payments}
+      : null;
   } catch {
     return null;
   } finally {

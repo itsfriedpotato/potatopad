@@ -384,7 +384,7 @@ export type TokenRead =
       /// splitter, summed on the server. Null on the v3 line, which has no
       /// splitter, and null whenever the walk did not cover the whole history.
       /// Decimal strings, because this crosses into a client component.
-      creatorPaid: {quote6: string; token18: string} | null;
+      creatorPaid: {quote6: string; token18: string; payments: number} | null;
     };
 
 /* --------------------------------- reading -------------------------------- */
@@ -720,7 +720,11 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         liquidityAddedToken18: principal ? principal.token18.toString() : null,
       },
       creatorPaid: creatorPaid
-        ? {quote6: creatorPaid.quote6.toString(), token18: creatorPaid.token18.toString()}
+        ? {
+            quote6: creatorPaid.quote6.toString(),
+            token18: creatorPaid.token18.toString(),
+            payments: creatorPaid.payments,
+          }
         : null,
       dividendBps: divR.status === "success" ? Number(divR.result as number) : null,
       allocation:
