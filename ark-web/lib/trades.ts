@@ -100,6 +100,20 @@ const BUDGET_MS = 8_000;
 /// hands the lookups an already-expired clock, so the table renders every row
 /// with a blank trader - a whole column silently absent because the LOGS were
 /// slow. Two budgets means a slow walk costs a shorter list, not a column.
+///
+/// 🔴 WHAT THIS BUDGET ACTUALLY BUYS, MEASURED, BECAUSE THE ENDPOINT THE APP
+/// DEPLOYS AGAINST REFUSES BATCHES. Against arc-mainnet.infura.io every lookup
+/// is a separate sequential round trip. Measured on a cold process at the window
+/// the token page requests: 60 rows is 60 calls at ~36ms each, 2.1s, 53% of this
+/// budget, none unresolved.
+///
+/// The ceiling is therefore about 110 calls at that latency, and {MAX_LIMIT} is
+/// 100 - a caller asking for the maximum would sit near 90% of the budget, where
+/// a modest slowdown starts costing rows. The failure is at least the right
+/// shape: lookups run newest-first, so a timeout drops the OLDEST rows, and they
+/// render as dashes rather than as wrong addresses with `accountsIncomplete`
+/// saying so. But if the window is ever widened past 60, re-measure rather than
+/// assume this still covers it.
 const ACCOUNTS_BUDGET_MS = 4_000;
 
 const DEFAULT_LIMIT = 30;
