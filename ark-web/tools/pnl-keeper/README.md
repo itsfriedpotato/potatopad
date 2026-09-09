@@ -37,13 +37,33 @@ npx tsx tools/pnl-keeper/index.ts --token 0xABC --windows 2 --dry-run --verbose
 
 | environment | |
 | --- | --- |
-| `ARC_RPC_URL` | the endpoint. Defaults to `https://rpc.arc-scan.org` |
+| `ARC_RPC_URL` | the endpoint. Defaults to `https://rpc.arc-scan.org`, and see the warning below before pointing it anywhere else |
 | `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | both set: fills go to Postgres. Run `lib/portfolio/fills.sql` first |
 | `FILL_STORE_DIR` | otherwise the JSON file lives here. Default `.fills` |
 
 With no credentials it writes `.fills/fills.json` and works completely. The store
 reports which driver it used on every run, because a ledger in a file beside a dev
 server and a ledger in Postgres are both "indexed" and only one survives a deploy.
+
+## 🔴 Do not point this at Infura
+
+Measured 2026-09-09, the same three windows of $ARCASH on two endpoints:
+
+| endpoint | windows | requests |
+| --- | --- | --- |
+| `rpc.arc-scan.org` | 97 (all of ARCASH) | 286 |
+| `arc-mainnet.infura.io` | 3 | 444 |
+
+Roughly fifty times the requests for the same work, and it is not latency or a
+quota. **Infura refuses JSON-RPC batches on Arc**: a batch comes back as an
+array of per-entry errors rather than as results. This walker batches
+`eth_getTransactionByHash` 25 at a time, so on an endpoint that refuses batches
+every transaction in a window becomes its own round trip.
+
+The app's own `.env.local` carries the Infura URL, so a keeper started with
+`set -a && . ./.env.local` inherits it and quietly costs fifty times what the
+figures below say. Set `ARC_RPC_URL=https://rpc.arc-scan.org` for the keeper
+specifically, whatever the app is configured with.
 
 ## What a backfill costs
 
