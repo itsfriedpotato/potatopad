@@ -28,6 +28,26 @@ and is a strict superset of what the spike's identity test proved.
 
 **0.2 Every headline number in the brief reproduced, except two.**
 
+> ⚠️ **RE-MEASURED 2026-09-09 ON `arc-chain` `90c1273`, AFTER PRs #32, #34 AND
+> #33. THE PRE-EXTRACTION COLUMN HAS DRIFTED TWICE; THE POST-EXTRACTION COLUMN
+> HAS NOT MOVED AT ALL.**
+>
+> | | runtime | EIP-170 margin | init code |
+> |---|---:|---:|---:|
+> | pre-extraction, as first written (`84467f5`) | 24,355 | 221 | 26,151 |
+> | pre-extraction, on this branch's merge-base (`daaa586`) | **24,324** | **252** | **26,120** |
+> | post-extraction (`90c1273`, this tree) | **17,594** | **6,982** | **26,249** |
+>
+> So every `24,355 → 17,594` and `221 → 6,982` pair below should read
+> **`24,324 → 17,594`** and **`252 → 6,982`**, a saving of **6,730** rather than
+> 6,761, and the init delta is **+129** either way. `17,594 / 6,982` is the same
+> number it was when first written, re-measured rather than assumed — which is
+> the finding: three merges moved the base and did not touch the result.
+>
+> ⚠️ **NEITHER PRE-EXTRACTION NUMBER DESCRIBES THE PORTAL THAT IS ACTUALLY
+> DEPLOYED.** `DEPLOYED.md` records the live Portal at **24,202 / 374**. It is a
+> third build again, and no number in this report was ever about it.
+
 | brief | measured here | verdict |
 |---|---|---|
 | Portal 24,355 → 17,593 | 24,355 → **17,594** | **off by one byte** — my constructor carries two guards where the spike carried one |
@@ -70,7 +90,7 @@ of the repo at `84467f5` with `make setup` run into it — see §7.
 return abi.encodePacked(type(ArgusV4TaxHook).creationCode, abi.encode(...nine...));
 ```
 
-The literal put 6,109 bytes into the Portal's runtime. It is now:
+The literal put 6,078 bytes into the Portal's runtime. It is now:
 
 ```solidity
 return abi.encodePacked(_readHookCode(hookStore, hookCodeLength), abi.encode(...nine...));
@@ -227,6 +247,14 @@ Suite result: FAILED. 7 passed; 4 failed
 [FAIL: CONTROL: there is nothing at nonce 1 to have taken it: 0 <= 0]                 test_J
 ```
 
+> ⚠️ **THE `6110` IN `test_G`'s LINE IS THE TRANSCRIPT AS IT WAS PRINTED AND IS
+> LEFT ALONE.** It is the store's runtime length at the time of that run.
+> `ArgusV4TaxHook` has since shrunk by 31 bytes on `arc-chain`, so the same run
+> today prints `0 != 6079`. Re-measured directly: hook creation code **6,078**,
+> store runtime **6,079** (`0x00 || hookCode`, the construction the constructor's
+> own round-trip guard asserts). Rewriting a quoted failure message would make
+> this block a paraphrase rather than a record.
+
 **Four of the eleven are change-detectors and go red.** The other seven are
 **invariance** tests: they are supposed to pass on both shapes, and a test that
 changed its verdict when the answer must not change would be the wrong instrument.
@@ -256,15 +284,25 @@ flag.
 | contract | runtime before | after | Δ | init before | after | Δ |
 |---|---:|---:|---:|---:|---:|---:|
 | **`ArgusV4HookedPortal`** | 24,355 | **17,594** | **−6,761** | 26,151 | 26,280 | +129 |
-| `ArgusV4HookedPortalCurveHarness` | 17,928 | 17,928 | **0** | 19,724 | 26,627 | +6,903 |
-| `ArgusV4HookedPortalPositionHarness` | 17,718 | 17,718 | **0** | 19,514 | 26,417 | +6,903 |
-| `ArgusV4HookedPortalUncheckedHookHarness` | 17,402 | 17,402 | **0** | 19,198 | 26,101 | +6,903 |
-| `ArgusV4HookedDevBuyHarness` | 17,726 | 17,726 | **0** | 19,536 | 26,439 | +6,903 |
+| ↳ *re-measured `daaa586` → `90c1273` (§0.2)* | *24,324* | *17,594* | *−6,730* | *26,120* | *26,249* | *+129* |
+| `ArgusV4HookedPortalCurveHarness` | 17,928 | 17,928 | **0** | 19,724 | **26,596** | **+6,872** |
+| `ArgusV4HookedPortalPositionHarness` | 17,718 | 17,718 | **0** | 19,514 | **26,386** | **+6,872** |
+| `ArgusV4HookedPortalUncheckedHookHarness` | 17,402 | 17,402 | **0** | 19,198 | **26,070** | **+6,872** |
+| `ArgusV4HookedDevBuyHarness` | 17,726 | 17,726 | **0** | 19,536 | **26,408** | **+6,872** |
 | `DeployArgusV4Hooked` (script) | 140,256 | 140,385 | +129 | 140,304 | 140,433 | +129 |
-| the store (new, deployed by the constructor) | — | **6,110** | new | — | 6,120 | new |
+| the store (new, deployed by the constructor) | — | **6,079** | new | — | 6,089 | new |
 | `IdentityPortal` (new, test only) | — | 24,814 | new | — | 33,561 | new |
 
-**Six contracts moved out of 286 compiled.** EIP-170 margin **221 → 6,982**, a
+> ⚠️ **THE FOUR HARNESS INIT DELTAS WERE `+6,903` AND ARE NOW `+6,872`, AND
+> THAT IS THE HOOK, NOT THE EXTRACTION.** Each harness embeds the hook's creation
+> code once; `ArgusV4TaxHook` lost 31 bytes on `arc-chain`, so 6,903 − 31 = 6,872
+> on all four, the same −31 four times. Their *runtime* columns are unchanged,
+> which is the row that carried the argument. The `DeployArgusV4Hooked` row below
+> was **not** re-measured: `forge build --sizes --json` does not emit `script/`
+> contracts on this toolchain, so it stands as originally measured.
+
+**Six contracts moved out of 286 compiled** (295 compile here now). EIP-170
+margin **221 → 6,982** — **252 → 6,982** re-measured, §0.2 — a
 31.6× improvement. EIP-3860 margin on the Portal's init code is 22,872; the worst
 harness keeps 22,525.
 
@@ -283,6 +321,36 @@ that had to agree, and do.
 **(4) Gas delta on launch, measured twice.** §5.
 
 **(5) The frozen line, proven by equality with a positive control.** §6.
+
+**(6) The census does not move, and that was checked as a SET, not a count.**
+Added 2026-09-09. The extraction removes ~6.7 kB from the Portal's runtime, so
+the obvious hazard is that it takes a *send path* out of the census's field of
+view with it — which is the exact failure `ArgusV4DevBuy` produced when it
+deleted nine paths and said nothing.
+
+MEASURED, `arc-chain` `90c1273` against this branch:
+
+```
+contracts 14   libraries 8   UNTESTED: 41 of 160 paths      exit 0
+```
+
+and the FULL census output — every path row, not the summary line — is
+**byte-identical between the two trees. Zero lines differ.** No row arrives, no
+row leaves, no verdict changes. There is no row on this branch's account to
+name, because the branch adds none.
+
+🔴 **AND THE DIFF WAS SHOWN ABLE TO SEE A CHANGE BEFORE THAT `IDENTICAL` WAS
+BELIEVED**, because an identical diff from a broken comparison looks exactly the
+same. The same command against `daaa586` reads **42 of 161** and exits **2** on
+the pin, and the full-table diff names the single departure:
+
+```
+-    ok  R1  _allocate  via:_pushQuote  UNTESTED (low-level send whose success is never read)
+```
+
+`ArgusV4HookedSplitter._allocate (via:_pushQuote)` — one row out, nothing in,
+which is PR #34's own accounting reproduced here from the object store rather
+than accepted from its report.
 
 ---
 
@@ -416,8 +484,9 @@ the cold one.**
 | Portal construction, after | **4,884,882** |
 | **Δ** | **−59,141** |
 
-6,761 fewer runtime bytes at 200 gas each is 1,352,200 saved; the store's 6,110
-bytes plus the CREATE cost about 1,254,000; the two guards, the `store.code` copy
+6,730 fewer runtime bytes at 200 gas each is 1,346,000 saved (§0.2; it was
+written as 6,761 → 1,352,200 against the older base); the store's 6,079
+bytes plus the CREATE cost about 1,248,000; the two guards, the `store.code` copy
 and the extra memory eat the rest. **Break-even against +3,273 per launch is about
 18 launches** — after which the extraction is a net cost, before which it is a net
 saving. That is a footnote, not an argument: nobody should do this for the gas.
@@ -443,12 +512,17 @@ and the libraries `ArgusV4DevBuy`, `ArgusV4Curve`, `ArgusV4Liquidity`,
 
 | | what moved |
 |---|---|
-| `ArgusV4HookedPortal` | creation 26,151 → 26,280, deployed 24,355 → 17,594, metadata — the contract under change |
+| `ArgusV4HookedPortal` | creation 26,151 → 26,280, deployed 24,355 → 17,594, metadata — the contract under change (re-measured on `daaa586` → `90c1273`: creation 26,120 → 26,249, deployed 24,324 → 17,594; §0.2) |
 | `IArgusV4LaunchTokenView` | metadata only. It is an *interface declared inside `ArgusV4HookedPortal.sol`*, so its metadata `sources` carries that file's hash. Zero bytecode either way |
 | `DeployArgusV4Hooked` | creation and deployed both +129, metadata. It imports the Portal and embeds its creation code, so +129 is the Portal's init-code delta, exactly |
 
 **`ArgusV4TaxHook`'s creation code is unchanged, hash and length.**
-`HookCreationCodePin` — `0x9c0e9a3e…`, 6,109 bytes — is green in the 614.
+`HookCreationCodePin` — `0x20806181…`, 6,078 bytes — is green in the 614.
+(⚠️ this line read `0x9c0e9a3e…`, 6,109 — the FIRST of three generations of that
+pin. `DEPLOYED.md` records the sequence `0x9c0e9a3e…` → `0xf9ced1b5…` →
+`0x20806181…`; the last is what `test/HookCreationCodePin.t.sol:103` pins and
+what this tree measures. The CLAIM was and is true — the hook is unchanged
+*across the extraction* — it was the identifiers that went stale.)
 
 ### 6.1 The positive control
 
@@ -479,7 +553,16 @@ commit itself**, not the working tree, so nothing untracked can be load-bearing:
 
 * `make setup` — clean.
 * `forge build --sizes` — `ArgusV4HookedPortal 17,594 / 26,280 / 6,982 / 22,872`,
-  identical to this machine.
+  identical to this machine. **Re-measured on `90c1273` the four columns are
+  `17,594 / 26,249 / 6,982 / 22,903`** — the runtime pair is unchanged and the
+  init pair moved with `arc-chain`, not with this change (§0.2). ⚠️ **And
+  `forge build --sizes` now EXITS 1 on `arc-chain` itself**, on `IdentityPortal`
+  (24,783 runtime, 207 over EIP-170) — test-only, oversize by construction
+  because it carries the store *and* `legacyHookInitCode` (§2.1). An earlier
+  revision of this report called that a difference between this branch and
+  `arc-chain`; #33 merged `IdentityPortal`, so it is now true of both and is not
+  this branch's to disclose. `make build`, `make test` and `make verify` do not
+  pass `--sizes` and are unaffected.
 * **`make test` — 614 passed, 0 failed.**
 * **`node tools/blob-extraction/prove-blob-mutants.mjs` — 7/7**, and
   `FINAL: git status is unchanged across the run (tree clean)`.
@@ -493,8 +576,20 @@ tree, so they are pre-existing and none is caused by this change:
    `src/ArgusV4HookedPortal.sol`, each `OCCURS ZERO TIMES`. The identical four ids
    in the pristine clone. Four mutants are not being applied at all.
 2. **`make census`** — `INSTRUMENT SAW 8 LIBRARIES, EXPECTED 7`. The pin in the
-   `Makefile` is `--expect-libraries 7`; the census sees `ArgusV4HookFlags` as an
-   eighth. Refuses to report, exits 2.
+   `Makefile` was `--expect-libraries 7`; the census saw an eighth. Refuses to
+   report, exits 2.
+   🔴 **THIS LINE NAMED THE WRONG LIBRARY AND THE NAME IS CORRECTED HERE.** It
+   said the eighth was `ArgusV4HookFlags`. It is not: `ArgusV4HookFlags` is
+   declared in `src/ArgusV4TaxHook.sol` and was ALREADY present at `af9fa26`,
+   the commit that wrote `--expect-libraries 7` and exited 0 counting it — so it
+   was one of the seven. The eighth is **`ArgusV4Curve`**
+   (`src/libraries/ArgusV4Curve.sol`), added by `e5ab247`. Verified here in two
+   moves rather than taken from the report that found it: the file is ABSENT at
+   `af9fa26` and at `e5ab247^`, and PRESENT at `e5ab247`, while
+   `library ArgusV4HookFlags` is in `src/ArgusV4TaxHook.sol` at `af9fa26`.
+   ✅ **AND THE GATE IS NO LONGER RED.** PR #34 restated the pin to
+   `--expect-libraries 8 --expect-untested 41`; `make census` exits **0** on this
+   tree.
 3. **`make keeper`** — `keeper.test.mjs`, suite *"the hooked line"*,
    `ERR_ASSERTION actual: 10, expected: 9`. Its `nineWords` fixture returns nine
    words for `launches()`; the shipped struct returns **ten** since the bond field
@@ -527,6 +622,27 @@ re-run by itself. **The nine are the same nine, one for one.**
 | `HookSaltMinerCrossCheck` `test_A` `test_B` `test_C` `test_D` `test_F` `test_G` `test_H` (7) | **no** — the stale `test/fixtures/hook-salt-miner.json`, being fixed in another window. Untouched here. |
 | `HookedC7ExemptionTest.test_C1` — the hook's external surface is 24, the pin says 20 | **no** — pre-existing, and the hook is byte-identical on this branch |
 | `AuditHookedPortalStrandedCostTest.test_V3` — refusal gas ≥ 2,000,000 | **no** — red at 2,129,366 before this change and 2,130,139 after. The +773 is mine; **crossing the 2,000,000 threshold was not** |
+
+> ⚠️ **RE-RUN 2026-09-09 ON `arc-chain` `90c1273`: THE FORK SUITE IS NOW
+> `915 pass / 1 fail` OF 916, AND `test_V3` IS THE ONLY RED LEFT.** The other
+> eight above have been fixed upstream. `test_V3`'s number has ALSO moved and
+> the move is not this branch's:
+>
+> | tree | `test_V3` refusal gas |
+> |---|---:|
+> | `daaa586`, this branch's merge-base | **2,123,073** |
+> | `90c1273`, `arc-chain` unmodified | **2,123,843** |
+> | this branch | **2,123,843** |
+>
+> **+770 between `daaa586` and `arc-chain`, and +0 for this branch.** Measured by
+> running the single test in three worktrees, not inferred: the arc-chain and
+> branch runs agree to the gas AND to the harness's own `gas: 6829364`, while
+> `daaa586` reads `6825324`. The fork is pinned at `ArcPoolFixture.FORK_BLOCK`
+> 18,050,000, so this is not chain drift — it arrived with PRs #32/#34/#33.
+> **Anyone quoting 2,123,073 as the current baseline is quoting `daaa586`.**
+> Nobody has yet looked at *why* the refusal costs two million gas, which is the
+> thing the assertion message has been asking for across four different numbers
+> now (2,129,366 → 2,130,139 → 2,123,073 → 2,123,843).
 
 **ONE test needed changing, and it is the repo's own control catching this
 change.** `AuditHookedPortalMiningTest.test_G2` carried

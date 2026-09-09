@@ -301,12 +301,12 @@ contract PortalHookStoreGuardsTest is Test {
         assertLt(runtimeLen, 24_576, "the store would not deploy at all");
 
         // A 3x margin on the tighter bound, stated as a ratio so the assertion
-        // moves when the distance does rather than staying green from 6,110
+        // moves when the distance does rather than staying green from 6,079
         // bytes all the way to 24,575.
         //
         // 🔴 THE NUMBER IS 3 BECAUSE 3 IS WHAT THE TREE MEASURES, AND THE FIRST
         // DRAFT OF THIS LINE SAID 8 WITHOUT MEASURING IT. The real ratio is
-        // 24,576 / 6,110 = 4.02x, so the 8x version was red on the committed
+        // 24,576 / 6,079 = 4.04x, so the 8x version was red on the committed
         // source - an assertion about a margin, written without reading the
         // margin, which is F-4's own finding committed one file away from it.
         // At 3x the hook's creation code has to reach 8,191 bytes to trip this,

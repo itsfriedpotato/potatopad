@@ -263,14 +263,36 @@ census:
 # keeping rather than an accident. The guards themselves ARE inside `verify`,
 # by a different route: `test/PortalHookStoreGuards.t.sol` runs in `make test`
 # and its MA1-MA5 anchors are checked by `make anchors`.
+#
+# 🔴 `prove-nonce-mutants.mjs` IS THE FIFTH ENTRY AND IT IS HERE BECAUSE ITS
+# EVIDENCE EXISTED IN A COMMIT MESSAGE AND NOWHERE ELSE. The two F-3 instruments
+# - `test/VerifyNonceLedger.t.sol` and `test/fork/VerifyLockerNonce.t.sol` - were
+# shown to go red under mutation from a THROWAWAY harness. Prose about a
+# measurement is not a measurement anybody else can make, and this is the exact
+# shape `make anchors` exists to refuse one level down.
+#
+# ONLY ITS UNIT LANE RUNS HERE, AND THAT IS DELIBERATE. U1-U5 score against
+# `VerifyNonceLedgerTest`, which needs no RPC and no fork. F1-F8 score against
+# `VerifyLockerNonceTest`, which needs a live Arc fork and a full launch per
+# case; they are behind `--fork` and are NOT in any make target, which is how
+# `prove-hooked-mutants.mjs` is treated for the same reason. The extra reason
+# here is measured rather than inherited: `rpc.arc-scan.org` answers
+# `edge_rate_limited` under repeated fork instantiation, every test in the suite
+# then fails on fork setup, AND THAT IS INDISTINGUISHABLE FROM A MUTANT NOTHING
+# CATCHES unless something looks for it. The prover refuses on that signature
+# rather than scoring it - but a make target should not be one endpoint's bad
+# minute away from red either way.
+#
+#   node tools/nonce-ledger/prove-nonce-mutants.mjs --fork    # the other lane
 prove:
 	node tools/lib/prove-private-artifacts.mjs
 	node tools/remediate-v4-token/prove-ordering-census.mjs
 	node tools/remediate-v4-token/prove-tests-go-red.mjs
 	node tools/blob-extraction/prove-blob-mutants.mjs
+	node tools/nonce-ledger/prove-nonce-mutants.mjs
 
 # ARE THE MUTANTS STILL AIMED? Seconds, no forge, no fork, no RPC. Asserts every
-# anchor in all FIVE mutation manifests occurs EXACTLY ONCE in its target file,
+# anchor in all SEVEN mutation manifests occurs EXACTLY ONCE in its target file,
 # and - since the blob-extraction remediation - that every test each mutant is
 # GRADED AGAINST still exists.
 #
@@ -281,8 +303,23 @@ prove:
 # including ALL SEVEN of MN1-MN7 - three of which had live anchors and were
 # scored against tests deleted three commits earlier. `--match-test` on a name
 # matching nothing runs zero tests and exits 0, so those three were invisible to
-# every check in this repository. The count is now 184 anchors and 307 verdicts;
-# both are printed, and both are zero-tolerance.
+# every check in this repository. The count is 254 anchors and 325 verdicts
+# across SEVEN manifests - MEASURED on this tree after the rebase onto #37, not
+# carried over from either side of it. THE ANCHOR NUMBER IS THE THIRD DRIFT OF
+# THIS SENTENCE AND THE FIRST ONE NEITHER BRANCH COULD HAVE AVOIDED: an earlier
+# revision wrote 199/339 against a Makefile that also carried its own
+# hooked-line manifest; this branch then measured 198/325 over six manifests
+# WITHOUT the keeper's, while #37 measured 243/304 over six WITHOUT the
+# nonce-ledger's. Both were true where they were written. The union is
+# 198 + 56 = 243 + 11 = 254, which reconciles from either side and is the only
+# reason to believe it.
+#
+# 🔴 AND 325 SURVIVING IS A COINCIDENCE, NOT A CONFIRMATION. The verdict count
+# is unchanged from this branch's own figure only because
+# `tools/keeper/prove-guards.mjs` declares no structured test names and
+# contributes ZERO verdicts - #37's 304 is the number that moved. A figure that
+# happens to still be right is not evidence the sentence was, so read the pair
+# the tool PRINTS, not this one. Both are zero-tolerance.
 #
 # 🔴 THIS EXISTS BECAUSE THE GUARD FOR IT WAS ALREADY WRITTEN AND NEVER RAN.
 # `prove-hooked-mutants.mjs` does `if (n !== 1) throw`, and it has never caught

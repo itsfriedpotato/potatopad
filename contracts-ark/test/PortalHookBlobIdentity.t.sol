@@ -474,7 +474,7 @@ contract PortalHookBlobIdentityTest is Test {
     }
 
     /// @notice What deploying the Portal costs, once.
-    /// @dev The store is CREATEd inside the Portal's constructor, so its 6,110
+    /// @dev The store is CREATEd inside the Portal's constructor, so its 6,079
     ///      runtime bytes are paid for at 200 gas each, plus 32,000 for the
     ///      CREATE, plus two keccaks over ~6 kB for the guards. MEASURED rather
     ///      than computed, because the arithmetic leaves out the memory

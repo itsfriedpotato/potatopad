@@ -35,6 +35,12 @@ ArgusV4TaxHook         6109 fccd093a->fccd093a   5206 fb08dac3->fb08dac3  2c53ee
 DeployArgusV4Hooked  140433 7545af3a->f38aeb92 140385 1f08278d->716baef3  bedd18ff->b31af799
 ```
 
+> ⚠️ **TRANSCRIPT, LEFT AS PRINTED.** `ArgusV4TaxHook`'s `6109`/`5206` are that
+> run's lengths; on `arc-chain` today the hook measures **6,078** creation and
+> **5,175** runtime. The finding this block carries — *identical on all three
+> fingerprints, so no mined salt moves* — is untouched by that, because it is a
+> statement about the two SIDES of one run, not about the absolute numbers.
+
 **The hook is byte-identical on all three, so every mined salt and every hook
 address is untouched** — which is the property `HookCreationCodePin` exists to
 protect, and it stays green. The Portal and the deploy script move at **identical
@@ -167,8 +173,8 @@ guard gone, an occupied slot falls through to guard (1) and reverts
 `expectRevert` by selector is what turns that into a failure instead of a pass.
 
 **MA5 cannot be killed behaviourally by anything, ever, on this hook**, and the
-manifest says so rather than implying otherwise: 6,110 bytes against a 24,576
-bound is a factor of **4.02**. The pin is the only instrument that can reach it.
+manifest says so rather than implying otherwise: 6,079 bytes against a 24,576
+bound is a factor of **4.04**. The pin is the only instrument that can reach it.
 
 **The prover deliberately does NOT merge the two suites into one
 `--match-contract` regex.** `killedInConstructor` asserts that no test passed,
@@ -208,7 +214,7 @@ so anything that survives is a live gap and not a gap the remediation already cl
   observe. A mutant that removes a permission rather than a guard has no
   observable, and reporting it as a coverage gap would be wrong.
 * **I-9 is conditional and is already covered one layer up.** Dirtying the first
-  word of the buffer is immediately overwritten by an `extcodecopy` of 6,109
+  word of the buffer is immediately overwritten by an `extcodecopy` of 6,078
   bytes. The zero-fill's protective value only exists when the store is **short**,
   which is a two-defect scenario — and that is exactly `MB6`'s shape, which is in
   the manifest and passes. A single-edit mutant cannot reach it.
@@ -468,6 +474,12 @@ EIP-170 headroom    6982       margin over the hook 873      (14% of the hook)
 store vs EIP-170    18466      portal init vs EIP-3860 22872
 ```
 
+> ⚠️ **TRANSCRIPT, LEFT AS PRINTED.** Re-run on `arc-chain` the same test prints
+> `hook creation code 6078`, `margin over the hook 904` (**14%**, unchanged),
+> `store vs EIP-170 18497` and `portal init vs EIP-3860 22903`. Only
+> `portal runtime bytes 17594` and `EIP-170 headroom 6982` are the same, which
+> is the point: the Portal did not move, the hook did.
+
 The assertion is **not loosened** — this is a change to what the test says, not to
 what it refuses. The hook's runtime margin (19,370) is deliberately not printed:
 `type(ArgusV4TaxHook).runtimeCode` does not compile, because solc refuses it for a
@@ -475,7 +487,7 @@ contract with immutables. That was found by trying it.
 
 **F-6.** `_deployHookStore`'s natspec said the `0xFFFF` truncation "cannot happen
 with a hook that has to fit EIP-170 itself". EIP-170 caps the hook's **runtime**
-(5,206); what the store must hold is its **creation** code (6,109); and the bound
+(5,175); what the store must hold is its **creation** code (6,078); and the bound
 that actually binds is EIP-170 on the **store**, 24,576, which the constructor
 never checks — a store above it fails inside `create` and surfaces as
 `HookStoreDeployFailed`, the same error from a different line for a different

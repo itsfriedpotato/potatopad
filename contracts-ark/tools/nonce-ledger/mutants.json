@@ -1,0 +1,196 @@
+[
+  {
+    "id": "U1",
+    "suite": "VerifyNonceLedgerTest",
+    "fork": false,
+    "why": "the high-level CREATE2 creates nothing. `new Blank{salt:}()` becomes an assignment, so the probe's nonce does not move and the ledger's first step is unwitnessed.",
+    "edits": [
+      [
+        "test/VerifyNonceLedger.t.sol",
+        "        a = address(new Blank{salt: salt}());",
+        "        salt; a = address(this);"
+      ]
+    ],
+    "mustFail": ["test_P1_create2ConsumesTheCreatorsNonce"],
+    "mustPass": ["test_P1_control_theSolverCanReturnNotFound"],
+    "mustSay": ["a high-level CREATE2 did not consume a nonce"]
+  },
+  {
+    "id": "U2",
+    "suite": "VerifyNonceLedgerTest",
+    "fork": false,
+    "why": "the RAW create2 replaced by a no-op. Separate from U1 because the whole F-3 correction turns on `create2` the OPCODE consuming a nonce, and the high-level form could in principle be sugar over something else. Both are asserted, so both are broken here, one at a time.",
+    "edits": [
+      [
+        "test/VerifyNonceLedger.t.sol",
+        "        bytes memory init = type(Blank).creationCode;\n        assembly {\n            a := create2(0, add(init, 0x20), mload(init), salt)\n        }\n        require(a != address(0), \"create2 failed\");",
+        "        salt; a = address(this);"
+      ]
+    ],
+    "mustFail": ["test_P1_create2ConsumesTheCreatorsNonce"],
+    "mustPass": ["test_P1_control_theSolverCanReturnNotFound"],
+    "mustSay": ["a raw create2 did not consume a nonce"]
+  },
+  {
+    "id": "U3",
+    "suite": "VerifyNonceLedgerTest",
+    "fork": false,
+    "why": "the plain CREATE becomes a CREATE2. THE NONCE STILL MOVES BY ONE - which is the point, and is why `n3 - n2 == 1` cannot be the whole test. Only the SOLVE can tell the two apart, because a CREATE2 child is not nonce-derived at all. ⚠️ BOTH tests go red here and there is no green control left in the run; the per-suite baseline above is what separates this from a broken tree.",
+    "edits": [
+      [
+        "test/VerifyNonceLedger.t.sol",
+        "        a = address(new Blank());",
+        "        a = address(new Blank{salt: bytes32(uint256(0xC0FFEE))}());"
+      ]
+    ],
+    "mustFail": [
+      "test_P1_create2ConsumesTheCreatorsNonce",
+      "test_P1_control_theSolverCanReturnNotFound"
+    ],
+    "mustPass": [],
+    "mustSay": ["the plain-CREATE child is not at the nonce held before it"]
+  },
+  {
+    "id": "U4",
+    "suite": "VerifyNonceLedgerTest",
+    "fork": false,
+    "why": "the solver answers 0 for everything. A solver that returns a constant makes every \"it is at nonce N\" claim in both files vacuous, so the file's own control - that it can say NOT FOUND - is the load-bearing one.",
+    "edits": [
+      [
+        "test/VerifyNonceLedger.t.sol",
+        "            if (vm.computeCreateAddress(creator, n) == child) return int256(uint256(n));",
+        "            if (n == n) { creator; child; return int256(uint256(0)); }"
+      ]
+    ],
+    "mustFail": [
+      "test_P1_create2ConsumesTheCreatorsNonce",
+      "test_P1_control_theSolverCanReturnNotFound"
+    ],
+    "mustPass": [],
+    "mustSay": ["the solver found an address this creator never created"]
+  },
+  {
+    "id": "U5",
+    "suite": "VerifyNonceLedgerTest",
+    "fork": false,
+    "why": "the solver answers NOT FOUND for everything. The opposite defang from U4 and it has to be tested separately: a solver stuck on -1 passes the NOT-FOUND control and fails only the positive one.",
+    "edits": [
+      [
+        "test/VerifyNonceLedger.t.sol",
+        "        for (uint64 n = 0; n < 16; ++n) {",
+        "        for (uint64 n = 0; n < 0; ++n) {"
+      ]
+    ],
+    "mustFail": [
+      "test_P1_create2ConsumesTheCreatorsNonce",
+      "test_P1_control_theSolverCanReturnNotFound"
+    ],
+    "mustPass": [],
+    "mustSay": ["the solver cannot find one it did create"]
+  },
+  {
+    "id": "F1",
+    "suite": "VerifyLockerNonceTest",
+    "fork": true,
+    "why": "🔴 THE SOURCE MUTANT, AND THE ONE THE WHOLE F-3 CORRECTION IS ABOUT. The Portal CREATE2s the locker instead of plain-CREATEing it. Its address is then derived from no nonce at all, so a file that ASSERTED nonce 4 would still pass while a file that SOLVES cannot.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        b.locker = Clones.clone(lockerImpl);",
+        "        b.locker = Clones.cloneDeterministic(lockerImpl, keccak256(abi.encodePacked(\"ARGUS_F1_MUTANT\", msg.sender, salt)));"
+      ]
+    ],
+    "mustFail": [
+      "test_VN1_solveTheLockersNonceAndProveSomethingIsThere",
+      "test_VN1_control_theSolverIsNotVacuous"
+    ],
+    "mustPass": [],
+    "mustSay": ["the locker is at NO nonce of the Portal"]
+  },
+  {
+    "id": "F3",
+    "suite": "VerifyLockerNonceTest",
+    "fork": true,
+    "why": "the locker answers a FOREIGN poolId. An address that solves to a nonce and holds code is still not evidence that the right thing is there; this breaks only the identity, leaving the nonce arithmetic correct, so it can only be caught by the poolId control.",
+    "edits": [
+      [
+        "src/ArgusV4HookedLocker.sol",
+        "        return keccak256(abi.encode(key));",
+        "        return keccak256(abi.encode(key, uint256(1)));"
+      ]
+    ],
+    "mustFail": ["test_VN1_solveTheLockersNonceAndProveSomethingIsThere"],
+    "mustPass": ["test_VN1_control_theSolverIsNotVacuous"],
+    "mustSay": ["the contract at the solved nonce is not this launch's locker"]
+  },
+  {
+    "id": "F4",
+    "suite": "VerifyLockerNonceTest",
+    "fork": true,
+    "why": "the fork file's own solver answers NOT FOUND for everything. Same defang as U5 against the other instrument - the two files carry SEPARATE copies of the solver, so proving one says nothing about the other.",
+    "edits": [
+      [
+        "test/fork/VerifyLockerNonce.t.sol",
+        "        for (uint64 n = 0; n < 24; ++n) {",
+        "        for (uint64 n = 0; n < 0; ++n) {"
+      ]
+    ],
+    "mustFail": [
+      "test_VN1_solveTheLockersNonceAndProveSomethingIsThere",
+      "test_VN1_control_theSolverIsNotVacuous"
+    ],
+    "mustPass": [],
+    "mustSay": ["CONTROL: solver cannot find one it should"]
+  },
+  {
+    "id": "F5",
+    "suite": "VerifyLockerNonceTest",
+    "fork": true,
+    "why": "the fork file's solver answers 0 for everything. This is the defang that would make the three \"is at NO nonce\" assertions AND the locker assertion all pass or all fail together; the unrelated-address control is what separates them.",
+    "edits": [
+      [
+        "test/fork/VerifyLockerNonce.t.sol",
+        "            if (vm.computeCreateAddress(creator, n) == child) return int256(uint256(n));",
+        "            if (n == n) { creator; child; return int256(uint256(0)); }"
+      ]
+    ],
+    "mustFail": [
+      "test_VN1_solveTheLockersNonceAndProveSomethingIsThere",
+      "test_VN1_control_theSolverIsNotVacuous"
+    ],
+    "mustPass": [],
+    "mustSay": ["CONTROL: solver found an unrelated address"]
+  },
+  {
+    "id": "F7",
+    "suite": "VerifyLockerNonceTest",
+    "fork": true,
+    "why": "🔴 THE ONE THAT SHOWS THE \"AT NO NONCE\" ASSERTIONS ARE LIVE. The splitter assertion is handed the LOCKER, which IS nonce-derived, so a line that could only ever have been trivially true is made to face something that is trivially false. It is here because F2 and F6 - the source-side attempts at the same thing - are NOT here: see the header.",
+    "edits": [
+      [
+        "test/fork/VerifyLockerNonce.t.sol",
+        "        assertEq(_solve(address(portal), L.splitter), -1, \"the splitter is nonce-derived after all\");",
+        "        assertEq(_solve(address(portal), L.locker), -1, \"the splitter is nonce-derived after all\");"
+      ]
+    ],
+    "mustFail": ["test_VN1_solveTheLockersNonceAndProveSomethingIsThere"],
+    "mustPass": ["test_VN1_control_theSolverIsNotVacuous"],
+    "mustSay": ["the splitter is nonce-derived after all"]
+  },
+  {
+    "id": "F8",
+    "suite": "VerifyLockerNonceTest",
+    "fork": true,
+    "why": "a solver stuck on 4. It returns the RIGHT answer for the first launch and the same answer for the second, so every assertion about the first locker passes and only the two-launch ordering control can see it. Without that control the file would report \"the locker is at nonce 4\" on a tree where the number means nothing.",
+    "edits": [
+      [
+        "test/fork/VerifyLockerNonce.t.sol",
+        "    function _solve(address creator, address child) internal view returns (int256) {\n        for (uint64 n = 0; n < 24; ++n) {",
+        "    function _solve(address creator, address child) internal view returns (int256) {\n        if (child != address(0xdead)) { creator; return int256(uint256(4)); }\n        for (uint64 n = 0; n < 24; ++n) {"
+      ]
+    ],
+    "mustFail": ["test_VN1_control_theSolverIsNotVacuous"],
+    "mustPass": [],
+    "mustSay": ["CONTROL: two launches solved to one nonce"]
+  }
+]

@@ -80,21 +80,31 @@ const ARK = path.resolve(HERE, "../..");
 //
 // ---------------------------------------------------------------- manifests --
 //
-// SIX manifests, four shapes, one assertion. They are listed rather than
+// SEVEN manifests, four shapes, one assertion. They are listed rather than
 // discovered on purpose: a glob that silently stops matching a manifest is
 // the same defect one level up, and this file exists because of that class.
 //
-// 🔴 THE WORD "SIX" IS THE FOURTH CORRECTION OF THIS SENTENCE AND THE MAKEFILE
-// ALREADY WARNS ABOUT THE CLASS. It said "Three" against a list of four, which
-// the audit found; arc-chain made it five when the blob-extraction manifest
-// arrived; it is six because THIS MERGE brought that entry together with the
-// keeper's, which this branch had added independently. Both sides added one
-// manifest to the same list, so each side's own count was right on its own
-// branch and wrong the moment they met - which is exactly the shape the
-// sentence keeps failing at, and why the count is also PRINTED by the banner
-// at the bottom from `MANIFESTS.length`, so a reader who does not trust this
-// sentence does not have to.
+// 🔴 THE WORD "SEVEN" IS THE FIFTH CORRECTION OF THIS SENTENCE, AND IT IS THE
+// SECOND CONSECUTIVE ONE CAUSED BY A MERGE RATHER THAN BY AN EDIT. It said
+// "Three" against a list of four, which the audit found; arc-chain made it
+// five when the blob-extraction manifest arrived; #37 made it six by bringing
+// that entry together with `tools/keeper/prove-guards.mjs`, which #37 had
+// added independently. This branch then added
+// `tools/nonce-ledger/mutants.json` as ITS sixth, counting against a list that
+// did not yet have the keeper's in it. Both counts were right on their own
+// branch and both are wrong here: the union is seven.
 //
+// THAT IS THE SAME FAILURE #37 CORRECTED, REPEATED ONE COMMIT LATER, WHICH IS
+// THE ARGUMENT AND NOT AN ASIDE. A count in prose is a claim about a list in
+// another file region, and neither branch can see the other's addition until
+// they meet - so this sentence will keep going stale on exactly the merges
+// that add to the list, which is every merge that matters to it. The count is
+// PRINTED by the banner at the bottom from `MANIFESTS.length`; that number
+// cannot drift, and a reader who does not trust this sentence should use it.
+//
+// The shape count did NOT move. `tools/nonce-ledger/mutants.json` is JSON and
+// is read by `readJsonManifest`, the first shape in the list below - it adds a
+// manifest, not a reader. Only the keeper's entry added the fourth shape.//
 //   - `tools/hooked-line/mutants.json` is JSON. Each mutant carries
 //     `edits: [[file, from, to], ...]`, so the target is per EDIT.
 //   - `tools/v4-portal/mutate.mjs` is a script with `const MUTANTS = [...]`.
@@ -164,6 +174,14 @@ const MANIFESTS = [
   // so a reworded guard is reported here in milliseconds instead of by a
   // forge run.
   { file: "tools/blob-extraction/mutants.json", read: readJsonManifest },
+  // 🔴 THE NONCE-LEDGER manifest, added with the prover it drives. It is here
+  // for the reason the blob manifest is: a mutation manifest outside this check
+  // is a set of anchors nothing verifies, and half of these aim at `test/`
+  // rather than `src/`, which is a target that moves more often. Its FORK cases
+  // run only behind a flag and are in no make target, so this is the ONLY thing
+  // in this repository that looks at them at all between one fork run and the
+  // next.
+  { file: "tools/nonce-ledger/mutants.json", read: readJsonManifest },
 ];
 
 /// A JSON manifest. One record per (mutant, edit, anchor).

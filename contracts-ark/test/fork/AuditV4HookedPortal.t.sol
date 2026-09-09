@@ -1230,6 +1230,14 @@ contract AuditHookedPortalMiningTest is AuditBase {
     ///      `_hookInitCode` EXTCODECOPYs it. Measured 24,355 -> 17,594, margin
     ///      221 -> 6,982.
     ///
+    ///      ⚠️ THE 24,355 IS STALE BY DRIFT, NOT WRONG. It is what
+    ///      `ArgusV4HookedPortal` measured at `84467f5`, the base this change was
+    ///      written on. `arc-chain` has since moved the pre-extraction Portal to
+    ///      **24,324 / 252** at `daaa586`, so the live pair is
+    ///      **24,324 -> 17,594, margin 252 -> 6,982** and the saving is 6,730
+    ///      rather than 6,761. Re-measured 2026-09-09: the post-extraction side
+    ///      did not move by one byte across three merges.
+    ///
     ///      🔴 THE ORIGINAL LOWER BOUND WAS 20,000 AND IT WENT RED ON THE
     ///      EXTRACTION. That is this test's own CONTROL working exactly as
     ///      written - "the size probe is not reading the Portal" is the right
@@ -1280,25 +1288,25 @@ contract AuditHookedPortalMiningTest is AuditBase {
         );
 
         // 🔴 AUDIT F-4: REPORT THE MARGIN, NOT JUST THE SCORE. The assertion
-        // above passes by 873 bytes - 6,982 headroom against a 6,109-byte hook -
-        // and prints nothing to say so. That is 21x TIGHTER than any real limit
-        // in this design: the store has 18,466 bytes to EIP-170, the hook's
-        // runtime 19,370, and the Portal's init code 22,872 to EIP-3860. The
+        // above passes by 904 bytes - 6,982 headroom against a 6,078-byte hook -
+        // and prints nothing to say so. That is 20x TIGHTER than any real limit
+        // in this design: the store has 18,497 bytes to EIP-170, the hook's
+        // runtime 19,401, and the Portal's init code 22,903 to EIP-3860. The
         // hook's own history contains a +482-byte step (routing the opening tax
         // to the treasury), so TWO more changes of that size turn this red while
         // every real bound still has ~18 kB of room - and the failure message
         // above, "the blob is back in its runtime", would be false.
         //
         // The margin is therefore PRINTED, and it is printed as a percentage of
-        // the assertion's own bound as well as in bytes, because 873 means
-        // nothing without knowing what it is 873 out of. The assertion itself is
+        // the assertion's own bound as well as in bytes, because 904 means
+        // nothing without knowing what it is 904 out of. The assertion itself is
         // NOT loosened: this is a change to what the test says, not to what it
         // refuses.
         console2.log("margin over the hook  ", headroom - hookCreationCode);
         console2.log("  as % of the hook    ", ((headroom - hookCreationCode) * 100) / hookCreationCode);
         console2.log("store vs EIP-170      ", 24_576 - (hookCreationCode + 1));
         console2.log("portal init vs EIP-3860", 49_152 - type(ArgusV4HookedPortal).creationCode.length);
-        // The hook's RUNTIME margin (24,576 - 5,206 = 19,370) is deliberately not
+        // The hook's RUNTIME margin (24,576 - 5,175 = 19,401) is deliberately not
         // printed here: `type(ArgusV4TaxHook).runtimeCode` does not compile - solc
         // refuses it for a contract with immutable variables - and the two bounds
         // above already carry the point. It is measured by `forge build --sizes`.

@@ -329,8 +329,13 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      A constant initialised from another constant is resolved by the
     ///      compiler, so this is the same byte for byte as the literal it
-    ///      replaces - measured at +0 runtime bytes, which matters because this
-    ///      contract has 450 bytes of EIP-170 margin.
+    ///      replaces - measured at +0 runtime bytes, which MATTERED because this
+    ///      contract was close to the EIP-170 ceiling. ~~450 bytes of margin.~~
+    ///      RE-MEASURED 2026-09-09 on `arc-chain` `90c1273`, after the hook-code
+    ///      extraction: **17,594 runtime, 6,982 of margin**. The 450 described an
+    ///      earlier build; immediately BEFORE the extraction, on `daaa586`, it is
+    ///      24,324 with 252 of margin. THE +0 FINDING STANDS - it is simply no
+    ///      longer the thing standing between this contract and the ceiling.
     int24 public constant DEV_BUY_MAX_TICK_MOVE = ArgusV4DevBuy.DEV_BUY_MAX_TICK_MOVE;
 
     /// @dev Domain separator for the splitter's deterministic salt, so a
@@ -825,7 +830,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // 🔴 THE HOOK'S CREATION CODE LEAVES THIS CONTRACT'S RUNTIME HERE.
         //
         // `type(ArgusV4TaxHook).creationCode` is referenced in this CONSTRUCTOR
-        // and nowhere else, so the 6,109-byte literal lives in the Portal's INIT
+        // and nowhere else, so the 6,078-byte literal lives in the Portal's INIT
         // code and never in its runtime. What the runtime keeps is one address
         // and one length.
         //
@@ -897,16 +902,16 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      🔴 AND THE BINDING LIMIT IS EIP-170 ON THE **STORE**, NOT EIP-170 ON
     ///      THE HOOK. An earlier version of this paragraph said the truncation
     ///      "cannot happen with a hook that has to fit EIP-170 itself" (audit
-    ///      F-6). EIP-170 caps the hook's RUNTIME - 5,206 bytes today - while
-    ///      what this store must HOLD is the hook's CREATION code, 6,109, which
+    ///      F-6). EIP-170 caps the hook's RUNTIME - 5,175 bytes today - while
+    ///      what this store must HOLD is the hook's CREATION code, 6,078, which
     ///      is larger and is not the quantity EIP-170 bounds. The bound that
     ///      actually binds is EIP-170 on the store itself, **24,576**, and this
     ///      constructor never checks it: a store above that fails inside `create`,
     ///      which returns zero and surfaces as {HookStoreDeployFailed} - the same
     ///      error, from the line below, for a different reason. Both bounds are
     ///      far away, and by how much is asserted rather than described in
-    ///      `PortalHookStoreGuards.test_S3`: 6,110 against 24,576 is a factor of
-    ///      4.02, and the assertion is written as a ratio so it moves when the
+    ///      `PortalHookStoreGuards.test_S3`: 6,079 against 24,576 is a factor of
+    ///      4.04, and the assertion is written as a ratio so it moves when the
     ///      margin does.
     ///
     ///      NO OTHER DEPLOYER EXISTS. There is no `ArgusV4HookStore.sol` for
@@ -1794,7 +1799,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      🔴 THE BLOB IS NO LONGER A LITERAL IN THIS FUNCTION AND THE OVERRIDE
     ///      IS UNAFFECTED. This used to read `type(ArgusV4TaxHook).creationCode`
-    ///      inline, which put 6,109 bytes into the Portal's runtime and into the
+    ///      inline, which put 6,078 bytes into the Portal's runtime and into the
     ///      runtime of every contract that inherits it. It now EXTCODECOPYs the
     ///      same bytes out of the store the constructor built and proved. The
     ///      signature, the mutability and the `virtual` are untouched, so the four

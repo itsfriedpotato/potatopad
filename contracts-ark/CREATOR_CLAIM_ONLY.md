@@ -398,9 +398,22 @@ this clone before any edit**, and the brief named two of the three.
 | gate | baseline `84467f5` | this branch | mine? |
 |---|---|---|---|
 | `anchors` | **RED** — 4 of 170 rotted: MN3/MN4/MN6/MN7, all → `ArgusV4HookedPortal.sol` | **identical** | ❌ pre-existing |
-| `census` | **RED** — saw 8 libraries, pin says 7 (`ArgusV4HookFlags` is the eighth) | **still red, same reason** | ❌ pre-existing |
+| `census` | **RED** — saw 8 libraries, pin says 7 (~~`ArgusV4HookFlags` is the eighth~~ — **WRONG NAME, see the note under this table**) | **still red, same reason** | ❌ pre-existing |
 | `keeper` | **RED** — 71/72; `ArgusV4HookedPortal.launches` returns 10 words, `lines.mjs` says 9 | **identical, 71/72, same test** | ❌ pre-existing — **and not named in the brief** |
 | `test` | **GREEN**, 603/603 | **GREEN, 609/609** | ✅ +6, 0 failures |
+
+🔴 **THE `census` ROW NAMED THE WRONG EIGHTH LIBRARY, AND THE CORRECTION IS
+`REMEDIATE_CREATOR_CLAIM_ONLY.md` §7's, NOT THIS FILE'S.** It is repeated here
+because this is the table a reader reaches first and the two disagreed.
+`ArgusV4HookFlags` is declared in `src/ArgusV4TaxHook.sol` and was already
+present at `af9fa26` — the commit that WROTE `--expect-libraries 7` and exited 0
+while counting it — so it was one of the seven all along. The eighth is
+**`ArgusV4Curve`** (`src/libraries/ArgusV4Curve.sol`), added by `e5ab247` to buy
+EIP-170 headroom back off the Portal. Re-verified independently on
+`arc-chain` `90c1273`: the file is absent at `af9fa26` and at `e5ab247^` and
+present at `e5ab247`, and the census lists both libraries side by side today.
+✅ The row's verdict — pre-existing, not this branch's — was and is correct; PR
+#34 has since restated the pin to `8 / 41` and `make census` exits **0**.
 
 🔴 **ONE GATE CHANGE IS MINE AND I COULD NOT APPLY IT.** With the library pin
 corrected so the census runs at all, it now exits 2 on a *second*, new pin:

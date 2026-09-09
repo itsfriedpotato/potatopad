@@ -15,7 +15,15 @@ import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
     test double, and the failure would have looked like their change rather than
     like an accumulated ceiling.
 
-    MEASURED, RATHER THAN GUESSED AT, BY BUILDING EACH SHAPE:
+    ⚠️ EVERY NUMBER IN THE TABLE BELOW IS PRE-EXTRACTION AND IS KEPT FOR ITS
+    ARGUMENT, NOT ITS ARITHMETIC. It was measured while `_hookInitCode` spliced
+    the hook's creation code into the Portal's runtime. That stopped being true
+    at the extraction, so on `arc-chain` `90c1273` the Portal is 17,594 B with
+    6,982 of margin and the two harnesses below it are 17,928 / 6,648 and
+    17,718 / 6,858. THE SPLIT IS STILL RIGHT, and point 2 is why: the shrink
+    passed through to the subclasses 1:1, exactly as that point predicts.
+
+    MEASURED, RATHER THAN GUESSED AT, BY BUILDING EACH SHAPE (PRE-EXTRACTION):
 
       ArgusV4HookedPortal, the parent                23,603 B    973 margin
       a bare subclass adding NOTHING                 23,603 B    973 margin
@@ -43,11 +51,16 @@ import {ArgusV4DevBuy} from "../../src/libraries/ArgusV4DevBuy.sol";
     ⚠️ A MEASURED NEGATIVE, RECORDED SO NOBODY SPENDS AN AFTERNOON ON IT.
     Taking the struct as `Built calldata` instead of `Built memory` is the
     obvious saving and it is not one: 24,305 B, 271 margin, SEVENTEEN BYTES
-    WORSE than `memory`. Do not.
+    WORSE than `memory`. Do not. (Pre-extraction, like the table above; the
+    DIRECTION is the finding and it does not depend on the base.)
 
     NOT ADDRESSED HERE, AND NOT URGENT: `ArcDesyncHarness` at 450 bytes of
-    margin and `ArgusV4HookedDevBuyHarness` at 633. Same slope, further from the
-    edge.
+    margin - RE-MEASURED 2026-09-09 and STILL EXACTLY 24,126 / 450, because it
+    does not descend from `ArgusV4HookedPortal` and the extraction passed it by.
+    ⚠️ ITS NEIGHBOUR DID MOVE, AND WAS ALREADY WRONG BEFORE THIS BRANCH EXISTED:
+    ~~`ArgusV4HookedDevBuyHarness` at 633~~ measures 17,726 / **6,850**, and it
+    measured 6,850 at `daaa586` too - so the 633 was stale by someone else's
+    change, not by this one. Same slope, further from the edge.
 //////////////////////////////////////////////////////////////////////////*/
 
 /// @title ArgusV4HookedPortalCurveHarness
@@ -196,7 +209,13 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
     ///      byte added to the Portal AND to the three harnesses that inherit it.
     ///      Routing the opening tax to the treasury added 482 to the hook, which
     ///      left the Portal at 450 bytes of margin and put THIS contract 235
-    ///      bytes OVER, because it was nearest the ceiling.
+    ///      bytes OVER, because it was nearest the ceiling. ⚠️ THAT WAS THE
+    ///      PRE-EXTRACTION WORLD AND IT IS WHY THIS SHAPE EXISTS, NOT WHERE THE
+    ///      NUMBERS ARE NOW: re-measured 2026-09-09 on `arc-chain` `90c1273`,
+    ///      the Portal is 17,594 / **6,982** and this contract is 17,718 /
+    ///      **6,858**. Nothing here is near the ceiling any more, so the argument
+    ///      for the shape is the ABI-surface one above - which the byte count no
+    ///      longer has to carry.
     ///
     ///      `forge test` DOES NOT ENFORCE EIP-170 - an oversize contract deploys
     ///      happily inside the test EVM - so the whole suite stayed green while
