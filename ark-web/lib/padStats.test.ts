@@ -516,6 +516,10 @@ describe("pricing a burn against the market cap it sits inside", () => {
     priceUsdc6X18: "127150458594292331289",
     boardingBps: null,
     graduated: false,
+    /// Nothing below reads it - these tests are about pricing - and null rather
+    /// than an address because the rest of this fixture is a real launch with
+    /// real figures, so an invented deployer would be the one made-up fact in it.
+    creator: null,
     pool: "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02",
     /// Hookless, so there is no v4 pool id to stand in for the pool above.
     poolId: null,

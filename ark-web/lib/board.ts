@@ -23,6 +23,21 @@ export type BoardEntry = {
   address: Address;
   name: string;
   symbol: string;
+  /// WHO LAUNCHED IT, straight off the launch record this row was already built
+  /// from. See {creatorOf} for why it is free and why it is nullable.
+  ///
+  /// It is here rather than behind its own read for the same reason `pool`,
+  /// `poolId` and `decimals` are: the answer arrived with the record, and the
+  /// alternative - a `launches` read per address on whatever page wants it - is
+  /// a second answer to a question this function has already answered.
+  ///
+  /// Null is "the record's first word was not a usable address", which is a
+  /// decode having drifted rather than a token with no creator. Every launch has
+  /// one; a row that reaches here at all decoded a record; so null should be
+  /// unreachable, and it is a distinct value precisely so that if it ever
+  /// happens the page says "not known" instead of attributing the launch to the
+  /// zero address.
+  creator: Address | null;
   /// 6dp USDC as a decimal string: bigint cannot cross into a client component,
   /// and a market cap in 6dp units passes 2^53 around $9bn, so Number would lose
   /// ordering precision on exactly the rows that sort to the top.
@@ -164,6 +179,42 @@ const stateViewAbi = parseAbi([
 
 const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 
+/// WORD 0 OF A LAUNCH RECORD IS THE CREATOR, IN ALL THREE SHAPES, and this is
+/// the one place that says so.
+///
+/// The legacy, hooked and bonded `launches` returns agree about almost nothing -
+/// ten words against nine, `locker` at index 8 against index 3, `tickBond`
+/// present or absent, and lib/portals.ts spends forty lines on what a positional
+/// decode does when a shape drifts. The single field all three put in the same
+/// slot is this one, which is why the board can carry it without knowing which
+/// line a row came from, and why reading it belongs here rather than inside each
+/// shape's branch where a fourth line would have to remember to add it.
+///
+/// 🔴 IT COSTS NO READ, AND THAT IS THE WHOLE POINT OF IT EXISTING. The
+/// record is already fetched for every launch, in a multicall `readBoardWith`
+/// was already making, and every branch destructured straight past word 0 with a
+/// leading comma. This function is that comma, deleted. Adding an eth_call to
+/// re-learn it would be paid on a board that refreshes itself every 20 seconds
+/// per open tab, for a field the previous phase had already handed us.
+///
+/// NULL RATHER THAN THE ZERO ADDRESS. A Portal answers an all-zero struct for a
+/// token it never launched, so a zero here does not name a creator - it says
+/// "this Portal makes no claim about this token", which cannot be true of a row
+/// that came out of that same Portal's `allTokens`. If it ever is, the decode
+/// has drifted, and the honest report is that the creator is not known. The
+/// alternative is worse than useless: a profile page filtering on it would
+/// attribute every affected launch to 0x0 and print a confident, empty page.
+export function creatorOf(record: readonly unknown[] | null | undefined): Address | null {
+  const word0 = record?.[0];
+  // `isAddress` and not a length check: word 0 of a MIS-DECODED record is
+  // whatever type happened to land there - a bool, a tick - and the hooked
+  // branch below already learned that lesson the expensive way, where an
+  // address-shaped read of a bool threw inside a forEach over the whole board
+  // and rendered an empty site.
+  if (typeof word0 !== "string" || !isAddress(word0)) return null;
+  return word0.toLowerCase() === ZERO_ADDRESS ? null : (word0 as Address);
+}
+
 /// The one call that tells the two lines apart. `splitterImpl()` exists on the
 /// hooked Portal and on neither of the older ones, so it answers "which shape
 /// does this Portal's `launches` speak" without guessing from a decode.
@@ -221,7 +272,38 @@ export type BoardReader = Pick<ReturnType<typeof publicClient>, "multicall" | "r
 /// The cap, across every Portal rather than per Portal. It is a real limit on a
 /// real page, so it is applied where the rows are chosen and the caller states
 /// it.
-const MAX_ROWS = 60;
+///
+/// 🔴 IT IS A CAP ON A LIST, AND IT SILENTLY LOSES THE OLDEST LAUNCHES.
+/// Rows are chosen newest Portal first and newest index first, so row 61 onward
+/// is dropped with nothing said about it - which is fine for a board, where a
+/// visitor is looking at what is happening now, and WRONG for any page that
+/// asks a question about a particular address or a particular token. "What did
+/// this address launch" answered off a 60-row board is not a short answer, it is
+/// a false one, and it gets falser as the pad grows.
+///
+/// So it is exported: a caller that needs the whole set says so through
+/// {BoardLimit}, and the number a board actually uses stays one number in one
+/// place rather than a literal repeated at two call sites that drift.
+export const MAX_ROWS = 60;
+
+/// How many rows to build. One optional field, and it exists for the pages that
+/// are NOT the board.
+export type BoardLimit = {
+  /// The row cap, across every Portal, newest-first. `null` means NO cap.
+  ///
+  /// 🔴 THE DEFAULT STAYS AT {MAX_ROWS} AND MUST NOT BE RAISED TO SUIT A
+  /// SECOND PAGE. The board's cost is not one read per row - the phases are
+  /// grouped by dependency, so the call COUNT does not move - but the payload of
+  /// the last phase is ten reads per row, and the board re-reads itself every 20
+  /// seconds in every open tab. Uncapping the thing that runs three times a
+  /// minute per visitor, to serve a page somebody opens deliberately and once,
+  /// is paying the wrong side.
+  ///
+  /// A profile passes `null` rather than a bigger number. A raised cap is the
+  /// same silent loss moved further out, and it arrives back as a bug report on
+  /// the day the pad crosses whatever the new number was.
+  maxRows?: number | null;
+};
 
 /// Every token any Portal has launched.
 ///
@@ -249,9 +331,14 @@ const MAX_ROWS = 60;
 /// a Portal that fails while another answers, the case this function was
 /// reshaped for, is now reachable from the real list and no longer only from a
 /// test double.
+///
+/// The third parameter is the one knob here that is NOT a test seam - see
+/// {BoardLimit}. `maxRows` defaults to the board's own cap, so every existing
+/// caller reads exactly the board it read before.
 async function readBoardWith(
   pc: BoardReader,
-  portals: readonly Address[] = ARGUS_PORTALS
+  portals: readonly Address[] = ARGUS_PORTALS,
+  {maxRows = MAX_ROWS}: BoardLimit = {}
 ): Promise<Board | null> {
   if (portals.length === 0) return null;
 
@@ -317,7 +404,11 @@ async function readBoardWith(
 
   // Trimmed AFTER the Portals are interleaved in order, so the cap takes the
   // newest Portal's launches first rather than truncating a Portal at a time.
-  const take = wanted.slice(0, MAX_ROWS);
+  //
+  // `null` skips the trim outright rather than passing Infinity to `slice`: the
+  // two behave identically today, and only one of them survives somebody later
+  // reading `maxRows` for anything but this line.
+  const take = maxRows === null ? wanted : wanted.slice(0, maxRows);
 
   // ── FOUR CALLS, NOT 1 + 9N ────────────────────────────────────────────────
   //
@@ -386,6 +477,8 @@ async function readBoardWith(
 
   type Pending = {
     address: Address;
+    /// Word 0 of the launch record, carried through unchanged. See {creatorOf}.
+    creator: Address | null;
     tickStart: number;
     /// NULL on a line with no bonding curve. Not zero: zero is a real tick, and
     /// the boarding percentage below is computed whenever `tickBond` differs
@@ -412,6 +505,11 @@ async function readBoardWith(
   resolved.forEach(({portal, address}, i) => {
     const r = launches[i];
     if (r?.status !== "success") return;
+    // BEFORE the shape branch, because word 0 is the one slot all three launch
+    // shapes agree on and reading it per branch is how a fourth line would come
+    // to be missing it. No read: `r` is the record this row was already built
+    // from. See {creatorOf}.
+    const creator = creatorOf(r.result as readonly unknown[]);
     const isHooked = hookedPortals.has(portal.toLowerCase());
     // Both hooked shapes share words 0-8, so the hooked branch below reads them
     // identically. Word 9 is `tickBond`, and it exists ONLY on the bonded shape.
@@ -425,7 +523,7 @@ async function readBoardWith(
           Address, number, number, boolean, boolean, Address, Address, ...unknown[],
         ];
       pending.push({
-        address, tickStart, tickBond, tokenIsToken0, bonded, pool, processor,
+        address, creator, tickStart, tickBond, tokenIsToken0, bonded, pool, processor,
         poolId: null, buyTaxBps: null, sellTaxBps: null,
       });
       return;
@@ -450,6 +548,7 @@ async function readBoardWith(
       if (!isAddress(hook) || !isAddress(splitter)) return;
       pending.push({
         address,
+        creator,
         tickStart,
         // 🔴 NULL, NOT ZERO, AND THE DIFFERENCE IS VISIBLE ON THE CARD.
         // A zero here is not inert: the percentage below fires whenever
@@ -607,6 +706,7 @@ async function readBoardWith(
 
     return {
       address: p.address,
+      creator: p.creator,
       name,
       symbol,
       decimals: Number(decimals),
@@ -634,7 +734,65 @@ async function readBoardWith(
 /// exactly one Portal has ever been deployed.
 export const readBoard = cache(async (): Promise<Board | null> => readBoardWith(publicClient()));
 
+/// Every launch there is, with NO row cap. The read a PROFILE is built on.
+///
+/// A profile answers "what did this address launch", and answering it off
+/// `readBoard` is answering it off the newest 60 rows - see {MAX_ROWS}. Today
+/// the pad has fewer launches than that and the two return the same thing, which
+/// is exactly why this exists now rather than on the day the difference becomes
+/// visible: on that day the board is still right and the profile has quietly
+/// started omitting people's oldest coins, with nothing on screen to say so.
+///
+/// SEPARATELY CACHED FROM `readBoard`, deliberately. `cache()` keys on the
+/// function, so a request that renders both pays for both - which is correct,
+/// because they are different reads. Folding them into one would mean either the
+/// board pays the profile's cost or the profile inherits the board's cap.
+///
+/// 🔴 IT CATCHES, AND `readBoard` DOES NOT. Only the first phase of
+/// `readBoardWith` is inside a try, so a later phase that rejects throws out of
+/// both. That is unchanged for the board and it is likelier here: the phases do
+/// not multiply with rows but their PAYLOADS do, and an uncapped read is the one
+/// that can hand a node more than it will answer. Rather than change the shared
+/// path's failure semantics - which would alter the board this task must not
+/// touch - the uncapped entry point converts that rejection into the same `null`
+/// the first phase already returns, so a profile page has one thing to render
+/// for "we could not read it" instead of two.
+export const readAllLaunches = cache(async (): Promise<Board | null> => {
+  try {
+    return await readBoardWith(publicClient(), ARGUS_PORTALS, {maxRows: null});
+  } catch {
+    return null;
+  }
+});
+
 export {readBoardWith};
+
+/// The launches one address created, out of a board that has already been read.
+///
+/// PURE, and split from the read for the same reason {launchStage} is: a profile
+/// page, a creator's fee card and anything else asking the same question must
+/// not each write their own address comparison. The one here is
+/// case-insensitive, because a launch record comes back checksummed and a URL
+/// segment does not, and `"0xAb..." === "0xab..."` is false in a way that renders
+/// as "this address has launched nothing".
+///
+/// ORDER IS THE BOARD'S ORDER, preserved rather than re-sorted: newest Portal
+/// first, newest index first within a Portal. The board's own docstring is clear
+/// that this is not a global chronology, and sorting it here would dress it up as
+/// one.
+///
+/// AN EMPTY RESULT MEANS "NONE OF THESE ROWS", WHICH IS NOT "NONE". It is a
+/// filter over rows the caller already holds, so it can only ever be as complete
+/// as what it was handed - which is why {readAllLaunches} exists and why a page
+/// must not feed this the capped board. "We could not read it" is upstream, and
+/// it is the null this module returns rather than an empty array.
+export function launchesBy(entries: readonly BoardEntry[], creator: string): BoardEntry[] {
+  const who = creator.trim().toLowerCase();
+  // A null creator never matches anything, including the zero address, which is
+  // what {creatorOf} normalises an undecodable word 0 to. So a decode drift
+  // yields an empty profile rather than attributing the whole pad to 0x0.
+  return entries.filter((e) => e.creator !== null && e.creator.toLowerCase() === who);
+}
 
 /// Where a launch actually stands on its curve. FOUR STATES, and the third one
 /// is why this function exists.
