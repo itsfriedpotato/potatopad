@@ -1,4 +1,4 @@
-.PHONY: setup build test test-fork fmt clean census prove verify anchors
+.PHONY: setup build test test-fork fmt clean census prove verify verify-full anchors keeper frozen
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
@@ -364,6 +364,42 @@ keeper:
 	node tools/keeper/prove-rpc-fakes.mjs
 	node tools/keeper/prove-guards.mjs
 
+# THE FROZEN-BYTECODE GATE. Builds four worktrees and compares compiled code
+# regions: ten frozen contracts against a pinned baseline, and `ArgusV4TaxHook`
+# against a hard pin on its current intended state. Two positive controls
+# perturb a real function - not a comment - and require the comparison to move.
+#
+# 🔴 THIS TARGET EXISTS BECAUSE THE SCRIPT WAS IN NO TARGET AND WENT RED FOR
+# FOUR COMMITS WITH NOBODY LOOKING. `tools/hooked-splitter/audit-frozen-bytecode.sh`
+# has printed, on failure, "If this moved deliberately, advance the pin above IN
+# THE SAME COMMIT" since it was written. Four deliberate hook changes - e5ab247,
+# 6cb6176, 87138d9, 2419510 - each moved the hook, each advanced the OTHER pin
+# (`test/HookCreationCodePin.t.sol`, which `make test` runs), and none advanced
+# this one. That is not four lapses of attention. `make verify` ran everything
+# those authors ran, this file was in none of it, and the only way to see the
+# failure text was to type the script path by hand. AN UNRUN GATE IS NOT A GATE,
+# AND ITS PIN WILL ALWAYS BE STALE.
+#
+# WHY IT IS NOT IN `verify`, AND THE COST IS THE WHOLE REASON: it does five
+# `forge build`s, four of them in fresh `git worktree`s with their own `out/`.
+# MEASURED ON THIS TREE, warm compilation cache, macOS: `make frozen` 21 s
+# standalone; `make verify` 79 s; `make verify-full` 97 s - so this costs +18 s
+# on top of the loop most days. A COLD CLONE PAYS A FULL BUILD PER WORKTREE and
+# that number is not measured here. `verify` is the target a reviewer runs while a
+# change is being written, and it must stay in the seconds-to-a-minute band or
+# it stops being run - which is how this file got here in the first place.
+#
+# IT IS NOT LISTED UNDER `prove` EITHER, AND THAT IS A DELIBERATE READING OF
+# WHAT `prove` MEANS. `prove` is the tree-MUTATING lane: every entry there edits
+# `src/` transiently and its comment says do not run anything else against the
+# tree while it runs. This script mutates only its own throwaway worktrees and
+# leaves `src/` untouched, so it is safe to run beside anything - it belongs
+# with the read-only gates, not with the mutators. It also renders a verdict
+# about `src/` rather than about an instrument, which is the other half of what
+# separates the two lanes.
+frozen:
+	bash tools/hooked-splitter/audit-frozen-bytecode.sh
+
 # What a reviewer should run. NOTE: this repo has NO CI RUNNER - there is not a
 # single workflow file outside vendored lib/ - so nothing runs this
 # automatically. "It runs in CI" means "it runs here, when someone types it".
@@ -373,7 +409,30 @@ keeper:
 # downstream of it a smaller number that still reads as a pass.
 # `keeper` sits between `census` and `test` because it needs neither forge nor a
 # fork, so it fails in seconds rather than after the suite.
+#
+# ---------------------------------------------------------------------------
+# WHICH TARGET IS WHICH. `verify` IS THE FAST LOOP. `verify-full` IS THE PRE-PR
+# GATE. RUN `verify-full` BEFORE OPENING OR UPDATING A PULL REQUEST.
+# ---------------------------------------------------------------------------
+# `verify`      - the edit loop. Cheap enough to run on every save. Deliberately
+#                 does NOT build worktrees and does NOT need an RPC.
+# `verify-full` - everything `verify` does, plus `frozen`. This is the one whose
+#                 green a reviewer is entitled to read as "no frozen contract
+#                 moved and the hook is the hook we mean". Measured 97 s warm
+#                 against `verify`'s 79 s.
+#
+# NEITHER RUNS FORK TESTS. `test` is `forge test --no-match-path 'test/fork/*'`,
+# so `test/fork/` is outside BOTH targets and needs `make test-fork` and an
+# `ARC_RPC_URL`. Nor do they run `prove` (tree-mutating, minutes) or the
+# `--fork` lanes of the mutant provers. Say "verify-full is green" and mean
+# exactly that; it is not "everything is green".
+#
+# DO NOT RUN `verify-full` UNDER `make -j`. Both halves invoke `forge build`
+# against the same `out/`, and make's default sequential ordering is the only
+# thing keeping them apart.
 verify: anchors census keeper test
+
+verify-full: verify frozen
 
 fmt:
 	forge fmt
