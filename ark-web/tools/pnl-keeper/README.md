@@ -1,0 +1,182 @@
+# pnl-keeper
+
+Walks every Argus launch's swap logs and writes one row per wallet per fill, so a
+profile page can show PnL by reading rows instead of reading the chain.
+
+## Why it is a process
+
+Arc produces about 2 blocks a second and every Arc endpoint caps `eth_getLogs` at
+10,000 blocks, refusing a wider request outright rather than truncating it. One
+day of one token's history is ~171,000 blocks, about 19 requests. A wallet's
+history is that times every launch it has touched.
+
+So PnL cannot be computed inside a page render, and a basis computed over only the
+window a render could afford is not an approximation. It is a false statement: the
+recent window holds the sells and misses the buys, so it prints a loss nobody took.
+This writes the whole ledger out of band and a page reads it.
+
+## Run it
+
+```
+npx tsx tools/pnl-keeper/index.ts                       # every launch, resume from checkpoints
+npx tsx tools/pnl-keeper/index.ts --loop 300            # forever, a pass every 5 minutes
+npx tsx tools/pnl-keeper/index.ts --token 0xABC --windows 2 --dry-run --verbose
+```
+
+| flag | |
+| --- | --- |
+| `--token <addr[,addr]>` | only these launches. Default: every launch on the board |
+| `--from <block>` | start here instead of the checkpoint or the token's deployment. REFUSED when it sits past an existing checkpoint, since that would leave unread blocks inside a span the checkpoint claims to have walked. Use `--reset` |
+| `--to <block>` | stop here instead of the sealed head. For a short probe |
+| `--windows <n>` | at most n windows of 9,000 blocks per token, this run |
+| `--delay <ms>` | pace between requests. Default 60 |
+| `--reset` | ignore the stored checkpoint and re-walk from the floor |
+| `--dry-run` | decode and print, write nothing |
+| `--loop <seconds>` | run forever, sleeping between passes |
+| `--verbose` | print every window |
+
+| environment | |
+| --- | --- |
+| `ARC_RPC_URL` | the endpoint. Defaults to `https://rpc.arc-scan.org` |
+| `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | both set: fills go to Postgres. Run `lib/portfolio/fills.sql` first |
+| `FILL_STORE_DIR` | otherwise the JSON file lives here. Default `.fills` |
+
+With no credentials it writes `.fills/fills.json` and works completely. The store
+reports which driver it used on every run, because a ledger in a file beside a dev
+server and a ledger in Postgres are both "indexed" and only one survives a deploy.
+
+## What a backfill costs
+
+Measured on `rpc.arc-scan.org`, 2026-09-09, head 19,996,000.
+
+Fixed, once per run: 1 `eth_blockNumber`, about 9 multicall round trips for the
+uncapped board read, and about 23 `eth_getCode` for each token the checkpoint does
+not already cover (a bisection for the token's deployment block, so a walk does not
+start 1.2M blocks early at the oldest Portal).
+
+Per 9,000-block window: 1 `eth_getLogs`, plus one `eth_getTransactionByHash` per
+distinct transaction, batched 25 at a time where the endpoint allows batches.
+
+- A quiet window is 1 request.
+- A busy one on a launching token is about 7: measured 323 fills over two windows
+  of $ARCASH for 39 requests including the fixed cost.
+
+Measured runs, 2026-09-09:
+
+| what | blocks | windows | requests | wall clock |
+| --- | --- | --- | --- | --- |
+| $ARCASH, 2 windows from deployment | 18,000 | 2 | 39 | 24s |
+| 24 launches, 4 recent windows each | 36,000 | 96 | 118 | 43s |
+| **$ARCASH, full backfill from deployment** | **871,529** | **97** | **286** | **2m 51s** |
+
+That last one is the whole history of one of the pad's busiest launches: 2,645
+fills across 566 wallets, plus 214 protocol moves dropped. About 1.7 requests a
+second, which is the `--delay 60` pacing rather than a limit of the endpoint.
+
+**The whole pad is an EXTRAPOLATION from that, not a measurement.** Bounded above:
+24 launches, none able to predate the oldest Portal at block 18,817,867, so at most
+131 windows each; the busiest token cost 2.9 requests per window once transaction
+lookups are counted. That is under 7,000 requests and about an hour. It will be
+well under both, because most launches are newer and far quieter - the 4-window
+sweep above found trades in only 6 of the 24. Measure it before quoting it.
+
+The backfill is paid once. After that a `--loop 300` pass reads one window per
+token and costs about 30 requests a pass.
+
+`--delay` is not a performance knob. Arc's endpoints answer 429 under sustained
+load, and this repository has already shipped one feed that went stale in twenty
+minutes because a scan checkpoint pinned itself against a wall of them. A backfill
+is the most sustained load anything here produces, so it paces itself rather than
+discovering the limit.
+
+## What is safe about it
+
+**Killable.** Fills are written before the checkpoint advances, so a kill between
+the two re-walks one window and rewrites rows that upsert onto
+`address:txHash:logIndex`. A kill mid-write leaves the previous store intact: the
+file driver writes to a temporary path and renames over the target. A re-run over
+an indexed window reports `new=0`, which is worth checking after any change here.
+
+**Sealed.** Nothing is written within 32 blocks of head, the same reorg margin
+`lib/priceSeries.ts` and `lib/trades.ts` seal their caches on. A checkpoint over
+blocks that can still be reorganised would leave a fill behind it that no later run
+revisits, and a fill for a trade that never happened is a cost basis that is wrong
+forever.
+
+**Stops rather than skips.** A refused window ends that token's walk for the pass.
+The checkpoint is a contiguous claim - every block up to it has been read - so
+carrying on past a failure would advance it over blocks nobody looked at.
+
+## What it does not index, and how that stays visible
+
+**Transfers.** Only swaps are indexed. A wallet that received tokens by airdrop, by
+a launch allocation, or from another wallet has no acquisition row, so its first
+sale lands in `Basis.unbasedQty` and `basisComplete` goes false. That is the
+designed signal: the ledger says it is short rather than reporting the whole
+proceeds as profit. `TokenCheckpoint.sources` records what was actually walked so a
+page can say transfers are not indexed instead of implying a complete history.
+
+Adding the transfer walk is a follow-up with one trap written down here first: a
+pool to user `Transfer` and the `Swap` log are the same economic event, and
+excluding transfers whose counterparty is the pool is **not** sufficient, because a
+routed swap is pool to router to user and the user's inbound leg names the router.
+Getting it right means following the transfer chain inside the transaction.
+
+**Who traded.** A swap log names a router, never a trader, so the wallet on a row
+is the transaction's `from`: the EOA that submitted it. That is the trader for an
+ordinary person swapping through a router and it is not the trader for an
+aggregator, a relayer, a bundler or a smart-contract wallet, where the row puts one
+party's fill on another party's basis. Every row carries `accountSource` so the
+limit lives in the data. A transaction that will not resolve is counted in
+`TokenCheckpoint.unattributed` and no row is written, because the only fallback
+available is a router and a fill on a router's ledger is not a smaller error than a
+missing one.
+
+**Protocol moves.** A swap sent to the token itself is a tax swap-back or a fee
+crank. The submitter is whoever pressed the button, not somebody who chose to
+trade, so the row is dropped and counted in `TokenCheckpoint.protocolMoves`. Over
+$ARCASH's whole history that was 214 of 2,859 swaps, 7.5%. Writing them would build
+a large phantom cost basis on a keeper's wallet out of tokens it never owned.
+
+## Health
+
+Every run writes `argus_keeper_heartbeat` and every token gets a checkpoint.
+`keeperHealth(heartbeat, checkpoints, now)` in `lib/portfolio/fills.ts` folds them
+into three states and a page must print one of them rather than implying live data:
+
+- **never-ran** - no run has finished, or none wrote a checkpoint. The tier keeper
+  behind Give-to-the-Poor is in exactly this state in production and the feature
+  above it renders as though it works.
+- **stale** - the lowest checkpoint is more than 20,000 blocks behind the recorded
+  safe head, or the last finish is over 30 minutes old. Staleness is measured in
+  blocks as well as time because a keeper looping against a chain it cannot read
+  keeps its timestamp fresh forever while the checkpoints stand still.
+- **current** - `asOfBlock` is the LOWEST checkpoint across the tokens asked about,
+  never the highest: a ledger is only as current as its most neglected token.
+
+`lastRunFinishedAt` is set even when some tokens errored, and the error count sits
+beside it. A run that walked nine of ten launches did run.
+
+## Verified
+
+2026-09-09 against `rpc.arc-scan.org`, both venues.
+
+$ARCASH is the token to probe against and not $ARGUS: it is the one of the four
+launches `lib/trades.ts` was verified on that sorts BELOW the quote asset, so it is
+the only one where an inverted `tokenIsToken0` changes the answer. Read wrong it
+does not throw, it labels every buy a sell and prices the row 1e12 out.
+
+Two windows from its deployment produced 323 fills, buys riding up the curve at
+falling size, and this wallet folds by hand:
+
+```
+0xb6e739616b962d71e237ecfa448981ea1200ad4a  realised $33.93
+  19125118 #17 buy    9,511,123 for $33.66
+  19125538  #5 sell   9,225,789 for $61.66   released 33.66*9225789/9511123 = 32.65, booked 29.01
+  19126914 #18 buy    2,341,468 for $59.40
+  19127022  #6 sell   2,271,224 for $57.15   released 52.23, booked 4.92
+```
+
+A second pass over the same range reported `new=0` and left the checkpoint's fill
+count at 323 rather than 646. A `--from` past that checkpoint was refused with the
+number of blocks it would have left unread.

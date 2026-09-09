@@ -815,8 +815,16 @@ test("/terms and /privacy are served in full, gate or no gate", async (t: TestCo
   assert.ok(terms.length > 2_000, `/terms served only ${terms.length} characters of text`);
 
   const privacy = visible((await get("/privacy")).html);
-  assert.match(privacy, /no sign-up, no login/);
+  assert.match(privacy, /no sign-up, no password/);
   assert.match(privacy, /ark:risk/);
+  // 🔴 THE PAGE MUST NAME WHAT THE APP ACTUALLY SETS. It said "We set no
+  // cookies of our own" while profiles shipped two, which is the kind of
+  // untruth a privacy page exists to not tell. These pin the disclosure to the
+  // cookie names in lib/auth/session.ts and lib/profile/x.ts, so deleting the
+  // paragraph or renaming a cookie without updating the page fails here.
+  assert.match(privacy, /argus_session/);
+  assert.match(privacy, /argus_x_link/);
+  assert.doesNotMatch(privacy, /set no cookies/);
   assert.ok(privacy.length > 1_500, `/privacy served only ${privacy.length} characters of text`);
 });
 

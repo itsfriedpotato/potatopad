@@ -5,6 +5,16 @@ out/
 next-env.d.ts
 .mut/
 
+# The JSON profile store, written when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+# are unset. Real people's names, bios and avatars on a developer's laptop; it is
+# a local database, not source, and it must never be committed.
+.profiles/
+
+# The JSON fill store, written by tools/pnl-keeper when the same two Supabase
+# variables are unset. Every wallet's complete trade history on a developer's
+# laptop, and one launch's full backfill is 2,645 rows. A local index, not source.
+.fills/
+
 # TradingView Charting Library, 26MB of vendored third-party build output.
 # Copied from the sibling not.trade project, which holds the license. Kept out
 # of git for size; it is a vendored artifact, not source.

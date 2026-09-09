@@ -59,10 +59,10 @@ export const AUTH_DOMAIN = "arguspad.io";
 /// user reads before deciding.
 ///
 /// "account action" rather than the reference's "governance action": nothing
-/// here votes on anything. The four actions edit a profile, attach a second
-/// wallet, detach one, and change what is shown publicly. A dialog that says
-/// governance in front of a profile edit teaches the reader that the words in
-/// these dialogs are decorative, and the words in these dialogs are the only
+/// here votes on anything. The actions edit a profile, attach a second wallet,
+/// detach one, change what is shown publicly, and open a session. A dialog that
+/// says governance in front of a profile edit teaches the reader that the words
+/// in these dialogs are decorative, and the words in these dialogs are the only
 /// defence a user has.
 export const AUTH_PRODUCT = "Argus - account action";
 
@@ -70,7 +70,13 @@ export const AUTH_PRODUCT = "Argus - account action";
 /// so adding one here fails the build until `subjectFor` below gains a matching
 /// entry - an action with no subject builder is an action whose signature
 /// covers nothing but its own name.
-export const AUTH_ACTIONS = ["profile", "link-wallet", "unlink-wallet", "visibility"] as const;
+export const AUTH_ACTIONS = [
+  "profile",
+  "link-wallet",
+  "unlink-wallet",
+  "visibility",
+  "session",
+] as const;
 
 export type AuthAction = (typeof AUTH_ACTIONS)[number];
 
@@ -141,6 +147,24 @@ export type VisibilityValues = {
   visible: boolean;
 };
 
+/// Opening a session: one signature that stands in for the next week of them.
+///
+/// ONE FIELD, AND THE ONE FIELD IS NOT AN OVERSIGHT. The other actions bind the
+/// values they are about to persist, because the danger there is a route writing
+/// something other than what was agreed to. A session persists nothing. What is
+/// being agreed to is "I am this wallet, here, now", and the address is the
+/// whole of that claim.
+///
+/// 🔴 THE DURATION IS NOT IN HERE, so the signature does not cover it. The
+/// server picks the TTL, which means raising `SESSION_TTL_MS` in lib/auth/
+/// session.ts retroactively widens what every signature already taken over this
+/// subject authorised. That is not a hole, because the server mints the cookie
+/// either way and could have minted a longer one regardless, but it is the sort
+/// of thing that gets discovered during an incident rather than read here.
+export type SessionValues = {
+  address: string;
+};
+
 /// Which values each action commits to. Adding an action to `AUTH_ACTIONS`
 /// without adding it here is a compile error at `subjectFor`.
 type SubjectValues = {
@@ -148,6 +172,7 @@ type SubjectValues = {
   "link-wallet": WalletLinkValues;
   "unlink-wallet": WalletLinkValues;
   "visibility": VisibilityValues;
+  "session": SessionValues;
 };
 
 const utf8 = new TextEncoder();
@@ -244,6 +269,7 @@ export const subjectFor: {[K in AuthAction]: (values: SubjectValues[K]) => Hex} 
       ["target", v.target],
       ["visible", flag(v.visible)],
     ]),
+  "session": (v) => hashFields("session", [["address", addr(v.address)]]),
 };
 
 /// Everything the signed string is built from.

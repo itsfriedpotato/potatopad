@@ -119,8 +119,14 @@
   --bone-rgb:    43 43 49;
   --cream-rgb:   22 22 26;
   --muted-rgb:   82 82 90;
-  /* Same job on the light theme, one rung the other way. */
-  --hint-rgb:    134 134 142;
+  /* Same job on the light theme, one rung the other way. 134 134 142 measured
+     3.32:1 on the input ground, against 4.60 for the SAME token in dark, so the
+     two themes were a rung and a half apart for one role. A placeholder sits
+     below the body floor on purpose (see the dark block), but not below the
+     text floor outright: 3.32 is the range where a hint stops being readable
+     rather than merely quiet. 110 110 117 is 4.65 on the same ground, which
+     lands light on dark's rung. */
+  --hint-rgb:    110 110 117;
   /* PULLED APART BY LUMINANCE, and this one is not a surface decision - it is
      the same defect dark had and it wants fixing whatever the rest of the theme
      does.

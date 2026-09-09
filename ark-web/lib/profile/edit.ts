@@ -1,0 +1,477 @@
+/**
+ * WHAT AN EDIT IS ALLOWED TO DO, DECIDED WITH NO STORE AND NO CHAIN.
+ *
+ * Same discipline as lib/profile/name.ts next door, and for the same reason: the
+ * browser form and the POST route both import these functions, so a save the
+ * form shows as fine is a save the route accepts. The two only stay in step
+ * while the rules live in one file that neither of them can reach a runtime
+ * from. Nothing here opens a socket, reads a file or touches `process.env`
+ * except through a record the caller passes in.
+ *
+ * 🔴 THE FUNCTIONS THAT BUILD A SIGNING SUBJECT ARE THE POINT OF THIS FILE.
+ * `profileSubjectValues` and `visibilitySubjectValues` are the only two places
+ * that turn a form into the values `subjectFor` hashes. The browser calls them
+ * to decide what to sign; the route calls them to decide what it is about to
+ * write. One byte of disagreement between those two calls is a signature that
+ * verifies against nothing, and the user reads that as "your wallet is wrong".
+ * So there is one function per action and both ends call it. See
+ * lib/auth/message.ts, which explains what the hash buys.
+ *
+ * WHAT IS NOT HERE. Username shape, length, the hyphen rule and the cooldown
+ * arithmetic are all in ./name.ts and are imported rather than restated. This
+ * file composes them against a row and answers "may this edit be written".
+ */
+import type {ProfileValues, VisibilityValues} from "../auth/message";
+import {
+  bioError,
+  cooldownRemainingMs,
+  formatCooldown,
+  normalizeUsername,
+  usernameError,
+} from "./name";
+
+/// One profile, exactly as a row is stored.
+///
+/// Snake_case because these are column names and this type is what both drivers
+/// in ./store.ts read and write. Renaming a field here without renaming the
+/// column is a driver that silently writes nulls.
+///
+/// 🔴 WHICH FIELDS A SIGNATURE COVERS, because the answer is not "all of them"
+/// and the difference is the whole security of the write path:
+///
+///   username, bio, avatar_url    the `profile` action. See {profileSubjectValues}
+///   is_private                   the `visibility` action, separately signed
+///   username_set_at, created_at,
+///   updated_at                   THE SERVER'S OWN CLOCK. Never off a request
+///                                body, so there is nothing for a signature to
+///                                cover and nothing a caller can forge.
+///   x_handle, x_verified,
+///   x_followers                  NOT WRITABLE BY ANY PATH TODAY. There is no X
+///                                app, so nothing sets them and they stay null
+///                                and false. When X connect lands it brings its
+///                                own verified write; until then a route that
+///                                accepted a typed handle would be publishing a
+///                                claim nobody checked.
+export type ProfileRow = {
+  /// Primary key, LOWERCASE. Every read and every comparison normalises, so a
+  /// checksummed address and a lowercase one are one profile.
+  address: string;
+  /// The claimed name, or null when the wallet has never claimed one and the
+  /// derived name from `deriveUsername` still stands.
+  username: string | null;
+  /// When the username last CHANGED, ISO 8601 with a zone. Read the trap in
+  /// `cooldownRemainingMs`: a zone-less timestamp parses as local time and the
+  /// cooldown then differs between two machines reading one row.
+  username_set_at: string | null;
+  bio: string | null;
+  /// `ipfs://<cid>` or null. Never a gateway URL: see {avatarUrlError}.
+  avatar_url: string | null;
+  x_handle: string | null;
+  x_verified: boolean;
+  /// Null rather than 0. Nobody has connected X, so the follower count is not
+  /// known, and 0 is a number we would be making up.
+  x_followers: number | null;
+  is_private: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+/// The three fields one `profile` signature covers, as they arrive from a form.
+///
+/// ALL THREE ARE REQUIRED, and that is a deliberate refusal to be helpful. If a
+/// body could omit `bio`, the route would have to hash the bio it is about to
+/// write, which is the STORED bio, which the browser did not have when it built
+/// the message. The signature would then never match and the failure would read
+/// as a wallet fault. So the client always sends all three and an empty string
+/// means clear, not omit.
+export type ProfileEdit = {
+  username: string;
+  bio: string;
+  /// `ipfs://<cid>`, or "" to drop back to the assigned face.
+  avatarUrl: string;
+};
+
+/// Which field a refusal is about, so the form can put the message under the
+/// input the user has to fix rather than at the bottom of the panel.
+export type EditRefusal = {field: "username" | "bio" | "avatar"; message: string};
+
+/// A bare IPFS CID: base58 v0 or base32 v1. The same shape `app/api/description`
+/// admits, because both are guarding the same class of input.
+const CID = /^[A-Za-z0-9]{46,62}$/;
+
+/**
+ * Validate an avatar URI. Returns an error string, or null when valid.
+ *
+ * 🔴 `ipfs://<cid>` ONLY, AND AN EMPTY STRING. A gateway URL is refused even
+ * though it would render: a gateway is an operator, and storing
+ * `https://gateway.pinata.cloud/...` on a profile freezes one company into a
+ * row that outlives the reason we picked them. `app/api/upload` hands back the
+ * bare form for exactly this reason and this is the only value it produces, so
+ * anything else arriving here came from somewhere other than our own upload.
+ *
+ * An arbitrary https URL is worse than merely wrong. It is an outbound request
+ * from every visitor's browser to a host the profile's owner chose, which hands
+ * that host every reader's IP address on a page the reader thought was ours.
+ */
+export function avatarUrlError(uri: string): string | null {
+  const raw = (uri ?? "").trim();
+  if (raw === "") return null; // cleared: the assigned face takes over
+  if (!raw.startsWith("ipfs://")) return "Upload an image, or use the default.";
+  const cid = raw.slice("ipfs://".length).replace(/^ipfs\//, "");
+  if (!CID.test(cid)) return "That image reference is not a CID.";
+  return null;
+}
+
+/// Canonical bio: trimmed, and nothing else.
+///
+/// Both ends call this before hashing, so trailing whitespace a user did not
+/// mean to type cannot be the reason their signature does not verify. It is
+/// deliberately NOT a strip of newlines: a bio may contain them, `hashFields`
+/// length-prefixes every value, and a bio is not on a line of the signed
+/// message. See the field-split collision in lib/auth/message.ts.
+export function normalizeBio(bio: string): string {
+  return (bio ?? "").trim();
+}
+
+/// Canonical avatar URI. Trim only; the shape is checked by {avatarUrlError}.
+export function normalizeAvatarUrl(uri: string): string {
+  return (uri ?? "").trim();
+}
+
+/**
+ * The values a `profile` signature commits to, from a form.
+ *
+ * CALLED BY BOTH ENDS. The browser calls it to build the subject it signs; the
+ * route calls it on the values it is about to write. Normalisation therefore
+ * has to be idempotent, and it is: trimming a trimmed string and lowercasing a
+ * lowercase one change nothing, so a client that sends already-normalised
+ * values and a server that normalises again produce the same bytes.
+ *
+ * The address is lowercased inside `subjectFor` too, so its case here is free.
+ */
+export function profileSubjectValues(address: string, edit: ProfileEdit): ProfileValues {
+  return {
+    address,
+    displayName: normalizeUsername(edit.username),
+    bio: normalizeBio(edit.bio),
+    avatarUrl: normalizeAvatarUrl(edit.avatarUrl),
+  };
+}
+
+/// The column the visibility action names, spelled exactly as the row spells it.
+///
+/// `VisibilityValues.target` is documented as the store's own name for the thing
+/// being hidden, so it is the column and not a friendlier synonym. A rename of
+/// the column is a rename of this constant on the same day, and old signatures
+/// stop verifying, which is correct: they committed to a field that no longer
+/// exists.
+export const VISIBILITY_TARGET = "is_private";
+
+/**
+ * The values a `visibility` signature commits to.
+ *
+ * 🔴 THE FLAG IS INVERTED AGAINST THE COLUMN AND THAT IS ON PURPOSE. The signed
+ * field is `visible`, which reads as "shown publicly", and the stored column is
+ * `is_private`, which reads as the opposite. Both spellings are right in their
+ * own file and the inversion has to happen exactly once. It happens here,
+ * called by both ends, so there is no second place for it to happen again and
+ * cancel itself out.
+ */
+export function visibilitySubjectValues(address: string, isPrivate: boolean): VisibilityValues {
+  return {address, target: VISIBILITY_TARGET, visible: !isPrivate};
+}
+
+/**
+ * HOW MANY NUMBERED VARIANTS ARE CHECKED BEFORE A NAME IS SUGGESTED.
+ *
+ * `firstFreeUsername` takes a set or a predicate, and a predicate has to be
+ * SYNCHRONOUS, which a store lookup is not. So the caller pre-fetches a handful
+ * of candidates in one query and hands the taken ones over as a set. Ten,
+ * because a derived name is drawn from 1,232 pairs and a tenth collision on one
+ * pair is not a thing that happens on a pad this size.
+ *
+ * WHAT HAPPENS IF IT DOES. `firstFreeUsername` would answer with an eleventh
+ * variant this list never asked about, the form would suggest a name somebody
+ * holds, and the save would be refused with "That name is taken." That is a
+ * visible failure the user can act on, which is why the depth is allowed to be
+ * small rather than exhaustive.
+ */
+export const SUGGEST_DEPTH = 10;
+
+/// The names to ask a store about before suggesting one.
+///
+/// 🔴 MIRRORS `firstFreeUsername`'s NUMBERING and has no way to enforce that it
+/// still does, so ./edit.test.ts pins the two together: a change to the suffix
+/// scheme over there fails a test over here rather than quietly narrowing the
+/// suggestion to a name that is taken.
+export function suggestionCandidates(base: string): string[] {
+  const b = normalizeUsername(base);
+  const out = [b];
+  for (let n = 2; n <= SUGGEST_DEPTH; n++) out.push(`${b}${n}`);
+  return out;
+}
+
+/// What an edit is judged against: the row as it stands, who else holds the
+/// name, and the clock.
+export type EditContext = {
+  /// The profile being written, or null when this wallet has no row yet.
+  current: ProfileRow | null;
+  /// The address that already holds the requested username, LOWERCASE, or null
+  /// when nobody does. Passing the editor's OWN address here is the normal case
+  /// for a save that does not change the name, and it must not be refused.
+  takenBy: string | null;
+  nowMs: number;
+};
+
+/**
+ * May this edit be written? Returns the refusal, or null when it may.
+ *
+ * ORDER IS THE MESSAGE. Shape before uniqueness before cooldown: telling
+ * somebody their name is taken when they typed two characters answers a
+ * question they did not ask, and telling them to wait seven hours for a name
+ * that was never going to be accepted is worse.
+ *
+ * 🔴 THE COOLDOWN ONLY APPLIES TO A CHANGE. Saving a new bio under the same
+ * username is not a rename and must not restart the clock or be refused by it,
+ * or a wallet that claimed a name would be locked out of editing anything else
+ * for a day.
+ *
+ * PURE. The caller does the two reads this needs (the row, and whoever holds
+ * the name) and passes the answers in, so every rule below is testable with no
+ * store.
+ */
+export function editError(address: string, edit: ProfileEdit, ctx: EditContext): EditRefusal | null {
+  const wanted = normalizeUsername(edit.username);
+  const me = (address ?? "").toLowerCase();
+
+  // 🔴 READ OFF THE ROW THE SERVER JUST READ, AND GATED ON `x_verified`. This
+  // is what lets somebody claim their own X handle as their Argus name, which
+  // is the entire reason the handle is verified in the first place. Both halves
+  // matter: `ctx.current` is the store's answer rather than the caller's, and
+  // an unverified `x_handle` is a claim rather than a proof. Passing anything
+  // off the request body here would hand the reserved namespace to anyone who
+  // can type JSON.
+  const proved = ctx.current?.x_verified ? ctx.current.x_handle : null;
+
+  const shape = usernameError(wanted, proved);
+  if (shape !== null) return {field: "username", message: shape};
+
+  if (ctx.takenBy !== null && ctx.takenBy.toLowerCase() !== me) {
+    return {field: "username", message: "That name is taken."};
+  }
+
+  const held = normalizeUsername(ctx.current?.username ?? "");
+  if (held !== "" && wanted !== held) {
+    const left = cooldownRemainingMs(ctx.current?.username_set_at, ctx.nowMs);
+    if (left > 0) {
+      return {field: "username", message: `Name changed recently. ${formatCooldown(left)} to go.`};
+    }
+  }
+
+  const bio = bioError(normalizeBio(edit.bio));
+  if (bio !== null) return {field: "bio", message: bio};
+
+  const avatar = avatarUrlError(edit.avatarUrl);
+  if (avatar !== null) return {field: "avatar", message: avatar};
+
+  return null;
+}
+
+/**
+ * The row to write, from the row that was there.
+ *
+ * `nowIso` is a parameter rather than a read, so the route stamps request time,
+ * a test stamps whatever it likes, and this stays pure.
+ *
+ * EMPTY MEANS NULL for the three optional fields. A row carrying `""` and a row
+ * carrying `null` render the same and compare differently, and two spellings of
+ * "not set" is how a uniqueness check starts matching everybody who cleared
+ * their name. There is one spelling.
+ *
+ * The X columns are CARRIED, never rewritten. They are not part of any
+ * signature and no edit path sets them, so an edit that touched them would be
+ * writing a value nobody signed for.
+ */
+export function applyEdit(
+  address: string,
+  edit: ProfileEdit,
+  current: ProfileRow | null,
+  nowIso: string,
+): ProfileRow {
+  const username = normalizeUsername(edit.username) || null;
+  const held = normalizeUsername(current?.username ?? "") || null;
+
+  return {
+    address: (address ?? "").toLowerCase(),
+    username,
+    // Only a real change moves the stamp. See the cooldown note in editError.
+    username_set_at: username === held ? (current?.username_set_at ?? null) : nowIso,
+    bio: normalizeBio(edit.bio) || null,
+    avatar_url: normalizeAvatarUrl(edit.avatarUrl) || null,
+    x_handle: current?.x_handle ?? null,
+    x_verified: current?.x_verified ?? false,
+    x_followers: current?.x_followers ?? null,
+    is_private: current?.is_private ?? false,
+    created_at: current?.created_at ?? nowIso,
+    updated_at: nowIso,
+  };
+}
+
+/// The row to write when only the private toggle moved. Everything else is
+/// carried, because a visibility signature covers the flag and nothing else.
+export function applyVisibility(
+  address: string,
+  isPrivate: boolean,
+  current: ProfileRow | null,
+  nowIso: string,
+): ProfileRow {
+  const base = current ?? {
+    address: (address ?? "").toLowerCase(),
+    username: null,
+    username_set_at: null,
+    bio: null,
+    avatar_url: null,
+    x_handle: null,
+    x_verified: false,
+    x_followers: null,
+    is_private: false,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  return {...base, address: base.address.toLowerCase(), is_private: isPrivate, updated_at: nowIso};
+}
+
+/// What a page may draw of one profile.
+///
+/// `username` and `avatar_url` are null when the profile has not set them, and
+/// the CALLER resolves the fallbacks: `deriveUsername` for the name and
+/// `avatarSrc` for the face. They are not resolved here because this file has
+/// no gateway and no avatar table, and inventing either would be this module
+/// claiming to know something it does not.
+export type ProfileView = {
+  username: string | null;
+  avatar_url: string | null;
+  bio: string;
+  isPrivate: boolean;
+  /// Whether the launches section may be drawn. Never a claim that the wallet
+  /// launched nothing: a hidden section renders as hidden, not as empty.
+  showLaunches: boolean;
+  /// Whether the holdings section may be drawn. Same discipline, and a SECOND
+  /// flag rather than a second reading of the one above: they move together
+  /// today and one of them will move on its own - launches are a public event
+  /// the board already lists, holdings are somebody's money - and a single flag
+  /// doing two jobs is what makes that change unsafe.
+  showPositions: boolean;
+  /// The linked X handle, and NULL UNLESS IT IS VERIFIED.
+  ///
+  /// 🔴 A HANDLE IS A CLAIM ABOUT SOMEBODY ELSE'S ACCOUNT. Shown without the
+  /// verified flag it is impersonation with our styling on it: anybody could
+  /// type a founder's handle into their own profile and wear it. The OAuth
+  /// callback is the only writer and it sets both, so an unverified handle
+  /// should not exist; this makes that a property of the read rather than a
+  /// promise about the write.
+  ///
+  /// PUBLIC EVEN WHEN THE PROFILE IS PRIVATE, per the owner: private hides the
+  /// aggregation, not the identity, and a name and a face people can recognise
+  /// is what makes a private profile a profile rather than a 404.
+  x_handle: string | null;
+  /// Followers as of the moment the handle was connected. Null when unknown, and
+  /// never 0 for unknown: nobody's follower count is a number we invent.
+  x_followers: number | null;
+};
+
+/**
+ * 🔴 WHAT PRIVATE HIDES, AND WHAT IT CANNOT HIDE.
+ *
+ * A private profile keeps its NAME and its FACE. Those are how a link to it is
+ * recognisable at all, and a page that hid them would be a 404 wearing a
+ * profile. What it hides is the launch list and the holdings.
+ *
+ * 🔴 THERE IS NO VIEWER PARAMETER, AND THAT IS THE HONEST SHAPE RATHER THAN A
+ * MISSING FEATURE. The profile page is server rendered and there is no session,
+ * so the server cannot tell the owner from a stranger; the only thing that knows
+ * an address is the browser's own wallet. So a private profile hides its
+ * launches from EVERYONE, its owner included, and the owner turns the flag off
+ * to see them again. The tempting alternative is to render the rows and reveal
+ * them client side once the wallet matches, and that hides nothing at all: the
+ * list would be sitting in the HTML of every visitor who looked.
+ *
+ * And it hides them ON THIS SITE ONLY. Every launch is a public event on a
+ * public chain and every balance is a public read, so anyone with an explorer
+ * can rebuild both in a minute. What the toggle withholds is the AGGREGATION -
+ * one page that gathers a wallet's launches and holdings into a portrait - and
+ * the UI must say that rather than implying the data left the world.
+ */
+export function visibleTo(row: ProfileRow | null): ProfileView {
+  const isPrivate = row?.is_private ?? false;
+  return {
+    username: row?.username ?? null,
+    avatar_url: row?.avatar_url ?? null,
+    bio: row?.bio ?? "",
+    isPrivate,
+    showLaunches: !isPrivate,
+    showPositions: !isPrivate,
+    x_handle: row?.x_verified ? (row.x_handle ?? null) : null,
+    x_followers: row?.x_verified ? (row.x_followers ?? null) : null,
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * Which backend the process is talking to
+ * ------------------------------------------------------------------ */
+
+export type DriverName = "supabase" | "file";
+
+/// The backend, and everything needed to reach it.
+///
+/// `note` is a WARNING THAT SURVIVES TO THE UI. A half-configured Supabase
+/// (a URL and no key) would otherwise fall silently back to a JSON file, which
+/// works perfectly in dev and loses every profile on the next deploy, and
+/// nothing on screen would have said a word.
+export type DriverChoice =
+  | {driver: "supabase"; url: string; key: string; note: string | null}
+  | {driver: "file"; dir: string; note: string | null};
+
+/// Where the JSON backend writes when nothing says otherwise. Relative to the
+/// process working directory, which for `next dev` and `next start` is this app.
+export const DEFAULT_PROFILE_DIR = ".profiles";
+
+/**
+ * Pick a backend from an environment.
+ *
+ * Supabase when BOTH variables are set, a JSON file otherwise, and a note when
+ * exactly one of them is set. Pure over a record so the choice can be tested
+ * without setting anything on the process.
+ *
+ * The key is the SERVICE ROLE key and it never leaves the server: it defeats
+ * row-level security by design, which is what lets one route hold the whole
+ * profile table. A route that echoed it, or a `NEXT_PUBLIC_` spelling of it,
+ * hands every reader write access to every profile.
+ */
+export function chooseDriver(env: Record<string, string | undefined>): DriverChoice {
+  const url = (env.SUPABASE_URL ?? "").trim();
+  const key = (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
+  const dir = (env.PROFILE_STORE_DIR ?? "").trim() || DEFAULT_PROFILE_DIR;
+
+  if (url && key) return {driver: "supabase", url: url.replace(/\/+$/, ""), key, note: null};
+  if (url) {
+    return {driver: "file", dir, note: "SUPABASE_URL is set but SUPABASE_SERVICE_ROLE_KEY is not."};
+  }
+  if (key) {
+    return {driver: "file", dir, note: "SUPABASE_SERVICE_ROLE_KEY is set but SUPABASE_URL is not."};
+  }
+  return {driver: "file", dir, note: null};
+}
+
+/// The one line the edit panel prints about durability.
+///
+/// It exists because "saved" is not one fact. A save into Supabase is a save; a
+/// save into a JSON file beside the dev server is a save until somebody deletes
+/// a folder, and telling a user those are the same thing is the lie this
+/// codebase keeps refusing to tell.
+export function driverNote(choice: DriverChoice): string {
+  if (choice.note) return `${choice.note} Saving to a local file instead.`;
+  return choice.driver === "supabase"
+    ? "Saved to the profile database."
+    : "Saved to a local file. Not persisted across deploys.";
+}

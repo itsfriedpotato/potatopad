@@ -1,0 +1,717 @@
+/**
+ * THE PnL INDEXER. Walks every launch's swap logs and writes one wallet's fills.
+ *
+ * WHY THIS IS A PROCESS AND NOT A FUNCTION A PAGE CALLS. Arc produces about 2
+ * blocks a second and every Arc endpoint caps `eth_getLogs` at 10,000 blocks and
+ * refuses a wider request outright rather than truncating it. One day of one
+ * token's history is therefore ~171,000 blocks, about 19 requests, and a
+ * WALLET's history is that times every launch it has ever touched. On-demand PnL
+ * at request time is not slow on this chain, it is impossible. And a basis
+ * computed over only the window a request could afford is not an approximation:
+ * it is a false statement, and it would print somebody a loss they did not take.
+ *
+ * 🔴 IT REPORTS ITS OWN HEALTH, AND THAT IS A REQUIREMENT RATHER THAN A NICETY.
+ * The fee keeper on this project runs dry silently, and the tier keeper behind
+ * Give-to-the-Poor has never run at all - nonce 0, zero TierSet - while the mode
+ * it feeds kept rendering as a working feature. So every run writes a heartbeat
+ * and every token gets a checkpoint, and `keeperHealth` in lib/portfolio/fills.ts
+ * folds them into three sentences: never ran, stale, current. A page says "PnL as
+ * of <time>" from that. Nothing here is allowed to look alive while doing
+ * nothing.
+ *
+ * 🔴 IT NEVER WRITES PAST THE SEALED HEAD. A checkpoint over blocks that can
+ * still be reorganised leaves a fill behind it that no later run revisits, and a
+ * fill for a trade that never happened is a cost basis that is wrong forever. The
+ * top of the walk is head minus {SEAL_BLOCKS}, the same margin lib/priceSeries.ts
+ * and lib/trades.ts seal their caches on.
+ *
+ * SAFE TO KILL. Fills are written BEFORE the checkpoint advances, so a kill
+ * between the two re-walks one window and rewrites rows that upsert onto
+ * `fillKey`. A kill mid-write leaves the previous store intact: the file driver
+ * writes to a temporary path and renames over the target.
+ *
+ * Run it with `npx tsx tools/pnl-keeper/index.ts`. See ./README.md.
+ */
+import type {Address, Hex} from "viem";
+
+import {ARGUS_PORTALS, PORTAL_DEPLOY_BLOCKS} from "@/lib/arc";
+import {readBoardWith, type BoardEntry} from "@/lib/board";
+import {rpcUrl} from "@/lib/rpc";
+import {publicClient} from "@/lib/swap";
+import {
+  PAGE_BLOCKS,
+  attachAccounts,
+  decodeTradePage,
+  readBatchAnswers,
+  tradeLogFilter,
+  type Trade,
+  type TradeLog,
+  type TradeVenue,
+  type TxParties,
+} from "@/lib/trades";
+import {
+  fillStore,
+  fillStoreFor,
+  chooseFillDriver,
+  type Fill,
+  type FillSource,
+  type FillStore,
+  type KeeperHeartbeat,
+  type TokenCheckpoint,
+} from "@/lib/portfolio/fills";
+
+/// Blocks behind head that are not indexed at all.
+///
+/// 32, matching `REORG_MARGIN` in lib/priceSeries.ts and lib/trades.ts. Those
+/// two use it to decide when a CACHE entry is immutable; here it decides what is
+/// written at all, which is the stricter reading and the right one for a store
+/// nothing re-reads. Writing then correcting is not an option: the checkpoint
+/// would already have moved past the row.
+const SEAL_BLOCKS = 32n;
+
+/// Transactions per JSON-RPC batch. Twenty-five, matching lib/trades.ts: fifty
+/// is the cap our own /api/rpc proxy enforces and this leaves room, so one
+/// refusal does not cost the whole window.
+const TX_BATCH = 25;
+
+const RPC_TRIES = 4;
+const RPC_TIMEOUT_MS = 20_000;
+
+/// Milliseconds between requests.
+///
+/// NOT A PERFORMANCE KNOB. Arc's endpoints answer 429 under sustained load, and
+/// this repository has already shipped one feed that went stale in twenty
+/// minutes because a scan checkpoint pinned itself against a wall of them. A
+/// backfill is the most sustained load anything here produces, so it paces
+/// itself by default rather than discovering the limit.
+const DEFAULT_DELAY_MS = 60;
+
+const hex = (b: bigint) => "0x" + b.toString(16);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/* --------------------------------- args ---------------------------------- */
+
+type Args = {
+  tokens: string[];
+  from: bigint | null;
+  to: bigint | null;
+  windows: number | null;
+  delayMs: number;
+  dryRun: boolean;
+  reset: boolean;
+  loopSeconds: number | null;
+  verbose: boolean;
+};
+
+function parseArgs(argv: readonly string[]): Args {
+  const a: Args = {
+    tokens: [],
+    from: null,
+    to: null,
+    windows: null,
+    delayMs: DEFAULT_DELAY_MS,
+    dryRun: false,
+    reset: false,
+    loopSeconds: null,
+    verbose: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const v = argv[i + 1];
+    if (k === "--token") (a.tokens.push(...(v ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)), i++);
+    else if (k === "--from") (a.from = BigInt(v ?? "0"), i++);
+    else if (k === "--to") (a.to = BigInt(v ?? "0"), i++);
+    else if (k === "--windows") (a.windows = Math.max(1, Number(v ?? "1")), i++);
+    else if (k === "--delay") (a.delayMs = Math.max(0, Number(v ?? "0")), i++);
+    else if (k === "--loop") (a.loopSeconds = Math.max(5, Number(v ?? "60")), i++);
+    else if (k === "--dry-run") a.dryRun = true;
+    else if (k === "--reset") a.reset = true;
+    else if (k === "--verbose") a.verbose = true;
+    else if (k === "--help" || k === "-h") {
+      console.log(USAGE);
+      process.exit(0);
+    }
+  }
+  return a;
+}
+
+const USAGE = `
+pnl-keeper - walks Argus launch swap logs and writes wallet fills.
+
+  npx tsx tools/pnl-keeper/index.ts [options]
+
+  --token <addr[,addr]>  Only these launches. Default: every launch on the board.
+  --from <block>         Start here instead of the checkpoint or the deployment.
+  --to <block>           Stop here instead of the sealed head. For a short probe.
+  --windows <n>          At most n windows of 9,000 blocks per token, this run.
+  --delay <ms>           Pace between requests. Default 60.
+  --reset                Ignore the stored checkpoint and re-walk from the floor.
+  --dry-run              Decode and print. Write nothing.
+  --loop <seconds>       Run forever, sleeping between passes.
+  --verbose              Print every window.
+
+Environment:
+  ARC_RPC_URL                 The endpoint. Defaults to https://rpc.arc-scan.org.
+  SUPABASE_URL                Both set: fills go to Postgres. See lib/portfolio/fills.sql.
+  SUPABASE_SERVICE_ROLE_KEY
+  FILL_STORE_DIR              Otherwise the JSON file lives here. Default .fills
+`.trim();
+
+/* ------------------------------- transport ------------------------------- */
+
+let requests = 0;
+
+async function rpc<T>(method: string, params: unknown[], delayMs: number): Promise<T> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < RPC_TRIES; attempt++) {
+    // Paced BEFORE the call rather than after, so a retry after a 429 waits
+    // longer than the ordinary gap instead of hammering the endpoint that just
+    // refused. Linear rather than exponential: the measured failure here is
+    // rate limiting, which clears in the ordinary way, not an outage.
+    if (attempt > 0 || delayMs > 0) await sleep(delayMs * (attempt + 1));
+    requests++;
+    try {
+      const res = await fetch(rpcUrl(), {
+        method: "POST",
+        headers: {"content-type": "application/json"},
+        body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params}),
+        cache: "no-store",
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+      });
+      const text = await res.text();
+      // An Arc endpoint under load answers with an HTML error page, and
+      // JSON.parse reports that as a syntax error at a character offset, which
+      // is the least useful description of an outage available.
+      if (!res.ok || text.trimStart().startsWith("<")) throw new Error(`${method}: HTTP ${res.status}`);
+      const j = JSON.parse(text) as {result?: T; error?: {message?: string}};
+      if (j.error) throw new Error(`${method}: ${j.error.message ?? "rpc error"}`);
+      if (j.result === undefined) throw new Error(`${method}: no result`);
+      return j.result;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(`${method}: Arc RPC unavailable`);
+}
+
+/// One JSON-RPC batch, ids assigned 1..n in request order.
+///
+/// 🔴 RESULTS ARE MATCHED BY `id` AND NEVER BY POSITION, and `readBatchAnswers`
+/// in lib/trades.ts is what does it. JSON-RPC does not promise a batch comes back
+/// in request order, and the failure if it does not is that every fill is written
+/// under SOMEBODY ELSE'S wallet. Infura's own batch refusal proves position is
+/// unsafe: it answers `id: 0` on every entry, an id nothing was sent under. That
+/// function also owns the refusal detection, which is measured against both Arc
+/// endpoints and was wrong for a while in a way a self-written test confirmed.
+async function rpcBatch(
+  calls: readonly {method: string; params: unknown[]}[],
+  delayMs: number,
+): Promise<Map<number, unknown> | null> {
+  const body = calls.map((c, i) => ({jsonrpc: "2.0", id: i + 1, ...c}));
+  if (delayMs > 0) await sleep(delayMs);
+  requests++;
+  try {
+    const res = await fetch(rpcUrl(), {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    });
+    const text = await res.text();
+    if (!res.ok || text.trimStart().startsWith("<")) return null;
+    return readBatchAnswers(text);
+  } catch {
+    return null;
+  }
+}
+
+type RawTx = {from?: string; to?: string | null};
+
+const isAddress = (v: unknown): v is Address => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
+
+/// A mined transaction's `from` and `to` never change, so this cache needs no
+/// TTL and is kept for the life of the process. It matters most on a backfill:
+/// several logs share a transaction routinely, and a re-walked window is
+/// resolved for free.
+const txCache = new Map<string, TxParties>();
+
+/// The submitter of each transaction, batched where the endpoint allows it.
+///
+/// SEQUENTIAL ON THE FALLBACK PATH, deliberately. Arc's public RPC fails under
+/// parallel fan-out: measured on this chain, rpc.arc-scan.org returned 35 of 48
+/// requests bad at concurrency 8. Fanning out here would turn a slow backfill
+/// into a backfill full of holes, and a hole is a missing fill.
+///
+/// A hash that will not resolve is simply ABSENT, and `attachAccounts` leaves
+/// that row without an account. The row is then NOT WRITTEN and is counted as
+/// unattributed - see the walk. There is no fallback to the log's own `sender`
+/// because that is a router, and a fill on a router's ledger is not a smaller
+/// error than a missing one.
+async function readTxParties(hashes: readonly string[], delayMs: number): Promise<Map<string, TxParties>> {
+  const out = new Map<string, TxParties>();
+  const unique: string[] = [];
+  for (const h of new Set(hashes.map((h) => h.toLowerCase()))) {
+    const held = txCache.get(h);
+    if (held) out.set(h, held);
+    else unique.push(h);
+  }
+
+  const take = (hash: string, tx: RawTx | null | undefined) => {
+    if (!tx || !isAddress(tx.from)) return;
+    const parties: TxParties = {
+      from: tx.from.toLowerCase() as Address,
+      to: isAddress(tx.to) ? (tx.to.toLowerCase() as Address) : null,
+    };
+    out.set(hash, parties);
+    txCache.set(hash, parties);
+  };
+
+  let batchWorks = true;
+  for (let i = 0; i < unique.length; i += TX_BATCH) {
+    const chunk = unique.slice(i, i + TX_BATCH);
+    if (batchWorks) {
+      const answered = await rpcBatch(
+        chunk.map((h) => ({method: "eth_getTransactionByHash", params: [h]})),
+        delayMs,
+      );
+      if (answered) {
+        for (let k = 0; k < chunk.length; k++) take(chunk[k], answered.get(k + 1) as RawTx | undefined);
+        continue;
+      }
+      // Latched off for the rest of the run. The endpoint the app deploys
+      // against refuses batches outright, and re-trying one per chunk spends a
+      // round trip each time to be told the same thing.
+      batchWorks = false;
+    }
+    for (const h of chunk) {
+      try {
+        take(h, await rpc<RawTx | null>("eth_getTransactionByHash", [h], delayMs));
+      } catch {
+        // Absent. The row is counted as unattributed rather than written.
+      }
+    }
+  }
+  return out;
+}
+
+/* ------------------------------ where to start ---------------------------- */
+
+/// The lowest block any launch can exist at.
+///
+/// Every token on this pad is deployed BY a Portal, so none of them can predate
+/// the oldest Portal. Used only as the bisection's floor and as the answer when
+/// the endpoint will not serve a historical `eth_getCode` at all.
+const PORTAL_FLOOR = (() => {
+  let lo: bigint | null = null;
+  for (const p of ARGUS_PORTALS) {
+    const b = PORTAL_DEPLOY_BLOCKS[p.toLowerCase()];
+    if (b !== undefined && (lo === null || b < lo)) lo = b;
+  }
+  // Every deployed Portal is in that map today. The fallback is for a Portal
+  // added without its block, where starting at the oldest KNOWN Portal is still
+  // a floor for anything that Portal launched.
+  if (lo !== null) return lo;
+  const all = Object.values(PORTAL_DEPLOY_BLOCKS);
+  return all.length > 0 ? all.reduce((m, b) => (b < m ? b : m)) : 0n;
+})();
+
+/// The block a token's code first existed at.
+///
+/// 🔴 BISECTED, NOT ASSUMED, AND THE REASON IS MONEY. lib/payouts.ts carries the
+/// measurement: a walk that starts too late returns a SMALLER total rather than
+/// an error, and a scan of the last two pages of one splitter found $14.81 where
+/// the full walk from deployment found $197.80. A cost basis that starts too late
+/// is worse than a small total - it misses the buys and keeps the sells, so it
+/// reports the whole position as unbased.
+///
+/// It is also the difference between a 34-window backfill and a 131-window one:
+/// the oldest Portal is 1.17M blocks behind head and a token launched last week
+/// is 300,000.
+///
+/// Returns the PORTAL FLOOR when the endpoint will not answer a historical
+/// `eth_getCode`, which is a start that is too EARLY. Too early costs requests;
+/// too late costs correctness.
+async function deployBlockOf(token: Address, head: bigint, delayMs: number): Promise<bigint> {
+  let lo = PORTAL_FLOOR;
+  let hi = head;
+  try {
+    // Already there at the floor means the floor is wrong for this token, which
+    // is a configuration problem rather than a bisection one. Start there.
+    if ((await rpc<string>("eth_getCode", [token, hex(lo)], delayMs)) !== "0x") return lo;
+    // No code at head is a token that does not exist. Nothing to walk.
+    if ((await rpc<string>("eth_getCode", [token, hex(hi)], delayMs)) === "0x") return head;
+  } catch {
+    return PORTAL_FLOOR;
+  }
+  // About 21 steps over the Portal span. Bounded rather than while(true) so a
+  // node answering inconsistently cannot spin.
+  for (let i = 0; i < 40 && hi - lo > 1n; i++) {
+    const mid = lo + (hi - lo) / 2n;
+    try {
+      if ((await rpc<string>("eth_getCode", [token, hex(mid)], delayMs)) !== "0x") hi = mid;
+      else lo = mid;
+    } catch {
+      return lo;
+    }
+  }
+  return hi;
+}
+
+/* --------------------------------- the walk ------------------------------- */
+
+/// The venue for one board row, or null when the row cannot be read.
+///
+/// 🔴 `tokenIsToken0` COMES OFF THE LAUNCH RECORD AND IS NEVER INFERRED BY
+/// SORTING THE TWO ADDRESSES. Read wrong it does not throw: it takes the token
+/// leg for the dollar leg, prices the row a factor of 1e12 out, and labels every
+/// buy a sell - so a wallet's ledger comes out inverted, with the whole cost
+/// basis on the wrong side. Roughly one Arc token in five sorts below the quote
+/// asset, so it is an ordinary case. $ARCASH is the canary lib/trades.ts names.
+///
+/// `selfAddresses` carries the token itself so `classifyVia` can name a tax
+/// swap-back. See the walk: those rows are dropped rather than written onto the
+/// cranking wallet's ledger.
+function venueFor(e: BoardEntry): TradeVenue | null {
+  if (e.poolId) {
+    return {
+      kind: "v4",
+      poolId: e.poolId,
+      tokenIsToken0: e.tokenIsToken0,
+      decimals: e.decimals,
+      selfAddresses: [e.address],
+    };
+  }
+  // A hookless row with no pool has nothing to read: asking an endpoint for
+  // logs at 0x0 gets the whole request refused.
+  if (!e.pool || /^0x0{40}$/i.test(e.pool)) return null;
+  return {
+    kind: "v3",
+    pool: e.pool,
+    tokenIsToken0: e.tokenIsToken0,
+    decimals: e.decimals,
+    selfAddresses: [e.address],
+  };
+}
+
+/// One decoded, account-attached trade into a stored row, or null when it must
+/// not become one.
+///
+/// TWO REFUSALS, AND THEY ARE DIFFERENT FACTS. No account is "we could not tell
+/// whose trade this was"; `viaKind === "self"` is "this was the protocol moving
+/// its own money and the submitter is a keeper". Both are dropped and both are
+/// counted, under separate names, because a page that saw one number could not
+/// tell a short ledger from a busy one.
+function fillFrom(t: Trade, token: string, source: FillSource): Fill | null {
+  if (!t.account) return null;
+  if (t.viaKind === "self") return null;
+  return {
+    address: t.account.toLowerCase(),
+    token: token.toLowerCase(),
+    block: t.block,
+    txHash: t.txHash.toLowerCase(),
+    logIndex: t.logIndex,
+    kind: t.side === "buy" ? "buy" : "sell",
+    // `token18` and `usdc6` are already magnitudes out of `readSwapLegs`, and
+    // the names are the two scales this repository has paid for confusing: the
+    // token leg is in its own base units, the quote leg is the 6dp ERC-20 view
+    // the pools quote and NOT native 18dp.
+    qtyRaw: t.token18.toString(),
+    usdc6: t.usdc6.toString(),
+    priceUsdc6X18: t.priceWad.toString(),
+    source,
+    accountSource: t.accountSource,
+    tsSec: t.tsSec,
+  };
+}
+
+type TokenResult = {
+  token: string;
+  symbol: string;
+  fromBlock: number;
+  throughBlock: number;
+  windows: number;
+  written: number;
+  added: number;
+  unattributed: number;
+  protocolMoves: number;
+  signViolations: number;
+  error: string | null;
+};
+
+/// Walk one launch forward from its checkpoint to the sealed head.
+///
+/// FORWARDS, unlike every other walk in this repository, and the direction is
+/// the whole difference between a feed and an index. lib/trades.ts walks
+/// backwards from head because it wants the newest rows and can stop; this wants
+/// EVERY row and must never stop early, so it starts where the last run finished
+/// and advances a checkpoint it can be killed behind.
+async function walkToken(
+  e: BoardEntry,
+  store: FillStore,
+  safeHead: bigint,
+  args: Args,
+): Promise<TokenResult> {
+  const token = e.address.toLowerCase();
+  const res: TokenResult = {
+    token,
+    symbol: e.symbol,
+    fromBlock: 0,
+    throughBlock: 0,
+    windows: 0,
+    written: 0,
+    added: 0,
+    unattributed: 0,
+    protocolMoves: 0,
+    signViolations: 0,
+    error: null,
+  };
+
+  const venue = venueFor(e);
+  if (!venue) {
+    res.error = "no pool to read";
+    return res;
+  }
+  const source: FillSource = venue.kind === "v4" ? "swap-v4" : "swap-v3";
+
+  const held = args.reset ? null : await store.readCheckpoint(token);
+
+  // 🔴 `--from` MUST NOT OPEN A HOLE THE CHECKPOINT WOULD THEN CLAIM TO HAVE
+  // READ. The checkpoint is a CONTIGUOUS claim: every block from `fromBlock` to
+  // `throughBlock` has been walked. Starting a run past `throughBlock + 1`
+  // leaves the blocks in between unread while the span still covers them, so a
+  // sell in the gap keeps its buy hidden forever and the ledger reports itself
+  // complete. Refused rather than silently widened, because the operator asked
+  // for a range and the honest answer is that this token already has one.
+  if (args.from !== null && held && args.from > BigInt(held.throughBlock) + 1n) {
+    res.fromBlock = held.fromBlock;
+    res.throughBlock = held.throughBlock;
+    res.error =
+      `--from ${args.from} is past the checkpoint at ${held.throughBlock}, which would leave ` +
+      `${args.from - BigInt(held.throughBlock) - 1n} blocks unread inside the span. Use --reset, or a lower --from.`;
+    return res;
+  }
+
+  // 🔴 RESUME AT THE BLOCK AFTER THE CHECKPOINT, NOT AT IT. `throughBlock` is
+  // inclusive and already indexed. Re-reading it is harmless because the rows
+  // upsert, but skipping it would leave a one-block hole that nothing ever
+  // revisits, and a hole in a ledger is a sell with no buy.
+  const floor =
+    args.from ?? (held ? BigInt(held.throughBlock) + 1n : await deployBlockOf(e.address, safeHead, args.delayMs));
+  const ceiling = args.to !== null && args.to < safeHead ? args.to : safeHead;
+  // A checkpoint carries the span the DATA covers, so a resumed walk keeps the
+  // original start rather than reporting that the ledger begins where this run
+  // did. A `--from` BELOW the recorded start widens it downward, which is the
+  // one direction that stays contiguous: the walk really did read those blocks.
+  const dataFrom = held ? Math.min(held.fromBlock, Number(floor)) : Number(floor);
+  res.fromBlock = dataFrom;
+  res.throughBlock = held ? held.throughBlock : Number(floor) - 1;
+
+  let fills = held?.fills ?? 0;
+  let unattributed = held?.unattributed ?? 0;
+  let protocolMoves = held?.protocolMoves ?? 0;
+
+  for (let lo = floor; lo <= ceiling; lo += PAGE_BLOCKS) {
+    if (args.windows !== null && res.windows >= args.windows) break;
+    const hi = lo + PAGE_BLOCKS - 1n > ceiling ? ceiling : lo + PAGE_BLOCKS - 1n;
+
+    let logs: TradeLog[];
+    try {
+      // 🔴 `tradeLogFilter` OWNS BOTH SHAPES AND THEY INVERT. On v3 the ADDRESS
+      // selects the pool and the topic selects the event; on v4 the address is
+      // the one PoolManager every pool on the chain shares and the POOL is a
+      // topic. Assembling either here would be a second answer to a question
+      // lib/trades.ts already answers, and half of one plus half of the other
+      // returns every v4 swap on Arc as this token's.
+      logs = await rpc<TradeLog[]>("eth_getLogs", [tradeLogFilter(venue, lo, hi)], args.delayMs);
+    } catch (err) {
+      // 🔴 STOP, DO NOT SKIP. The checkpoint is a contiguous claim: every block
+      // up to it has been read. Carrying on past a refused window would advance
+      // it over blocks nobody looked at, and the trades in them would never be
+      // indexed by anything. A short run is honest; a hole is not.
+      res.error = err instanceof Error ? err.message : String(err);
+      break;
+    }
+
+    const page = decodeTradePage(logs, venue);
+    res.signViolations += page.signViolations;
+
+    let rows: Fill[] = [];
+    if (page.trades.length > 0) {
+      const parties = await readTxParties(page.trades.map((t) => t.txHash), args.delayMs);
+      const withAccounts = attachAccounts(page.trades, parties, venue.selfAddresses);
+      for (const t of withAccounts) {
+        const row = fillFrom(t, token, source);
+        if (row) rows.push(row);
+        else if (t.viaKind === "self") protocolMoves++;
+        else unattributed++;
+      }
+    }
+
+    if (args.dryRun) {
+      for (const r of rows) {
+        console.log(
+          `  ${r.block} #${r.logIndex} ${r.kind.padEnd(4)} ${r.address} ` +
+            `${fmtToken(r.qtyRaw, e.decimals)} ${e.symbol} for ${fmtUsd(r.usdc6)}`,
+        );
+      }
+    } else if (rows.length > 0) {
+      // 🔴 FILLS FIRST, CHECKPOINT SECOND. A kill between them re-walks one
+      // window and rewrites rows that upsert onto `fillKey`. The other order
+      // loses the window's trades permanently.
+      const added = await store.writeFills(rows);
+      res.added += added;
+      // 🔴 THE CHECKPOINT COUNTS ROWS THAT WERE NEW, NOT ROWS SEEN. A re-walk
+      // over blocks already indexed writes the same rows again - that is what
+      // makes a kill safe - and counting them would report a token with 323
+      // fills as having 646 the second time anybody restarted the keeper. The
+      // file driver's answer is exact; the Supabase driver cannot tell an
+      // insert from an update through PostgREST, so on that backend a re-walk
+      // still inflates this and the number is an upper bound.
+      fills += added;
+    }
+    res.written += rows.length;
+    res.windows++;
+    res.throughBlock = Number(hi);
+
+    if (!args.dryRun) {
+      const cp: TokenCheckpoint = {
+        token,
+        fromBlock: dataFrom,
+        throughBlock: Number(hi),
+        sources: [source],
+        fills,
+        unattributed,
+        protocolMoves,
+        updatedAt: new Date().toISOString(),
+      };
+      await store.writeCheckpoint(cp);
+    }
+    if (args.verbose) {
+      console.log(`  ${e.symbol} ${lo}..${hi} logs=${logs.length} fills=${rows.length}`);
+    }
+    if (hi >= ceiling) break;
+  }
+
+  res.unattributed = unattributed;
+  res.protocolMoves = protocolMoves;
+  return res;
+}
+
+/* ---------------------------------- run ----------------------------------- */
+
+function fmtUsd(usdc6: string): string {
+  const v = BigInt(usdc6);
+  const whole = v / 1_000_000n;
+  const frac = (v % 1_000_000n).toString().padStart(6, "0").slice(0, 2);
+  return `$${whole.toLocaleString("en-US")}.${frac}`;
+}
+
+function fmtToken(raw: string, decimals: number): string {
+  const v = BigInt(raw);
+  const unit = 10n ** BigInt(decimals);
+  const whole = v / unit;
+  const frac = (v % unit).toString().padStart(decimals, "0").slice(0, 3);
+  return `${whole.toLocaleString("en-US")}.${frac}`;
+}
+
+async function runOnce(args: Args): Promise<number> {
+  const startedAt = new Date().toISOString();
+  const choice = chooseFillDriver(process.env);
+  const store = args.dryRun ? fillStoreFor(choice) : fillStore();
+  if (choice.note) console.log(`note: ${choice.note}`);
+  console.log(`store: ${store.driver}${choice.driver === "file" ? ` (${choice.dir})` : ""}`);
+  console.log(`rpc:   ${rpcUrl()}`);
+
+  const head = BigInt(await rpc<string>("eth_blockNumber", [], args.delayMs));
+  const safeHead = head > SEAL_BLOCKS ? head - SEAL_BLOCKS : 0n;
+
+  const board = await readBoardWith(publicClient(), ARGUS_PORTALS, {maxRows: null});
+  if (!board) {
+    console.error("could not read the board: no Portal answered. Nothing was indexed.");
+    return 1;
+  }
+  const wanted = args.tokens.length
+    ? board.entries.filter((e) => args.tokens.includes(e.address.toLowerCase()))
+    : board.entries;
+  if (wanted.length === 0) {
+    console.error("no launches matched. Check --token, or the Portal list.");
+    return 1;
+  }
+
+  // The previous finish is CARRIED FORWARD rather than cleared at the start of
+  // a run. A run that dies must not turn "last completed an hour ago" into
+  // "never ran": those are different sentences and only one of them means the
+  // ledger on screen is unusable.
+  const prior = await store.readHeartbeat().catch(() => null);
+  const beat = (finished: string | null, tokens: number, errors: number): KeeperHeartbeat => ({
+    lastRunStartedAt: startedAt,
+    lastRunFinishedAt: finished,
+    headBlock: Number(head),
+    safeHeadBlock: Number(safeHead),
+    tokens,
+    errors,
+    driver: store.driver,
+  });
+  if (!args.dryRun) await store.writeHeartbeat(beat(prior?.lastRunFinishedAt ?? null, wanted.length, 0));
+
+  console.log(
+    `head ${head}, sealed at ${safeHead} (${SEAL_BLOCKS} behind), ${wanted.length} launch(es)\n`,
+  );
+
+  const results: TokenResult[] = [];
+  for (const e of wanted) {
+    const r = await walkToken(e, store, safeHead, args);
+    results.push(r);
+    const span = r.throughBlock >= r.fromBlock ? `${r.fromBlock}..${r.throughBlock}` : "nothing new";
+    console.log(
+      `${e.symbol.padEnd(10)} ${span.padEnd(24)} windows=${String(r.windows).padStart(3)} ` +
+        `fills=${String(r.written).padStart(4)} new=${String(r.added).padStart(4)} ` +
+        `unattributed=${r.unattributed} protocol=${r.protocolMoves}` +
+        (r.signViolations ? ` signViolations=${r.signViolations}` : "") +
+        (r.error ? `  STOPPED: ${r.error}` : ""),
+    );
+  }
+
+  const errors = results.filter((r) => r.error).length;
+  const behind = results.filter((r) => !r.error && BigInt(r.throughBlock) < safeHead).length;
+  if (!args.dryRun) {
+    // 🔴 `lastRunFinishedAt` IS SET EVEN WHEN TOKENS FAILED, and the errors are
+    // counted beside it. A run that walked nine of ten launches DID run, and
+    // reporting it as never-run would send somebody to start a process that is
+    // already going. `keeperHealth` reads staleness off the CHECKPOINTS, which
+    // is where a failed token actually shows.
+    await store.writeHeartbeat(beat(new Date().toISOString(), wanted.length, errors));
+  }
+  console.log(
+    `\n${requests} requests. ${results.reduce((n, r) => n + r.written, 0)} fills, ` +
+      `${results.reduce((n, r) => n + r.added, 0)} new. ` +
+      `${errors} token(s) errored, ${behind} still behind the sealed head.`,
+  );
+  return errors > 0 ? 1 : 0;
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.loopSeconds === null) {
+    process.exitCode = await runOnce(args);
+    return;
+  }
+  // Forever, and every pass writes its own heartbeat. A pass that throws is
+  // caught here rather than killing the loop: the next pass resumes from the
+  // checkpoints, which is the whole point of having them.
+  for (;;) {
+    try {
+      await runOnce(args);
+    } catch (err) {
+      console.error(`pass failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    console.log(`\nsleeping ${args.loopSeconds}s\n`);
+    await sleep(args.loopSeconds * 1_000);
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

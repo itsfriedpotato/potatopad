@@ -268,8 +268,8 @@ function WalletControl() {
           <img
             src={face}
             alt=""
-            width={18}
-            height={18}
+            width={26}
+            height={26}
             aria-hidden
             className="hidden shrink-0 rounded-full sm:inline"
           />
@@ -297,18 +297,17 @@ function WalletControl() {
           {wrongChain ? "Wrong network" : handle}
         </span>
 
-        {/* 🔴 THE HANDLE, NOT THE BALANCE AND NOT THE ADDRESS. Both used to
-            print here. The owner asked for the face and the name instead, and
-            the reasoning holds: a hex string identifies a wallet to a machine
-            and nothing to a person, and a balance is a FIGURE, which belongs
-            where there is room to say what it is a balance OF. Both are one tap
-            away in the menu, which is where a reader goes when they want a
-            number rather than to know whose session this is.
+        {/* 🔴 THE HANDLE ALONE. The balance and the truncated address both used
+            to print here and both are gone, at the owner's request and for the
+            same reason: a hex string identifies a wallet to a machine and
+            nothing to a person, and a figure belongs where there is room to say
+            what it is a figure OF. Both are one tap away in the menu, which is
+            where a reader goes for a number rather than to see whose session
+            this is.
 
-            The address survives from md up as a disambiguator for anyone
-            running two wallets on one profile-less machine. */}
-        <span aria-hidden className="hidden text-line md:inline">|</span>
-        <span className="hidden md:inline">{short(account)}</span>
+            Dropping the address is also what lets the face be a face: at 18px
+            beside two more columns it was a speck, and the chip could not match
+            the height of the Create button next to it without looking padded. */}
 
         {/* A WALLET GLYPH, where a 9px caret and a 6px corner dot used to be.
             Neither said what it was: the caret was too small to read as "this
@@ -384,7 +383,7 @@ function WalletControl() {
               reader holding USDC on another chain read a correct "$0.00" as a
               bug. Here it can say what it is a balance of. The three states stay
               distinct: reading, unreadable, and a number. */}
-          <p className="px-2 pt-2 text-[10px] uppercase tracking-[0.09em] text-gold">Balance</p>
+          <p className="px-2 pt-2 text-[10px] uppercase tracking-[0.09em] text-gold">Balance on Arc</p>
           <p className="px-2 pb-2 text-[15px] leading-none tabular-nums text-bone">
             {balanceUsdc6 === undefined
               ? "Reading..."
@@ -392,9 +391,15 @@ function WalletControl() {
                 ? "Unavailable"
                 : `${money} USDC`}
           </p>
-          <p className="px-2 pb-2 text-[11px] leading-relaxed text-muted">
-            on Arc{chosenName ? `, ${chosenName}` : ""}
-          </p>
+          {/* 🔴 "on Arc, Rabby Wallet" USED TO PRINT HERE and the owner asked
+              what it was for. Fair: it was one line carrying two unrelated
+              facts, neither of them where it was useful. The chain qualifies the
+              FIGURE, so it moved onto the figure's label. The wallet's name
+              qualifies "Change wallet", so it moved onto that row - a name is
+              worth printing next to the button that changes it and is noise
+              anywhere else. Five extensions race for one window.ethereum on a
+              dev machine, so which one answered is a real question; it is just
+              not a question a balance is asking. */}
           {wrongChain && (
             <p className="px-2 pb-2 text-[11px] leading-relaxed text-loss">
               This wallet is on another network. Argus is on Arc, and a trade will ask you to
@@ -465,9 +470,12 @@ function WalletControl() {
               setMenu(false);
               void changeWallet();
             }}
-            className={`${MENU_ITEM} text-bone disabled:opacity-40`}
+            className={`${MENU_ITEM} flex items-center justify-between gap-2 text-bone disabled:opacity-40`}
           >
             Change wallet
+            {chosenName ? (
+              <span className="min-w-0 truncate text-[11px] text-muted">{chosenName}</span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -590,9 +598,17 @@ export function Nav() {
             // by 7px. What is 7px from breaking is not fixed, though, and this
             // buys 8 of them back, which is enough to put the padding back at
             // 320 instead of eating into it.
-            className="inline-block rounded-[6px] bg-gold px-3 py-2.5 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
+            // 🔴 h-11 RATHER THAN VERTICAL PADDING, because padding made this
+            // the one control on the row that was not 44px tall. `text-[14px]`
+            // is an arbitrary value, so it sets a font size and NO line-height;
+            // the inherited 21px plus py-[11px] twice came to 43 against the
+            // 44px wallet chip, toggle and hamburger beside it. Measured at
+            // 47.27 against 48.39 under the 1745px page zoom, which is the 1px
+            // the owner was seeing. Below sm it was worse - py-2.5 over a 20px
+            // line is 40 - and a height squares both at once.
+            className="inline-flex h-11 items-center rounded-[6px] bg-gold px-3 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
-              sm:px-[22px] sm:py-[11px] sm:text-[14px]"
+              sm:px-[22px] sm:text-[14px]"
           >
             {/* "Create", not "Launch a token". The page it opens is a form you
                 fill in and can leave; launching is the last thing it does, after

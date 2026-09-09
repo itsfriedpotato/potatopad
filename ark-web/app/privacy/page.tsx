@@ -49,29 +49,60 @@ export default function PrivacyPage() {
             What we know about you
           </h1>
           <p className="mt-4 font-display text-[20px] leading-[1.45] text-muted">
-            Almost nothing, and that is structural rather than generous. There is no account here to
-            attach anything to. The parts that are public are public because they are on a
-            blockchain, and no policy can take that back.
+            Almost nothing, unless you choose otherwise. There is no account here by default, and
+            a profile exists only when you make one. The parts that are public are public because
+            they are on a blockchain, and no policy can take that back.
           </p>
         </header>
 
         <div className="mt-14 pb-4">
-          <Section id="none" kicker="One" title="No account, no profile">
+          <Section id="none" kicker="One" title="A profile only if you make one">
             <p>
-              Argus has no sign-up, no login, and no password. We do not ask for your name, your
-              email address, or your phone number, and there is no user record with your activity
-              hanging off it. We set no cookies of our own, run no analytics script, and embed no
-              advertising pixel.
+              There is still no sign-up, no password, and no email address. We do not ask for your
+              name or your phone number, and simply browsing or trading creates no record of you.
+              We run no analytics script and embed no advertising pixel.
+            </p>
+            <p>
+              What changed is that you can now save a profile. It is keyed to your wallet address
+              and holds only what you put in it: a name, a bio, a picture, and whether the page is
+              private. Nothing is written until you press Save, and until then the name and face you
+              see are derived from your address rather than stored.
+            </p>
+            <p>
+              Saving asks your wallet to sign a message. It is free, it never leaves as a
+              transaction, and it exists because a signature is the only way a browser can prove
+              which wallet is asking. That sign-in sets a cookie so you are not asked on every save.
+            </p>
+            <p>
+              Connecting X is optional. If you do it, we receive your handle, display name, picture
+              URL and follower count from X, and we store the handle and the count. We never post,
+              never read your timeline, and never see your X password. One X account can be
+              connected to one profile.
+            </p>
+            <p className="text-muted">
+              You can clear any field and set the page private at any time. There is no delete
+              button for the row itself yet; ask and we will remove it.
             </p>
           </Section>
 
           <Section id="browser" kicker="Two" title="What your browser stores">
             <p>
-              One thing: the acknowledgment from the notice you accept on your first visit, kept in your
-              browser under a key beginning
-              with ark:risk. Its value is the timestamp of the moment you pressed Continue, and it
-              exists so the notice does not reappear on every page. It stays on your device and is
-              never sent to us. Clearing your site data deletes it, and the notice comes back.
+              Three preferences, on your device and never sent to us: the acknowledgment from the
+              notice you accept on your first visit, under a key beginning with ark:risk, whose value
+              is the timestamp of the moment you pressed Continue; your theme, under ark:theme; and
+              how you last chose to view the board, under ark:board-view. Clearing your site data
+              deletes all three, and the notice comes back.
+            </p>
+            <p>
+              Two cookies, and only if you use a profile. Signing in sets argus_session for seven
+              days: it carries your wallet address and an expiry, signed by us so it cannot be
+              edited, and it is what lets you save without signing again. Connecting X sets
+              argus_x_link for ten minutes to carry that one round trip, and it is cleared the
+              moment the trip ends either way. Both are HttpOnly, so no script on the page can read
+              them, and neither is used for tracking or shared with anyone.
+            </p>
+            <p className="text-muted">
+              Signing out clears argus_session immediately. So does clearing your site data.
             </p>
           </Section>
 
@@ -130,10 +161,10 @@ export default function PrivacyPage() {
 
           <Section id="sale" kicker="Six" title="We do not sell anything about you">
             <p>
-              We do not sell, rent, or trade personal data, because we do not hold any worth selling.
-              For the same reason there is very little to request or erase: the honest answer to
-              &ldquo;what do you have on me&rdquo; is a server log line and nothing else. What is on
-              the chain is beyond anyone&rsquo;s reach, ours included.
+              We do not sell, rent, or trade personal data. There is also very little of it: the
+              honest answer to &ldquo;what do you have on me&rdquo; is a server log line, and, if you
+              made a profile, the fields you typed into it plus a connected X handle. What is on the
+              chain is beyond anyone&rsquo;s reach, ours included.
             </p>
           </Section>
 

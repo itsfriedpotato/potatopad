@@ -116,7 +116,16 @@ function sniffType(head: Uint8Array): string | null {
 
 const WINDOW_MS = 60_000;
 const MAX_PER_WINDOW = 20;
-const hits = new Map<string, number[]>();
+
+/// 🔴 TWO BUDGETS, NOT ONE, AND THE SPLIT IS THE POINT. A launch image is
+/// uploaded once per token and a profile avatar is uploaded as often as somebody
+/// feels like changing their face. On one shared counter that churn spends the
+/// budget that /create needs, and the symptom is a creator being told the
+/// pinning service is unavailable in the middle of a launch because strangers
+/// were cycling their pictures. `?kind=avatar` selects the second bucket;
+/// anything else is a launch, so an old caller that sends no parameter keeps the
+/// budget it always had.
+export type UploadBucket = "launch" | "avatar";
 
 /// NOTE, and it is not a footnote: the per-IP key comes from `x-forwarded-for` /
 /// `x-real-ip`, and those are CLIENT-SETTABLE. Unless a fixed upstream proxy
@@ -126,24 +135,35 @@ const hits = new Map<string, number[]>();
 /// The global backstop is the one that holds, because it counts requests rather
 /// than callers and there is no header to rotate. Its own caveat: it is global
 /// PER PROCESS, so N instances means N times this number.
-const MAX_GLOBAL_PER_WINDOW = Number(process.env.UPLOAD_MAX_GLOBAL_PER_WINDOW) || 200;
-let globalHits: number[] = [];
+const MAX_GLOBAL_PER_WINDOW: Record<UploadBucket, number> = {
+  launch: Number(process.env.UPLOAD_MAX_GLOBAL_PER_WINDOW) || 200,
+  avatar: Number(process.env.UPLOAD_MAX_AVATAR_PER_WINDOW) || 60,
+};
 
-function globalRateLimited(): boolean {
+const hits = new Map<UploadBucket, Map<string, number[]>>();
+const globalHits = new Map<UploadBucket, number[]>();
+
+function globalRateLimited(bucket: UploadBucket): boolean {
   const now = Date.now();
-  globalHits = globalHits.filter((t) => now - t < WINDOW_MS);
-  globalHits.push(now);
-  return globalHits.length > MAX_GLOBAL_PER_WINDOW;
+  const recent = (globalHits.get(bucket) ?? []).filter((t) => now - t < WINDOW_MS);
+  recent.push(now);
+  globalHits.set(bucket, recent);
+  return recent.length > MAX_GLOBAL_PER_WINDOW[bucket];
 }
 
-function rateLimited(ip: string): boolean {
+function rateLimited(bucket: UploadBucket, ip: string): boolean {
   const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
+  let perIp = hits.get(bucket);
+  if (!perIp) {
+    perIp = new Map();
+    hits.set(bucket, perIp);
+  }
+  const recent = (perIp.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
   recent.push(now);
-  hits.set(ip, recent);
+  perIp.set(ip, recent);
   // Rotated headers make this map the memory leak, so sweep it when it grows.
-  if (hits.size > 5000) {
-    for (const [k, v] of hits) if (v.every((t) => now - t >= WINDOW_MS)) hits.delete(k);
+  if (perIp.size > 5000) {
+    for (const [k, v] of perIp) if (v.every((t) => now - t >= WINDOW_MS)) perIp.delete(k);
   }
   return recent.length > MAX_PER_WINDOW;
 }
@@ -167,8 +187,13 @@ export async function POST(req: Request) {
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     req.headers.get("x-real-ip") ||
     "unknown";
+  // Read from the QUERY and not the form, because the limit has to be decided
+  // before `req.formData()` buffers the whole body, which is the one thing this
+  // route refuses to do for a caller it is about to reject.
+  const bucket: UploadBucket =
+    new URL(req.url).searchParams.get("kind") === "avatar" ? "avatar" : "launch";
   // Backstop first, then the soft per-IP cap.
-  if (globalRateLimited() || rateLimited(ip)) {
+  if (globalRateLimited(bucket) || rateLimited(bucket, ip)) {
     return Response.json({error: "rate limited"}, {status: 429});
   }
 

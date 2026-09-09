@@ -326,10 +326,37 @@ export function normalizeUsername(name: string): string {
  * two-character name is short, and telling its owner about the character class
  * would be answering a question they did not ask.
  */
-export function usernameError(name: string): string | null {
+export function usernameError(name: string, provedXHandle?: string | null): string | null {
   const n = normalizeUsername(name);
+
+  // 🔴 THE ONE WAY PAST THE HYPHEN RULE, AND IT IS THE WHOLE POINT OF THE RULE.
+  // `IMPOSSIBLE_ON_X` reserves every un-hyphenated name so that nobody can sell
+  // "elon" to whoever arrives first. It reserves them FOR their owners, not
+  // forever, so a wallet that has PROVED it holds an X account may take that
+  // exact handle and nothing else.
+  //
+  // It skips the CHARACTER and HYPHEN rules, deliberately. An X handle is
+  // `[A-Za-z0-9_]` up to 15, so `foo_bar` is a real handle this validator's own
+  // character class would reject, and refusing a name the person demonstrably
+  // owns because of our spelling rules would be the rule defeating its purpose.
+  //
+  // 🔴 IT DOES NOT SKIP THE LENGTH BOUNDS, and that is not tidiness. The write
+  // path's own pattern is `[A-Za-z0-9_]{1,15}`, which admits a ONE character
+  // handle, so a bypass placed before these two lines would let `x` into a
+  // namespace whose floor the owner set at 3. A stored column is not a
+  // validator: bound it here, where the name is actually being decided.
+  //
+  // 🔴 `provedXHandle` MUST COME FROM THE STORED ROW, never from the request.
+  // It is the caller's job to read `x_handle` off a row whose `x_verified` is
+  // true (see `editError`), and a caller that passes a handle off the wire has
+  // handed the namespace to anyone who can type JSON.
+  const proved = normalizeUsername(provedXHandle ?? "");
+
   if (n.length < USERNAME_MIN) return `At least ${USERNAME_MIN} characters.`;
   if (n.length > USERNAME_MAX) return `At most ${USERNAME_MAX} characters.`;
+
+  if (proved !== "" && n === proved) return null;
+
   if (!/^[a-z0-9-]+$/.test(n)) return "Lowercase letters, numbers and hyphens only.";
   if (n.startsWith("-") || n.endsWith("-")) return "Cannot start or end with a hyphen.";
   if (n.includes("--")) return "Only one hyphen at a time.";
