@@ -1,51 +1,26 @@
 # Theme contract — light/dark for ark-web
 
-This is the single source of truth for the two-theme system. Every agent working
-on it reads this file and does not invent values.
+This file records the RULES. **It does not record the values.**
 
-## The token set
+🔴 **`app/globals.css` IS THE AUTHORITY FOR EVERY VALUE**, and this file used to
+claim otherwise. It carried a thirteen-row table calling itself "the single
+source of truth" that any agent should read "and not invent values" from, and by
+2026-09-09 it disagreed with the code on **nine of thirteen colours and on the
+mechanism itself**. Its quoted contrast ratios measured a palette that no longer
+existed. Anyone who trusted it planned against the wrong theme.
 
-Thirteen tokens. Names are FIXED and identical in both themes. Tailwind keys stay
-exactly as they are today, so the ~260 existing class usages
-(`bg-page`, `text-gold-hi`, `border-line`, …) keep working untouched. Only the
-VALUES move behind them.
-
-| token | dark (today) | light | note |
-|---|---|---|---|
-| `page` | `#101318` | `#F5F5F7` | the ground |
-| `nav` | `#11141B` | `#FFFFFF` | |
-| `card` | `#272A2F` | `#FFFFFF` | |
-| `line` | `#0B0E13` | `#E4E4E9` | hairline |
-| `gold.DEFAULT` | `#A78BFA` | `#6D28D9` | the accent |
-| `gold.hi` | `#DDD6FE` | `#4C1D95` | |
-| `gold.lo` | `#7C3AED` | `#7C3AED` | same in both, deliberately |
-| `gold.on` | `#2E1065` | `#FFFFFF` | text ON an accent fill |
-| `bone` | `#B1B1A9` | `#2B2B31` | body text |
-| `cream` | `#EDEBE3` | `#16161A` | display text |
-| `muted` | `#9A9994` | `#5B5B63` | secondary text |
-| `gain` | `#7FB069` | `#2F7D32` | |
-| `loss` | `#E58B72` | `#B3402A` | |
-
-The light values were solved to preserve the CONTRAST RELATIONSHIPS of the dark
-set, not picked. Measured against each theme's own `page`:
-
-```
-gold    6.81:1 light  vs  6.84:1 dark
-muted   6.45:1 light  vs  6.52:1 dark
-cream  17.30:1 light  vs 15.59:1 dark
-gold.on on the accent fill: 7.10:1 light, 5.60:1 dark
-```
-
-Every AA gate passes in light: body 13.49, muted 6.45, accent 6.81, button label
-7.10, gain 4.91, loss 5.47.
-
-`card` and `nav` are both `#FFFFFF` in light and sit only 1.04:1 above `page`.
-That is intentional and normal for a light UI: separation comes from `line`, not
-from luminance. Do NOT "fix" it by darkening the page.
+A value table in a second file is a table that goes stale, silently, while
+sounding authoritative. So there is not one here any more. The values live beside
+the reasoning and the measurements that produced them, in `globals.css`, in one
+place, and this file points at them.
 
 ## Mechanism
 
-CSS custom properties on `:root`, overridden under `:root[data-theme="light"]`.
+**LIGHT is the bare `:root`. DARK is `:root[data-theme="dark"]`.**
+
+That is the opposite of what this file said until 2026-09-09, and the opposite of
+what it said for the whole life of commit `7b13369`, which made light the default
+by SWAPPING which block carried the bare selector.
 
 TWO PROPERTIES PER TOKEN, and this correction came from implementation rather
 than design. This file originally said "Tailwind maps its existing colour keys
@@ -62,27 +37,40 @@ So each token has:
 - `--page: rgb(var(--page-rgb))` — the colour form, for hand-written CSS, inline
   styles, SVG fill/stroke and keyframes.
 
-Only the `-rgb` twin is restated in the light block. That works because both
-declarations sit on `:root`: `--page` is substituted ONCE, there, against
-whichever `--page-rgb` won on that element, and descendants inherit the finished
-colour. It is NOT a live reference, and the earlier wording here saying it
-"re-resolves at computed-value time" was wrong.
+🔴 **The fourteen wrappers and the six tint discs are declared ONCE, in their own
+`:root` rule that belongs to no theme.** Only the `-rgb` twins are restated per
+theme. That works because every declaration sits on `:root`: `--page` is
+substituted once, there, against whichever `--page-rgb` won on that element, and
+descendants inherit the finished colour. It is NOT a live reference.
+
+They live in their own rule because of what happened when they did not. The
+`7b13369` selector swap left them inside the dark block, so on the DEFAULT theme
+all twenty resolved empty, and an invalid `var()` invalidates its whole
+declaration. Tailwind never noticed, because it compiles to
+`rgb(var(--x-rgb) / a)` and the channels existed in both blocks. Hand-written CSS
+and inline SVG did: the backdrop art and both scrims never painted, `.ark-bar > i`
+drew a transparent fill in a visible groove, the monogram discs went transparent
+on roughly a third of all tokens, and the chart lost its axis ticks, baseline and
+crosshair. Nobody saw it for a day.
+
+One exception, and it is deliberate: **`--tint-ink` stays per theme.** It is
+`gold-on` in light and `gold-hi` in dark, because gold-hi swings `#DDD6FE` to
+`#4C1D95` and dark violet letters on a violet disc measure 1.89:1. Hoisting it
+with the hues cost dark its ink for one render during this very fix.
 
 The difference only bites if someone scopes a theme to a SUBTREE rather than to
 `<html>`. Verified in Chrome by moving the override to a mid-tree element: that
 element then reports `--gold-rgb: 109 40 217` and `--gold: rgb(167 139 250)`
 simultaneously, and its descendants SPLIT — `var(--gold)` keeps the outer theme
 while every Tailwind class switches. A subtree theme would have to drop the
-`:root` anchor and restate all thirteen wrappers.
+`:root` anchor and restate all fourteen wrappers.
 
 For a partial alpha in hand-written CSS write `rgb(var(--x-rgb) / 0.4)`. Never
 `rgba(var(--x), 0.4)` and never a bare `var(--x-rgb)` where a colour is wanted.
 
-- Dark is the DEFAULT and the fallback. An unknown or missing theme is dark.
-- `[data-theme="light"]` on `<html>` is the only light selector. Do not use a
-  `.light` class, `prefers-color-scheme` alone, or a `[data-theme="dark"]`
-  selector — dark must work with no attribute at all so SSR output is correct
-  before any script runs.
+- **LIGHT is the DEFAULT and the fallback.** An unknown or missing theme is light.
+- `[data-theme="dark"]` on `<html>` is the only dark selector. Light must work
+  with no attribute at all, so the SSR output is correct before any script runs.
 - `color-scheme` must follow the theme so native form controls, scrollbars and
   the `<select>` on the board match.
 
@@ -94,11 +82,13 @@ For a partial alpha in hand-written CSS write `rgb(var(--x-rgb) / 0.4)`. Never
    tricks. Each theme states its own values.
 3. **No flash of the wrong theme.** The stored preference must be applied before
    first paint, via a blocking inline script in `<head>`, not in a `useEffect`.
-4. **Dark is the default, not a fallback.** `prefers-color-scheme` is not
-   consulted anywhere, in CSS or in JS. A visitor who has never touched the
-   toggle gets dark on a light desktop, deliberately: dark is the art-directed
-   state and light is something you ask for. There are exactly two stored
-   values, `light` and `dark`, and only `light` does anything.
+4. **Light is the default.** `prefers-color-scheme` is not consulted anywhere,
+   in CSS or in JS. There are exactly two stored values, `light` and `dark`, and
+   only `dark` does anything.
+
+   🔴 **And most readers are in dark anyway.** Every contrast defect this
+   codebase has found was found in the theme nobody was checking. Check both,
+   every time, and measure rather than look.
 5. **Artwork is dark-built.** `hero-argus-wide.png`, `bg-argus.jpg` and the mark
    are made for a dark ground. In light they need reduced opacity or a light
    treatment — never a colour inversion. If a piece cannot be made to work, say

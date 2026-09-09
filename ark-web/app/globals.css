@@ -14,6 +14,53 @@
   colour will not know they had to. This makes the token the default and the
   literal impossible.
 */
+/* 🔴 DECLARED ONCE, FOR EVERY THEME, AND THAT IS THE WHOLE POINT OF THIS RULE.
+
+   These fourteen wrappers and the six tint discs used to live inside
+   `:root[data-theme="dark"]`. They got there by accident: commit 7b13369 made
+   light the default by SWAPPING which block carried the bare `:root` selector,
+   and the wrappers travelled with the dark values instead of staying behind.
+
+   The result was a live defect in the DEFAULT theme that nothing caught, because
+   Tailwind was never affected. Tailwind compiles to `rgb(var(--x-rgb) / a)` and
+   the `-rgb` channels are declared in both blocks, so every class kept working.
+   What broke was hand-written CSS and inline SVG, which use the wrappers: an
+   invalid `var()` invalidates the WHOLE declaration, so in light the backdrop
+   art and both its scrims never painted, `.ark-bar > i` drew a transparent fill
+   in a visible groove, the monogram discs went transparent on roughly a third of
+   all tokens, and the chart's axis ticks, baseline and crosshair silently
+   disappeared. Measured in the browser before this fix: all sixteen wrappers
+   resolved empty and `body::before` computed to `background: none`.
+
+   Declaring them here rather than duplicating them into both blocks is what
+   makes that unrepeatable. Substitution happens where the property is USED, and
+   both blocks set the `-rgb` channels on the same element, so whichever theme
+   wins specificity is the one these resolve against. One declaration, two
+   themes, and no way for a future selector swap to strand them again. */
+:root {
+  --page:    rgb(var(--page-rgb));
+  --nav:     rgb(var(--nav-rgb));
+  --card:    rgb(var(--card-rgb));
+  --line:    rgb(var(--line-rgb));
+  --gold:    rgb(var(--gold-rgb));
+  --gold-hi: rgb(var(--gold-hi-rgb));
+  --gold-lo: rgb(var(--gold-lo-rgb));
+  --gold-on: rgb(var(--gold-on-rgb));
+  --bone:    rgb(var(--bone-rgb));
+  --cream:   rgb(var(--cream-rgb));
+  --muted:   rgb(var(--muted-rgb));
+  --hint:    rgb(var(--hint-rgb));
+  --gain:    rgb(var(--gain-rgb));
+  --loss:    rgb(var(--loss-rgb));
+
+  --tint-1: hsl(247, 55%, 57%);
+  --tint-2: hsl(253, 55%, 56%);
+  --tint-3: hsl(259, 55%, 55%);
+  --tint-4: hsl(265, 55%, 54%);
+  --tint-5: hsl(271, 55%, 52%);
+  --tint-6: hsl(277, 55%, 51%);
+}
+
 @layer base {
   *,
   ::before,
@@ -350,20 +397,6 @@
   --gain-rgb:    143 213 168;
   --loss-rgb:    232 145 132;
 
-  --page:    rgb(var(--page-rgb));
-  --nav:     rgb(var(--nav-rgb));
-  --card:    rgb(var(--card-rgb));
-  --line:    rgb(var(--line-rgb));
-  --gold:    rgb(var(--gold-rgb));
-  --gold-hi: rgb(var(--gold-hi-rgb));
-  --gold-lo: rgb(var(--gold-lo-rgb));
-  --gold-on: rgb(var(--gold-on-rgb));
-  --bone:    rgb(var(--bone-rgb));
-  --cream:   rgb(var(--cream-rgb));
-  --muted:   rgb(var(--muted-rgb));
-  --hint:    rgb(var(--hint-rgb));
-  --gain:    rgb(var(--gain-rgb));
-  --loss:    rgb(var(--loss-rgb));
 
   /* Surfaces the contract has no token for, kept here so they still follow the
      theme instead of hiding as literals in a rule further down.
@@ -440,12 +473,14 @@
      hsl() rather than hex so the relationship between the six stays legible
      instead of becoming six unrelated constants, and the ink as a role rather
      than a literal so it follows gold-hi if that ever moves again. */
-  --tint-1: hsl(247, 55%, 57%);
-  --tint-2: hsl(253, 55%, 56%);
-  --tint-3: hsl(259, 55%, 55%);
-  --tint-4: hsl(265, 55%, 54%);
-  --tint-5: hsl(271, 55%, 52%);
-  --tint-6: hsl(277, 55%, 51%);
+
+  /* 🔴 THE DISCS ARE THEME INVARIANT AND THEIR INK IS NOT, which is why this
+     one line stays in the dark block while the six hues above are shared.
+     gold-hi swings #DDD6FE in dark to #4C1D95 in light, so pale lavender
+     letters here become dark violet letters on a violet disc at 1.89:1. Light
+     answers with gold-on and gets 5.64:1 to 5.80:1; see the note beside the
+     hues. Hoisting this with them cost dark its 4.06-4.18 letters for one
+     render and is exactly the mistake this whole rule exists to undo. */
   --tint-ink: var(--gold-hi);
 
   /* How much of the backdrop artwork survives. See body::before. */
