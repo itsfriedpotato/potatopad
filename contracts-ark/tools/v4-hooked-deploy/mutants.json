@@ -113,7 +113,7 @@
     "id": "MP10",
     "contract": "DeployV4HookedPreflightTest",
     "matchTest": "test_B1|test_B11|test_B16",
-    "why": "🔴 DEPLOY_V4.md 2.1 DELETED. The EXACT-VALUE treasuryBps assertion is the ONLY mitigation the widened [1, 3000] bound has, and without it a 3000 - one keystroke from 1000 - deploys silently and permanently",
+    "why": "\ud83d\udd34 DEPLOY_V4.md 2.1 DELETED. The EXACT-VALUE treasuryBps assertion is the ONLY mitigation the widened [1, 3000] bound has, and without it a 3000 - one keystroke from 1000 - deploys silently and permanently",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -408,7 +408,7 @@
     "id": "MQ10",
     "contract": "DeployV4HookedPostflightTest",
     "matchTest": "test_C0_|test_C9_",
-    "why": "the read-back on 🔴 argument 9b, DEPLOY_V4.md 2.1's read-back half - what stands when the preflight is bypassed deleted",
+    "why": "the read-back on \ud83d\udd34 argument 9b, DEPLOY_V4.md 2.1's read-back half - what stands when the preflight is bypassed deleted",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -430,7 +430,7 @@
     "id": "MQ10b",
     "contract": "DeployV4HookedPostflightTest",
     "matchTest": "test_C0_|test_C9a|test_C9c",
-    "why": "the read-back on argument 10a, the dev-buy ceiling the Portal took, deleted. This is also the assertion the transposed-uint16-pair control lands on from the other side",
+    "why": "the read-back on argument 10a, the dev-buy ceiling the Portal took, deleted. This is also the assertion the transposed-uint16-pair control lands on from the other side  VERDICT RE-POINTED by the blob-extraction remediation: the test was renamed and this manifest was not updated, so the mutant was graded against a name the runner never prints. The replacement lives in the same contract this case already names, beside the sibling it also names, and the pairing was RE-MEASURED rather than inferred from the name.",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -443,7 +443,7 @@
     ],
     "mustPass": [
       "test_C0_theCorrectSetIsAccepted",
-      "test_C9c_refusesTheTransposedUint16Pair"
+      "test_C9c_theTransposedUint16PairNoLongerConstructs"
     ],
     "mustSay": [
       "portal.devBuyMaxBps() is not the value this deploy was reviewed for"
@@ -476,7 +476,7 @@
     "id": "MT1",
     "contract": "DeployV4HookedPostflightTest",
     "matchTest": "test_C0_|test_C10_",
-    "why": "🔴 the venue agreement deleted - the reward tracker would exclude an address that is not the venue, forever",
+    "why": "\ud83d\udd34 the venue agreement deleted - the reward tracker would exclude an address that is not the venue, forever",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -610,7 +610,7 @@
     "id": "MI8",
     "contract": "DeployV4HookedPostflightTest",
     "matchTest": "test_C0_|test_C17_",
-    "why": "🔴 the locker IDENTITY check deleted - the Portal's own F-5 fix closes length-0 and nothing else",
+    "why": "\ud83d\udd34 the locker IDENTITY check deleted - the Portal's own F-5 fix closes length-0 and nothing else",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -632,7 +632,7 @@
     "id": "MI11",
     "contract": "DeployV4HookedPostflightTest",
     "matchTest": "test_C0_|test_C18_",
-    "why": "🔴 the splitter IDENTITY check deleted - the argument the hookless line does not have at all",
+    "why": "\ud83d\udd34 the splitter IDENTITY check deleted - the argument the hookless line does not have at all",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -676,7 +676,7 @@
     "id": "MR1",
     "contract": "DeployV4HookedRegistryDecisionTest",
     "matchTest": "test_R1|test_R4",
-    "why": "🔴 THE REGISTRY FRESHNESS CHECK DELETED - the deploy decision that nothing on any branch recorded",
+    "why": "\ud83d\udd34 THE REGISTRY FRESHNESS CHECK DELETED - the deploy decision that nothing on any branch recorded",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -698,7 +698,7 @@
     "id": "MH1",
     "contract": "DeployV4HookedProvenanceTest",
     "matchTest": "test_F1",
-    "why": "🔴 the hook PROVENANCE pin deleted - the Portal could carry any build of ArgusV4TaxHook",
+    "why": "\ud83d\udd34 the hook PROVENANCE pin deleted - the Portal could carry any build of ArgusV4TaxHook",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -829,7 +829,7 @@
   {
     "id": "MP13",
     "contract": "DeployHookedDevBuyLibraryTest",
-    "why": "🔴 THE LIBRARY GUARD UNWIRED. The check survives, the CALL SITE in _preflight goes. This is the shape the whole finding had before the guard existed: a correct assertion that nothing reaches reads exactly like a working one, and the deploy went green under --libraries ...DeaDBeef with twelve requires about ten constructor arguments passing beside it.",
+    "why": "\ud83d\udd34 THE LIBRARY GUARD UNWIRED. The check survives, the CALL SITE in _preflight goes. This is the shape the whole finding had before the guard existed: a correct assertion that nothing reaches reads exactly like a working one, and the deploy went green under --libraries ...DeaDBeef with twelve requires about ten constructor arguments passing beside it.",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",
@@ -851,7 +851,7 @@
   {
     "id": "MP14",
     "contract": "DeployHookedDevBuyLibraryTest",
-    "why": "🔴 THE IDENTITY HALF DELETED, LEAVING THE LENGTH CHECK. This is the guard a reviewer writes first, and it accepts every impostor that has code - which is the case that matters, because the library runs under DELEGATECALL with the Portal storage, balance and identity. A codeless decoy is still refused, so the mutant is not simply the guard removed.",
+    "why": "\ud83d\udd34 THE IDENTITY HALF DELETED, LEAVING THE LENGTH CHECK. This is the guard a reviewer writes first, and it accepts every impostor that has code - which is the case that matters, because the library runs under DELEGATECALL with the Portal storage, balance and identity. A codeless decoy is still refused, so the mutant is not simply the guard removed.",
     "edits": [
       [
         "script/DeployArgusV4Hooked.s.sol",

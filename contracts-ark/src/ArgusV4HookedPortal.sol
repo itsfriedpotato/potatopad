@@ -373,6 +373,25 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///         uncapped; zero is refused at construction.
     uint16 public immutable devBuyMaxBps;
 
+    /// @dev The contract whose RUNTIME is `0x00 || type(ArgusV4TaxHook).creationCode`,
+    ///      deployed by this Portal's own constructor and by nothing else.
+    ///
+    ///      🔴 `private`, AND THAT IS NOT STYLE. A `public` getter here is a new
+    ///      external selector, and `HookedPortalSurfacePin` pins the hooked
+    ///      Portal's surface at exactly 32 entries. Two public getters made it 34
+    ///      and the pin went red - which is the pin doing its job. Measured cost
+    ///      of obeying it: 124 runtime bytes, which is 1.8% of the 6,762 this
+    ///      extraction frees. Nothing off chain needs to read either value: the
+    ///      only thing a caller wants is {hookInitCodeHash}, which is public,
+    ///      answers the same question, and does not depend on how the bytes are
+    ///      stored.
+    address private immutable hookStore;
+
+    /// @dev `type(ArgusV4TaxHook).creationCode.length`, frozen at the Portal's
+    ///      compile time. The store's runtime is one byte longer - see the STOP
+    ///      prefix in {_deployHookStore}.
+    uint256 private immutable hookCodeLength;
+
     // forge-lint: disable-end(screaming-snake-case-immutable)
 
     // -------------------------------------------------------------- storage --
@@ -555,6 +574,36 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
 
     /// @dev CREATE2 produced nothing - the address is already occupied.
     error HookDeployFailed();
+
+    /// @dev The hook-code store could not be created at all - `CREATE` returned
+    ///      the zero address, or the hook's creation code is longer than the
+    ///      `PUSH2` in {_deployHookStore} can name.
+    ///
+    ///      CONSTRUCTOR-ONLY. There is no runtime path to it and there is not
+    ///      meant to be: the store is deployed once, by this Portal, in the
+    ///      transaction that creates this Portal.
+    error HookStoreDeployFailed();
+
+    /// @dev The bytes written into the store are not `0x00 || creationCode`.
+    ///
+    ///      CONSTRUCTOR-ONLY, AND THAT IS THE WHOLE POINT OF IT. A store that is
+    ///      truncated, over-long, or carries the wrong prefix byte is
+    ///      indistinguishable from a correct one at every later moment: a launch
+    ///      would CREATE2 a hook from the wrong init code, land at an address the
+    ///      creator did not mine, and revert with a bare {HookDeployFailed} - or,
+    ///      worse, not revert at all. This turns that into a failed DEPLOY.
+    error HookStoreMalformed();
+
+    /// @dev The store reads back as something other than the hook's creation
+    ///      code, through the exact function {_hookInitCode} uses.
+    ///
+    ///      CONSTRUCTOR-ONLY, and it is a SECOND guard rather than a duplicate of
+    ///      {HookStoreMalformed}. That one asks whether the right bytes were
+    ///      WRITTEN; this one asks whether the production READER returns them -
+    ///      the offset, the length and the copy. A defect in either half produces
+    ///      the same silent wrong hook, and neither guard can see the other's
+    ///      failure.
+    error HookStoreUnreadable();
 
     /// @notice The launch allocates a dividend and its token has no reward
     ///         tracker to pay it to. F-1.
@@ -772,6 +821,132 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         treasury = treasury_;
         treasuryBps = treasuryBps_;
         devBuyMaxBps = devBuyMaxBps_;
+
+        // 🔴 THE HOOK'S CREATION CODE LEAVES THIS CONTRACT'S RUNTIME HERE.
+        //
+        // `type(ArgusV4TaxHook).creationCode` is referenced in this CONSTRUCTOR
+        // and nowhere else, so the 6,109-byte literal lives in the Portal's INIT
+        // code and never in its runtime. What the runtime keeps is one address
+        // and one length.
+        //
+        // NOTHING ABOUT THE PRODUCED HOOK MOVES. {_hookInitCode} still returns
+        // `creationCode ++ abi.encode(the same nine arguments in the same order)`,
+        // so `hookInitCodeHash`, `predictHook` and the CREATE2 in {_deployHook}
+        // all answer exactly what they answered before. That is asserted by
+        // equality in `test/PortalHookBlobIdentity.t.sol` rather than argued.
+        //
+        // 🔴 AND THE THREE LINES BELOW ARE WHY THIS CANNOT GO WRONG QUIETLY. A
+        // store that is truncated, over-long, or mis-prefixed reads back as
+        // plausible bytes; a launch built on it CREATE2s a hook nobody mined and
+        // fails - or does not fail - at the first launch, months later, for a
+        // creator. Both halves are checked HERE, in the transaction that creates
+        // the Portal, and a Portal that cannot prove them does not come into
+        // existence.
+        bytes memory hookCode = type(ArgusV4TaxHook).creationCode;
+        address store_ = _deployHookStore(hookCode);
+
+        // (1) THE BYTES THAT WERE WRITTEN. Whole-content equality, so the prefix
+        //     byte, the length and every byte between them are all covered by one
+        //     comparison rather than by three assertions that could each be right
+        //     about the wrong thing.
+        if (keccak256(store_.code) != keccak256(abi.encodePacked(bytes1(0x00), hookCode))) {
+            revert HookStoreMalformed();
+        }
+
+        // (2) THE BYTES THE PRODUCTION READER RETURNS, through the same private
+        //     function {_hookInitCode} calls - same offset, same length, same
+        //     EXTCODECOPY. This is the round trip, and it is the assertion an
+        //     auditor can check by equality: what this Portal will splice at
+        //     launch time IS `type(ArgusV4TaxHook).creationCode`.
+        if (keccak256(_readHookCode(store_, hookCode.length)) != keccak256(hookCode)) {
+            revert HookStoreUnreadable();
+        }
+
+        hookStore = store_;
+        hookCodeLength = hookCode.length;
+    }
+
+    /// @dev Deploy the store: a contract whose runtime is `0x00 || hookCode`.
+    ///
+    ///      THE LEADING `STOP` IS LOAD-BEARING. Without it, a CALL to the store
+    ///      would begin executing the hook's CONSTRUCTOR in the store's own
+    ///      context. With it the store halts immediately and returns nothing, so
+    ///      the only useful thing anyone can do with the address is EXTCODECOPY
+    ///      it - which is what this Portal does, from offset 1.
+    ///
+    ///      THE INIT CODE IS TEN BYTES AND EVERY ONE IS ACCOUNTED FOR:
+    ///
+    ///        61 LLLL   PUSH2 <runtime length>     [len]
+    ///        80        DUP1                       [len, len]
+    ///        60 0A     PUSH1 10                   [len, len, 10]
+    ///        3D        RETURNDATASIZE -> 0        [len, len, 10, 0]
+    ///        39        CODECOPY(dest=0, ofs=10, len)   -> memory[0..len]
+    ///        3D        RETURNDATASIZE -> 0        [len, 0]
+    ///        F3        RETURN(ofs=0, len)
+    ///
+    ///      `RETURNDATASIZE` rather than `PUSH1 0` for the two zeroes: no call has
+    ///      been made, so it is zero by definition, and it is one byte and two gas
+    ///      cheaper. Offset 10 is where this stub ends and the payload begins.
+    ///
+    ///      🔴 THE `PUSH2` BOUND IS CHECKED RATHER THAN ASSUMED. A creation code
+    ///      above 65,535 bytes would have its length silently truncated by the
+    ///      `uint16` cast and the store would return a fraction of it. It is
+    ///      worth one comparison to make that impossible rather than merely
+    ///      implausible.
+    ///
+    ///      🔴 AND THE BINDING LIMIT IS EIP-170 ON THE **STORE**, NOT EIP-170 ON
+    ///      THE HOOK. An earlier version of this paragraph said the truncation
+    ///      "cannot happen with a hook that has to fit EIP-170 itself" (audit
+    ///      F-6). EIP-170 caps the hook's RUNTIME - 5,206 bytes today - while
+    ///      what this store must HOLD is the hook's CREATION code, 6,109, which
+    ///      is larger and is not the quantity EIP-170 bounds. The bound that
+    ///      actually binds is EIP-170 on the store itself, **24,576**, and this
+    ///      constructor never checks it: a store above that fails inside `create`,
+    ///      which returns zero and surfaces as {HookStoreDeployFailed} - the same
+    ///      error, from the line below, for a different reason. Both bounds are
+    ///      far away, and by how much is asserted rather than described in
+    ///      `PortalHookStoreGuards.test_S3`: 6,110 against 24,576 is a factor of
+    ///      4.02, and the assertion is written as a ratio so it moves when the
+    ///      margin does.
+    ///
+    ///      NO OTHER DEPLOYER EXISTS. There is no `ArgusV4HookStore.sol` for
+    ///      someone to deploy separately and mis-wire; the only address this
+    ///      Portal will ever read is the one its own constructor created, and the
+    ///      constructor proved its contents before recording it.
+    function _deployHookStore(bytes memory hookCode) private returns (address store) {
+        uint256 runtimeLen = hookCode.length + 1;
+        if (runtimeLen > 0xFFFF) revert HookStoreDeployFailed();
+
+        // casting to `uint16` is safe because the check above refuses anything
+        // above 0xFFFF, which is the only reason that check exists.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        bytes2 lenBE = bytes2(uint16(runtimeLen));
+
+        bytes memory initCode = abi.encodePacked(hex"61", lenBE, hex"80600A3D393DF3", hex"00", hookCode);
+
+        assembly ("memory-safe") {
+            store := create(0, add(initCode, 0x20), mload(initCode))
+        }
+        if (store == address(0)) revert HookStoreDeployFailed();
+    }
+
+    /// @dev Copy the hook's creation code out of the store.
+    ///
+    ///      TAKES ITS INPUTS AS ARGUMENTS RATHER THAN READING THE IMMUTABLES, for
+    ///      one reason: Solidity forbids reading an immutable during construction,
+    ///      and the constructor's round-trip check has to run through THIS
+    ///      function and not a copy of it. A second copy that happened to agree
+    ///      would prove nothing about the one that ships.
+    ///
+    ///      Offset 1 skips the STOP prefix. `new bytes(n)` zero-fills, so a store
+    ///      shorter than `n` yields zero padding rather than dirty memory - which
+    ///      the constructor turns into {HookStoreUnreadable} and which no launch
+    ///      can ever meet.
+    function _readHookCode(address store, uint256 n) private view returns (bytes memory code) {
+        code = new bytes(n);
+        assembly ("memory-safe") {
+            extcodecopy(store, add(code, 0x20), 1, n)
+        }
     }
 
     // --------------------------------------------------------------- launch --
@@ -1616,6 +1791,29 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///
     ///      COSTS NOTHING IN PRODUCTION: nothing overrides it here, so the call is
     ///      still resolved at compile time. Measured at +0 runtime bytes.
+    ///
+    ///      🔴 THE BLOB IS NO LONGER A LITERAL IN THIS FUNCTION AND THE OVERRIDE
+    ///      IS UNAFFECTED. This used to read `type(ArgusV4TaxHook).creationCode`
+    ///      inline, which put 6,109 bytes into the Portal's runtime and into the
+    ///      runtime of every contract that inherits it. It now EXTCODECOPYs the
+    ///      same bytes out of the store the constructor built and proved. The
+    ///      signature, the mutability and the `virtual` are untouched, so the four
+    ///      `internal pure override`s in `test/utils/ArgusV4HookedPortalHarness.sol`
+    ///      - including the one that exists solely so {HookSaltInvalid} can be
+    ///      shown to fire - still compile and still mean the same thing. That is
+    ///      asserted, not assumed: `AuditHookedPortalMiningTest` still reaches
+    ///      {HookSaltInvalid} through {ArgusV4HookedPortalUncheckedHookHarness}.
+    ///
+    ///      THE RETURNED BYTES ARE BYTE-IDENTICAL to what the literal produced.
+    ///      Proven twice over: once in the constructor, by round-tripping the
+    ///      store through {_readHookCode} against `type(ArgusV4TaxHook)
+    ///      .creationCode` before either immutable is written, and once in
+    ///      `test/PortalHookBlobIdentity.t.sol`, which rebuilds the preimage from
+    ///      the compiler's own copy and requires {hookInitCodeHash} to equal it.
+    ///      NO HOOK ADDRESS MOVES.
+    ///
+    ///      COST: one EXTCODECOPY and one memory allocation per call, i.e. once
+    ///      per launch. Measured in `EXTRACTION_REPORT.md` §5.
     function _hookInitCode(address splitter_, uint16 buyTaxBps, uint16 sellTaxBps)
         internal
         view
@@ -1623,7 +1821,7 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         returns (bytes memory)
     {
         return abi.encodePacked(
-            type(ArgusV4TaxHook).creationCode,
+            _readHookCode(hookStore, hookCodeLength),
             abi.encode(
                 address(poolManager),
                 address(this),

@@ -613,6 +613,21 @@ the read degrades to "not bonded on this swap" rather than importing another
 contract's failure into that frame. The latch is retryable, so the cost of the
 degraded path is a delay and the cost of the alternative is the pool.
 
+> 🔴 **2026-09-08 — THE SIZE HALF OF THAT ARGUMENT IS RETIRED. THE OTHER HALF IS
+> NOT.** The table above describes the Portal at `0x7A17Ab01…`, which is on chain
+> and does not change; it is left exactly as it was. What changed is `src/`:
+> `feat/portal-hook-blob-extraction` moves the hook's creation code out of the
+> Portal's runtime into a store contract the constructor deploys, measured
+> **24,355 → 17,594 bytes, margin 221 → 6,982**. So "only one of them fits" is no
+> longer true of the source, and a future Portal could carry the latch and a
+> crank together.
+>
+> **THAT DOES NOT MAKE THE CRANK A GOOD IDEA, AND NOTHING HERE SAYS IT DOES.**
+> The paragraph above the table gives a SECOND, independent reason: *"a crossing
+> that begins and ends inside one block would be missed by every observer."* The
+> extraction is silent on that. It restores the option; it does not restore the
+> case. Do not read a size measurement as a design decision.
+
 ## Still outstanding
 
 1. **The treasury holds a balance and is confirmed reachable.**

@@ -3086,6 +3086,14 @@ contract HookedBondTest is HookedLineBase {
         assertGt(_tickNow(L), h.bondTick(), "fixture: the last buy did not carry past the milestone");
 
         assertTrue(h.bonded(), "the launch un-bonded");
+        // Both post-latch swaps above CROSS the milestone, so the latch's own
+        // condition is satisfied on a swap a re-latching hook would emit on -
+        // which is the only thing that tests the `!bonded` conjunct. An earlier
+        // draft of this test traded only BELOW the target, where "emitted once"
+        // was true for a reason unrelated to the one-shot: measured, removing
+        // `!bonded` from `if (bondBound && !bonded)` left all ten bond tests
+        // green. The count runs from the `recordLogs` before the sell, so it
+        // spans both crossings rather than only the last.
         assertEq(_countBonded(L), 0, "Bonded was emitted again on a SECOND crossing");
     }
 
@@ -3105,24 +3113,58 @@ contract HookedBondTest is HookedLineBase {
     ///      passes against a hook whose latch never fires at all. The two swaps
     ///      differ by ONE TICK SPACING at the limit, which is the smallest step
     ///      the pool can be stopped on either side of the target.
+    ///      🔴 BOTH ORIENTATIONS, AND THE SECOND ONE IS THE WHOLE REASON THIS
+    ///      TEST WAS RE-WRITTEN. Until the blob-extraction remediation this ran
+    ///      the currency0 case ONLY, and on that pair `quoteIsToken0` is false,
+    ///      so the hook's `quoteIsToken0 ? nowTick <= bondTick : nowTick >=
+    ///      bondTick` reduces to the second arm and a mutant that DELETES THE
+    ///      ORIENTATION ENTIRELY is a no-op here. Measured: hard-coding
+    ///      `nowTick >= bondTick` left all ten bond tests green - the direction
+    ///      bug on the READ side, which `B2`'s own natspec says `B1` catches,
+    ///      was caught by nothing. `B1` cannot catch it: a fresh launch performs
+    ///      no swap, so `afterSwap` never runs and `bonded` is false whichever
+    ///      way the comparison points.
+    ///
+    ///      ON THE REVERSED PAIR THE CROSSING RUNS DOWNWARD - a higher valuation
+    ///      is a LOWER tick when the token is currency1 - so "one spacing short"
+    ///      is one spacing ABOVE the target and every inequality flips with it.
+    ///      Nothing here may assume a direction; it is read off `tokenIsToken0`.
     function test_B7_stoppingOneSpacingShortDoesNotLatchAndReachingItDoes() public {
-        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        _assertShortDoesNotLatchAndReachingDoes(true);
+        _assertShortDoesNotLatchAndReachingDoes(false);
+    }
+
+    function _assertShortDoesNotLatchAndReachingDoes(bool tokenIs0) private {
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], tokenIs0);
         ArgusV4TaxHook h = ArgusV4TaxHook(L.hook);
         int24 target = h.bondTick();
 
-        // SHORT: stop one spacing below the milestone.
+        // The crossing runs UP for a currency0 token and DOWN for a currency1
+        // one, so "one spacing short" is on the near side of the target either
+        // way. `int24(200)` is the pool's spacing.
+        int24 short_ = tokenIs0 ? target - 200 : target + 200;
+
+        // SHORT: stop one spacing short of the milestone.
         HookedSwapper s = _newSwapper(L, 50_000_000_000, 0);
         bool z4o = _buyIsZeroForOne(L);
         vm.prank(address(s));
-        s.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(target - 200));
-        assertLt(_tickNow(L), target, "fixture: the short swap did not stop short");
+        s.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(short_));
+        if (tokenIs0) {
+            assertLt(_tickNow(L), target, "fixture: the short swap did not stop short");
+        } else {
+            assertGt(_tickNow(L), target, "fixture: the short swap did not stop short");
+        }
         assertFalse(h.bonded(), "a swap that stopped short of the milestone latched it");
 
         // THE CONTROL: the same shape, one spacing further, latches.
         HookedSwapper s2 = _newSwapper(L, 50_000_000_000, 0);
         vm.prank(address(s2));
         s2.swap(_key(L), z4o, -int256(uint256(50_000_000_000)), TickMath.getSqrtRatioAtTick(target));
-        assertGe(_tickNow(L), target, "fixture: the second swap did not reach the milestone");
+        if (tokenIs0) {
+            assertGe(_tickNow(L), target, "fixture: the second swap did not reach the milestone");
+        } else {
+            assertLe(_tickNow(L), target, "fixture: the second swap did not reach the milestone");
+        }
         assertTrue(h.bonded(), "the milestone was reached and the hook did not latch");
     }
 
@@ -3257,5 +3299,112 @@ contract HookedBondTest is HookedLineBase {
         (,,,, address hook,,,,, int24 tickBond) = portal.launches(L.token);
         assertTrue(ArgusV4TaxHook(hook).bonded(), "the flag is not reachable from the launch record");
         assertEq(tickBond, ArgusV4TaxHook(hook).bondTick(), "the two copies of the milestone disagree");
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+    N - THE PORTAL'S NONCE LEDGER, MEASURED ON A REAL LAUNCH.
+
+    AUDIT F-3. `EXTRACTION_REPORT.md` §2.2 and `test_J`'s natspec both said the
+    hook-code store puts the first locker at the Portal's NONCE 2, "where before
+    this change it would have landed at nonce 1". Both numbers were wrong, and
+    they were wrong for a reason that had never been run: CREATE2 CONSUMES THE
+    CREATOR'S NONCE. `_deployParts` performs two CREATE2s - the splitter's
+    `cloneDeterministic` and the hook's raw `create2` - before the locker's plain
+    CREATE, so the locker lands at nonce 4 on this branch and 3 on `arc-chain`.
+
+    🔴 THE +1 SHIFT - THE SUBSTANTIVE CLAIM - IS UNAFFECTED AND STILL TRUE. The
+    store takes nonce 1, so every plain CREATE this Portal will ever make moves
+    up by exactly one. Only the slot named was wrong.
+
+    THIS IS THE PART A UNIT TEST CANNOT DO. `PortalHookBlobIdentity.t.sol` can
+    assert the store's nonce and the arithmetic, because it can deploy a Portal
+    with two stubs. It cannot LAUNCH: that needs a real v4 PoolManager, a real
+    position manager and a real quote asset. So the number is DERIVED there and
+    OCCUPIED here - the locker address is computed from the nonce and then
+    checked against the address the Portal actually recorded, on a launch that
+    really happened, with code really at it.
+//////////////////////////////////////////////////////////////////////////*/
+contract HookedNonceLedgerTest is HookedLineBase {
+    function setUp() public {
+        _fork();
+        _setMode(RewardMode.NONE, 0);
+    }
+
+    /// @notice The first locker of a fresh Portal lands at nonce 4, and a
+    ///         contract is there.
+    ///
+    /// @dev THE LEDGER, IN ORDER, EACH STEP ASSERTED RATHER THAN COUNTED:
+    ///
+    ///        nonce 1  the hook-code store        plain CREATE, in the ctor
+    ///        nonce 2  the splitter               CREATE2 (cloneDeterministic)
+    ///        nonce 3  the hook                   CREATE2 (raw)
+    ///        nonce 4  THE LOCKER                 plain CREATE  <- the claim
+    ///        nonce 5  the token                  CREATE2 (cloneDeterministic)
+    ///
+    ///      🔴 AND THE NEGATIVE HALF IS THE ONE `test_J` GOT WRONG. Nothing a
+    ///      CREATE2 deploys is addressable from a nonce, so the addresses
+    ///      DERIVED from nonces 2 and 3 will never hold anything, on either
+    ///      branch - which is exactly why `test_J`'s old second assertion, that
+    ///      nonce 2's derived address is empty, could not fail. Both are
+    ///      asserted here as what they are: slots that are CONSUMED but whose
+    ///      derived addresses stay empty forever. The splitter and the hook are
+    ///      asserted to be somewhere else entirely, which is the assertion that
+    ///      makes the emptiness mean something.
+    function test_N1_theFirstLockerLandsAtNonceFourAndSomethingIsThere() public {
+        assertEq(vm.getNonce(address(portal)), 2, "a fresh Portal is not at nonce 2 - the store did not take nonce 1");
+
+        address storeAddr = vm.computeCreateAddress(address(portal), 1);
+        assertEq(
+            storeAddr.code.length,
+            type(ArgusV4TaxHook).creationCode.length + 1,
+            "nonce 1 does not hold STOP ++ the hook's creation code"
+        );
+
+        Launched memory L = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+
+        assertEq(vm.getNonce(address(portal)), 6, "the launch did not consume exactly four nonces");
+
+        // THE CLAIM: the locker is at nonce 4, and it is a contract.
+        address derived = vm.computeCreateAddress(address(portal), 4);
+        assertEq(L.locker, derived, "the first locker is not at nonce 4");
+        assertGt(L.locker.code.length, 0, "nothing is deployed at the address the nonce derives");
+        assertEq(
+            ArgusV4HookedLocker(L.locker).poolId(),
+            _poolId(L),
+            "CONTROL: the contract at nonce 4 is not this launch's locker"
+        );
+
+        // THE TWO CREATE2 SLOTS. Consumed, and their derived addresses empty.
+        assertEq(vm.computeCreateAddress(address(portal), 2).code.length, 0, "a CREATE2 slot's derived address is occupied");
+        assertEq(vm.computeCreateAddress(address(portal), 3).code.length, 0, "a CREATE2 slot's derived address is occupied");
+        assertTrue(L.splitter != vm.computeCreateAddress(address(portal), 2), "the splitter is nonce-derived after all");
+        assertTrue(L.hook != vm.computeCreateAddress(address(portal), 3), "the hook is nonce-derived after all");
+
+        // AND THE SLOT THE REPORT USED TO NAME. `arc-chain`'s locker would be at
+        // 3 and this branch's at 4; NOTHING is ever at the derived address for
+        // 2, which is what the old pin asserted and could not fail.
+        assertEq(vm.computeCreateAddress(address(portal), 5).code.length, 0, "the token is nonce-derived after all");
+    }
+
+    /// @notice 🔴 THE CONTROL: the derivation is not a function that returns the
+    ///         locker whatever you hand it.
+    ///
+    /// @dev Without this, {test_N1}'s equality would pass against a
+    ///      `computeCreateAddress` that ignored its nonce argument. The
+    ///      neighbouring nonces must derive DIFFERENT addresses, and a second
+    ///      launch's locker must land at the next plain-CREATE slot rather than
+    ///      at the first one - which also pins the four-per-launch step.
+    function test_N1_control_theDerivationDependsOnTheNonce() public {
+        address a4 = vm.computeCreateAddress(address(portal), 4);
+        assertTrue(a4 != vm.computeCreateAddress(address(portal), 3), "CONTROL: the nonce does not move the address");
+        assertTrue(a4 != vm.computeCreateAddress(address(portal), 5), "CONTROL: the nonce does not move the address");
+
+        Launched memory first = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+        Launched memory second = _launchWith(500, [uint16(3000), 2000, 0, 5000], true);
+
+        assertEq(first.locker, vm.computeCreateAddress(address(portal), 4), "first locker moved");
+        assertEq(second.locker, vm.computeCreateAddress(address(portal), 8), "the step between launches is not four nonces");
+        assertTrue(first.locker != second.locker, "CONTROL: two launches produced one locker");
     }
 }

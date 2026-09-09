@@ -3,8 +3,19 @@
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
 # contracts/package.json uses.
+# 🔴 forge-std IS NOW PINNED TOO, AND THE REASON IT WAS NOT IS WORTH KEEPING.
+# The audit measured what an unpinned forge-std can actually move: of the 51
+# contracts under src/ and script/, FOUR carry it in their compiled metadata and
+# all four are under script/ - ZERO under src/. So it cannot move a deployed
+# contract's bytecode or a hook address, which is why this went unnoticed. What
+# it CAN move is what `make test` means between two machines, and that is enough:
+# a cheatcode whose behaviour changed between releases is a green suite here and
+# a red one on the reviewer's clone with no diff to point at. v1.16.2 is the
+# version this tree was measured against - the tag was checked to exist and
+# resolve before it was written down, not assumed from the installed
+# package.json.
 setup:
-	forge install foundry-rs/forge-std --no-git
+	forge install foundry-rs/forge-std@v1.16.2 --no-git
 	forge install OpenZeppelin/openzeppelin-contracts@v5.6.1 --no-git
 	forge remappings > remappings.txt
 
@@ -238,13 +249,40 @@ census:
 # refuses, and that the "repo out/ untouched" fingerprint can SEE a write, so its
 # green is not vacuous. It builds into `out-prove-lib/`, which `.gitignore`
 # covers, and asserts this repo's own `out/` is byte-identical afterwards.
+#
+# 🔴 `prove-blob-mutants.mjs` IS THE FOURTH ENTRY AND IT WAS IN NO TARGET AT ALL.
+# AUDIT F-2: it was not in `prove`, not in `verify`, not in `anchors`, and this
+# repository has no CI runner - so the only instrument covering the hook store's
+# two constructor guards was run by nobody. Twelve cases, ONE MINUTE AND TWENTY
+# SECONDS measured on this tree, no fork and no RPC.
+#
+# WHY IT IS HERE AND NOT IN `verify`, since the cost would allow either: it
+# EDITS `src/ArgusV4HookedPortal.sol` transiently, and `verify` is the target a
+# reviewer runs while a change is being written. That is the same reason the
+# census prover sits here rather than there, and it is a convention worth
+# keeping rather than an accident. The guards themselves ARE inside `verify`,
+# by a different route: `test/PortalHookStoreGuards.t.sol` runs in `make test`
+# and its MA1-MA5 anchors are checked by `make anchors`.
 prove:
 	node tools/lib/prove-private-artifacts.mjs
 	node tools/remediate-v4-token/prove-ordering-census.mjs
 	node tools/remediate-v4-token/prove-tests-go-red.mjs
+	node tools/blob-extraction/prove-blob-mutants.mjs
 
 # ARE THE MUTANTS STILL AIMED? Seconds, no forge, no fork, no RPC. Asserts every
-# anchor in all three mutation manifests occurs EXACTLY ONCE in its target file.
+# anchor in all FIVE mutation manifests occurs EXACTLY ONCE in its target file,
+# and - since the blob-extraction remediation - that every test each mutant is
+# GRADED AGAINST still exists.
+#
+# 🔴 THE SECOND HALF WAS ADDED BECAUSE THE FIRST HALF WAS ONLY HALF THE ROT.
+# `make anchors` reported four rotted anchors, all aimed at
+# `src/ArgusV4HookedPortal.sol`. Measured when the verdict check was written: 20
+# of 278 named verdicts across the JSON manifests resolved to no test at all,
+# including ALL SEVEN of MN1-MN7 - three of which had live anchors and were
+# scored against tests deleted three commits earlier. `--match-test` on a name
+# matching nothing runs zero tests and exits 0, so those three were invisible to
+# every check in this repository. The count is now 184 anchors and 307 verdicts;
+# both are printed, and both are zero-tolerance.
 #
 # 🔴 THIS EXISTS BECAUSE THE GUARD FOR IT WAS ALREADY WRITTEN AND NEVER RAN.
 # `prove-hooked-mutants.mjs` does `if (n !== 1) throw`, and it has never caught

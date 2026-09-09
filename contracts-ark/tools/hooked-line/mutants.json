@@ -143,7 +143,7 @@
       "test_G3_theFeeIsTruncatedDownNotUp"
     ],
     "mustPass": [
-      "test_G2_theMaximumTotalIsTenPercent"
+      "test_G2_theCreatorsCeilingIsTenPercent"
     ],
     "mustSay": [
       "the fee is not floor",
@@ -462,7 +462,7 @@
       ]
     ],
     "mustFail": [
-      "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
+      "test_Z1_aTaxAbove1000BpsIsRefusedAtThePortal"
     ],
     "mustPass": [
       "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
@@ -490,7 +490,7 @@
       "test_Z2_anAllocationThatDoesNotSumTo10000IsRefused"
     ],
     "mustPass": [
-      "test_Z1_aTaxAbove900BpsIsRefusedAtThePortal"
+      "test_Z1_aTaxAbove1000BpsIsRefusedAtThePortal"
     ],
     "mustSay": []
   },
@@ -510,7 +510,7 @@
       "test_G3_theFeeIsTruncatedDownNotUp"
     ],
     "mustPass": [
-      "test_G2_theMaximumTotalIsTenPercent"
+      "test_G2_theCreatorsCeilingIsTenPercent"
     ],
     "mustSay": [
       "the fee is not floor"
@@ -1467,7 +1467,7 @@
       ]
     ],
     "mustFail": [
-      "test_S3_aZeroTaxLaunchStillChargesTheOpeningTax"
+      "test_S3_aZeroBuyTaxLaunchStillChargesTheOpeningTax"
     ],
     "mustPass": [
       "test_S3_control_theSameZeroTaxLaunchTakesNothingAfterwards"

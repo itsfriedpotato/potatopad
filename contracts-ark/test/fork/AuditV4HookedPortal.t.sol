@@ -13,7 +13,7 @@ import {ArgusV4RewardTracker} from "../../src/ArgusV4RewardTracker.sol";
 import {ArgusV4HookedLocker} from "../../src/ArgusV4HookedLocker.sol";
 import {ArgusV4HookedPortal, V4HookedLaunchParams} from "../../src/ArgusV4HookedPortal.sol";
 import {ArgusV4HookedSplitter} from "../../src/ArgusV4HookedSplitter.sol";
-import {ArgusV4HookFlags} from "../../src/ArgusV4TaxHook.sol";
+import {ArgusV4HookFlags, ArgusV4TaxHook} from "../../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {console2} from "forge-std/console2.sol";
 import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
@@ -1220,14 +1220,40 @@ contract AuditHookedPortalMiningTest is AuditBase {
         revert("no hook salt found");
     }
 
-    /// @notice G2. THE PORTAL EMBEDS THE WHOLE HOOK AND IS AT 86% OF EIP-170.
-    /// @dev `_hookInitCode` splices `type(ArgusV4TaxHook).creationCode` into the
-    ///      Portal's own runtime, so every byte added to the hook is a byte added
-    ///      to the Portal - and the hook can never be fixed in place, so a v2
-    ///      hook is a v2 Portal that has to fit in what is left.
+    /// @notice G2. THE PORTAL NO LONGER EMBEDS THE HOOK, AND IS AT 72% OF EIP-170.
+    ///
+    /// @dev ~~`_hookInitCode` splices `type(ArgusV4TaxHook).creationCode` into
+    ///      the Portal's own runtime, so every byte added to the hook is a byte
+    ///      added to the Portal.~~ NO LONGER TRUE, and the change that made it
+    ///      false is the reason this test moved: the creation code now lives as
+    ///      the runtime of a store contract the Portal's constructor deploys, and
+    ///      `_hookInitCode` EXTCODECOPYs it. Measured 24,355 -> 17,594, margin
+    ///      221 -> 6,982.
+    ///
+    ///      🔴 THE ORIGINAL LOWER BOUND WAS 20,000 AND IT WENT RED ON THE
+    ///      EXTRACTION. That is this test's own CONTROL working exactly as
+    ///      written - "the size probe is not reading the Portal" is the right
+    ///      thing to say about a number that fell 6,761 bytes, if you do not yet
+    ///      know why. It is lowered here DELIBERATELY and with the reason
+    ///      recorded, not quietly raised out of the way.
+    ///
+    ///      THE UPPER BOUND IS THE ONE THAT MATTERS AND IT IS UNCHANGED. What is
+    ///      NOT weakened is `assertLt(portalSize, 24_576)`: a Portal that grows
+    ///      back past EIP-170 still fails here.
+    ///
+    ///      AND THE SECOND ASSERTION IS NEW. The hook still cannot be fixed in
+    ///      place - it is CREATE2'd per launch from bytes frozen at the Portal's
+    ///      compile time - so a v2 hook is still a v2 Portal. What changed is how
+    ///      much room the next one has, which is why the headroom is now asserted
+    ///      to EXCEED the whole hook rather than merely to be positive: the
+    ///      property the extraction bought is "another hook's worth of margin",
+    ///      and a test that only said "under the limit" could not tell whether it
+    ///      had been kept.
     function test_G2_thePortalIsCloseToTheContractSizeLimit() public view {
         uint256 portalSize = address(portal).code.length;
+        uint256 hookCreationCode = type(ArgusV4TaxHook).creationCode.length;
         console2.log("portal runtime bytes", portalSize);
+        console2.log("hook creation code  ", hookCreationCode);
 
         // THE ASSERTION RUNS BEFORE THE HEADROOM IS PRINTED, and the order is
         // the whole point. `24_576 - portalSize` UNDERFLOWS the moment the
@@ -1236,8 +1262,46 @@ contract AuditHookedPortalMiningTest is AuditBase {
         // author wrote - an error with nothing in it to say which number was too
         // big, on the one test whose entire job is naming that number.
         assertLt(portalSize, 24_576, "the Portal already exceeds EIP-170");
-        console2.log("EIP-170 headroom   ", 24_576 - portalSize);
-        assertGt(portalSize, 20_000, "CONTROL: the size probe is not reading the Portal");
+        uint256 headroom = 24_576 - portalSize;
+        console2.log("EIP-170 headroom   ", headroom);
+
+        // CONTROL, lowered from 20,000 with the extraction. A Portal this line
+        // could actually deploy cannot be under 10 kB - it clones three
+        // implementations, opens a v4 pool, mints a position and runs an unlock
+        // callback - so a reading below this is the probe reading the wrong
+        // address, which is what this bound is for.
+        assertGt(portalSize, 10_000, "CONTROL: the size probe is not reading the Portal");
+
+        // THE PROPERTY THE EXTRACTION BOUGHT, ASSERTED RATHER THAN DESCRIBED.
+        assertGt(
+            headroom,
+            hookCreationCode,
+            "the Portal's headroom is smaller than the hook it deploys - the blob is back in its runtime"
+        );
+
+        // 🔴 AUDIT F-4: REPORT THE MARGIN, NOT JUST THE SCORE. The assertion
+        // above passes by 873 bytes - 6,982 headroom against a 6,109-byte hook -
+        // and prints nothing to say so. That is 21x TIGHTER than any real limit
+        // in this design: the store has 18,466 bytes to EIP-170, the hook's
+        // runtime 19,370, and the Portal's init code 22,872 to EIP-3860. The
+        // hook's own history contains a +482-byte step (routing the opening tax
+        // to the treasury), so TWO more changes of that size turn this red while
+        // every real bound still has ~18 kB of room - and the failure message
+        // above, "the blob is back in its runtime", would be false.
+        //
+        // The margin is therefore PRINTED, and it is printed as a percentage of
+        // the assertion's own bound as well as in bytes, because 873 means
+        // nothing without knowing what it is 873 out of. The assertion itself is
+        // NOT loosened: this is a change to what the test says, not to what it
+        // refuses.
+        console2.log("margin over the hook  ", headroom - hookCreationCode);
+        console2.log("  as % of the hook    ", ((headroom - hookCreationCode) * 100) / hookCreationCode);
+        console2.log("store vs EIP-170      ", 24_576 - (hookCreationCode + 1));
+        console2.log("portal init vs EIP-3860", 49_152 - type(ArgusV4HookedPortal).creationCode.length);
+        // The hook's RUNTIME margin (24,576 - 5,206 = 19,370) is deliberately not
+        // printed here: `type(ArgusV4TaxHook).runtimeCode` does not compile - solc
+        // refuses it for a contract with immutable variables - and the two bounds
+        // above already carry the point. It is measured by `forge build --sizes`.
     }
 }
 
@@ -1258,12 +1322,15 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
     /// @dev THE HARNESS VERIFIES. IT NO LONGER LAUNCHES, and the split is about
     ///      EIP-170 rather than about the tests.
     ///
-    ///      `_deployHook` splices `type(ArgusV4TaxHook).creationCode` into the
+    ///      ~~`_deployHook` splices `type(ArgusV4TaxHook).creationCode` into the
     ///      Portal's runtime, so the 4,899 bytes of hook land on every harness
-    ///      that inherits it at 1:1. This harness was the contract nearest the
+    ///      that inherits it at 1:1.~~ NOT SINCE 2026-09-08: the creation code is
+    ///      the runtime of a store the Portal's constructor deploys, and the blob
+    ///      now lands on a subclass's INIT code rather than its runtime. This
+    ///      harness was the contract nearest the
     ///      ceiling and had 108 bytes left, which the next change to the hook
     ///      would have spent - and it would have looked like that change's
-    ///      fault. Overriding `_hookInitCode` drops all 4,899, but a Portal with
+    ///      fault. Overriding `_hookInitCode` dropped all 4,899, but a Portal with
     ///      that override cannot LAUNCH: the mined address still carries the
     ///      required flag bits, so the PoolManager calls `beforeInitialize` on
     ///      it, and the stand-in hook has no such function.
@@ -1447,6 +1514,13 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
     ///      a defence or to leave a declared error nothing can raise.
     ///      `_hookInitCode` is now `internal virtual` for this one purpose, at a
     ///      measured cost of ZERO runtime bytes.
+    ///
+    ///      🔴 STILL TRUE AFTER THE 2026-09-08 BLOB EXTRACTION, AND CHECKED
+    ///      RATHER THAN ASSUMED. That change rewrote `_hookInitCode`'s BODY and
+    ///      touched neither its signature, its `virtual`, nor its mutability, so
+    ///      {ArgusV4HookedPortalUncheckedHookHarness}'s `internal pure override`
+    ///      still compiles and this test still reaches {HookSaltInvalid} - which
+    ///      remains its only route, and n = 0 in production.
     function test_H5_hookSaltInvalidFiresAgainstAHookThatDoesNotCheckItself() public {
         (address ti, address li, address si) = _impls();
         ArgusV4HookedPortalUncheckedHookHarness u = new ArgusV4HookedPortalUncheckedHookHarness(

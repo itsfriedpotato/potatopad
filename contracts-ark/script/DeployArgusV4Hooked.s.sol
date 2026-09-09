@@ -1069,12 +1069,25 @@ contract DeployArgusV4Hooked is Script {
 
     /// @notice Prove the Portal now on chain will CREATE2 THIS REPOSITORY'S hook.
     ///
-    /// @dev THE PORTAL CARRIES A COPY OF THE HOOK'S CREATION CODE IN ITS OWN
-    ///      RUNTIME. `_hookInitCode` is `abi.encodePacked(type(ArgusV4TaxHook)
-    ///      .creationCode, abi.encode(...EIGHT arguments...))`, so those bytes
-    ///      were frozen into the Portal at ITS compile time and can never be
-    ///      changed. This function rebuilds the same hash from the creation code
-    ///      the compiler gave THIS script and requires the two to be equal.
+    /// @dev THE PORTAL CARRIES A COPY OF THE HOOK'S CREATION CODE. ~~IN ITS OWN
+    ///      RUNTIME.~~ AS OF 2026-09-08 IT IS IN THE RUNTIME OF A STORE CONTRACT
+    ///      THE PORTAL'S CONSTRUCTOR DEPLOYS, and `_hookInitCode` EXTCODECOPYs it
+    ///      back. WHAT THIS FUNCTION PROVES IS UNCHANGED AND SO IS ITS CODE:
+    ///      `_hookInitCode` still returns `creationCode ++ abi.encode(...NINE
+    ///      arguments...)`, the bytes were still frozen at the PORTAL'S compile
+    ///      time - the store's address and length are `immutable`, and no
+    ///      function on the Portal can move either - and this function still
+    ///      rebuilds the same hash from the creation code the compiler gave THIS
+    ///      script and requires the two to be equal.
+    ///
+    ///      🔴 IT IS ALSO NOW THE DEPLOY-TIME PROOF THAT THE STORE IS INTACT,
+    ///      WITHOUT HAVING BEEN CHANGED TO BE. The Portal's constructor already
+    ///      refuses to exist unless the store round-trips to
+    ///      `type(ArgusV4TaxHook).creationCode` - see {HookStoreMalformed} and
+    ///      {HookStoreUnreadable} - so a Portal that answers this equality has
+    ///      passed both. That is two independent bodies of code agreeing about
+    ///      the same bytes at two different times, which is what the extraction
+    ///      had to buy to be free.
     ///
     ///      🔴 WHAT IT PROVES: the deployed Portal's embedded hook creation code
     ///      is byte-identical to `type(ArgusV4TaxHook).creationCode` as compiled

@@ -105,13 +105,29 @@ contract ArgusV4HookedPortalCurveHarness is ArgusV4HookedPortal {
         return ArgusV4Curve.liquidityForWholeSupply(tokenIs0, lo, hi, supply);
     }
 
-    /// @dev 🔴 THE HOOK'S CREATION CODE IS NOT IN THIS HARNESS'S RUNTIME, AND
+    /// @dev ~~🔴 THE HOOK'S CREATION CODE IS NOT IN THIS HARNESS'S RUNTIME, AND
     ///      THAT IS AN EIP-170 DECISION. `_deployHook` splices
     ///      `type(ArgusV4TaxHook).creationCode` into the Portal's runtime, so
     ///      every byte the hook gains is a byte on the Portal AND on every
     ///      harness that inherits it. At 4,899 bytes the hook is a fifth of the
     ///      limit, and this harness has no use for it: the two functions it exposes are `pure` and its
-    ///      suite never launches.
+    ///      suite never launches.~~
+    ///      🔴 EXTRACTED 2026-09-08, AND THE OVERRIDES ARE KEPT ANYWAY. The
+    ///      creation code no longer sits in the Portal's RUNTIME - it is the
+    ///      runtime of a store the Portal's constructor deploys - so the runtime
+    ///      argument above is retired. What replaced it is an INIT-CODE argument:
+    ///      every subclass of the Portal now carries the blob in its CREATION
+    ///      code, so these four harnesses went 19,198-19,724 -> 26,101-26,627
+    ///      bytes of init code while their RUNTIME is byte-for-byte unchanged
+    ///      (17,402 / 17,718 / 17,726 / 17,928, measured on both sides).
+    ///      EIP-3860's limit is 49,152, so none of them is near anything.
+    ///
+    ///      SO WHY KEEP THE OVERRIDE. Because it was never only about size for
+    ///      three of the four - the override is what lets a harness PREDICT ITS
+    ///      OWN hook addresses, which is the property
+    ///      {ArgusV4HookedPortalUncheckedHookHarness} exists for and the only
+    ///      route to {ArgusV4HookedPortal-HookSaltInvalid}. Removing them to
+    ///      recover bytes nobody needs would delete a refusal's only witness.
     ///
     ///      Overriding to a trivial constant drops all 4,899. The mined hook
     ///      address moves, but it moves CONSISTENTLY, because `predictHook` and
@@ -174,8 +190,9 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
     ///         READS, rather than the whole `Built`.
     ///
     /// @dev 🔴 THIS SHAPE IS ABOUT EIP-170, AND THE LIMIT BINDS ON THIS HARNESS
-    ///      RATHER THAN ON THE PORTAL. `_deployHook` splices the hook's creation
-    ///      code into the Portal's runtime, so every byte added to the hook is a
+    ///      RATHER THAN ON THE PORTAL. ~~`_deployHook` splices the hook's creation
+    ///      code into the Portal's runtime~~ (extracted 2026-09-08 - see the
+    ///      block on {ArgusV4HookedPortalCurveHarness}), so every byte added to the hook was a
     ///      byte added to the Portal AND to the three harnesses that inherit it.
     ///      Routing the opening tax to the treasury added 482 to the hook, which
     ///      left the Portal at 450 bytes of margin and put THIS contract 235
@@ -200,12 +217,15 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
     ///      callers still build a whole `Built` from a real launch and still
     ///      perturb one field of it; only the last hop into the Portal is
     ///      narrowed, so no test's meaning moves.
-    /// @dev 🔴 THIS HARNESS NO LONGER LAUNCHES, SO IT NO LONGER CARRIES THE
+    /// @dev ~~🔴 THIS HARNESS NO LONGER LAUNCHES, SO IT NO LONGER CARRIES THE
     ///      HOOK. `_deployHook` splices `type(ArgusV4TaxHook).creationCode` into
     ///      the Portal's runtime at 1:1, and at 4,899 bytes that was leaving this
     ///      contract - the nearest of the three to EIP-170 - with 108 bytes. The
     ///      next change to the hook would have spent them and would have looked
-    ///      like that change's fault.
+    ///      like that change's fault.~~ EXTRACTED 2026-09-08 - see the block on
+    ///      {ArgusV4HookedPortalCurveHarness}. This harness's runtime is
+    ///      unchanged at 17,718 either way; the override is kept for the reason
+    ///      given there.
     ///
     ///      A Portal with this override CANNOT LAUNCH, which was measured rather
     ///      than assumed: the mined address still carries the required flag bits,

@@ -1,0 +1,276 @@
+[
+  {
+    "id": "MB1",
+    "why": "the EXTCODECOPY offset 1 -> 0: the reader keeps the STOP prefix and drops the last byte of the hook",
+    "killedInConstructor": true,
+    "mustSay": [
+      "HookStoreUnreadable"
+    ],
+    "note": "The classic SSTORE2 off-by-one. It is caught in the constructor's round trip rather than by the suite, BECAUSE the round trip deliberately runs through this same function - see _readHookCode's natspec. MB2 is the same defect placed where the constructor cannot see it.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "            extcodecopy(store, add(code, 0x20), 1, n)",
+        "            extcodecopy(store, add(code, 0x20), 0, n)"
+      ]
+    ]
+  },
+  {
+    "id": "MB2",
+    "why": "the PRODUCTION call site reads one byte short - a defect the constructor's round trip cannot see",
+    "killedInConstructor": false,
+    "mustFail": [
+      "test_A1_theTwoShapesProduceTheSameBytesForEveryInput",
+      "test_B_hookInitCodeHashIsTheIndependentlyBuiltPreimage",
+      "test_D_aRealCreate2LandsWhereTheHashSaysAndCarriesTheNineArguments"
+    ],
+    "mustPass": [
+      "test_C_predictHookIsCreate2OverThatHash"
+    ],
+    "mustSay": [
+      "the extracted init code changed LENGTH",
+      "hookInitCodeHash moved"
+    ],
+    "note": "\ud83d\udd34 test_C IS REQUIRED TO STAY GREEN AND THAT IS THE POINT OF THIS CASE. predictHook is CREATE2 over hookInitCodeHash, and both are computed from the SAME mutated bytes, so they agree with each other while agreeing with nothing else. A suite built only on internal consistency would pass this mutant. Only the tests that compare against an INDEPENDENTLY built preimage kill it.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "            _readHookCode(hookStore, hookCodeLength),",
+        "            _readHookCode(hookStore, hookCodeLength - 1),"
+      ]
+    ]
+  },
+  {
+    "id": "MB3",
+    "why": "two of the nine constructor arguments swapped in the tail - right length, wrong hook",
+    "killedInConstructor": false,
+    "mustFail": [
+      "test_A1_theTwoShapesProduceTheSameBytesForEveryInput",
+      "test_B_hookInitCodeHashIsTheIndependentlyBuiltPreimage",
+      "test_D_aRealCreate2LandsWhereTheHashSaysAndCarriesTheNineArguments"
+    ],
+    "mustPass": [
+      "test_C_predictHookIsCreate2OverThatHash"
+    ],
+    "mustSay": [
+      "the extracted init code changed BYTES",
+      "arg 4 treasury",
+      "hookInitCodeHash moved"
+    ],
+    "note": "The init code is exactly the right LENGTH and exactly as self-consistent, and the hook it produces deploys. It is simply a different hook, at a different address, with the treasury and the quote asset exchanged. test_D's read-back of all nine immutables is the only thing in the file that can name WHICH argument moved.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "            _readHookCode(hookStore, hookCodeLength),\n            abi.encode(\n                address(poolManager),\n                address(this),\n                splitter_,\n                treasury,\n                quoteAsset,",
+        "            _readHookCode(hookStore, hookCodeLength),\n            abi.encode(\n                address(poolManager),\n                address(this),\n                splitter_,\n                quoteAsset,\n                treasury,"
+      ]
+    ]
+  },
+  {
+    "id": "MB4",
+    "why": "the store stub copies from offset 11 instead of 10 - a truncated, unprefixed store",
+    "killedInConstructor": true,
+    "mustSay": [
+      "HookStoreMalformed"
+    ],
+    "note": "The spike's M2. The written runtime is creationCode shifted one byte with a zero pad, which is the right LENGTH, so a length-only guard would pass it. Whole-content equality is what refuses it.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "hex\"80600A3D393DF3\"",
+        "hex\"80600B3D393DF3\""
+      ]
+    ]
+  },
+  {
+    "id": "MB5",
+    "why": "the STOP prefix replaced with INVALID (0xFE) - the store's length is right and its first byte is not",
+    "killedInConstructor": true,
+    "mustSay": [
+      "HookStoreMalformed"
+    ],
+    "note": "Distinct from MB4: here nothing is truncated and nothing is shifted. Only one byte is wrong, and it is the byte that decides whether a CALL to the store halts or begins executing a constructor in the store's own context.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "hex\"80600A3D393DF3\", hex\"00\", hookCode",
+        "hex\"80600A3D393DF3\", hex\"FE\", hookCode"
+      ]
+    ]
+  },
+  {
+    "id": "MB6",
+    "why": "MB5 WITH THE CONSTRUCTOR'S CONTENT GUARD REMOVED - the store deploys mis-prefixed and the suite has to catch it",
+    "killedInConstructor": false,
+    "mustFail": [
+      "test_F_theBlobLeftThePortalAndIsInTheStore",
+      "test_G_theStoreIsInertWhenCalled"
+    ],
+    "mustPass": [
+      "test_A1_theTwoShapesProduceTheSameBytesForEveryInput",
+      "test_B_hookInitCodeHashIsTheIndependentlyBuiltPreimage",
+      "test_C_predictHookIsCreate2OverThatHash",
+      "test_D_aRealCreate2LandsWhereTheHashSaysAndCarriesTheNineArguments"
+    ],
+    "mustSay": [
+      "the store's first byte is not STOP",
+      "the store reverted"
+    ],
+    "note": "\ud83d\udd34 THE LAYERED-DEFENCE CASE, AND THE MOST INFORMATIVE ONE IN THE SET. With guard (1) neutered, a mis-prefixed store passes guard (2) - the reader starts at offset 1 and gets the right bytes - so EVERY identity test still passes and no hook address moves. What is left wrong is that the Portal vouches for an address whose first byte is not STOP. Only test_F and test_G can see it. This is why the constructor has TWO guards and not one, and why removing either is not a simplification.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (keccak256(store_.code) != keccak256(abi.encodePacked(bytes1(0x00), hookCode))) {\n            revert HookStoreMalformed();\n        }",
+        "        if (false) {\n            revert HookStoreMalformed();\n        }"
+      ],
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "hex\"80600A3D393DF3\", hex\"00\", hookCode",
+        "hex\"80600A3D393DF3\", hex\"FE\", hookCode"
+      ]
+    ]
+  },
+  {
+    "id": "MB7",
+    "why": "the recorded length is one short - the immutable, not the call site",
+    "killedInConstructor": false,
+    "mustFail": [
+      "test_A1_theTwoShapesProduceTheSameBytesForEveryInput",
+      "test_B_hookInitCodeHashIsTheIndependentlyBuiltPreimage"
+    ],
+    "mustPass": [
+      "test_C_predictHookIsCreate2OverThatHash"
+    ],
+    "mustSay": [
+      "the extracted init code changed LENGTH"
+    ],
+    "note": "Same effect as MB2 by a different line. Kept because the constructor writes `hookCodeLength` AFTER its round trip, so the round trip provably cannot see this either - two independent places to get the length wrong, one instrument that catches both.",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        hookCodeLength = hookCode.length;",
+        "        hookCodeLength = hookCode.length - 1;"
+      ]
+    ]
+  },
+  {
+    "id": "MA1",
+    "why": "AUDIT F-1. Constructor guard (1) neutered ALONE - the store's written bytes stop being checked. Survives all 614 committed tests; nothing behavioural can see it, because a correctly-compiled store is never wrong.",
+    "suite": "PortalHookStoreGuardsTest",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "if (keccak256(store_.code) != keccak256(abi.encodePacked(bytes1(0x00), hookCode))) {",
+        "if (false) {"
+      ]
+    ],
+    "mustFail": [
+      "test_S2_theDeployTimeRefusalsAreStillInTheSource"
+    ],
+    "mustPass": [
+      "test_S1_anOccupiedStoreSlotIsRefusedByName",
+      "test_S1_control_withTheSlotFreeTheSamePortalConstructs",
+      "test_S2_control_theSourceScannerCountsAndCanReturnZero"
+    ],
+    "mustSay": [
+      "guard (1) HookStoreMalformed is gone, moved or duplicated"
+    ]
+  },
+  {
+    "id": "MA2",
+    "why": "AUDIT F-1. Constructor guard (2) neutered ALONE - the production reader's round trip stops being checked.",
+    "suite": "PortalHookStoreGuardsTest",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "if (keccak256(_readHookCode(store_, hookCode.length)) != keccak256(hookCode)) {",
+        "if (false) {"
+      ]
+    ],
+    "mustFail": [
+      "test_S2_theDeployTimeRefusalsAreStillInTheSource"
+    ],
+    "mustPass": [
+      "test_S1_anOccupiedStoreSlotIsRefusedByName",
+      "test_S1_control_withTheSlotFreeTheSamePortalConstructs",
+      "test_S2_control_theSourceScannerCountsAndCanReturnZero"
+    ],
+    "mustSay": [
+      "guard (2) HookStoreUnreadable is gone, moved or duplicated"
+    ]
+  },
+  {
+    "id": "MA3",
+    "why": "AUDIT F-1, AND IT IS THE FINDING. BOTH constructor guards neutered - the ENTIRE deploy-time defence deleted. Measured before this case existed: 614 tests executed, 0 failed. The behavioural tests below still pass, which is the point: they CANNOT see this, so the pin is what does.",
+    "suite": "PortalHookStoreGuardsTest",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "if (keccak256(store_.code) != keccak256(abi.encodePacked(bytes1(0x00), hookCode))) {",
+        "if (false) {"
+      ],
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "if (keccak256(_readHookCode(store_, hookCode.length)) != keccak256(hookCode)) {",
+        "if (false) {"
+      ]
+    ],
+    "mustFail": [
+      "test_S2_theDeployTimeRefusalsAreStillInTheSource"
+    ],
+    "mustPass": [
+      "test_S1_anOccupiedStoreSlotIsRefusedByName",
+      "test_S1_control_withTheSlotFreeTheSamePortalConstructs",
+      "test_S2_control_theSourceScannerCountsAndCanReturnZero"
+    ],
+    "mustSay": [
+      "guard (1) HookStoreMalformed is gone, moved or duplicated"
+    ]
+  },
+  {
+    "id": "MA4",
+    "why": "AUDIT F-1. The zero-store refusal removed. THE ONE GUARD MUTANT WITH A BEHAVIOURAL WITNESS: an occupied store slot then falls through to guard (1) and reverts HookStoreMalformed, so test_S1's expectRevert-by-selector goes red on the WRONG NAME rather than on no revert at all.",
+    "suite": "PortalHookStoreGuardsTest",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "if (store == address(0)) revert HookStoreDeployFailed();",
+        "if (false) revert HookStoreDeployFailed();"
+      ]
+    ],
+    "mustFail": [
+      "test_S1_anOccupiedStoreSlotIsRefusedByName",
+      "test_S2_theDeployTimeRefusalsAreStillInTheSource"
+    ],
+    "mustPass": [
+      "test_S1_control_withTheSlotFreeTheSamePortalConstructs",
+      "test_S2_control_theSourceScannerCountsAndCanReturnZero"
+    ],
+    "mustSay": [
+      "the zero-store refusal is gone, moved or duplicated"
+    ]
+  },
+  {
+    "id": "MA5",
+    "why": "AUDIT F-1. The PUSH2 bound removed, leaving the uint16 cast below it unguarded. UNREACHABLE FOR THIS HOOK by a factor of 4.02 (test_S3), so no behavioural test can ever kill it - the pin is the only instrument that can, and saying so is the honest scope of this case.",
+    "suite": "PortalHookStoreGuardsTest",
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "if (runtimeLen > 0xFFFF) revert HookStoreDeployFailed();",
+        "if (false) revert HookStoreDeployFailed();"
+      ]
+    ],
+    "mustFail": [
+      "test_S2_theDeployTimeRefusalsAreStillInTheSource"
+    ],
+    "mustPass": [
+      "test_S1_anOccupiedStoreSlotIsRefusedByName",
+      "test_S1_control_withTheSlotFreeTheSamePortalConstructs",
+      "test_S2_control_theSourceScannerCountsAndCanReturnZero"
+    ],
+    "mustSay": [
+      "the PUSH2 bound is gone, moved or duplicated"
+    ]
+  }
+]

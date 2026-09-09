@@ -49,7 +49,7 @@
 // Nothing is broadcast, on any network. Nothing is written. The working tree
 // is never modified, including by `--self-test`.
 
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -57,11 +57,38 @@ import path from "node:path";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ARK = path.resolve(HERE, "../..");
 
+// 🔴 A FIFTH FAILURE MODE, ADDED BY THE BLOB-EXTRACTION REMEDIATION: A MUTANT
+// AIMED AT A TEST THAT NO LONGER EXISTS.
+//
+//   5. DANGLING TEST - `mustFail`/`mustPass` names a test function that is not
+//      declared anywhere under `test/`. Every check above asks whether the
+//      mutant still reaches the SOURCE. None asks whether the verdict it is
+//      scored against still exists. Measured when this check was written: 20
+//      of 278 named test references across the three JSON manifests resolved
+//      to nothing, including ALL SEVEN of MN1-MN7, of which the anchor check
+//      could see only four. The other three were aimed at live source lines
+//      and scored against tests deleted three commits earlier - a mutant that
+//      applies, runs, and is graded against a name the runner will never
+//      print. `--match-test` on a name that matches nothing runs zero tests
+//      and exits 0, which is the "green while measuring nothing" shape this
+//      whole file exists to refuse.
+//
+//      WHAT IT DOES NOT COVER, SAID PLAINLY: the two `.mjs` manifests declare
+//      no structured test names at all - they use `expectSurvive` and a
+//      free-text `note` - so this check is over the JSON manifests only, and
+//      the banner prints which.
+//
 // ---------------------------------------------------------------- manifests --
 //
-// Three manifests, three shapes, one assertion. They are listed rather than
+// FIVE manifests, three shapes, one assertion. They are listed rather than
 // discovered on purpose: a glob that silently stops matching a manifest is the
 // same defect one level up, and this file exists because of that class.
+//
+// 🔴 THE WORD "FIVE" IS THE THIRD CORRECTION OF THIS SENTENCE AND THE MAKEFILE
+// ALREADY WARNS ABOUT THE CLASS. It said "Three" against a list of four, which
+// the audit found; it is five now that the blob-extraction manifest is here.
+// The count is also PRINTED by the banner at the bottom from `MANIFESTS.length`,
+// so a reader who does not trust this sentence does not have to.
 //
 //   - `tools/hooked-line/mutants.json` is JSON. Each mutant carries
 //     `edits: [[file, from, to], ...]`, so the target is per EDIT.
@@ -90,6 +117,15 @@ const MANIFESTS = [
   // function call throws instead of being half-read, so that file would throw
   // here by design. Its anchors are checked by its own harness.
   { file: "tools/v4-hooked-deploy/mutants.json", read: readJsonManifest },
+  // 🔴 THE HOOK-BLOB EXTRACTION's manifest. AUDIT F-2: it was absent from this
+  // list while `prove-blob-mutants.mjs` was in no make target either, so seven
+  // (now twelve) anchors aimed at `src/ArgusV4HookedPortal.sol` sat outside
+  // every guard - on the same file whose four rotted anchors this tool was
+  // reporting at the time. Five of the twelve are the MA1-MA5 guard mutants,
+  // whose anchors are ALSO the needles `test/PortalHookStoreGuards.t.sol` pins,
+  // so a reworded guard is reported here in milliseconds instead of by a
+  // forge run.
+  { file: "tools/blob-extraction/mutants.json", read: readJsonManifest },
 ];
 
 /// A JSON manifest. One record per (mutant, edit, anchor).
@@ -99,6 +135,20 @@ function readJsonManifest(abs) {
   for (const m of mutants) {
     for (const [i, e] of (m.edits ?? []).entries()) {
       out.push({ id: m.id, slot: `edits[${i}]`, src: e[0], anchor: e[1] });
+    }
+  }
+  return out;
+}
+
+/// The test names a JSON manifest grades its mutants against. Separate from the
+/// anchor records because they are a different question about a different tree:
+/// an anchor points at `src/`, a verdict points at `test/`.
+function readJsonTestRefs(abs) {
+  const mutants = JSON.parse(readFileSync(abs, "utf8"));
+  const out = [];
+  for (const m of mutants) {
+    for (const key of ["mustFail", "mustPass"]) {
+      for (const t of m[key] ?? []) out.push({ id: m.id, slot: key, test: t });
     }
   }
   return out;
@@ -224,6 +274,58 @@ ${r.anchor}`;
   return findings;
 }
 
+// ------------------------------------------------------- declared tests --
+//
+// EVERY `function test*(` DECLARED UNDER `test/`, read off the sources. A regex
+// rather than the compiled AST for the same reason the rest of this file reads
+// text: no `forge`, no build, no artifacts, so it still answers on a tree that
+// does not compile - which is exactly the tree somebody is standing on when a
+// mutant stops being aimed.
+//
+// THE POPULATION IS PRINTED AND IS ITSELF ASSERTED. A scanner that found ZERO
+// test functions would report every reference as dangling, which reads as a
+// catastrophic finding and is really a broken instrument; and one that found
+// them all but matched loosely would report none. Both are refused below.
+function declaredTests(root) {
+  const names = new Set();
+  const stack = [root];
+  let files = 0;
+  while (stack.length) {
+    const dir = stack.pop();
+    if (!existsSync(dir)) continue;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) stack.push(p);
+      else if (e.name.endsWith(".sol")) {
+        files++;
+        const text = readFileSync(p, "utf8");
+        for (const m of text.matchAll(/function\s+(test\w*)\s*\(/g)) names.add(m[1]);
+      }
+    }
+  }
+  return { names, files };
+}
+
+/// A named verdict that no longer exists. `--match-test` on a name matching
+/// nothing runs zero tests and exits 0, so this is silent by default.
+function checkTestRefs(refs, declared, overrides = new Set()) {
+  const findings = [];
+  for (const r of refs) {
+    if (declared.has(r.test) || overrides.has(r.test)) continue;
+    findings.push({ ...r, kind: "DANGLING TEST" });
+  }
+  return findings;
+}
+
+function describeTestRef(f) {
+  return `*** DANGLING TEST ${f.id} (${f.slot}) -> ${f.test}
+      no function of that name is declared anywhere under test/. The mutant is
+      graded against a verdict that cannot be produced: \`--match-test\` on a
+      name matching nothing runs zero tests and exits 0, so this mutant reads
+      as covered and measures nothing. Re-point it at the test that replaced
+      it, or delete the mutant.`;
+}
+
 /// Non-overlapping occurrences. `indexOf` in a loop rather than a regex,
 /// because every anchor here is Solidity source full of characters a regex
 /// would read as syntax.
@@ -318,12 +420,27 @@ function selfTest(records) {
     }
   }
 
-  // AND THE NEGATIVE CONTROL. Three reds prove nothing if the check is red on
+  // DANGLING TEST, both directions. A fabricated verdict must be reported and a
+  // real one must not - and the second half is what stops this check from being
+  // a function that reports everything.
+  const { names: declaredNames } = declaredTests(path.join(ARK, "test"));
+  const realTestName = [...declaredNames][0];
+  ok(
+    "a fabricated verdict name is reported as DANGLING TEST",
+    checkTestRefs([{id: "SELFTEST", slot: "mustFail", test: "test_ZZ_thisTestDoesNotExist"}], declaredNames).length === 1,
+  );
+  ok(
+    `a real verdict name is NOT reported (${realTestName})`,
+    checkTestRefs([{id: "SELFTEST", slot: "mustFail", test: realTestName}], declaredNames).length === 0,
+  );
+
+  // AND THE NEGATIVE CONTROL. Reds prove nothing if the check is red on
   // everything, so the untouched tree must come back clean.
   ok("the untouched tree comes back GREEN", countAll(records).length === 0);
+  ok("every committed verdict resolves", checkTestRefs(testRefs, declaredNames).length === 0);
 
   console.log();
-  console.log(bad === 0 ? "SELF-TEST PASSED: the check fires on rot, on ambiguity and on CRLF, and only then." : `*** SELF-TEST FAILED: ${bad} control(s) did not behave`);
+  console.log(bad === 0 ? "SELF-TEST PASSED: the check fires on rot, on ambiguity, on CRLF and on a dangling verdict, and only then." : `*** SELF-TEST FAILED: ${bad} control(s) did not behave`);
   return bad === 0 ? 0 : 1;
 }
 
@@ -344,6 +461,7 @@ if (ARGS.includes("--help") || ARGS.includes("-h") || UNKNOWN.length) {
 }
 
 let records = [];
+let testRefs = [];
 try {
   for (const m of MANIFESTS) {
     const abs = path.join(ARK, m.file);
@@ -355,24 +473,57 @@ try {
     // tell "one entry, read twice" from "two entries at one site".
     const got = m.read(abs).map((r) => ({...r, manifest: m.file}));
     records.push(...got);
-    console.log(`  ${String(got.length).padStart(4)} anchors  ${m.file}`);
+    // Test verdicts, from the JSON manifests only. The `.mjs` ones declare no
+    // structured test names, so they contribute zero here and the banner says
+    // so rather than letting a zero read as "clean".
+    const refs = m.read === readJsonManifest
+      ? readJsonTestRefs(abs).map((r) => ({...r, manifest: m.file}))
+      : [];
+    testRefs.push(...refs);
+    console.log(
+      `  ${String(got.length).padStart(4)} anchors  ${String(refs.length).padStart(4)} test refs  ${m.file}`
+      + (m.read === readJsonManifest ? "" : "   (no structured test names in this shape)")
+    );
   }
 } catch (e) {
   console.error(`*** a manifest could not be read, which is itself a finding: ${e.message}`);
   process.exit(2);
 }
-console.log(`  ${String(records.length).padStart(4)} anchors  TOTAL, across ${MANIFESTS.length} manifests`);
+console.log(
+  `  ${String(records.length).padStart(4)} anchors  ${String(testRefs.length).padStart(4)} test refs`
+  + `  TOTAL, across ${MANIFESTS.length} manifests`
+);
+
+// THE POPULATION, MEASURED AND PRINTED BEFORE ANY CONCLUSION IS DRAWN FROM IT.
+const { names: DECLARED, files: TEST_FILES } = declaredTests(path.join(ARK, "test"));
+console.log(`  ${String(DECLARED.size).padStart(4)} test functions declared across ${TEST_FILES} files under test/`);
+if (DECLARED.size === 0 || TEST_FILES === 0) {
+  console.error("*** the test-function scan found nothing. That is this instrument being broken,");
+  console.error("    not every mutant being dangling. Refusing to report.");
+  process.exit(2);
+}
 console.log();
 
 if (ARGS.includes("--self-test")) process.exit(selfTest(records));
 
 const findings = countAll(records);
 for (const f of findings) console.log(describe(f));
-if (findings.length) {
+
+const dangling = checkTestRefs(testRefs, DECLARED);
+for (const f of dangling) console.log(describeTestRef(f));
+
+if (findings.length || dangling.length) {
   console.log();
-  console.log(`*** ${findings.length} of ${records.length} anchors are not pointed at exactly one place.`);
-  console.log("    Every one of these is a mutant that is not testing what it says it tests,");
-  console.log("    and none of them would have failed anything.");
+  if (findings.length) {
+    console.log(`*** ${findings.length} of ${records.length} anchors are not pointed at exactly one place.`);
+    console.log("    Every one of these is a mutant that is not testing what it says it tests,");
+    console.log("    and none of them would have failed anything.");
+  }
+  if (dangling.length) {
+    console.log(`*** ${dangling.length} of ${testRefs.length} named verdicts do not exist under test/.`);
+    console.log("    Every one of these is a mutant graded against a test the runner cannot find.");
+  }
   process.exit(1);
 }
-console.log(`all ${records.length} anchors occur exactly once.`);
+console.log(`all ${records.length} anchors occur exactly once,`);
+console.log(`and all ${testRefs.length} named verdicts resolve to a declared test.`);
