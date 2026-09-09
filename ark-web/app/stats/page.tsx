@@ -151,7 +151,17 @@ function DailyChart({
                   // a relationship rather than a second value: the newest bar is
                   // always the solid one and the rest are always the same hue
                   // stepped back from it, whichever way round the palette runs.
-                  newest ? "bg-gold" : "bg-gold/45 group-hover/bar:bg-gold"
+                  // 🔴 /75, NOT /45, AND IT WAS MEASURED IN DARK. At /45 the
+                  // older bars blended to rgb(103,92,146) over the dark card and
+                  // measured 2.06:1, under the 3:1 a non-text mark needs. The
+                  // newest bar was fine at 4.51:1, which is how it passed a look
+                  // in light and shipped: the eye checks the bright one.
+                  //
+                  // Opacity over a card is not a colour. It resolves against
+                  // `--card`, which differs per theme, so one number cannot be
+                  // assumed to hold in both and has to be read off the rendered
+                  // pixels in each.
+                  newest ? "bg-gold" : "bg-gold/75 group-hover/bar:bg-gold"
                 }`}
                 // A hairline for a zero day. min-height cannot do this: the
                 // element also has to be able to be exactly 100%.
