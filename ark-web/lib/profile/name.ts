@@ -264,8 +264,16 @@ export function normalizeUsername(name: string): string {
  * the same pixels; a zero-width joiner makes a third; combining marks make more
  * than anyone can enumerate. Normalising casing closes the same hole for
  * "ARGUS". There is no allow-list of "safe" scripts that survives contact with
- * a determined impersonator, so the class stays at the intersection nothing can
- * fake.
+ * a determined impersonator, so the class stays at ASCII.
+ *
+ * 🔴 WHAT IT DOES NOT BUY, stated because an earlier version of this docstring
+ * claimed it did. This closes the NON-ASCII and casing holes. It does NOT close
+ * the classic ASCII lookalikes: `g0ldarcher`, `0ligarch`, `arcad1a` and
+ * `archiv1st` are all accepted, because 0/o and 1/l are the same shape in most
+ * fonts. Removing digits would close them and would also break every collision
+ * variant `firstFreeUsername` produces, so digits stay and this limit is
+ * disclosed rather than designed away. A UI that renders a username next to a
+ * verified identity must not treat the name alone as proof of who someone is.
  *
  * Length is checked before shape so the message names the fixable problem: a
  * two-character name is short, and telling its owner about the character class
@@ -286,7 +294,22 @@ export function usernameError(name: string): string | null {
 /// is the same wrong answer on both sides, which is the property that matters:
 /// a counter in the form that disagreed with the validator on the server would
 /// reject a bio the user watched fit.
-export function bioError(bio: string): string | null {
+export function bioError(bio: string | null | undefined): string | null {
+  // 🔴 ABSENT IS NOT INVALID, AND IT IS ALSO NOT EMPTY. The bio is optional, so
+  // a body that omits it is a body that did not set one, and that is a valid
+  // request. This used to read `bio.length` raw and THREW on null, while its
+  // sibling `usernameError` tolerated the same input through
+  // `normalizeUsername`'s `(name || "")` guard. One route validating one JSON
+  // body calls both, so an absent bio was a 500 rather than a validation
+  // result, decided by which of two functions happened to guard.
+  //
+  // What it must NOT do is collapse the two into each other. Returning null
+  // here means "nothing to complain about", which is true of both an absent
+  // bio and an empty one. The DIFFERENCE between them belongs to the caller:
+  // absent means leave the stored bio alone, empty means clear it, and only the
+  // route knows which it was handed. This function answers "is this text
+  // acceptable", nothing more.
+  if (bio === null || bio === undefined) return null;
   if (bio.length > BIO_MAX) return `At most ${BIO_MAX} characters.`;
   return null;
 }
@@ -321,6 +344,18 @@ export function cooldownRemainingMs(
 ): number {
   if (!usernameSetAt) return 0; // never claimed one: the first set is free
 
+  // 🔴 THE CALLER OWNS THE FORMAT, AND ONE FORMAT IS A TRAP. `new Date()` reads
+  // an ISO-8601 string with a zone ("2026-09-09T12:00:00Z", or a +hh:mm offset)
+  // as an instant, which is what we want. It reads a bare Postgres
+  // `timestamp without time zone` ("2026-09-09 12:00:00", space separator, no
+  // zone) as LOCAL time, so the same database row would yield a cooldown that
+  // differs by the server's UTC offset between two machines, and a user could
+  // wait out a cooldown on one host and not on another.
+  //
+  // So the contract is: pass an instant. Use `timestamptz` in the schema and
+  // serialise with a zone. This function cannot enforce that, because a
+  // zone-less string parses successfully rather than failing, so it is stated
+  // here and asserted in the tests instead.
   const setAt = new Date(usernameSetAt).getTime();
   if (!Number.isFinite(setAt)) return USERNAME_COOLDOWN_MS;
 

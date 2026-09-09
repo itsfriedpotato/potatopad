@@ -133,6 +133,62 @@ describe("deriveUsername gives one wallet one name", () => {
     this walks the whole cross product.
 //////////////////////////////////////////////////////////////////////////*/
 
+describe("an absent optional field is not an invalid one", () => {
+  it("accepts a bio that was never sent", () => {
+    // This THREW before. `usernameError` tolerated the same input through
+    // normalizeUsername's `(name || "")` guard, so which of two validators a
+    // route reached first decided whether an omitted bio was a 500 or a pass.
+    assert.equal(bioError(undefined), null);
+    assert.equal(bioError(null), null);
+  });
+
+  it("still rejects a bio that is too long", () => {
+    assert.equal(bioError("x".repeat(BIO_MAX)), null);
+    assert.notEqual(bioError("x".repeat(BIO_MAX + 1)), null);
+  });
+
+  it("does not decide between absent and empty, which is the caller's to make", () => {
+    // Both are "nothing to complain about" and this function says only that.
+    // Absent means leave the stored bio alone; empty means clear it. Only the
+    // route knows which it was handed, so both answer null here.
+    assert.equal(bioError(undefined), bioError(""));
+  });
+});
+
+describe("the cooldown needs an instant, and a zone-less string is not one", () => {
+  it("reads an ISO string with a zone as the same instant everywhere", () => {
+    const setAt = "2026-09-09T12:00:00.000Z";
+    const now = Date.parse("2026-09-09T13:00:00.000Z");
+    assert.equal(cooldownRemainingMs(setAt, now), USERNAME_COOLDOWN_MS - 3_600_000);
+  });
+
+  it("🔴 parses a bare Postgres timestamp as LOCAL time, which is the trap", () => {
+    // Documented, not fixed: `new Date()` reads "2026-09-09 12:00:00" as local.
+    // It parses SUCCESSFULLY, so the Number.isFinite guard cannot catch it, and
+    // the same row would give different cooldowns on two machines. The contract
+    // is timestamptz, serialised with a zone. This test states the hazard so a
+    // future reader meets it here rather than in a support ticket.
+    // `now` is 12h after, far enough from both ends that neither reading is
+    // clamped, so the difference below is the offset and nothing else.
+    const now = Date.parse("2026-09-10T00:00:00Z");
+    const zoned = cooldownRemainingMs("2026-09-09T12:00:00Z", now);
+    const bare = cooldownRemainingMs("2026-09-09 12:00:00", now);
+    const offsetMs = new Date("2026-09-09T12:00:00").getTimezoneOffset() * 60_000;
+
+    if (offsetMs === 0) {
+      // A UTC host cannot see this bug, which is the reason it survives review.
+      assert.equal(bare, zoned, "UTC host: the two agree, which is exactly why this hides");
+    } else {
+      assert.notEqual(bare, zoned, "a zone-less string must differ from an instant off UTC");
+      assert.equal(bare, zoned + offsetMs, "the gap is the host's UTC offset, to the millisecond");
+    }
+  });
+
+  it("fails closed on a string it cannot read at all", () => {
+    assert.equal(cooldownRemainingMs("not a date", 0), USERNAME_COOLDOWN_MS);
+  });
+});
+
 describe("every name the vocabulary can produce is a name that can be saved", () => {
   it("accepts all 1,232 bare names through the real validator", () => {
     assert.equal(PAIRS.size, USERNAME_ADJECTIVES.length * USERNAME_NOUNS.length);
@@ -178,10 +234,30 @@ describe("every name the vocabulary can produce is a name that can be saved", ()
   });
 
   it("never spells one name out of two different pairs", () => {
-    // "goldarc" reachable as gold+arc and as gol+darc would make the space
-    // smaller than its dimensions say, and would break the coverage test
-    // below by attributing one name to the wrong word.
-    assert.equal(PAIRS.size, USERNAME_ADJECTIVES.length * USERNAME_NOUNS.length);
+    // "goldarc" reachable as gold+arc AND as gol+darc would make the space
+    // smaller than its dimensions say, and would attribute one name to the
+    // wrong word in the coverage test below.
+    //
+    // 🔴 THIS USED TO ASSERT `PAIRS.size === adjectives x nouns`, WHICH IS THE
+    // ASSERTION THE TEST ABOVE ALREADY MAKES, so it could not fail on its own
+    // and proved nothing about ambiguity. The property actually holds because
+    // every adjective is the same length, which nothing asserted either. So
+    // this now does the real work: for each produced name, count how many
+    // (adjective, noun) splits could have spelled it, and require exactly one.
+    const adjectives = new Set<string>(USERNAME_ADJECTIVES);
+    const nouns = new Set<string>(USERNAME_NOUNS);
+
+    for (const name of PAIRS.keys()) {
+      let splits = 0;
+      for (let cut = 1; cut < name.length; cut++) {
+        if (adjectives.has(name.slice(0, cut)) && nouns.has(name.slice(cut))) splits++;
+      }
+      assert.equal(
+        splits,
+        1,
+        `"${name}" can be spelled ${splits} ways; the vocabulary is ambiguous`
+      );
+    }
   });
 
   it("keeps the arc theme in the noun half, where the name ends", () => {
