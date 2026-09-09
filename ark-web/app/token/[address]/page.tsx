@@ -11,14 +11,18 @@ import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 /// which is what stops a real dividend rendering as "$0.00".
 import {usd} from "@/lib/fees";
 import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
+import {readRecentTrades, type TradeVenue} from "@/lib/trades";
 import {ChartRange} from "./ChartRange";
+import {mergeParams, type TokenParams} from "@/lib/tokenParams";
 import {LiveRefresh} from "@/components/LiveRefresh";
 import {AddressPill, CopyAddress} from "./CopyAddress";
+import {PanelTabs, panelFor} from "./PanelTabs";
 import {SocialLinks} from "@/components/SocialLinks";
 import {TaxAllocation} from "@/components/TaxAllocation";
 import {readTokenSocials, type TokenSocials} from "@/lib/tokenSocials";
 import {readToken, type TokenRead} from "./chain";
 import {TradePanel} from "./TradePanel";
+import {TradesTable} from "./TradesTable";
 
 /* ------------------------------------------------------------------------- *
  * A token Argus launched.
@@ -293,7 +297,18 @@ async function PriceLine(props: {
   );
 }
 
-function PriceCard({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range: (typeof RANGES)[number]}) {
+function PriceCard({
+  read,
+  range,
+  query,
+}: {
+  read: Extract<TokenRead, {kind: "ok"}>;
+  range: (typeof RANGES)[number];
+  /// Threaded, not read from a hook: this route is server-rendered and the
+  /// range control is a set of links, so the only thing that knows the current
+  /// URL is the page. See {mergeParams} for why it must not be optional.
+  query: TokenParams;
+}) {
   const pool = read.poolRead;
   // One decision, used twice: it picks the heading AND the denomination the
   // chart labels its money in. Deriving the two separately is how a card ends up
@@ -351,7 +366,7 @@ function PriceCard({read, range}: {read: Extract<TokenRead, {kind: "ok"}>; range
           them has anything to range over - offering 6h/1d/7d beside "no pool"
           would be three buttons that all redraw the same sentence. */}
       <PriceHead title={title}>
-        <ChartRange current={range.key} />
+        <ChartRange current={range.key} query={query} />
       </PriceHead>
       <Suspense
         // Keyed by the range so a change re-suspends and shows the reading
@@ -386,6 +401,220 @@ function OutLink({href, children}: {href: string; children: React.ReactNode}) {
       {children}
       <span aria-hidden>&#8599;</span>
     </a>
+  );
+}
+
+/* ------------------------------- the tape --------------------------------- */
+
+/// Rows on screen, and the window the walk asks for.
+///
+/// SIXTY ROWS FETCHED ONCE AND SLICED INTO SIX, rather than a page per walk.
+/// A cursor was the alternative and was declined rather than overlooked: it
+/// buys "older than anything on screen" over an unbounded history, and every
+/// step of it is another twelve-page log walk on a page that re-renders every
+/// twenty seconds. What a reader of one token wants is the recent tape. Sixty
+/// rows cost the same single walk thirty did - it stops the moment its limit
+/// fills - so rows 11 to 60 are already in hand before page 1 is drawn, and
+/// stepping through them costs no chain read at all.
+///
+/// lib/trades.ts has since REMOVED the cursor it briefly carried, so there is
+/// no `before` to reach for. It kept the reason a revived one could not be a
+/// bare block: the walk stops part-way through a page while
+/// `reachedBackToBlock` is that page's lower edge, so resuming from a block
+/// skips every trade in between.
+const TRADE_PAGE_SIZE = 10;
+const TRADE_PAGES = 6;
+const TRADE_LIMIT = TRADE_PAGE_SIZE * TRADE_PAGES;
+
+/// `?page=` as a 1-based index, falling back the way `rangeFor` and `panelFor`
+/// do rather than throwing. The value is whatever a visitor typed, so anything
+/// that is not a whole number inside the window reads as page 1.
+///
+/// THE UPPER BOUND HERE IS THE WINDOW, NOT THE TOKEN. How many pages a token
+/// actually has is not known until the walk answers - twenty-three trades is
+/// three pages, not six - so the clamp that keeps a reader off the end happens
+/// after the fetch. See {TradesPanel}.
+// NOT exported. Next validates the export surface of a `page.tsx` and a stray
+// named export is a build error rather than a lint note.
+function pageFor(raw: string | undefined): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > TRADE_PAGES) return 1;
+  return n;
+}
+
+/// One panel-width note, in the two shapes {TradesTable} already uses for its
+/// own empty states, so the reasons a table is absent all read as one design.
+function PanelNote({
+  heading,
+  tone = "bone",
+  children,
+}: {
+  heading: string;
+  /// `loss` is for "we could not look", never for "there is nothing here". The
+  /// distinction is the same one the price card draws two cards above.
+  tone?: "bone" | "loss";
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="px-6 py-10 text-center">
+      <p className={`text-[13px] ${tone === "loss" ? "text-loss" : "text-bone"}`}>{heading}</p>
+      <p className="mx-auto mt-1.5 max-w-[46ch] text-[12px] leading-relaxed text-muted">{children}</p>
+    </div>
+  );
+}
+
+/// A step through the tape, or the same step greyed out.
+///
+/// A DISABLED LINK IS NOT A THING. An `<a>` without an href is not focusable
+/// and an `aria-disabled` one still navigates, so the unavailable direction is
+/// a `<span>`: nothing for a keyboard to land on and nothing to click.
+function TradeStep({href, children}: {href: string | null; children: React.ReactNode}) {
+  const shape =
+    "rounded-[4px] border px-3 py-1.5 text-[12px] uppercase tracking-[0.07em] transition-colors duration-150";
+  if (href === null) {
+    return (
+      <span aria-disabled className={`${shape} cursor-default border-line/60 text-hint`}>
+        {children}
+      </span>
+    );
+  }
+  return (
+    <Link
+      href={href}
+      // The panel sits mid-page, so without this a step answers by throwing the
+      // reader back to the header they scrolled past - the same reason the tabs
+      // and the range picker carry it.
+      scroll={false}
+      // Hovering a step must not speculatively fire a chain walk the reader
+      // never asked for. Next prefetches on hover by default.
+      prefetch={false}
+      className={`${shape} border-line text-muted hover:border-gold-lo hover:text-gold-hi ${FOCUS}`}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/// The tape's footer, and it counts NOTHING.
+///
+/// 🔴 "SHOWING 1-10", NOT "1-10 OF 137". There is no total and one cannot be
+/// had at a price this page can pay: counting would mean enumerating every Swap
+/// this pool has ever emitted, which is the twelve-page walk again with nothing
+/// to stop it early - and the answer would still only be a count of the window
+/// the walk reached, dressed up as a count of the token's history. So the footer
+/// states the span it is showing, and Next stops being offered when the rows
+/// run out. A number nobody can compute is worse than no number.
+function TradesFooter({
+  from,
+  to,
+  page,
+  maxPage,
+  query,
+}: {
+  from: number;
+  to: number;
+  page: number;
+  maxPage: number;
+  query: TokenParams;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 border-t border-line px-6 py-4">
+      {/* A plain hyphen, not an en dash. It is a range of row numbers, not
+          typography, and this repo's copy keeps to plain punctuation. */}
+      <p className="text-[12px] tabular-nums text-muted">
+        Showing {from}-{to}
+      </p>
+      <div className="flex items-center gap-2">
+        <TradeStep
+          // Page 1 drops the key rather than writing `?page=1`. A parameter
+          // carrying its own default is a second URL for one page, and every
+          // link on this route merges from these params - so it would then be
+          // threaded through the chart range and the tabs as well.
+          href={page > 1 ? mergeParams(query, {page: page === 2 ? null : String(page - 1)}) : null}
+        >
+          Prev
+        </TradeStep>
+        <TradeStep href={page < maxPage ? mergeParams(query, {page: String(page + 1)}) : null}>
+          Next
+        </TradeStep>
+      </div>
+    </div>
+  );
+}
+
+/// One page of the tape, read inside its own Suspense boundary.
+///
+/// ASYNC AND SEPARATE FROM THE PANEL SHELL, which is the whole of what the
+/// boundary buys. Awaited up in {ArgusLaunch} the fallback would never render
+/// and the header, the chart and the trade panel would all wait behind a
+/// multi-page log walk. The tabs stay OUTSIDE it, so choosing a panel is never
+/// a control that disappears while it answers.
+async function TradesPanel({
+  venue,
+  symbol,
+  decimals,
+  nowSec,
+  page,
+  query,
+}: {
+  venue: TradeVenue;
+  symbol: string;
+  decimals: number;
+  nowSec: number;
+  /// Straight off the URL and NOT yet clamped to this token. See below.
+  page: number;
+  query: TokenParams;
+}) {
+  // Null is a FAILED WALK and not an empty pool; `TradesTable` renders the two
+  // apart and this must not collapse them on the way in.
+  const scan = await readRecentTrades(venue, {limit: TRADE_LIMIT});
+
+  // 🔴 CLAMPED AGAINST WHAT WAS ACTUALLY READ. `?page=5` on a token with
+  // twelve trades slices to an EMPTY array, and an empty array is exactly what
+  // {TradesTable} renders as "we read back to block N and nothing has traded
+  // through it" - a false sentence about a token whose first two pages are full
+  // of trades. The reader lands on the last real page instead.
+  const maxPage = scan ? Math.max(1, Math.ceil(scan.trades.length / TRADE_PAGE_SIZE)) : 1;
+  const current = Math.min(page, maxPage);
+  const from = (current - 1) * TRADE_PAGE_SIZE;
+  const rows = scan ? scan.trades.slice(from, from + TRADE_PAGE_SIZE) : [];
+
+  return (
+    <>
+      <TradesTable
+        scan={
+          scan && {
+            ...scan,
+            trades: rows,
+            // NARROWED TO THE ROWS ON SCREEN, and only this one is. The banner
+            // it drives explains the dashes in the Account column - "where one
+            // is missing the row shows a dash" - so it is a statement about
+            // what the reader can see. Carried whole it would print over ten
+            // perfectly readable rows because row 57 failed.
+            //
+            // `signViolations` and `unidentified` are deliberately NOT narrowed
+            // the same way: a bad decode discredits the whole read rather than
+            // the row it was noticed on, which is what that banner says in so
+            // many words.
+            accountsIncomplete: rows.some((t) => t.accountSource === "unknown"),
+          }
+        }
+        symbol={symbol}
+        decimals={decimals}
+        nowSec={nowSec}
+      />
+      {/* No footer under an empty or unread table. There is nothing to step
+          through, and "Showing 1-0" beside two dead buttons is furniture. */}
+      {rows.length > 0 && (
+        <TradesFooter
+          from={from + 1}
+          to={from + rows.length}
+          page={current}
+          maxPage={maxPage}
+          query={query}
+        />
+      )}
+    </>
   );
 }
 
@@ -640,12 +869,13 @@ export default async function TokenPage({
   searchParams,
 }: {
   params: Promise<{address: string}>;
-  /// `?range=`. A URL parameter, so its value is whatever a visitor typed;
-  /// rangeFor falls back to 1d rather than throwing on anything else.
-  searchParams: Promise<{range?: string}>;
+  /// Every value here is whatever a visitor typed, so each reader falls back
+  /// rather than throwing: `rangeFor` answers 1d for anything it does not know.
+  searchParams: Promise<TokenParams>;
 }) {
   const {address} = await params;
-  const range = rangeFor((await searchParams).range);
+  const query = await searchParams;
+  const range = rangeFor(query.range);
   const read = await readToken(address);
 
   if (read.kind === "bad-address") return <NotAnAddress />;
@@ -662,22 +892,74 @@ export default async function TokenPage({
   // It never throws - see lib/tokenSocials.ts - so there is no branch below.
   const socials = await readTokenSocials(read.address);
 
-  return <ArgusLaunch read={read} range={range} socials={socials} />;
+  return <ArgusLaunch read={read} range={range} socials={socials} query={query} />;
 }
 
 function ArgusLaunch({
   read,
   range,
   socials,
+  query,
 }: {
   read: Extract<TokenRead, {kind: "ok"}>;
   range: (typeof RANGES)[number];
   socials: TokenSocials;
+  /// The whole query, not just the range, because every link on this page has
+  /// to carry the parameters it is not itself changing. See {mergeParams}.
+  query: TokenParams;
 }) {
   const symbol = read.symbol || "?";
   const name = read.name || symbol;
   const pool = read.poolRead.kind === "ok" ? read.poolRead : null;
   const supply = formatSupply(read.totalSupply, read.decimals);
+  const tab = panelFor(query.tab);
+  const tradePage = pageFor(query.page);
+  /// The clock the tape's ages are measured against.
+  ///
+  /// THE CHAIN'S OWN CLOCK WHERE IT ANSWERED, not the server's. Every row's
+  /// timestamp is a BLOCK timestamp, and `chainTime` comes off the same
+  /// multicall as the price and the cap above, so the whole page describes one
+  /// moment rather than two. The wall clock is the fallback and not the
+  /// default - and it is a fallback rather than a null because `compactAge`
+  /// would turn a NaN into a visible "NaNm" on every row.
+  const chainNow = read.chainTime === null ? Number.NaN : Number(read.chainTime);
+  const nowSec = Number.isFinite(chainNow) ? chainNow : Math.floor(Date.now() / 1000);
+  /// THIS LAUNCH'S OWN MACHINERY, and the reason ./chain.ts returns a splitter
+  /// at all.
+  ///
+  /// 🔴 THE TOKEN IS NOT ENOUGH. `lib/trades.ts` decides whether a row is
+  /// somebody trading or a keeper cranking a tax swap-back by matching the
+  /// transaction's `to` against these, and the two lines put their machinery in
+  /// different places: measured live, $ARGUS's protocol rows go through the
+  /// TOKEN and $LOCK's go through the SPLITTER. Passing only the token catches
+  /// the first and misses the second - and $LOCK's machinery rows are all side
+  /// BUY, so untagged the table shows a fee crank as several people buying it.
+  const selfAddresses = read.splitter ? [read.address, read.splitter] : [read.address];
+  /// Which pool the tape reads, and how. A DISCRIMINATED UNION rather than a
+  /// bag of fields, so the v4 line cannot be handed a pool address: `pool` on
+  /// that line is the singleton PoolManager, and asking it for one launch's
+  /// Swap logs would return every v4 swap on Arc.
+  ///
+  /// `poolId` is the discriminator because it is present only on v4, and
+  /// `decimals` comes from the TOKEN rather than the pool - `lib/trades.ts`
+  /// takes no default for it, on purpose.
+  const venue: TradeVenue | null = pool
+    ? pool.poolId
+      ? {
+          kind: "v4",
+          poolId: pool.poolId,
+          tokenIsToken0: pool.tokenIsToken0,
+          decimals: read.decimals,
+          selfAddresses,
+        }
+      : {
+          kind: "v3",
+          pool: pool.pool,
+          tokenIsToken0: pool.tokenIsToken0,
+          decimals: read.decimals,
+          selfAddresses,
+        }
+    : null;
   /// Null when the read failed OR when nothing has been burned; the two are
   /// told apart at the render site, which is the only place that difference
   /// can be shown honestly.
@@ -1030,7 +1312,7 @@ function ArgusLaunch({
                 attribute changes - so the line draws once, on arrival, and
                 afterwards the tip simply glides to each new reading. */}
             <LiveRefresh seconds={20} />
-            <PriceCard read={read} range={range} />
+            <PriceCard read={read} range={range} query={query} />
           </Card>
 
           <Card>
@@ -1053,117 +1335,206 @@ function ArgusLaunch({
 
           </Card>
 
-          <div className="grid gap-6 sm:grid-cols-2">
-            <Card>
-              <h2 className="font-display text-[19px] leading-none text-bone">Taxes</h2>
-              <div className="mt-5 flex gap-10">
-                <div>
-                  <Eyebrow>Buy</Eyebrow>
-                  <p className="mt-1.5 text-[26px] leading-none tabular-nums text-bone">
-                    {(read.buyTaxBps / 100).toFixed(read.buyTaxBps % 100 === 0 ? 0 : 2)}%
-                  </p>
-                </div>
-                <div>
-                  <Eyebrow>Sell</Eyebrow>
-                  <p className="mt-1.5 text-[26px] leading-none tabular-nums text-bone">
-                    {(read.sellTaxBps / 100).toFixed(read.sellTaxBps % 100 === 0 ? 0 : 2)}%
-                  </p>
-                </div>
-              </div>
+          {/* ONE PANEL WHERE TWO CARDS WERE.
+              Taxes and Fees sat side by side in a `sm:grid-cols-2`, which gave
+              each of them half of a 736px column - and the tape that now leads
+              this panel is a six-column table that does not fit in 356px. The
+              three are one panel with three tabs instead, so the table gets the
+              whole width and the two cards get more of it than they had.
 
-              {/* A pair of zeros has two meanings and only a reading of the
-                  chain's clock separates them. "The tax window has closed" was
-                  printed here for ANY token with a taxExpiry set, which is a
-                  false statement about one whose creator called reduceTaxes(0,0)
-                  early - verified by rendering a token whose window closes in
-                  2096. The fallback below is true in all three of the remaining
-                  cases (window open, no window, clock unread), so nothing has to
-                  guess to pick it. */}
-              {read.buyTaxBps === 0 && read.sellTaxBps === 0 ? (
-                <p className="mt-6 text-[13px] leading-relaxed text-muted">
-                  {taxState === "closed"
-                    ? "The tax window has closed. This token now trades untaxed, and the rate can never be re-armed."
-                    : "This token charges no tax on trades. An Argus launch's rates can only ever be lowered, so a zero here can never go back up."}
-                </p>
-              ) : (
-                // Nothing. The two numbers above are the answer, and the
-                // sentence that used to sit here explained the ratchet a second
-                // time to a reader who has already met it on the board and in
-                // the docs. The zero case below still speaks, because there a
-                // pair of zeros genuinely is ambiguous.
-                null
-              )}
+              NO PADDING ON THE PANEL, and that is the load-bearing part rather
+              than a preference: `p-6` here would cost the table 48px it needs
+              for its Price and Account columns. The PARTS are padded - the
+              header bar, each body, the footer - so the table's own rows can
+              run to the panel's edges and pay for their gutters with
+              `first:pl-6 last:pr-6`. */}
+          <section className="rounded-card border border-line bg-card">
+            {/* The tabs sit in a bar of their own rather than floating over
+                the body, because the body below them is sometimes a table whose
+                header row has its own fill: without the rule between them the
+                two shaded strips read as one confused header. */}
+            <div className="flex items-center border-b border-line px-6 py-5">
+              <PanelTabs current={tab} query={query} />
+            </div>
 
-              {/* 🔴 THE HEALTHY CASE NOW SAYS NOTHING, BECAUSE THE CHART BELOW
-                  ALREADY SAYS IT. This read "Part of the tax reaches holders as
-                  USDC dividends..." directly above a chart captioned "Where the
-                  tax goes" carrying a Dividends row. Two statements of one fact,
-                  and the prose was the weaker of them.
-
-                  The other two branches STAY, because each carries something the
-                  chart cannot: that the tax is currently zero so nothing new is
-                  arriving, and that a launch has no holder share at all. The
-                  chart drops empty rows, so "no dividends" reads there as an
-                  absence rather than as a statement.
-
-                  Present tense only while there is a tax to take a share of.
-                  With both rates at zero the sentence describes a flow that has
-                  stopped, and the configuration is the only part still true. */}
-              {hasDividends ? (
-                taxed ? null : (
-                  <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                    This launch was built to pay holders <span className="text-gold">USDC</span>{" "}
-                    dividends through its{" "}
-                    <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
-                    No tax is being charged now, so nothing new is reaching it.
-                  </p>
+            {tab === "trades" ? (
+              venue === null ? (
+                // The two reasons a pool is absent, kept apart here exactly as
+                // the price card keeps them apart three cards above. Only one
+                // of them is a statement about the token.
+                read.poolRead.kind === "unset" ? (
+                  <PanelNote heading="No pool to read trades from">
+                    {symbol} reports no main pool, so there is no market whose swaps could be
+                    listed. Trades appear here once the token has a pool and something trades in
+                    it.
+                  </PanelNote>
+                ) : (
+                  <PanelNote heading="Could not read the pool" tone="loss">
+                    We could not read {symbol}&apos;s pool, so there is nowhere to read trades
+                    from. Nothing here says there are none; we did not manage to look.
+                  </PanelNote>
                 )
               ) : (
-                // Not silence. The old page told every visitor that holders are
-                // paid in USDC, which is only true of a launch that configured a
-                // holder share; this one did not, and leaving the sentence out
-                // would let the reader carry the assumption over from the docs.
-                // Worded without reference to a tax that may not be running.
-                <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                  This launch pays no holder dividends. It was configured without a holder share,
-                  so nothing from its tax is ever routed to holders.
-                </p>
-              )}
+                <Suspense
+                  // 🔴 NOTHING TIME-DERIVED IN THE KEY. `<LiveRefresh
+                  // seconds={20} />` re-renders this page on a timer, and a key
+                  // carrying a clock would be a new key every time - so the
+                  // boundary would drop its resolved table and flash the
+                  // reading notice three times a minute. Tab and page are the
+                  // two things that genuinely change what is fetched.
+                  key={`${tab}:${tradePage}`}
+                  fallback={
+                    // The route's own fallback box, down to the height, so the
+                    // chart and the tape say "reading" in one voice and neither
+                    // collapses the card it sits in while it waits.
+                    <div className="p-6">
+                      <div className="grid min-h-[233px] place-items-center rounded-[8px] border border-line bg-nav px-5 py-6">
+                        <p className="text-[13px] text-muted">
+                          Reading {symbol} trades from Arc&#8230;
+                        </p>
+                      </div>
+                    </div>
+                  }
+                >
+                  <TradesPanel
+                    venue={venue}
+                    symbol={symbol}
+                    decimals={read.decimals}
+                    nowSec={nowSec}
+                    page={tradePage}
+                    query={query}
+                  />
+                </Suspense>
+              )
+            ) : tab === "taxes" ? (
+              // The Taxes card's own markup, moved rather than rewritten. The
+              // `p-6` it used to inherit from <Card> is restored here, because
+              // the panel around it deliberately has none.
+              <div className="p-6">
+                <h2 className="font-display text-[19px] leading-none text-bone">Taxes</h2>
+                <div className="mt-5 flex gap-10">
+                  <div>
+                    <Eyebrow>Buy</Eyebrow>
+                    <p className="mt-1.5 text-[26px] leading-none tabular-nums text-bone">
+                      {(read.buyTaxBps / 100).toFixed(read.buyTaxBps % 100 === 0 ? 0 : 2)}%
+                    </p>
+                  </div>
+                  <div>
+                    <Eyebrow>Sell</Eyebrow>
+                    <p className="mt-1.5 text-[26px] leading-none tabular-nums text-bone">
+                      {(read.sellTaxBps / 100).toFixed(read.sellTaxBps % 100 === 0 ? 0 : 2)}%
+                    </p>
+                  </div>
+                </div>
 
-              {/* The breakdown, in the empty half of this card. The rates above
-                  say how much a trade costs; this says who it reaches, which is
-                  the question the rates immediately raise and the card did not
-                  answer. Renders nothing on the v3 line, where the split lives
-                  on a processor this page does not read. */}
-              {read.allocation && <TaxAllocation allocation={read.allocation} />}
+                {/* A pair of zeros has two meanings and only a reading of the
+                    chain's clock separates them. "The tax window has closed" was
+                    printed here for ANY token with a taxExpiry set, which is a
+                    false statement about one whose creator called reduceTaxes(0,0)
+                    early - verified by rendering a token whose window closes in
+                    2096. The fallback below is true in all three of the remaining
+                    cases (window open, no window, clock unread), so nothing has to
+                    guess to pick it. */}
+                {read.buyTaxBps === 0 && read.sellTaxBps === 0 ? (
+                  <p className="mt-6 text-[13px] leading-relaxed text-muted">
+                    {taxState === "closed"
+                      ? "The tax window has closed. This token now trades untaxed, and the rate can never be re-armed."
+                      : "This token charges no tax on trades. An Argus launch's rates can only ever be lowered, so a zero here can never go back up."}
+                  </p>
+                ) : (
+                  // Nothing. The two numbers above are the answer, and the
+                  // sentence that used to sit here explained the ratchet a second
+                  // time to a reader who has already met it on the board and in
+                  // the docs. The zero case below still speaks, because there a
+                  // pair of zeros genuinely is ambiguous.
+                  null
+                )}
 
-              {/* The receipts under the plan. Renders nothing at all on a
-                  launch with no burn share, no tracker and no liquidity share,
-                  which keeps the card exactly as it was for those. */}
-              <Delivered
-                burnBps={read.allocation?.burn ?? 0}
-                burned={burned}
-                burnedValue={burnedValue}
-                payouts={read.payouts}
-                symbol={symbol}
-              />
-            </Card>
+                {/* 🔴 THE HEALTHY CASE NOW SAYS NOTHING, BECAUSE THE CHART BELOW
+                    ALREADY SAYS IT. This read "Part of the tax reaches holders as
+                    USDC dividends..." directly above a chart captioned "Where the
+                    tax goes" carrying a Dividends row. Two statements of one fact,
+                    and the prose was the weaker of them.
 
-            {/* Resolves its own locker through the Portal and renders its own
-                empty and unreadable states, so it is safe beside anything.
+                    The other two branches STAY, because each carries something the
+                    chart cannot: that the tax is currently zero so nothing new is
+                    arriving, and that a launch has no holder share at all. The
+                    chart drops empty rows, so "no dividends" reads there as an
+                    absence rather than as a statement.
 
-                `creatorPaid` is the one figure it cannot read for itself at a
-                sensible price: an eighteen-page `eth_getLogs` walk, summed on
-                the server with a per-process cache. Null when the walk did not
-                cover the launch's whole history, and the card then shows no
-                lifetime figure rather than a partial one. */}
-            <FeeClaimCard
-              token={read.address}
-              symbol={symbol}
-              creatorPaid={read.creatorPaid}
-              creatorTaxBps={read.allocation ? read.allocation.creator : null}
-            />
-          </div>
+                    Present tense only while there is a tax to take a share of.
+                    With both rates at zero the sentence describes a flow that has
+                    stopped, and the configuration is the only part still true. */}
+                {hasDividends ? (
+                  taxed ? null : (
+                    <p className="mt-3 text-[13px] leading-relaxed text-muted">
+                      This launch was built to pay holders <span className="text-gold">USDC</span>{" "}
+                      dividends through its{" "}
+                      <OutLink href={`${EXPLORER}/address/${read.tracker}`}>dividend tracker</OutLink>.
+                      No tax is being charged now, so nothing new is reaching it.
+                    </p>
+                  )
+                ) : (
+                  // Not silence. The old page told every visitor that holders are
+                  // paid in USDC, which is only true of a launch that configured a
+                  // holder share; this one did not, and leaving the sentence out
+                  // would let the reader carry the assumption over from the docs.
+                  // Worded without reference to a tax that may not be running.
+                  <p className="mt-3 text-[13px] leading-relaxed text-muted">
+                    This launch pays no holder dividends. It was configured without a holder share,
+                    so nothing from its tax is ever routed to holders.
+                  </p>
+                )}
+
+                {/* The breakdown, under the rates. (It used to say "in the empty
+                    half of this card", which stopped being true when the card
+                    became a full-width panel body.) The rates above say how much
+                    a trade costs; this says who it reaches, which is the question
+                    the rates immediately raise and the card did not answer.
+                    Renders nothing on the v3 line, where the split lives on a
+                    processor this page does not read. */}
+                {read.allocation && <TaxAllocation allocation={read.allocation} />}
+
+                {/* The receipts under the plan. Renders nothing at all on a
+                    launch with no burn share, no tracker and no liquidity share,
+                    which keeps the card exactly as it was for those. */}
+                <Delivered
+                  burnBps={read.allocation?.burn ?? 0}
+                  burned={burned}
+                  burnedValue={burnedValue}
+                  payouts={read.payouts}
+                  symbol={symbol}
+                />
+              </div>
+            ) : (
+              /* THE FEE CARD, MOVED AND NOT EDITED. It resolves its own locker
+                 through the Portal and renders its own empty and unreadable
+                 states, so it is safe anywhere.
+
+                 `creatorPaid` is the one figure it cannot read for itself at a
+                 sensible price: an eighteen-page `eth_getLogs` walk, summed on
+                 the server with a per-process cache. Null when the walk did not
+                 cover the launch's whole history, and the card then shows no
+                 lifetime figure rather than a partial one.
+
+                 THE WRAPPER FLATTENS ITS SHELL RATHER THAN THE CARD DOING IT.
+                 The card carries its own `rounded-card border border-line
+                 bg-card p-6`, because until now it WAS a card, sitting in the
+                 two-column grid this panel replaced. Inside the panel that
+                 shell draws a second border a few pixels inside the first. The
+                 card is left exactly as it is - its props are fixed and it owns
+                 its own states - so the doubled chrome comes off from out here
+                 and its `p-6` is kept, as this body's padding. */
+              <div className="[&>section]:rounded-none [&>section]:border-0">
+                <FeeClaimCard
+                  token={read.address}
+                  symbol={symbol}
+                  creatorPaid={read.creatorPaid}
+                  creatorTaxBps={read.allocation ? read.allocation.creator : null}
+                />
+              </div>
+            )}
+          </section>
 
           {/* The Pool card used to live here and showed, for every token, the
               pool address and fee tier under a sentence explaining that prices

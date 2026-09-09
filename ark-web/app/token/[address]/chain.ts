@@ -385,6 +385,23 @@ export type TokenRead =
       /// splitter, and null whenever the walk did not cover the whole history.
       /// Decimal strings, because this crosses into a client component.
       creatorPaid: {quote6: string; token18: string; payments: number} | null;
+      /// This launch's own splitter, or null on the v3 line, which has none.
+      ///
+      /// 🔴 IT IS RETURNED FOR THE TRADES TABLE, AND IT IS LOAD-BEARING
+      /// RATHER THAN INFORMATIONAL. A swap whose transaction went through the
+      /// launch's OWN machinery is a keeper cranking a tax swap-back, not
+      /// somebody who chose to trade, and lib/trades.ts tells the two apart by
+      /// matching the transaction's `to` against this launch's own addresses.
+      /// Measured live: $ARGUS's machinery rows go through the TOKEN and
+      /// $LOCK's go through the SPLITTER, so a caller that passes only the
+      /// token catches the first and misses the second - and $LOCK's four
+      /// machinery rows are all side BUY, so untagged they render as four
+      /// people buying it.
+      ///
+      /// Null on the v3 line is the honest answer rather than a gap: those
+      /// launches keep no splitter, and their machinery rows go through the
+      /// token, which the caller already has.
+      splitter: Address | null;
     };
 
 /* --------------------------------- reading -------------------------------- */
@@ -553,6 +570,13 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
       liquidityAddedToken18: null,
     },
     creatorPaid: null,
+    // ON THE BASE FOR THE SAME REASON, and here the reason has teeth: the
+    // hooked branch below returns `{...base}` from four places, two of them
+    // bailouts that never reach the splitter reads. Setting this at the
+    // successful return alone would leave a hooked launch whose pool read
+    // failed with no splitter - and the trades table would then render its tax
+    // cranks as ordinary buys on exactly the page that is already degraded.
+    splitter: hooked ? hooked.splitter : null,
   };
 
   // boardingBps NULL rather than 0 on every path that never got a tick. Zero is

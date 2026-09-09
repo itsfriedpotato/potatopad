@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {RANGES, type RangeKey} from "@/lib/priceSeries";
+import {mergeParams, type TokenParams} from "@/lib/tokenParams";
 
 /// The chart's range picker.
 ///
@@ -21,7 +22,15 @@ import {RANGES, type RangeKey} from "@/lib/priceSeries";
 /// history entries nobody sees and makes Back mean "the range I was just
 /// looking at", which is what a reader who waited through a 7d walk and wants
 /// their 1d line again will press.
-export function ChartRange({current}: {current: RangeKey}) {
+/// 🔴 `query` IS NOT OPTIONAL, AND THAT IS THE POINT. This shipped with
+/// `href={`?range=${r.key}`}`, which was correct while the route had one
+/// parameter and became a clobber the moment it had two: a relative href with a
+/// query string REPLACES the query string, so changing the range silently
+/// dropped whichever panel the reader was on. Requiring the caller to hand over
+/// the current parameters makes the merge unavoidable rather than remembered -
+/// a default of `{}` here would compile everywhere and reintroduce the bug at
+/// the one call site that forgot.
+export function ChartRange({current, query}: {current: RangeKey; query: TokenParams}) {
   return (
     // A radiogroup rather than a nav: these are one setting with three values,
     // and a screen reader announcing "3 links" says less than "6h, 1 of 3,
@@ -32,7 +41,7 @@ export function ChartRange({current}: {current: RangeKey}) {
         return (
           <Link
             key={r.key}
-            href={`?range=${r.key}`}
+            href={mergeParams(query, {range: r.key})}
             scroll={false}
             role="radio"
             aria-checked={on}
