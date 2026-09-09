@@ -204,7 +204,12 @@
   /* The other half of the laurel pair. See the note in the dark block: this one
      takes WHITE ink, because on a near-white page the fill has to go dark to be
      a fill at all, which is the same inversion `gold-on` already makes. */
-  --laurel-rgb:    147 103 16;
+  /* 147 103 16 measured 4.62:1 on the page. That passes, and it is the wrong
+     number anyway: the label wearing it is 10px uppercase with 0.14em tracking,
+     which WCAG's formula models as ordinary body text and APCA does not model at
+     all below 14px. 124 87 14 is 6.00 on the page and 6.51 on a card, and takes
+     white ink at 6.51 for the fill case. */
+  --laurel-rgb:    124 87 14;
   --laurel-on-rgb: 255 255 255;
 
   /* 🔴 A 3px RAIL NEEDS MORE THAN A HAIRLINE'S CONTRAST. This was

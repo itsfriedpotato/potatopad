@@ -356,7 +356,7 @@ function TaxWithSplit({
           className={[
             "pointer-events-none absolute bottom-full z-20 mb-1.5 block w-max min-w-[132px]",
             "rounded border border-line bg-page/95 p-2 text-left opacity-0 shadow-lg",
-            "backdrop-blur-[2px] transition-opacity duration-100 group-hover/tax:opacity-100",
+            "transition-opacity duration-100 group-hover/tax:opacity-100",
             align === "right" ? "right-0" : "left-0",
           ].join(" ")}
         >
@@ -624,7 +624,12 @@ function TokenListRow({
             // The seal overhangs a corner and needs clearance no table cell has;
             // in a row the same fact is a word, and a word is what the card's
             // own sr-only text was saying underneath the seal anyway.
-            <span className="shrink-0 rounded-[4px] border border-gold px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-gold">
+            // 🔴 LAUREL, NOT VIOLET, and the word is the reason. A laurel
+            // wreath IS what graduated means, it is drawn on every banner in
+            // the brand art, and violet in that art is the eye rather than the
+            // prize. Violet marks what you can DO on this page; this is the one
+            // thing on a row that has already been done.
+            <span className="shrink-0 rounded-[4px] border border-laurel/60 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-laurel">
               Graduated
             </span>
           )}
@@ -804,116 +809,60 @@ export default async function BoardPage() {
             It steps 180/215/255 rather than using an aspect ratio, so the board
             itself stays above the fold. A hero that fills the screen makes a
             launchpad look like a brochure. */}
-        <div className="relative h-[180px] overflow-hidden rounded-[12px] border border-line sm:h-[215px] lg:h-[255px]">
-          {/* The artwork is a curve, not a painting.
-              
-              This was an oil painting of Noah's ark, inherited from the brand
-              this site used to be, and it was the last warm object left after
-              the palette went violet: the only orange thing on the page, which
-              read as an image someone forgot to swap rather than a choice.
+        {/* 🔴 THE GRADIENT HERO IS GONE, AND THE ARGUMENT IS OBSERVATIONAL
+            RATHER THAN AESTHETIC. Neither category leader has a hero at all:
+            DexScreener puts a ten-column header and 200 rows at the top of the
+            viewport, Hyperliquid puts the order book there. In a market the
+            data IS the hero, and a centred gradient headline signals a
+            marketing site with a token list somewhere below it.
 
-              What replaced it is a single hairline violet line that climbs
-              monotonically from the lower left and exits the right edge still
-              rising. It is the bonding curve a token actually travels, drawn as
-              a plotted instrument line, so it means something rather than
-              decorating. It also cannot date the way an illustration does.
+            It also cost the fold. Measured before removal: nav 111, hero 320,
+            Featured 283, controls 53, so the first row of the product began
+            around 767px of a 1135px screen. On a 386px phone the same stack ran
+            to ~780px, a full screen and then some, and King of the Hill was
+            hidden entirely below 1024px, so the one live thing on the page was
+            absent on the tier most of the traffic uses.
 
-              object-CENTER, not the old 50%/74%. That offset existed to frame a
-              subject inside a tall canvas; the file is now pre-cut to this
-              band's own 4.3:1, so there is nothing left for the crop to aim at
-              and centring is the honest instruction. 2994KB -> 557KB with it.
-
-              preload, not priority: priority is deprecated as of Next 16. */}
-          {/* A CSS background, not next/image, and the reason is the second
-              plate. There are now two heroes - one built for a dark ground, one
-              for a light one - and two <Image> tags toggled by CSS would DOWNLOAD
-              BOTH, roughly 900KB to show 400KB of it. A background-image resolves
-              `--hero-art` and fetches only the plate the current theme names.
-
-              The cost is next/image's srcset and format negotiation, which this
-              particular element barely used: it is a fixed decorative banner with
-              `alt=""`, rendered at one size inside a 1180px column. */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-[image:var(--hero-art)] bg-cover bg-center bg-no-repeat"
-          />
-          {/* The scrim is much less load-bearing than it was: the plate is
-              near-black by construction now rather than a lit painting, so this
-              is holding the headline off a faint gradient instead of off a
-              sunlit hull. Kept, because the curve does brighten the lower band
-              and the subline crosses it on narrow screens. */}
-          <div className="absolute inset-0 bg-gradient-to-t from-page/95 via-page/70 via-45% to-page/5 sm:bg-gradient-to-r sm:from-page/94 sm:via-page/40 sm:via-48% sm:to-transparent" />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 opacity-[0.04] mix-blend-overlay"
-            style={{backgroundImage: HERO_GRAIN}}
-          />
-
-            {/* Over the right of the frame, where the curve is still low and the
-                plate is flat black. The curve rises INTO this corner and passes
-                behind the card, which is the one place the composition wants
-                something in front of it. Hidden below lg: under
-                about 1024px the headline and the card fight for the same band,
-                and the headline wins.
-
-                THE OLD JUSTIFICATION FOR HIDING IT IS NO LONGER TRUE and is
-                worth correcting rather than deleting. It read "nothing is lost
-                there, since the same token is the first card on the board
-                immediately below", which held while the board opened sorted by
-                market cap. It opens sorted by LAST BUY now, so the crowned token
-                is wherever its most recent trade puts it and is not reliably
-                first, or even on the first page. What survives is the weaker
-                claim that it is on the board at all: the crown is drawn from the
-                same rows and never from anywhere else, so a phone reader meets
-                the token without the crown rather than not at all. */}
-            {/* z-10 is load-bearing, not decoration. The headline overlay below is
-                absolute inset-0, so it covers the WHOLE hero including this corner, and it
-                comes later in the DOM. Without a stacking order it paints on top and eats
-                every click on the card. pointer-events-auto does not help: the card is not
-                ignoring pointers, it is underneath something that is not. */}
-            <div className="pointer-events-none absolute inset-y-0 right-6 z-10 hidden items-center lg:flex">
-              <div className="pointer-events-auto">
-                <KingOfTheHill token={king} />
-              </div>
-            </div>
-
-          {/* Shadowed rather than scrimmed harder. The type crosses the meme
-              procession, which is midtone, so a heavier gradient would be
-              needed to carry it and that buys legibility by hiding the picture.
-              A shadow costs the artwork nothing.
-
-              The halo is `--page`, not a fixed near-black, and that is a
-              behaviour change rather than a rename: in light it stops darkening
-              and starts LIGHTENING, because the type it is carrying flips too
-              (cream is #16161A there). Same trick both ways round - a halo the
-              colour of the ground the text would sit on if the artwork were not
-              in the way - and it now matches the gradient above it, which was
-              already page-coloured and already flips. */}
-          <div
-            className="absolute inset-0 flex flex-col justify-end px-5 pb-5 sm:justify-center sm:px-12 sm:pb-0"
-            style={{textShadow: "0 2px 18px rgb(var(--page-rgb) / 0.95), 0 1px 3px rgb(var(--page-rgb) / 0.9)"}}
-          >
-            {/* ONE LINE, and the second one is gone rather than rewritten.
-                "The launchpad that carries them through the flood" was the
-                ark's own sentence - the flood is the thing the ark was built
-                for, and it means nothing on a product named after the giant
-                who never shut all his eyes. Its replacement described the
-                product accurately and still read as filler under a headline
-                that had already made the claim.
-
-                What survives says it in five words: a seat for every idea is
-                a promise about PERMISSION, that there is no gate and nobody to
-                ask. The hero is carrying artwork and a crown card as well, so
-                a second sentence was competing with both.
-
-                If a supporting line ever comes back, it belongs BELOW the
-                fold with the board, not stacked on the headline - the docs
-                lede and /create already carry the longer version. */}
-            <h1 className="font-display text-[28px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[36px] lg:text-[42px]">
+            The tagline survives as one line above the module rather than as a
+            band of its own. It is a good line; it was not worth 320px. */}
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] uppercase tracking-[0.14em] text-muted">A place for your next idea</p>
+            <h1 className="mt-2 font-display text-[26px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[32px]">
               Every idea gets a seat.
             </h1>
+            {/* 🔴 THE NUMBERS WERE ALREADY COMPUTED AND NOBODY SAW THEM.
+                `readPadStats` folds launch count, graduated count and total
+                market cap out of `readBoard()`, which this page has already
+                awaited, so these three cost nothing at all. Volume is
+                deliberately NOT here: it is the one figure in that module that
+                needs a log walk from PAD_GENESIS, ~61 pages cold and growing 19
+                a day, on a page LiveRefresh re-renders every 20 seconds. */}
+            <dl className="mt-5 flex flex-wrap gap-x-8 gap-y-3">
+              {[
+                ["Launched", String(entries.length)],
+                ["Graduated", String(entries.filter((e) => e.graduated).length)],
+                ["Total cap", formatCompactUsd(entries.reduce((a, e) => a + BigInt(e.marketCapUsdc6), 0n))],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-[10px] uppercase tracking-[0.12em] text-muted">{label}</dt>
+                  <dd className="mt-1 font-display text-[20px] leading-none tabular-nums text-bone">{value}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
+
+          {/* 🔴 NO LONGER `lg` ONLY. The crown was wrapped in `hidden lg:flex`
+              and the page's own comment admitted the justification had gone
+              stale. It is the only alive thing here, so it now leads on every
+              width, above the tape, which is the order the owner asked for. */}
+          {king && (
+            <div className="shrink-0 lg:self-center">
+              <KingOfTheHill token={king} />
+            </div>
+          )}
         </div>
+
       </section>
 
       {/* Two things cross the boundary here and both are deliberate. The rows

@@ -80,7 +80,7 @@ function CrownMark({uid}: {uid: string}) {
   const wearId = `ark-crown-wear-${uid}`;
 
   return (
-    <svg viewBox="0 0 95 70" width="19" height="14" fill="none" aria-hidden="true" className="shrink-0 text-gold">
+    <svg viewBox="0 0 95 70" width="19" height="14" fill="none" aria-hidden="true" className="shrink-0 text-laurel">
       <defs>
         {/* The seal's distress filter, with two numbers moved. baseFrequency is
             0.13 rather than 0.22 so a patch is about 7.7 units, which at this
@@ -210,15 +210,20 @@ export function KingOfTheHill({token}: {token: KingToken | null}) {
             ? `King of the hill: ${token.name}, graduated`
             : `King of the hill: ${token.name}, ${spoken} boarded`
       }
-      className="group block w-[260px] rounded-[12px] border border-gold-lo bg-page/90 p-4 backdrop-blur-[2px]
-        transition-colors hover:border-gold
+      // 🔴 THE CROWN IS GOLD IN THE ARTWORK AND WAS VIOLET HERE. Laurel is the
+      // accent for what has been ACHIEVED, and King of the Hill is the only
+      // thing on the page that is purely that. The backdrop-blur went with it:
+      // measured at 2px, which is below the threshold where frosting reads as a
+      // material at all, so it was GPU compositing cost for no visual return.
+      className="group block w-[260px] rounded-[12px] border border-laurel/45 bg-page p-4
+        transition-colors hover:border-laurel/80
         focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
     >
       {/* Crown and label are one gold. A half-step to gold-hi on the mark alone
           reads as an inconsistency at 14px, not as metal catching the light. */}
       <div className="flex items-center gap-2">
         <CrownMark uid={token.address} />
-        <span className="text-[10px] uppercase tracking-[0.14em] text-gold">King of the hill</span>
+        <span className="text-[10px] uppercase tracking-[0.14em] text-laurel">King of the hill</span>
       </div>
 
       {/* 40px, above the 32 of design system 4.3, which is what squares the disc
