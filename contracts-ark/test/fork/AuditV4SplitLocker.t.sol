@@ -157,9 +157,25 @@ contract AuditNettingSuppressionTest is HookedLineBase {
         // distributes what 24 jammed blocks could not touch, which is the
         // property that makes "carried" mean carried rather than stranded.
         vm.roll(block.number + 8);
+        uint256 treasuryQuoteBeforeA1 = treasury.balance;
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
         assertGt(creator.balance, 0, "the carried leg never reached the creator afterwards");
-        assertGt(IERC20(L.token).balanceOf(treasury), 0, "the treasury was never paid afterwards");
+
+        // 🔴 PAID IN QUOTE, AND HOLDING NO TOKEN AT ANY POINT IN THIS TEST.
+        // The treasury is a quote-side claimant now, so "the treasury was paid"
+        // is a native-balance question. The token assertion below is the
+        // stronger half: across a 24-block jam AND the honest crank that clears
+        // it, not one unit of the launched token ever reached the treasury.
+        assertGt(
+            treasury.balance,
+            treasuryQuoteBeforeA1,
+            "the treasury was never paid afterwards"
+        );
+        assertEq(
+            IERC20(L.token).balanceOf(treasury),
+            0,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+        );
     }
 
     /// @notice The same suppression on a launch where the token leg DOES have

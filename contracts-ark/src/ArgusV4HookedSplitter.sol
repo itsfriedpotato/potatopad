@@ -182,7 +182,7 @@ struct SplitterConfig {
 ///      at all. It is replaced. What a creator sets is a share of TOTAL VALUE:
 ///
 ///        | bucket    | paid in                                             |
-///        | treasury  | BOTH legs, in kind, off the top                     |
+///        | treasury  | the QUOTE asset. Always. Never tokens.               |
 ///        | creator   | the QUOTE asset. Always. Never tokens.               |
 ///        | burn      | the launched TOKEN. Always.                          |
 ///        | dividend  | whatever the tracker's `payoutAsset` is              |
@@ -222,8 +222,6 @@ struct SplitterConfig {
 ///      🔴 WHAT "60% MEANS 60%" GUARANTEES, AND WHERE IT STOPS
 ///      ------------------------------------------------------------------
 ///      EXACT, ALWAYS, INDEPENDENT OF PRICE:
-///        - the treasury's cut, in both currencies and in value, because it is
-///          taken in kind BEFORE the swap;
 ///        - each bucket's share of the pot it is paid out of - the divisions are
 ///          truncating and the last bucket takes the REMAINDER, so the parts sum
 ///          to the pot exactly, to the wei;
@@ -234,6 +232,20 @@ struct SplitterConfig {
 ///          ones. The netting swap pays the pool's own 1% fee and moves the price
 ///          against itself, so a 60% creator allocation delivers 60% of value
 ///          less that cost.
+///        - 🔴 THE TREASURY'S CUT, WHICH MOVED HERE FROM THE LIST ABOVE. It used
+///          to be `t` of each leg taken in kind before the swap, which made it
+///          exact and made the platform the involuntary holder of a share of
+///          every token ever launched. It is now paid in quote out of the
+///          realised pot, on the same terms as the creator, and carries the
+///          netting cost on whatever fraction of it had to be converted.
+///          Measured at the fork pin: 0.49% to 0.68% short of a flat tenth
+///          across the allocations in `ArgusV4HookedLine.t.sol`. That is the
+///          price of the guarantee below, and it was paid deliberately.
+///
+///      UNCONDITIONAL, AND THE REASON THIS DESIGN EXISTS:
+///        - the treasury is paid in the QUOTE ASSET and never in the launched
+///          token, at every allocation, in every price regime, on every launch.
+///          See {_quoteSideWeight}, and `test_D8` for the sweep.
 ///
 ///      That is the reverse of the previous design's guarantee, which was exact
 ///      per leg and wrong per bucket. It belongs in the creator-facing copy, and
@@ -562,7 +574,7 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     /// @notice A leg whose currency has NO claimant under this launch's
     ///         allocation, carried to the next crank UNTAXED instead of being
     ///         taxed into a pot nobody can be paid out of.
-    /// @dev See {_carryUnclaimedLeg}. Disclosed on chain, per crank, because the
+    /// @dev See {_carryUnclaimedQuote}. Disclosed on chain, per crank, because the
     ///      alternative reading - a silently shrinking balance - is exactly what
     ///      made F-1's bleed invisible for as long as it was.
     event UnclaimedLegCarried(bool tokenLeg, uint256 amount);
@@ -720,6 +732,17 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         uint256 potToken18;
         uint16 wQuote;
         uint16 wToken;
+        /// @dev {_quoteSideWeight}: the treasury's weight PLUS the allocation's
+        ///      quote-side weight scaled onto the post-treasury remainder, so it
+        ///      is the share of TOTAL value that has to end up in quote. The
+        ///      netting is sized against this; `wQuote` still divides what is
+        ///      left after the treasury has been paid out of the realised pot.
+        uint16 wQuoteAll;
+        /// @dev The quote the netting was SIZED to end up holding - the treasury's
+        ///      entitlement plus the allocation's quote-side needs, in 6dp. Kept
+        ///      because {_carryUnclaimedQuote} cannot re-derive it: it is a share
+        ///      of TOTAL value, and that function can only see the quote leg.
+        uint256 needQuote6;
         uint16 divQuoteBps;
         uint16 divTokenBps;
         /// @dev The swap budget {_capPlan} INTENDS to spend, in ppm of depth.
@@ -799,6 +822,7 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
 
         bytes32 reason;
         (c.wQuote, c.wToken, c.divQuoteBps, c.divTokenBps, reason) = _weights(c.sqrtPriceX96);
+        c.wQuoteAll = _quoteSideWeight(c.wQuote);
         if (reason != bytes32(0)) emit DividendRerouted(dividendBps, reason);
     }
 
@@ -855,6 +879,46 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         wToken = burnBps + divTokenBps + (liq - liqQuote);
     }
 
+    /// @notice 🔴 THE TREASURY IS A QUOTE-SIDE CLAIMANT, NOT A CUT OFF THE TOP.
+    ///
+    /// @dev It is paid in the quote asset ALWAYS, on every launch, at every
+    ///      allocation, in every price regime - it is never handed the launched
+    ///      token. That is the whole of this function's reason to exist.
+    ///
+    ///      The previous design took `treasuryBps` of EACH ARRIVAL LEG in kind,
+    ///      before the netting swap. That made the cut exact and independent of
+    ///      price, and it made the platform the involuntary holder of a share of
+    ///      every token ever launched - 21.6M tokens across thirteen of them by
+    ///      the time it was changed, against 578 USDC of realised revenue. The
+    ///      sell pressure did not disappear; it moved off chain, to be realised
+    ///      at a worse price by a discretionary sale nobody had sized.
+    ///
+    ///      Expressing it as a WEIGHT rather than as a second, separate skim is
+    ///      what keeps the netting a single swap: the treasury's quote is bought
+    ///      by the same trade that buys the creator's, and a launch whose
+    ///      allocation already wants quote pays no extra spread for it.
+    ///
+    ///      THE ARITHMETIC. The treasury takes `t` of total value; the
+    ///      allocation divides the remaining `BPS - t`. So the share of total
+    ///      value that must end up in quote is
+    ///
+    ///          wQuoteAll = t + (BPS - t) * wQuote / BPS
+    ///
+    ///      and the token side is the complement. The complement is taken by
+    ///      SUBTRACTION at the two call sites rather than by a second truncating
+    ///      multiplication, for the same reason `liqQuote` is: two independent
+    ///      truncations of a partition do not sum back to the whole.
+    ///
+    ///      `t == 0` yields `wQuoteAll == wQuote` exactly, so a treasury-free
+    ///      launch nets precisely as it did before this existed. `t == BPS`
+    ///      yields `BPS`, so everything is sold and the treasury takes it all.
+    ///      Both ends are reachable - {initialize} refuses only `t > BPS` - and
+    ///      both are fuzzed.
+    function _quoteSideWeight(uint16 wQuote) private view returns (uint16) {
+        uint256 t = treasuryBps;
+        return uint16(t + ((ArgusConstants.BPS - t) * wQuote) / ArgusConstants.BPS);
+    }
+
     /// @dev THE NETTING. Value both legs at spot, work out how much of the total
     ///      each currency's claimants need, and close the gap with ONE swap.
     ///
@@ -874,13 +938,20 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      the liveness property {NettingSwapFailed} was written for is
     ///      unchanged; only the value transfer is gone.
     ///
-    ///      THE TREASURY COMES OFF THE TOP, IN KIND - which is
-    ///      `ArgusTaxProcessor._intake`'s shape and is what makes "the treasury
-    ///      takes 10%" mean the same thing on all three Argus lines. It is paid
-    ///      in the currencies it arrived in, at the ratio it arrived in, at a
-    ///      price used for nothing but sizing. What moved is WHEN, not HOW MUCH:
-    ///      on every crank that completes, the cut is byte-identical to the
-    ///      previous design's.
+    ///      🔴 THE TREASURY NO LONGER COMES OFF THE TOP, AND NO LONGER COMES IN
+    ///      KIND. It is a claimant on the quote side of the netting - see
+    ///      {_quoteSideWeight} - so the same single swap that buys the creator's
+    ///      quote buys the platform's, and the launched token is never paid to
+    ///      it at any allocation.
+    ///
+    ///      WHAT THAT COSTS, STATED WHERE IT IS INCURRED. `ArgusTaxProcessor._intake`
+    ///      still takes its cut in kind, so "the treasury takes 10%" no longer
+    ///      means the same thing on all three Argus lines: on this one it means
+    ///      10% of value, delivered in quote, less the netting cost on the part
+    ///      that had to be converted. Every launch already live keeps the in-kind
+    ///      behaviour permanently - the splitter is a clone with no upgrade path -
+    ///      so both meanings will be readable on chain for as long as those
+    ///      launches exist.
     ///
     ///      ONE SWAP, NEVER TWO. The requirements are summed per currency and
     ///      netted, so a crank either sells the token leg or buys with the quote
@@ -889,39 +960,45 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     function _net(Crank memory c) private {
         uint16 t = treasuryBps;
 
-        // The notional post-treasury legs, used ONLY to size. Nothing is paid
-        // from these numbers.
-        (uint256 qn, uint256 tn) = _postTreasury(c, t);
-
         bool selling;
         uint256 amountIn;
         {
-            uint256 value = qn + _quoteValueOf(tn, c.sqrtPriceX96);
-            uint256 needQuote = (value * c.wQuote) / ArgusConstants.BPS;
-            if (needQuote > qn) {
+            // THE WHOLE ARRIVAL, NOT A POST-TREASURY REMAINDER. The treasury is
+            // one of the quote-side claimants the swap is sized for - see
+            // {_quoteSideWeight} - so there is no longer a leg to skim first.
+            uint256 value = c.quote6 + _quoteValueOf(c.token18, c.sqrtPriceX96);
+            c.needQuote6 = (value * c.wQuoteAll) / ArgusConstants.BPS;
+            if (c.needQuote6 > c.quote6) {
                 selling = true;
-                amountIn = _tokenValueOf(needQuote - qn, c.sqrtPriceX96);
+                amountIn = _tokenValueOf(c.needQuote6 - c.quote6, c.sqrtPriceX96);
             } else {
-                amountIn = qn - needQuote;
+                amountIn = c.quote6 - c.needQuote6;
             }
         }
 
+        // {_capPlan} SCALES THE ARRIVALS ITSELF and carries the remainder, and
+        // every quantity above is linear in them, so a capped plan needs no
+        // re-derivation here - only the smaller `amountIn`.
         (bool capped, uint256 allowed) = _capPlan(c, selling, amountIn);
         if (capped) {
-            // Every quantity above is linear in the arrivals, so re-deriving the
-            // two legs from the scaled arrivals is the whole of the adjustment.
-            (qn, tn) = _postTreasury(c, t);
             amountIn = allowed;
+            // Re-sized from the arrivals {_capPlan} kept. Every quantity here is
+            // linear in them, so this is the whole of the adjustment - but it
+            // cannot be skipped, because `needQuote6` is carried into
+            // {_carryUnclaimedQuote} and a stale one would carry the wrong leg.
+            c.needQuote6 = ((c.quote6 + _quoteValueOf(c.token18, c.sqrtPriceX96))
+                * c.wQuoteAll) / ArgusConstants.BPS;
         }
 
         // A CLAMP, NOT A CORRECTION. `needQuote <= value` holds by construction
-        // (`wQuote <= BPS`), so `amountIn <= tn` follows - to within the rounding
-        // of two `mulDiv`s. This bounds that rounding rather than any modelling
-        // error, and a swap of more than is held would revert in settlement.
+        // (`wQuoteAll <= BPS`, since `t + (BPS - t) * wQuote / BPS <= BPS`), so
+        // `amountIn <= c.token18` follows - to within the rounding of two
+        // `mulDiv`s. This bounds that rounding rather than any modelling error,
+        // and a swap of more than is held would revert in settlement.
         if (selling) {
-            if (amountIn > tn) amountIn = tn;
-        } else if (amountIn > qn) {
-            amountIn = qn;
+            if (amountIn > c.token18) amountIn = c.token18;
+        } else if (amountIn > c.quote6) {
+            amountIn = c.quote6;
         }
 
         // 🔴 F-6. NO NETTING BUY WHILE THE OPENING WINDOW IS RUNNING.
@@ -992,11 +1069,10 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         // the first draft of this fix did - pays the treasury 10% of a residue
         // that is then carried, i.e. it leaves the whole partial-fill half of
         // F-1's bleed intact while looking fixed. `test_Q3` caught it.
-        _carryUnclaimedLeg(c, t, selling, spent);
-        (qn, tn) = _postTreasury(c, t);
+        _carryUnclaimedQuote(c, selling, spent);
 
-        c.potQuote6 = qn;
-        c.potToken18 = tn;
+        c.potQuote6 = c.quote6;
+        c.potToken18 = c.token18;
         if (selling) {
             c.potToken18 -= spent;
             c.potQuote6 += got;
@@ -1005,97 +1081,101 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             c.potToken18 += got;
         }
 
-        // THE TREASURY, IN KIND, ON THE ARRIVALS THIS CRANK IS DISTRIBUTING.
-        _pushQuote(treasury, c.quote6 - qn);
-        _pushToken(treasury, c.token18 - tn);
+        // 🔴 THE TREASURY, IN QUOTE, OUT OF THE REALISED QUOTE POT - NEVER IN
+        // THE LAUNCHED TOKEN, AT ANY ALLOCATION.
+        //
+        // Its weight within that pot is `t / wQuoteAll`, which is the treasury's
+        // share of total value divided by the quote side's share of total value.
+        // The pot is what the swap actually REALISED, so the treasury is exposed
+        // to the netting's slippage on exactly the same terms as the creator,
+        // and for the same reason: no number an attacker can move ever reaches a
+        // payout amount, because the price only ever sized the swap.
+        //
+        // `wQuoteAll == 0` needs `t == 0` AND `wQuote == 0` - a launch that pays
+        // the platform nothing and wants no quote. There is then no claimant and
+        // no divisor, and the guard is the same one {_shares} makes for the same
+        // reason rather than a special case invented here.
+        //
+        // TAKEN OFF THE POT BEFORE {_allocate} DIVIDES IT, so `wQuote` continues
+        // to divide only what the allocation's own buckets are entitled to and
+        // {_shares} needs no third weight.
+        uint256 cut =
+            c.wQuoteAll == 0 ? 0 : Math.mulDiv(c.potQuote6, t, c.wQuoteAll);
+        c.potQuote6 -= cut;
+        _pushQuote(treasury, cut);
     }
 
-    /// @dev The two arrival legs less the treasury's cut.
+    /// @notice 🔴 F-1's SECOND HALF, RE-DERIVED FOR A QUOTE-ONLY TREASURY.
+    ///         A QUOTE LEG THE NETTING COULD NOT CONVERT IS NOT PAID OUT.
     ///
-    ///      🔴 ONE COMPUTATION SITE, ON PURPOSE. The F-1 restructure needs this
-    ///      three times - to size the swap, to re-derive after the cap scales
-    ///      the arrivals, and again after an unclaimed leg is shrunk - and
-    ///      writing it out three times made the mutation harness's `MS4` (the
-    ///      treasury cut deleted) SURVIVE: the mutant edited one site and the
-    ///      other two still applied the cut, so the guard read as covered while
-    ///      a real deletion would have been caught by nothing. A single site is
-    ///      a single thing for a mutant to delete.
-    function _postTreasury(Crank memory c, uint16 t)
-        private
-        pure
-        returns (uint256 qn, uint256 tn)
-    {
-        qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;
-        tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;
-    }
+    /// @dev WHAT CHANGED, AND WHY ONE OF THE TWO BRANCHES IS GONE.
+    ///
+    ///      Under the per-leg design the treasury took `t` of EACH ARRIVAL in
+    ///      kind, so a leg with no claimant was taxed on arrival, carried whole,
+    ///      and taxed AGAIN next crank - a geometric bleed measured at 91.99% of
+    ///      a token leg in 24 blocks. Both legs had it, so both were carried.
+    ///
+    ///      THE TOKEN BRANCH NO LONGER HAS A DEFECT TO FIX, and keeping it would
+    ///      be worse than deleting it. The treasury is now paid out of the
+    ///      realised QUOTE pot, so an unsold token residue is never taxed at all:
+    ///      it reaches `_shares(pot, 0, 0, 0)`, which pays nobody, and it sits in
+    ///      this contract's balance as the next crank's revenue - untaxed, once,
+    ///      and taxed only on the value a later crank actually realises. Carrying
+    ///      it explicitly would split one residue between an explicit carry and
+    ///      an implicit one on an `engaged` formula that no longer describes
+    ///      anything, which is bookkeeping that can only disagree with itself.
+    ///
+    ///      THE QUOTE BRANCH IS STILL LOAD-BEARING, AND FOR A SHARPER REASON
+    ///      THAN BEFORE. `[0, 10000, 0, 0]` - all burn - yields `wQuote == 0`, so
+    ///      `wQuoteAll == t` and the treasury is the quote pot's ONLY claimant.
+    ///      Its weight within that pot is therefore `t / t`, i.e. ALL OF IT. A
+    ///      netting buy that fills short leaves unconverted quote in that pot and
+    ///      the treasury would take every unit of it: not a bleed but a total
+    ///      absorption, and worse than the defect this function was written for.
+    ///
+    ///      THE FORMULA SURVIVES UNCHANGED, which is worth stating because the
+    ///      reasoning behind it did not. `engaged = spent * BPS / (BPS - t)` was
+    ///      derived as "invert the arrival tax". There is no arrival tax now, and
+    ///      it is instead "of the quote that was engaged, `BPS - t` funded the
+    ///      buy and `t` is the treasury's" - which is the same algebra reached
+    ///      from the other end. `engaged - spent == engaged * t / BPS` exactly,
+    ///      so the treasury takes precisely `t` of what the crank converted and
+    ///      the rest is carried untouched.
+    ///
+    ///      `t == 0` makes `engaged == spent`: a treasury-free launch carries
+    ///      everything it did not convert and pays nobody, which is correct and
+    ///      is why the division by `BPS - t` cannot be reached with `t == BPS`
+    ///      unless `wQuote == 0` AND the crank bought, which needs
+    ///      `wQuoteAll == BPS` to be false and `t == BPS` makes it true.
+    function _carryUnclaimedQuote(Crank memory c, bool selling, uint256 spent) private {
+        if (c.wQuote != 0 || selling) return;
 
-    /// @notice 🔴 THE SECOND HALF OF F-1, AND IT IS SEPARABLE FROM THE FIRST.
-    ///         A LEG WITH NO CLAIMANT IS NOT DISTRIBUTED, SO IT IS NOT TAXED.
-    ///
-    /// @dev `[10000, 0, 0, 0]` under `RewardMode.NONE` is a legal launch and it
-    ///      yields `wToken == 0`: literally nothing wants the launched token, so
-    ///      the netting is supposed to sell ALL of it and pay the creator in
-    ///      quote. When the sale is short - a bound price limit, a capped crank,
-    ///      a pool that took less than it was offered - the remainder sits in a
-    ///      pot `_shares(pot, 0, 0, 0)` returns zeros for. It had already been
-    ///      taxed on arrival, it reaches nobody, and next crank it is revenue
-    ///      again and is taxed AGAIN. That is the geometric bleed F-1 measured,
-    ///      and it survives the first half of the fix because it needs no
-    ///      attacker: a bound price limit is enough.
-    ///
-    ///      THE RULE: the treasury's cut on such a leg is taken on the portion
-    ///      the swap actually CONSUMED, and the rest is carried untaxed.
-    ///      `engaged = spent + spent * t / (BPS - t)` inverts the arrival tax
-    ///      exactly, so a crank that sells the whole leg pays a byte-identical
-    ///      cut to the previous design - which is why §8's 10.00-10.06% band is
-    ///      undisturbed - and a crank that sells none pays nothing.
-    ///
-    ///      🔴 IT KEYS ON THE WEIGHT, NOT ON THE SWAP DIRECTION, AND THE FIRST
-    ///      DRAFT OF THIS FIX GOT THAT WRONG. It read `if (selling ? c.wToken !=
-    ///      0 : c.wQuote != 0) return;`, on the argument that the unclaimed leg
-    ///      is always the swap's INPUT leg - `wToken == 0` forces `needQuote ==
-    ///      value >= qn` so the crank sells the token, and `wQuote == 0` forces
-    ///      `needQuote == 0 <= qn` so it spends the quote. That is true whenever
-    ///      a swap is sized, and it is FALSE in the dust regime: once the token
-    ///      residue is worth less than ONE quote unit at spot,
-    ///      `_quoteValueOf(tn)` truncates to zero, `needQuote == qn`, the crank
-    ///      is classified as buying with `amountIn == 0`, and the branch above
-    ///      returned early - leaving the no-claimant token leg taxed 10% on
-    ///      arrival, every crank, forever. `test_R2` measured that tail decaying
-    ///      by exactly 0.9 per crank: the same geometric bleed F-1 reported, at
-    ///      dust scale, surviving the fix for it.
-    ///
-    ///      `wQuote + wToken == BPS` means at most one of these can fire, and
-    ///      `spent` is credited only to the leg the swap actually consumed.
-    function _carryUnclaimedLeg(Crank memory c, uint16 t, bool selling, uint256 spent) private {
-        if (c.wToken == 0) {
-            _carryLeg(c, t, true, selling ? spent : 0);
-        } else if (c.wQuote == 0) {
-            _carryLeg(c, t, false, selling ? 0 : spent);
-        }
-    }
-
-    /// @dev `used` is what the netting swap CONSUMED of this leg - zero when the
-    ///      swap did not run, or ran in the other direction, in which case the
-    ///      whole leg is carried and nothing is taxed.
-    function _carryLeg(Crank memory c, uint16 t, bool tokenLeg, uint256 used) private {
-        uint256 arrived = tokenLeg ? c.token18 : c.quote6;
+        uint256 arrived = c.quote6;
         if (arrived == 0) return;
 
-        // The arrival-side tax attributable to what the swap consumed. Never
-        // more than what is left after the spend, because `used <= arrived -
-        // arrived * t / BPS` holds by the clamp in {_net}.
-        uint256 engaged = used + Math.mulDiv(used, t, ArgusConstants.BPS - t);
+        // 🔴 THE TREASURY'S OWN SHARE IS PART OF WHAT WAS ENGAGED, and leaving it
+        // out is the defect `test_D9` was written to catch. It measured the
+        // treasury taking 50,946 against an entitlement of 300,346 - a sixth of
+        // what it was owed - on a launch whose token leg was fully burned.
+        //
+        // The first version of this inverted the old design's arrival tax,
+        // `spent * BPS / (BPS - t)`, on the reasoning that `spent` was the
+        // `BPS - t` part of whatever was engaged. That is true only when the
+        // treasury's share is a share OF THIS LEG. It is not: `needQuote6` is a
+        // share of TOTAL value, so on an all-burn launch it is sized against the
+        // token leg as well, and the old formula silently paid the platform a
+        // tenth of the quote leg instead of a tenth of the pair.
+        //
+        // The quote leg funds exactly two things - the treasury's entitlement,
+        // which is not spent, and the buy, which is - so what the crank engaged
+        // is their sum, and everything above it is untouched revenue that the
+        // next crank will re-size from scratch.
+        uint256 engaged = c.needQuote6 + spent;
         if (engaged > arrived) engaged = arrived;
 
-        if (tokenLeg) {
-            c.carriedToken18 += c.token18 - engaged;
-            c.token18 = engaged;
-        } else {
-            c.carriedQuote6 += c.quote6 - engaged;
-            c.quote6 = engaged;
-        }
-        emit UnclaimedLegCarried(tokenLeg, arrived - engaged);
+        c.carriedQuote6 += arrived - engaged;
+        c.quote6 = engaged;
+        emit UnclaimedLegCarried(false, arrived - engaged);
     }
 
     /// @dev Whether this launch's opening tax is still running. See F-6 in
@@ -1459,12 +1539,16 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      therefore cannot be quietly enriched - the dust becomes LP principal
     ///      in the launch's own locked position.
     ///
-    ///      A POT WITH NO CLAIMANTS IS NOT DISTRIBUTED. `wQuote == 0` means
-    ///      literally nothing wants the quote currency (100% burn, no dividend,
-    ///      no liquidity), in which case the netting sold all of it and what is
-    ///      left is rounding. It stays in this contract's balance, unaccounted,
-    ///      and the next crank swaps it too. Paying it to somebody would be
-    ///      inventing a claimant.
+    ///      A POT WITH NO CLAIMANTS IS NOT DISTRIBUTED, AND THE POT THIS SEES
+    ///      HAS ALREADY HAD THE TREASURY TAKEN OUT OF IT. `wQuote == 0` means
+    ///      nothing in the ALLOCATION wants the quote currency (100% burn, no
+    ///      dividend, no liquidity) - it no longer means the quote pot has no
+    ///      claimant at all, because the treasury is one and is paid in {_net}
+    ///      before this runs. What reaches here in that case is what the netting
+    ///      could not convert, {_carryUnclaimedQuote} having already shrunk the
+    ///      leg to what it did convert. It stays in this contract's balance,
+    ///      unaccounted, and the next crank swaps it too. Paying it to somebody
+    ///      would be inventing a claimant.
     function _allocate(Crank memory c) private returns (uint256 liqQuote6, uint256 liqToken18) {
         uint256 forNamed;
         uint256 forDividend;

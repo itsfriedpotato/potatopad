@@ -344,12 +344,12 @@
     "id": "MS4",
     "contract": "HookedDistributionTest",
     "matchTest": "test_D1|test_D6",
-    "why": "the treasury cut deleted from the netting - and CONSERVATION STILL HOLDS everywhere else, which is why the share fuzz alone is not enough",
+    "why": "the treasury cut deleted from the netting - and CONSERVATION STILL HOLDS everywhere else, which is why the share fuzz alone is not enough. Re-aimed when the cut moved from an in-kind skim off both arrival legs to a quote-only payout out of the realised pot; the mutant is the same deletion at the site that now performs it.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        qn = c.quote6 - (c.quote6 * t) / ArgusConstants.BPS;\n        tn = c.token18 - (c.token18 * t) / ArgusConstants.BPS;\n    }",
-        "        qn = c.quote6;\n        tn = c.token18;\n        t;\n    }"
+        "        uint256 cut =\n            c.wQuoteAll == 0 ? 0 : Math.mulDiv(c.potQuote6, t, c.wQuoteAll);\n        c.potQuote6 -= cut;",
+        "        uint256 cut = 0;\n        c.potQuote6 -= cut;"
       ]
     ],
     "mustFail": [
@@ -359,7 +359,7 @@
       "test_D6_anIdleCrankSucceedsAndMovesNothing"
     ],
     "mustSay": [
-      "the treasury did not take exactly 10%"
+      "the treasury's quote cut is not 10% of the value that arrived"
     ]
   },
   {
@@ -722,46 +722,46 @@
   },
   {
     "id": "MR3",
-    "contract": "ReworkSplitter2Test",
-    "matchTest": "test_R2_anUnclaimedLegIsNeverTaxedTwice|test_R1_aFailedNettingTakesNothing",
-    "why": "🔴 F-1's SECOND HALF REOPENED. An unclaimed leg is taxed on arrival again, so a pot `_shares` returns zeros for is created, stranded and re-taxed every crank - the geometric bleed at dust scale.",
+    "contract": "HookedDistributionTest",
+    "matchTest": "test_D9_aBurnOnlyLaunchCannotHaveItsQuoteLegAbsorbed|test_D1_theTreasuryTakes",
+    "why": "🔴 F-1's SECOND HALF REOPENED, IN THE FORM THE QUOTE-ONLY TREASURY GIVES IT. The unclaimed quote leg is no longer shrunk to what the netting converted, so on an all-burn launch - where `wQuoteAll == treasuryBps` and the treasury is the quote pot's ONLY claimant - every unconverted unit of that leg is paid to the treasury. Not the old geometric bleed but a single total absorption, and larger.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        if (c.wToken == 0) {\n            _carryLeg(c, t, true, selling ? spent : 0);\n        } else if (c.wQuote == 0) {\n            _carryLeg(c, t, false, selling ? 0 : spent);\n        }",
-        "        c; t; selling; spent;"
+        "        c.carriedQuote6 += arrived - engaged;\n        c.quote6 = engaged;",
+        "        c.carriedQuote6 += 0;"
       ]
     ],
     "mustFail": [
-      "test_R2_anUnclaimedLegIsNeverTaxedTwice"
+      "test_D9_aBurnOnlyLaunchCannotHaveItsQuoteLegAbsorbedByTheTreasury"
     ],
     "mustPass": [
-      "test_R1_aFailedNettingTakesNothingAtAll"
+      "test_D1_theTreasuryTakesTenPercentInKindAndTheCreatorIsPaidInQuote"
     ],
     "mustSay": [
-      "the treasury took more than 10% of what it sold"
+      "the treasury did not take a tenth of what this crank processed"
     ]
   },
   {
     "id": "MR4",
-    "contract": "ReworkSplitter2Test",
-    "matchTest": "test_R2_anUnclaimedLegIsNeverTaxedTwice|test_R1_aFailedNettingTakesNothing",
-    "why": "🔴 THE DRAFT THAT LOOKED RIGHT. The unclaimed-leg carry keyed on the swap DIRECTION rather than on the weight, which is correct whenever a swap is sized and false in the dust regime - a residue worth less than one quote unit is classified as a buy and taxed 10% every crank forever.",
+    "contract": "HookedDistributionTest",
+    "matchTest": "test_D9_aBurnOnlyLaunchCannotHaveItsQuoteLegAbsorbed|test_D1_theTreasuryTakes",
+    "why": "🔴 THE DEFECT test_D9 ACTUALLY CAUGHT, PRESERVED AS A MUTANT. `engaged` drops the treasury's own entitlement and becomes just `spent`, on the reasoning that the quote leg's engaged part is whatever funded the buy. It is not: `needQuote6` is a share of TOTAL value, so on an all-burn launch it is sized against the token leg too. The platform is then paid a tenth of the QUOTE LEG instead of a tenth of the pair - measured at 50,946 against an entitlement of 300,346 - silently, on exactly the allocation where nobody is watching the quote side.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        if (c.wToken == 0) {\n            _carryLeg(c, t, true, selling ? spent : 0);\n        } else if (c.wQuote == 0) {\n            _carryLeg(c, t, false, selling ? 0 : spent);\n        }",
-        "        if (selling ? c.wToken != 0 : c.wQuote != 0) return;\n        _carryLeg(c, t, selling, spent);"
+        "        uint256 engaged = c.needQuote6 + spent;",
+        "        uint256 engaged = spent;"
       ]
     ],
     "mustFail": [
-      "test_R2_anUnclaimedLegIsNeverTaxedTwice"
+      "test_D9_aBurnOnlyLaunchCannotHaveItsQuoteLegAbsorbedByTheTreasury"
     ],
     "mustPass": [
-      "test_R1_aFailedNettingTakesNothingAtAll"
+      "test_D1_theTreasuryTakesTenPercentInKindAndTheCreatorIsPaidInQuote"
     ],
     "mustSay": [
-      "the treasury took more than 10% of what it sold"
+      "the treasury did not take a tenth of what this crank processed"
     ]
   },
   {

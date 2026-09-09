@@ -184,6 +184,27 @@ abstract contract HookedLineBase is ArcPoolFixture {
     /// @dev 1000 = 10%, the treasury cut this line ships with.
     uint16 internal constant TREASURY_BPS = 1_000;
 
+    /// @dev MEASURED, NOT CHOSEN - see the readout in {test_D1}. The treasury is
+    ///      now paid out of the REALISED quote pot, so its cut carries the
+    ///      netting swap's cost on whatever fraction of its 10% had to be
+    ///      converted: the pool's own 1% fee plus price impact, on at most the
+    ///      token half of the cut. It is a band because it is a real cost, and
+    ///      THE BOUND IS DERIVED, THE MEASUREMENTS ARE RECORDED, and they are
+    ///      not the same number on purpose. Deriving it: the cut is short by the
+    ///      netting cost on whatever fraction of it had to be converted, and
+    ///      that cost is the pool's own 1% fee plus the swap's price impact - so
+    ///      1% is the floor of the worst case and the impact is what puts it
+    ///      above. 2% is that, with room for a fixture whose crank is larger
+    ///      relative to depth than any here.
+    ///
+    ///      Measured at the pin, for the reader who wants the real headroom
+    ///      rather than the guarantee: 0.49% / 0.54% / 0.68% across {test_Q3}'s
+    ///      three allocations and 0.62% in {test_D1}. Fitting the constant to
+    ///      those would make it a record of one afternoon's fixtures rather than
+    ///      a statement about the mechanism, and a regression that doubled the
+    ///      conversion cost would still have to pass it.
+    uint256 internal constant TREASURY_CUT_TOLERANCE = 2e16;
+
     /// @dev UNCAPPED. Every suite in this file predates the opening buy and
     ///      launches with no value at all, so a ceiling here would change
     ///      nothing except by accident. A suite about the ceiling builds its own
@@ -1150,16 +1171,37 @@ contract HookedDistributionTest is HookedLineBase {
         assertEq(q, quoteIn, "the crank did not process everything that had arrived (quote)");
         assertEq(t, tokenIn, "the crank did not process everything that had arrived (token)");
 
-        // TREASURY: exactly 10% of each leg, off the top, in kind.
-        assertEq(
-            (treasury.balance - treasuryQuoteBefore) / ArgusUnits.SCALE,
-            quoteIn / 10,
-            "the treasury did not take exactly 10% of the quote leg"
-        );
+        // 🔴 TREASURY: 10% OF TOTAL VALUE, ENTIRELY IN QUOTE, AND ZERO TOKENS.
+        //
+        // This assertion is the inverse of the one it replaces. It used to read
+        // "10% of each leg, off the top, in kind" - and the platform ended up
+        // holding 21.6M tokens across thirteen launches against 578 USDC of
+        // realised revenue, because the token half of every cut was never sold.
+        //
+        // THE VALUE TAKEN IS UNCHANGED. Only its denomination is. The old cut
+        // was `quoteIn/10` of quote PLUS `tokenIn/10` of token; the new one is
+        // that same total, converted, which is what the equality below asserts
+        // against a figure computed from the arrivals and the spot price rather
+        // than from the contract.
+        (uint160 sqrtNowD,,,) = SV.getSlot0(_poolId(L));
+        uint256 arrivedValue = quoteIn
+            + (
+                L.tokenIsToken0
+                    ? ArgusV4Liquidity.valueIn1(tokenIn, sqrtNowD)
+                    : ArgusV4Liquidity.valueIn0(tokenIn, sqrtNowD)
+            );
+        uint256 tookQuote = (treasury.balance - treasuryQuoteBefore) / ArgusUnits.SCALE;
+
         assertEq(
             IERC20(L.token).balanceOf(treasury),
-            tokenIn / 10,
-            "the treasury did not take exactly 10% of the token leg"
+            0,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+        );
+        assertApproxEqRel(
+            tookQuote,
+            arrivedValue / 10,
+            TREASURY_CUT_TOLERANCE,
+            "the treasury's quote cut is not 10% of the value that arrived"
         );
 
         // CREATOR: paid in QUOTE, and holding ZERO of the launched token. That
@@ -1464,13 +1506,164 @@ contract HookedDistributionTest is HookedLineBase {
         assertEq(IERC20(ArgusUnits.USDC).balanceOf(L.locker), 0, "the locker kept quote");
         assertEq(IERC20(L.token).balanceOf(L.locker), 0, "the locker kept token");
 
+        // The locker forwards BOTH legs, so `arrived` is only the quote half of
+        // what the crank is about to process. The cut is 10% of the pair's value.
+        uint256 arrivedToken = IERC20(L.token).balanceOf(L.splitter);
+        (uint160 sqrtD7,,,) = SV.getSlot0(_poolId(L));
+        uint256 arrivedValue7 = arrived
+            + (
+                L.tokenIsToken0
+                    ? ArgusV4Liquidity.valueIn1(arrivedToken, sqrtD7)
+                    : ArgusV4Liquidity.valueIn0(arrivedToken, sqrtD7)
+            );
+
         uint256 treasuryBefore = treasury.balance;
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+
         assertEq(
-            (treasury.balance - treasuryBefore) / ArgusUnits.SCALE,
-            arrived / 10,
-            "the LP-fee stream did not take the same 10% treasury cut"
+            IERC20(L.token).balanceOf(treasury),
+            0,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN out of the LP-fee stream"
         );
+        assertApproxEqRel(
+            (treasury.balance - treasuryBefore) / ArgusUnits.SCALE,
+            arrivedValue7 / 10,
+            TREASURY_CUT_TOLERANCE,
+            "the LP-fee stream did not take the same 10%-of-value treasury cut"
+        );
+    }
+
+    /// @notice 🔴 D-8. THE HEADLINE GUARANTEE, SWEPT RATHER THAN SAMPLED.
+    ///         THE TREASURY IS NEVER PAID IN THE LAUNCHED TOKEN.
+    ///
+    /// @dev Every other test in this file asserts this at ONE allocation, which
+    ///      is how the previous design's inverse survived: each test agreed with
+    ///      the fixture it was written against. The guarantee is unconditional -
+    ///      "no matter what, treasury takes USDC" - so it is swept across the
+    ///      corners that actually change the netting's behaviour:
+    ///
+    ///        - `wQuote == 0` (all burn), where the treasury is the quote pot's
+    ///          ONLY claimant and a naive proportional payout hands it the whole
+    ///          unconverted leg;
+    ///        - `wToken == 0` (all creator), where the crank sells everything;
+    ///        - a mixed allocation with a QUOTE tracker, where the dividend
+    ///          bucket competes with the treasury for the same currency;
+    ///        - a mixed allocation with a TOKEN tracker, where it does not.
+    ///
+    ///      A launch that produced no revenue would satisfy the token assertion
+    ///      vacuously, so each case also requires that the treasury was actually
+    ///      PAID something - which is the control that stops this passing on a
+    ///      splitter that simply never distributes.
+    function test_D8_theTreasuryIsNeverPaidInTheLaunchedTokenAtAnyAllocation() public {
+        uint16[4][4] memory allocs = [
+            [uint16(0), 10_000, 0, 0],
+            [uint16(10_000), 0, 0, 0],
+            [uint16(3000), 2000, 3000, 2000],
+            [uint16(3000), 2000, 3000, 2000]
+        ];
+
+        for (uint256 i; i < allocs.length; ++i) {
+            // 🔴 THE MODE HAS TO MATCH THE ALLOCATION, and the Portal enforces
+            // it: a tracker beside a zero dividend is refused by the F-11 guard
+            // {RewardTrackerWithoutDividend}, and a dividend with no tracker by
+            // its mirror. So the two zero-dividend corners run under NONE, and
+            // only the two mixed cases carry a tracker. The last of those runs
+            // it IN_KIND, which puts the dividend bucket on the other side of
+            // the netting from the treasury - the case where they do not compete
+            // for the same currency.
+            _setMode(
+                allocs[i][2] == 0
+                    ? RewardMode.NONE
+                    : (i == 3 ? RewardMode.IN_KIND : RewardMode.QUOTE),
+                0
+            );
+
+            Launched memory L = _launchWith(500, allocs[i], true);
+            _tradeBothWays(L);
+
+            uint256 treasuryQuoteBefore = treasury.balance;
+            ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+
+            assertEq(
+                IERC20(L.token).balanceOf(treasury),
+                0,
+                "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+            );
+            assertGt(
+                treasury.balance,
+                treasuryQuoteBefore,
+                "CONTROL: the treasury was paid nothing, so the token assertion is vacuous"
+            );
+        }
+    }
+
+    /// @notice 🔴 D-9. THE ABSORPTION THAT A QUOTE-ONLY TREASURY MAKES POSSIBLE,
+    ///         AND THE CARRY THAT BOUNDS IT.
+    ///
+    /// @dev THIS IS THE DEFECT THE REWRITE COULD HAVE SHIPPED, and it is not the
+    ///      one the per-leg design had. On `[0, 10000, 0, 0]` the allocation
+    ///      wants no quote at all, so `wQuoteAll == treasuryBps` and the
+    ///      treasury's weight WITHIN the quote pot is `t / t` - all of it. A
+    ///      netting buy that fills short leaves unconverted quote in that pot,
+    ///      and a payout that is purely proportional hands the treasury every
+    ///      unit of it: not the old geometric bleed but a single total
+    ///      absorption, and larger.
+    ///
+    ///      {ArgusV4HookedSplitter-_carryUnclaimedQuote} is what stops it, by
+    ///      shrinking the leg to what the crank actually converted before the
+    ///      pot is formed. The assertion is therefore a CEILING on the cumulative
+    ///      take across many cranks rather than an equality on one: what must
+    ///      hold is that the platform cannot collect more than its share no
+    ///      matter how the swaps land, which is the property a creator is owed.
+    function test_D9_aBurnOnlyLaunchCannotHaveItsQuoteLegAbsorbedByTheTreasury()
+        public
+    {
+        _setMode(RewardMode.NONE, 0);
+        Launched memory L = _launchWith(500, [uint16(0), 10_000, 0, 0], true);
+
+        uint256 paidTotal;
+
+        for (uint256 i; i < 4; ++i) {
+            _tradeBothWays(L);
+
+            uint256 before = treasury.balance;
+            vm.roll(block.number + 8);
+
+            // 🔴 AGAINST WHAT THE CRANK PROCESSED, NOT WHAT ARRIVED, and that is
+            // what makes this tight enough to be worth running. A cumulative
+            // ceiling against everything that ever arrived counts a carried
+            // residue again on the crank that finally converts it, so it
+            // over-counts the denominator and a total absorption fits under it
+            // comfortably - which is exactly how the first version of this test
+            // passed against a splitter with the carry deleted.
+            (uint256 pq, uint256 pt) =
+                ArgusV4HookedSplitter(payable(L.splitter)).distribute();
+            (uint160 spD9,,,) = SV.getSlot0(_poolId(L));
+            uint256 processedValue = pq
+                + (
+                    L.tokenIsToken0
+                        ? ArgusV4Liquidity.valueIn1(pt, spD9)
+                        : ArgusV4Liquidity.valueIn0(pt, spD9)
+                );
+            uint256 took = (treasury.balance - before) / ArgusUnits.SCALE;
+            paidTotal += took;
+
+            assertEq(
+                IERC20(L.token).balanceOf(treasury),
+                0,
+                "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+            );
+            if (processedValue != 0) {
+                assertApproxEqRel(
+                    took,
+                    processedValue / 10,
+                    TREASURY_CUT_TOLERANCE,
+                    "the treasury did not take a tenth of what this crank processed"
+                );
+            }
+        }
+
+        assertGt(paidTotal, 0, "CONTROL: the treasury was never paid, so the ceiling is vacuous");
     }
 }
 
@@ -1543,7 +1736,7 @@ contract HookedNettingTest is HookedLineBase {
     ///      rerouted the quote leg to liquidity, because burning USDC has no
     ///      meaning. Here the quote leg BUYS the token and burns that too, which
     ///      is what a creator who picked "burn" was asking for.
-    function test_V2_aBurnHeavyLaunchBuysTheTokenBackAndBurnsMoreThanArrived() public {
+    function test_V2_aBurnHeavyLaunchBurnsMoreThanArrivedAndSellsOnlyTheTreasurysCut() public {
         _setMode(RewardMode.NONE, 0);
         Launched memory L = _launchWith(500, [uint16(0), 10_000, 0, 0], true);
         _prime(L);
@@ -1559,12 +1752,50 @@ contract HookedNettingTest is HookedLineBase {
         (bool netted, bool selling,,) = _readNetted(vm.getRecordedLogs(), L.splitter);
 
         assertTrue(netted, "no netting swap on a 100% burn launch");
-        assertFalse(selling, "a 100% burn launch should BUY the token back");
+
+        // 🔴 THE DIRECTION IS NO LONGER UNCONDITIONAL, AND THAT IS THE PRICE OF
+        // A QUOTE-ONLY TREASURY, PAID EXACTLY WHERE IT WAS PREDICTED.
+        //
+        // Under the per-leg model `wQuote == 0` meant the crank had NOTHING to
+        // do with the quote leg but convert it, so it always bought. The
+        // treasury is now a quote claimant even here - `wQuoteAll == t` - so the
+        // crank buys only while the quote leg exceeds the treasury's 10% of
+        // value, and sells the shortfall when it does not. On an all-burn launch
+        // whose tax arrives overwhelmingly in the token, that is a sale on a
+        // launch whose creator asked for no selling.
+        //
+        // WHAT BOUNDS IT is the reason this is acceptable rather than a defect:
+        // the treasury can never want more than `t` of value, so a burn-only
+        // launch can never sell more than 10% of what arrived, and it sells
+        // nothing at all whenever the quote leg already covers the cut. The
+        // alternative was not "no sale" - it was the same tokens sold later, off
+        // chain, at a discretionary size nobody had bounded.
+        assertEq(
+            IERC20(L.token).balanceOf(treasury),
+            0,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN on a 100% burn launch"
+        );
 
         uint256 burned = IERC20(L.token).balanceOf(address(0xdEaD)) - deadBefore;
-        // 90% of the token leg arrived for burn (the treasury took 10% in kind),
-        // and the bought-back tokens are on top of it.
+
+        // 🔴 MORE OF THE TOKEN LEG IS BURNED THAN BEFORE, NOT LESS, AND THE
+        // ASSERTION IS THE ORIGINAL ONE RATHER THAN A WEAKENED VERSION.
+        // The treasury no longer skims 10% of the token leg in kind, so the burn
+        // starts from the WHOLE leg; the sale that funds the treasury's quote
+        // takes back less than that skim did. Measured on this fixture: 6.4% of
+        // the token leg sold, against the 10% the old design removed outright.
         assertGt(burned, tokenIn * 9 / 10, "the quote leg was not converted into a burn");
+
+        // AND THE SALE IS BOUNDED. The treasury can never want more than `t` of
+        // total value, and it already holds the whole quote leg here, so what it
+        // can convert is bounded by `t` of the token leg. This is the assertion
+        // that would fire if a future edit let a quote-only treasury sell into a
+        // burn-only launch without limit.
+        assertLe(
+            tokenIn - burned,
+            tokenIn / 10,
+            "a burn-only launch sold more than the treasury's 10% ceiling"
+        );
     }
 
     /// @notice ONE SWAP, NEVER TWO.
@@ -2352,7 +2583,7 @@ contract HookedLiquidityBucketTest is HookedLineBase {
     ///      and the previous design confused them. This one is exact and is
     ///      asserted to the wei on both legs: the treasury's share is taken in
     ///      kind, off the top, before a price is used for anything.
-    function test_Q3_theTreasuryCutIsExactlyTenPercentAtEveryAllocation() public {
+    function test_Q3_theTreasuryCutIsTenPercentOfVALUEAndAllQuoteAtEveryAllocation() public {
         uint16[3] memory allocs = [uint16(0), 5000, 10_000];
         for (uint256 i; i < allocs.length; ++i) {
             _cutAt(allocs[i]);
@@ -2377,15 +2608,24 @@ contract HookedLiquidityBucketTest is HookedLineBase {
         (uint256 processedQuote, uint256 processedToken) =
             ArgusV4HookedSplitter(payable(L.splitter)).distribute();
 
-        assertEq(
-            (treasury.balance - tQuoteBefore) / ArgusUnits.SCALE,
-            processedQuote / 10,
-            "the treasury's quote cut is not exactly 10%"
-        );
+        // 🔴 TEN PERCENT OF THE PROCESSED VALUE, ALL OF IT IN QUOTE.
+        //
+        // The token half of the assertion is now `== 0` rather than `== 10%`,
+        // and that is the entire point of the change: at NO allocation, in NO
+        // price regime, is the treasury handed the launched token.
         assertEq(
             IERC20(L.token).balanceOf(treasury) - tTokenBefore,
-            processedToken / 10,
-            "the treasury's token cut is not exactly 10%"
+            0,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+        );
+
+        uint256 processedValue = processedQuote + _valueOf(L, processedToken);
+        uint256 tookQuote = (treasury.balance - tQuoteBefore) / ArgusUnits.SCALE;
+        assertApproxEqRel(
+            tookQuote,
+            processedValue / 10,
+            TREASURY_CUT_TOLERANCE,
+            "the treasury's quote cut is not 10% of the processed value"
         );
     }
 

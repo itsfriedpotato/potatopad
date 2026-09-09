@@ -511,13 +511,33 @@ contract AuditHookedPortalSilenceTest is AuditBase {
         );
 
         _tradeBothWays(L);
-        uint256 treasuryBefore = IERC20(L.token).balanceOf(treasury);
+        uint256 treasuryTokenBefore3 = IERC20(L.token).balanceOf(treasury);
+        uint256 treasuryQuoteBefore3 = treasury.balance;
         uint256 creatorBefore = creator.balance;
         assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
 
-        assertGt(IERC20(L.token).balanceOf(treasury), treasuryBefore, "the treasury was paid nothing at 3000");
-        assertGt(creator.balance, creatorBefore, "CONTROL: the creator was paid, so the slider is not dead");
+        uint256 toTreasury3 = treasury.balance - treasuryQuoteBefore3;
+        uint256 toCreator3 = creator.balance - creatorBefore;
+        assertGt(toTreasury3, 0, "the treasury was paid nothing at 3000");
+        assertGt(toCreator3, 0, "CONTROL: the creator was paid, so the slider is not dead");
+        assertEq(
+            IERC20(L.token).balanceOf(treasury),
+            treasuryTokenBefore3,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+        );
+
+        // 🔴 THE SLIDER IS ASSERTED AS A RATIO NOW, NOT AS "SOMETHING MOVED".
+        // A quote-only treasury and a 100%-creator allocation make these two the
+        // ONLY claimants on the quote pot, so their split IS `treasuryBps` and
+        // the truncation is the only slack. "Both are non-zero" would pass on a
+        // Portal that carried any non-zero value at all; this would not.
+        assertApproxEqRel(
+            (toTreasury3 * 10_000) / (toTreasury3 + toCreator3),
+            3_000,
+            1e15,
+            "the 30% slider did not split the quote pot 30/70"
+        );
     }
 
     /// @notice F-2 control. A PORTAL AT THE SPEC'S 1000 STILL PAYS THE TREASURY.
@@ -535,12 +555,26 @@ contract AuditHookedPortalSilenceTest is AuditBase {
         _tradeBothWays(L);
 
         uint256 treasuryTokenBefore = IERC20(L.token).balanceOf(treasury);
+        uint256 treasuryQuoteBefore = treasury.balance;
         uint256 creatorQuoteBefore = creator.balance;
         assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
 
-        assertGt(IERC20(L.token).balanceOf(treasury), treasuryTokenBefore, "the treasury was paid nothing");
-        assertGt(creator.balance, creatorQuoteBefore, "CONTROL: the creator was paid, so money did move");
+        uint256 toTreasury = treasury.balance - treasuryQuoteBefore;
+        uint256 toCreator = creator.balance - creatorQuoteBefore;
+        assertGt(toTreasury, 0, "the treasury was paid nothing");
+        assertGt(toCreator, 0, "CONTROL: the creator was paid, so money did move");
+        assertEq(
+            IERC20(L.token).balanceOf(treasury),
+            treasuryTokenBefore,
+            "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN"
+        );
+        assertApproxEqRel(
+            (toTreasury * 10_000) / (toTreasury + toCreator),
+            1_000,
+            1e15,
+            "the spec's 1000 did not split the quote pot 10/90"
+        );
     }
 
     /// @notice F-3, REMEDIATED. A WRONG QUOTE ASSET IS REFUSED AT CONSTRUCTION.

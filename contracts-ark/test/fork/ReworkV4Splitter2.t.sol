@@ -186,9 +186,17 @@ contract ReworkSplitter2Test is HookedLineBase {
         emit log_named_uint("treasury token take", took);
         assertGt(sold, 0, "CONTROL: the netting never sold, so nothing is being measured");
 
-        // THE PROPERTY: the treasury's in-kind take on a no-claimant leg is 10%
-        // of what the netting ENGAGED - i.e. `sold / 9` - and never more. One
-        // wei per crank of integer rounding is allowed for, 40 cranks.
+        // 🔴 THE PROPERTY IS NOW STRICTLY STRONGER, AND THE OLD ONE HAD GONE
+        // VACUOUS. It read `took <= sold / 9 + 40`: the treasury's IN-KIND take
+        // on a no-claimant leg is at most a tenth of what the netting engaged.
+        // The treasury is no longer paid in the launched token at all, so that
+        // assertion passes against zero no matter what the splitter does, and a
+        // test that cannot fail is not a test. `assertEq(took, 0)` is what it
+        // becomes: across 40 cranks of a launch whose token leg nothing wants,
+        // not one unit of it reaches the platform. The bound below is kept
+        // underneath it because it is still true and still the thing the audit
+        // asked for - it simply no longer carries the weight on its own.
+        assertEq(took, 0, "THE TREASURY WAS PAID IN THE LAUNCHED TOKEN");
         assertLe(took, sold / 9 + 40, "the treasury took more than 10% of what it sold");
 
         // AND THE LEG WAS NOT CONSUMED BY THE TAX. Everything that arrived is
