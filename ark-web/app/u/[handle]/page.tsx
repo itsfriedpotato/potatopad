@@ -274,7 +274,18 @@ export default async function ProfilePage({
   // PnL fields, so they are filled with the nulls that mean "no figure" rather
   // than with zeros that would mean "broke even".
   const rows = pnl
-    ? pnl.positions
+    ? // 🔴 A CLOSED POSITION EARNS ITS ROW WITH A REALISED FIGURE, AND NOTHING
+      // ELSE. `foldPnl` returns every token with fills, held or not, which is
+      // right for the fold and wrong for a list: a row reading "0 JOAN / $0.00
+      // / $0.00" says the wallet holds none and made nothing, which is not a
+      // fact about anybody's money. Worse, that zero is usually a REFUSAL
+      // rather than a measurement (a sell whose buys the index never saw), so
+      // printing it states a break-even we did not observe. The count of those
+      // still prints in the footnote as "incomplete", which is the honest place
+      // for it.
+      pnl.positions.filter(
+        (p) => p.raw !== 0n || p.balanceUnreadable || (p.realisedUsdc6 ?? 0n) !== 0n
+      )
     : (portfolio?.holdings ?? []).map((h) => ({
         entry: h.entry,
         raw: h.raw,
@@ -437,19 +448,28 @@ export default async function ProfilePage({
               null the moment any one position cannot produce one, following the
               same rule the total above follows for its cash leg. Realised
               survives that, because an unindexed token contributes no sells. */}
-          {pnl ? (
+          {/* 🔴 A ZERO IS NOT A RESULT HERE, IT IS AN ABSENCE. "$0.00 realised"
+              on a wallet that has never sold anything reads as a measured
+              break-even, and next to "Unrealised unavailable" it made a line
+              that said nothing twice. Each half prints only when it has
+              something to say, and the line disappears when neither does. The
+              reason a figure is missing still prints, in the footnote, where it
+              belongs. */}
+          {pnl && (pnl.unrealisedUsdc6 !== null || pnl.realisedUsdc6 !== 0n) ? (
             <p className="mt-1.5 text-[12px] tabular-nums">
-              {pnl.unrealisedUsdc6 === null ? (
-                <span className="text-muted">Unrealised unavailable</span>
-              ) : (
+              {pnl.unrealisedUsdc6 !== null ? (
                 <span className={signedUsd(pnl.unrealisedUsdc6).tone}>
                   {signedUsd(pnl.unrealisedUsdc6).text} unrealised
                 </span>
-              )}
-              <span className="text-muted"> and </span>
-              <span className={signedUsd(pnl.realisedUsdc6).tone}>
-                {signedUsd(pnl.realisedUsdc6).text} realised
-              </span>
+              ) : null}
+              {pnl.unrealisedUsdc6 !== null && pnl.realisedUsdc6 !== 0n ? (
+                <span className="text-muted"> and </span>
+              ) : null}
+              {pnl.realisedUsdc6 !== 0n ? (
+                <span className={signedUsd(pnl.realisedUsdc6).tone}>
+                  {signedUsd(pnl.realisedUsdc6).text} realised
+                </span>
+              ) : null}
             </p>
           ) : null}
         </div>

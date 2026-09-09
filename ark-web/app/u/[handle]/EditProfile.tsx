@@ -27,9 +27,8 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {useRouter} from "next/navigation";
-import {BaseError, UserRejectedRequestError, type Address} from "viem";
+import {BaseError, UserRejectedRequestError} from "viem";
 
-import {AUTH_DOMAIN, subjectFor} from "@/lib/auth/message";
 import {
   driverNote,
   profileSubjectValues,
@@ -38,9 +37,8 @@ import {
   type ProfileRow,
 } from "@/lib/profile/edit";
 import {BIO_MAX, USERNAME_MAX, usernameError} from "@/lib/profile/name";
-import {buildMessage, type AuthAction} from "@/lib/auth/message";
-import {walletClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
+import {useWalletSession} from "@/lib/profile/useSession";
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
@@ -85,7 +83,8 @@ function rejected(e: unknown): boolean {
 export function EditProfile(props: EditProfileProps) {
   const {address, initial, suggested, storedAvatar, defaultAvatar, driver, note} = props;
   const router = useRouter();
-  const {account, chosen} = useWallet();
+  const {account} = useWallet();
+  const {sessionFor, ensureSession} = useWalletSession();
 
   const [open, setOpen] = useState(false);
   const [username, setUsername] = useState(initial?.username ?? suggested);
@@ -106,30 +105,9 @@ export function EditProfile(props: EditProfileProps) {
   /// showModal on an already open dialog throws.
   const dialog = useRef<HTMLDialogElement>(null);
 
-  /// Whoever the server says this browser already is, or null for nobody. Read
-  /// once on mount so the panel knows whether the next save needs a dialog.
-  const [sessionFor, setSessionFor] = useState<string | null>(null);
-
   const [busy, setBusy] = useState<null | "save" | "upload" | "private">(null);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    fetch("/api/profile/session", {cache: "no-store"})
-      .then((r) => r.json())
-      .then((b: {address?: string | null}) => {
-        if (live) setSessionFor(b.address ?? null);
-      })
-      // A failed read is not "no session", it is "we do not know", and the
-      // difference costs one avoidable wallet prompt rather than a wrong write:
-      // `ensureSession` asks for a signature it may not have needed, and the
-      // route mints a session that replaces the one already there.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
 
   useEffect(() => {
     const el = dialog.current;
@@ -159,68 +137,10 @@ export function EditProfile(props: EditProfileProps) {
 
   const nameFault = useMemo(() => usernameError(username, provedX), [username, provedX]);
 
-  /**
-   * Ask for a nonce, build the exact string, and get it signed.
-   *
-   * The message is built by `buildMessage` from `lib/auth/message.ts`, which the
-   * route also calls to rebuild it. That is the whole reason the two ends agree:
-   * one function, one format, and it throws rather than producing a string whose
-   * fields cannot be recovered from it.
-   */
-  const sign = useCallback(
-    async (action: AuthAction, subject: `0x${string}`) => {
-      const who = account as Address;
-      const res = await fetch(`/api/profile/nonce?address=${who}`, {cache: "no-store"});
-      const body = (await res.json().catch(() => ({}))) as {nonce?: string; error?: string};
-      if (!res.ok || !body.nonce) throw new Error(body.error || "Could not start the save.");
-
-      const issuedAt = new Date().toISOString();
-      const message = buildMessage({
-        domain: AUTH_DOMAIN,
-        address: who,
-        action,
-        subject,
-        nonce: body.nonce,
-        issuedAt,
-      });
-      const signature = await walletClient(chosen?.provider).signMessage({account: who, message});
-      return {nonce: body.nonce, issuedAt, signature};
-    },
-    [account, chosen],
-  );
-
-  /**
-   * 🔴 ONE SIGNATURE, THEN A WEEK OF SAVES WITH NONE.
-   *
-   * The owner's instruction was blunt: "remove wallet signing for saving." A
-   * write still has to prove which wallet asked for it, and a browser has no
-   * other way to say so, so the proof moved from EVERY write to the FIRST one:
-   * the wallet signs a `session` message once, the server returns an httpOnly
-   * cookie bound to that address, and `app/api/profile` takes the cookie from
-   * then on.
-   *
-   * The per-write signature path is NOT deleted and this is why: it is what
-   * opens the session, and it is the fallback for a browser that refuses the
-   * cookie. The route accepts either.
-   *
-   * Idempotent by design. `sessionFor` holds whoever the server says this
-   * browser already is, so a save after the first costs a fetch that returns
-   * early and no wallet dialog at all.
-   */
-  const ensureSession = useCallback(async () => {
-    if (!account) throw new Error("No wallet.");
-    if (sessionFor && sessionFor.toLowerCase() === account.toLowerCase()) return;
-
-    const claim = await sign("session", subjectFor.session({address: account}));
-    const res = await fetch("/api/profile/session", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({address: account, ...claim}),
-    });
-    const body = (await res.json().catch(() => ({}))) as {address?: string; error?: string};
-    if (!res.ok) throw new Error(body.error || "Could not sign in.");
-    setSessionFor(body.address ?? account);
-  }, [account, sessionFor, sign]);
+  /* The sign-once session lives in `lib/profile/useSession.ts` rather than
+     here, because the Connect X button needs exactly the same thing and shipped
+     without it: a connected wallet is a browser fact and a session is a server
+     one, and only this file knew the difference. */
 
   const post = useCallback(async (payload: Record<string, unknown>) => {
     const res = await fetch("/api/profile", {

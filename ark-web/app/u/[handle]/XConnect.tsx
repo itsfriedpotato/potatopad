@@ -3,6 +3,7 @@
 import {useState} from "react";
 
 import {useWallet} from "@/lib/wallet";
+import {useWalletSession} from "@/lib/profile/useSession";
 
 /**
  * THE "CONNECT X" CONTROL, AND ONLY WHEN THERE IS SOMETHING TO CONNECT.
@@ -20,6 +21,7 @@ import {useWallet} from "@/lib/wallet";
 
 export function XConnect({address, ready}: {address: string; ready: boolean}) {
   const {account} = useWallet();
+  const {ensureSession} = useWalletSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -52,6 +54,12 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
     setBusy(true);
     setError("");
     try {
+      // 🔴 OPEN A SESSION FIRST. This shipped without it and told somebody whose
+      // wallet was connected in the nav to "sign in with your wallet first",
+      // which is a true sentence about a fact they could not see: a connected
+      // wallet is a browser state and a session is a server one. The route was
+      // right to refuse; the caller had never asked for the thing it wanted.
+      await ensureSession();
       const res = await fetch("/api/auth/x", {cache: "no-store"});
       const body = (await res.json().catch(() => ({}))) as {url?: string; error?: string};
       if (!res.ok || !body.url) throw new Error(body.error || "Could not start.");
@@ -60,7 +68,11 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
       // 🔴 The button stops spinning on the failure path only. On the success
       // path the page is navigating away, and clearing it would flash the idle
       // label for the moment before the browser leaves.
-      setError(e instanceof Error ? e.message : "Could not start.");
+      // Declining the wallet prompt is a decision, not a failure, and every
+      // injected wallet reports it as a rejection. The button goes quiet rather
+      // than showing an error for something the user chose.
+      const msg = e instanceof Error ? e.message : "";
+      setError(/user rejected|denied|rejected the request/i.test(msg) ? "" : msg || "Could not start.");
       setBusy(false);
     }
   }
