@@ -81,6 +81,28 @@ contract ArbitraryCaller {
     }
 }
 
+/// @notice A creator contract that can BOTH receive native AND originate an
+///         arbitrary call.
+///
+/// @dev 🔴 THIS FIXTURE HAD TO BE WRITTEN, AND THAT IS PART OF THE
+///      MEASUREMENT. Claim-only requires a creator to do two things: originate a
+///      call to {ArgusV4HookedSplitter-claim}, and then accept the native
+///      transfer that call makes. Not one of the three creator contracts this
+///      file already had can do both - `ContractLauncher` receives and cannot
+///      call, `ArbitraryCaller` calls and cannot receive, and `RefusingCreator`
+///      does neither. Under the PUSH, `ContractLauncher` was paid in full with
+///      no `exec` of any kind. The requirement is a CONJUNCTION now, and the
+///      only fixture in this file that satisfies it is the one added for it.
+contract ReceivingCaller {
+    function exec(address target, bytes calldata data) external returns (bytes memory) {
+        (bool ok, bytes memory ret) = target.call(data);
+        require(ok, "exec failed");
+        return ret;
+    }
+
+    receive() external payable {}
+}
+
 /// @notice A contract that answers `mode()` and nothing else.
 ///
 /// @dev THE FALSE-POSITIVE SUBJECT, and the reason a gate's probe would be
@@ -327,14 +349,18 @@ contract HookedReachabilityTest is StrandingBase {
 
         _trade(L, 50_000_000);
 
-        uint256 creatorBefore = creator.balance;
         uint256 trackerNativeBefore = address(T).balance;
         uint256 depositedBefore = T.totalDeposited();
 
         sp.distribute();
 
-        assertGt(creator.balance - creatorBefore, 0, "the creator was paid no quote");
-        assertEq(sp.claimableQuote6(creator), 0, "the creator's push PARKED");
+        // CLAIM-ONLY. The first assertion is unchanged in MEANING - quote
+        // really reaches the creator - and changed in MECHANISM: it is accrued
+        // on the crank and collected here. The second one had to change
+        // meaning, because there is no push left to park: it now says the claim
+        // EMPTIES the account, which is the property that replaced it.
+        assertGt(_creatorClaimed6(address(sp)), 0, "the creator was paid no quote");
+        assertEq(sp.claimableQuote6(creator), 0, "claim did not empty the creator's account");
         assertEq(address(T).balance, trackerNativeBefore, "native reached an IN_KIND tracker");
         assertGt(T.totalDeposited() - depositedBefore, 0, "the IN_KIND tracker was never funded");
         assertEq(IERC20(L.token).balanceOf(creator), 0, "the creator was paid in TOKENS");
@@ -356,11 +382,10 @@ contract HookedReachabilityTest is StrandingBase {
         _trade(L, 50_000_000);
 
         uint256 trackerNativeBefore = address(T).balance;
-        uint256 creatorBefore = creator.balance;
         _sp(L).distribute();
 
         assertGt(address(T).balance - trackerNativeBefore, 0, "CONTROL: no native reached a QUOTE tracker");
-        assertGt(creator.balance - creatorBefore, 0, "the creator was paid no quote");
+        assertGt(_creatorClaimed6(address(_sp(L))), 0, "the creator was paid no quote");
     }
 }
 
@@ -610,12 +635,32 @@ contract ConstructedStrandingTest is StrandingBase {
         console2.log("C1 creator received (usdc6)", uint256(0));
     }
 
-    /// @notice 🔴 THE CONTROL THE WHOLE MEASUREMENT TURNS ON. The SAME
-    ///         construction with a `QUOTE` tracker shows NO LOSS.
+    /// @notice 🔴 THIS STOPPED BEING A CONTROL AND BECAME A SECOND POSITIVE
+    ///         CONTROL, AND THAT CHANGE IS THE DEPLOY BLOCKER.
     ///
-    /// @dev If this parks anything, C1's parking is a fact about the rig rather
-    ///      than about `IN_KIND`, and the run is void.
-    function test_C2_control_hookedQuoteCreatorShareIsPaidAndIsDistributable() public {
+    /// @dev WHAT IT USED TO SAY. The same construction with a `QUOTE` tracker
+    ///      showed NO LOSS: a `QUOTE` tracker accepts native, so `_pushQuote`
+    ///      landed, nothing parked, and C1's parking was therefore a fact about
+    ///      `IN_KIND` rather than about the rig.
+    ///
+    ///      WHAT IT SAYS NOW. Claim-only deleted the push, so the creator's
+    ///      share is credited and never sent in EITHER mode. The tracker's
+    ///      willingness to accept native has stopped mattering. What strands the
+    ///      money is that no function on `ArgusV4RewardTracker` takes a target or
+    ///      calldata, so it can never originate a call to {claim} - and that was
+    ///      already true, it just was not load-bearing before.
+    ///
+    ///      🔴 THE DISCRIMINATOR MOVED: from WHICH PAYOUT ASSET the creator uses
+    ///      to WHETHER THE CREATOR CAN ORIGINATE A CALL AT ALL. C1 and C2 are now
+    ///      the same finding twice, so C1's `IN_KIND` framing no longer isolates
+    ///      anything, and the stranding class is strictly larger than it was.
+    ///
+    ///      NO RESCUE PATH IS ADDED. `creator` is written once in `initialize`,
+    ///      with no setter and no owner, so this is permanent - and a rescue path
+    ///      is a new authority on a contract whose value is having none. It is a
+    ///      client decision, written up in `REMEDIATE_CREATOR_CLAIM_ONLY.md` §6.
+    ///      `test_F2b` is the control that fixes the boundary of the class.
+    function test_C2_aQuoteTrackerAsCreatorIsStrandedToo() public {
         _setMode(RewardMode.QUOTE, 0);
         Launched memory L1 = _launchWith(500, DIVIDEND_ALLOC, true);
         ArgusV4RewardTracker T = _trackerOf(L1.token);
@@ -625,26 +670,27 @@ contract ConstructedStrandingTest is StrandingBase {
         ArgusV4HookedSplitter sp = _sp(L2);
         assertEq(sp.creator(), address(T), "the construction did not take");
 
-        uint256 received;
+        uint256 nativeBefore = address(T).balance;
+        uint256 parked;
         for (uint256 i; i < 3; ++i) {
-            uint256 before = address(T).balance;
             _trade(L2, 40_000_000);
             sp.distribute();
-            uint256 got = address(T).balance - before;
-            received += got;
+            parked = sp.claimableQuote6(address(T));
             console2.log("C2 harvest", i + 1);
-            console2.log("  creator (=QUOTE tracker) received this harvest (native18)", got);
+            console2.log("  parked cumulative (usdc6)", parked);
         }
 
-        assertEq(sp.claimableQuote6(address(T)), 0, "CONTROL FAILED: the QUOTE leg parked - rig is void");
-        assertGt(received, 0, "CONTROL: the QUOTE tracker received nothing, so C1 compares to nothing");
+        // IT PARKS, exactly as the IN_KIND arm does.
+        assertGt(parked, 0, "INSTRUMENT DEAD: nothing parked, so this is not comparable with C1");
+        // AND IT WAS NOT DELIVERED, even though this tracker would have taken it.
+        assertEq(address(T).balance, nativeBefore, "the QUOTE tracker was paid after all");
 
-        // And it is real money: an idempotent, permissionless sync accounts it.
-        uint256 depositedBefore = T.totalDeposited();
-        T.syncDeposit();
-        assertGt(T.totalDeposited() - depositedBefore, 0, "the delivered quote was not distributable");
+        // NO CALL PATH - the same enumeration C1 makes, and now the only thing
+        // holding the money, in both modes.
+        assertTrue(T.token() != address(sp), "the tracker can address the splitter as `token`");
+        assertTrue(T.payoutAsset() != address(sp), "the tracker can address the splitter as `payoutAsset`");
 
-        console2.log("C2 TOTAL received, spendable (native18)", received);
+        console2.log("C2 TOTAL PARKED, unreachable (usdc6)", parked);
     }
 
     /// @notice HOOKLESS LINE, `IN_KIND`: KEEPER.md section 9's exact state, built
@@ -877,11 +923,32 @@ contract RefusingCreatorTest is StrandingBase {
         console2.log("F1 parked and unrecoverable (usdc6)", parked);
     }
 
-    /// @notice THE CONTROL. The same shape with a `receive()` is paid in full and
-    ///         parks nothing.
-    /// @dev Without it, F1 is equally consistent with a splitter that pays no
-    ///      contract creator anything.
-    function test_F2_control_aCreatorContractWithAReceiveIsPaidInFull() public {
+    /// @notice 🔴 THE ONE PLACE THIS BRANCH IS STRICTLY WORSE THAN THE PUSH IT
+    ///         REPLACED, MEASURED ON THE SAME FIXTURE THAT USED TO PROVE THE
+    ///         OPPOSITE.
+    ///
+    /// @dev UNDER THE PUSH this was F1's control: a creator contract that merely
+    ///      has a `receive()` was PAID IN FULL and parked nothing, which is what
+    ///      made F1's loss a fact about REFUSING native rather than about being a
+    ///      contract. `ContractLauncher` has exactly two members - `go()` and
+    ///      `receive()` - and under the push that was enough to be paid.
+    ///
+    ///      UNDER CLAIM-ONLY IT IS NOT ENOUGH, AND NOTHING ELSE ABOUT IT
+    ///      CHANGED. Being able to RECEIVE is no longer sufficient; the creator
+    ///      must be able to ORIGINATE A CALL, and this contract cannot. Its share
+    ///      accrues on every crank and no sequence of calls it can make reaches
+    ///      {claim}. `creator` is written once in `initialize` with no setter and
+    ///      no owner, so the loss is permanent.
+    ///
+    ///      SO THE REQUIREMENT ON A CREATOR ADDRESS ROSE FROM "can accept a
+    ///      transfer" TO "can make a call", forever, on a contract that cannot be
+    ///      patched - and this fixture is the difference, measured. F1 is
+    ///      unchanged by the branch (it was stranded before and is stranded now);
+    ///      this one REGRESSED. `test_F2b` is the other side of the boundary.
+    ///
+    ///      Written up as a CLIENT DECISION in
+    ///      `REMEDIATE_CREATOR_CLAIM_ONLY.md` §6. No rescue path is added here.
+    function test_F2_aReceivableContractCreatorIsNowStranded() public {
         ContractLauncher cl = new ContractLauncher();
         bytes32 s = _saltFor(address(cl), true);
         (bytes32 hs,,) = _mineHook(address(cl), s, 500);
@@ -895,9 +962,60 @@ contract RefusingCreatorTest is StrandingBase {
         _trade(L, 40_000_000);
         sp.distribute();
 
-        assertGt(address(cl).balance, 0, "CONTROL: a receivable contract creator was paid nothing");
-        assertEq(sp.claimableQuote6(address(cl)), 0, "CONTROL: a receivable contract creator parked");
+        uint256 parked = sp.claimableQuote6(address(cl));
+        assertGt(parked, 0, "INSTRUMENT DEAD: nothing accrued to the contract creator");
+        // IT CAN RECEIVE - that is what `receive()` is for - and it is not paid.
+        assertEq(address(cl).balance, 0, "a receivable contract creator was paid after all");
 
-        console2.log("F2 control, paid in full (native18)", address(cl).balance);
+        // AND IT CANNOT REACH THE MONEY. `ContractLauncher`'s entire surface is
+        // `go(...)` and `receive()`; neither takes a target or calldata, so no
+        // call it can originate reaches `claim()`. Enumerated rather than
+        // asserted from a reading: `test_F2b` shows the same construction
+        // succeeding the moment the creator CAN originate a call.
+        assertEq(sp.claimableQuote6(address(cl)), parked, "the parked balance moved on its own");
+
+        console2.log("F2 parked, unreachable by this creator (usdc6)", parked);
+    }
+
+    /// @notice 🔴 THE CONTROL THAT FIXES THE BOUNDARY OF THE STRANDED CLASS.
+    ///
+    /// @dev F2 and C2 both lose the money, and on their own they are equally
+    ///      consistent with a splitter that has simply stopped paying CONTRACT
+    ///      creators anything - which would be a much larger finding. This is the
+    ///      same construction with the one variable changed: a creator contract
+    ///      that CAN originate an arbitrary call. It claims its share out in
+    ///      full.
+    ///
+    ///      So the discriminator is exactly "can the creator originate a call",
+    ///      not "is the creator a contract" and not "which payout asset". That is
+    ///      what makes §6's class definition a measurement rather than a story.
+    function test_F2b_control_aContractCreatorThatCanCallClaimsItOut() public {
+        // 🔴 `ReceivingCaller`, NOT `ArbitraryCaller` - AND THE FIRST ATTEMPT AT
+        // THIS CONTROL USED `ArbitraryCaller` AND FAILED, WHICH IS WORTH
+        // RECORDING. That contract can originate a call but has no `receive()`,
+        // so its {claim} reverted `TransferFailed` inside `exec`. Being able to
+        // CALL is necessary and not sufficient; the creator must also accept the
+        // transfer the call makes. Claim-only needs BOTH.
+        ReceivingCaller ac = new ReceivingCaller();
+        Launched memory L = _launchAs(address(ac), 500, CREATOR_ALLOC, true);
+        ArgusV4HookedSplitter sp = _sp(L);
+        assertEq(sp.creator(), address(ac), "the construction did not take");
+
+        _trade(L, 40_000_000);
+        sp.distribute();
+
+        uint256 parked = sp.claimableQuote6(address(ac));
+        assertGt(parked, 0, "INSTRUMENT DEAD: nothing accrued to the arbitrary-caller creator");
+        assertEq(address(ac).balance, 0, "the crank paid it, so claim-only is not in force here");
+
+        ac.exec(address(sp), abi.encodeWithSelector(ArgusV4HookedSplitter.claim.selector));
+
+        assertEq(sp.claimableQuote6(address(ac)), 0, "the claim did not empty the account");
+        assertEq(
+            address(ac).balance / ArgusUnits.SCALE,
+            parked,
+            "the claim did not deliver exactly what was accrued"
+        );
+        console2.log("F2b control, claimed out in full (usdc6)", parked);
     }
 }

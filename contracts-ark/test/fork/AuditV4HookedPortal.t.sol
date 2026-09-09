@@ -513,12 +513,16 @@ contract AuditHookedPortalSilenceTest is AuditBase {
         _tradeBothWays(L);
         uint256 treasuryTokenBefore3 = IERC20(L.token).balanceOf(treasury);
         uint256 treasuryQuoteBefore3 = treasury.balance;
-        uint256 creatorBefore = creator.balance;
         assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
 
         uint256 toTreasury3 = treasury.balance - treasuryQuoteBefore3;
-        uint256 toCreator3 = creator.balance - creatorBefore;
+        // 🔴 CLAIM-ONLY: the creator's balance does not move on `distribute`,
+        // so reading a delta off `creator.balance` here would be 0 BY
+        // CONSTRUCTION and the ratio below would divide by the treasury alone.
+        // The creator's leg is collected through {claim}; the accrual is exact
+        // in 6-dec, so scaling back to wei loses nothing.
+        uint256 toCreator3 = _creatorClaimed6(L.splitter) * ArgusUnits.SCALE;
         assertGt(toTreasury3, 0, "the treasury was paid nothing at 3000");
         assertGt(toCreator3, 0, "CONTROL: the creator was paid, so the slider is not dead");
         assertEq(
@@ -556,12 +560,13 @@ contract AuditHookedPortalSilenceTest is AuditBase {
 
         uint256 treasuryTokenBefore = IERC20(L.token).balanceOf(treasury);
         uint256 treasuryQuoteBefore = treasury.balance;
-        uint256 creatorQuoteBefore = creator.balance;
         assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "no token-leg revenue arrived");
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
 
         uint256 toTreasury = treasury.balance - treasuryQuoteBefore;
-        uint256 toCreator = creator.balance - creatorQuoteBefore;
+        // "money did move" is the point of this control, so it goes through
+        // {claim} rather than reading the accrual back out of the mapping.
+        uint256 toCreator = _creatorClaimed6(L.splitter) * ArgusUnits.SCALE;
         assertGt(toTreasury, 0, "the treasury was paid nothing");
         assertGt(toCreator, 0, "CONTROL: the creator was paid, so money did move");
         assertEq(

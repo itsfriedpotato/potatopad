@@ -67,7 +67,6 @@ contract AuditNettingSuppressionTest is HookedLineBase {
 
     function _run(Launched memory L, bool jammed) internal returns (Outcome memory o) {
         LockJammer j = new LockJammer();
-        uint256 c0 = creator.balance;
         uint256 t0 = treasury.balance;
         uint256 tt0 = IERC20(L.token).balanceOf(treasury);
         bytes32 nSig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
@@ -82,7 +81,10 @@ contract AuditNettingSuppressionTest is HookedLineBase {
                 if (logs[x].emitter == L.splitter && logs[x].topics[0] == nSig) o.nettedCranks++;
             }
         }
-        o.creatorQuote6 = (creator.balance - c0) / ArgusUnits.SCALE;
+        // CLAIM-ONLY: what the creator can actually take out after these
+        // cranks, collected, so this stays a balance delta. On a jammed run
+        // nothing accrues and {_claimed6} returns 0 without calling {claim}.
+        o.creatorQuote6 = _creatorClaimed6(L.splitter);
         o.treasuryQuote6 = (treasury.balance - t0) / ArgusUnits.SCALE;
         o.treasuryToken18 = IERC20(L.token).balanceOf(treasury) - tt0;
         o.splitterTokenLeft18 = IERC20(L.token).balanceOf(L.splitter);
@@ -159,7 +161,10 @@ contract AuditNettingSuppressionTest is HookedLineBase {
         vm.roll(block.number + 8);
         uint256 treasuryQuoteBeforeA1 = treasury.balance;
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        assertGt(creator.balance, 0, "the carried leg never reached the creator afterwards");
+        // 🔴 CLAIM-ONLY: the carried leg is ACCRUED on this crank, not sent,
+        // so `creator.balance > 0` would no longer distinguish a crank that
+        // paid from one that did nothing. Collected through {claim}.
+        assertGt(_creatorClaimed6(L.splitter), 0, "the carried leg never reached the creator afterwards");
 
         // 🔴 PAID IN QUOTE, AND HOLDING NO TOKEN AT ANY POINT IN THIS TEST.
         // The treasury is a quote-side claimant now, so "the treasury was paid"
@@ -198,6 +203,12 @@ contract AuditNettingSuppressionTest is HookedLineBase {
         emit log_named_uint("jammed creator quote6", jam.creatorQuote6);
         assertGt(honest.nettedCranks, 0, "CONTROL: honest run never netted");
         assertEq(jam.nettedCranks, 0, "the jam did not suppress the netting");
+        // 🔴 HOISTED, SAME CLASS AS `test_M8_f3`. The `emit` below divides by
+        // `honest.creatorQuote6`. A zero there is a broken fixture, and it must
+        // report itself by name rather than as `panic: division or modulo by
+        // zero (0x12)` three lines later. This is the second instance of that
+        // shape found on this branch; M8's was the one that actually fired.
+        assertGt(honest.creatorQuote6, 0, "CONTROL: the honest run paid the creator nothing");
         assertLt(jam.creatorQuote6, honest.creatorQuote6, "the jam did not cost the creator");
         emit log_named_uint(
             "creator loss, ppm of honest ",
@@ -837,6 +848,12 @@ contract AuditToldVsDeliveredTest is HookedLineBase {
         uint256 carryQ;
     }
 
+    /// @dev {test_E2}'s single collection of the creator's accrual. A storage
+    ///      field rather than another parameter: `_report` and
+    ///      `_assertToldEqualsDelivered` are already at five each and this file
+    ///      compiles without `via_ir`.
+    uint256 internal _e2CreatorGot6;
+
     function _scrape(Vm.Log[] memory logs, address sp) internal view returns (Told memory o) {
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter != sp) continue;
@@ -848,6 +865,21 @@ contract AuditToldVsDeliveredTest is HookedLineBase {
                 if (to == treasury && cur == ArgusUnits.USDC) o.treasuryQ += amt;
                 else if (to == treasury) o.treasuryT += amt;
                 else if (to == creator && cur == ArgusUnits.USDC) o.creatorQ += amt;
+            } else if (s0 == keccak256("Accrued(address,address,uint256)")) {
+                // 🔴 WITHOUT THIS BRANCH THIS TEST HAD STOPPED PROBING - AND IT
+                // IS THE ONE TEST IN THE REPO WHOSE STATED PURPOSE IS EXACTLY
+                // THE SHAPE CLAIM-ONLY INTRODUCED. Its docstring says "the
+                // Robinhood F-2 shape is a credited number that differs from a
+                // paid one". Under claim-only the creator's row IS a credited
+                // number rather than a paid one: the splitter stopped emitting
+                // {Paid} for the creator and started emitting {Accrued}, this
+                // scraper knew only {Paid}, so `o.creatorQ` stayed 0 while the
+                // balance delta was also 0 - and `assertEq(0, 0)` PASSED. The
+                // test went green by ceasing to look at the row it exists for.
+                address toA = address(uint160(uint256(logs[i].topics[1])));
+                address curA = address(uint160(uint256(logs[i].topics[2])));
+                uint256 amtA = abi.decode(logs[i].data, (uint256));
+                if (toA == creator && curA == ArgusUnits.USDC) o.creatorQ += amtA;
             } else if (s0 == keccak256("Burned(uint256)")) {
                 o.burn += abi.decode(logs[i].data, (uint256));
             } else if (s0 == keccak256("DividendFunded(address,uint256)")) {
@@ -883,6 +915,10 @@ contract AuditToldVsDeliveredTest is HookedLineBase {
         vm.recordLogs();
         (uint256 rq,) = sp.distribute();
         Told memory t = _scrape(vm.getRecordedLogs(), L.splitter);
+        // Collected ONCE, here, and shared with both helpers below: {claim} is
+        // not idempotent, so calling it from each of them would report the
+        // second as a zero.
+        _e2CreatorGot6 = _creatorClaimed6(L.splitter);
 
         _report(L, b, t, tracker, rq);
         _assertToldEqualsDelivered(L, b, t, tracker, rq);
@@ -897,7 +933,7 @@ contract AuditToldVsDeliveredTest is HookedLineBase {
         emit log_named_uint("treasury token18 told", t.treasuryT);
         emit log_named_uint("treasury token18 got ", IERC20(L.token).balanceOf(treasury) - b.tT);
         emit log_named_uint("creator quote6 told  ", t.creatorQ);
-        emit log_named_uint("creator quote6 got   ", (creator.balance - b.cQ) / ArgusUnits.SCALE);
+        emit log_named_uint("creator quote6 got   ", _e2CreatorGot6);
         emit log_named_uint("burn told            ", t.burn);
         emit log_named_uint("burn got (0xdEaD)    ", IERC20(L.token).balanceOf(address(0xdEaD)) - b.dead);
         emit log_named_uint("dividend told        ", t.dividend);
@@ -922,7 +958,8 @@ contract AuditToldVsDeliveredTest is HookedLineBase {
     ) internal {
         assertEq(t.treasuryQ, (treasury.balance - b.tQ) / ArgusUnits.SCALE, "treasury quote told != delivered");
         assertEq(t.treasuryT, IERC20(L.token).balanceOf(treasury) - b.tT, "treasury token told != delivered");
-        assertEq(t.creatorQ, (creator.balance - b.cQ) / ArgusUnits.SCALE, "creator told != delivered");
+        assertEq(t.creatorQ, _e2CreatorGot6, "creator told != delivered");
+        assertGt(t.creatorQ, 0, "CONTROL: the creator row is zero, so it is not being compared");
         assertEq(t.burn, IERC20(L.token).balanceOf(address(0xdEaD)) - b.dead, "burn told != delivered");
         assertEq(t.dividend, IERC20(ArgusUnits.USDC).balanceOf(trk) - b.trk, "dividend told != delivered");
         assertEq(
@@ -1222,9 +1259,26 @@ contract AuditNewTestsTest is HookedLineBase {
         assertEq(cleanCreator, cleanDiv, "clean: creator and dividend have equal weight");
         assertEq(mCreator, mDiv, "manipulated: the within-pot ratio moved");
 
-        // AND THE CONTROL: the manipulation really did change the absolute
-        // amounts, so the equality above is a measurement and not a tautology.
-        assertTrue(mCreator != cleanCreator, "CONTROL FAILED: the manipulation changed nothing at all");
+        // 🔴 AND THE CONTROL, NOW ON THE DIVIDEND RATHER THAN THE CREATOR.
+        //
+        // This is the assertion that keeps the two equalities above from being
+        // tautologies, so it is the one that has to be independent of the thing
+        // under test. It used to read `mCreator != cleanCreator` - the creator's
+        // payout used as the liveness signal for a test about the creator's
+        // payout. Under claim-only both sides went to zero and the control
+        // failed as `0 != 0`, which is the honest outcome but tells you nothing.
+        //
+        // The DIVIDEND is delivered by `_fundTracker`, a real ERC-20 transfer to
+        // the tracker, and it is a claimant of the same pot at the same 3000
+        // bps. So it moves exactly when the pot moves and it does not touch the
+        // creator's payout mechanism at any point. If the manipulation changed
+        // the pot, this sees it; and given the equalities above, a dividend that
+        // moved is a creator share that moved too.
+        assertTrue(mDiv != cleanDiv, "CONTROL FAILED: the manipulation changed nothing at all");
+
+        // Same hoist as `test_A2` and `test_M8_f3`: the emit below divides by
+        // `cleanCreator`, and the equality above is satisfied by two zeroes.
+        assertGt(cleanCreator, 0, "CONTROL: the clean crank credited the creator nothing");
         emit log_named_uint(
             "creator absolute shift ppm",
             (mCreator > cleanCreator ? mCreator - cleanCreator : cleanCreator - mCreator) * 1_000_000
@@ -1238,11 +1292,10 @@ contract AuditNewTestsTest is HookedLineBase {
     {
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
         address trk = sp.rewardTracker();
-        uint256 c0 = creator.balance;
         uint256 d0 = IERC20(ArgusUnits.USDC).balanceOf(trk);
         uint256 b0 = IERC20(L.token).balanceOf(address(0xdEaD));
         sp.distribute();
-        creatorQ6 = (creator.balance - c0) / ArgusUnits.SCALE;
+        creatorQ6 = _creatorClaimed6(L.splitter);
         divQ6 = IERC20(ArgusUnits.USDC).balanceOf(trk) - d0;
         burn18 = IERC20(L.token).balanceOf(address(0xdEaD)) - b0;
     }

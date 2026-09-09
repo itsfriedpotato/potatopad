@@ -183,7 +183,7 @@ struct SplitterConfig {
 ///
 ///        | bucket    | paid in                                             |
 ///        | treasury  | the QUOTE asset. Always. Never tokens.               |
-///        | creator   | the QUOTE asset. Always. Never tokens.               |
+///        | creator   | the QUOTE asset. Always. Never tokens. CLAIM-ONLY.   |
 ///        | burn      | the launched TOKEN. Always.                          |
 ///        | dividend  | whatever the tracker's `payoutAsset` is              |
 ///        | liquidity | BOTH legs, in the ratio the pool will accept         |
@@ -274,7 +274,15 @@ struct SplitterConfig {
 ///      ------------------------------------------------------------------
 ///      Every payout is a low-level call whose failure PARKS the amount and
 ///      emits, exactly as {ArgusV4FeeLocker-_push} and
-///      {ArgusTaxProcessor-dispatch} do. A single recipient that cannot accept a
+///      {ArgusTaxProcessor-dispatch} do.
+///
+///      🔴 THE CREATOR'S QUOTE SHARE IS THE ONE BUCKET THAT NO LONGER SENDS AT
+///      ALL. It is credited to {claimableQuote6} on every crank and leaves only
+///      through {claim}. That is a change of CUSTODY POLICY, not a change of
+///      liveness: the push already parked rather than reverting, so the
+///      property this section asserts held before the change and holds after
+///      it, by one fewer mechanism. See {_accrueQuote} for what it does and
+///      does not buy. A single recipient that cannot accept a
 ///      transfer must not be able to jam the other three buckets, and on this
 ///      line there is no owner to unstick anything afterwards. The netting swap
 ///      is held to the same rule: a swap that reverts is disclosed and the crank
@@ -311,10 +319,16 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     // ------------------------------------------------------------ constants --
 
     /// @dev Gas forwarded on each quote-leg push. Matches
-    ///      {ArgusV4FeeLocker-PUSH_GAS_STIPEND} deliberately: there are exactly
-    ///      two named-address recipients here (treasury, creator), both fixed at
-    ///      launch, so generosity costs nothing per call and lets a Safe or a
-    ///      splitter contract be paid on the spot instead of routinely parking.
+    ///      {ArgusV4FeeLocker-PUSH_GAS_STIPEND} deliberately: generosity costs
+    ///      nothing per call and lets a Safe be paid on the spot instead of
+    ///      routinely parking.
+    ///
+    ///      🔴 THERE IS NOW EXACTLY ONE NAMED-ADDRESS RECIPIENT REACHED BY A
+    ///      PUSH: THE TREASURY. This said "two (treasury, creator)" and the
+    ///      creator half stopped being true when the creator moved to
+    ///      claim-only - see {_accrueQuote}. The stipend is unchanged, and it
+    ///      still governs {_pushQuote} and {_pushToken}, which the treasury and
+    ///      the burn still go through.
     uint256 private constant PUSH_GAS_STIPEND = 100_000;
 
     /// @notice The netting swap's size cap, in parts per million of the pool's
@@ -536,6 +550,21 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     event Paid(address indexed to, address indexed currency, uint256 amount);
     event PayFailed(address indexed to, address indexed currency, uint256 amount);
     event Claimed(address indexed to, address indexed currency, uint256 amount);
+
+    /// @notice A named recipient's share was credited to {claimableQuote6} and
+    ///         nothing was sent. {claim} is the only way out.
+    ///
+    /// @dev A THIRD EVENT RATHER THAN REUSING {PayFailed}, and the reason is the
+    ///      one F-9 already established on this contract: an event that
+    ///      announces a failure on a path where nothing failed is a lie to
+    ///      anyone reading logs instead of state. Nothing is attempted here, so
+    ///      neither {Paid} nor {PayFailed} is true.
+    ///
+    ///      🔴 FRONT ENDS AND INDEXERS WATCHING {Paid} FOR THE CREATOR WILL
+    ///      STOP SEEING IT. That is the visible half of this change: the
+    ///      creator's row moves from {Paid} to {Accrued} plus a later {Claimed},
+    ///      and the treasury's row does not move at all.
+    event Accrued(address indexed to, address indexed currency, uint256 amount);
 
     event Burned(uint256 amountToken18);
     event BurnFailed(uint256 amountToken18);
@@ -1556,17 +1585,30 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         (forNamed, forDividend, liqQuote6) =
             _shares(c.potQuote6, creatorBps, c.divQuoteBps, c.wQuote);
 
-        // 🔴 THE DIVIDEND BEFORE THE CREATOR, AND THE ORDER IS LOAD-BEARING.
-        // `_pushQuote` PARKS on failure - it writes `claimableQuote6` and
-        // `accountedQuote6` - and `_fundTracker` is a send whose failure path
-        // CONTINUES. Paying the creator first therefore commits state before a
-        // non-reverting send, which is the exact shape RULE 1 of
-        // `ordering-census.mjs` exists to refuse, and the census flagged it here
-        // the first time this function was written. The two buckets are
-        // independent, so the ordering costs nothing and the shape disappears
-        // rather than being argued away. Do not swap these two lines back.
+        // 🔴 THE DIVIDEND BEFORE THE CREATOR, AND THE ORDER IS STILL
+        // LOAD-BEARING - MORE SO UNDER CLAIM-ONLY, NOT LESS.
+        //
+        // It used to be load-bearing because `_pushQuote` PARKED ON FAILURE: it
+        // wrote `claimableQuote6` and `accountedQuote6` only when the send did
+        // not land. `_accrueQuote` writes those same two fields
+        // UNCONDITIONALLY, so the commit block RULE 1 of `ordering-census.mjs`
+        // reconstructs in front of `_fundTracker` - a send whose failure path
+        // CONTINUES rather than reverting - is now populated on EVERY crank
+        // rather than on the unlucky ones. The shape the census refuses is a
+        // field committed before a non-reverting send and not restored when
+        // that send fails, and `liqQuote6 += forDividend` is a local, so
+        // nothing restores it.
+        //
+        // The two buckets are independent, so the ordering costs nothing and
+        // the shape disappears rather than being argued away. DO NOT SWAP THESE
+        // TWO LINES BACK, and this is measured rather than asserted: mutant O1
+        // in `CREATOR_CLAIM_ONLY.md` §4 swaps exactly these two statements and
+        // `make census` goes from TOTAL VIOLATIONS 0 to 1, naming
+        // `claimableQuote6, accountedQuote6` as the fields not restored. That
+        // is the control that this comment describes a real constraint rather
+        // than a habit.
         if (forDividend != 0 && !_fundTracker(quoteAsset, forDividend)) liqQuote6 += forDividend;
-        _pushQuote(creator, forNamed);
+        _accrueQuote(creator, forNamed);
 
         (forNamed, forDividend, liqToken18) =
             _shares(c.potToken18, burnBps, c.divTokenBps, c.wToken);
@@ -1799,6 +1841,68 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
             accountedQuote6 += amountUsdc6;
             emit PayFailed(to, quote, amountUsdc6);
         }
+    }
+
+    /// @notice Credit a named recipient's quote share to {claimableQuote6} and
+    ///         send nothing. {claim} is the only way out.
+    ///
+    /// @dev 🔴 THIS IS A HARDENING, AND THE FIRST VERSION OF THIS COMMENT SAID
+    ///      THE OPPOSITE. It read "THIS IS NOT A HARDENING AND THE REPORT MUST
+    ///      NOT SAY IT IS", on the strength of a gas bound nobody had measured.
+    ///      The bound is wrong - see item 2 - and the correction is recorded
+    ///      here rather than quietly dropped, because the wrong version is the
+    ///      one that reassures.
+    ///
+    ///      WHAT IS STILL TRUE FROM THAT VERSION: {_pushQuote} already PARKS
+    ///      instead of reverting - deliberately, on a 100,000 gas stipend - so a
+    ///      creator contract that reverts on receipt could never jam the crank,
+    ///      and moving to claim-only removes NO BRICK VECTOR. That much was
+    ///      right. What it changes:
+    ///
+    ///        1. THE CREATOR'S MONEY STOPS MOVING ON A STRANGER'S CRANK.
+    ///           {distribute} is permissionless, so under the push every keeper,
+    ///           bot and passer-by decided when the creator was paid. Now the
+    ///           creator does.
+    ///        2. THE CRANK STOPS HANDING AN UNTRUSTED CONTRACT A USABLE
+    ///           EXECUTION WINDOW ON THE MONEY PATH. The stipend gave the
+    ///           creator's code 100,000 gas in the middle of {distribute},
+    ///           between the `sqrtPriceX96` {_readPool} snapshots and the
+    ///           {_deliverPrincipal} that sizes the liquidity add against that
+    ///           snapshot - on every crank, at the cranker's expense.
+    ///
+    ///           🔴 MEASURED, NOT REASONED: a full v4
+    ///           `unlock`/`swap`/`settle` round trip costs **79,679 gas**, fits
+    ///           inside a `gas: 100_000` call made exactly as {_pushQuote} makes
+    ///           it, and MOVES THE POOL PRICE. A 30,000-gas control reverts with
+    ///           the price unchanged. `test/fork/MeasureStipendWindow.t.sol`.
+    ///           So the price {_deliverPrincipal} trusts WAS movable from inside
+    ///           the creator's callback, and closing that is a hole closed
+    ///           rather than surface removed.
+    ///
+    ///           NOT CLAIMED: how much value that was worth. The window is shown
+    ///           to be usable; no end-to-end extraction was built or priced.
+    ///
+    ///      🔴 AND IT COSTS SOMETHING PERMANENT. `creator` is
+    ///      `ArgusV4HookedPortal.launch`'s `msg.sender`, written once in
+    ///      {initialize}, with no setter here, no owner, and no rescue path
+    ///      anywhere on this contract. The Portal does not require an EOA. So a
+    ///      creator address that can RECEIVE but cannot ORIGINATE a call was
+    ///      paid automatically under the push and is now permanently unable to
+    ///      be paid at all. Claim-only raises the requirement on that address
+    ///      from "can accept a transfer" to "can make a call", forever, on a
+    ///      contract that cannot be patched.
+    ///
+    ///      THE ACCOUNTING IS THE PARK PATH'S, UNCHANGED. Both fields move
+    ///      together, exactly as {_pushQuote}'s failure branch moves them, so
+    ///      {distribute}'s `balance - accounted` still excludes this money and
+    ///      {claim} still decrements both. Nothing here can make
+    ///      `accountedQuote6` exceed the balance, because nothing here sends:
+    ///      the money that is being accounted is money this contract keeps.
+    function _accrueQuote(address to, uint256 amountUsdc6) private {
+        if (amountUsdc6 == 0) return;
+        claimableQuote6[to] += amountUsdc6;
+        accountedQuote6 += amountUsdc6;
+        emit Accrued(to, quoteAsset, amountUsdc6);
     }
 
     function _pushToken(address to, uint256 amount18) private {

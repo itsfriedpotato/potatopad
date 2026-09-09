@@ -249,9 +249,14 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         uint256 gross = _grossOut(L, s);
         assertLt(kept, gross / 50, "the opening tax was not actually charged");
 
-        uint256 before = IERC20(ArgusUnits.USDC).balanceOf(creator);
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        uint256 gained = IERC20(ArgusUnits.USDC).balanceOf(creator) - before;
+        // 🔴 THROUGH {claim}, AND WITHOUT THAT THIS TEST HAD STOPPED PROBING.
+        // The old reading was a balance delta after a push. Under claim-only the
+        // creator's balance never moves on ANY path, so `assertEq(gained, 0)`
+        // below became true by construction - it would have passed against a
+        // splitter that credited the creator the entire opening tax. Going
+        // through the accrual makes the zero a measurement again.
+        uint256 gained = _creatorClaimed6(L.splitter);
 
         emit log_named_uint("creator quote returned (6dp)", gained);
         emit log_named_uint("treasury received (token)", _toTreasury(L));
@@ -275,9 +280,8 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         assertEq(_toTreasury(L), 0, "the treasury took a cut outside the window");
         assertGt(IERC20(L.token).balanceOf(L.splitter), 0, "the creator's tax did not arrive");
 
-        uint256 before = IERC20(ArgusUnits.USDC).balanceOf(creator);
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        uint256 gained = IERC20(ArgusUnits.USDC).balanceOf(creator) - before;
+        uint256 gained = _creatorClaimed6(L.splitter);
 
         emit log_named_uint("creator quote from the 900 bps tax (6dp)", gained);
         assertGt(gained, 0, "the creator bucket pays nothing even in steady state");
@@ -477,27 +481,62 @@ contract AuditV4TaxHookAntiSnipeTest is HookedLineBase {
         _snipe(A, SPEND6);
         deal(A.token, A.splitter, arrival);
         assertEq(ArgusV4TaxHook(A.hook).currentSnipeTaxBps(), 9_900, "the window is not open");
-        uint256 beforeIn = IERC20(ArgusUnits.USDC).balanceOf(creator);
+        vm.recordLogs();
         (, uint256 processedIn) = ArgusV4HookedSplitter(payable(A.splitter)).distribute();
-        uint256 inside = IERC20(ArgusUnits.USDC).balanceOf(creator) - beforeIn;
+        (bool nettedIn, bool sellIn,, uint256 inside) = _readNetted(vm.getRecordedLogs(), A.splitter);
+        uint256 creatorIn = _creatorClaimed6(A.splitter);
 
         Launched memory B = _launchLegsInsideTheSnipeWindow(0, 1, ALL_CREATOR, true);
         vm.warp(block.timestamp + SNIPE_WINDOW_SECONDS);
         _snipe(B, SPEND6);
         deal(B.token, B.splitter, arrival);
         assertEq(ArgusV4TaxHook(B.hook).currentSnipeTaxBps(), 0, "the control window is open");
-        uint256 beforeOut = IERC20(ArgusUnits.USDC).balanceOf(creator);
+        vm.recordLogs();
         (, uint256 processedOut) = ArgusV4HookedSplitter(payable(B.splitter)).distribute();
-        uint256 outside = IERC20(ArgusUnits.USDC).balanceOf(creator) - beforeOut;
+        (bool nettedOut, bool sellOut,, uint256 outside) = _readNetted(vm.getRecordedLogs(), B.splitter);
+        uint256 creatorOut = _creatorClaimed6(B.splitter);
 
         emit log_named_uint("token processed INSIDE", processedIn);
         emit log_named_uint("token processed OUTSIDE", processedOut);
         assertGt(processedIn, 0, "the crank inside the window processed nothing");
 
-        emit log_named_uint("creator quote, crank INSIDE the window", inside);
-        emit log_named_uint("creator quote, crank OUTSIDE the window", outside);
-        assertGt(outside, 0, "the control crank paid nothing");
+        // 🔴 THE SIGNAL IS THE NETTING SWAP'S OWN OUTPUT, NOT THE CREATOR'S
+        // PAYOUT, AND THAT IS A REBUILD RATHER THAN AN UPDATED EXPECTATION.
+        //
+        // This test is named for one property: the splitter's netting swap is
+        // charged 99% inside the window and the hook `take`s that 99% straight
+        // back, so the crank converts at the same rate either side of the
+        // window. The quantity that property is ABOUT is the swap's realised
+        // output - `Netted.amountOut`. It used to be read three layers
+        // downstream, as the creator's balance delta, which worked only because
+        // `ALL_CREATOR` makes the creator the sole claimant of the quote pot.
+        //
+        // Under claim-only that delta is zero on every arm, and the naive repair
+        // - point the same subtraction at `claimableQuote6` - would keep the
+        // test green while measuring the allocation rather than the swap. The
+        // event is upstream of every bucket, so it cannot be satisfied by an
+        // accounting change and it cannot be confounded by one either.
+        //
+        // Controls first, because two zeroes satisfy an approximate-equality
+        // assertion perfectly: both arms must actually have swapped, in the
+        // SELL direction, and the control arm's output must be non-zero.
+        assertTrue(nettedIn, "the crank inside the window never netted");
+        assertTrue(nettedOut, "the control crank never netted");
+        assertTrue(sellIn && sellOut, "an arm netted in the wrong direction");
+        assertGt(outside, 0, "the control crank's netting swap produced nothing");
+
+        emit log_named_uint("netting output, crank INSIDE the window ", inside);
+        emit log_named_uint("netting output, crank OUTSIDE the window", outside);
         assertApproxEqRel(inside, outside, 0.01e18, "the crank is not tax-neutral at 99%");
+
+        // AND THE MONEY STILL ARRIVES. Separate from the property above and
+        // deliberately kept: neutrality of the swap is worth nothing if the
+        // proceeds never reach the bucket they were swapped for. Claimed, so
+        // this is a balance delta and not a mapping read.
+        emit log_named_uint("creator claimed, INSIDE ", creatorIn);
+        emit log_named_uint("creator claimed, OUTSIDE", creatorOut);
+        assertGt(creatorIn, 0, "the in-window crank credited the creator nothing");
+        assertApproxEqRel(creatorIn, creatorOut, 0.01e18, "the creator's share is not tax-neutral");
     }
 
     /// A7. THE INSTRUMENT IS STILL LIVE, AND WITHOUT THIS THE ZEROES ABOVE ARE

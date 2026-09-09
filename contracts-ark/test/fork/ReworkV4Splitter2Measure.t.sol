@@ -435,6 +435,16 @@ contract ReworkMeasureTest is HookedLineBase {
         emit log_named_uint("clean creator quote6", clean);
         vm.revertToState(snap);
 
+        // 🔴 HOISTED, AND THAT IS THE REAL FIX HERE. This control used to sit at
+        // the END of this function, AFTER the seven rungs below - every one of
+        // which divides by `clean` inside {_f3Row}. So a zero baseline never
+        // reached the control at all: it reached the division and came out as
+        // `panic: division or modulo by zero (0x12)`, a hard revert carrying no
+        // name, no bucket and no hint that the creator's payout was the missing
+        // quantity. A control that runs after the thing it controls is not a
+        // control. Moved here, the same zero reports itself.
+        assertGt(clean, 0, "CONTROL: the clean crank paid the creator nothing");
+
         uint256[4] memory sells = [uint256(2_000), 10_000, 40_000, 120_000];
         for (uint256 i; i < sells.length; ++i) {
             _f3Row(L, clean, sells[i], true);
@@ -443,13 +453,14 @@ contract ReworkMeasureTest is HookedLineBase {
         for (uint256 i; i < buys.length; ++i) {
             _f3Row(L, clean, buys[i], false);
         }
-        assertGt(clean, 0, "CONTROL: the clean crank paid the creator nothing");
     }
 
+    /// @dev CLAIM-ONLY. The creator's share no longer leaves on the crank, so
+    ///      this cranks and then lets the creator collect. It still returns a
+    ///      BALANCE DELTA rather than the mapping, so every rung below is still
+    ///      measuring money that moved - see {HookedLineBase-_claimed6}.
     function _crankCreator(Launched memory L) internal returns (uint256) {
-        uint256 c0 = creator.balance;
-        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        return (creator.balance - c0) / ArgusUnits.SCALE;
+        return _crankAndClaim6(L.splitter);
     }
 
     /// @dev One F-3 rung. Split out for the 0.8.24 stack limit; `via_ir` is off

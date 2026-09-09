@@ -134,9 +134,82 @@ test-fork:
 # contracts pin at 14 across this change is the cheapest evidence that adding
 # library coverage disturbed nothing that already worked. The row-by-row diff
 # is in the write-up: 0 verdicts changed, 0 rows removed, 9 rows added.
+#
+# 🔴 THE LIBRARY PIN WENT 7 -> 8 ON THIS BRANCH, AND THE REASON FIRST RECORDED
+# FOR IT NAMED THE WRONG LIBRARY. c438f8f said the eighth was `ArgusV4HookFlags`
+# (declared inside `src/ArgusV4TaxHook.sol`) and dated it to 7dbed1b. Measured
+# instead, by running this census either side of the transition:
+#
+#   19f8142   7 libraries   161 paths   43 untested   pin 7 -> exit 0   GREEN
+#   e5ab247   8 libraries   161 paths   43 untested   pin 7 -> exit 2   RED
+#
+# `ArgusV4HookFlags` is in BOTH of those and was already the SEVENTH - af9fa26,
+# the commit that wrote `--expect-libraries 7`, counted it and exited 0. The
+# EIGHTH is `ArgusV4Curve`, added by e5ab247 as `src/libraries/ArgusV4Curve.sol`
+# to buy EIP-170 headroom back off the Portal. That commit did not touch this
+# file, so `make census` has been RED on arc-chain since 2026-09-07 and every
+# branch cut after it inherits the red. This branch is not where the 8th library
+# arrived; it is only where someone read the failure.
+#
+# BUMPING IS CORRECT ONLY BECAUSE THE EXTRACTION BLINDED NOTHING, AND THAT IS
+# THE MEASUREMENT THE PIN EXISTS TO FORCE. `ArgusV4Curve` is `public pure`
+# arithmetic containing no send: paths 161 -> 161 and untested 43 -> 43 across
+# e5ab247, where the `ArgusV4DevBuy` extraction described above deleted NINE
+# paths in one commit and said nothing. A library ARRIVING is the mirror of the
+# event this pin was built for, and the answer to it is to look first and
+# re-state the number second - in that order, which c438f8f did not do.
+#
+# 🔴 `--expect-untested` IS 41, AND IT IS 41 FOR **TWO** ROWS, ONLY ONE OF
+# WHICH IS THIS BRANCH'S. An earlier revision of this comment said "43 -> 42 FOR
+# ONE ROW AND ONE ROW ONLY" and it was right about the merge-base it was written
+# against (3526a8c) and wrong the moment PR #32 landed and this branch was
+# rebased onto 7a0cf93. The number is written here as a SET so that the next
+# person can tell which departure was whose:
+#
+#   3526a8c   merge-base            8 lib   162 paths   43 untested
+#   7a0cf93   arc-chain (post #32)  8 lib   161 paths   42 untested
+#   HEAD      this branch           8 lib   160 paths   41 untested
+#
+#   43 -> 42  `ArgusV4HookedSplitter._net (via:_pushToken)` LEAVES. NOT OURS -
+#             daaa586 pays the treasury in USDC and never in the launched token,
+#             so the token-side push to the treasury no longer exists. arc-chain
+#             did not restate its own pin, and could not have noticed: its
+#             library pin exits FIRST, so its `--expect-untested 43` has not
+#             executed once since 2026-09-07.
+#   42 -> 41  `ArgusV4HookedSplitter._allocate (via:_pushQuote)` LEAVES. OURS -
+#             `_pushQuote(creator, ...)` became `_accrueQuote`.
+#
+# NOTHING ARRIVES in either step, and that is checked at the level that matters.
+# A COUNT CANNOT TELL A REMOVED SEND FROM A BLINDED ONE - that is exactly how
+# `ArgusV4DevBuy` deleted nine paths while this number went DOWN - so both
+# transitions were diffed over the FULL 162/161/160-row path table, not over the
+# untested count. Each removes EXACTLY ONE row, it is the same row that left the
+# untested list, and no other row changed verdict. A blinding shows up as paths
+# falling faster than untested; here they fall together, one for one.
+#
+# 🔴 AND THE ROW THE PRIOR PASS NAMED WAS THE WRONG ONE.
+# `ArgusV4Portal.launch (via:_devBuy)` was reported as "the 42nd path, added when
+# the dev buy landed". It is neither. It is present in ALL FIVE censuses run for
+# this question - 19f8142, e5ab247, 3526a8c, 7a0cf93 and HEAD - so it never
+# arrived and has never left; the same grep that returns 0 for it returns the two
+# rows above, which is the control that makes that absence-of-movement a
+# measurement. It is UNEXAMINED rather than a gap: the send behind it REVERTS
+# (`RefundFailed`), the census rates that send itself SAFE ("failure reverts; the
+# EVM rolls the writes back"), and the `via:` row is the CALLER's view, where the
+# failure branch sits inside the callee and there is no commit block to compare.
+# All three `RefundFailed` sites - ArgusV4Portal.sol:1217, ArgusV4DevBuy.sol:113,
+# ArgusPortal.sol:787 - carry a test.
+#
+# 🔴 WHAT THIS EPISODE SAYS ABOUT THE PIN'S SHAPE, WHICH IS THE PART THAT
+# WILL RECUR. Two branches removed one untested path each, independently, and
+# neither could see the other's. Whichever merged last would have restated this
+# number over the other's undeclared change and printed green. The count is the
+# wrong shape for this gate; the census should assert the SET of untested rows
+# against a checked-in list, so that a removal has to be named to pass and an
+# arrival cannot be cancelled out by a departure. Recorded, not built here.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 7 --expect-untested 43
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 8 --expect-untested 41
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. ELEVEN cases against the census (ten
 # transient mutations plus the committed tree as a green baseline) and TWELVE

@@ -1090,7 +1090,6 @@ contract HookedReentrancyTest is HookedLineBase {
 
         NestedCranker n = new NestedCranker();
         uint256 treasuryBefore = treasury.balance;
-        uint256 creatorBefore = creator.balance;
 
         vm.recordLogs();
         n.crankInsideAnUnlock(L.splitter);
@@ -1102,7 +1101,12 @@ contract HookedReentrancyTest is HookedLineBase {
         // NOT COMPLETE. Equality, not an inequality - a jammed crank moves no
         // value at all, in either direction, to either named address.
         assertEq(treasury.balance, treasuryBefore, "a jammed crank still paid the treasury");
-        assertEq(creator.balance, creatorBefore, "a jammed crank still paid the creator");
+        // 🔴 THE ACCRUAL, NOT THE BALANCE. Under claim-only the creator's
+        // balance does not move on ANY crank, so `assertEq(creator.balance,
+        // creatorBefore)` had become true by construction - it would have passed
+        // against a jammed crank that credited the creator the whole pot. The
+        // accrual is the field a jammed crank must not have touched.
+        assertEq(sp.claimableQuote6(creator), 0, "a jammed crank still credited the creator");
         assertEq(sp.swapBudgetRemainingPpm(), 5_000, "a jammed crank spent the block's swap budget");
 
         bytes32 sig = keccak256("NettingSwapFailed(bool,uint256)");
@@ -1270,12 +1274,38 @@ contract HookedDoSTest is HookedLineBase {
         Launched memory L = _readLaunch(p2, token);
         _tradeBothWaysZ(L);
 
-        uint256 creatorBefore = creator.balance;
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(L.splitter));
+        uint256 deadBefore = IERC20(L.token).balanceOf(address(0xdEaD));
+
         sp.distribute();
 
-        assertGt(creator.balance, creatorBefore, "a hostile treasury jammed the creator's payout");
+        // 🔴 THE LIVENESS SIGNAL IS THE BURN, NOT THE CREATOR'S PAYOUT.
+        //
+        // This test is named for one property: a single hostile destination
+        // cannot jam the other buckets. The old signal was the creator's balance
+        // rising - which worked, but only because the creator's bucket happened
+        // to be a push. Under claim-only the creator's money never moves on a
+        // crank at all, so that reading is zero whether the contract is jammed
+        // or perfectly healthy: it can no longer tell the two apart, and
+        // repointing it at `claimableQuote6` would not help, because
+        // `_accrueQuote` is an unconditional `SSTORE` that is reached on a
+        // jammed crank exactly as often as on a healthy one.
+        //
+        // The BURN is the signal that survives. It is a real ERC-20 transfer, to
+        // `0x…dEaD`, made in `_allocate` - i.e. STRICTLY DOWNSTREAM of the
+        // hostile treasury's failed native push in `_net`. If a hostile
+        // destination could jam the crank, this is exactly the value that would
+        // never move. It has nothing to do with how the creator is paid.
+        assertGt(
+            IERC20(L.token).balanceOf(address(0xdEaD)) - deadBefore,
+            0,
+            "a hostile treasury jammed the burn, which runs after its own failed push"
+        );
         assertGt(sp.claimableQuote6(address(badTreasury)), 0, "the hostile treasury's share did not park");
+
+        // AND THE CREATOR IS STILL WHOLE - now a consequence rather than the
+        // instrument. Claimed, so it is a balance delta and not a mapping read.
+        assertGt(_creatorClaimed6(L.splitter), 0, "a hostile treasury cost the creator their share");
     }
 
     function _tradeBothWaysZ(Launched memory L) internal {

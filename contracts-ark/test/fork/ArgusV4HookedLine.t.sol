@@ -232,6 +232,72 @@ abstract contract HookedLineBase is ArcPoolFixture {
         int24 tickStart;
     }
 
+    /// @dev THE NETTING SWAP'S OWN REPORT, decoded. Lives on the BASE rather
+    ///      than on `HookedNettingTest` because it is the only reading of a
+    ///      crank that is upstream of every payout bucket - which is exactly
+    ///      what a test needs when the bucket it used to read has stopped
+    ///      moving. `AuditV4TaxHookAntiSnipe.test_A3` is the caller that forced
+    ///      the move.
+    function _readNetted(Vm.Log[] memory logs, address splitter)
+        internal
+        pure
+        returns (bool found, bool selling, uint256 amountIn, uint256 amountOut)
+    {
+        (found, selling, amountIn, amountOut,) = _nettedFull(logs, splitter);
+    }
+
+    function _nettedFull(Vm.Log[] memory logs, address splitter)
+        internal
+        pure
+        returns (bool found, bool selling, uint256 amountIn, uint256 amountOut, bool capped)
+    {
+        bytes32 sig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
+            (selling, amountIn, amountOut,, capped) =
+                abi.decode(logs[i].data, (bool, uint256, uint256, uint160, bool));
+            found = true;
+        }
+    }
+
+    /// @notice What a named recipient REALLY got, under CLAIM-ONLY: their
+    ///         accrual is claimed by them and the balance delta is returned,
+    ///         in 6dp quote units.
+    ///
+    /// @dev 🔴 THIS DELIBERATELY DOES NOT JUST READ {claimableQuote6} BACK.
+    ///      Every caller of this helper used to measure MONEY THAT MOVED - a
+    ///      `balance` delta after a push. `_accrueQuote` is an unconditional
+    ///      `SSTORE` that cannot fail, so a test that swapped the balance delta
+    ///      for a mapping read would still pass against a splitter whose
+    ///      {claim} reverts, whose `accountedQuote6` underflows, or which
+    ///      credits an address nobody can call from. That is the difference
+    ///      between updating an expectation and keeping a probe, and it is the
+    ///      whole reason this helper goes through {claim} instead.
+    ///
+    ///      Returns 0 WITHOUT calling {claim} when there is nothing to claim:
+    ///      {claim} reverts `NothingToClaim` on an empty account, and several
+    ///      callers assert precisely that the recipient got nothing.
+    function _claimed6(address splitter, address who) internal returns (uint256 usdc6) {
+        ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(splitter));
+        if (sp.claimableQuote6(who) == 0) return 0;
+        uint256 b0 = who.balance;
+        vm.prank(who);
+        sp.claim();
+        return (who.balance - b0) / ArgusUnits.SCALE;
+    }
+
+    /// @notice {_claimed6} for this fixture's `creator`.
+    function _creatorClaimed6(address splitter) internal returns (uint256 usdc6) {
+        return _claimed6(splitter, creator);
+    }
+
+    /// @notice Crank, then let the creator collect. The claim-only replacement
+    ///         for "call {distribute} and read the creator's balance delta".
+    function _crankAndClaim6(address splitter) internal returns (uint256 usdc6) {
+        ArgusV4HookedSplitter(payable(splitter)).distribute();
+        return _creatorClaimed6(splitter);
+    }
+
     function _fork() internal {
         vm.createSelectFork(vm.envString("ARC_RPC_URL"), PIN);
         require(block.chainid == Arc.CHAIN_ID, "not Arc");
@@ -1164,7 +1230,6 @@ contract HookedDistributionTest is HookedLineBase {
         assertGt(tokenIn, 0, "no token-leg revenue arrived");
 
         uint256 treasuryQuoteBefore = treasury.balance;
-        uint256 creatorQuoteBefore = creator.balance;
         uint256 deadBefore = IERC20(L.token).balanceOf(_dead());
 
         (uint256 q, uint256 t) = sp.distribute();
@@ -1207,7 +1272,9 @@ contract HookedDistributionTest is HookedLineBase {
         // CREATOR: paid in QUOTE, and holding ZERO of the launched token. That
         // second assertion is the whole point of the rework - under the per-leg
         // model the creator was handed a pile of tokens to sell themselves.
-        assertGt(creator.balance - creatorQuoteBefore, 0, "the creator was paid nothing in quote");
+        // CLAIM-ONLY: the share is accrued on the crank and collected here, so
+        // this is still a balance delta and not a mapping read.
+        assertGt(_creatorClaimed6(address(sp)), 0, "the creator was paid nothing in quote");
         assertEq(IERC20(L.token).balanceOf(creator), 0, "the creator was paid in TOKENS");
 
         // BURN: real, and in the launched token.
@@ -1717,7 +1784,6 @@ contract HookedNettingTest is HookedLineBase {
 
         uint256 tokenIn = IERC20(L.token).balanceOf(L.splitter);
         assertGt(tokenIn, 0, "no token-leg revenue to net away");
-        uint256 creatorQuoteBefore = creator.balance;
 
         vm.recordLogs();
         ArgusV4HookedSplitter(payable(L.splitter)).distribute();
@@ -1725,7 +1791,7 @@ contract HookedNettingTest is HookedLineBase {
 
         assertTrue(netted, "no netting swap happened on a 100% creator launch");
         assertTrue(selling, "a 100% creator launch should SELL the token leg");
-        assertGt(creator.balance - creatorQuoteBefore, 0, "the creator got no quote");
+        assertGt(_creatorClaimed6(L.splitter), 0, "the creator got no quote");
         assertEq(IERC20(L.token).balanceOf(creator), 0, "the creator was handed tokens to sell");
     }
 
@@ -1925,10 +1991,8 @@ contract HookedNettingTest is HookedLineBase {
         internal
         returns (uint256 creatorGot6, uint256 dividendGot6)
     {
-        uint256 c0 = creator.balance;
         uint256 t0 = IERC20(ArgusUnits.USDC).balanceOf(tracker);
-        ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        creatorGot6 = (creator.balance - c0) / ArgusUnits.SCALE;
+        creatorGot6 = _crankAndClaim6(L.splitter);
         dividendGot6 = IERC20(ArgusUnits.USDC).balanceOf(tracker) - t0;
     }
 
@@ -1943,10 +2007,9 @@ contract HookedNettingTest is HookedLineBase {
         uint160 ref = _spot(L);
         uint256 valueIn = qIn + _valueOfToken(L, tIn, ref);
 
-        uint256 c0 = creator.balance;
         (uint256 processedQ, uint256 processedT) =
             ArgusV4HookedSplitter(payable(L.splitter)).distribute();
-        uint256 got = (creator.balance - c0) / ArgusUnits.SCALE;
+        uint256 got = _creatorClaimed6(L.splitter);
 
         // Against what was PROCESSED, not what arrived - the swap window can
         // scale a crank down and the creator's share is of the crank.
@@ -2228,28 +2291,6 @@ contract HookedNettingTest is HookedLineBase {
     /*//////////////////////////////////////////////////////////////
                             HELPERS
     //////////////////////////////////////////////////////////////*/
-
-    function _readNetted(Vm.Log[] memory logs, address splitter)
-        internal
-        pure
-        returns (bool found, bool selling, uint256 amountIn, uint256 amountOut)
-    {
-        (found, selling, amountIn, amountOut,) = _nettedFull(logs, splitter);
-    }
-
-    function _nettedFull(Vm.Log[] memory logs, address splitter)
-        internal
-        pure
-        returns (bool found, bool selling, uint256 amountIn, uint256 amountOut, bool capped)
-    {
-        bytes32 sig = keccak256("Netted(bool,uint256,uint256,uint160,bool)");
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != splitter || logs[i].topics[0] != sig) continue;
-            (selling, amountIn, amountOut,, capped) =
-                abi.decode(logs[i].data, (bool, uint256, uint256, uint160, bool));
-            found = true;
-        }
-    }
 
     function _carried(Vm.Log[] memory logs, address splitter)
         internal
