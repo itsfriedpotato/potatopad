@@ -6,7 +6,7 @@ import {console2} from "forge-std/console2.sol";
 
 import {HookedLineBase} from "./ArgusV4HookedLine.t.sol";
 import {ArgusV4HookedPortal, V4HookedLaunchParams} from "../../src/ArgusV4HookedPortal.sol";
-import {ArgusV4HookFlags} from "../../src/ArgusV4TaxHook.sol";
+import {ArgusV4HookFlags, ArgusV4TaxHook} from "../../src/ArgusV4TaxHook.sol";
 import {V4TokenMeta} from "../../src/ArgusV4Portal.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -133,6 +133,84 @@ contract HookSaltMinerHandshakeTest is HookedLineBase {
         console2.log("HSM:wrongTokenSalt.tokenSalt=%s", vm.toString(OTHER_TOKEN_SALT));
         console2.log("HSM:wrongTokenSalt.splitter=%s", vm.toString(otherSplitter));
         console2.log("HSM:wrongTokenSalt.initCodeHash=%s", vm.toString(saltHash));
+
+        // ------------------------------------------------------------------
+        // 🔴 THE TWO HALVES OF THE INIT CODE, PRINTED SEPARATELY, SO THE FIXTURE
+        // CAN BE CHECKED WITHOUT AN RPC.
+        // ------------------------------------------------------------------
+        // `binding.initCodeHash` above is the number everything in the fixture
+        // hangs off, and until now NOTHING could check it except this fork
+        // suite. That is what let `87138d9` move the hook, update the pin and
+        // `DEPLOYED.md`, and leave the fixture describing a hook that no longer
+        // existed - `make verify` stayed green, because it does not run fork
+        // tests, and the seven reds sat in a suite needing an RPC to see.
+        //
+        // The init code is `creationCode ++ abi.encode(nine constructor args)`
+        // (`ArgusV4HookedPortal._hookInitCode`). Print BOTH halves and a
+        // no-fork test can recompute the hash from this tree's compiled hook and
+        // compare - see `test/HookFixtureBinding.t.sol`.
+        bytes memory tail = abi.encode(
+            address(portal.poolManager()),
+            address(portal),
+            splitter,
+            portal.treasury(),
+            portal.quoteAsset(),
+            portal.POOL_FEE(),
+            portal.TICK_SPACING(),
+            TAX,
+            TAX
+        );
+
+        // 🔴 THE RECONSTRUCTION IS PROVEN AGAINST THE PORTAL RATHER THAN
+        // TRUSTED. `tail` is assembled HERE, so it is a second implementation of
+        // `_hookInitCode`'s argument list and could drift from it - which is the
+        // exact defect class this file exists for. So it is not written to the
+        // fixture until the Portal itself agrees that creationCode ++ tail is
+        // the init code it would deploy. If an argument is added, reordered or
+        // retyped, this goes red here, on the run that generates the fixture,
+        // rather than shipping a tail that hashes to nothing.
+        assertEq(
+            keccak256(abi.encodePacked(type(ArgusV4TaxHook).creationCode, tail)),
+            initHash,
+            "the handshake's reconstruction of the hook constructor tail disagrees with the Portal's own "
+            "_hookInitCode - an argument was added, reordered or retyped"
+        );
+
+        console2.log("HSM:hookCreationCodeHash=%s", vm.toString(keccak256(type(ArgusV4TaxHook).creationCode)));
+        console2.log("HSM:hookCreationCodeLen=%s", vm.toString(type(ArgusV4TaxHook).creationCode.length));
+        console2.log("HSM:hookConstructorArgs=%s", vm.toString(tail));
+
+        // ------------------------------------------------------------------
+        // 🔴 THE PORTAL'S OWN DEPLOYMENT INPUTS, SO THE DERIVATION CAN BE
+        // REBUILT WITH NO RPC AT ALL. THIS IS WHAT MAKES THE SALTS CHECKABLE.
+        // ------------------------------------------------------------------
+        // The two halves above bind the fixture's BOOKKEEPING - its record of
+        // the hook's creation code and the init code hash. They do not bind one
+        // byte of `mined.hookSalt`, `mined.hook` or the four negatives, which
+        // are the thing a creator actually pays to mine. An independent audit
+        // demonstrated the gap twice on `fix/live-tooling-defects`: a domain
+        // separator added to `_hookCreate2Salt` moved every address in the file
+        // with `make test` still 607/607 green, and a comment-only edit to the
+        // hook plus three hand-patched numbers did the same.
+        //
+        // Every address in this file is
+        //   CREATE2(portal, hookCreate2Salt(creator, hookSalt),
+        //           hookInitCodeHash(predictSplitter(creator, tokenSalt), buy, sell))
+        // and all three of those are `public` on the Portal. So a no-fork test
+        // can re-derive them - IF it can stand a Portal up with these exact
+        // immutables, because `address(this)`, `poolManager`, `splitterImpl`,
+        // `treasury` and `quoteAsset` all enter the derivation. Printing them is
+        // the whole cost of moving that check out of a fork suite nobody runs.
+        console2.log("HSM:portalArgs.poolManager=%s", vm.toString(address(portal.poolManager())));
+        console2.log("HSM:portalArgs.positionManager=%s", vm.toString(address(portal.positionManager())));
+        console2.log("HSM:portalArgs.stateView=%s", vm.toString(address(portal.stateView())));
+        console2.log("HSM:portalArgs.tokenImpl=%s", vm.toString(portal.tokenImpl()));
+        console2.log("HSM:portalArgs.lockerImpl=%s", vm.toString(portal.lockerImpl()));
+        console2.log("HSM:portalArgs.splitterImpl=%s", vm.toString(portal.splitterImpl()));
+        console2.log("HSM:portalArgs.quoteAsset=%s", vm.toString(portal.quoteAsset()));
+        console2.log("HSM:portalArgs.treasury=%s", vm.toString(portal.treasury()));
+        console2.log("HSM:portalArgs.treasuryBps=%s", vm.toString(uint256(portal.treasuryBps())));
+        console2.log("HSM:portalArgs.devBuyMaxBps=%s", vm.toString(uint256(portal.devBuyMaxBps())));
 
         console2.log("HSM:allMask=%s", vm.toString(uint256(ArgusV4HookFlags.ALL_MASK)));
         console2.log("HSM:required=%s", vm.toString(uint256(ArgusV4HookFlags.REQUIRED)));

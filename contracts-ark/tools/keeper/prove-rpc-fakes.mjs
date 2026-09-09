@@ -184,7 +184,7 @@ const REBIND = [
    "separates the two v4 lines, in both directions",
    "pins every line's launch struct offsets to the compiled ABI, by name"],
   ["launch-v4bond-pad", '"launch-v4bond-pad", "ArgusV4HookedPortal"', '"launch-v4bond-pad", "ArgusFeeLocker"',
-   "reads the ten-word bonded struct at the SAME offsets, and refuses each width under the other kind",
+   "reads the ten-word bonded struct at the SAME offsets, and refuses a width the pad did not report",
    "separates the two v4 lines, in both directions"],
   // The hook is a contract this suite had never bound a double to before the
   // bond milestone existed, so the plant is what shows the binding is real.

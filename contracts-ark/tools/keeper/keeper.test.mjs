@@ -26,8 +26,8 @@ import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
-import {LAUNCH_WORDS, LOCKER_WORD, discover, padKind, readHookBond, readLaunch, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
-import {KINDS, LINES, line} from "./lib/lines.mjs";
+import {LAUNCH_WIDTHS, discover, padKind, padLaunchWidth, padShape, readHookBond, readLaunch, readPadLaunches, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
+import {KINDS, LINES, knownWidths, line, shape} from "./lib/lines.mjs";
 import {
   GAS,
   batchPlan,
@@ -588,6 +588,7 @@ describe("discover", () => {
     const asV3 = await readLaunch(padReturning("launch-v3-pad", "ArgusPortal", fiveWords), PAD, "v3", TOKEN);
     assert.equal(asV3.ok, false);
     assert.match(asV3.why, /5 words/);
+    assert.match(asV3.why, /knows 10/, "the refusal must name what it CAN decode, or it is unactionable");
 
     const asV4 = await readLaunch(padReturning("launch-v4-pad", "ArgusV4Portal", fiveWords), PAD, "v4", TOKEN);
     assert.equal(asV4.ok, true);
@@ -595,10 +596,10 @@ describe("discover", () => {
   });
 
   it("reads the v3 locker from word 8 and the v4 locker from word 3", async () => {
-    assert.equal(LOCKER_WORD.v3, 8);
-    assert.equal(LOCKER_WORD.v4, 3);
-    assert.equal(LAUNCH_WORDS.v3, 10);
-    assert.equal(LAUNCH_WORDS.v4, 5);
+    assert.equal(shape("v3", 10).lockerWord, 8);
+    assert.equal(shape("v4", 5).lockerWord, 3);
+    assert.deepEqual(LAUNCH_WIDTHS.v3, [10]);
+    assert.deepEqual(LAUNCH_WIDTHS.v4, [5]);
     const tenWords = ret(
       aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), w(403400), w(372200), w(0), w(1),
       aWord("0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02"),
@@ -1090,6 +1091,13 @@ describe("silent failure - the discovery layer", () => {
             [SEL.tokenCount]: {result: ret(w(0))},
             [SEL.lockerTreasuryBps]: {result: ret(w(100))},
             [SEL.argusFeeBps]: {result: ret(w(100))},
+            // `readPadLaunches` probes `launches(address(0))` for the pad's ABI
+            // width before it reads any token, INCLUDING on a pad with
+            // `tokenCount() == 0` - which is this one, and which is the case the
+            // probe exists for. The fidelity harness caught this fake not
+            // answering it the moment the probe was added, which is the harness
+            // doing precisely its job.
+            [SEL.launches]: {result: ret(...Array.from({length: 10}, () => w(0)))},
           },
           reverts: [SEL.poolManager],
         }),
@@ -1729,7 +1737,13 @@ describe("the hooked line", () => {
   const TOKEN = "0xece5ca8bf9220718e5727754026757512212cb3c";
   const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
   const SPLITTER = "0x1be0734cc27e85d4f0edf59d448b591216f212ee";
-  const HOOK = "0xaaaa000000000000000000000000000000000888";
+  // 🔴 THE LOW 14 BITS ARE `0x2044` AND THAT IS NOT DECORATION. `ArgusV4TaxHook`'s
+  // constructor asserts its own address carries the mined permission bits, so no
+  // launch can exist behind a hook without them - and `readLaunch` now bounds the
+  // decode on exactly that. The previous value here ended `0x0888`, which is an
+  // address no hook on this chain can have: a fixture that could not exist is a
+  // fixture that cannot witness the guard.
+  const HOOK = "0xaaaa000000000000000000000000000000002044";
   const TRACKER = "0x4444444444444444444444444444444444444444";
   const HOLDER = "0xb0b0000000000000000000000000000000000001";
 
@@ -1757,39 +1771,29 @@ describe("the hooked line", () => {
    * a position, with `ok: true`.
    *
    * So the table is not merely pinned to a width - every offset it names is
-   * checked against the ARTIFACT'S OUTPUT NAME at that index, for every line
-   * that HAS an artifact. The next struct change is then a named red test at
-   * build time rather than a wrong number at run time. A `null` offset asserts
-   * nothing, because `null` here means "this keeper does not read that field",
-   * which is a different fact from "the struct does not have it" - v3's
-   * `tokenIsToken0` really is at word 3 and really is not read, on purpose
-   * (`quoteSide` derives the ordering from the pool instead, and says why).
+   * checked against the ARTIFACT'S OUTPUT NAME at that index, for all three
+   * lines. The next struct change is then a named red test at build time rather
+   * than a wrong number at run time. A `null` offset asserts nothing, because
+   * `null` here means "this keeper does not read that field", which is a
+   * different fact from "the struct does not have it" - v3's `tokenIsToken0`
+   * really is at word 3 and really is not read, on purpose (`quoteSide` derives
+   * the ordering from the pool instead, and says why).
    *
-   * 🔴 AND ONE LINE NO LONGER HAS AN ARTIFACT, WHICH IS SAID OUT LOUD RATHER
-   * THAN QUIETLY DROPPED FROM THE LOOP. `v4hooked` and `v4bond` are the same
-   * contract NAME deployed hours apart, and `src/ArgusV4HookedPortal.sol` is now
-   * the ten-word one. The nine-word Portal is still LIVE - `0x7A17Ab01…`, with
-   * `JOAN` on it - so its row cannot be deleted, and it cannot be ABI-pinned
-   * either. It is therefore listed in `UNPINNABLE` with the chain measurement
-   * that stands in for the artifact, and the completeness assertion below is
-   * `PINNED ∪ UNPINNABLE === KINDS` rather than `PINNED === KINDS`: adding a
-   * fifth line without pinning it still fails, which is the property this
-   * assertion exists for and the one a narrower fix would have thrown away.
+   * 🔴 AND THERE IS NO `UNPINNABLE` LIST, WHICH IS A CONSEQUENCE OF THE SHAPE
+   * TABLE RATHER THAN A RELAXATION. A draft of this merge carried one, because
+   * a table with ONE width per line has to excuse the nine-word Portal: it is
+   * live on `0x7A17Ab01…` and `src/ArgusV4HookedPortal.sol` is now the ten-word
+   * one, so that row had no artifact to pin against. Under `SHAPES` the nine-
+   * word layout is not a line at all - it is one of three shapes on the hooked
+   * line, carrying its own provenance and its own `witnessed` flag - and the
+   * thing being pinned here is `abiPinnedWidth`, the width THIS TREE compiles.
+   * Every kind has that, so every kind is pinned and the completeness assertion
+   * is `PINNED === KINDS` with nothing excused.
    *
    * KILLED BY: `M28-hooked-struct-offsets-drift`.
    */
   it("pins every line's launch struct offsets to the compiled ABI, by name", () => {
-    const PORTAL_OF = {v3: "ArgusPortal", v4: "ArgusV4Portal", v4bond: "ArgusV4HookedPortal"};
-    /**
-     * Lines with no source in this tree, each with what holds its numbers up
-     * instead. A line may sit here only with a measurement, not with a promise.
-     */
-    const UNPINNABLE = {
-      v4hooked:
-        "the NINE-word ArgusV4HookedPortal, superseded in-tree by the ten-word one and still live at " +
-        "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338. Measured 2026-09-07: launches(address(0)) returns " +
-        "576 hex characters (nine words) and LAUNCH_STRUCT_WORDS() reverts. Offsets asserted as literals below.",
-    };
+    const PORTAL_OF = {v3: "ArgusPortal", v4: "ArgusV4Portal", v4hooked: "ArgusV4HookedPortal"};
     const FIELD_OF = {
       lockerWord: "locker",
       positionIdWord: "positionId",
@@ -1804,18 +1808,7 @@ describe("the hooked line", () => {
       sellTaxWord: "sellTaxBps",
     };
 
-    // PINNED ∪ UNPINNABLE covers every kind, and the two sets are disjoint - a
-    // line cannot be both pinned and excused, and a new line is neither until
-    // somebody says which.
-    assert.deepEqual(
-      [...Object.keys(PORTAL_OF), ...Object.keys(UNPINNABLE)].sort(),
-      [...KINDS].sort(),
-      "a line was added without either pinning its struct to an artifact or naming what stands in for one"
-    );
-    for (const k of Object.keys(UNPINNABLE)) {
-      assert.ok(!(k in PORTAL_OF), `${k} is listed as unpinnable AND pinned; it is one or the other`);
-      assert.ok(UNPINNABLE[k].length > 60, `${k} must say what holds its offsets up, in a sentence`);
-    }
+    assert.deepEqual(Object.keys(PORTAL_OF).sort(), [...KINDS].sort(), "a line was added without pinning its struct");
 
     for (const [kind, ref] of Object.entries(PORTAL_OF)) {
       const fn = contractAbi(ref).find((e) => e.type === "function" && e.name === "launches");
@@ -1823,60 +1816,374 @@ describe("the hooked line", () => {
       const outs = fn.outputs.map((o) => o.name);
       const L = LINES[kind];
 
+      // 🔴 THIS PINS THE SOURCE, NOT ANY PAD. `abiPinnedWidth` is the width of
+      // THIS TREE's compiled Portal; it is not, and must never again become, an
+      // expectation about what a deployed Portal returns. Four hooked Portals
+      // are live at three different widths and this assertion is true of none
+      // of them except by coincidence.
       assert.equal(
         outs.length,
-        L.launchWords,
-        `${ref}.launches returns ${outs.length} words and lines.mjs says ${L.launchWords}. ` +
-          `The struct changed; every offset below it is now a guess.`
+        L.abiPinnedWidth,
+        `${ref}.launches returns ${outs.length} words and lines.mjs pins its compiled ABI at ` +
+          `${L.abiPinnedWidth}. The struct changed; the shape for that width is now a guess.`
       );
+      const S = shape(kind, outs.length);
+      assert.ok(S, `${ref} compiles to ${outs.length} words and SHAPES.${kind} has no layout for it`);
       for (const [field, name] of Object.entries(FIELD_OF)) {
-        const at = L[field];
+        const at = S[field];
         if (at === null) continue;
         assert.equal(
           outs[at],
           name,
-          `lines.mjs puts ${kind}.${field} at word ${at}, where ${ref} has "${outs[at]}" and not "${name}"`
+          `SHAPES.${kind}[${outs.length}].${field} is word ${at}, where ${ref} has "${outs[at]}" and not "${name}"`
         );
       }
     }
 
-    // And the widths the whole engagement turns on, stated as numbers so a diff
-    // on this file shows them moving.
-    //
-    // For `v4hooked` these literals are the ONLY check there is - see
-    // `UNPINNABLE` - so they are written with the measurement beside them.
-    assert.equal(LAUNCH_WORDS.v4hooked, 9, "the nine-word hooked struct: 0x7A17Ab01… returns 576 hex chars");
-    assert.equal(LOCKER_WORD.v4hooked, 3);
-    assert.equal(LINES.v4hooked.positionIdWord, 8, "positionId is LAST on this line, not fourth");
+    // The widths this keeper can decode, stated as numbers so a diff on this
+    // file shows them moving. THREE on the hooked line, and every one of them is
+    // live on Arc today.
+    assert.deepEqual(LAUNCH_WIDTHS.v4hooked, [8, 9, 10], "the hooked line has three deployed struct widths");
+    assert.equal(shape("v4hooked", 9).lockerWord, 3);
+    assert.equal(shape("v4hooked", 9).positionIdWord, 8, "positionId is LAST on the nine-word shape");
+    assert.equal(shape("v4hooked", 10).positionIdWord, 8, "the ten-word shape appends tickBond AFTER positionId");
+    assert.equal(shape("v4hooked", 10).tickBondWord, 9);
+    assert.equal(shape("v4hooked", 8).positionIdWord, 7, "the eight-word shape has ONE tax leg, so positionId is one earlier");
+    assert.equal(shape("v4hooked", 8).buyTaxWord, shape("v4hooked", 8).sellTaxWord,
+      "the eight-word struct charges one rate on both sides; both legs must read the same word");
+  });
 
-    // 🔴 THE TEN-WORD LINE, AND THE ASSERTION THAT MATTERS MOST IS THE LAST ONE.
-    // Words 0..8 are IDENTICAL to the nine-word line's, because `tickBond` is
-    // appended rather than inserted - so a reader who assumed the new word
-    // shifted `positionId` would be wrong, and a reader who therefore concluded
-    // the two shapes are interchangeable would be wrong in the costlier
-    // direction. They are told apart by width and by nothing in the return.
-    assert.equal(LAUNCH_WORDS.v4bond, 10, "the bonded hooked struct is ten words: it gained tickBond");
-    assert.equal(LOCKER_WORD.v4bond, 3);
-    assert.equal(LINES.v4bond.positionIdWord, 8, "tickBond is APPENDED at 9; positionId does not move");
-    for (const f of ["lockerWord", "positionIdWord", "tokenIsToken0Word", "hookWord", "splitterWord", "buyTaxWord", "sellTaxWord"]) {
-      assert.equal(LINES.v4bond[f], LINES.v4hooked[f], `${f} must not move between the two hooked lines`);
+  /**
+   * 🔴 THE WIDTH IS A PROPERTY OF THE PORTAL AND THIS IS WHERE THAT IS ASSERTED.
+   * Measured on Arc 5042 at head 19,850,639: 8, 9, 9 and 10 across the four live
+   * hooked Portals. `lines.mjs` named one of them, so `readLaunch` refused all 17
+   * launches on `0xa36c443a` - every launch on the pad that carries 17 of the
+   * chain's 20 - and they reached the action planner as 17 problems and 0 plans.
+   *
+   * KILLED BY: `M45-pad-width-taken-from-the-line`.
+   */
+  it("decodes a hooked pad at the width the PAD returns, not the width the line pins", async () => {
+    // The real values off Arc 5042: pad 0xa36c443a, token 0xA4824D19, at head
+    // 19,850,639. Copied here so the fake is this launch and not a plausible one.
+    const PADW = "0xa36c443a797771df82533b8b4a86f0affd970862";
+    const TOKENW = "0xa4824d1927ccc6b562a2d3bd5f7fbec4ca045629";
+    const CREATORW = "0xec57c01609cd12813f473e8cbef0e704b2a9fa62";
+    const LOCKERW = "0x0c5a00ac8a885579d3b8ff89fd79e804a55d3f0e";
+    const HOOKW = "0xe6d9817363fc91cd15eb0e9ceeba038913e12044";
+    const SPLITTERW = "0xfe1373cdb71c8a34ea83d0f01c6fbd6d1bd131eb";
+    const TRACKERW = "0x00000000000000000000000000000000000000t1".replace("t1", "11");
+    const ZEROA = "0x0000000000000000000000000000000000000000";
+
+    // Ten words, tickBond last. `launches(address(0))` returns the ZERO struct
+    // at the same width, which is the whole reason the probe works on a pad with
+    // no launches - so the fake answers by ARGUMENT, exactly as the chain does.
+    const tenWords = ret(
+      aWord(CREATORW), w(405400), w(0), aWord(LOCKERW), aWord(HOOKW), aWord(SPLITTERW),
+      w(300), w(300), w(181), w(376400)
+    );
+    const zeroTen = ret(...Array.from({length: 10}, () => w(0)));
+    const rpc = fakeRpc(chainOf([
+      contractFake("bondpad", "ArgusV4HookedPortal", PADW, {
+        answers: {
+          [SEL.launches]: (data) =>
+            data.slice(10).toLowerCase() === aWord(ZEROA)
+              ? {result: zeroTen}
+              : {result: tenWords},
+          [SEL.tokenCount]: {result: ret(w(1))},
+          // The real 0xa36c443A declares its own width, measured 2026-09-07, and
+          // it AGREES with the ten-word return above. `padShape` prefers this
+          // over the probe and the two must not be allowed to drift apart in a
+          // fixture that claims to be this pad.
+          [SEL.launchStructWords]: {result: ret(w(10))},
+          // getTokens(uint256,uint256) -> address[] : offset, length, element
+          [SEL.getTokens]: {result: ret(w(32), w(1), aWord(TOKENW))},
+          // The ceiling `padTaxCeiling` reads off the pad. The real Portal
+          // publishes 1000 and this is that number, not a convenient one.
+          [SEL.maxTaxBps]: {result: ret(w(1000))},
+        },
+      }),
+      // The launch's own parts, so `readPadLaunches` can complete. Bound to the
+      // compiled artifacts, so every selector answered here is one the real
+      // contract declares.
+      contractFake("bondpad-token", "ArgusV4LaunchToken", TOKENW, {
+        answers: {
+          [SEL.symbol]: {result: ret(w(32), w(4), Buffer.from("GARC").toString("hex").padEnd(64, "0"))},
+          [SEL.decimals]: {result: ret(w(18))},
+          [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+          [SEL.rewardTracker]: {result: ret(aWord(TRACKERW))},
+          [SEL.rewardMode]: {result: ret(w(1))},
+        },
+      }),
+      contractFake("bondpad-splitter", "ArgusV4HookedSplitter", SPLITTERW, {
+        answers: {[SEL.rewardTracker]: {result: ret(aWord(TRACKERW))}},
+      }),
+      // 🔴 THE TEN-WORD REVISION HAS A HOOK THAT ANSWERS, so `readPadLaunches`
+      // asks it - that is `hasHookBond` on this shape, and a fixture for this
+      // pad is incomplete without it. The values are the live pad's, measured
+      // 2026-09-07: the range is bound and the milestone has not been reached.
+      contractFake("bondpad-hook", "ArgusV4TaxHook", HOOKW, {
+        answers: {[SEL.bonded]: {result: ret(w(0))}, [SEL.bondBound]: {result: ret(w(1))}},
+      }),
+    ]));
+
+    const probed = await padLaunchWidth(rpc, PADW);
+    assert.equal(probed.ok, true);
+    assert.equal(probed.words, 10, "launches(address(0)) must report the pad's own ABI width");
+
+    // 🔴 THROUGH `readPadLaunches`, WHICH IS THE PRODUCTION PATH. Calling
+    // `readLaunch` with a hand-passed width would test the decoder while
+    // leaving the thing that was actually wrong - where the width comes from -
+    // unexercised, and `M45` would survive.
+    const padRead = await readPadLaunches(rpc, PADW, "v4hooked");
+    assert.equal(padRead.ok, true, `the pad must be readable: ${padRead.why}`);
+    assert.equal(padRead.launchWords, 10, "the pad's width must come from the pad");
+    assert.equal(padRead.launches.length, 1);
+    const L = padRead.launches[0];
+    assert.equal(L.ok, true, `a ten-word hooked pad must decode, not refuse: ${L.why}`);
+    assert.equal(L.locker, LOCKERW);
+    assert.equal(L.hook, HOOKW);
+    assert.equal(L.splitter, SPLITTERW);
+    assert.equal(L.buyTaxBps, 300);
+    assert.equal(L.sellTaxBps, 300);
+    assert.equal(L.positionId, 181n, "positionId at word 8, not read out of tickBond");
+    assert.equal(L.tickBond, 376400n);
+    assert.equal(L.launchWords, 10);
+
+    // ------------------------------------------------------------------
+    // 🔴 AND THE SECOND PAD, WHICH IS THE ONE THAT MAKES THIS A MEASUREMENT.
+    // ------------------------------------------------------------------
+    // Ten happens to be what THIS TREE's Portal compiles to, so a keeper that
+    // ignored the pad entirely and used `abiPinnedWidth` would still get the
+    // bond pad right - by luck, today, until the next struct change. JOAN's
+    // Portal is live at NINE. Two pads of one kind, at two widths, in one
+    // assertion is the only shape of test that can tell the two apart.
+    const JPAD = "0x7a17ab0106c46c0be30623f3eb7f299cc0058338";
+    const JTOKEN = "0x247d016816e4ccbb2f7c4d510843c6a3b1dd8ef7";
+    const JLOCKER = "0x1ae36338981ab85027a337e89845336c12d81aeb";
+    const JHOOK = "0x586824bff783d6e27122c155295a890f223b2044";
+    const JSPLITTER = "0x96192b3f93333d82cecf174b4ea2766fd7f670e3";
+    // JOAN's real `tickStart` is NEGATIVE on chain: -402,328 as a two's
+    // complement int24 inside a 256-bit word.
+    const nineWordsJoan = ret(
+      aWord(CREATORW), w((1n << 256n) - 402328n), w(1), aWord(JLOCKER), aWord(JHOOK),
+      aWord(JSPLITTER), w(100), w(300), w(180)
+    );
+    const zeroNine = ret(...Array.from({length: 9}, () => w(0)));
+    const jrpc = fakeRpc(chainOf([
+      // 🔴 UNBOUND, AND BY LOSS RATHER THAN BY DESIGN. This is the REAL nine-word
+      // `ArgusV4HookedPortal` at `0x7A17Ab01…`, which reverts
+      // `LAUNCH_STRUCT_WORDS()` - measured 2026-09-07 - and that is the whole
+      // reason it is the pad this test needs. Its source is gone from this tree:
+      // `src/ArgusV4HookedPortal.sol` is now the ten-word Portal and its
+      // artifact DECLARES that selector, so a bound double reverting it would be
+      // a false witness by this suite's own rule, in the direction the rule
+      // exists to catch. Re-adding the nine-word source as a frozen `legacy/`
+      // copy would let this go back to being bound.
+      unboundFake(
+        "joanpad",
+        JPAD,
+        "the REAL nine-word ArgusV4HookedPortal (0x7A17Ab01…), which is live with JOAN on it and REVERTS LAUNCH_STRUCT_WORDS(); the in-tree artifact of that name is now the ten-word Portal, which declares it, so a bound double cannot model this pad",
+        (data) => {
+          const sel = data.slice(0, 10);
+          if (sel === SEL.launches) {
+            return data.slice(10).toLowerCase() === aWord(ZEROA)
+              ? {result: zeroNine}
+              : {result: nineWordsJoan};
+          }
+          if (sel === SEL.tokenCount) return {result: ret(w(1))};
+          if (sel === SEL.getTokens) return {result: ret(w(32), w(1), aWord(JTOKEN))};
+          if (sel === SEL.maxTaxBps) return {result: ret(w(1000))};
+          // Everything else - `LAUNCH_STRUCT_WORDS()` above all - reverts, which
+          // is what this Portal does on chain.
+          return {error: {code: 3, message: "execution reverted", data: "0x"}};
+        }
+      ),
+      contractFake("joanpad-token", "ArgusV4LaunchToken", JTOKEN, {
+        answers: {
+          [SEL.symbol]: {result: ret(w(32), w(4), Buffer.from("JOAN").toString("hex").padEnd(64, "0"))},
+          [SEL.decimals]: {result: ret(w(18))},
+          [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+          [SEL.rewardTracker]: {result: ret(aWord(TRACKERW))},
+          [SEL.rewardMode]: {result: ret(w(1))},
+        },
+      }),
+      contractFake("joanpad-splitter", "ArgusV4HookedSplitter", JSPLITTER, {
+        answers: {[SEL.rewardTracker]: {result: ret(aWord(TRACKERW))}},
+      }),
+    ]));
+
+    const jpad = await readPadLaunches(jrpc, JPAD, "v4hooked");
+    assert.equal(jpad.ok, true, `the nine-word JOAN pad must be readable: ${jpad.why}`);
+    assert.equal(jpad.launchWords, 9, "JOAN's Portal is nine words wide, whatever this tree compiles to");
+    const J = jpad.launches[0];
+    assert.equal(J.ok, true, `JOAN must decode, not refuse: ${J.why}`);
+    assert.equal(J.locker, JLOCKER);
+    assert.equal(J.hook, JHOOK);
+    assert.equal(J.splitter, JSPLITTER);
+    assert.equal(J.buyTaxBps, 100, "JOAN buys at 100 bps");
+    assert.equal(J.sellTaxBps, 300, "and sells at 300 - the two legs are separate on this shape");
+    assert.equal(J.positionId, 180n, "positionId at word 8 of NINE, not read out of a tickBond that is not there");
+    assert.equal(J.tickBond, undefined, "the nine-word shape has no bond tick and must not invent one");
+    assert.equal(J.launchWords, 9);
+
+    // The two pads are the same LINE and different WIDTHS, which is the whole
+    // claim, stated as an assertion rather than left implicit in the two blocks.
+    assert.notEqual(padRead.launchWords, jpad.launchWords);
+    assert.equal(padRead.kind, jpad.kind);
+  });
+
+  /**
+   * 🔴 THE REFUSAL, PROVEN TO FIRE. A width no shape describes must not be
+   * decoded at the nearest one. This is the guard that keeps the fix from being
+   * a loosening: the old code refused too much, and the failure mode of a bad
+   * repair is refusing nothing.
+   *
+   * KILLED BY: `M46-unknown-width-falls-back-to-the-pinned-shape`.
+   */
+  it("refuses a pad whose launches() width no shape describes", async () => {
+    const PADW = "0x00000000000000000000000000000000000000ab";
+    const eleven = ret(...Array.from({length: 11}, () => w(0)));
+    const rpc = fakeRpc(chainOf([
+      contractFake("widepad", "ArgusV4HookedPortal", PADW, {
+        answers: {
+          [SEL.launches]: {result: eleven},
+          [SEL.tokenCount]: {result: ret(w(3))},
+          // It DECLARES eleven as well as returning eleven, so the refusal below
+          // is about the width being undescribed and not about the two sources
+          // disagreeing - those are different refusals and this test wants the
+          // first one.
+          [SEL.launchStructWords]: {result: ret(w(11))},
+        },
+      }),
+    ]));
+
+    const sh = await padShape(rpc, PADW, "v4hooked");
+    assert.equal(sh.ok, false, "an eleven-word pad must be refused");
+    assert.equal(sh.words, 11, "the refusal must carry the width it saw");
+    assert.match(sh.why, /11 words/);
+    assert.match(sh.why, /knows 8, 9, 10/, "the refusal must name every width it CAN decode");
+
+    // And the refusal lands on the PAD, so it is stated once rather than once
+    // per launch, and no launch is decoded at a guessed layout.
+    const pad = await readPadLaunches(rpc, PADW, "v4hooked");
+    assert.equal(pad.ok, false);
+    assert.equal(pad.launches.length, 0, "not one launch may be decoded at an unknown width");
+    assert.match(pad.why, /11 words/);
+
+    // CONTROL: the identical harness at a width that IS described is accepted,
+    // so the red above is about the width and not about the fake.
+    const okPad = "0x00000000000000000000000000000000000000ac";
+    const nine = ret(...Array.from({length: 9}, () => w(0)));
+    const rpcOk = fakeRpc(chainOf([
+      contractFake("ninepad", "ArgusV4HookedPortal", okPad, {
+        answers: {[SEL.launches]: {result: nine}, [SEL.launchStructWords]: {result: ret(w(9))}},
+      }),
+    ]));
+    const shOk = await padShape(rpcOk, okPad, "v4hooked");
+    assert.equal(shOk.ok, true, "CONTROL FAILED: a nine-word hooked pad must be accepted");
+    assert.equal(shOk.words, 9);
+  });
+
+  /**
+   * A pad answers ONE width for every key it holds. Two different widths from
+   * one pad is not a shape question - both are decodable - it is the pad or the
+   * transport doing something this keeper cannot explain.
+   *
+   * KILLED BY: `M47-per-token-width-not-checked-against-the-pad`.
+   */
+  it("refuses a token whose width disagrees with the pad's own probe", async () => {
+    const PADW = "0x00000000000000000000000000000000000000ad";
+    const tenWords = ret(...Array.from({length: 10}, () => w(0)));
+    const rpc = fakeRpc(chainOf([
+      contractFake("mixedpad", "ArgusV4HookedPortal", PADW, {answers: {[SEL.launches]: {result: tenWords}}}),
+    ]));
+    // Probed as nine (what the caller believes), answering ten.
+    const TOKENW = "0xece5ca8bf9220718e5727754026757512212cb3c";
+    const L = await readLaunch(rpc, PADW, "v4hooked", TOKENW, 9);
+    assert.equal(L.ok, false, "a token wider than the pad's probe must be refused, not decoded");
+    assert.match(L.why, /returned 10 words but launches\(address\(0\)\) on the same pad returned 9/);
+
+    // CONTROL: the same read, with the probe agreeing, decodes.
+    const ok = await readLaunch(rpc, PADW, "v4hooked", TOKENW, 10);
+    assert.equal(ok.ok, true, "CONTROL FAILED: the ten-word read must succeed when the probe says ten");
+  });
+
+  /**
+   * The eight-word hooked shape has NO live launch anywhere on Arc, so its
+   * layout rests on this repository's history alone. That is disclosed on every
+   * row it decodes rather than hidden behind a table that looks equally
+   * confident everywhere.
+   */
+  it("says out loud which struct layouts have never been decoded against a live launch", () => {
+    assert.equal(shape("v4hooked", 8).witnessed, false, "0x056B278e has tokenCount 0: nothing to check it against");
+    assert.equal(shape("v4hooked", 9).witnessed, true, "JOAN");
+    assert.equal(shape("v4hooked", 10).witnessed, true, "0xa36c443a token 0xA4824D19");
+    assert.equal(shape("v4", 5).witnessed, false, "ArgusV4Portal has never been deployed");
+    assert.equal(shape("v3", 10).witnessed, true);
+    for (const k of KINDS) {
+      for (const wd of knownWidths(k)) {
+        assert.ok(shape(k, wd).source, `SHAPES.${k}[${wd}] must say where its layout came from`);
+      }
     }
-    // 🔴 AND `bondedWord` STAYS NULL ON THE BONDED LINE, WHICH READS BACKWARDS
-    // UNTIL YOU KNOW WHY. Word 9 is `tickBond`, an int24 PRICE; `readLaunch`
-    // decodes `bondedWord` as `=== 1n`, so pointing it there would report every
-    // token as "not bonded" while looking like a real read. The flag lives on
-    // the hook, and `hasHookBond` is how it is asked.
-    assert.equal(LINES.v4bond.bondedWord, null, "the bond FLAG is not in this struct; word 9 is a tick");
-    assert.equal(LINES.v4bond.hasHookBond, true);
-    assert.equal(LINES.v4hooked.hasHookBond, false, "0x586824bF… reverts on bonded(); that hook predates the feature");
-    assert.equal(LINES.v3.hasHookBond, false);
-    assert.equal(LINES.v4.hasHookBond, false);
 
-    // The v3 struct is the OTHER ten-word one, and it shares not one field
-    // meaning with `v4bond`. Stated here because it is the collision that would
-    // be silent if `padKind` ever stopped separating them.
-    assert.equal(LAUNCH_WORDS.v3, LAUNCH_WORDS.v4bond, "both are ten words");
-    assert.notEqual(LOCKER_WORD.v3, LOCKER_WORD.v4bond, "and the locker is at 8 on one, 3 on the other");
+    // ---------------------------------------------------------------------
+    // THE TWO HOOKED REVISIONS SHARE WORDS 0..8, AND THAT IS THE ASSERTION
+    // THAT MATTERS MOST HERE. `tickBond` is APPENDED rather than inserted, so a
+    // reader who assumed the new word shifted `positionId` would be wrong - and
+    // a reader who therefore concluded the two shapes are interchangeable would
+    // be wrong in the costlier direction. They are told apart by width and by
+    // nothing in the return, which is why `padShape` resolves the width before
+    // anything is decoded.
+    // ---------------------------------------------------------------------
+    for (const f of ["lockerWord", "positionIdWord", "tokenIsToken0Word", "hookWord", "splitterWord", "buyTaxWord", "sellTaxWord"]) {
+      assert.equal(
+        shape("v4hooked", 10)[f],
+        shape("v4hooked", 9)[f],
+        `${f} must not move between the nine- and ten-word hooked shapes; tickBond is appended`
+      );
+    }
+
+    // 🔴 AND `bondedWord` STAYS NULL ON THE TEN-WORD SHAPE, WHICH READS
+    // BACKWARDS UNTIL YOU KNOW WHY. Word 9 is `tickBond`, an int24 PRICE;
+    // `readLaunch` decodes `bondedWord` as `=== 1n`, so pointing it there would
+    // report every token as "not bonded" while looking like a real read. The
+    // flag lives on the HOOK, and `hasHookBond` is how it is asked.
+    assert.equal(shape("v4hooked", 10).bondedWord, null, "the bond FLAG is not in this struct; word 9 is a tick");
+
+    // 🔴 `hasHookBond` IS A PROPERTY OF THE REVISION, NOT OF THE LINE. All three
+    // hooked shapes are one line and they do not agree about it: the milestone
+    // arrived with the tenth word, and `0x586824bF…` - the hook behind JOAN on
+    // the nine-word pad - REVERTS on `bonded()` while answering `buyTaxBps()`
+    // with 100. A flag on the line would have to be true or false for all three
+    // at once.
+    assert.equal(shape("v4hooked", 10).hasHookBond, true);
+    assert.equal(shape("v4hooked", 9).hasHookBond, false, "0x586824bF… reverts on bonded(); that hook predates the feature");
+    assert.equal(shape("v4hooked", 8).hasHookBond, false);
+    assert.equal(shape("v3", 10).hasHookBond, false);
+    assert.equal(shape("v4", 5).hasHookBond, false);
+    // The tick and the flag travel together: a shape that reads word 9 as a
+    // price is exactly the shape whose hook can be asked whether it got there.
+    for (const k of KINDS) {
+      for (const wd of knownWidths(k)) {
+        assert.equal(
+          shape(k, wd).hasHookBond,
+          shape(k, wd).tickBondWord !== null,
+          `${k}[${wd}]: the milestone PRICE and the milestone FLAG arrived in the same revision`
+        );
+      }
+    }
+
+    // 🔴 THE COLLISION THAT WOULD BE SILENT. The v3 struct is the OTHER ten-word
+    // one and it shares not one field meaning with the hooked ten-word shape.
+    // Stated here because nothing in either RETURN separates them - `padKind`
+    // settles the line from getters, and `decodeBounds` refuses a struct whose
+    // words do not mean what the line's words mean.
+    assert.ok(knownWidths("v3").includes(10) && knownWidths("v4hooked").includes(10), "both lines have a ten-word shape");
+    assert.notEqual(
+      shape("v3", 10).lockerWord,
+      shape("v4hooked", 10).lockerWord,
+      "and the locker is at 8 on one, 3 on the other"
+    );
   });
 
   // --- the table refuses what it does not know ------------------------------
@@ -1911,7 +2218,7 @@ describe("the hooked line", () => {
             // The compiled Portal declares this constant, so the fake must
             // answer it rather than revert it - and the number it answers is the
             // artifact's, read out of the ABI-pinned table rather than typed.
-            [SEL.launchStructWords]: {result: ret(w(LINES.v4bond.launchWords))},
+            [SEL.launchStructWords]: {result: ret(w(LINES.v4hooked.abiPinnedWidth))},
           },
           // The other half of the verdict, asserted against the artifact: the
           // hooked Portal must NOT declare `lockerTreasuryBps()`. If it grows
@@ -1922,9 +2229,13 @@ describe("the hooked line", () => {
       ])
     );
     const k = await padKind(hooked, PAD);
-    assert.equal(k.kind, "v4bond");
+    // 🔴 ONE HOOKED KIND, AND THE DECLARATION IS EVIDENCE ON THE ROW RATHER THAN
+    // THE VERDICT. An earlier draft returned `v4bond` here and made the width
+    // part of the kind; three widths across four live hooked Portals is what
+    // that does not survive. `padShape` turns the number into a layout.
+    assert.equal(k.kind, "v4hooked");
     assert.equal(k.splitterImpl, SPLITTER);
-    assert.equal(k.launchStructWords, 10);
+    assert.equal(k.launchStructWords, 10, "the declaration is recorded, not discarded");
 
     // 🔴 THE REFUSAL, AND IT CANNOT BE BOUND. No compiled contract in this tree
     // declares BOTH getters - that is exactly the premise - so a pad answering
@@ -1953,26 +2264,34 @@ describe("the hooked line", () => {
   });
 
   /**
-   * 🔴 AND THE TWO HOOKED LINES FROM EACH OTHER, WHICH `splitterImpl()` CANNOT
-   * DO. Both hooked Portals answer it; they differ by ONE APPENDED WORD, so a
-   * decoder for either shape decodes the other's bytes without complaint and
-   * returns a plausible `positionId`. `LAUNCH_STRUCT_WORDS()` is the Portal's
-   * own answer to that, and this asserts all three arms of it.
+   * 🔴 WHERE THE WIDTH COMES FROM, WHICH `splitterImpl()` CANNOT ANSWER. All
+   * three hooked revisions answer it; they differ by APPENDED WORDS, so a
+   * decoder for any one of them decodes another's bytes without complaint and
+   * returns a plausible `positionId`. Two independent sources settle it, and
+   * this asserts all four arms.
    *
-   * THE NINE-WORD FAKE CANNOT BE BOUND ANY MORE, AND THAT IS THE POINT OF THE
-   * `unboundFake` HERE. `contractFake`'s `reverts:` runs the artifact check in
-   * the opposite direction - the contract must GENUINELY lack the selector - and
-   * `src/ArgusV4HookedPortal.sol` is now the ten-word Portal, which declares it.
-   * So a bound double reverting `LAUNCH_STRUCT_WORDS()` would be a false witness
-   * by this suite's own rule. The nine-word Portal is live on chain and absent
-   * from this tree; the reason is written into the double.
+   * THE OLDER FAKES CANNOT BE BOUND, AND THAT IS THE POINT OF `unboundFake`
+   * HERE. `contractFake`'s `reverts:` runs the artifact check in the opposite
+   * direction - the contract must GENUINELY lack the selector - and
+   * `src/ArgusV4HookedPortal.sol` is now the ten-word Portal, which declares
+   * `LAUNCH_STRUCT_WORDS()`. So a bound double reverting it would be a false
+   * witness by this suite's own rule. The nine-word Portal is live on chain and
+   * absent from this tree; the reason is written into each double.
    *
-   * KILLED BY: `M45-hooked-lines-not-separated`, which drops the third probe and
-   * calls every hooked pad `v4hooked` - so the ten-word pad's every launch is
-   * refused on width and the newest line cannot be cranked at all.
+   * 🔴 ARM 4 IS THE ONE THAT MAKES THE DECLARATION LOAD-BEARING. On today's
+   * chain the probe alone gets every one of the four hooked Portals right, so a
+   * keeper that ignored the declaration would still be correct - and a test that
+   * only checked arms 1-3 would stay green with the declaration deleted. What
+   * cannot be reproduced without it is the DISAGREEMENT: two sources, one
+   * refusal, and no way to reach it with a single source.
+   *
+   * KILLED BY: `M52-declaration-not-asked` and `M53-width-disagreement-accepted`.
    */
-  it("separates the two HOOKED lines on the width the Portal declares, in both directions", async () => {
-    const hookedAt = (id, why, answerWords) =>
+  it("resolves the struct width from the declaration where it exists and the probe where it does not", async () => {
+    // `declaredWords: null` reverts the selector; `probeWords: null` reverts
+    // `launches`. Every other selector reverts too, so nothing here answers by
+    // accident.
+    const hookedAt = (id, why, declaredWords, probeWords) =>
       fakeRpc(
         chainOf([
           unboundFake(id, PAD, why, (data) => {
@@ -1980,43 +2299,90 @@ describe("the hooked line", () => {
             if (sel === SEL.tokenCount) return {result: ret(w(1))};
             if (sel === SEL.poolManager) return {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))};
             if (sel === SEL.splitterImpl) return {result: ret(aWord(SPLITTER))};
-            if (sel === SEL.launchStructWords && answerWords !== null) return {result: ret(w(answerWords))};
+            if (sel === SEL.launchStructWords && declaredWords !== null) return {result: ret(w(declaredWords))};
+            if (sel === SEL.launches && probeWords !== null) {
+              return {result: ret(...Array.from({length: probeWords}, () => w(0)))};
+            }
             return {error: {code: 3, message: "execution reverted", data: "0x"}};
           }),
         ])
       );
 
-    // ARM 1: reverts -> the nine-word line. Measured on 0x7A17Ab01… and on the
-    // superseded 0xfA6d6aB9…, 2026-09-07: both revert on this selector.
-    const nine = await padKind(
-      hookedAt(
-        "padkind-v4hooked-nineword",
-        "stands in for the NINE-word ArgusV4HookedPortal (0x7A17Ab01…), which is live on chain but has no source in this tree since the ten-word Portal took the file; a bound fake cannot revert a selector the compiled artifact declares",
-        null
-      ),
-      PAD
+    // ARM 1: no declaration -> the PROBE. Measured on 0x7A17Ab01… and on the
+    // superseded 0xfA6d6aB9…, 2026-09-07: both revert on this selector and both
+    // return nine words.
+    const nineRpc = hookedAt(
+      "padkind-v4hooked-nineword",
+      "stands in for the NINE-word ArgusV4HookedPortal (0x7A17Ab01…), which is live on chain but has no source in this tree since the ten-word Portal took the file; a bound fake cannot revert a selector the compiled artifact declares",
+      null,
+      9
     );
+    const nine = await padKind(nineRpc, PAD);
     assert.equal(nine.kind, "v4hooked");
     assert.equal(nine.launchStructWords, null, "a selector that reverted is not an answer of zero");
     assert.match(nine.why, /LAUNCH_STRUCT_WORDS\(\) does not answer/);
+    const nineShape = await padShape(nineRpc, PAD, "v4hooked");
+    assert.equal(nineShape.ok, true, `the probe must stand in for the declaration: ${nineShape.why}`);
+    assert.equal(nineShape.words, 9);
+    assert.equal(nineShape.widthSource, "launches(address(0)) probe");
+    assert.equal(nineShape.shape.positionIdWord, 8);
+
+    // ARM 2: a declaration -> the DECLARATION, and the probe agrees with it.
+    // Measured on 0xa36c443A…: LAUNCH_STRUCT_WORDS() answers 10 and
+    // launches(address(0)) returns ten words.
+    const tenRpc = hookedAt(
+      "padkind-v4hooked-tenword",
+      "stands in for the TEN-word ArgusV4HookedPortal (0xa36c443A…) answering its own LAUNCH_STRUCT_WORDS(); unbound because the sibling arms of this test must revert a selector the compiled artifact declares",
+      10,
+      10
+    );
+    const ten = await padKind(tenRpc, PAD);
+    assert.equal(ten.kind, "v4hooked", "the declaration is a WIDTH, not a second hooked kind");
+    assert.equal(ten.launchStructWords, 10);
+    const tenShape = await padShape(tenRpc, PAD, "v4hooked");
+    assert.equal(tenShape.ok, true, `${tenShape.why}`);
+    assert.equal(tenShape.words, 10);
+    assert.equal(tenShape.widthSource, "the pad's own LAUNCH_STRUCT_WORDS()");
+    assert.equal(tenShape.shape.tickBondWord, 9);
 
     // ARM 3: a width nobody has written a row for is REFUSED, not rounded to the
-    // nearest line. This is the arm that makes the test two-sided; without it,
-    // "anything that answers is v4bond" reads a struct this table cannot decode.
-    const eleven = await padKind(
-      hookedAt(
-        "padkind-v4hooked-unknownwidth",
-        "stands in for a FUTURE hooked Portal declaring an eleven-word Launch struct; no compiled contract in this tree declares one, which is the premise this refusal rests on",
-        11
-      ),
-      PAD
+    // nearest shape. The refusal is `padShape`'s and not `padKind`'s: the LINE
+    // is still the hooked line - it answers every getter that settles one - and
+    // what this keeper cannot do is DECODE it.
+    const elevenRpc = hookedAt(
+      "padkind-v4hooked-unknownwidth",
+      "stands in for a FUTURE hooked Portal declaring an eleven-word Launch struct; no compiled contract in this tree declares one, which is the premise this refusal rests on",
+      11,
+      11
     );
-    assert.equal(eleven.kind, "not-a-pad", "a hooked line of an unknown width must be refused, not assigned");
+    const eleven = await padKind(elevenRpc, PAD);
+    assert.equal(eleven.kind, "v4hooked", "an unknown width is not an unknown LINE");
     assert.equal(eleven.launchStructWords, 11);
-    assert.match(eleven.why, /LAUNCH_STRUCT_WORDS\(\) = 11/);
+    const elevenShape = await padShape(elevenRpc, PAD, "v4hooked");
+    assert.equal(elevenShape.ok, false, "a hooked shape of an unknown width must be refused, not assigned");
+    assert.equal(elevenShape.words, 11);
+    assert.match(elevenShape.why, /11 words/);
+    assert.match(elevenShape.why, /8, 9, 10/, "the refusal must name what it DOES know");
 
-    // ARM 2 is the bound fake in the test above, which answers 10 and is read as
-    // `v4bond`. Named here so the three arms are findable together.
+    // 🔴 ARM 4: THE TWO SOURCES DISAGREE. Not reachable from any contract in
+    // this tree - one getter cannot have two ABI widths - so this double is
+    // unbound and says so. The refusal names BOTH numbers and prefers neither:
+    // picking the more authoritative of two things that cannot both be true is
+    // the "answer rather than an error" this whole tool refuses.
+    const splitRpc = hookedAt(
+      "padkind-v4hooked-widthsplit",
+      "stands in for a pad whose LAUNCH_STRUCT_WORDS() and launches(address(0)) DISAGREE; no compiled contract can do this, which is precisely why the keeper refuses rather than choosing",
+      10,
+      9
+    );
+    const split = await padShape(splitRpc, PAD, "v4hooked");
+    assert.equal(split.ok, false, "two widths for one getter must be refused, not resolved");
+    assert.match(split.why, /declares LAUNCH_STRUCT_WORDS\(\) = 10/);
+    assert.match(split.why, /returns 9 words/);
+    // AND THE CONTROL THAT MAKES THAT A STATEMENT ABOUT THE DISAGREEMENT: each
+    // number is individually decodable, so the refusal is not a shape lookup
+    // failing in disguise.
+    assert.ok(shape("v4hooked", 10) && shape("v4hooked", 9), "both widths have shapes; only their disagreement is refused");
   });
 
   // --- the struct, read and refused ----------------------------------------
@@ -2057,7 +2423,7 @@ describe("the hooked line", () => {
       TOKEN
     );
     assert.equal(misread.ok, false);
-    assert.match(misread.why, /9 words; a v4 pad must return 5/);
+    assert.match(misread.why, /9 words; this keeper has no v4 layout for that width \(it knows 5\)/);
 
     // And the mirror, so the refusal is not merely "nine is not five": five
     // words on a hooked pad is refused too.
@@ -2074,7 +2440,155 @@ describe("the hooked line", () => {
       TOKEN
     );
     assert.equal(fiveOnHooked.ok, false);
-    assert.match(fiveOnHooked.why, /5 words; a v4hooked pad must return 9/);
+    assert.match(
+      fiveOnHooked.why,
+      /5 words; this keeper has no v4hooked layout for that width \(it knows 8, 9, 10\)/,
+      "the hooked line now decodes three widths and the refusal must enumerate all three"
+    );
+  });
+
+  // --- the width is no longer a discriminator, so the DECODE is bounded -----
+
+  /**
+   * 🔴 THE BACKSTOP THE TEN-WORD SHAPE TOOK AWAY, RESTORED WITHOUT USING A WIDTH.
+   *
+   * `padKind`'s header promised for a day after it stopped being true that
+   * `readLaunch` "re-checks the returned WORD COUNT against the kind and refuses
+   * a mismatch, so a wrong verdict here fails loudly one call later". v3 and
+   * v4hooked both return TEN words now, so the count cannot separate them.
+   *
+   * These words are the REAL v3 return for `0x0F1C7Cb2` token `0xece5ca8b` off
+   * Arc 5042 - not a plausible one - and under `v4hooked` they decode into a
+   * hook of `0x…01` (v3's `bonded` bool), a `buyTaxBps` of 7.66e47 and a
+   * positionId that is a 256-bit number, all with `ok: true` and
+   * `shapeWitnessed: true` before this guard existed.
+   *
+   * BOTH DIRECTIONS, because the collision is symmetric: a HOOKED struct read as
+   * v3 puts the hook address in the `bonded` bool.
+   *
+   * KILLED BY: `M48-decode-bounds-not-applied`, `M49-hook-permission-bits-unchecked`,
+   * `M50-bool-words-unchecked`.
+   */
+  it("refuses a decode that fits the width and means nothing, in both directions", async () => {
+    // struct Launch { creator, name?, ..., bonded, pool, processor, tracker, locker, positionId }
+    const V3PAD = "0x0f1c7cb26d6cd36bd4189e41947658b39437587a";
+    const v3TenWords = ret(
+      aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), // 0 creator
+      w(0), w(0), w(0), //                                     1-3
+      w(1), //                                                 4 bonded
+      aWord("0x1111111111111111111111111111111111111111"), // 5 pool
+      aWord("0x2222222222222222222222222222222222222222"), // 6 processor
+      aWord(TRACKER), //                                       7 tracker
+      aWord(LOCKER), //                                        8 locker
+      w(6978) //                                               9 positionId
+    );
+    const v3Rpc = (id) =>
+      fakeRpc(chainOf([contractFake(id, "ArgusPortal", V3PAD, {answers: {[SEL.launches]: {result: v3TenWords}}})]));
+
+    const asHooked = await readLaunch(v3Rpc("bounds-v3-as-hooked"), V3PAD, "v4hooked", TOKEN, 10, 1000);
+    assert.equal(asHooked.ok, false, "a v3 struct read at the hooked offsets must be refused");
+    assert.match(asHooked.why, /permission bits are 0x0001 and not 0x2044/);
+
+    // THE CONTROL: the same ten words, under their own kind, must still decode.
+    // Without this the assertion above is satisfied by a guard that refuses
+    // everything, which is a worse defect than the one it replaces.
+    const asV3 = await readLaunch(v3Rpc("bounds-v3-as-v3"), V3PAD, "v3", TOKEN, 10, null);
+    assert.equal(asV3.ok, true, `the truthful decode must survive: ${asV3.why}`);
+    assert.equal(asV3.locker, LOCKER);
+    assert.equal(asV3.positionId, 6978n);
+
+    // The other direction: a hooked struct read as v3 puts the HOOK in `bonded`.
+    const tenHooked = ret(
+      aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), w(405400), w(0), aWord(LOCKER),
+      aWord(HOOK), aWord(SPLITTER), w(300), w(300), w(181), w(376400)
+    );
+    const hookedAsV3 = await readLaunch(
+      fakeRpc(chainOf([contractFake("bounds-hooked-as-v3", "ArgusV4HookedPortal", PAD, {
+        answers: {[SEL.launches]: {result: tenHooked}},
+      })])),
+      PAD, "v3", TOKEN, 10, null
+    );
+    assert.equal(hookedAsV3.ok, false, "a hooked struct read at the v3 offsets must be refused");
+    assert.match(hookedAsV3.why, /bonded at word 4 is \d+, which is not a bool/);
+
+    // CONTROL, same shape: the hooked struct under its own kind decodes.
+    const hookedAsHooked = await readLaunch(
+      fakeRpc(chainOf([contractFake("bounds-hooked-as-hooked", "ArgusV4HookedPortal", PAD, {
+        answers: {[SEL.launches]: {result: tenHooked}},
+      })])),
+      PAD, "v4hooked", TOKEN, 10, 1000
+    );
+    assert.equal(hookedAsHooked.ok, true, `the truthful decode must survive: ${hookedAsHooked.why}`);
+    assert.equal(hookedAsHooked.hook, HOOK.toLowerCase() === HOOK ? HOOK : HOOK.toLowerCase());
+    assert.equal(hookedAsHooked.tickBond, 376400n);
+  });
+
+  /**
+   * 🔴 THE CEILING IS THE PAD'S, NOT THE TABLE'S, AND THIS IS THE TEST THAT CAN
+   * TELL THE DIFFERENCE. `lines.mjs` declares 1000 because that is what the
+   * shipped Portal publishes; a pad answering 200 is bound at 200. A keeper that
+   * used its own copy of the number would accept a 300 bps launch on a pad whose
+   * own `MAX_TAX_BPS()` says 200 - which means the word it is reading is not the
+   * tax leg it thinks it is.
+   *
+   * KILLED BY: `M51-tax-ceiling-taken-from-the-table`.
+   */
+  it("bounds the tax legs against the ceiling the PAD publishes", async () => {
+    const CPAD = "0xa36c443a797771df82533b8b4a86f0affd970862";
+    const CTOKEN = "0xa4824d1927ccc6b562a2d3bd5f7fbec4ca045629";
+    const ten = ret(
+      aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), w(405400), w(0), aWord(LOCKER),
+      aWord(HOOK), aWord(SPLITTER), w(300), w(300), w(181), w(376400)
+    );
+    const padAt = (id, ceiling) =>
+      fakeRpc(chainOf([
+        contractFake(id, "ArgusV4HookedPortal", CPAD, {
+          answers: {
+            [SEL.launches]: (data) =>
+              data.slice(10).toLowerCase() === aWord("0x0000000000000000000000000000000000000000")
+                ? {result: ret(...Array.from({length: 10}, () => w(0)))}
+                : {result: ten},
+            [SEL.tokenCount]: {result: ret(w(1))},
+            [SEL.getTokens]: {result: ret(w(32), w(1), aWord(CTOKEN))},
+            [SEL.maxTaxBps]: {result: ret(w(ceiling))},
+            // The same pad as the bond-pad fixture above, so it declares ten
+            // here too. The ceiling is what this test varies; the width is held
+            // fixed and agreeing, so a refusal here can only be about the tax.
+            [SEL.launchStructWords]: {result: ret(w(10))},
+          },
+        }),
+        // Same reason as the bond-pad fixture: a ten-word launch's hook is read.
+        contractFake(`${id}-hook`, "ArgusV4TaxHook", HOOK, {
+          answers: {[SEL.bonded]: {result: ret(w(0))}, [SEL.bondBound]: {result: ret(w(1))}},
+        }),
+        contractFake(`${id}-token`, "ArgusV4LaunchToken", CTOKEN, {
+          answers: {
+            [SEL.symbol]: {result: ret(w(32), w(4), Buffer.from("GARC").toString("hex").padEnd(64, "0"))},
+            [SEL.decimals]: {result: ret(w(18))},
+            [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+            [SEL.rewardTracker]: {result: ret(aWord(TRACKER))},
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+        contractFake(`${id}-splitter`, "ArgusV4HookedSplitter", SPLITTER, {
+          answers: {[SEL.rewardTracker]: {result: ret(aWord(TRACKER))}},
+        }),
+      ]));
+
+    // CONTROL FIRST: at the ceiling the real pad publishes, a 300 bps launch is
+    // a launch, and the source of the number is reported.
+    const ok = await readPadLaunches(padAt("ceiling-1000", 1000), CPAD, "v4hooked");
+    assert.equal(ok.ok, true, ok.why);
+    assert.equal(ok.maxTaxBps, 1000);
+    assert.equal(ok.maxTaxBpsSource, "the pad's own MAX_TAX_BPS()");
+    assert.equal(ok.launches[0].ok, true, `the launch must decode: ${ok.launches[0].why}`);
+
+    // THE PROBE: the same launch on a pad that bounds itself at 200.
+    const tight = await readPadLaunches(padAt("ceiling-200", 200), CPAD, "v4hooked");
+    assert.equal(tight.ok, true, tight.why);
+    assert.equal(tight.maxTaxBps, 200, "the ceiling must come from the pad, not from lines.mjs");
+    assert.equal(tight.launches[0].ok, false);
+    assert.match(tight.launches[0].why, /buyTaxBps at word 6 is 300, over the 200 bps ceiling/);
   });
 
   /**
@@ -2083,8 +2597,9 @@ describe("the hooked line", () => {
    * `tickBond` is APPENDED, so every field the nine-word reader wants is still
    * where it was. That makes the cross-read HARMLESS in the shifting sense and
    * dangerous in a different one: the two shapes are indistinguishable from
-   * their contents, and only the width refuses them. Both directions are
-   * asserted - ten words under `v4hooked` and nine under `v4bond` - so the guard
+   * their contents, and only the width tells them apart. Both directions are
+   * asserted against the PAD's resolved width - a ten-word return on a pad
+   * probed at nine, and a nine-word return on a pad probed at ten - so the guard
    * cannot be passing in one direction by accident.
    *
    * 🔴 AND `positionId` IS ASSERTED TO BE THE SAME NUMBER UNDER BOTH READINGS,
@@ -2092,9 +2607,10 @@ describe("the hooked line", () => {
    * `tickBond` did NOT shift `positionId` to word 9, and a fix written on the
    * belief that it did would have moved a field that never moved.
    *
-   * KILLED BY: `M46-bonded-flag-read-out-of-the-tick`.
+   * KILLED BY: `M54-bonded-flag-read-out-of-the-tick` (the offsets) and
+   * `M47-per-token-width-not-checked-against-the-pad` (the two refusals).
    */
-  it("reads the ten-word bonded struct at the SAME offsets, and refuses each width under the other kind", async () => {
+  it("reads the ten-word bonded struct at the SAME offsets, and refuses a width the pad did not report", async () => {
     const tenWords = ({positionId = 6978n, tickBond = -80_000n} = {}) =>
       ret(
         aWord("0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4"), // 0 creator
@@ -2116,7 +2632,7 @@ describe("the hooked line", () => {
     const padReturning = (id, contract, words) =>
       fakeRpc(chainOf([contractFake(id, contract, PAD, {answers: {[SEL.launches]: {result: words}}})]));
 
-    const L = await readLaunch(padReturning("launch-v4bond-pad", "ArgusV4HookedPortal", tenWords()), PAD, "v4bond", TOKEN);
+    const L = await readLaunch(padReturning("launch-v4bond-pad", "ArgusV4HookedPortal", tenWords()), PAD, "v4hooked", TOKEN);
     assert.equal(L.ok, true);
     assert.equal(L.locker, LOCKER);
     assert.equal(L.splitter, SPLITTER);
@@ -2127,26 +2643,45 @@ describe("the hooked line", () => {
     assert.equal(L.tokenIsToken0, true);
     assert.equal(L.bonded, undefined, "the bond FLAG is not in this struct and must not be invented from word 9");
 
-    // The same ten words under the nine-word kind: refused on width, which is the
-    // ONLY thing that separates them. Not a shifted field - there is no shift.
+    // 🔴 AND HERE IS WHERE THE SEPARATION MOVED TO. Both widths are legal on
+    // this LINE now - that is the entire fix - so "ten words is not nine" is no
+    // longer a refusal and must not be asserted as one. What is still
+    // impossible is one PAD answering two widths: the pad was probed once,
+    // before any token, and a per-token return that disagrees with it means one
+    // of the two reads is not describing the pad it addressed.
     const asNine = await readLaunch(
       padReturning("launch-v4bond-as-nine", "ArgusV4HookedPortal", tenWords()),
       PAD,
       "v4hooked",
-      TOKEN
+      TOKEN,
+      9
     );
     assert.equal(asNine.ok, false);
-    assert.match(asNine.why, /10 words; a v4hooked pad must return 9/);
+    assert.match(asNine.why, /returned 10 words but launches\(address\(0\)\) on the same pad returned 9/);
 
-    // And the mirror: the nine-word return under `v4bond`.
+    // And the mirror, so neither direction is passing by accident.
     const asTen = await readLaunch(
       padReturning("launch-v4bond-as-ten", "ArgusV4HookedPortal", nineWords()),
       PAD,
-      "v4bond",
-      TOKEN
+      "v4hooked",
+      TOKEN,
+      10
     );
     assert.equal(asTen.ok, false);
-    assert.match(asTen.why, /9 words; a v4bond pad must return 10/);
+    assert.match(asTen.why, /returned 9 words but launches\(address\(0\)\) on the same pad returned 10/);
+
+    // THE CONTROL: the same ten words, on a pad that reported ten, decode. So
+    // the two refusals above are statements about the DISAGREEMENT and not
+    // about the width being unreadable.
+    const agreed = await readLaunch(
+      padReturning("launch-v4bond-agreed", "ArgusV4HookedPortal", tenWords()),
+      PAD,
+      "v4hooked",
+      TOKEN,
+      10
+    );
+    assert.equal(agreed.ok, true, `${agreed.why}`);
+    assert.equal(agreed.positionId, 6978n);
   });
 
   /**
@@ -2194,7 +2729,7 @@ describe("the hooked line", () => {
     const rpcFor = (id) =>
       fakeRpc(chainOf([contractFake(id, "ArgusV4HookedPortal", PAD, {answers: {[SEL.launches]: {result: live}}})]));
 
-    const L = await readLaunch(rpcFor("launch-v4bond-live"), PAD, "v4bond", CURVE);
+    const L = await readLaunch(rpcFor("launch-v4bond-live"), PAD, "v4hooked", CURVE);
     assert.equal(L.ok, true);
     assert.equal(L.creator, "0xec57c01609cd12813f473e8cbef0e704b2a9fa62");
     assert.equal(L.locker, "0x0c5a00ac8a885579d3b8ff89fd79e804a55d3f0e");
@@ -2210,10 +2745,13 @@ describe("the hooked line", () => {
     assert.equal(L.tokenIsToken0, false);
     assert.equal(L.bonded, undefined, "word 9 is tickBond 376400 and must not become a bond FLAG");
 
-    // The refusal, on the real record rather than on a written one.
-    const asNine = await readLaunch(rpcFor("launch-v4bond-live-as-nine"), PAD, "v4hooked", CURVE);
-    assert.equal(asNine.ok, false, "a nine-word reader must REFUSE this record, not decode nine of its ten words");
-    assert.match(asNine.why, /10 words; a v4hooked pad must return 9/);
+    // The refusal, on the real record rather than on a written one: a pad that
+    // reported NINE handing back this ten-word launch. The width is no longer a
+    // statement about the line - both are hooked shapes - so what is refused is
+    // the pad disagreeing with itself.
+    const asNine = await readLaunch(rpcFor("launch-v4bond-live-as-nine"), PAD, "v4hooked", CURVE, 9);
+    assert.equal(asNine.ok, false, "a pad probed at nine must REFUSE this record, not decode nine of its ten words");
+    assert.match(asNine.why, /returned 10 words but launches\(address\(0\)\) on the same pad returned 9/);
 
     // And the hook the record names, with the milestone it actually held:
     //   bondTick() 376400 - the SAME number as word 9 above, which is what makes
@@ -2229,7 +2767,7 @@ describe("the hooked line", () => {
           }),
         ])
       ),
-      "v4bond",
+      "v4hooked",
       L
     );
     assert.deepEqual(hb.fields, {hookBonded: false, hookBondBound: true, hookBondUnreadable: null});
@@ -2270,12 +2808,16 @@ describe("the hooked line", () => {
           [SEL.bondBound]: {result: ret(w(bondBound ? 1 : 0))},
         },
       });
-    const launch = {token: TOKEN, hook: HOOK};
+    // 🔴 `launchWords` IS PART OF THE FIXTURE BECAUSE IT IS PART OF THE GATE.
+    // `readHookBond` looks the shape up from the width this launch was decoded
+    // at, so a launch object without one is a launch nothing can ask about - and
+    // that is the correct answer for the two older revisions, asserted below.
+    const launch = {token: TOKEN, hook: HOOK, launchWords: 10};
 
     // Bound and reached.
     const yes = await readHookBond(
       fakeRpc(chainOf([hookFake("hookbond-reached", "ArgusV4TaxHook", {bonded: true, bondBound: true})])),
-      "v4bond",
+      "v4hooked",
       launch
     );
     assert.deepEqual(yes.fields, {hookBonded: true, hookBondBound: true, hookBondUnreadable: null});
@@ -2284,7 +2826,7 @@ describe("the hooked line", () => {
     // Bound and NOT reached. This `false` is an answer.
     const no = await readHookBond(
       fakeRpc(chainOf([hookFake("hookbond-not-reached", "ArgusV4TaxHook", {bonded: false, bondBound: true})])),
-      "v4bond",
+      "v4hooked",
       launch
     );
     assert.equal(no.fields.hookBonded, false);
@@ -2293,7 +2835,7 @@ describe("the hooked line", () => {
     // `null`, not `false`, and the two must not print the same way.
     const unbound = await readHookBond(
       fakeRpc(chainOf([hookFake("hookbond-unbound", "ArgusV4TaxHook", {bonded: false, bondBound: false})])),
-      "v4bond",
+      "v4hooked",
       launch
     );
     assert.equal(unbound.fields.hookBondBound, false);
@@ -2307,23 +2849,49 @@ describe("the hooked line", () => {
     // at it, which a node answers `0x` to. That is not hypothetical: the hook
     // comes out of the Portal's struct, and a struct read at the wrong offsets
     // is exactly what puts a non-contract in that field.
-    const dead = await readHookBond(fakeRpc(chainOf([noCodeAt("hookbond-no-code", HOOK)])), "v4bond", launch);
+    const dead = await readHookBond(fakeRpc(chainOf([noCodeAt("hookbond-no-code", HOOK)])), "v4hooked", launch);
     assert.equal(dead.fields.hookBonded, null);
     assert.equal(dead.fields.hookBondBound, null);
     assert.match(dead.fields.hookBondUnreadable, /hook\.bonded\(\) returned 0 bytes, not a 32-byte word/);
     assert.equal(dead.problems.length, 1);
     assert.match(dead.problems[0], /UNKNOWN/);
 
-    // 🔴 AND IT IS INERT ON EVERY OTHER LINE, WITHOUT SENDING A CALL. The hook
-    // behind `JOAN` on the nine-word Portal - `0x586824bF…` - REVERTS on both
-    // selectors while answering `buyTaxBps()`, measured 2026-09-07. A probe sent
-    // anyway would turn "this hook predates the feature" into "not bonded".
-    // The chain here has NO fake at all, so any call is a named failure.
-    for (const kind of ["v3", "v4", "v4hooked"]) {
-      const inert = await readHookBond(fakeRpc(chainOf([])), kind, launch);
-      assert.deepEqual(inert.fields, {}, `${kind} has no hook milestone and must not be asked`);
+    // 🔴 AND IT IS INERT WHEREVER THE MILESTONE DOES NOT EXIST, WITHOUT SENDING
+    // A CALL. The hook behind `JOAN` on the nine-word Portal - `0x586824bF…` -
+    // REVERTS on both selectors while answering `buyTaxBps()`, measured
+    // 2026-09-07. A probe sent anyway would turn "this hook predates the
+    // feature" into "not bonded". The chain here has NO fake at all, so any call
+    // is a named failure rather than a quiet one.
+    //
+    // 🔴 AND THE GATE IS THE SHAPE, NOT THE KIND, WHICH IS WHY THE TWO OLDER
+    // HOOKED WIDTHS ARE IN THIS LIST BESIDE THE OTHER LINES. All three are the
+    // `v4hooked` KIND; only the ten-word revision has a hook that can answer.
+    for (const [kind, words] of [["v3", 10], ["v4", 5], ["v4hooked", 8], ["v4hooked", 9]]) {
+      const inert = await readHookBond(fakeRpc(chainOf([])), kind, {...launch, launchWords: words});
+      assert.deepEqual(inert.fields, {}, `${kind}[${words}] has no hook milestone and must not be asked`);
       assert.deepEqual(inert.problems, []);
     }
+
+    // THE CONTROL, and it is what stops the loop above from being vacuous: the
+    // SAME launch and the SAME hook, at the width that DOES have a milestone.
+    // If this came back empty too, "inert" above would be a statement about the
+    // fixture rather than about the gate.
+    //
+    // It is run against a BOUND hook rather than the empty chain, because an
+    // unbound call is recorded by the harness as a fidelity failure for the
+    // whole suite even when the caller catches it - so "prove it reaches the
+    // transport by letting it throw" is not available here, and asserting the
+    // ANSWER is the stronger statement anyway.
+    const gate = await readHookBond(
+      fakeRpc(chainOf([hookFake("hookbond-gate", "ArgusV4TaxHook", {bonded: false, bondBound: true})])),
+      "v4hooked",
+      {...launch, launchWords: 10}
+    );
+    assert.deepEqual(
+      gate.fields,
+      {hookBonded: false, hookBondBound: true, hookBondUnreadable: null},
+      "the ten-word revision MUST be asked; otherwise nothing above is a gate"
+    );
   });
 
   // --- the silent one -------------------------------------------------------
@@ -2910,15 +3478,35 @@ describe("the rehearsal", () => {
 describe("the RPC fake roster", () => {
   it("binds every RPC test double, and names the ones it cannot bind", () => {
     const BOUND = [
+      "bondpad",
+      "bondpad-hook",
+      "bondpad-splitter",
+      "bondpad-token",
+      "bounds-hooked-as-hooked",
+      "bounds-hooked-as-v3",
+      "bounds-v3-as-hooked",
+      "bounds-v3-as-v3",
+      "ceiling-1000",
+      "ceiling-1000-hook",
+      "ceiling-1000-splitter",
+      "ceiling-1000-token",
+      "ceiling-200",
+      "ceiling-200-hook",
+      "ceiling-200-splitter",
+      "ceiling-200-token",
       "collect-locker",
       "distribute-tracker",
+      "hookbond-gate",
       "hookbond-live",
       "hookbond-not-reached",
       "hookbond-reached",
       "hookbond-unbound",
+      "joanpad-splitter",
+      "joanpad-token",
       "launch-v3-pad",
       "launch-v3-tenwords",
       "launch-v4-pad",
+      "launch-v4bond-agreed",
       "launch-v4bond-as-nine",
       "launch-v4bond-as-ten",
       "launch-v4bond-live",
@@ -2927,6 +3515,8 @@ describe("the RPC fake roster", () => {
       "launch-v4hooked-misread",
       "launch-v4hooked-pad",
       "launch-v4hooked-short",
+      "mixedpad",
+      "ninepad",
       "owed-v3-tracker",
       "owed-v4-tracker",
       "owed-v4-tracker-inkind",
@@ -2946,12 +3536,14 @@ describe("the RPC fake roster", () => {
       "token-tracker-unreadable",
       "token-tracker-zero",
       "walk-v3-pad",
+      "widepad",
     ];
-    /** Five kinds, and each one is a case where binding would assert the
+    /** Six kinds, and each one is a case where binding would assert the
      *  OPPOSITE of the premise: a transport test that never reads the address,
      *  a stand-in for a contract that is deliberately not a pad, a stand-in for
      *  a v4 Portal of a line that does not exist yet, a stand-in for a Portal
-     *  that is LIVE but no longer has a source in this tree, and the arbitrary
+     *  that is LIVE but no longer has a source in this tree, a pad whose two
+     *  width sources disagree - which no contract can do - and the arbitrary
      *  non-tracker creators the stranding controls turn on. */
     const UNBOUND = [
       // Not a fake of a contract at all: an address with no code, which is what
@@ -2959,22 +3551,35 @@ describe("the RPC fake roster", () => {
       // bound double could not stand in for it - `ArgusV4TaxHook` declares
       // `bonded()`, so a fake bound to it may not refuse the call.
       "hookbond-no-code",
+      // 🔴 THE REAL NINE-WORD PORTAL, UNBOUND BY LOSS RATHER THAN BY DESIGN, and
+      // the reason it had to move here is the merge itself. `0x7A17Ab01…` is
+      // LIVE with `JOAN` on it and it REVERTS `LAUNCH_STRUCT_WORDS()`; the
+      // keeper now ASKS that selector, and `src/ArgusV4HookedPortal.sol` is the
+      // TEN-word Portal, whose artifact declares it. So a double bound to that
+      // name may not refuse the call - it would be a false witness in exactly
+      // the direction this suite's fidelity rule exists to catch. Re-adding the
+      // nine-word source as a frozen `legacy/` copy would let it be bound again.
+      "joanpad",
       "padkind-not-a-pad",
-      // The fourth: a pad answering BOTH v4 sub-discriminators. No compiled
-      // contract declares both, which is the premise `padKind`'s refusal rests
-      // on, so binding it would assert the opposite of what it demonstrates.
+      // A pad answering BOTH v4 sub-discriminators. No compiled contract
+      // declares both, which is the premise `padKind`'s refusal rests on, so
+      // binding it would assert the opposite of what it demonstrates.
       "padkind-v4-ambiguous",
-      // 🔴 THE FIFTH, AND IT IS UNBOUND BY LOSS RATHER THAN BY DESIGN. The
-      // NINE-word `ArgusV4HookedPortal` is live on chain (`0x7A17Ab01…`, with
-      // `JOAN` on it) and its source is gone from this tree, replaced in the
-      // same file by the ten-word Portal. `contractFake`'s `reverts:` asserts
-      // the contract GENUINELY lacks the selector, and the artifact now declares
-      // `LAUNCH_STRUCT_WORDS()` - so a bound double reverting it would be a
-      // false witness by this suite's own rule. Re-adding the nine-word source
-      // as a frozen `legacy/` copy would let this go back to being bound.
+      // The same loss as `joanpad`, in the width-resolution test: a hooked
+      // Portal that reverts the declaration and is read from the probe instead.
       "padkind-v4hooked-nineword",
-      // And a hooked Portal declaring a width nobody has written a row for.
+      // Its sibling arm. Bound would be possible here - the ten-word artifact
+      // does declare the selector - but the four arms share one helper, and a
+      // helper that binds one arm and not the others is a helper that hides
+      // which arm is which. Unbound together, stated together.
+      "padkind-v4hooked-tenword",
+      // A hooked Portal declaring a width nobody has written a row for.
       "padkind-v4hooked-unknownwidth",
+      // 🔴 AND THE ONE NO CONTRACT CAN BE: a pad whose declaration and whose
+      // `launches(address(0))` return DISAGREE. One getter cannot have two ABI
+      // widths, so there is nothing to bind this to - which is precisely why
+      // the keeper refuses that pad instead of choosing between the two.
+      "padkind-v4hooked-widthsplit",
       "route-eoa",
       "route-half",
       "route-plain",

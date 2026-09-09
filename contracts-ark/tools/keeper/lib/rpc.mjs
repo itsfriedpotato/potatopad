@@ -70,10 +70,47 @@ export class RpcError extends Error {
 /** Arc's measured `eth_getLogs` span cap. A 50,000-block request returns -32614. */
 export const MAX_LOG_SPAN = 10_000n;
 
+/**
+ * The block every state read in a run is taken at.
+ *
+ * 🔴 THIS EXISTS BECAUSE A KEEPER REPORT NAMED A HEIGHT IT WAS NOT TAKEN AT.
+ * Every `eth_call` in this file used the literal `"latest"`, while the report
+ * header printed the block number the run STARTED at. On Arc a run of a thousand
+ * calls spans many blocks, so the header was a timestamp and not a pin - the
+ * same hazard the keeper's own report warns about one layer up ("the population
+ * moved while I was measuring it"), reproduced by the instrument.
+ *
+ * The cost of not having it was concrete: an audit could not re-derive a figure
+ * this repository had published (`planned crank rows: 51`) because the tool
+ * could not be aimed at the height it was measured at, and the FIRST explanation
+ * offered - that the endpoint keeps no archive state - was invented. It does:
+ * `eth_call` at 19,853,567 answers, and the obstacle was this line.
+ *
+ * `"latest"` remains the default, and a pin is refused for anything that
+ * broadcasts. See `keeper.mjs --at-block`.
+ */
+function normalizeBlockTag(tag) {
+  if (tag === undefined || tag === null || tag === "latest") return "latest";
+  if (typeof tag === "bigint") return "0x" + tag.toString(16);
+  if (typeof tag === "number") {
+    if (!Number.isInteger(tag) || tag < 0) throw new Error(`block pin ${tag} is not a whole block number`);
+    return "0x" + BigInt(tag).toString(16);
+  }
+  if (typeof tag === "string") {
+    if (/^0x[0-9a-fA-F]+$/.test(tag)) return tag.toLowerCase();
+    if (/^\d+$/.test(tag)) return "0x" + BigInt(tag).toString(16);
+  }
+  // 🔴 NO SILENT FALLBACK TO `latest`. A pin that could not be understood must
+  // not become "the newest state" - that is the exact collapse this file's
+  // header rejects for rate limits, one field over.
+  throw new Error(`block pin ${JSON.stringify(tag)} is not a block number or 0x-quantity`);
+}
+
 export class Rpc {
   /**
    * @param {string} url
-   * @param {{retries?: number, timeoutMs?: number, log?: (s: string) => void}} [opts]
+   * @param {{retries?: number, timeoutMs?: number, log?: (s: string) => void,
+   *          blockTag?: string|number|bigint}} [opts]
    */
   constructor(url, opts = {}) {
     if (!url || !/^https?:\/\//.test(url)) {
@@ -103,6 +140,10 @@ export class Rpc {
     // 40ms was safe. The load only appears when requests overlap.
     this.minIntervalMs = opts.minIntervalMs ?? 200;
     this._nextSlot = 0;
+    /** The block tag every state read uses. `"latest"` unless pinned. */
+    this.blockTag = normalizeBlockTag(opts.blockTag);
+    /** True when this transport is aimed at a fixed height. */
+    this.pinned = this.blockTag !== "latest";
   }
 
   /** The URL with any key-shaped path or query stripped, for printing. */
@@ -189,11 +230,22 @@ export class Rpc {
     }
   }
 
+  /**
+   * The height this transport reads at: the pin when pinned, the chain head
+   * otherwise. A pinned run must not print the head - the point of the pin is
+   * that every number in the report belongs to one block.
+   */
   async blockNumber() {
+    if (this.pinned) return BigInt(this.blockTag);
     return BigInt(await this.send("eth_blockNumber", []));
   }
 
-  async block(tag = "latest") {
+  /** The chain head, whatever this transport is pinned to. */
+  async headBlockNumber() {
+    return BigInt(await this.send("eth_blockNumber", []));
+  }
+
+  async block(tag = this.blockTag) {
     const b = await this.send("eth_getBlockByNumber", [
       typeof tag === "bigint" ? "0x" + tag.toString(16) : tag,
       false,
@@ -212,15 +264,15 @@ export class Rpc {
   }
 
   async code(address) {
-    return this.send("eth_getCode", [address, "latest"]);
+    return this.send("eth_getCode", [address, this.blockTag]);
   }
 
   async balance(address) {
-    return BigInt(await this.send("eth_getBalance", [address, "latest"]));
+    return BigInt(await this.send("eth_getBalance", [address, this.blockTag]));
   }
 
   async nonce(address) {
-    return Number(BigInt(await this.send("eth_getTransactionCount", [address, "latest"])));
+    return Number(BigInt(await this.send("eth_getTransactionCount", [address, this.blockTag])));
   }
 
   /**
@@ -240,7 +292,7 @@ export class Rpc {
    */
   async call(to, data, from) {
     try {
-      const ret = await this.send("eth_call", [from ? {to, data, from} : {to, data}, "latest"]);
+      const ret = await this.send("eth_call", [from ? {to, data, from} : {to, data}, this.blockTag]);
       return {ok: true, ret};
     } catch (e) {
       if (e instanceof RpcError && isExecutionAnswer(e)) {
@@ -255,7 +307,7 @@ export class Rpc {
     try {
       const tx = {to, data, from};
       if (value !== undefined) tx.value = "0x" + BigInt(value).toString(16);
-      return {ok: true, gas: BigInt(await this.send("eth_estimateGas", [tx, "latest"]))};
+      return {ok: true, gas: BigInt(await this.send("eth_estimateGas", [tx, this.blockTag]))};
     } catch (e) {
       if (e instanceof RpcError && isExecutionAnswer(e)) {
         return {ok: false, err: e.message, code: e.code, data: e.data};

@@ -38,27 +38,189 @@
  */
 
 import {SEL, ZERO, addrWord, contractAddress, decodeString, encAddr, encUint, word} from "./abi.mjs";
-import {LINES, line} from "./lines.mjs";
+import {LINES, knownWidths, line, shape} from "./lines.mjs";
 
 /**
- * How many words each line's `launches(address)` getter returns.
+ * Every `launches(address)` width each line can decode, ascending.
  *
- * DERIVED FROM `lines.mjs` RATHER THAN DECLARED HERE. These two constants used
- * to be the whole of what this keeper knew about the difference between the
- * lines, written as object literals - so adding a third line looked like editing
- * them and nothing else, while nine `kind === "v4"` comparisons in other modules
- * quietly routed the new line onto the V3 path. `lines.mjs` states that defect
- * in full. They stay exported because a word count is the thing a reader of
- * {readLaunch} wants named at the top of the file.
+ * 🔴 A LIST, NOT A NUMBER, AND THE CHANGE OF TYPE IS THE POINT. This used to be
+ * `LAUNCH_WORDS[kind] -> 9`, and `readLaunch` compared the returned width
+ * against it. That comparison is correct ONLY if every pad on a line returns the
+ * same width, and on the hooked line four live Portals return three different
+ * widths - so the comparison refused 17 of the chain's 20 launches, which is
+ * every launch on the pad that has almost all of them.
+ *
+ * The width is now READ FROM THE PAD ({padLaunchWidth}) and the layout looked up
+ * by it. This constant survives only so a refusal message can name what the
+ * keeper does know, and it is deliberately a different SHAPE from the old one so
+ * that nothing which used to index it still type-checks by accident.
  */
-export const LAUNCH_WORDS = Object.freeze(
-  Object.fromEntries(Object.values(LINES).map((l) => [l.kind, l.launchWords]))
+export const LAUNCH_WIDTHS = Object.freeze(
+  Object.fromEntries(Object.values(LINES).map((l) => [l.kind, Object.freeze(knownWidths(l.kind))]))
 );
 
-/** Where the locker sits in each line's `launches` tuple. */
-export const LOCKER_WORD = Object.freeze(
-  Object.fromEntries(Object.values(LINES).map((l) => [l.kind, l.lockerWord]))
-);
+/**
+ * The width `pad`'s `launches()` getter actually returns, read from the pad.
+ *
+ * 🔴 `launches(address(0))` IS THE WHOLE TRICK AND IT IS WHY THIS IS CHEAP.
+ * `launches` is a public mapping getter, so an absent key returns the ZERO
+ * STRUCT - and a zero struct is still encoded at the getter's true ABI width.
+ * One `eth_call`, no launch required, and it therefore works on the two hooked
+ * pads that have `tokenCount() == 0` exactly as well as on the one with 17.
+ *
+ * That matters because there is NO OTHER PAD-LEVEL DISCRIMINATOR. The census
+ * probed `bondFdvUsdc6()`, `tickBondFor(address)` and `bondTick()` on all four
+ * hooked Portals and none of them answers on any pad - the bond state lives on
+ * the HOOK, not on the Portal - so `padKind` cannot tell the bond Portal from
+ * the JOAN Portal by any getter. The ABI width is the only thing that separates
+ * them, and it is a property of the deployed contract rather than of a file.
+ *
+ * Measured on all seven known pads at head 19,850,639: 10/10/10 on the three v3
+ * pads and 8/9/9/10 on the four hooked ones. See {SHAPES} in `lines.mjs`.
+ *
+ * A revert is NOT a width of zero: it returns `{ok: false}` and the caller
+ * refuses the pad rather than reading it at a default.
+ */
+export async function padLaunchWidth(rpc, pad) {
+  const r = await rpc.call(pad, SEL.launches + encAddr(ZERO));
+  if (!r.ok) return {ok: false, why: `launches(address(0)) reverted: ${r.err}`};
+  if (r.ret.length < 2 || (r.ret.length - 2) % 64 !== 0) {
+    return {ok: false, why: `launches(address(0)) returned ${r.ret.length - 2} hex chars, which is not a whole number of words`};
+  }
+  const words = (r.ret.length - 2) / 64;
+  if (words === 0) return {ok: false, why: "launches(address(0)) returned no data at all"};
+  return {ok: true, words};
+}
+
+/**
+ * The Portal's own declared struct width, or `null` if it does not declare one.
+ *
+ * `LAUNCH_STRUCT_WORDS()` arrived with the ten-word hooked revision, so the
+ * older Portals REVERT on it. A revert here is therefore an ANSWER - "I predate
+ * the constant" - and not a failure, which is why it returns `null` rather than
+ * an `{ok:false}`. A SHORT answer is a different thing and is also `null`: a
+ * getter that returns fewer than 32 bytes is not the constant this asks for.
+ */
+async function padDeclaredWidth(rpc, pad, kind) {
+  // 🔴 A LINE THAT DOES NOT DECLARE IS NOT PROBED AT ALL, and that is a
+  // fidelity rule rather than an optimisation - the same one `padTaxCeiling`
+  // states for `MAX_TAX_BPS()`. `ArgusPortal` and `ArgusV4Portal` do not declare
+  // `LAUNCH_STRUCT_WORDS()`, so sending it there is sending a selector the real
+  // contract cannot answer and then reading the revert as the contract's
+  // considered answer. The suite's own doubles refuse to play along, which is
+  // how this was caught: a v3 pad in the discovery test failed with "the keeper
+  // sent a selector the real contract cannot answer".
+  if (!line(kind).declaresStructWidth) return null;
+  const r = await rpc.call(pad, SEL.launchStructWords);
+  if (!r.ok || r.ret.length < 66) return null;
+  const n = Number(word(r.ret, 0));
+  // A declared width that is not a plausible struct width is not a declaration.
+  // Zero would make `??` fall through to the probe silently, and a huge number
+  // is a pad answering some other function that shares four bytes.
+  if (!Number.isFinite(n) || n === 0 || n > 64) return null;
+  return n;
+}
+
+/**
+ * The layout to decode `pad` with, or a refusal naming the width.
+ *
+ * THE REFUSAL IS THE FEATURE. An unknown width means a Portal shape this keeper
+ * has never seen, and the only two options are "refuse this pad" and "decode it
+ * at some other Portal's offsets". The second returns addresses and position ids
+ * that exist and belong to other launches, with `ok: true`.
+ *
+ * 🔴 TWO SOURCES FOR THE WIDTH, AND THE ROW THAT MATTERS IS THE THIRD ONE.
+ * The Portal's own `LAUNCH_STRUCT_WORDS()` is the strongest evidence there is -
+ * the contract stating its own layout - but three of the four live hooked
+ * Portals revert on it, so it cannot be required. The `launches(address(0))`
+ * probe works on every pad including one with no launches at all, but it is an
+ * inference from a return's length rather than a statement. So:
+ *
+ *   declares            -> the declaration
+ *   does not declare    -> the probe
+ *   declares, and the probe DISAGREES -> refuse, naming both numbers
+ *
+ * The last row is not reachable from any contract in this tree: one getter
+ * cannot have two ABI widths. Reaching it means the pad or the transport is
+ * doing something this keeper cannot explain, and picking the more authoritative
+ * of two numbers that cannot both be true is exactly the "answer rather than an
+ * error" this tool exists to refuse. `widthSource` is returned beside the number
+ * so a report can say which one held it up, the way `padTaxCeiling` does.
+ */
+export async function padShape(rpc, pad, kind) {
+  const [declared, probe] = await Promise.all([
+    padDeclaredWidth(rpc, pad, kind),
+    padLaunchWidth(rpc, pad),
+  ]);
+  if (declared !== null && probe.ok && probe.words !== declared) {
+    return {
+      ok: false,
+      words: declared,
+      why:
+        `this pad declares LAUNCH_STRUCT_WORDS() = ${declared} and its launches(address(0)) ` +
+        `returns ${probe.words} words. One getter cannot have two ABI widths, so one of these ` +
+        `two reads is not describing the pad it was addressed to. Refusing rather than ` +
+        `preferring either number: both cannot be true and there is no evidence here for which`,
+    };
+  }
+  // The probe is only load-bearing where there is no declaration - so a probe
+  // that failed is fatal there and merely absent here.
+  if (declared === null && !probe.ok) return {ok: false, why: probe.why};
+  const words = declared ?? probe.words;
+  const widthSource =
+    declared === null ? "launches(address(0)) probe" : "the pad's own LAUNCH_STRUCT_WORDS()";
+  const S = shape(kind, words);
+  if (!S) {
+    return {
+      ok: false,
+      words,
+      widthSource,
+      why:
+        `this pad's launch struct is ${words} words (${widthSource}) and this keeper has no ` +
+        `${kind} layout for that width - it knows ${knownWidths(kind).join(", ")}. Refusing to ` +
+        `decode rather than indexing a struct it cannot describe: at another width's offsets ` +
+        `every field still reads as a number, and a wrong positionId is a real position ` +
+        `belonging to another launch. Add a shape to SHAPES.${kind} in ` +
+        `tools/keeper/lib/lines.mjs, with its provenance.`,
+    };
+  }
+  return {ok: true, words, widthSource, shape: S};
+}
+
+/**
+ * The tax ceiling THIS pad enforces, read from the pad, or the line's number.
+ *
+ * 🔴 LIVE STATE BEATS THE TABLE, AND THE FALLBACK SAYS WHICH ONE IT USED. Every
+ * hooked Portal publishes `MAX_TAX_BPS()`, and that is the number its own
+ * `launch` compared against - so a launch on that pad cannot carry a tax leg
+ * above it, whatever this repository believes. A pad that does not answer (an
+ * older Portal, or one that renamed the constant) falls back to `bounds
+ * .maxTaxBps` from `lines.mjs`, and the caller can tell the two apart because
+ * the source is returned beside the number.
+ *
+ * Measured at block 19,872,265: all four hooked pads answer 1000 and the three
+ * v3 pads revert, which is why the v3 line's ceiling is `null` rather than a
+ * number nobody enforces.
+ */
+export async function padTaxCeiling(rpc, pad, kind) {
+  const fallback = line(kind).bounds.maxTaxBps;
+  // 🔴 A LINE WITH NO TAX IS NOT PROBED AT ALL, and that is a fidelity rule
+  // rather than an optimisation. `ArgusPortal` does not declare
+  // `MAX_TAX_BPS()`, so sending it there is sending a selector the contract
+  // cannot answer and reading the revert as an answer - the exact collapse this
+  // file's `readWord` header describes. The suite's own doubles refuse to play
+  // along, which is how this was caught: "the keeper sent a selector the real
+  // contract cannot answer".
+  if (fallback === null) return {maxTaxBps: null, source: "this line declares no tax"};
+  const r = await rpc.call(pad, SEL.maxTaxBps);
+  if (!r.ok || r.ret.length < 66) return {maxTaxBps: fallback, source: "lines.mjs bounds"};
+  const v = Number(word(r.ret, 0));
+  // A ceiling that is not a plausible bps value is not a ceiling. `BPS` is
+  // 10,000; anything at or above it bounds nothing and is more likely a pad
+  // answering some other function that happens to share four bytes.
+  if (!Number.isFinite(v) || v === 0 || v > 10_000) return {maxTaxBps: fallback, source: "lines.mjs bounds"};
+  return {maxTaxBps: v, source: "the pad's own MAX_TAX_BPS()"};
+}
 
 /**
  * 🔴 A READ THAT DID NOT ANSWER IS NOT AN ANSWER OF ZERO.
@@ -109,9 +271,25 @@ function readAddr(r, what) {
  * DIFFERENT STRUCTS - ten words on v3 with the locker eighth, five on v4 with
  * the locker fourth. A keeper that guessed the line and guessed wrong would read
  * a `positionId` where it expected a locker and then send `collect()` to an
- * address that is not a contract. {readLaunch} therefore re-checks the returned
- * WORD COUNT against the kind and refuses a mismatch rather than indexing into
- * it, so a wrong verdict here fails loudly one call later.
+ * address that is not a contract.
+ *
+ * 🔴 THE WORD COUNT USED TO BE THE BACKSTOP FOR THAT AND IT NO LONGER IS. THIS
+ * PARAGRAPH SAID SO FOR A DAY AFTER IT STOPPED BEING TRUE. It read: "{readLaunch}
+ * therefore re-checks the returned WORD COUNT against the kind and refuses a
+ * mismatch, so a wrong verdict here fails loudly one call later." That held while
+ * v3 was the only ten-word line. `SHAPES.v4hooked[10]` made the two collide, and
+ * an audit measured the consequence on live data: the ARGUS launch on the v3 pad
+ * `0x0F1C7Cb2`, read as `v4hooked`, returns `ok: true` with `hook = 0x…01` (v3's
+ * `bonded` bool), `buyTaxBps = 7.66e47`, and `shapeWitnessed: true` vouching for
+ * all of it - and `launch.splitter` is a send target in `--send` mode.
+ *
+ * WHAT DEFENDS IT NOW IS NOT A WIDTH. {readLaunch}'s third guard bounds the
+ * DECODE against quantities the contracts constrain - the hook's permission bits,
+ * the pad's own `MAX_TAX_BPS()`, a bool that must be 0 or 1, a locker that must
+ * exist - so a struct from another line fails on what its words MEAN rather than
+ * on how many there are. Both directions are refused; see
+ * `tools/remediate-live-tooling/width-collision-control.mjs`, which shows the
+ * before, the after and two live launches that must keep decoding.
  *
  * ---------------------------------------------------------------------------
  * 🔴 AND `poolManager()` IS NO LONGER THE WHOLE ANSWER, BECAUSE THERE ARE TWO v4
@@ -147,29 +325,33 @@ function readAddr(r, what) {
  *   0x7A17Ab01…  splitterImpl() 0x0bf404b3…  lockerTreasuryBps() reverts
  *                LAUNCH_STRUCT_WORDS() reverts, launches(0) returns NINE words
  *
- * So the second test alone answers `v4hooked` for the ten-word pad, and every
- * launch on it is then REFUSED by {readLaunch}'s width guard. That refusal is
- * the guard doing its job and it reaches an operator - `keeper.mjs` turns each
- * one into `launch N on pad P: launches() returned 10 words; a v4hooked pad must
- * return 9` and exits 1 - but a keeper that refuses every token on the newest
- * line is a keeper that cannot crank it.
+ * So the second test alone answers `v4hooked` for the ten-word pad, and under a
+ * table with ONE width per line every launch on it was REFUSED by {readLaunch}'s
+ * width guard. That refusal was the guard doing its job and it reached an
+ * operator - `keeper.mjs` turned each one into a problem and exited 1 - but a
+ * keeper that refuses every token on the newest line is a keeper that cannot
+ * crank it.
  *
- * WHY A DECLARED CONSTANT RATHER THAN THE RETURN'S OWN WIDTH. Because deriving
- * the kind from the width is the read this file refuses everywhere else: `v3`
- * ALSO returns ten words and means something different at every offset (`locker`
- * at 8, a `bool bonded` at 4), so width is not an identity. The Portal publishes
- * `LAUNCH_STRUCT_WORDS()` to be asked BEFORE anything is decoded, and the older
- * hooked Portals revert on it, which makes this test two-sided like the others:
+ * 🔴 AND THE FIX IS NOT A THIRD KIND. An earlier draft told the two hooked
+ * Portals apart HERE, by whether `LAUNCH_STRUCT_WORDS()` answered, and called
+ * the ten-word one `v4bond`. That does not survive the measurement: there are
+ * FOUR live hooked Portals carrying THREE widths (8, 9, 9, 10), so a kind per
+ * revision needs a new kind, a new row and a new branch in this function every
+ * time the struct grows a field - and the EIGHT-word Portal, which is live and
+ * which this keeper seeds, gets no kind at all.
  *
- *   answers `LINES.v4bond.launchWords`  -> v4bond
- *   reverts                             -> v4hooked
- *   answers anything else               -> a hooked line with no row here
+ * WHAT THE KIND IS FOR is the PARTS: which contract holds the creator, which
+ * selector pays a holder, whether there is a second crank stage, what scale the
+ * parked money is in. Those are identical across all three hooked revisions.
+ * The WIDTH is a property of the deployed Portal, it is resolved per pad by
+ * {padShape} from the declaration or the probe, and it selects a SHAPE inside
+ * the kind. Folding the two into one field is what put `launchWords` on the line
+ * to begin with, which is the defect `lines.mjs` was rewritten to close.
  *
- * THE NUMBER IS THE LINE TABLE'S, NOT A LITERAL. A second typed `10` here is a
- * second place the struct width lives, and the two would drift the day the
- * struct grows an eleventh word - which is how this exact family of bug has
- * arrived four times in this repository. `LINES.v4bond.launchWords` is the same
- * constant {readLaunch} guards against and the suite pins to the compiled ABI.
+ * So this function records `launchStructWords` as EVIDENCE on the row - it is
+ * the strongest thing the Portal says about itself and a report should show it -
+ * and decides nothing with it. An unknown width is refused in exactly one place,
+ * {padShape}, where the layout table that would have to describe it lives.
  */
 export async function padKind(rpc, address) {
   const tc = await rpc.call(address, SEL.tokenCount);
@@ -192,39 +374,21 @@ export async function padKind(rpc, address) {
     const hookless = ltb.ok && ltb.ret.length >= 66;
     if (hooked && !hookless) {
       const splitterImpl = addrWord(si.ret, 0);
-      // The struct width the Portal DECLARES, not the one a return happened to
-      // have. A short answer is not an answer, for the reason `readWord` gives.
-      if (lsw.ok && lsw.ret.length >= 66) {
-        const declared = Number(word(lsw.ret, 0));
-        if (declared !== LINES.v4bond.launchWords) {
-          return {
-            kind: "not-a-pad",
-            why:
-              `is hooked and declares LAUNCH_STRUCT_WORDS() = ${declared}, and this keeper has a struct ` +
-              `layout for ${LINES.v4bond.launchWords}-word hooked launches (v4bond) and for the nine-word ` +
-              `Portals that revert on that selector (v4hooked). A hooked line of a third width is one ` +
-              `nobody has written a row for, and decoding it at either line's offsets would be a guess.`,
-            poolManager,
-            splitterImpl,
-            launchStructWords: declared,
-          };
-        }
-        return {
-          kind: "v4bond",
-          why: `poolManager() and splitterImpl() answer, lockerTreasuryBps() does not, and LAUNCH_STRUCT_WORDS() is ${declared}`,
-          poolManager,
-          splitterImpl,
-          launchStructWords: declared,
-        };
-      }
+      // The struct width the Portal DECLARES, recorded on the row as evidence.
+      // It does NOT pick the kind: the width is which revision of one Portal
+      // this is, and `padShape` is where a width becomes a layout. A short
+      // answer is not an answer, for the reason `readWord` gives.
+      const declared = lsw.ok && lsw.ret.length >= 66 ? Number(word(lsw.ret, 0)) : null;
       return {
         kind: "v4hooked",
         why:
-          "poolManager() and splitterImpl() answer, lockerTreasuryBps() does not, and " +
-          "LAUNCH_STRUCT_WORDS() does not answer - the nine-word hooked Portal",
+          "poolManager() and splitterImpl() answer, lockerTreasuryBps() does not" +
+          (declared === null
+            ? ", and LAUNCH_STRUCT_WORDS() does not answer - a Portal that predates the constant"
+            : `, and LAUNCH_STRUCT_WORDS() is ${declared}`),
         poolManager,
         splitterImpl,
-        launchStructWords: null,
+        launchStructWords: declared,
       };
     }
     if (hookless && !hooked) {
@@ -371,61 +535,226 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
  * report "this launch has no fees" forever. So the count is asserted BEFORE any
  * word is read.
  *
- * 🔴 FOUR LINES NOW, AND THE OFFSETS COME FROM `lines.mjs` RATHER THAN FROM AN
- * `if/else` ON THE KIND. The hooked struct is NINE words -
+ * 🔴 THREE LINES AND SIX SHAPES, AND THE OFFSETS COME FROM `lines.mjs` RATHER
+ * THAN FROM AN `if/else` ON THE KIND. The nine-word hooked struct -
  * `(creator, tickStart, tokenIsToken0, locker, hook, splitter, buyTaxBps,
- * sellTaxBps, positionId)` - which shares the locker's offset with the hookless
+ * sellTaxBps, positionId)` - shares the locker's offset with the hookless
  * five-word struct and puts `positionId` at 8 instead of 4. Under the old
  * two-branch shape the hooked line fell into the `else`, matched neither width,
  * and every token on it was refused. Under a branch that had been "fixed" by
  * widening the `else` it would have read `positionId` out of `sellTaxBps`.
  *
- * AND THE FOURTH LINE IS THE HOOKED STRUCT PLUS AN APPENDED `tickBond`, TEN
- * WORDS. It is the case this guard handles WELL and it is worth saying which
- * way: because the new word is appended, the nine-word reader would not shift a
- * field - it would refuse, right here, on the width. That is the correct
- * outcome for a struct nobody had described yet, and it is also why the ten-word
- * pad read nothing at all until `v4bond` existed. The refusal is not silent:
- * `keeper.mjs` pushes each one into `problems` and exits 1.
+ * AND THE HOOKED LINE HAS THREE REVISIONS, NOT ONE: eight words (one `taxBps`,
+ * both sides), nine (the legs split), and ten (`tickBond` appended). All three
+ * are live on chain across four Portals. The ten-word case is the one this guard
+ * handles WELL and it is worth saying which way: because the new word is
+ * APPENDED, a nine-word reader would not shift a field - it would refuse, right
+ * here, on the width. That is the correct outcome for a struct nobody had
+ * described yet, and it is why the ten-word pad read nothing at all until its
+ * shape was written down. The refusal is not silent: `keeper.mjs` pushes each
+ * one into `problems` and exits 1.
  *
- * THE COLLISION THAT WOULD BE SILENT IS `v3` AGAINST `v4bond`, which are BOTH
- * ten words and share not one field meaning. Nothing in either return separates
- * them; `padKind` does it, first on `poolManager()` and then on the width the
- * Portal DECLARES.
+ * THE COLLISION THAT WOULD BE SILENT IS `v3` AGAINST THE TEN-WORD HOOKED SHAPE,
+ * which are BOTH ten words and share not one field meaning. Nothing in either
+ * return separates them, so nothing here tries: `padKind` settles the LINE from
+ * getters first, and {decodeBounds} - guard three - refuses a struct whose words
+ * do not MEAN what that line's words mean. Width is not an identity and is not
+ * used as one.
  *
  * The width was EIGHT words for about an hour on 2026-09-07, before the tax
- * split into a buy leg and a sell leg. That is why the number lives in a table
+ * split into a buy leg and a sell leg. That is why the numbers live in a table
  * the test suite pins against the compiled ABI, offset by offset and by NAME,
  * rather than in the branch below.
  */
-export async function readLaunch(rpc, pad, kind, token) {
-  const L = line(kind);
+/**
+ * GUARD THREE: THE DECODE HAS TO MEAN SOMETHING, NOT JUST FIT.
+ *
+ * 🔴 THIS IS THE BACKSTOP THE TEN-WORD HOOKED SHAPE TOOK AWAY. {padKind}'s
+ * header promised, in prose, that "readLaunch re-checks the returned WORD COUNT
+ * against the kind and refuses a mismatch, so a wrong verdict here fails loudly
+ * one call later". That was true while v3 was the only ten-word line. It is not
+ * true now: v3 and v4hooked both return ten, so a misrouted `kind` produces a
+ * width the layout table accepts and the read succeeds at the wrong offsets.
+ *
+ * MEASURED on live data before this existed - the ARGUS launch on the v3 pad
+ * `0x0F1C7Cb2`, read as `v4hooked`:
+ *
+ *     ok: true   witnessed: true                       <- the confidence field vouches for it
+ *     hook   0x0000000000000000000000000000000000000001  <- v3's `bonded` bool, as an address
+ *     buyTaxBps 7.663094487259474e+47                    <- Number() of a 256-bit word
+ *     positionId 472035471999010235001134595937169411076269236979
+ *
+ * and `launch.splitter` is a SEND TARGET (`plan.mjs`, `keeper.mjs`), so a
+ * wrong-offset decode is a transaction destination and not only a bad row.
+ *
+ * WHAT THESE CHECKS ARE NOT: they are not a width, and they are not a second
+ * copy of the layout. Each one is a quantity a CONTRACT constrains, so it holds
+ * for every real launch on its line and fails for a struct that belongs to
+ * another one. The provenance of each number is in `lines.mjs.bounds`.
+ *
+ * THEY RUN ONLY ON A LAUNCH THAT EXISTS. `launches()` on an unknown key returns
+ * the zero struct - every field zero, no creator - and that is an answer, not a
+ * malformed one. Bounding it would turn "this pad has never launched this token"
+ * into a refusal.
+ */
+function decodeBounds(out, S, B, maxTaxBps) {
+  if (out.creator === ZERO) return null; // no such launch; nothing to bound
+  const at = (w) => `word ${w}`;
+
+  if (B.hookFlagsRequired !== null && S.hookWord !== null) {
+    if (out.hook === null) {
+      return `the hook at ${at(S.hookWord)} is address(0), and a ${out.kind} launch cannot exist without one`;
+    }
+    const bits = Number(BigInt(out.hook) & BigInt(B.hookFlagMask));
+    if (bits !== B.hookFlagsRequired) {
+      return (
+        `the hook at ${at(S.hookWord)} is ${out.hook}, whose low permission bits are ` +
+        `0x${bits.toString(16).padStart(4, "0")} and not 0x${B.hookFlagsRequired.toString(16)}. ` +
+        `The hook's own constructor asserts those bits about its address, so a launch that exists ` +
+        `cannot carry a hook without them - this is not a hook, it is another line's word read at ` +
+        `this line's offset`
+      );
+    }
+  }
+
+  if (maxTaxBps !== null && S.buyTaxWord !== null) {
+    for (const [name, w, v] of [
+      ["buyTaxBps", S.buyTaxWord, out.buyTaxBps],
+      ["sellTaxBps", S.sellTaxWord, out.sellTaxBps],
+    ]) {
+      if (w === null || v === undefined) continue;
+      if (!(v <= maxTaxBps)) {
+        return (
+          `${name} at ${at(w)} is ${v}, over the ${maxTaxBps} bps ceiling this pad enforces at ` +
+          `launch. A word this large is not a tax rate`
+        );
+      }
+    }
+  }
+
+  if (B.boolWords) {
+    for (const [name, w] of [["tokenIsToken0", S.tokenIsToken0Word], ["bonded", S.bondedWord]]) {
+      if (w === null) continue;
+      const raw = out[`${name}Raw`];
+      if (raw !== undefined && raw !== 0n && raw !== 1n) {
+        return `${name} at ${at(w)} is ${raw}, which is not a bool - this struct is not a ${out.kind} Launch`;
+      }
+    }
+  }
+
+  if (B.lockerMustExist && S.lockerWord !== null && out.locker === null) {
+    return `the locker at ${at(S.lockerWord)} is address(0), and a launch that exists always has one`;
+  }
+  return null;
+}
+
+export async function readLaunch(rpc, pad, kind, token, padWidth = null, maxTaxBps = undefined) {
+  const L = line(kind); // throws on a kind this keeper does not know, before any read
   const r = await rpc.call(pad, SEL.launches + encAddr(token));
   if (!r.ok) return {token, ok: false, why: `launches() reverted: ${r.err}`};
   const words = (r.ret.length - 2) / 64;
-  if (words !== LAUNCH_WORDS[kind]) {
+
+  // 🔴 GUARD ONE, AND IT IS THE ONE THAT USED TO BE THE ONLY ONE. The layout is
+  // chosen by the width THIS RETURN carries, so a width with no layout is a
+  // refusal. What changed is only which set it is compared against: one number
+  // taken from the line, before; every width the line can actually decode, now.
+  const S = shape(kind, words);
+  if (!S) {
     return {
       token,
       ok: false,
-      why: `launches() returned ${words} words; a ${kind} pad must return ${LAUNCH_WORDS[kind]}`,
+      why:
+        `launches() returned ${words} words; this keeper has no ${kind} layout for that width ` +
+        `(it knows ${knownWidths(kind).join(", ")})`,
     };
   }
+
+  // 🔴 GUARD TWO, WHICH IS NEW AND IS NOT REDUNDANT. Guard one asks "can I
+  // decode this width at all"; this asks "is this the width the PAD said it
+  // uses". Both can pass separately and still be wrong together: a hooked pad
+  // probed at 9 whose token answers at 10 is decodable at both, and the ten-word
+  // reading of a nine-word struct is exactly the silent mis-decode the whole
+  // table exists to prevent. One pad answers one width for every key it holds,
+  // so a disagreement is not a shape question - it is the pad or the transport
+  // behaving in a way this keeper cannot explain, and it refuses.
+  if (padWidth !== null && words !== padWidth) {
+    return {
+      token,
+      ok: false,
+      why:
+        `launches(${token}) returned ${words} words but launches(address(0)) on the same pad ` +
+        `returned ${padWidth}. One getter cannot have two ABI widths, so one of these two reads ` +
+        `is not describing the pad it was addressed to`,
+    };
+  }
+
   const at = (i) => (addrWord(r.ret, i) === ZERO ? null : addrWord(r.ret, i));
-  const out = {token, ok: true, kind, creator: addrWord(r.ret, 0), locker: at(L.lockerWord)};
-  out.positionId = word(r.ret, L.positionIdWord);
-  if (L.tokenIsToken0Word !== null) out.tokenIsToken0 = word(r.ret, L.tokenIsToken0Word) === 1n;
-  if (L.bondedWord !== null) out.bonded = word(r.ret, L.bondedWord) === 1n;
-  if (L.poolWord !== null) out.pool = at(L.poolWord);
-  if (L.processorWord !== null) out.processor = at(L.processorWord);
-  if (L.trackerWord !== null) out.tracker = at(L.trackerWord);
+  const out = {
+    token,
+    ok: true,
+    kind,
+    launchWords: words,
+    // Carried so a consumer can tell a layout that was decoded against a live
+    // launch from one that rests on this repository's history alone. The
+    // eight-word hooked shape has n = 0 on chain and can never be checked.
+    shapeWitnessed: S.witnessed,
+    shapeSource: S.source,
+    creator: addrWord(r.ret, 0),
+    locker: at(S.lockerWord),
+  };
+  out.positionId = word(r.ret, S.positionIdWord);
+  // 🔴 THE RAW WORD IS KEPT BESIDE THE BOOL. `word === 1n` collapses "false" and
+  // "this is not a bool at all" into the same `false`, and the second is the
+  // shape of a struct read at the wrong offsets - a hook ADDRESS in a bool's
+  // word reads as `false` and says nothing. {decodeBounds} reads the raw.
+  if (S.tokenIsToken0Word !== null) {
+    out.tokenIsToken0Raw = word(r.ret, S.tokenIsToken0Word);
+    out.tokenIsToken0 = out.tokenIsToken0Raw === 1n;
+  }
+  if (S.bondedWord !== null) {
+    out.bondedRaw = word(r.ret, S.bondedWord);
+    out.bonded = out.bondedRaw === 1n;
+  }
+  if (S.poolWord !== null) out.pool = at(S.poolWord);
+  if (S.processorWord !== null) out.processor = at(S.processorWord);
+  if (S.trackerWord !== null) out.tracker = at(S.trackerWord);
   // Hooked only. The hook is the pool key's fifth field on this line, so the
   // launch cannot be located in the PoolManager without it; the splitter is
   // where the creator, the parked payouts and the second crank stage live.
-  if (L.hookWord !== null) out.hook = at(L.hookWord);
-  if (L.splitterWord !== null) out.splitter = at(L.splitterWord);
-  if (L.buyTaxWord !== null) out.buyTaxBps = Number(word(r.ret, L.buyTaxWord));
-  if (L.sellTaxWord !== null) out.sellTaxBps = Number(word(r.ret, L.sellTaxWord));
+  if (S.hookWord !== null) out.hook = at(S.hookWord);
+  if (S.splitterWord !== null) out.splitter = at(S.splitterWord);
+  if (S.buyTaxWord !== null) out.buyTaxBps = Number(word(r.ret, S.buyTaxWord));
+  if (S.sellTaxWord !== null) out.sellTaxBps = Number(word(r.ret, S.sellTaxWord));
+  // int24, so it is signed and the negative side is reachable: JOAN's own
+  // `tickStart` is negative on chain. A tick read as an unsigned 256-bit word is
+  // 1.157e77 and would read as "the milestone is unreachable" rather than as a
+  // price below the current one.
+  if (S.tickBondWord !== null) out.tickBond = asInt24(word(r.ret, S.tickBondWord));
+
+  // GUARD THREE. A decode that fits the width and means nothing is refused with
+  // the field, the word and the reason - not returned with `ok: true` and a
+  // `shapeWitnessed` flag vouching for it.
+  const ceiling = maxTaxBps === undefined ? L.bounds.maxTaxBps : maxTaxBps;
+  const bad = decodeBounds(out, S, L.bounds, ceiling);
+  if (bad) {
+    return {
+      token,
+      ok: false,
+      why:
+        `launches() on this ${kind} pad returned ${words} words and decoded, but ${bad}. ` +
+        `Refusing the launch rather than reporting it: every field here is either a send target ` +
+        `or a number an operator would act on`,
+      launchWords: words,
+      boundsRefusal: true,
+    };
+  }
   return out;
+}
+
+/** A 256-bit word holding a two's-complement `int24`, as a signed BigInt. */
+function asInt24(w) {
+  const m = w & 0xffffffn;
+  return m >= 0x800000n ? m - 0x1000000n : m;
 }
 
 /**
@@ -441,6 +770,35 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
   const tc = await rpc.call(pad, SEL.tokenCount);
   if (!tc.ok) return {pad, kind, ok: false, why: `tokenCount() reverted: ${tc.err}`, launches: []};
   const n = Number(word(tc.ret, 0));
+
+  // 🔴 THE WIDTH IS READ ONCE PER PAD, BEFORE ANY TOKEN, AND A PAD WHOSE SHAPE
+  // IS UNKNOWN IS REFUSED WHOLE. One extra `eth_call` per pad per run - seven
+  // calls across this entire chain - and it is what makes the refusal land on
+  // the PAD, where an operator can act on it, instead of being repeated
+  // identically against all 17 of its launches.
+  //
+  // It runs even when `tokenCount()` is 0. That is deliberate and it is the
+  // half that would have caught this defect early: two of the four hooked pads
+  // have never launched anything, and the eight-word Portal among them is
+  // invisible to any check that needs a launch to look at.
+  const sh = await padShape(rpc, pad, kind);
+  if (!sh.ok) {
+    return {
+      pad,
+      kind,
+      ok: false,
+      why: sh.why,
+      launchWords: sh.words ?? null,
+      launchWordsSource: sh.widthSource ?? null,
+      tokenCount: n,
+      launches: [],
+    };
+  }
+  // One more call per pad per run, beside the width probe and for the same
+  // reason: the ceiling the decode is bounded against is the one THIS Portal
+  // enforces, not the one this repository last wrote down.
+  const ceiling = await padTaxCeiling(rpc, pad, kind);
+
   const launches = [];
   for (let i = 0; i < Math.min(n, limit); i++) {
     const g = await rpc.call(pad, SEL.getTokens + encUint(i) + encUint(1));
@@ -449,7 +807,7 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
       continue;
     }
     const token = addrWord(g.ret, 2);
-    const L = await readLaunch(rpc, pad, kind, token);
+    const L = await readLaunch(rpc, pad, kind, token, sh.words, ceiling.maxTaxBps);
     L.index = i;
     L.pad = pad;
     if (L.ok) {
@@ -463,7 +821,22 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
     }
     launches.push(L);
   }
-  return {pad, kind, ok: true, tokenCount: n, launches};
+  return {
+    pad,
+    kind,
+    ok: true,
+    tokenCount: n,
+    launchWords: sh.words,
+    // WHICH SOURCE HELD THE WIDTH UP, beside the width, for the same reason
+    // `maxTaxBpsSource` sits beside the ceiling: "the Portal says 10" and "a
+    // return was 10 words long" are different strengths of evidence.
+    launchWordsSource: sh.widthSource,
+    shapeWitnessed: sh.shape.witnessed,
+    shapeSource: sh.shape.source,
+    maxTaxBps: ceiling.maxTaxBps,
+    maxTaxBpsSource: ceiling.source,
+    launches,
+  };
 }
 
 /**
@@ -529,8 +902,9 @@ export async function readSplitterTracker(rpc, kind, launch) {
  * CONTRACT THAT KNOWS.
  *
  * 🔴 IT IS NOT IN THE PORTAL'S STRUCT AND `bondedWord` CANNOT REACH IT. On the
- * v3 line `bonded` is word 4 of `launches` and one read gets it. On `v4bond` the
- * Portal records the milestone's PRICE (`tickBond`, word 9) and nothing else:
+ * v3 line `bonded` is word 4 of `launches` and one read gets it. On the ten-word
+ * hooked revision the Portal records the milestone's PRICE (`tickBond`, word 9)
+ * and nothing else:
  * whether the price ever got there is latched by `ArgusV4TaxHook`, because the
  * hook is the only contract in this system that runs on a trade. So this is a
  * SECOND read, to the per-launch hook at word 4 - one hook per launch, mined to
@@ -545,19 +919,25 @@ export async function readSplitterTracker(rpc, kind, launch) {
  * was - the same shape as `readTokenParts` collapsing a revert into `null`, and
  * the reason every field here carries its read's outcome.
  *
- * GATED ON THE LINE TABLE, NOT ON `kind === "v4bond"`. The nine-word hooked line
- * has a hook too and that hook has NO milestone - measured, not inferred from
- * the commit: `0x586824bF…`, the hook behind `JOAN`, reverts on both selectors
- * while answering `buyTaxBps()` with 100. Asking it anyway would turn "this hook
- * predates the feature" into "this launch has not bonded".
+ * 🔴 GATED ON THE SHAPE, NOT ON THE LINE AND NOT ON A KIND STRING. All three
+ * hooked revisions are one line and they do NOT agree about this: the milestone
+ * arrived with the tenth word. The nine-word Portal's hook has no milestone -
+ * measured, not inferred from the commit: `0x586824bF…`, the hook behind `JOAN`,
+ * reverts on both selectors while answering `buyTaxBps()` with 100. Asking it
+ * anyway would turn "this hook predates the feature" into "this launch has not
+ * bonded". So the flag is read from the SHAPE the launch was decoded at, which
+ * is the only thing here that knows which revision answered.
  *
  * A REPORT FIELD. Nothing decides on it, and it is named `hookBonded` rather
  * than `bonded` because the v3 line fills `bonded` from its own struct and this
  * file does not put two provenances under one name.
  */
 export async function readHookBond(rpc, kind, launch) {
-  const L = line(kind);
-  if (!L.hasHookBond) return {fields: {}, problems: []};
+  // The revision this launch was actually decoded at. `launch.launchWords` is
+  // set by {readLaunch} from the return it decoded, so this cannot drift from
+  // the shape whose offsets produced `launch.hook`.
+  const S = shape(kind, launch.launchWords);
+  if (!S || !S.hasHookBond) return {fields: {}, problems: []};
   if (!launch.hook) return {fields: {}, problems: []}; // already a refusal elsewhere
 
   const [b, bb] = await Promise.all([

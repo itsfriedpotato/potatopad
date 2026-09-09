@@ -103,6 +103,12 @@ The Arc fee-distribution keeper.
   --min-payout-multiple N
                          pay a holder only when they are owed at least N times
                          what paying them costs (default 2)
+  --at-block N           read every eth_call, code, balance and nonce at block
+                         N instead of the chain head, so a report is a snapshot
+                         of ONE height rather than of a moving chain. REFUSES to
+                         combine with --send. Without this a keeper report
+                         printed a head it was not taken at, and a published
+                         figure could not be re-derived by an auditor.
   --json                 one JSON document on stdout, nothing else
   --state FILE           where to keep the cache (default tools/keeper/state.json)
   -h, --help
@@ -124,6 +130,7 @@ function parseArgs(argv) {
     gasBudgetMultiple: 100n,
     minPayoutMultiple: 2n,
     state: STATE_FILE,
+    atBlock: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -137,6 +144,7 @@ function parseArgs(argv) {
     else if (a === "--max-idle") o.maxIdleSeconds = Number(argv[++i]);
     else if (a === "--gas-budget") o.gasBudgetMultiple = BigInt(argv[++i]);
     else if (a === "--min-payout-multiple") o.minPayoutMultiple = BigInt(argv[++i]);
+    else if (a === "--at-block") o.atBlock = argv[++i];
     else if (a === "-h" || a === "--help") return {help: true};
     else return {bad: a};
   }
@@ -145,6 +153,16 @@ function parseArgs(argv) {
   // with two meanings and an operator who typed it believes one of them.
   if (o.send && o.rehearse) {
     return {conflict: "--send and --rehearse are opposites; pass one or the other"};
+  }
+  // 🔴 A PINNED RUN MAY NOT BROADCAST, AND THIS IS A REFUSAL RATHER THAN A
+  // WARNING. Every decision in a pinned run is made against state that is no
+  // longer current: a locker's fees, a splitter's balance and the gas price all
+  // moved after the pin. Sending on that is sending on a stale simulation, and
+  // the failure would be a real transaction against a state that no longer
+  // exists. `--rehearse --at-block` is legal and is the safe form of the same
+  // question.
+  if (o.send && o.atBlock !== null) {
+    return {conflict: "--send and --at-block are opposites: a pinned run decides from state that is no longer current"};
   }
   return o;
 }
@@ -216,7 +234,13 @@ async function main() {
     console.error(`${RPC_ENV} is not set. See contracts-ark/.env.example.`);
     return 2;
   }
-  const rpc = new Rpc(url);
+  let rpc;
+  try {
+    rpc = new Rpc(url, opts.atBlock === null ? {} : {blockTag: opts.atBlock});
+  } catch (e) {
+    console.error(e.message);
+    return 2;
+  }
 
   // BAD USAGE, NOT A CRASH. `--send` with no key is exit 2 like every other
   // usage error, and it prints the sentence rather than a stack trace - an
@@ -238,6 +262,18 @@ async function main() {
   const state = loadJson(opts.state, {});
 
   const head = await rpc.blockNumber();
+  // A pinned run must be able to say how far behind the chain it is reading;
+  // an unpinned one asks nothing extra.
+  const chainHead = rpc.pinned ? await rpc.headBlockNumber() : head;
+  // A pin ahead of the chain is a typo, and it must fail HERE with the two
+  // numbers rather than five retries deep inside a call: the endpoint answers
+  // `-32001 block not found`, which is not an execution answer, so the
+  // transport correctly retries it and then throws something that reads like an
+  // outage. Measured on `rpc.arc-scan.org` before this line existed.
+  if (rpc.pinned && head > chainHead) {
+    console.error(`--at-block ${head} is ahead of the chain head ${chainHead}`);
+    return 2;
+  }
   const block = await rpc.block(head);
   const gasPriceWei = await rpc.gasPrice();
   const now = Number(block.timestamp);
@@ -247,6 +283,14 @@ async function main() {
     chainId: seed.chainId,
     head: head.toString(),
     headTime: new Date(now * 1000).toISOString(),
+    // `readAt` is the block every state read in this run was taken at, and
+    // `pinned` says whether that is a pin or the head as it was at startup. A
+    // report that names one number and reads at another is how `51 planned
+    // rows` became a figure nobody could re-derive.
+    readAt: head.toString(),
+    pinned: rpc.pinned,
+    chainHead: chainHead.toString(),
+    blocksBehindHead: (chainHead - head).toString(),
     endpoint: rpc.safeUrl,
     gasPriceWei: gasPriceWei.toString(),
     gasPriceGwei: gwei(gasPriceWei),
@@ -524,6 +568,19 @@ function printReport(o) {
   const line = (s = "") => console.log(s);
   line();
   line(`Arc keeper - chain ${o.chainId} - block ${o.head} (${o.headTime})`);
+  // 🔴 SAY WHICH KIND OF NUMBER THAT BLOCK IS. Unpinned, it is the head as it
+  // was when the run STARTED, and the chain moved under the ~1,100 calls that
+  // followed - so the report is not a snapshot of it. Pinned, every state read
+  // is at that height and the report can be re-derived by anyone. A header that
+  // prints the same line for both is how `planned crank rows: 51` became a
+  // figure an auditor could not check.
+  line(
+    o.pinned
+      ? `  READ AT ${o.readAt}, PINNED - every eth_call in this run is at that block (chain head ${o.chainHead}, ${o.blocksBehindHead} behind)\n` +
+        `  the GAS PRICE below is NOT pinned: eth_gasPrice takes no block, so it is live and two pinned\n` +
+        `  runs at the same height can price the same rows differently. Measured: 20.00 and 21.50 gwei.`
+      : `  read at the head as it was at startup; the chain moved during this run, so this is not a snapshot of block ${o.head}`
+  );
   line(`  endpoint ${o.endpoint}   gas ${o.gasPriceGwei} gwei   block limit ${o.blockGasLimit}`);
   line(`  ${o.armed ? "ARMED - transactions WILL be broadcast" : "DRY RUN - nothing will be sent"}`);
   line();

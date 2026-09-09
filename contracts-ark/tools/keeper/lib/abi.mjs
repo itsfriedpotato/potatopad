@@ -340,6 +340,12 @@ export const SEL = {
   minimumShareBalance: sig4("minimumShareBalance()"),
   strandedSince: sig4("strandedSince(address)"),
 
+  // The tax ceiling a hooked Portal enforces at launch. Read from the PAD so
+  // the decode bound is the deployed contract's own number rather than this
+  // repository's copy of it; a pad that does not answer falls back to the line
+  // table, which says so.
+  maxTaxBps: sig4("MAX_TAX_BPS()"),
+
   // --- shared
   totalShares: sig4("totalShares()"),
   shareOf: sig4("shareOf(address)"),

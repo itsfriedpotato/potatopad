@@ -46,7 +46,159 @@ import {SEL} from "./abi.mjs";
 const REQUIRED = [
   "kind",
   "what",
-  "launchWords",
+  // 🔴 NOT `launchWords` AND NOT THE ELEVEN OFFSETS THAT USED TO SIT HERE. Every
+  // one of them moved into {SHAPES}, keyed by the width the PAD actually
+  // returns, because they are a property of the deployed Portal and not of the
+  // line. `abiPinnedWidth` is the width of THIS TREE's compiled Portal and is
+  // the only width the ABI-pinning test can check by name; it is a pin on the
+  // SOURCE, not an expectation about any pad.
+  "shapes",
+  "abiPinnedWidth",
+  // 🔴 WHETHER THIS LINE'S PORTAL DECLARES ITS OWN STRUCT WIDTH, AND WHY THAT
+  // IS A FIELD RATHER THAN A TRY-AND-SEE. `padShape` prefers
+  // `LAUNCH_STRUCT_WORDS()` over its own probe, and sending that selector to a
+  // Portal that does not declare it is sending a selector the real contract
+  // cannot answer and reading the revert as an answer - the exact collapse this
+  // file's siblings exist to prevent, and the one `padTaxCeiling` already
+  // refuses to make with `MAX_TAX_BPS()`. Measured against the compiled ABIs:
+  // `ArgusPortal` false, `ArgusV4Portal` false, `ArgusV4HookedPortal` true. The
+  // suite asserts each of these against the artifact, so the field cannot drift
+  // away from the contracts.
+  //
+  // `true` does NOT mean every pad on the line answers: the eight- and
+  // nine-word hooked Portals predate the constant and revert on it, which
+  // `padShape` reads as "no declaration" and falls back to the probe. It means
+  // the line is one where ASKING is a question the contract may legitimately be
+  // asked.
+  "declaresStructWidth",
+  // 🔴 THE DECODE BOUNDS, AND WHY THEY ARE A REQUIRED FIELD RATHER THAN AN
+  // OPTIONAL ONE. Until 2026-09-08 the only thing standing between a misrouted
+  // `kind` and a wrong-offset decode was the WORD COUNT, and `discover.mjs`
+  // said so in prose: "readLaunch re-checks the returned WORD COUNT against the
+  // kind and refuses a mismatch, so a wrong verdict here fails loudly one call
+  // later". Adding the ten-word hooked shape made v3 and v4hooked collide at 10
+  // and quietly retired that backstop - measured on live data, a v3 launch read
+  // as v4hooked returns `ok: true` with `hook = 0x…01` (v3's `bonded` bool),
+  // `buyTaxBps = 7.66e47`, and `witnessed: true` vouching for all of it.
+  //
+  // These bounds are what replaces it, and they are NOT a width: they are
+  // quantities the CONTRACTS constrain, so a struct read at another line's
+  // offsets fails them. `null` is a line that constrains nothing, which is a
+  // statement about that line and is checked at import like every other field.
+  "bounds",
+  "hasRewardMode",
+  "hasSyncDeposit",
+  "owedSel",
+  "owedIsNative18",
+  "distributeSel",
+  "quoteSideFromLocker",
+  "creatorSource",
+  "parkedSel",
+  "parkedIsQuote6",
+  "hasSplitterStage",
+  "perHolderGasLine",
+  "fallbackFeeSel",
+];
+
+/**
+ * EVERY STRUCT LAYOUT THIS KEEPER CAN DECODE, KEYED BY THE WIDTH THE PAD
+ * ACTUALLY RETURNS.
+ *
+ * 🔴 THE DEFECT THIS TABLE EXISTS TO CLOSE. `launchWords` used to be a field on
+ * the LINE. It is a property of the PORTAL. Measured on Arc mainnet 5042 at head
+ * 19,850,639, over every pad this keeper knows, via `launches(address(0))` -
+ * which returns the zero-struct at the getter's true ABI width and therefore
+ * works on a pad with no launches at all:
+ *
+ *     0x0F1C7Cb2  v3         10 words   tokenCount  1
+ *     0x31198FF0  v3         10 words   tokenCount  0
+ *     0xBed9880A  v3         10 words   tokenCount  1
+ *     0x056B278e  v4hooked    8 words   tokenCount  0
+ *     0xfA6d6aB9  v4hooked    9 words   tokenCount  0
+ *     0x7A17Ab01  v4hooked    9 words   tokenCount  1   (JOAN)
+ *     0xa36c443a  v4hooked   10 words   tokenCount 17   (the bond pad)
+ *
+ * THREE WIDTHS ACROSS FOUR PORTALS OF ONE LINE. `lines.mjs` named one of them -
+ * nine - so `readLaunch` refused all 17 launches on `0xa36c443a` and all 17
+ * reached the action planner as problems with zero plans. The guard was right to
+ * refuse; what was wrong was that it had one number to compare against.
+ *
+ * 🔴 AND WIDTH ALONE IS NOT A LINE DISCRIMINATOR - THE v3 PADS ALSO RETURN TEN.
+ * That is why the shape is looked up INSIDE the kind `padKind` already
+ * established from getters, never from the width on its own. A ten-word v3
+ * struct and a ten-word hooked struct share nothing but their length.
+ *
+ * ---------------------------------------------------------------------------
+ * 🔴 WHERE THE WIDTH COMES FROM: THE PORTAL'S OWN DECLARATION WHERE IT EXISTS,
+ * THE PROBE WHERE IT DOES NOT, AND A REFUSAL IF THEY DISAGREE.
+ * ---------------------------------------------------------------------------
+ * `ArgusV4HookedPortal` gained a public `LAUNCH_STRUCT_WORDS()` with the
+ * ten-word revision. That is the strongest source there is - the contract
+ * stating its own layout, answerable before anything is decoded - but it exists
+ * on exactly ONE of the four hooked Portals: measured 2026-09-07, both
+ * directions, it answers 10 on `0xa36c443A…` and REVERTS on `0x7A17Ab01…` and
+ * `0xfA6d6aB9…`. A keeper that required the declaration could not read three of
+ * the four; a keeper that ignored it throws away the only self-describing pad.
+ *
+ * So `padShape` uses BOTH and says which it used:
+ *
+ *   declares  -> that number, `source: "the pad's own LAUNCH_STRUCT_WORDS()"`
+ *   reverts   -> `launches(address(0))`, `source: "launches(address(0)) probe"`
+ *   both, and they DISAGREE -> a REFUSAL naming both numbers
+ *
+ * The third row is the one worth the code. It is not reachable from any
+ * contract in this tree - one getter cannot have two ABI widths - so reaching
+ * it means the pad or the transport is doing something this keeper cannot
+ * explain, and the honest answer is to refuse that pad rather than to pick the
+ * more authoritative of two numbers that cannot both be true.
+ *
+ * 🔴 AND THE DECLARATION IS A WIDTH, NOT A KIND. An earlier draft of this merge
+ * made the ten-word hooked Portal its own line - `v4bond` - told apart from
+ * `v4hooked` by whether `LAUNCH_STRUCT_WORDS()` answered. That does not survive
+ * contact with the measurement at the top of this comment: there are FOUR hooked
+ * Portals carrying THREE widths, and a kind per revision needs a new kind, a new
+ * row and a new branch in `padKind` every time the struct grows a field - while
+ * the EIGHT-word Portal, which is live, has no kind at all under that scheme.
+ * The line is what the parts are (locker, splitter, tracker, tax, crank stages);
+ * the width is which revision of one Portal you are talking to. Keeping them in
+ * one field is what put `launchWords` on the line in the first place, which is
+ * the defect this table was written to close.
+ *
+ * ---------------------------------------------------------------------------
+ * WHERE EACH LAYOUT COMES FROM. Provenance per row, because a layout nobody can
+ * source is a guess with a table around it.
+ * ---------------------------------------------------------------------------
+ * The three hooked shapes are the three revisions of one struct, recovered from
+ * this repository's own history:
+ *
+ *   8 words   `e5ab247~1`  ... uint16 taxBps; uint256 positionId;
+ *   9 words   `e5ab247`    ... uint16 buyTaxBps; uint16 sellTaxBps; uint256 positionId;
+ *  10 words   `87138d9`    ... uint256 positionId; int24 tickBond;   (HEAD)
+ *
+ * 🔴 GIT IS THE WEAKER SOURCE AND IS NOT THE ONE RELIED ON WHERE A STRONGER ONE
+ * EXISTS. Both layouts that have live launches were decoded against a REAL
+ * launch on chain before being written here:
+ *
+ *   10 words, `0xa36c443a` token `0xA4824D19` - words 3/4/5 all hold code
+ *   (45, 5,175 and 45 bytes: two EIP-1167 clones and the hook), the hook's low
+ *   bits are `0x2044`, which is the mined permission set; words 6 and 7 are 300
+ *   and 300, inside `MAX_TAX_BPS` 1000; word 8 is 181, a plausible position id;
+ *   word 9 is 376,400 against a `tickStart` of 405,400 - BOTH exact multiples of
+ *   the 200 tick spacing, 29,000 ticks apart, which is the bond milestone the
+ *   census measured independently.
+ *
+ *   9 words, `0x7A17Ab01` token JOAN - buy 100 bps, sell 300 bps, position 180,
+ *   hook low bits `0x2044`. The buy/sell pair matches what `pads.json` recorded
+ *   for JOAN from a different run on a different day.
+ *
+ * 🔴 THE 8-WORD SHAPE HAS NEVER BEEN DECODED AGAINST A LAUNCH AND CANNOT BE.
+ * `0x056B278e` has `tokenCount() == 0`, so there is no live instance anywhere on
+ * this chain and its layout rests on git alone. It is marked `witnessed: false`
+ * and {shape} says so in the row it returns, so a consumer can tell a layout
+ * somebody checked from a layout somebody read. n = 0 is disclosed, not hidden
+ * behind a table that looks equally confident on every row.
+ */
+const SHAPE_FIELDS = [
   "lockerWord",
   "positionIdWord",
   "tokenIsToken0Word",
@@ -58,33 +210,148 @@ const REQUIRED = [
   "splitterWord",
   "buyTaxWord",
   "sellTaxWord",
-  "hasRewardMode",
-  "hasSyncDeposit",
-  "owedSel",
-  "owedIsNative18",
-  "distributeSel",
-  "quoteSideFromLocker",
-  "creatorSource",
-  "parkedSel",
-  "parkedIsQuote6",
-  "hasSplitterStage",
+  "tickBondWord",
+  // 🔴 A PROPERTY OF THE REVISION, WHICH IS WHY IT IS HERE AND NOT ON THE LINE.
+  // The bond latch arrived WITH the tenth word: the ten-word Portal deploys
+  // hooks that answer `bonded()`/`bondBound()`, and the nine-word Portal's hook
+  // does not declare either. Measured, both directions - `0x586824bF…` (JOAN's
+  // hook, nine-word pad) REVERTS on both while answering `buyTaxBps()` with 100,
+  // and the ten-word pad's hooks answer `bondBound: true, bonded: false`. A
+  // field on the LINE would have to be true or false for all three revisions at
+  // once, and asking a hook that predates the feature turns "this hook has no
+  // milestone" into "this launch has not bonded" - different facts.
   "hasHookBond",
-  "perHolderGasLine",
-  "fallbackFeeSel",
+  "witnessed",
+  "source",
 ];
 
+const SHAPES = {
+  v3: {
+    // struct Launch { creator, name?, ..., bonded, pool, processor, tracker, locker, positionId }
+    10: {
+      lockerWord: 8,
+      positionIdWord: 9,
+      tokenIsToken0Word: null,
+      bondedWord: 4,
+      poolWord: 5,
+      processorWord: 6,
+      trackerWord: 7,
+      hookWord: null,
+      splitterWord: null,
+      buyTaxWord: null,
+      sellTaxWord: null,
+      tickBondWord: null,
+      // No hook on this line at all, so there is nothing to ask.
+      hasHookBond: false,
+      witnessed: true,
+      source: "HEAD ArgusPortal; live on 0x0F1C7Cb2 and 0xBed9880A",
+    },
+  },
+  v4: {
+    // struct Launch { creator, tickStart, tokenIsToken0, locker, positionId }
+    5: {
+      lockerWord: 3,
+      positionIdWord: 4,
+      tokenIsToken0Word: 2,
+      bondedWord: null,
+      poolWord: null,
+      processorWord: null,
+      // 🔴 NOT IN THE STRUCT AT ALL, and that is a fact about the contract rather
+      // than an omission here: `ArgusV4RewardTracker` is cloned by the TOKEN
+      // during its own `initialize`, so the Portal never learns the address.
+      trackerWord: null,
+      hookWord: null,
+      splitterWord: null,
+      buyTaxWord: null,
+      sellTaxWord: null,
+      tickBondWord: null,
+      // The HOOKLESS v4 line - there is no hook by definition.
+      hasHookBond: false,
+      // 🔴 n = 0. `ArgusV4Portal` has NEVER BEEN DEPLOYED - the census walked the
+      // deployer and scanned the chain and found no pad on this line. The layout
+      // is HEAD's compiled ABI, which the pinning test checks by name, but no pad
+      // has ever answered at this width.
+      witnessed: false,
+      source: "HEAD ArgusV4Portal ABI; population zero, never deployed",
+    },
+  },
+  v4hooked: {
+    // ... uint16 taxBps; uint256 positionId;   -- one tax leg, both sides
+    8: {
+      lockerWord: 3,
+      positionIdWord: 7,
+      tokenIsToken0Word: 2,
+      bondedWord: null,
+      poolWord: null,
+      processorWord: null,
+      trackerWord: null,
+      hookWord: 4,
+      splitterWord: 5,
+      // ONE leg, charged on both sides. Reported as BOTH, because "the buy tax is
+      // 300 and the sell tax is unknown" is false: the contract charges one rate
+      // on both directions and that is what this pad would do.
+      buyTaxWord: 6,
+      sellTaxWord: 6,
+      tickBondWord: null,
+      // Predates the milestone by two revisions. n = 0 on chain, so unlike the
+      // nine-word row below this one has never been asked - it is inferred from
+      // the revision order and is marked `witnessed: false` like the rest of it.
+      hasHookBond: false,
+      witnessed: false,
+      source: "git e5ab247~1; 0x056B278e answers at this width with tokenCount 0",
+    },
+    // ... uint16 buyTaxBps; uint16 sellTaxBps; uint256 positionId;
+    9: {
+      lockerWord: 3,
+      positionIdWord: 8,
+      tokenIsToken0Word: 2,
+      bondedWord: null,
+      poolWord: null,
+      processorWord: null,
+      trackerWord: null,
+      hookWord: 4,
+      splitterWord: 5,
+      buyTaxWord: 6,
+      sellTaxWord: 7,
+      tickBondWord: null,
+      // MEASURED on the hook behind JOAN, `0x586824bF…`: `bonded()` and
+      // `bondBound()` both REVERT while `buyTaxBps()` answers 100, so the revert
+      // is the contract's shape and not a dead endpoint.
+      hasHookBond: false,
+      witnessed: true,
+      source: "git e5ab247; decoded against JOAN on 0x7A17Ab01",
+    },
+    // ... uint256 positionId; int24 tickBond;
+    10: {
+      lockerWord: 3,
+      positionIdWord: 8,
+      tokenIsToken0Word: 2,
+      bondedWord: null,
+      poolWord: null,
+      processorWord: null,
+      trackerWord: null,
+      hookWord: 4,
+      splitterWord: 5,
+      buyTaxWord: 6,
+      sellTaxWord: 7,
+      // The bond milestone tick. Read because it is the difference between this
+      // shape and the nine-word one, and a shape that ignored its own last word
+      // would be indistinguishable from the shape below it.
+      tickBondWord: 9,
+      // 🔴 THE PORTAL RECORDS THE MILESTONE'S PRICE AND THE HOOK RECORDS WHETHER
+      // IT WAS REACHED, because the hook is the only contract here that runs on
+      // a trade. So `tickBond` at word 9 is NOT an answer to "has it bonded" and
+      // `bondedWord` stays null; `readHookBond` asks the hook. Measured on
+      // `0xa36c443A…`: CURVE and ARK both answer `bondBound: true, bonded: false`.
+      hasHookBond: true,
+      witnessed: true,
+      source: "HEAD ArgusV4HookedPortal ABI; decoded against 0xa36c443a token 0xA4824D19",
+    },
+  },
+};
+
 /**
- * The four lines.
- *
- * 🔴 TWO OF THEM ARE THE SAME CONTRACT NAME. `v4hooked` and `v4bond` are both
- * `ArgusV4HookedPortal`, deployed hours apart, and only ONE of them has a source
- * in this tree - the ten-word one. That is why the last row's offsets are pinned
- * to the compiled artifact in the usual way and the `v4hooked` row's are pinned
- * to a CHAIN MEASUREMENT instead, recorded on the row and asserted as literals
- * by the suite. The distinction is written down rather than smoothed over,
- * because "checked against the ABI" and "checked against the chain once" are
- * different strengths of evidence and a reader is entitled to know which one is
- * holding a given number up.
+ * The three lines.
  *
  * 🔴 THE WORD OFFSETS ARE THE STRUCT'S, AND THE STRUCT IS THE COMPILED
  * ARTIFACT'S, NOT THIS COMMENT'S. `keeper.test.mjs` reads
@@ -107,19 +374,22 @@ const ROWS = [
   {
     kind: "v3",
     what: "ArgusPortal - Uniswap v3 pool, per-launch ArgusFeeLocker, ArgusDividendTracker",
-    // struct Launch { creator, name?, ... , bonded, pool, processor, tracker, locker, positionId }
-    launchWords: 10,
-    lockerWord: 8,
-    positionIdWord: 9,
-    tokenIsToken0Word: null,
-    bondedWord: 4,
-    poolWord: 5,
-    processorWord: 6,
-    trackerWord: 7,
-    hookWord: null,
-    splitterWord: null,
-    buyTaxWord: null,
-    sellTaxWord: null,
+    shapes: SHAPES.v3,
+    // `ArgusPortal` declares no such constant - measured on the artifact.
+    declaresStructWidth: false,
+    abiPinnedWidth: 10,
+    // The v3 struct has no tax and no hook. What it does have is a `bool
+    // bonded`, and a bool is the cheapest impossible-value check there is: a
+    // ten-word HOOKED struct read at these offsets puts the HOOK ADDRESS in
+    // word 4, which is not 0 or 1. That is the direction the width collision
+    // made reachable, and it is the one this row closes.
+    bounds: {
+      maxTaxBps: null,
+      hookFlagMask: null,
+      hookFlagsRequired: null,
+      boolWords: true,
+      lockerMustExist: true,
+    },
     // The v3 pad's struct names the tracker, so the token is only the fallback
     // for a launch made before the pad recorded it; they are read separately and
     // disagreement is reported. See `readTokenParts`, which selects its branch
@@ -137,32 +407,26 @@ const ROWS = [
     parkedSel: SEL.claimableNative18,
     parkedIsQuote6: false,
     hasSplitterStage: false,
-    // This line's bond flag IS in the struct, at word 4, so there is no hook to
-    // ask - and there is no hook on this line at all.
-    hasHookBond: false,
     perHolderGasLine: "v3",
     fallbackFeeSel: null,
   },
   {
     kind: "v4",
     what: "ArgusV4Portal - Uniswap v4 hookless, ArgusV4FeeLocker, no transfer tax",
-    // struct Launch { creator, tickStart, tokenIsToken0, locker, positionId }
-    launchWords: 5,
-    lockerWord: 3,
-    positionIdWord: 4,
-    tokenIsToken0Word: 2,
-    bondedWord: null,
-    poolWord: null,
-    processorWord: null,
-    // 🔴 NOT IN THE STRUCT AT ALL, and that is a fact about the contract rather
-    // than an omission here: `ArgusV4RewardTracker` is cloned by the TOKEN
-    // during its own `initialize`, so the Portal never learns the address and
-    // has no field for it. The tracker is read from the token.
-    trackerWord: null,
-    hookWord: null,
-    splitterWord: null,
-    buyTaxWord: null,
-    sellTaxWord: null,
+    shapes: SHAPES.v4,
+    // `ArgusV4Portal` declares no such constant - measured on the artifact.
+    declaresStructWidth: false,
+    abiPinnedWidth: 5,
+    // Five words, `tokenIsToken0` at 2, no tax, no hook. n = 0 on chain: this
+    // line has never been deployed, so these bounds have never fired against a
+    // real launch and are here for the same reason the shape is.
+    bounds: {
+      maxTaxBps: null,
+      hookFlagMask: null,
+      hookFlagsRequired: null,
+      boolWords: true,
+      lockerMustExist: true,
+    },
     hasRewardMode: true,
     hasSyncDeposit: true,
     owedSel: SEL.withdrawableOf,
@@ -173,46 +437,54 @@ const ROWS = [
     parkedSel: SEL.claimableNative18,
     parkedIsQuote6: false,
     hasSplitterStage: false,
-    // No hook on this line by definition - it is the HOOKLESS v4 Portal - so
-    // there is no milestone and nothing to ask.
-    hasHookBond: false,
     perHolderGasLine: "v4",
     fallbackFeeSel: null,
   },
   {
     kind: "v4hooked",
-    what: "ArgusV4HookedPortal (NINE-word, pre-bond) - Uniswap v4 behind ArgusV4TaxHook, ArgusV4HookedLocker + ArgusV4HookedSplitter",
-    // struct Launch {
-    //   creator, tickStart, tokenIsToken0, locker, hook, splitter,
-    //   buyTaxBps, sellTaxBps, positionId
-    // }
+    what: "ArgusV4HookedPortal - Uniswap v4 behind ArgusV4TaxHook, ArgusV4HookedLocker + ArgusV4HookedSplitter",
+    // THREE deployed widths, 8/9/10. See {SHAPES} for the measurement that
+    // established them and for which of the three has ever been decoded against
+    // a live launch.
+    shapes: SHAPES.v4hooked,
+    // `ArgusV4HookedPortal` declares it. The two older revisions revert, and
+    // `padShape` reads that as "no declaration" rather than as a failure.
+    declaresStructWidth: true,
+    // 🔴 THE TWO NUMBERS THAT MAKE A MISROUTED DECODE FAIL, AND WHERE EACH IS
+    // FROM. Neither is a width and neither can be satisfied by a struct that
+    // belongs to another line.
     //
-    // 🔴 THE ONE ROW IN THIS TABLE WITH NO SOURCE BEHIND IT, AND IT SAYS SO.
-    // `src/ArgusV4HookedPortal.sol` is now the TEN-word Portal, so the artifact
-    // this row used to be pinned against describes the row BELOW instead. The
-    // nine-word shape is not gone from the chain, though: `0x7A17Ab01…` is live
-    // and carries `JOAN`. So these offsets are pinned to a MEASUREMENT and the
-    // measurement is written down - `launches(address(0))` on that pad returns
-    // 576 hex characters, nine words, and `LAUNCH_STRUCT_WORDS()` reverts on it
-    // (measured 2026-09-07, same for the superseded `0xfA6d6aB9…`). The suite
-    // asserts these as literals and lists this kind as deliberately unpinnable
-    // rather than quietly dropping it from the pin loop.
+    //   maxTaxBps 1000       `ArgusV4HookedPortal.MAX_TAX_BPS`, a public
+    //                        constant. Every launch on this line was checked
+    //                        against it AT LAUNCH, on chain, so a tax leg above
+    //                        it is not a large tax - it is a word that is not a
+    //                        tax. A v3 struct read here puts the `processor`
+    //                        ADDRESS in the buy-tax word: 7.66e47.
+    //   hookFlagsRequired    `ArgusV4HookFlags.REQUIRED` under `ALL_MASK`. The
+    //     0x2044 / 0x3fff    hook's own constructor asserts its address carries
+    //                        these bits, and a launch exists only if that
+    //                        constructor ran - so on this line the hook field
+    //                        is the strongest invariant on chain. A v3 struct
+    //                        read here puts `bonded` (0x…01) in the hook word.
     //
-    // A SECOND, CHEAPER FIX EXISTS AND IS THE CONTRACTS SIDE'S CALL: keep the
-    // nine-word Portal in the tree as a frozen source (a `legacy/` copy that
-    // compiles), and this row goes back to being ABI-pinned like every other.
-    launchWords: 9,
-    lockerWord: 3,
-    positionIdWord: 8,
-    tokenIsToken0Word: 2,
-    bondedWord: null,
-    poolWord: null,
-    processorWord: null,
-    trackerWord: null,
-    hookWord: 4,
-    splitterWord: 5,
-    buyTaxWord: 6,
-    sellTaxWord: 7,
+    // MEASURED at block 19,872,265: all 19 hooked launches carry hook bits
+    // 0x2044 and every tax leg is <= 1000, and the misrouted v3 read fails both
+    // - so the bound accepts every real launch and refuses the wrong decode.
+    // `readPadLaunches` prefers the pad's OWN `MAX_TAX_BPS()` when it answers,
+    // and this number is the floor under a pad that does not.
+    bounds: {
+      maxTaxBps: 1_000,
+      hookFlagMask: 0x3fff,
+      hookFlagsRequired: 0x2044,
+      boolWords: true,
+      lockerMustExist: true,
+    },
+    // 🔴 TEN, NOT NINE, AND IT IS A STATEMENT ABOUT THIS TREE ONLY. HEAD's
+    // `Launch` gained `int24 tickBond` in 87138d9. The live pad carrying 17 of
+    // the chain's 20 launches also returns ten - but that is a coincidence of
+    // timing, not a rule, and `readLaunch` still probes every pad rather than
+    // assuming this number applies to any of them.
+    abiPinnedWidth: 10,
     // SAME TOKEN AND SAME TRACKER AS THE HOOKLESS LINE, verified against the
     // compiled ABIs rather than assumed: this Portal's `tokenImpl` is an
     // `ArgusV4LaunchToken` (its constructor pins `quoteAsset()` on it) and that
@@ -246,13 +518,6 @@ const ROWS = [
     // the first stage would report a healthy harvest and leave the money one hop
     // short of everybody it is owed to.
     hasSplitterStage: true,
-    // 🔴 THE HOOK ON THIS LINE HAS NO MILESTONE, MEASURED RATHER THAN INFERRED
-    // FROM THE COMMIT THAT ADDED ONE. The hook behind `JOAN` on `0x7A17Ab01…` is
-    // `0x586824bF…`, and it REVERTS on both `bonded()` and `bondBound()` while
-    // answering `buyTaxBps()` with 100 - so the revert is the contract's shape
-    // and not a dead RPC. Asking it anyway would turn "this hook predates the
-    // feature" into "this launch has not bonded", which are different facts.
-    hasHookBond: false,
     perHolderGasLine: "v4",
     // 🔴 NEITHER `argusFeeBps()` NOR `arkFeeBps()`, which is why both live
     // hooked pads print `unknown feeBps=null` in the report today. It publishes
@@ -261,79 +526,6 @@ const ROWS = [
     // SPLITTER's and not a locker's. `padBranding` falls back to this so the
     // only v4 pads on the chain are named rather than labelled unknown. It is
     // a REPORT LABEL and nothing decides on it.
-    fallbackFeeSel: SEL.treasuryBps,
-  },
-  {
-    kind: "v4bond",
-    what: "ArgusV4HookedPortal (TEN-word, bond milestone) - the hooked line plus tickBond, latched in the hook",
-    // struct Launch {
-    //   creator, tickStart, tokenIsToken0, locker, hook, splitter,
-    //   buyTaxBps, sellTaxBps, positionId, tickBond
-    // }
-    // Read off `src/ArgusV4HookedPortal.sol:433-449` and pinned, offset by
-    // offset and by NAME, against `out/ArgusV4HookedPortal.sol/…json`.
-    //
-    // 🔴 THE DANGEROUS RELATIVE IS NOT THE ROW ABOVE, IT IS THE ROW AT THE TOP.
-    // `tickBond` is APPENDED, so words 0..8 mean exactly what they mean on
-    // `v4hooked` and the nine-word decoder does not shift - it is REFUSED by
-    // `readLaunch`'s width guard, loudly, which is the guard working. The v3
-    // struct is the one that also returns TEN words, and it means something
-    // different at every offset: `locker` at 8 where this has `positionId`, a
-    // `bool bonded` at 4 where this has an address. Two decoders, either
-    // succeeding against the other's bytes, returning plausible garbage. Nothing
-    // in the RETURN separates them, which is the whole reason
-    // `LAUNCH_STRUCT_WORDS()` exists and why `padKind` asks it. (In practice
-    // `poolManager()` separates v3 from either hooked line one probe earlier,
-    // and that is a second lock rather than a reason to skip the first.)
-    launchWords: 10,
-    lockerWord: 3,
-    positionIdWord: 8,
-    tokenIsToken0Word: 2,
-    // 🔴 NOT WORD 9, AND WORD 9 IS THE TRAP THAT MAKES IT WORTH A PARAGRAPH.
-    // Word 9 is `tickBond`, the milestone's PRICE - an `int24`, measured at
-    // 376,400 on `CURVE` and negative on any launch whose pair is reversed.
-    // `bondedWord` is an index into `launches` that `readLaunch` decodes as
-    // `=== 1n`, so pointing it at word 9 would report every token as "not
-    // bonded" while looking like a real read - and on a reversed pair the two's
-    // complement makes it an enormous positive word, which is not 1 either.
-    // Whether the price ever REACHED the milestone is latched by the hook, and
-    // `hasHookBond` below is how it is asked. See `readHookBond`.
-    bondedWord: null,
-    poolWord: null,
-    processorWord: null,
-    trackerWord: null,
-    hookWord: 4,
-    splitterWord: 5,
-    buyTaxWord: 6,
-    sellTaxWord: 7,
-    // SAME PARTS AS THE NINE-WORD HOOKED LINE, and checked rather than inherited
-    // from the row above: this Portal's `tokenImpl` is an `ArgusV4LaunchToken`,
-    // which clones an `ArgusV4RewardTracker`; its `lockerImpl` is an
-    // `ArgusV4HookedLocker`, which has no `creator()`; its `splitterImpl` is an
-    // `ArgusV4HookedSplitter`, which parks in 6dp quote and holds the creator.
-    // Every field below is therefore the hooked line's, written out in full so
-    // the agreement is a statement somebody made and not a default somebody
-    // inherited - which is the rule the whole table is built on.
-    hasRewardMode: true,
-    hasSyncDeposit: true,
-    owedSel: SEL.withdrawableOf,
-    owedIsNative18: false,
-    distributeSel: SEL.distribute,
-    quoteSideFromLocker: true,
-    creatorSource: "splitter",
-    parkedSel: SEL.claimableQuote6,
-    parkedIsQuote6: true,
-    hasSplitterStage: true,
-    // 🔴 THE ONE FIELD THAT IS GENUINELY NEW ON THIS LINE. The Portal records
-    // the milestone as a tick and the HOOK records whether it was ever reached,
-    // because the hook is the only contract in the system that runs on a trade.
-    // So this cannot be a word offset, and a keeper that tried to make it one
-    // would be reading a price where it wanted a flag.
-    hasHookBond: true,
-    perHolderGasLine: "v4",
-    // Same as the nine-word Portal: it publishes neither brand getter, and
-    // `treasuryBps()` is the label `padBranding` falls back to. Measured on
-    // `0xa36c443A…`: `treasuryBps()` answers 1000.
     fallbackFeeSel: SEL.treasuryBps,
   },
 ];
@@ -359,6 +551,57 @@ export const LINES = Object.freeze(
           );
         }
       }
+      // The shapes get the SAME treatment as the lines, and for the same
+      // reason: a shape missing `tickBondWord` reads as `undefined`, and
+      // `undefined !== null` is true, so `readLaunch` would index word
+      // `undefined` and hand `BigInt("0x")` a slice that throws. A shape that
+      // carries a field no other shape has is the silent-default defect wearing
+      // the new table's clothes.
+      const widths = Object.keys(r.shapes);
+      if (widths.length === 0) {
+        throw new Error(`tools/keeper/lib/lines.mjs: line "${r.kind}" declares no shapes at all.`);
+      }
+      for (const wds of widths) {
+        const sh = r.shapes[wds];
+        for (const f of SHAPE_FIELDS) {
+          if (!Object.hasOwn(sh, f)) {
+            throw new Error(
+              `tools/keeper/lib/lines.mjs: ${r.kind} shape ${wds} is missing "${f}". ` +
+                `Every shape must answer every question; a missing offset reads as undefined ` +
+                `and undefined is not null, so the guard that skips a null field would not skip it.`
+            );
+          }
+        }
+        for (const f of Object.keys(sh)) {
+          if (!SHAPE_FIELDS.includes(f)) {
+            throw new Error(
+              `tools/keeper/lib/lines.mjs: ${r.kind} shape ${wds} carries "${f}", which is not in ` +
+                `SHAPE_FIELDS. A field only one shape has is a field the others silently default.`
+            );
+          }
+        }
+        // An offset cannot point past the end of the struct it describes. This
+        // is the cheapest check that would have caught the nine-word table being
+        // handed a ten-word return, in the direction that matters.
+        const n = Number(wds);
+        for (const f of SHAPE_FIELDS) {
+          const at = sh[f];
+          if (typeof at === "number" && at >= n) {
+            throw new Error(
+              `tools/keeper/lib/lines.mjs: ${r.kind} shape ${wds} puts ${f} at word ${at}, ` +
+                `which is past the end of a ${n}-word struct.`
+            );
+          }
+        }
+        Object.freeze(sh);
+      }
+      if (!Object.hasOwn(r.shapes, String(r.abiPinnedWidth))) {
+        throw new Error(
+          `tools/keeper/lib/lines.mjs: ${r.kind} pins its compiled ABI at ${r.abiPinnedWidth} ` +
+            `words and has no shape for that width. The tree cannot decode its own Portal.`
+        );
+      }
+      Object.freeze(r.shapes);
       return [r.kind, Object.freeze(r)];
     })
   )
@@ -386,4 +629,30 @@ export function line(kind) {
     );
   }
   return l;
+}
+
+/** Every width this keeper can decode for `kind`, ascending. For messages. */
+export function knownWidths(kind) {
+  return Object.keys(line(kind).shapes).map(Number).sort((a, b) => a - b);
+}
+
+/**
+ * The struct layout for a pad of `kind` whose `launches()` returns `words`
+ * words, or NULL.
+ *
+ * 🔴 NULL IS A REFUSAL AND EVERY CALLER MUST TREAT IT AS ONE. It does not throw,
+ * because unlike an unknown KIND - which is a bug in this keeper's own routing -
+ * an unknown WIDTH is a thing the CHAIN can hand you at any time: it is what a
+ * Portal redeploy with one more struct field looks like from out here. That is
+ * an operator-facing fact about one pad, not a crash, so it becomes a per-pad
+ * refusal with the width in it and the other pads keep running.
+ *
+ * What it must never do is fall back to `abiPinnedWidth`. That is exactly the
+ * defect this table was built to remove, one level up: decoding an unknown
+ * layout at a known layout's offsets returns numbers rather than an error, and
+ * on this line word 8 of a ten-word struct read as a nine-word struct's
+ * `positionId` is a DIFFERENT position that exists and belongs to someone else.
+ */
+export function shape(kind, words) {
+  return line(kind).shapes[String(words)] ?? null;
 }

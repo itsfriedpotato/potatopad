@@ -100,3 +100,9 @@ tools/keeper/lib/*.mutbak
 # and a MUTATED source. That happened once on this branch.
 *.mutbak
 forkrun.txt
+
+# Raw per-run JSON from tools/arc-pad-census. These are MEASUREMENTS OF A MOVING
+# CHAIN at a stated head, not build artifacts: re-running the tools produces
+# different numbers because the chain advanced, so committing them would freeze a
+# timestamp that the report already records in prose. The tools regenerate them.
+tools/arc-pad-census/.out/

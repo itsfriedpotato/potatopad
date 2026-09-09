@@ -80,15 +80,20 @@ const ARK = path.resolve(HERE, "../..");
 //
 // ---------------------------------------------------------------- manifests --
 //
-// FIVE manifests, three shapes, one assertion. They are listed rather than
-// discovered on purpose: a glob that silently stops matching a manifest is the
-// same defect one level up, and this file exists because of that class.
+// SIX manifests, four shapes, one assertion. They are listed rather than
+// discovered on purpose: a glob that silently stops matching a manifest is
+// the same defect one level up, and this file exists because of that class.
 //
-// 🔴 THE WORD "FIVE" IS THE THIRD CORRECTION OF THIS SENTENCE AND THE MAKEFILE
+// 🔴 THE WORD "SIX" IS THE FOURTH CORRECTION OF THIS SENTENCE AND THE MAKEFILE
 // ALREADY WARNS ABOUT THE CLASS. It said "Three" against a list of four, which
-// the audit found; it is five now that the blob-extraction manifest is here.
-// The count is also PRINTED by the banner at the bottom from `MANIFESTS.length`,
-// so a reader who does not trust this sentence does not have to.
+// the audit found; arc-chain made it five when the blob-extraction manifest
+// arrived; it is six because THIS MERGE brought that entry together with the
+// keeper's, which this branch had added independently. Both sides added one
+// manifest to the same list, so each side's own count was right on its own
+// branch and wrong the moment they met - which is exactly the shape the
+// sentence keeps failing at, and why the count is also PRINTED by the banner
+// at the bottom from `MANIFESTS.length`, so a reader who does not trust this
+// sentence does not have to.
 //
 //   - `tools/hooked-line/mutants.json` is JSON. Each mutant carries
 //     `edits: [[file, from, to], ...]`, so the target is per EDIT.
@@ -97,6 +102,18 @@ const ARK = path.resolve(HERE, "../..");
 //     the module's own `SRC` constant, the same for every entry.
 //   - `tools/v4-portal/mutate-hooked-devbuy.mjs` has the same shape but names
 //     its target per entry, as `src: LIB` or `src: HOOK`.
+//   - `tools/keeper/prove-guards.mjs` is a script whose entries name their
+//     target as `file: F.discover`, where `F` is a map of `path.join` calls
+//     rather than string literals - so `readMjsManifest`, which evaluates in a
+//     context holding only top-level string constants, throws on it and it
+//     needs `readKeeperManifest`.
+//
+// 🔴 "four shapes" IS ALSO A CORRECTION, AND OF THIS BRANCH RATHER THAN OF
+// arc-chain. The keeper entry arrived here with its own reader and the bullet
+// list was not extended, so the sentence said three against a list of four for
+// as long as the manifest count said five against a list of six. Same defect,
+// same paragraph, different side of the merge - named here so the merge is not
+// credited with catching only the half that was not its own.
 const MANIFESTS = [
   { file: "tools/hooked-line/mutants.json", read: readJsonManifest },
   { file: "tools/v4-portal/mutate.mjs", read: readMjsManifest },
@@ -117,6 +134,27 @@ const MANIFESTS = [
   // function call throws instead of being half-read, so that file would throw
   // here by design. Its anchors are checked by its own harness.
   { file: "tools/v4-hooked-deploy/mutants.json", read: readJsonManifest },
+  // 🔴 THE KEEPER'S OWN MANIFEST, ADDED 2026-09-08, AND IT WAS OUTSIDE THIS
+  // CHECK ON THE RUN THAT BROKE IT. `tools/keeper/prove-guards.mjs` carries 51
+  // mutants; a change to `discover.mjs` rotted `M5`'s anchor to zero
+  // occurrences and duplicated `M28`'s to two, and `make anchors` printed
+  // nothing about either - on the component the Makefile's own comment calls
+  // "the ONE component in this program where the test-double defect class
+  // actually happened".
+  //
+  // WHAT THE GAP WAS AND WHAT IT WAS NOT: `prove-guards.mjs` DOES check this
+  // itself (`if (n !== 1) throw "MUTANT NOT APPLIED"`, caught and printed as
+  // `ANCHOR LOST`), and `make keeper` is inside `make verify`, so a rotted
+  // anchor was never invisible - it cost 51 suite runs to learn instead of
+  // milliseconds, and it landed after the census and the whole test suite
+  // rather than first. That is a COST gap, not a coverage gap, and it is the
+  // same distinction the deploy-script entry above draws.
+  //
+  // Its shape is the fourth one in the list above: `file: F.discover`, where
+  // `F` is a map of `path.join` calls rather than string literals, so it needs
+  // its own reader. (It said "the third one" when it was written, because the
+  // bullet list it counts against did not yet have a row for it.)
+  { file: "tools/keeper/prove-guards.mjs", read: readKeeperManifest },
   // 🔴 THE HOOK-BLOB EXTRACTION's manifest. AUDIT F-2: it was absent from this
   // list while `prove-blob-mutants.mjs` was in no make target either, so seven
   // (now twelve) anchors aimed at `src/ArgusV4HookedPortal.sol` sat outside
@@ -188,6 +226,43 @@ function readMjsManifest(abs) {
     if (!src) throw new Error(`${abs}: mutant ${m.id} names no src and the module has no SRC`);
     if (m.from) out.push({ id: m.id, slot: "from", src, anchor: m.from });
     if (m.from2) out.push({ id: m.id, slot: "from2", src, anchor: m.from2 });
+  }
+  return out;
+}
+
+/// The keeper's manifest: `const MUTANTS = [...]` with `file: F.<key>`.
+///
+/// 🔴 `F` IS READ, NOT GUESSED. Its entries are `path.join(HERE, "lib", "x.mjs")`
+/// calls, so the map is rebuilt here from the literal segments and every key is
+/// resolved to a repo-relative path. A `file:` naming a key `F` does not have
+/// throws rather than defaulting - the same rule the other readers follow, for
+/// the same reason: a half-read manifest is a check that silently shrinks.
+function readKeeperManifest(abs) {
+  const text = readFileSync(abs, "utf8");
+
+  const fHead = text.indexOf("const F = {");
+  if (fHead < 0) throw new Error(`${abs}: no 'const F = {' to read`);
+  const fClose = text.indexOf("\n};", fHead);
+  if (fClose < 0) throw new Error(`${abs}: the F map has no '\\n};' terminator`);
+  const F = Object.create(null);
+  for (const m of text.slice(fHead, fClose).matchAll(/(\w+):\s*path\.join\(HERE,\s*([^)]*)\)/g)) {
+    const segs = [...m[2].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+    F[m[1]] = ["tools", "keeper", ...segs].join("/");
+  }
+  if (Object.keys(F).length === 0) throw new Error(`${abs}: the F map read as empty`);
+
+  const head = text.indexOf("const MUTANTS = [");
+  if (head < 0) throw new Error(`${abs}: no 'const MUTANTS = [' to read`);
+  const open = text.indexOf("[", head);
+  const close = text.indexOf("\n];", open);
+  if (close < 0) throw new Error(`${abs}: the MUTANTS array has no '\\n];' terminator`);
+
+  const mutants = runInContext(`(${text.slice(open, close + 2)})`, createContext({F}), {timeout: 5000});
+  const out = [];
+  for (const m of mutants) {
+    if (!m.file) throw new Error(`${abs}: mutant ${m.id} names no file`);
+    if (m.from) out.push({id: m.id, slot: "from", src: m.file, anchor: m.from});
+    if (m.from2) out.push({id: m.id, slot: "from2", src: m.file, anchor: m.from2});
   }
   return out;
 }

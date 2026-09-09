@@ -17,23 +17,7 @@
  * times, so a prover that leaves the tree damaged fails loudly instead of
  * poisoning the next thing anybody runs.
  *
- * 🔴 DO NOT RUN ANYTHING ELSE AGAINST THIS TREE WHILE THIS IS RUNNING - AND
- * `git add` COUNTS AS SOMETHING ELSE.
- *
- * This file edits sources IN PLACE and restores them a few seconds later. A
- * `git add` issued inside that window stages whatever is on disk at that
- * instant, which is by construction a mutant: a plausible-looking line the suite
- * exists to reject. It has happened once, on 2026-09-07 - `c5e01f6` committed
- * `holders.mjs` carrying M31, the v3 selector on a v4 tracker, which is the
- * silent one that reports "no holder is owed anything" with exit 0. The restore
- * worked; the WORKING TREE was correct within seconds and only the commit was
- * wrong.
- *
- * `git status` looks entirely normal throughout, because the file is modified
- * and modified is exactly what it should be. In a shared worktree the two agents
- * involved need not be the same one, so "I am not running a prover" is not
- * enough - check for `*.mutbak` before staging, and compare a commit against a
- * known-good copy afterwards rather than trusting that it went in clean.
+ * 🔴 DO NOT RUN ANYTHING ELSE AGAINST THIS TREE WHILE THIS IS RUNNING.
  */
 
 import {execFileSync} from "node:child_process";
@@ -168,8 +152,20 @@ const MUTANTS = [
   {
     id: "M5-launch-word-count-unchecked",
     file: F.discover,
-    from: "  if (words !== LAUNCH_WORDS[kind]) {",
-    to: "  if (false) {",
+    // RE-ANCHORED when the width moved from the line to the pad. The guard is
+    // the same guard - "is this a width I have a layout for" - but it now asks
+    // the shape table instead of a single number, so the old anchor
+    // (`if (words !== LAUNCH_WORDS[kind])`) no longer occurs. It was killed
+    // silently by that edit and nothing said so, because `make anchors` does not
+    // read this file's manifest. See the report.
+    // 🔴 EXTENDED DOWNWARD A SECOND TIME. `padShape` used to read `w.words`,
+    // which made these two sites textually distinct; resolving the width from
+    // two sources made both read `shape(kind, words)`. The first line of each
+    // refusal - `token` here, `ok/words/widthSource` there - is what separates
+    // them, and `apply` refuses an anchor that matches other than once, so the
+    // collision failed loudly instead of mutating whichever came first.
+    from: "  const S = shape(kind, words);\n  if (!S) {\n    return {\n      token,\n      ok: false,",
+    to: "  const S = shape(kind, words) ?? line(kind).shapes[String(line(kind).abiPinnedWidth)];\n  if (false) {\n    return {\n      token,\n      ok: false,",
     kills: "refuses a launch struct whose word count does not match the line",
     control: "reads the v3 locker from word 8 and the v4 locker from word 3",
     note: "a v3 struct read at the v4 offset yields tokenIsToken0 as an address",
@@ -401,15 +397,13 @@ const MUTANTS = [
   {
     id: "M28-hooked-struct-offsets-drift",
     file: F.lines,
-    // 🔴 THE WIDTH IS PART OF THE ANCHOR NOW, AND IT HAS TO BE.
-    // `positionIdWord: 8` alone matched once while there was one hooked line and
-    // matches TWICE now that there are two: the nine-word Portal and the
-    // ten-word bonded one put `positionId` at the SAME offset, which is exactly
-    // why they cannot be told apart by their contents. `apply` refuses an anchor
-    // that matches other than once, so this failed loudly rather than mutating
-    // whichever row came first.
-    from: "    launchWords: 9,\n    lockerWord: 3,\n    positionIdWord: 8,",
-    to: "    launchWords: 9,\n    lockerWord: 3,\n    positionIdWord: 4,",
+    // RE-ANCHORED into SHAPES. `positionIdWord: 8` now occurs TWICE - the
+    // nine-word and ten-word hooked shapes share it - and `String.replace` takes
+    // the first, so the bare offset is no longer a unique anchor. This carries
+    // the line above it to name the ten-word shape specifically, which is the
+    // one the live bond pad uses for 17 of the chain's 20 launches.
+    from: "      lockerWord: 3,\n      positionIdWord: 8,\n      tokenIsToken0Word: 2,\n      bondedWord: null,\n      poolWord: null,\n      processorWord: null,\n      trackerWord: null,\n      hookWord: 4,\n      splitterWord: 5,\n      buyTaxWord: 6,\n      sellTaxWord: 7,\n      // The bond milestone tick.",
+    to: "      lockerWord: 3,\n      positionIdWord: 4,\n      tokenIsToken0Word: 2,\n      bondedWord: null,\n      poolWord: null,\n      processorWord: null,\n      trackerWord: null,\n      hookWord: 4,\n      splitterWord: 5,\n      buyTaxWord: 6,\n      sellTaxWord: 7,\n      // The bond milestone tick.",
     kills: "pins every line's launch struct offsets to the compiled ABI, by name",
     control: "separates the two v4 lines, in both directions",
     note: "positionId read at the hookless offset returns the HOOK address as a position id",
@@ -560,38 +554,151 @@ const MUTANTS = [
     control: "parses the flags that decide whether anything is sent",
     note: "--send --rehearse is a sentence with two meanings and whoever typed it believes one of them",
   },
+
   // ---------------------------------------------------------------------
-  // M45-M47: THE FOURTH LINE, WHICH IS THE THIRD LINE PLUS ONE APPENDED WORD.
-  // `ArgusV4HookedPortal` was redeployed on 2026-09-07 with `tickBond` added at
-  // word 9, under the SAME CONTRACT NAME, so `splitterImpl()` answers on both
-  // and the two shapes are indistinguishable from their contents - a decoder for
-  // either succeeds against the other's bytes. The Portal publishes
-  // `LAUNCH_STRUCT_WORDS()` for that reason; these restore the states in which
-  // it is not asked, is asked and ignored, or is answered with a flag read out
-  // of a price.
+  // M45-M47: THE WIDTH IS PER PORTAL, NOT PER LINE. `lines.mjs` declared the
+  // hooked struct nine words wide; four hooked Portals are live at 8, 9, 9 and
+  // 10, so `readLaunch` refused all 17 launches on `0xa36c443a` - every launch
+  // on the pad carrying 17 of the chain's 20. The mutants below restore that,
+  // plus the two shapes the FIX could have taken and got wrong: a repair that
+  // refuses nothing, and a repair that trusts each token's own return.
   // ---------------------------------------------------------------------
   {
-    id: "M45-hooked-lines-not-separated",
+    id: "M45-pad-width-taken-from-the-line",
     file: F.discover,
-    from: "      if (lsw.ok && lsw.ret.length >= 66) {",
-    to: "      if (false) {",
-    kills: "separates the two HOOKED lines on the width the Portal declares, in both directions",
-    control: "refuses to call something a pad on one negative alone",
-    note: "the pre-fix state: one hooked verdict for two hooked lines, so readLaunch refuses every launch on the ten-word pad and the newest line cannot be cranked at all",
+    // The pre-fix behaviour exactly: ignore what the pad answered and decode at
+    // the width this tree's own Portal compiles to.
+    from: "  const sh = await padShape(rpc, pad, kind);",
+    to: "  const sh = {ok: true, words: line(kind).abiPinnedWidth, shape: line(kind).shapes[String(line(kind).abiPinnedWidth)]};",
+    kills: "decodes a hooked pad at the width the PAD returns, not the width the line pins",
+    control: "reads the v3 locker from word 8 and the v4 locker from word 3",
+    note: "17 live launches read as 17 problems and 0 plans, which is where this defect was found",
   },
   {
-    id: "M46-bonded-flag-read-out-of-the-tick",
+    id: "M46-unknown-width-falls-back-to-the-pinned-shape",
+    file: F.discover,
+    // The failure mode of a BAD repair. The old guard refused too much; the
+    // obvious over-correction refuses nothing and decodes an unknown Portal at
+    // a known Portal's offsets, which returns numbers rather than an error.
+    // RE-ANCHORED when `padShape` grew its second width source: the probe's
+    // `w.words` became the resolved `words`, which is the variable both sources
+    // feed into.
+    from: "  const S = shape(kind, words);\n  if (!S) {\n    return {\n      ok: false,\n      words,\n      widthSource,",
+    to: "  const S = shape(kind, words) ?? line(kind).shapes[String(line(kind).abiPinnedWidth)];\n  if (false) {\n    return {\n      ok: false,\n      words,\n      widthSource,",
+    kills: "refuses a pad whose launches() width no shape describes",
+    control: "decodes a hooked pad at the width the PAD returns, not the width the line pins",
+    note: "an 11-word Portal decoded at 10 yields a positionId that is a real position belonging to another launch",
+  },
+  {
+    id: "M47-per-token-width-not-checked-against-the-pad",
+    file: F.discover,
+    from: "  if (padWidth !== null && words !== padWidth) {",
+    to: "  if (false) {",
+    kills: "refuses a token whose width disagrees with the pad's own probe",
+    control: "refuses a pad whose launches() width no shape describes",
+    note: "one getter cannot have two ABI widths; a disagreement means one read is not describing the pad it addressed",
+  },
+
+  // ---------------------------------------------------------------------
+  // M48-M51: AND THE WIDTH IS NO LONGER A DISCRIMINATOR AT ALL. M45-M47 made
+  // the keeper read the width from the pad; the same change made v3 and
+  // v4hooked collide at TEN words, which retired the backstop `padKind`'s
+  // header had been promising since it was written - "readLaunch re-checks the
+  // returned WORD COUNT against the kind". Measured on live returndata: a v3
+  // launch read as v4hooked returns ok:true, hook 0x…01, buyTaxBps 7.66e47 and
+  // `shapeWitnessed: true`. These four restore each half of what replaced it.
+  // ---------------------------------------------------------------------
+  {
+    id: "M48-decode-bounds-not-applied",
+    file: F.discover,
+    // The whole guard, gone: every decode that fits a width is returned.
+    from: "  const bad = decodeBounds(out, S, L.bounds, ceiling);",
+    to: "  const bad = null;",
+    kills: "refuses a decode that fits the width and means nothing, in both directions",
+    control: "reads the hooked locker from word 3, splitter from 5 and positionId from 8",
+    note: "this is the pre-fix behaviour exactly, and it is what the live probe reproduced",
+  },
+  {
+    id: "M49-hook-permission-bits-unchecked",
+    file: F.discover,
+    // The half that catches a v3 struct at hooked offsets. A hook address is
+    // asserted by the hook's own constructor, so this bound cannot be met by a
+    // word that is not a hook.
+    from: "    if (bits !== B.hookFlagsRequired) {",
+    to: "    if (false) {",
+    kills: "refuses a decode that fits the width and means nothing, in both directions",
+    control: "bounds the tax legs against the ceiling the PAD publishes",
+    note: "0x0001 is v3's `bonded` bool read as an address; without this it is reported as a hook",
+  },
+  {
+    id: "M50-bool-words-unchecked",
+    file: F.discover,
+    // The half that catches the OTHER direction: a hooked struct read as v3
+    // puts the hook ADDRESS in the `bonded` bool, and `word === 1n` reports
+    // that as `false` rather than as impossible.
+    from: "      if (raw !== undefined && raw !== 0n && raw !== 1n) {",
+    to: "      if (false) {",
+    kills: "refuses a decode that fits the width and means nothing, in both directions",
+    control: "decodes a hooked pad at the width the PAD returns, not the width the line pins",
+    note: "a bool that is not 0 or 1 is the cheapest impossible value on either line",
+  },
+  {
+    id: "M51-tax-ceiling-taken-from-the-table",
+    file: F.discover,
+    // The failure mode of a HALF repair: bound the decode, but against this
+    // repository's copy of the number instead of the pad's own. It passes every
+    // test whose pad happens to publish 1000, which is every pad live today.
+    from: "  const r = await rpc.call(pad, SEL.maxTaxBps);",
+    to: "  const r = {ok: false};",
+    kills: "bounds the tax legs against the ceiling the PAD publishes",
+    control: "refuses a decode that fits the width and means nothing, in both directions",
+    note: "live state beats the table, and a test whose fixture agrees with the table cannot tell",
+  },
+
+  // ---------------------------------------------------------------------
+  // M52-M56: THE HALF THAT CAME FROM THE OTHER BRANCH. `LAUNCH_STRUCT_WORDS()`
+  // is the Portal's own statement of its width, and the merge kept it BESIDE
+  // the probe rather than instead of it. On today's chain the probe alone gets
+  // all four hooked Portals right, so most of these mutants have to be aimed at
+  // the DISAGREEMENT and at the bond milestone - the two places where the
+  // declaration and the shape actually decide something.
+  // ---------------------------------------------------------------------
+  {
+    id: "M52-declaration-not-asked",
+    file: F.discover,
+    // The declaration ignored entirely, so the probe is the only source. Every
+    // pad live today still resolves correctly - which is exactly why the test
+    // this kills is the one with the DISAGREEMENT arm in it.
+    from: "  if (!line(kind).declaresStructWidth) return null;",
+    to: "  if (true) return null;",
+    kills: "resolves the struct width from the declaration where it exists and the probe where it does not",
+    control: "decodes a hooked pad at the width the PAD returns, not the width the line pins",
+    note: "the probe agrees with the declaration on all four live hooked pads, so only the two-source refusal can see this",
+  },
+  {
+    id: "M53-width-disagreement-accepted",
+    file: F.discover,
+    // The refusal removed: the declaration wins and the probe is discarded
+    // silently, which is picking one of two numbers that cannot both be true.
+    from: "  if (declared !== null && probe.ok && probe.words !== declared) {",
+    to: "  if (false) {",
+    kills: "resolves the struct width from the declaration where it exists and the probe where it does not",
+    control: "refuses a pad whose launches() width no shape describes",
+    note: "one getter cannot have two ABI widths; preferring the more authoritative of two impossible answers is still an answer",
+  },
+  {
+    id: "M54-bonded-flag-read-out-of-the-tick",
     file: F.lines,
-    // The trailing comment is what makes this anchor the BONDED row's rather
-    // than the nine-word row's: every field line above it appears in both.
-    from: "    bondedWord: null,\n    poolWord: null,\n    processorWord: null,\n    trackerWord: null,\n    hookWord: 4,\n    splitterWord: 5,\n    buyTaxWord: 6,\n    sellTaxWord: 7,\n    // SAME PARTS AS THE NINE-WORD HOOKED LINE",
-    to: "    bondedWord: 9,\n    poolWord: null,\n    processorWord: null,\n    trackerWord: null,\n    hookWord: 4,\n    splitterWord: 5,\n    buyTaxWord: 6,\n    sellTaxWord: 7,\n    // SAME PARTS AS THE NINE-WORD HOOKED LINE",
-    kills: "reads the ten-word bonded struct at the SAME offsets, and refuses each width under the other kind",
-    control: "separates the two v4 lines, in both directions",
+    // The trailing comment is what makes this the TEN-word shape's row: every
+    // field line above it appears in the nine-word shape too.
+    from: "      bondedWord: null,\n      poolWord: null,\n      processorWord: null,\n      trackerWord: null,\n      hookWord: 4,\n      splitterWord: 5,\n      buyTaxWord: 6,\n      sellTaxWord: 7,\n      // The bond milestone tick.",
+    to: "      bondedWord: 9,\n      poolWord: null,\n      processorWord: null,\n      trackerWord: null,\n      hookWord: 4,\n      splitterWord: 5,\n      buyTaxWord: 6,\n      sellTaxWord: 7,\n      // The bond milestone tick.",
+    kills: "reads the ten-word bonded struct at the SAME offsets, and refuses a width the pad did not report",
+    control: "reads the hooked locker from word 3, splitter from 5 and positionId from 8",
     note: "word 9 is tickBond, an int24 PRICE - 376,400 on the live CURVE - so `=== 1n` on it answers 'not bonded' for every token forever while looking like a read",
   },
   {
-    id: "M47-hook-bond-read-drops-bondbound",
+    id: "M55-hook-bond-read-drops-bondbound",
     file: F.discover,
     from: "    fields: {hookBonded: bound ? rb.value === 1n : null, hookBondBound: bound, hookBondUnreadable: null},",
     to: "    fields: {hookBonded: rb.value === 1n, hookBondBound: bound, hookBondUnreadable: null},",
@@ -600,15 +707,16 @@ const MUTANTS = [
     note: "ArgusV4TaxHook.sol:471 says `bonded` is meaningless until `bondBound`, so an unbound hook's storage default gets reported as the considered answer 'has not bonded yet'",
   },
   {
-    id: "M48-tickbond-shifted-positionid",
-    file: F.lines,
-    // Unique to the BONDED row: the v3 line is ten words too, but puts the
-    // locker at word 8, so the first two lines of this anchor pick out one row.
-    from: "    launchWords: 10,\n    lockerWord: 3,\n    positionIdWord: 8,",
-    to: "    launchWords: 10,\n    lockerWord: 3,\n    positionIdWord: 9,",
-    kills: "decodes the LIVE CURVE record off 0xa36c443A, field for field, and still refuses it as nine words",
-    control: "reads the hooked locker from word 3, splitter from 5 and positionId from 8",
-    note: "THE BELIEF THIS ROUND STARTED FROM - that appending tickBond shifted positionId. It did not, and a table written on that belief reads the milestone TICK 376400 as CURVE's position id, where the locker itself answers 181",
+    id: "M56-hook-bond-gated-on-the-line",
+    file: F.discover,
+    // The pre-merge shape of this gate: a flag on the LINE rather than on the
+    // SHAPE. All three hooked revisions are one line, so this asks a hook that
+    // predates the milestone and turns its revert into a reported problem.
+    from: "  const S = shape(kind, launch.launchWords);\n  if (!S || !S.hasHookBond) return {fields: {}, problems: []};",
+    to: "  const S = shape(kind, launch.launchWords);\n  if (kind !== \"v4hooked\") return {fields: {}, problems: []};",
+    kills: "reads the bond milestone off the hook, and will not call an unbound hook 'not bonded'",
+    control: "decodes the LIVE CURVE record off 0xa36c443A, field for field, and still refuses it as nine words",
+    note: "0x586824bF… (JOAN's hook, the nine-word revision) reverts on bonded(); asking it turns 'this hook predates the feature' into a problem on every launch of that pad",
   },
 ];
 
