@@ -422,6 +422,16 @@ function OutLink({href, children}: {href: string; children: React.ReactNode}) {
 /// bare block: the walk stops part-way through a page while
 /// `reachedBackToBlock` is that page's lower edge, so resuming from a block
 /// skips every trade in between.
+///
+/// 🔴 SIXTY SITS UNDER A MEASURED CEILING, SO WIDENING IT IS NOT FREE. The
+/// window is one log walk, but it is also ONE ACCOUNT LOOKUP PER ROW, and the
+/// endpoint this app deploys against refuses batches - so those are sixty
+/// SEQUENTIAL round trips under `ACCOUNTS_BUDGET_MS`. Measured cold: ~36ms
+/// each, 2.1s, 53% of that budget, none unresolved. The figures and the ceiling
+/// they imply live on that constant in lib/trades.ts rather than being copied
+/// here, because it owns the budget. What lives HERE is the consequence: this
+/// is the number somebody raises when they want a longer tape, and `MAX_LIMIT`
+/// would let them reach 100, which is near 90% of the budget. Re-measure first.
 const TRADE_PAGE_SIZE = 10;
 const TRADE_PAGES = 6;
 const TRADE_LIMIT = TRADE_PAGE_SIZE * TRADE_PAGES;
