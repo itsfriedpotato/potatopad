@@ -2007,6 +2007,35 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      {distribute}, so the payout callback cannot re-enter the crank. The
     ///      window stays closed.
     ///
+    ///      🔴 AND THERE IS A THIRD PROPERTY, WHICH THE FIRST WRITING OF THIS
+    ///      HEADER DID NOT NAME: WHO DECIDES WHEN CREATOR CODE RUNS, AND WITH
+    ///      HOW MUCH GAS. Across the three generations of this payout:
+    ///
+    ///        push, {_pushQuote}  - a stranger (the crank) schedules it, on the
+    ///                              100,000-gas `PUSH_GAS_STIPEND`, and a
+    ///                              failure PARKS rather than reverting;
+    ///        claim-only `claim()`- the CREATOR schedules it, at full gas, and a
+    ///                              failure reverts;
+    ///        `claim(address)`    - a STRANGER schedules it, at FULL GAS, and a
+    ///                              failure reverts.
+    ///
+    ///      Stranger-scheduled AND full-gas is a combination neither predecessor
+    ///      had, and it is a capability against the CREATOR rather than against
+    ///      the protocol: a creator whose `receive()` does anything
+    ///      price-sensitive - an auto-swap, an internal mark, a paymaster
+    ///      top-up - can now have that code run in a block an attacker picks,
+    ///      wrapped in the attacker's own transaction. It is not reachable from
+    ///      inside {distribute} (property 2 above is what says so), and it is the
+    ///      unavoidable price of paying a beneficiary that cannot call: any
+    ///      mechanism that settles for a creator lets somebody else time it.
+    ///
+    ///      THE MIRROR OF IT IS A GRIEF IN THE OTHER DIRECTION, AND IT IS
+    ///      MEASURED: a hostile creator whose `receive()` burns gas and then
+    ///      reverts costs its claimer 29,066,406 gas against a control of
+    ///      13,817, and costs itself nothing. Deliberately unbounded - see
+    ///      {claim}'s full-gas comment for why a stipend here is the stranding
+    ///      this function exists to remove.
+    ///
     ///      NO ZERO-ADDRESS CHECK, AND THAT IS DELIBERATE RATHER THAN OMITTED.
     ///      {initialize} rejects a zero `creator` and a zero `treasury`, and
     ///      those two are the only addresses either mapping can ever credit -
@@ -2018,6 +2047,23 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///      one because it runs `_settle(user)` - a state write - BEFORE reading
     ///      the balance, and there is no write here to guard.
     ///
+    ///      THREE LINES STOP A DOUBLE PAYMENT HERE, NOT TWO, AND THE THIRD WAS
+    ///      LOAD-BEARING BEFORE ANYTHING SAID SO. The two that are usually
+    ///      named are the shared `nonReentrant` and the zero-before-send
+    ///      ordering. The third is `accountedQuote6 -= amountUsdc6`, which
+    ///      reads as bookkeeping and behaves as a defence: it is decremented
+    ///      BEFORE the value call, so a re-entrant claim reaches its own
+    ///      decrement with nothing left to subtract and takes the whole
+    ///      transaction down on an underflow. An adversarial round measured
+    ///      that - with the guard removed AND the ordering inverted, an
+    ///      over-funded splitter still could not be drained, and this line was
+    ///      the only reason. Each of the three is graded separately:
+    ///      {ArgusV4HookedSplitterClaimFor-test_N6} the guard by its selector,
+    ///      {ArgusV4HookedSplitterClaimFor-test_N7} the ordering by reading this
+    ///      state from inside the payout callback, and
+    ///      {ArgusV4HookedSplitterClaimFor-test_N8} the outcome on a splitter
+    ///      rich enough to have paid twice.
+    ///
     ///      Zeroed before the send. Shares its reentrancy guard with
     ///      {distribute}.
     function claim(address account) external nonReentrant returns (uint256 amountUsdc6, uint256 amount18) {
@@ -2027,6 +2073,13 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
 
         if (amountUsdc6 != 0) {
             claimableQuote6[account] = 0;
+            // BOTH WRITES ARE BEFORE THE SEND, AND BOTH ARE DEFENCES. The
+            // second one is the third defence described in the header: moving
+            // it below the value call leaves the account's share still counted
+            // as owed while the balance backing it has already gone, which both
+            // opens the drain this decrement closes and underflows
+            // {distribute}'s `balanceOf(quoteAsset) - accountedQuote6` - the
+            // second of those masks the first as an unrelated panic.
             accountedQuote6 -= amountUsdc6;
             // Full gas, unlike the pushes in {distribute}: this is its own
             // transaction, the caller is paying for it, and the recipient is

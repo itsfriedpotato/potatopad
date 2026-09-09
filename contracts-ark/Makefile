@@ -1,4 +1,4 @@
-.PHONY: setup build test test-fork fmt clean census prove verify verify-full anchors keeper frozen
+.PHONY: setup build test test-fork fmt clean census prove prove-hooked verify verify-full anchors keeper frozen
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
@@ -280,8 +280,9 @@ census:
 # ONLY ITS UNIT LANE RUNS HERE, AND THAT IS DELIBERATE. U1-U5 score against
 # `VerifyNonceLedgerTest`, which needs no RPC and no fork. F1-F8 score against
 # `VerifyLockerNonceTest`, which needs a live Arc fork and a full launch per
-# case; they are behind `--fork` and are NOT in any make target, which is how
-# `prove-hooked-mutants.mjs` is treated for the same reason. The extra reason
+# case; they are behind `--fork` and are NOT in `verify` or `verify-full`, which
+# is how `prove-hooked-mutants.mjs` is treated for the same reason - it has its
+# own `prove-hooked` target below and is in neither gate. The extra reason
 # here is measured rather than inherited: `rpc.arc-scan.org` answers
 # `edge_rate_limited` under repeated fork instantiation, every test in the suite
 # then fails on fork setup, AND THAT IS INDISTINGUISHABLE FROM A MUTANT NOTHING
@@ -318,6 +319,35 @@ prove:
 	node tools/blob-extraction/prove-blob-mutants.mjs
 	node tools/nonce-ledger/prove-nonce-mutants.mjs
 	node tools/settable-pointers/prove-pointer-mutants.mjs
+
+# ------------------------------------------------------- prove-hooked --
+# THE 82-CASE FORK MUTATION PROVER, WHICH UNTIL NOW HAD NO NAME TO TYPE.
+#
+# 🔴 THE REASON THIS TARGET EXISTS IS A MEASUREMENT, NOT TIDINESS. Two of its
+# mutants - MW5 and MW6, on the anti-snipe hook's rounding boundary and its
+# zero-tax early return - DID NOT COMPILE, and had not compiled for their whole
+# life. The harness is careful enough to distinguish a non-compiling mutant from
+# a weak test, so the information was there in its output the entire time and
+# nothing read it, because there was no target to type. `make anchors` cannot
+# see it either: it checks that every anchor occurs exactly once and every named
+# verdict resolves to a declared test, and both are true of a mutant whose
+# REPLACEMENT text does not compile. This is `frozen`'s own comment again -
+# "AN UNRUN GATE IS NOT A GATE, AND ITS PIN WILL ALWAYS BE STALE."
+#
+# 🔴 IT IS DELIBERATELY NOT IN `verify` OR `verify-full`, AND THAT IS NOT AN
+# OVERSIGHT TO CORRECT. It needs an ARC_RPC_URL, it mutates tracked sources, and
+# it runs for HOURS. `verify-full` promises 97 seconds and no RPC; folding this
+# into it would make the pre-PR gate something nobody runs, which is how a gate
+# stops being one. Run it deliberately, before a release and after any change to
+# the hooked line.
+#
+# 🔴 `forge build` FIRST, AND IT IS NOT OPTIONAL. Several tests read `out/` by
+# LITERAL path while this prover redirects artifacts to `out-mutants/`, so on a
+# tree that has never been plainly built those tests revert on a missing file
+# and are scored as weak. An audit nearly reported one of them as a regression
+# for exactly this reason. `--only=ID[,ID]` runs a subset.
+prove-hooked: build
+	node tools/hooked-line/prove-hooked-mutants.mjs
 
 # ARE THE MUTANTS STILL AIMED? Seconds, no forge, no fork, no RPC. Asserts every
 # anchor in all SEVEN mutation manifests occurs EXACTLY ONCE in its target file,

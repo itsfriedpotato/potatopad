@@ -10,6 +10,28 @@ command named beside it.
 
 ---
 
+> 🔴 **SUPERSEDED IN FOUR PLACES. READ `AUDIT_SPLITTER_CLAIM_FOR.md` AND THEN
+> `REMEDIATE_AUDIT_SPLITTER_CLAIM_FOR.md` BEFORE TRUSTING ANY STATEMENT BELOW
+> ABOUT THE TESTS.** Nothing here is deleted — a build round's report is a record
+> of what that round measured, and rewriting it would hide the error rather than
+> fix it. What later rounds refuted:
+>
+> 1. **§ the mutant table's `CF3` row — "red: N6 / green: **N7**".** The green was
+>    real and the reason given for it was wrong. N7 was not graded against the
+>    zero-before-send ordering; it was graded against a splitter holding exactly
+>    one payout, which refuses a second send for want of money. Guard off **and**
+>    zeroing after the send left all 643 tests green. N6/N7 were rebuilt, N8/N9/N10
+>    added, and `CF6`/`CF7`/`CF8` now grade the pair. CF3 today takes N6 **and** N7.
+> 2. **§ the test table's `N6` and `N7` rows.** Both now assert the refusal's
+>    SELECTOR and read the splitter's state from inside the payout callback. The
+>    unit lane is 646, not 643.
+> 3. **§0's two-property table** is missing a third row — *who schedules creator
+>    code, and with how much gas*. It is in `claim`'s natspec now.
+> 4. **`CF1`'s `why`** described a mutation it was not applying; the edit was
+>    completed rather than the sentence softened.
+
+---
+
 ## 0. WHAT SHIPPED, AND THE ONE THING IT GIVES UP
 
 `claim()` — which paid `msg.sender` — is **replaced** by
