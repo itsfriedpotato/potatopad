@@ -223,7 +223,7 @@ census:
 	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 8 --expect-untested 41
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. ELEVEN cases against the census (ten
-# transient mutations plus the committed tree as a green baseline) and TWELVE
+# transient mutations plus the committed tree as a green baseline) and SEVENTEEN
 # against the test suite, each asserting the verdict it must produce. The
 # provers print their own totals - read those, not this comment. This sentence
 # said "six" against a suite that had ten, which was the count-drift class
@@ -232,6 +232,12 @@ census:
 # drifting a SECOND time. It is corrected again here and it will drift again,
 # which is why the provers print it and why the pins the census prover uses are
 # now parsed out of THIS FILE rather than retyped in that one.
+#
+# TWELVE -> SEVENTEEN is the FOURTH revision of that number and the first one
+# whose author put the five new cases there. `claim(address)` on the hooked
+# splitter added CF1-CF5, one per line the change added or moved: who gets paid,
+# revert-not-park, the shared reentrancy guard, full gas, and the accounting
+# release. Read the prover's own total, not this sentence.
 #
 # 🔴 `make prove` WAS 0/7 ON THE CENSUS UNTIL 2026-09-07 and nothing said so,
 # because `prove-ordering-census.mjs` carried its own `EXPECT_CONTRACTS = "10"`

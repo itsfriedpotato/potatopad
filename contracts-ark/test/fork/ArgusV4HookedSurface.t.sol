@@ -904,8 +904,17 @@ contract HookedCustodyTest is HookedLineBase {
         });
     }
 
-    /// @notice A parked payout is withdrawable by its owner and by nobody else.
-    function test_W5_aParkedPayoutIsClaimableOnlyByItsOwner() public {
+    /// @notice A parked payout is withdrawable FOR its owner by anybody, and
+    ///         BY nobody on their own behalf.
+    ///
+    /// @dev ⚠️ RENAMED WITH `claim(address)`. It was
+    ///      `test_W5_aParkedPayoutIsClaimableOnlyByItsOwner`, which was true of
+    ///      the self-service `claim()` it was written against and is false now:
+    ///      the payout is permissionless, so ANY caller can settle it. What
+    ///      survives - and is what this test was really defending - is that the
+    ///      caller cannot REDIRECT it. Naming the beneficiary gives away who
+    ///      schedules a payout, never who receives one.
+    function test_W5_aParkedPayoutIsClaimableForItsOwnerAndByNobodyElse() public {
         HostilePayee bad = new HostilePayee();
         vm.prank(address(bad));
         cfgReg.setConfig(RewardConfig({mode: RewardMode.NONE, minimumShareBalance: 0}));
@@ -937,11 +946,20 @@ contract HookedCustodyTest is HookedLineBase {
         uint256 parked = sp.claimableQuote6(address(bad));
         assertGt(parked, 0, "the failed push did not park");
 
-        // A stranger cannot take it.
+        // A stranger cannot take it: the account is an argument, so claiming
+        // "as" the stranger reads the stranger's own empty credit.
         vm.prank(stranger);
         vm.expectRevert(ArgusV4HookedSplitter.NothingToClaim.selector);
-        sp.claim();
+        sp.claim(stranger);
         assertEq(sp.claimableQuote6(address(bad)), parked, "the stranger moved it");
+
+        // AND CLAIMING FOR THE OWNER REVERTS RATHER THAN RE-PARKING, because
+        // this owner is a `HostilePayee` that refuses native. Permissionless is
+        // not the same as unconditional: the money still has to arrive.
+        vm.prank(stranger);
+        vm.expectRevert(ArgusV4HookedSplitter.TransferFailed.selector);
+        sp.claim(address(bad));
+        assertEq(sp.claimableQuote6(address(bad)), parked, "a failed claim moved the credit");
     }
 
     /// @notice A SECOND CRANK DOES NOT RE-SPLIT MONEY THAT IS ALREADY OWED.

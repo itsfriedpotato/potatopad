@@ -281,8 +281,12 @@ abstract contract HookedLineBase is ArcPoolFixture {
         ArgusV4HookedSplitter sp = ArgusV4HookedSplitter(payable(splitter));
         if (sp.claimableQuote6(who) == 0) return 0;
         uint256 b0 = who.balance;
+        // `claim(address)`, and the prank is KEPT even though the function is
+        // permissionless: these callers are asserting what a RECIPIENT ends up
+        // holding, and pranking as the recipient keeps that reading true if the
+        // payout destination ever stops being the argument.
         vm.prank(who);
-        sp.claim();
+        sp.claim(who);
         return (who.balance - b0) / ArgusUnits.SCALE;
     }
 

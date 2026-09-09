@@ -19,9 +19,14 @@ import fs from "node:fs";
 const TRACKER = "src/ArgusV4RewardTracker.sol";
 const TOML = "foundry.toml";
 const TOKEN = "src/ArgusV4LaunchToken.sol";
+// The hooked splitter joined this harness with `claim(address)`. Every CF case
+// below mutates it, so it has to be in the restore check too - a file that is
+// mutated but not fingerprinted is exactly the leak the check exists to catch.
+const SPLITTER = "src/ArgusV4HookedSplitter.sol";
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex").slice(0, 16);
 const AUDIT_T = "test/unit/AuditV4LaunchToken.t.sol";
 const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)], [TOKEN, sha(TOKEN)],
+  [SPLITTER, sha(SPLITTER)],
   // M9c mutates a TEST file, so the restore check has to watch one too.
   [AUDIT_T, sha(AUDIT_T)]]);
 
@@ -256,6 +261,112 @@ const CASES = [
       "test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker"],
     mustPass: [],
     mustSay: [],
+  },
+
+  // ------------------------------------------------------------------------
+  // `claim(address account)` ON THE HOOKED SPLITTER. FIVE CASES, ONE PER LINE
+  // THE CHANGE ADDED OR MOVED, AND EACH ONE NAMES A DIFFERENT PROPERTY.
+  //
+  // The splitter's contract regex covers BOTH suites on purpose. The positive
+  // control for most of these is not a second assertion inside the same test -
+  // it is the SIBLING suite, `HookedSplitterCreatorClaimTest`, which measures
+  // the self-service case the fix did not change. A mutation that breaks the
+  // permissionless path while leaving the self-service one green is the
+  // strongest available evidence that the new tests are reading the new
+  // behaviour rather than the payout in general.
+  // ------------------------------------------------------------------------
+  {
+    id: "CF1", contract: "HookedSplitterClaimForTest|HookedSplitterCreatorClaimTest",
+    why: "THE DEFECT RESTORED: claim pays `msg.sender` again, so a beneficiary that cannot originate a call is stranded",
+    edits: [[SPLITTER,
+      `        amountUsdc6 = claimableQuote6[account];
+        amount18 = claimableToken18[account];
+        if (amountUsdc6 == 0 && amount18 == 0) revert NothingToClaim();
+
+        if (amountUsdc6 != 0) {
+            claimableQuote6[account] = 0;`,
+      `        amountUsdc6 = claimableQuote6[msg.sender];
+        amount18 = claimableToken18[msg.sender];
+        if (amountUsdc6 == 0 && amount18 == 0) revert NothingToClaim();
+
+        if (amountUsdc6 != 0) {
+            claimableQuote6[msg.sender] = 0;`]],
+    mustFail: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2_aCreatorThatLosesItsAuthorityAfterLaunchIsStillPaid",
+      "test_N2b_aReceiveOnlyCreatorIsNoLongerStranded",
+      "test_N3_aReceiverTooExpensiveForTheOldStipendIsPaidAtFullGas",
+      "test_C5_aReceiveOnlyCreatorIsNotCrankPaidButIsClaimableByAnybody"],
+    // 🔴 THE CONTROL THAT MAKES THIS CASE MEAN ANYTHING. `test_C2` is the
+    // SELF-SERVICE claim - the creator pranking as itself - which is exactly
+    // what this mutant restores, so it must stay GREEN. If it went red too,
+    // the mutant would only be showing that a broken claim breaks everything.
+    mustPass: ["test_C2_claimPaysExactlyTheParkedAmountAndOnlyTheCreator",
+      "test_C1_theCreatorAccruesAndTheTreasuryIsStillPushed"],
+    // The stranded beneficiary's claim finds the CALLER's empty account. That
+    // revert IS the defect, and it is what these tests exist to refuse.
+    mustSay: ["NothingToClaim"],
+  },
+  {
+    id: "CF2", contract: "HookedSplitterClaimForTest",
+    why: "a failed payout RE-PARKS and returns success instead of reverting - the house pattern's choice, inverted",
+    edits: [[SPLITTER,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();
+            emit Claimed(account, quoteAsset, amountUsdc6);`,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) {
+                claimableQuote6[account] = amountUsdc6;
+                accountedQuote6 += amountUsdc6;
+                amountUsdc6 = 0;
+            } else {
+                emit Claimed(account, quoteAsset, amountUsdc6);
+            }`]],
+    mustFail: ["test_N4_aCreatorThatCannotReceiveRevertsAndKeepsTheCredit"],
+    mustPass: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2_aCreatorThatLosesItsAuthorityAfterLaunchIsStillPaid"],
+    mustSay: ["a claim to an account that cannot receive returned success instead of reverting"],
+  },
+  {
+    id: "CF3", contract: "HookedSplitterClaimForTest",
+    why: "🔴 THE ONE THAT WOULD MAKE THIS CHANGE WRONG: the guard comes off claim, so the payout callback can re-enter distribute",
+    edits: [[SPLITTER,
+      `    function claim(address account) external nonReentrant returns (uint256 amountUsdc6, uint256 amount18) {`,
+      `    function claim(address account) external returns (uint256 amountUsdc6, uint256 amount18) {`]],
+    mustFail: ["test_N6_thePayoutCallbackCannotReenterDistribute"],
+    // 🔴 N7 STAYS GREEN AND THAT IS THE FINDING, NOT AN OVERSIGHT. The two
+    // reentrancy tests are graded against DIFFERENT defences: N6 against the
+    // shared guard, N7 against the zero-before-send ordering, which this
+    // mutation does not touch. A single mutant taking both down would have
+    // meant one test doing the work of two.
+    mustPass: ["test_N7_thePayoutCallbackCannotReenterClaim",
+      "test_N1_aStrangerCanPayTheCreatorAndCannotPayItself"],
+    mustSay: ["the payout callback re-entered distribute: the window is open again"],
+  },
+  {
+    id: "CF4", contract: "HookedSplitterClaimForTest",
+    why: "the 100,000-gas push stipend reintroduced on the withdrawal, so an expensive receive() becomes unpayable again",
+    edits: [[SPLITTER,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");`,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6), gas: 100_000}("");`]],
+    mustFail: ["test_N3_aReceiverTooExpensiveForTheOldStipendIsPaidAtFullGas"],
+    // The CHEAP receivers still get paid under the stipend, which is what makes
+    // N3 a statement about the receiver's cost rather than about the payout.
+    mustPass: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2b_aReceiveOnlyCreatorIsNoLongerStranded"],
+    mustSay: ["TransferFailed"],
+  },
+  {
+    id: "CF5", contract: "HookedSplitterClaimForTest|HookedSplitterCreatorClaimTest",
+    why: "the claim stops releasing accountedQuote6, so paid-out money stays counted as owed and the next crank cannot see it",
+    edits: [[SPLITTER,
+      `            claimableQuote6[account] = 0;
+            accountedQuote6 -= amountUsdc6;`,
+      `            claimableQuote6[account] = 0;`]],
+    mustFail: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N7_thePayoutCallbackCannotReenterClaim"],
+    mustPass: ["test_C1_theCreatorAccruesAndTheTreasuryIsStillPushed",
+      "test_N5_anEmptyAccountAndTheZeroAddressBothRevertNothingToClaim"],
+    mustSay: ["the accounting was not released"],
   },
 ];
 

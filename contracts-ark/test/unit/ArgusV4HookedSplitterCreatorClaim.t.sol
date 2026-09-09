@@ -13,7 +13,19 @@ import {TickMath} from "../../src/libraries/TickMath.sol";
 
     `_allocate` used to end its quote branch with `_pushQuote(creator, …)`.
     It now ends with `_accrueQuote(creator, …)`, which sends nothing and
-    credits `claimableQuote6`. `claim()` is the only way out.
+    credits `claimableQuote6`. `claim(address)` is the only way out.
+
+    ⚠️ WRITTEN AGAINST `claim()`, WHICH PAID `msg.sender`. That function was
+    REPLACED by `claim(address account)` - permissionless, full gas - because
+    a creator that can receive but cannot ORIGINATE a call was stranded by it
+    forever. Every case below is updated in place rather than rewritten, and
+    the two whose CLAIM changed say so at their own definitions: {test_C2}
+    (a stranger used to be refused outright; it may now pay the creator, and
+    still cannot pay ITSELF) and {test_C5} (the stranding it measured is
+    closed; it now measures that the CUSTODY change survived the fix).
+    `test/unit/ArgusV4HookedSplitterClaimFor.t.sol` is where the new
+    behaviour is tested; this file keeps measuring what claim-only did to the
+    ALLOCATION, which the fix did not touch.
 
     🔴 THIS IS NOT A SECURITY FIX AND NO TEST HERE CLAIMS IT IS. `_pushQuote`
     already PARKED on failure, on a 100,000 gas stipend, so a creator that
@@ -285,16 +297,22 @@ contract HookedSplitterCreatorClaimTest is Test {
         uint256 parked = s.claimableQuote6(CREATOR);
         assertEq(parked, 900e6, "fixture drifted");
 
-        // A STRANGER GETS NOTHING. Not "less" - refused.
+        // ⚠️ THIS ASSERTION CHANGED WITH `claim(address)` AND THE CHANGE IS
+        // NARROWER THAN IT LOOKS. It used to read "A STRANGER GETS NOTHING.
+        // Not 'less' - refused", against `claim()`. A stranger can now pay
+        // the CREATOR - that is the fix - but it still cannot pay ITSELF, and
+        // that is the property this line was always defending. What a
+        // permissionless claim gives away is WHO SCHEDULES the payout, never
+        // WHO RECEIVES it.
         vm.prank(STRANGER);
         vm.expectRevert(ArgusV4HookedSplitter.NothingToClaim.selector);
-        s.claim();
+        s.claim(STRANGER);
         assertEq(s.claimableQuote6(CREATOR), parked, "a stranger's claim moved the creator's balance");
 
         uint256 before = CREATOR.balance;
         vm.recordLogs();
         vm.prank(CREATOR);
-        (uint256 gotQuote, uint256 gotToken) = s.claim();
+        (uint256 gotQuote, uint256 gotToken) = s.claim(CREATOR);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         assertEq(gotQuote, parked, "claim returned the wrong quote figure");
@@ -310,7 +328,7 @@ contract HookedSplitterCreatorClaimTest is Test {
         // AND IT IS NOT REPEATABLE.
         vm.prank(CREATOR);
         vm.expectRevert(ArgusV4HookedSplitter.NothingToClaim.selector);
-        s.claim();
+        s.claim(CREATOR);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -442,28 +460,45 @@ contract HookedSplitterCreatorClaimTest is Test {
         assertEq(s.claimableQuote6(CREATOR), expected, "an empty crank moved the credit");
 
         vm.prank(CREATOR);
-        s.claim();
+        s.claim(CREATOR);
         assertEq(CREATOR.balance, 2700e18, "the claim did not pay all three cranks");
         assertEq(s.accountedQuote6(), 0, "accounting left over after a full claim");
     }
 
     /*//////////////////////////////////////////////////////////////
-        5 - THE COST: AN ADDRESS THAT CAN RECEIVE BUT NOT CALL
+        5 - THE COST THAT REMAINS: CUSTODY, NOT REACHABILITY
     //////////////////////////////////////////////////////////////*/
 
     /// @notice A creator that can accept a transfer but cannot originate a call
-    ///         is now permanently unpaid, and the SAME contract is still paid
-    ///         when it stands in the treasury slot.
+    ///         is NOT paid by the crank - and is paid by anybody's
+    ///         `claim(address)`. The SAME contract in the treasury slot is
+    ///         still pushed.
     ///
-    /// @dev 🔴 THIS IS THE CHANGE'S PRICE, MEASURED RATHER THAN ARGUED, AND THE
-    ///      CONTRAST IS THE CONTROL. One contract, two slots, one run. As
-    ///      TREASURY it is pushed and its balance moves - so the address is
-    ///      demonstrably payable and the fixture is not merely broken. As
-    ///      CREATOR the same address accrues and its balance does not move,
-    ///      and there is no caller anywhere that can move it: `claim()` pays
+    /// @dev ⚠️ THIS TEST MEASURED THE STRANDING AND NOW MEASURES ITS ABSENCE.
+    ///      IT IS UPDATED IN PLACE, WITH ITS OLD CLAIM WRITTEN OUT, BECAUSE
+    ///      THE OLD CLAIM IS THE DEFECT AND A DELETED TEST LEAVES NO RECORD OF
+    ///      WHAT WAS FIXED. It used to read: "a creator that can accept a
+    ///      transfer but cannot originate a call is now permanently unpaid …
+    ///      there is no caller anywhere that can move it: `claim()` pays
     ///      `msg.sender` only, `creator` is written once in `initialize` with
-    ///      no setter, and this contract has no owner and no rescue path.
-    function test_C5_aReceiveOnlyCreatorIsStrandedButIsStillPayableAsTreasury() public {
+    ///      no setter, and this contract has no owner and no rescue path."
+    ///
+    ///      🔴 EVERY CLAUSE OF THAT IS STILL TRUE EXCEPT "THERE IS NO CALLER
+    ///      ANYWHERE THAT CAN MOVE IT". `creator` is still unchangeable, there
+    ///      is still no owner and still no rescue; what changed is that
+    ///      `claim` names its beneficiary, so the caller is EVERYBODY.
+    ///
+    ///      WHAT THIS FILE STILL MEASURES, AND IT IS THE PART THE FIX DID NOT
+    ///      TOUCH: the CRANK does not pay the creator. That is the custody
+    ///      property claim-only bought and the reason `_accrueQuote` exists;
+    ///      only the WITHDRAWAL became reachable. So the three assertions
+    ///      below are the same three, with the fourth one inverted.
+    ///
+    ///      THE CONTROL IS UNCHANGED AND STILL EARNS ITS PLACE. One contract,
+    ///      two slots, one run: as TREASURY it is pushed by the same crank, so
+    ///      "the creator's balance did not move" is a fact about the creator
+    ///      path and not about a fixture that cannot pay anybody.
+    function test_C5_aReceiveOnlyCreatorIsNotCrankPaidButIsClaimableByAnybody() public {
         ReceiveOnly ro = new ReceiveOnly();
         _priceAbove();
 
@@ -474,15 +509,30 @@ contract HookedSplitterCreatorClaimTest is Test {
         assertEq(address(ro).balance, 0, "the receive-only creator was paid");
         assertEq(s.claimableQuote6(address(ro)), 900e6, "the credit is not there either");
 
-        // Nobody else can move it.
+        // A STRANGER CANNOT TAKE IT - the account is named, so claiming
+        // "as" the stranger reads the stranger's own empty credit.
         vm.prank(STRANGER);
         vm.expectRevert(ArgusV4HookedSplitter.NothingToClaim.selector);
-        s.claim();
-        assertEq(s.claimableQuote6(address(ro)), 900e6, "a stranger moved a stranded credit");
+        s.claim(STRANGER);
+        assertEq(s.claimableQuote6(address(ro)), 900e6, "a stranger drained a credit that is not its own");
 
-        // POSITIVE CONTROL: the SAME contract, in the treasury slot, IS paid.
-        // So the stranding is a property of the claim-only path, not of the
-        // address being unable to receive value.
+        // AND A STRANGER CAN SETTLE IT, WHICH IS THE INVERSION. Under
+        // `claim()` this line could not exist: no caller reached the money.
+        vm.prank(STRANGER);
+        s.claim(address(ro));
+        assertEq(address(ro).balance, 900e18, "the receive-only creator is still stranded");
+        assertEq(s.claimableQuote6(address(ro)), 0, "the credit survived the claim");
+        assertEq(STRANGER.balance, 0, "the caller was paid the creator's money");
+
+        // POSITIVE CONTROL: the SAME contract, in the treasury slot, is PUSHED
+        // by the crank. So "the crank did not pay the creator" is a property
+        // of the creator path, not of an address that cannot receive value.
+        //
+        // A DELTA, NOT A BALANCE - and that is not pedantry here. This
+        // contract now holds the 900e18 it just claimed, so the absolute
+        // assertion this line used to carry would read 1000e18 and a reader
+        // would have to work out which half was which.
+        uint256 roBeforeControl = address(ro).balance;
         ArgusV4HookedSplitter s2 = ArgusV4HookedSplitter(payable(Clones.clone(address(impl))));
         s2.initialize(
             SplitterConfig({
@@ -504,6 +554,10 @@ contract HookedSplitterCreatorClaimTest is Test {
         s2.bindRange(LO, HI);
         vm.deal(address(s2), 1000e18);
         s2.distribute();
-        assertEq(address(ro).balance, 100e18, "the control did not pay a receive-only treasury");
+        assertEq(
+            address(ro).balance - roBeforeControl,
+            100e18,
+            "the control did not pay a receive-only treasury"
+        );
     }
 }

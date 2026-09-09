@@ -139,7 +139,7 @@ contract RefusingCreator {
     ///      and the revert DATA comes back, so the failure can be attributed to
     ///      the right error instead of assumed.
     function tryClaim(ArgusV4HookedSplitter sp) external returns (bool ok, bytes memory err) {
-        try sp.claim() returns (uint256, uint256) {
+        try sp.claim(address(this)) returns (uint256, uint256) {
             return (true, "");
         } catch (bytes memory e) {
             return (false, e);
@@ -890,11 +890,19 @@ contract RefusingCreatorTest is StrandingBase {
     ///         PERMANENTLY, AND `claim()` DOES NOT RESCUE IT.
     ///
     /// @dev Both halves matter. The push parks because the stipended
-    ///      `call{value:}` finds no `receive()`; and `claim()` -
-    ///      `ArgusV4HookedSplitter.sol:1273-1274` - pays with `msg.sender.call{value:}`
-    ///      at FULL gas and reverts `TransferFailed` on the same absence. So the
-    ///      pull-only exit that makes a parked balance recoverable for every
-    ///      other recipient does not recover this one.
+    ///      `call{value:}` finds no `receive()`; and the claim pays with
+    ///      `account.call{value:}` at FULL gas and reverts `TransferFailed` on
+    ///      the same absence. So the exit that makes a parked balance
+    ///      recoverable for every other recipient does not recover this one.
+    ///
+    ///      ⚠️ UNCHANGED BY `claim(address)`, AND THAT IS THE POINT OF KEEPING
+    ///      IT BESIDE F2. The withdrawal became PERMISSIONLESS, not
+    ///      unconditional: the money still has to arrive, and this contract
+    ///      cannot accept it from any caller. F2's loss was reachability and is
+    ///      fixed; F1's is receivability and is not. The complement for it is a
+    ///      `claimTo(address)`, which this branch did not add.
+    ///      (Two line-number citations into the splitter were dropped here:
+    ///      `:1273-1274` had already drifted off the function they named.)
     function test_F1_aCreatorContractThatCannotReceiveNativeLosesItPermanently() public {
         RefusingCreator rc = new RefusingCreator();
         bytes32 s = _saltFor(address(rc), true);
@@ -923,11 +931,39 @@ contract RefusingCreatorTest is StrandingBase {
         console2.log("F1 parked and unrecoverable (usdc6)", parked);
     }
 
-    /// @notice 🔴 THE ONE PLACE THIS BRANCH IS STRICTLY WORSE THAN THE PUSH IT
+    /// @notice ⚠️ RENAMED AND RE-AIMED BY `claim(address)`. IT WAS
+    ///         `test_F2_aReceivableContractCreatorIsNowStranded` AND ITS THREE
+    ///         ASSERTIONS ARE UNCHANGED AND STILL PASS - what changed is what
+    ///         they are evidence OF.
+    ///
+    /// @dev 🔴 THE OLD HEADLINE WAS "THE ONE PLACE THIS BRANCH IS STRICTLY
+    ///      WORSE THAN THE PUSH IT REPLACED". That is no longer true and the
+    ///      old text is kept below rather than deleted, because it is the
+    ///      finding the fix was built from.
+    ///
+    ///      WHAT THESE ASSERTIONS MEASURE NOW: the CRANK does not pay a
+    ///      contract creator - which is claim-only's custody property and is
+    ///      exactly what survived the fix - and the parked balance does not
+    ///      move on its own. What they never measured is the part that changed:
+    ///      that no caller could reach it. `claim(address)` is permissionless,
+    ///      so anybody can settle this contract now, and
+    ///      `test/unit/ArgusV4HookedSplitterClaimFor.t.sol` `test_N2b` is the
+    ///      unit twin that drives it.
+    ///
+    ///      🔴 UNRUN ON THIS BRANCH. `make verify` and `make verify-full` both
+    ///      exclude `test/fork/*` and no `ARC_RPC_URL` was available, so this
+    ///      file compiles and nothing more. The rename is safe because no
+    ///      assertion moved; the claim that it still passes is INFERENCE from
+    ///      reading the three assertions, not a measurement.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      THE ORIGINAL TEXT, KEPT VERBATIM
+    ///      ------------------------------------------------------------------
+    ///      🔴 THE ONE PLACE THIS BRANCH IS STRICTLY WORSE THAN THE PUSH IT
     ///         REPLACED, MEASURED ON THE SAME FIXTURE THAT USED TO PROVE THE
     ///         OPPOSITE.
     ///
-    /// @dev UNDER THE PUSH this was F1's control: a creator contract that merely
+    ///      UNDER THE PUSH this was F1's control: a creator contract that merely
     ///      has a `receive()` was PAID IN FULL and parked nothing, which is what
     ///      made F1's loss a fact about REFUSING native rather than about being a
     ///      contract. `ContractLauncher` has exactly two members - `go()` and
@@ -948,7 +984,7 @@ contract RefusingCreatorTest is StrandingBase {
     ///
     ///      Written up as a CLIENT DECISION in
     ///      `REMEDIATE_CREATOR_CLAIM_ONLY.md` §6. No rescue path is added here.
-    function test_F2_aReceivableContractCreatorIsNowStranded() public {
+    function test_F2_aReceivableContractCreatorIsNotPaidByTheCrank() public {
         ContractLauncher cl = new ContractLauncher();
         bytes32 s = _saltFor(address(cl), true);
         (bytes32 hs,,) = _mineHook(address(cl), s, 500);
@@ -1008,7 +1044,7 @@ contract RefusingCreatorTest is StrandingBase {
         assertGt(parked, 0, "INSTRUMENT DEAD: nothing accrued to the arbitrary-caller creator");
         assertEq(address(ac).balance, 0, "the crank paid it, so claim-only is not in force here");
 
-        ac.exec(address(sp), abi.encodeWithSelector(ArgusV4HookedSplitter.claim.selector));
+        ac.exec(address(sp), abi.encodeWithSelector(ArgusV4HookedSplitter.claim.selector, address(ac)));
 
         assertEq(sp.claimableQuote6(address(ac)), 0, "the claim did not empty the account");
         assertEq(

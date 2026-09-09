@@ -114,7 +114,36 @@ const splitterFeeAbi = parseAbi([
   /// `claim()`, selector 0x4e71d92d, and it pays `msg.sender`. Confirmed on
   /// chain: `claim(address)` against a live splitter reverts as an unknown
   /// function, and `claim()` reverts `NothingToClaim()` from every caller.
+  ///
+  ///  + RED +  THIS IS THE ABI OF THE FOUR SPLITTERS THAT ARE ACTUALLY ON
+  /// CHAIN, AND IT IS NOT THE ABI OF THE ONE IN `src/`. The splitter's
+  /// `claim()` was replaced by `claim(address account)` - permissionless and
+  /// full-gas - so a creator that can receive but cannot ORIGINATE a call is
+  /// no longer stranded. That build reaches chain only as a NEW Portal
+  /// (`splitterImpl` is `immutable`), so both shapes will be live at once and
+  /// this card serves both. See {splitterClaimOnlyFeeAbi} and the dispatch in
+  /// {claimParked}.
   "function claim() returns (uint256 amountUsdc6, uint256 amount18)",
+]);
+
+/// The claim-only splitter's withdrawal, which takes the ACCOUNT.
+///
+///  + RED +  A SEPARATE ABI RATHER THAN AN OVERLOAD IN THE ONE ABOVE, AND
+/// RATHER THAN THE "ONE LINE" THE MEASUREMENT ROUND COSTED THIS AT. Editing
+/// `claim()` into `claim(address)` in place would have been one line and would
+/// have broken every launch on chain today: all four deployed
+/// `ArgusV4HookedSplitter` implementations are the PUSH build and carry
+/// `claim()`, the splitter has a `receive()` and no `fallback()`, so the call
+/// would revert as an unknown function for every existing creator. The two
+/// generations coexist and the card has to know which one it is looking at -
+/// which is exactly what `DEPLOYED_CLAIM_ONLY_PORTALS` already exists to say.
+///
+/// Two `parseAbi` constants rather than one carrying both overloads, because
+/// viem then resolves `functionName: "claim"` by the SHAPE OF `args`, and a
+/// dispatch that turns on whether an array is empty is a silent wrong-function
+/// call the day somebody makes the argument optional.
+const splitterClaimOnlyFeeAbi = parseAbi([
+  "function claim(address account) returns (uint256 amountUsdc6, uint256 amount18)",
 ]);
 
 const lockerAbi = parseAbi([
@@ -855,11 +884,24 @@ export function FeeClaimCard({
   /// finding the balance empty. So a hooked creator whose payout had parked had
   /// no working control on this page; the money was readable and unreachable.
   ///
-  /// NO ARGUMENT AND NO BENEFICIARY. `claim()` pays `msg.sender` out of
-  /// `msg.sender`'s own two mappings, so unlike `claimTax` below this cannot be
-  /// run on somebody's behalf and the control is gated on the connected wallet
-  /// BEING the creator - see {claimParkedButton}. There is nothing here to
-  /// redirect and nothing a stranger could take.
+  /// NO ARGUMENT AND NO BENEFICIARY, ON THE DEPLOYED BUILD. `claim()` pays
+  /// `msg.sender` out of `msg.sender`'s own two mappings, so unlike `claimTax`
+  /// below this cannot be run on somebody's behalf and the control is gated on
+  /// the connected wallet BEING the creator - see {claimParkedButton}. There is
+  /// nothing here to redirect and nothing a stranger could take.
+  ///
+  ///  + RED +  ON A CLAIM-ONLY PORTAL IT IS `claim(account)` AND THE ACCOUNT IS
+  /// AN ARGUMENT. Same guarantee about redirection - the money still goes to
+  /// the account named, never to the caller - and a different guarantee about
+  /// WHO MAY PRESS IT: anybody may, which is the entire point of the change,
+  /// because the creator that most needs this cannot press anything.
+  ///
+  /// THE `isCreator` GATE IN {claimParkedButton} IS DELIBERATELY LEFT ALONE
+  /// AND IS NOW STRICTER THAN THE CONTRACT. Opening the button to every
+  /// visitor is a product decision about what this card invites a stranger to
+  /// do and it is not made here; the contract-level fix does not need it,
+  /// because the caller that matters is the keeper, not a passer-by. Recorded
+  /// so the next reader knows the gap is chosen rather than missed.
   const claimParked = useCallback(async () => {
     if (!account || !view) return;
     // Captured BEFORE the first await, the same rule `claimTax` follows: `view`
@@ -868,6 +910,16 @@ export function FeeClaimCard({
     // reader was looking at.
     const splitter = view.splitter;
     if (!splitter) return;
+    // Captured with `splitter` and for the same reason: which BUILD this vault
+    // is decides which function exists on it, and reading it later could pair
+    // one launch's address with another launch's ABI.
+    const claimOnly = view.claimOnly;
+    // The account is the vault's own `creator`, NOT the connected wallet. They
+    // are equal today because {claimParkedButton} only shows the control to the
+    // creator - but `claim(account)` names its beneficiary, so sending
+    // `account` here would silently become "pay the presser" the moment that
+    // gate is loosened, which is the one thing this function must never do.
+    const beneficiary = view.creator;
 
     setError(null);
     setTxHash(null);
@@ -875,13 +927,22 @@ export function FeeClaimCard({
       await ensureArc(walletClient(chosen?.provider));
       const wc = walletClient(chosen?.provider);
       setBusy("Claiming");
-      const hash = await wc.writeContract({
-        account,
-        address: splitter,
-        abi: splitterFeeAbi,
-        functionName: "claim",
-        chain: arc,
-      });
+      const hash = claimOnly
+        ? await wc.writeContract({
+            account,
+            address: splitter,
+            abi: splitterClaimOnlyFeeAbi,
+            functionName: "claim",
+            args: [beneficiary],
+            chain: arc,
+          })
+        : await wc.writeContract({
+            account,
+            address: splitter,
+            abi: splitterFeeAbi,
+            functionName: "claim",
+            chain: arc,
+          });
       setTxHash(hash);
       // The wallet is asked for the receipt first, our own node second - the
       // same witness order and the same timeout the other two handlers use,

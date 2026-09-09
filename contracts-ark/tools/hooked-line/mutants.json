@@ -378,7 +378,7 @@
       "test_W6_aSecondCrankDoesNotRepaySomebodyElsesParkedMoney"
     ],
     "mustPass": [
-      "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+      "test_W5_aParkedPayoutIsClaimableForItsOwnerAndByNobodyElse"
     ],
     "mustSay": [
       "re-split money that was already owed",
@@ -433,16 +433,16 @@
     "id": "MS8",
     "contract": "HookedCustodyTest",
     "matchTest": "test_W5|test_W4",
-    "why": "claim reads the CREATOR's parked balance rather than the caller's - a stranger drains it",
+    "why": "claim reads the CREATOR's parked balance rather than the ACCOUNT it was asked for - so claim(attacker) drains the creator. Re-anchored when claim() became claim(address): the pre-fix wording said `rather than the caller's`, which stopped being the property once the beneficiary was an argument rather than msg.sender.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        amountUsdc6 = claimableQuote6[msg.sender];\n        amount18 = claimableToken18[msg.sender];",
+        "        amountUsdc6 = claimableQuote6[account];\n        amount18 = claimableToken18[account];",
         "        amountUsdc6 = claimableQuote6[creator];\n        amount18 = claimableToken18[creator];"
       ]
     ],
     "mustFail": [
-      "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+      "test_W5_aParkedPayoutIsClaimableForItsOwnerAndByNobodyElse"
     ],
     "mustPass": [
       "test_W4_onlyThePortalMayBindOrInitialize"
