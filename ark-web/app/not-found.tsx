@@ -52,7 +52,7 @@ export default function NotFound() {
 
           <p className="mt-4 max-w-[46ch] font-display text-[16px] leading-relaxed text-bone sm:text-[19px]">
             This page does not exist. If you were after a token, every launch lives at
-            its own contract address &mdash; check the one you followed.
+            its own contract address. Check the one you followed.
           </p>
 
           <div className="mt-7 flex flex-wrap gap-3">

@@ -318,9 +318,33 @@ function WalletControl() {
           role="menu"
           className="absolute right-0 top-[calc(100%+6px)] z-30 w-[min(220px,calc(100vw-132px))] rounded-card border border-line bg-card p-2 shadow-lg sm:w-[260px]"
         >
-          <p className="break-all px-2 pt-1 text-[11px] leading-relaxed tabular-nums text-bone">
-            {account}
-          </p>
+          {/* 🔴 COPY LIVES BESIDE THE ADDRESS, NOT IN THE LIST. It used to be a
+              menu row, which put a verb about the address three rows below the
+              address itself and spent one of five slots on it. Beside the thing
+              it acts on it needs no label at all, and the list is left for
+              places you can GO. */}
+          <div className="flex items-start gap-1.5 px-2 pt-1">
+            <p className="min-w-0 flex-1 break-all text-[11px] leading-relaxed tabular-nums text-bone">
+              {account}
+            </p>
+            <button
+              type="button"
+              onClick={() => void copy()}
+              aria-label={note === "copied" ? "Address copied" : "Copy address"}
+              className="shrink-0 rounded-[4px] p-1 text-muted transition-colors hover:bg-[var(--surface-2)] hover:text-bone"
+            >
+              {note === "copied" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M20 6 9 17l-5-5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              ) : (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="2"/>
+                  <path d="M5 15V5a2 2 0 0 1 2-2h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                </svg>
+              )}
+            </button>
+          </div>
           <p className="px-2 pb-2 pt-1 text-[11px] leading-relaxed text-muted">
             {balanceUsdc6 === undefined
               ? "Reading your Arc balance..."
@@ -358,27 +382,39 @@ function WalletControl() {
             </button>
           )}
 
-          <button
-            type="button"
+          {/* 🔴 FIRST ITEM, because it is the only one that goes somewhere the
+              reader cannot otherwise reach. The owner's report was blunt: "navbar
+              doesn't have a way for me to go to my profile". Copy, Arcscan and
+              Change wallet are all things they could do another way; this is not.
+              It links by ADDRESS rather than by username so it resolves before
+              any profile row exists, and /u/<address> redirects to the claimed
+              name when there is one. */}
+          <Link
             role="menuitem"
-            onClick={() => void copy()}
-            className={`${MENU_ITEM} text-bone`}
-          >
-            {note === "copied" ? "Copied" : "Copy address"}
-          </button>
-          <a
-            role="menuitem"
-            href={`https://arc-scan.org/address/${account}`}
-            target="_blank"
-            rel="noreferrer noopener"
+            href={`/u/${account.toLowerCase()}`}
             onClick={() => setMenu(false)}
-            // /address/, never /token/. A wallet is an account on the explorer;
-            // the token route renders a contract page and says nothing useful
-            // about an EOA.
-            className={`block ${MENU_ITEM} text-bone`}
+            // 🔴 NOT A MENU_ITEM, DELIBERATELY. Four rows in the same weight
+            // make the reader scan all four; the owner's note was "make sure my
+            // profile is prominent". This is the only destination in the menu
+            // that is a page rather than an action, so it carries the accent
+            // fill the rest do not. `bg-gold text-gold-on` is the pair this
+            // codebase uses for an active pill and measures 7.0:1 in light;
+            // `bg-gold-lo text-gold-hi` is 1.9:1 and must not come back.
+            className="mt-1 flex items-center justify-between rounded-[6px] bg-gold px-3 py-2 text-[13px] font-medium text-gold-on transition-opacity hover:opacity-90"
           >
-            View on Arcscan
-          </a>
+            My profile
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="m9 6 6 6-6 6" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </Link>
+
+          <div className="my-1.5 h-px bg-line" />
+
+          {/* "Copy address" moved beside the address itself, and "View on
+              Arcscan" is gone. Five near-equal rows made the one that matters
+              hard to find; what is left is the two places you can GO and the one
+              destructive action, which is a list a reader can take in at a
+              glance. */}
           <button
             type="button"
             role="menuitem"

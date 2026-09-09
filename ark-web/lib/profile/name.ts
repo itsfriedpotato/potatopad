@@ -23,7 +23,13 @@
 /// validation used to save it. Change it and read the arithmetic on
 /// USERNAME_NOUNS first.
 export const USERNAME_MIN = 3;
-export const USERNAME_MAX = 15;
+/// 🔴 TWENTY, NOT FIFTEEN, AND THE REASON CHANGED. The reference capped at 15
+/// to match X's own limit, so a name here could always be taken there too. That
+/// goal is now inverted: see {IMPOSSIBLE_ON_X}. A handle here must be one X
+/// could never issue, so matching their ceiling buys nothing, and the ceiling
+/// instead has to fit "adjective-noun" plus a collision suffix. Longest pair is
+/// 4 + 1 + 9 = 14, plus two suffix digits is 16.
+export const USERNAME_MAX = 20;
 export const BIO_MAX = 160;
 
 /// How long a wallet must wait between username CHANGES (the first one is free).
@@ -143,6 +149,40 @@ export const USERNAME_NOUNS = [
  * result would be a real-looking identity attached to nobody, which is exactly
  * the class of invented value this codebase refuses.
  */
+/**
+ * 🔴 THE NAMESPACE RULE, AND EVERY OTHER RULE IN THIS FILE SERVES IT.
+ *
+ * An X handle is `[A-Za-z0-9_]`, at most 15 characters. No hyphens. So a name
+ * that CONTAINS A HYPHEN can never be an X handle, and a name that does not
+ * might be somebody's.
+ *
+ * That single fact splits the namespace in two and lets both halves be honest:
+ *
+ *   hyphenated  ("wishful-cynical")  free to derive, free to claim, and
+ *                                    impossible to confuse with an X account
+ *   un-hyphenated ("argus", "elon")  RESERVED. Only obtainable by connecting X
+ *                                    and proving the handle is yours
+ *
+ * Why it has to be decided now rather than later: names are permanent in
+ * practice. If we hand out un-hyphenated names today, then add "connect X to
+ * claim your handle" tomorrow, every X user arrives to find their own name
+ * already taken by a stranger who never claimed to be them, and the only
+ * remedies are breaking existing links or refusing the real owner. Reserving
+ * the half we do not own costs nothing today and is unrecoverable if skipped.
+ *
+ * It also removes impersonation from the ordinary path without a moderation
+ * queue: nobody can be mistaken for @argus if the name they can take is
+ * "argus-something".
+ */
+export const IMPOSSIBLE_ON_X = /-/;
+
+/// True when a handle is one X could never issue, and therefore one we may hand
+/// out freely. The inverse is not "valid on X": we do not validate their rules,
+/// we only refuse to spend names that might be theirs.
+export function isReservedForX(name: string): boolean {
+  return !IMPOSSIBLE_ON_X.test(normalizeUsername(name));
+}
+
 export function deriveUsername(address: string): string {
   const a = (address || "").trim().toLowerCase().replace(/^0x/, "");
 
@@ -170,7 +210,14 @@ export function deriveUsername(address: string): string {
   // extra step.
   const adjective = USERNAME_ADJECTIVES[u % USERNAME_ADJECTIVES.length];
   const noun = USERNAME_NOUNS[(u >>> 5) % USERNAME_NOUNS.length];
-  return `${adjective}${noun}`;
+
+  // 🔴 THE HYPHEN IS THE WHOLE POINT, NOT A STYLE CHOICE. See
+  // {IMPOSSIBLE_ON_X} above. A derived name of "darkarctic" is a VALID X handle
+  // shape, so handing it out would spend somebody else's name: the real
+  // @darkarctic could arrive later, connect X, and find their own handle taken
+  // by a stranger who never asked for it. "dark-arctic" cannot be an X handle,
+  // so it can never collide with one.
+  return `${adjective}-${noun}`;
 }
 
 /// The names already spoken for, as either a set or a predicate.
@@ -283,7 +330,15 @@ export function usernameError(name: string): string | null {
   const n = normalizeUsername(name);
   if (n.length < USERNAME_MIN) return `At least ${USERNAME_MIN} characters.`;
   if (n.length > USERNAME_MAX) return `At most ${USERNAME_MAX} characters.`;
-  if (!/^[a-z0-9_]+$/.test(n)) return "Lowercase letters, numbers and underscore only.";
+  if (!/^[a-z0-9-]+$/.test(n)) return "Lowercase letters, numbers and hyphens only.";
+  if (n.startsWith("-") || n.endsWith("-")) return "Cannot start or end with a hyphen.";
+  if (n.includes("--")) return "Only one hyphen at a time.";
+
+  // 🔴 A SELF-CLAIMED HANDLE MUST CONTAIN A HYPHEN, AND THIS IS THE RULE THE
+  // WHOLE NAMESPACE RESTS ON. See {IMPOSSIBLE_ON_X}. Without it the first
+  // person here could claim "elon", and the real account could never take it
+  // back, because we would have sold a name we did not own.
+  if (!n.includes("-")) return "Needs a hyphen, like wishful-cynical. Connect X to claim a name without one.";
   return null;
 }
 

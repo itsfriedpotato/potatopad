@@ -186,7 +186,7 @@ export function RiskGate() {
 
         <div id="risk-body" className="mt-4 space-y-3 text-[15px] leading-[1.65] text-bone">
           <p>
-            You trade from your own wallet, and it stays yours &mdash; Argus never holds your funds.
+            You trade from your own wallet, and it stays yours. Argus never holds your funds.
             That also means a transaction cannot be undone once your wallet signs it.
           </p>
           <p className="text-muted">

@@ -64,7 +64,9 @@ function sequentialAddresses(count: number): string[] {
 function crossProduct(): Map<string, {adjective: string; noun: string}> {
   const out = new Map<string, {adjective: string; noun: string}>();
   for (const adjective of USERNAME_ADJECTIVES) {
-    for (const noun of USERNAME_NOUNS) out.set(`${adjective}${noun}`, {adjective, noun});
+    // Joined with the hyphen the generator uses. See IMPOSSIBLE_ON_X: an
+    // un-hyphenated name is reserved for whoever owns it on X.
+    for (const noun of USERNAME_NOUNS) out.set(`${adjective}-${noun}`, {adjective, noun});
   }
   return out;
 }
@@ -250,7 +252,8 @@ describe("every name the vocabulary can produce is a name that can be saved", ()
     for (const name of PAIRS.keys()) {
       let splits = 0;
       for (let cut = 1; cut < name.length; cut++) {
-        if (adjectives.has(name.slice(0, cut)) && nouns.has(name.slice(cut))) splits++;
+        if (name[cut] !== "-") continue;
+        if (adjectives.has(name.slice(0, cut)) && nouns.has(name.slice(cut + 1))) splits++;
       }
       assert.equal(
         splits,
@@ -339,23 +342,23 @@ describe("deriveUsername spreads across the whole vocabulary", () => {
 
 describe("firstFreeUsername hands back a name nobody holds", () => {
   it("returns the candidate untouched when nothing holds it", () => {
-    assert.equal(firstFreeUsername("goldarcher", new Set()), "goldarcher");
+    assert.equal(firstFreeUsername("gold-archer", new Set()), "gold-archer");
   });
 
   it("returns the canonical form, not the string it was handed", () => {
     // The caller is going to store and compare this. Handing back
-    // "GoldArcher" would put a name in the database that no comparison in
+    // "Gold-Archer" would put a name in the database that no comparison in
     // this file would ever match again.
-    assert.equal(firstFreeUsername("  GoldArcher  ", new Set()), "goldarcher");
+    assert.equal(firstFreeUsername("  Gold-Archer  ", new Set()), "gold-archer");
   });
 
   it("appends 2 for the first collision", () => {
-    assert.equal(firstFreeUsername("goldarcher", new Set(["goldarcher"])), "goldarcher2");
+    assert.equal(firstFreeUsername("gold-archer", new Set(["gold-archer"])), "gold-archer2");
   });
 
   it("walks past a run of taken variants to the first free one", () => {
-    const taken = new Set(["goldarcher", "goldarcher2", "goldarcher3", "goldarcher5"]);
-    assert.equal(firstFreeUsername("goldarcher", taken), "goldarcher4");
+    const taken = new Set(["gold-archer", "gold-archer2", "gold-archer3", "gold-archer5"]);
+    assert.equal(firstFreeUsername("gold-archer", taken), "gold-archer4");
   });
 
   it("makes a derived name yield to a claimed one", () => {
@@ -375,32 +378,32 @@ describe("firstFreeUsername hands back a name nobody holds", () => {
     // Both properties in one assertion because they are the same mistake:
     // canonicalising the caller's set in place would fix the matching and
     // silently rewrite a collection the caller still owns.
-    const taken = new Set(["GoldArcher", "GOLDARCHER2"]);
+    const taken = new Set(["Gold-Archer", "GOLD-ARCHER2"]);
     const before = [...taken];
-    const free = firstFreeUsername("goldarcher", taken);
-    assert.equal(free, "goldarcher3", "a mixed-case entry failed to block its own name");
+    const free = firstFreeUsername("gold-archer", taken);
+    assert.equal(free, "gold-archer3", "a mixed-case entry failed to block its own name");
     assert.deepEqual([...taken], before, "the caller's set was modified");
   });
 
   it("accepts a predicate for callers that will not materialise the set", () => {
     const asked: string[] = [];
-    const free = firstFreeUsername("goldarcher", (name) => {
+    const free = firstFreeUsername("gold-archer", (name) => {
       asked.push(name);
-      return name === "goldarcher" || name === "goldarcher2";
+      return name === "gold-archer" || name === "gold-archer2";
     });
-    assert.equal(free, "goldarcher3");
-    assert.deepEqual(asked, ["goldarcher", "goldarcher2", "goldarcher3"]);
+    assert.equal(free, "gold-archer3");
+    assert.deepEqual(asked, ["gold-archer", "gold-archer2", "gold-archer3"]);
   });
 
   it("asks the predicate only about normalized names", () => {
     // The predicate is documented as safe to compare directly, so it must
     // never be handed the caller's raw casing or whitespace.
     const asked: string[] = [];
-    firstFreeUsername("  GoldArcher ", (name) => {
+    firstFreeUsername("  Gold-Archer ", (name) => {
       asked.push(name);
       return false;
     });
-    assert.deepEqual(asked, ["goldarcher"]);
+    assert.deepEqual(asked, ["gold-archer"]);
   });
 
   it("returns null rather than a name when every variant is taken", () => {
@@ -409,14 +412,18 @@ describe("firstFreeUsername hands back a name nobody holds", () => {
     // printing an identity nobody holds.
     const longest = [...PAIRS.keys()].sort((a, b) => b.length - a.length)[0];
     const taken = new Set([longest]);
-    for (let n = 2; n <= 99; n++) taken.add(`${longest}${n}`);
+    // Up to MAX_COLLISION_ATTEMPTS, not 99: the cap rose to 20 characters, so a
+    // 14-character base now has room for three digits, not two.
+    for (let n = 2; n <= 999; n++) taken.add(`${longest}${n}`);
     assert.equal(firstFreeUsername(longest, taken), null);
   });
 
   it("returns null when the candidate is already at the length cap and taken", () => {
-    const full = "a".repeat(USERNAME_MAX);
-    assert.equal(firstFreeUsername(full, new Set()), full, "a free 15-character name is fine");
-    assert.equal(firstFreeUsername(full, new Set([full])), null, "no digit fits after 15 characters");
+    // Hyphenated, because an un-hyphenated name is reserved for X and the
+    // validator refuses it before length is ever considered.
+    const full = `a-${"a".repeat(USERNAME_MAX - 2)}`;
+    assert.equal(firstFreeUsername(full, new Set()), full, "a free full-length name is fine");
+    assert.equal(firstFreeUsername(full, new Set([full])), null, "no digit fits past the cap");
   });
 
   it("never returns a variant the validator would reject", () => {
@@ -434,9 +441,9 @@ describe("firstFreeUsername hands back a name nobody holds", () => {
     // Numbering is a collision fix, not a repair. Trimming a 16-character
     // name into a free 15-character one, or padding "ab" into "ab2", would
     // hand back a DIFFERENT identity than the one asked for.
-    assert.equal(firstFreeUsername("a".repeat(USERNAME_MAX + 1), new Set()), null);
+    assert.equal(firstFreeUsername(`a-${"a".repeat(USERNAME_MAX)}`, new Set()), null);
     assert.equal(firstFreeUsername("a".repeat(USERNAME_MIN - 1), new Set()), null);
-    assert.equal(firstFreeUsername("gold-archer", new Set()), null);
+    assert.equal(firstFreeUsername("goldarcher", new Set()), null, "an un-hyphenated name is reserved for X");
     assert.equal(firstFreeUsername("аrgus", new Set()), null, "a homoglyph is not numbered into safety");
   });
 
@@ -463,20 +470,22 @@ describe("firstFreeUsername hands back a name nobody holds", () => {
 
 describe("usernameError accepts the names it is meant to", () => {
   it("takes lowercase letters, digits and underscore", () => {
-    assert.equal(usernameError("goldarcher"), null);
-    assert.equal(usernameError("arc_42"), null);
-    assert.equal(usernameError("0000"), null);
+    assert.equal(usernameError("gold-archer"), null);
+    assert.equal(usernameError("arc-42"), null);
+    // Underscore is a VALID X character, so a name carrying one is reserved.
+    assert.notEqual(usernameError("arc_42"), null);
+    assert.equal(usernameError("00-00"), null);
   });
 
   it("folds casing rather than rejecting it", () => {
     // Typing your own name in caps is not an attack, but storing it in caps
     // would let a second wallet claim the lowercase one.
-    assert.equal(usernameError("ARGUS"), null);
+    assert.equal(usernameError("ARC-ANGEL"), null);
     assert.equal(normalizeUsername("ARGUS"), "argus");
   });
 
   it("trims rather than rejecting, and trims before it counts", () => {
-    assert.equal(usernameError("  argus  "), null);
+    assert.equal(usernameError("  arc-angel  "), null);
     assert.equal(normalizeUsername("  argus  "), "argus");
     // Whitespace must not pad a two-character name into a legal one.
     assert.equal(usernameError(" ab "), `At least ${USERNAME_MIN} characters.`);
@@ -487,27 +496,28 @@ describe("usernameError refuses the names that could impersonate", () => {
   it("rejects a cyrillic lookalike, and does not launder it into the latin name", () => {
     const cyrillic = "аrgus"; // U+0430 CYRILLIC SMALL LETTER A
     assert.notEqual(cyrillic, "argus", "the fixture is not actually a homoglyph");
-    assert.equal(usernameError(cyrillic), "Lowercase letters, numbers and underscore only.");
+    assert.equal(usernameError(cyrillic), "Lowercase letters, numbers and hyphens only.");
     assert.notEqual(normalizeUsername(cyrillic), "argus", "normalizing turned a homoglyph into the real name");
   });
 
   it("rejects a cyrillic lookalike arriving in uppercase", () => {
     // Lowercasing U+0410 gives U+0430, so the fold runs and the class still
     // has to be the thing that catches it.
-    assert.equal(usernameError("АRGUS"), "Lowercase letters, numbers and underscore only.");
+    assert.equal(usernameError("А-RGUS"), "Lowercase letters, numbers and hyphens only.");
   });
 
   it("rejects zero-width and combining characters", () => {
-    assert.equal(usernameError("arg‍us"), "Lowercase letters, numbers and underscore only.");
-    assert.equal(usernameError("arguś"), "Lowercase letters, numbers and underscore only.");
-    assert.equal(usernameError("argus­"), "Lowercase letters, numbers and underscore only.");
+    assert.equal(usernameError("ar-g‍us"), "Lowercase letters, numbers and hyphens only.");
+    assert.equal(usernameError("arguś"), "Lowercase letters, numbers and hyphens only.");
+    assert.equal(usernameError("ar-gus­"), "Lowercase letters, numbers and hyphens only.");
   });
 
   it("rejects interior whitespace, punctuation and emoji", () => {
-    for (const bad of ["gold arc", "gold-arc", "gold.arc", "gold/arc", "gold\targ", "arc\u{1f954}"]) {
+    // "gold-arc" left this list: the hyphen is now required, not forbidden.
+    for (const bad of ["gold arc", "gold.arc", "gold/arc", "gold\targ", "arc\u{1f954}"]) {
       assert.equal(
         usernameError(bad),
-        "Lowercase letters, numbers and underscore only.",
+        "Lowercase letters, numbers and hyphens only.",
         `"${bad}" was accepted`
       );
     }
@@ -518,8 +528,8 @@ describe("usernameError refuses the names that could impersonate", () => {
     // class would be answering a question they did not ask.
     assert.equal(usernameError("a"), `At least ${USERNAME_MIN} characters.`);
     assert.equal(usernameError(""), `At least ${USERNAME_MIN} characters.`);
-    assert.equal(usernameError("a".repeat(USERNAME_MAX + 1)), `At most ${USERNAME_MAX} characters.`);
-    assert.equal(usernameError("a".repeat(USERNAME_MAX)), null);
+    assert.equal(usernameError(`a-${"a".repeat(USERNAME_MAX)}`), `At most ${USERNAME_MAX} characters.`);
+    assert.equal(usernameError(`a-${"a".repeat(USERNAME_MAX - 2)}`), null);
   });
 });
 
