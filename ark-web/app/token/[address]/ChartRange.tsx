@@ -46,7 +46,16 @@ export function ChartRange({current, query}: {current: RangeKey; query: TokenPar
             role="radio"
             aria-checked={on}
             className={`rounded-[4px] px-2.5 py-1 text-[11px] uppercase tracking-[0.08em] transition-colors duration-150 ${
-              on ? "bg-gold-lo text-gold-hi" : "text-muted hover:text-bone"
+              // 🔴 `bg-gold text-gold-on`, NOT `bg-gold-lo text-gold-hi`. In
+              // light mode that second pair is rgb(76,29,149) ink on
+              // rgb(124,58,237) fill - dark violet on bright violet, 1.9:1 - and
+              // light is the default theme, so it failed for almost every
+              // reader. It reads fine in DARK, where `gold-hi` is a pale
+              // lavender, which is how it survived. `gold-on` is the token that
+              // exists for ink on a gold fill: white in light at 7.0:1,
+              // near-black in dark. Same fix as the panel tabs, and the same
+              // pair `components/BoardControls.tsx` already uses for this pill.
+              on ? "bg-gold text-gold-on" : "text-muted hover:text-bone"
             }`}
           >
             {r.label}
