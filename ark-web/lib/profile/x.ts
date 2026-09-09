@@ -415,6 +415,22 @@ export function meUrl(): string {
   return `${X_ME_URL}?user.fields=${X_USER_FIELDS.join(",")}`;
 }
 
+/// The same call asking for NOTHING beyond the default fields.
+///
+/// 🔴 A FIELD MUST NOT BE ABLE TO COST SOMEBODY THEIR LINK. `public_metrics` is
+/// the follower count and it is the only thing here that is nice to have; the
+/// handle is the whole point. X gates fields by plan and answers a request for
+/// one you cannot have by refusing the WHOLE call, so asking for the follower
+/// count on the wrong tier would fail a link that had otherwise succeeded, after
+/// the user had already approved it on X's own screen.
+///
+/// So the route falls back to this and stores a null follower count, which the
+/// schema already models as "not known" rather than as zero. Connecting X costs
+/// nothing and must keep costing nothing.
+export function meUrlMinimal(): string {
+  return X_ME_URL;
+}
+
 /* ------------------------------------------------------------------ *
  * Handles
  * ------------------------------------------------------------------ */
@@ -562,6 +578,12 @@ export type XStatus =
   | "taken"
   /// X answered, but not with something usable.
   | "failed"
+  /// 🔴 X REFUSED ON QUOTA OR PAYMENT, which "failed" would have told the user
+  /// to retry. It is a distinct state because retrying cannot fix it and the
+  /// person who has to act is the operator, not the visitor. X returns 402
+  /// "credits depleted" for a read outside the app's plan and 429 when the
+  /// window is spent.
+  | "quota"
   /// No credentials on this deployment.
   | "unconfigured";
 
@@ -571,6 +593,8 @@ export function xStatusMessage(status: XStatus): string {
   switch (status) {
     case "linked":
       return "X connected.";
+    case "quota":
+      return "X is not answering right now. Nothing was changed.";
     case "denied":
       return "X connect was cancelled.";
     case "expired":
@@ -595,6 +619,7 @@ export function isXStatus(v: string | null | undefined): v is XStatus {
     v === "mismatch" ||
     v === "taken" ||
     v === "failed" ||
+    v === "quota" ||
     v === "unconfigured"
   );
 }

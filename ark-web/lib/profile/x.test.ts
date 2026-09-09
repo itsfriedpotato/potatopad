@@ -12,6 +12,7 @@ import {
   followersOf,
   isXStatus,
   meUrl,
+  meUrlMinimal,
   normalizeXHandle,
   newPkce,
   pkceChallenge,
@@ -22,6 +23,7 @@ import {
   tokenRequest,
   xCookieHeader,
   X_CALLBACK_PATH,
+  X_ME_URL,
   X_SCOPES,
   X_STATE_TTL_MS,
   X_UNCONFIGURED,
@@ -669,5 +671,33 @@ describe("the callback always lands on a profile page", () => {
     assert.equal(isXStatus("something-else"), false);
     assert.equal(isXStatus(null), false);
     assert.equal(xStatusMessage("unconfigured"), X_UNCONFIGURED);
+  });
+});
+
+describe("a plan we do not have must not cost somebody their link", () => {
+  it("offers a fields-free users/me alongside the fielded one", () => {
+    // 🔴 THE FAILURE THIS PREVENTS IS SILENT AND LATE. X gates `user.fields` by
+    // plan and refuses the WHOLE call when one is out of reach, so asking for
+    // `public_metrics` on the wrong tier fails a link the user had already
+    // approved on X's own screen. The handle is the point; the follower count
+    // is not.
+    assert.ok(meUrl().includes("public_metrics"), "the fielded call still asks for the count");
+    assert.ok(!meUrlMinimal().includes("user.fields"), "the fallback asks for no fields at all");
+    assert.ok(meUrlMinimal().startsWith(X_ME_URL), "and it is still users/me");
+  });
+
+  it("has a status for a refusal that retrying cannot fix", () => {
+    // 402 "credits depleted" and 429 are the operator's problem, not the
+    // visitor's, and "X connect failed. Try again." sends them round a loop
+    // over somebody else's billing.
+    assert.ok(isXStatus("quota"));
+    assert.notEqual(xStatusMessage("quota"), xStatusMessage("failed"));
+    assert.doesNotMatch(xStatusMessage("quota"), /try again/i);
+  });
+
+  it("says nothing was changed, because nothing was", () => {
+    // The callback returns before any write on this path, so the profile is
+    // untouched. The line has to say so or a reader assumes a half-done link.
+    assert.match(xStatusMessage("quota"), /nothing was changed/i);
   });
 });

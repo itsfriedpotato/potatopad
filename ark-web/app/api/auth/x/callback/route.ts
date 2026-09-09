@@ -32,6 +32,7 @@ import {
   appBaseUrl,
   applyXLink,
   meUrl,
+  meUrlMinimal,
   readXState,
   safeEqual,
   secureCookies,
@@ -154,10 +155,27 @@ export async function GET(req: Request) {
 
   let user: XUser;
   try {
-    const res = await toX(meUrl(), {headers: {Authorization: `Bearer ${accessToken}`}});
+    // 🔴 ASK FOR THE FOLLOWER COUNT, THEN ASK WITHOUT IT. X gates `user.fields`
+    // by plan and refuses the WHOLE call when one is out of reach, so a metric
+    // we merely like would otherwise fail a link the user had already approved
+    // on X's own screen. The retry drops every field and keeps the handle,
+    // which is the part that matters; the count stays null, which the schema
+    // already means as "not known" rather than as zero.
+    //
+    // 401 is excluded from the retry because a dead token will not answer the
+    // second call either, and a pointless round trip holds a browser open.
+    let res = await toX(meUrl(), {headers: {Authorization: `Bearer ${accessToken}`}});
+    if (!res.ok && res.status !== 401) {
+      console.error(`x users/me with fields failed: ${res.status}, retrying without them`);
+      res = await toX(meUrlMinimal(), {headers: {Authorization: `Bearer ${accessToken}`}});
+    }
     if (!res.ok) {
       console.error(`x users/me failed: ${res.status}`);
-      return done(base, address, "failed", secure);
+      // 402 is "credits depleted" and 429 is a spent window. Neither is fixed
+      // by the visitor pressing the button again, and "try again" sends them
+      // round a loop over somebody else's billing.
+      const quota = res.status === 402 || res.status === 429;
+      return done(base, address, quota ? "quota" : "failed", secure);
     }
     const body = (await res.json().catch(() => null)) as {data?: XUser} | null;
     if (!body?.data?.username) {
