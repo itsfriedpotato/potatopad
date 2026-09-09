@@ -1,0 +1,293 @@
+[
+  {
+    "id": "MS1",
+    "why": "the admin gate is deleted: onlyAdmin accepts everybody",
+    "note": "THE WHOLE SURFACE IN ONE LINE. `onlyAdmin` is the only thing between a stranger and all three pointers, and it is one comparison. test_A1 arms `expectRevert` BY SELECTOR on all five entry points with otherwise-valid arguments, so this cannot be absorbed by a later refusal.",
+    "mustFail": [
+      "test_A1_everyAdminEntryPointRefusesAStranger"
+    ],
+    "mustPass": [
+      "test_A1_control_theSameFiveCallsSucceedFromTheAdmin"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (msg.sender != admin) revert NotAdmin();",
+        "        if (false) revert NotAdmin();"
+      ]
+    ]
+  },
+  {
+    "id": "MS2",
+    "why": "the timelock is deleted: a queued change executes in the same block",
+    "note": "The delay is the ONE thing that makes a malicious hook blob visible at all (header, and POINTER_SETTABLE_SET.md section 7). test_B1 measures the boundary one second either side, so a delay of zero is red on the first arm.",
+    "mustFail": [
+      "test_B1_executeIsRefusedOneSecondBeforeTheEtaAndAcceptedAtIt"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (block.timestamp < eta) revert TimelockNotElapsed(eta);",
+        "        if (false) revert TimelockNotElapsed(eta);"
+      ]
+    ]
+  },
+  {
+    "id": "MS3",
+    "why": "the queue is not consumed: a change can be executed twice",
+    "note": "Deleting the entry BEFORE the write is what makes a change one-shot. Without it a second call re-emits PointerChanged over a value that did not move, which is a log saying something happened when nothing did.",
+    "mustFail": [
+      "test_B3_executeIsOneShot"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (block.timestamp < eta) revert TimelockNotElapsed(eta);\n        delete pointerEta[op];",
+        "        if (block.timestamp < eta) revert TimelockNotElapsed(eta);"
+      ]
+    ]
+  },
+  {
+    "id": "MS4",
+    "why": "an unqueued change executes: the queue is not consulted at all",
+    "note": "Without this, `executePointer` IS the setter and the twelve hours are decorative.",
+    "mustFail": [
+      "test_B2_executeWithoutAQueueIsRefused",
+      "test_B3_executeIsOneShot",
+      "test_B4_cancelClearsTheQueueAndARequeueRestartsTheClock"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (eta == 0) revert NotQueued();",
+        "        if (false) revert NotQueued();"
+      ]
+    ]
+  },
+  {
+    "id": "MS5",
+    "why": "the ratchet becomes a setter: the delay can be lowered",
+    "note": "THE RATCHET IS THE PROPERTY, not the delay. A lowerable delay lets a compromised admin shorten its own window to nothing and then act.",
+    "mustFail": [
+      "test_C1_theDelayCannotBeLoweredOrRestated",
+      "test_C2_aRaiseSticksAndTheOldValueBecomesIllegal"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (newDelay <= previous) revert DelayNotRaised();",
+        "        if (false) revert DelayNotRaised();"
+      ]
+    ]
+  },
+  {
+    "id": "MS6",
+    "why": "the ratchet admits an equal value: a no-op raise emits TimelockDelayRaised",
+    "note": "`<=` rather than `<`, and the difference is one character. A log that fires over an unchanged value is exactly the signal this contract asks watchers to read.",
+    "mustFail": [
+      "test_C1_theDelayCannotBeLoweredOrRestated"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (newDelay <= previous) revert DelayNotRaised();",
+        "        if (newDelay < previous) revert DelayNotRaised();"
+      ]
+    ]
+  },
+  {
+    "id": "MS7",
+    "why": "the ratchet's ceiling is deleted: it can be raised to a permanent freeze",
+    "note": "An unbounded raise is a renounce with extra steps, and the renounce was argued and withdrawn deliberately.",
+    "mustFail": [
+      "test_C3_theRatchetIsBoundedAtThirtyDays"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (newDelay > MAX_TIMELOCK_DELAY) revert DelayAboveCeiling();",
+        "        if (false) revert DelayAboveCeiling();"
+      ]
+    ]
+  },
+  {
+    "id": "MS8",
+    "why": "a raise does not persist: timelockDelay is written back to its old value",
+    "note": "The mirror of MS5. A ratchet that refuses a lowering and never actually raises is green under every refusal test and does nothing.",
+    "mustFail": [
+      "test_C2_aRaiseSticksAndTheOldValueBecomesIllegal",
+      "test_C3_theRatchetIsBoundedAtThirtyDays",
+      "test_C4_aRaiseDoesNotMoveAnInFlightEtaAndDoesBindTheNextQueue"
+    ],
+    "mustSay": [
+      "the raise did not land",
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        timelockDelay = newDelay;",
+        "        timelockDelay = previous;"
+      ]
+    ]
+  },
+  {
+    "id": "MS9",
+    "why": "the zero address is accepted as a pointer",
+    "note": "A zero pointer is a launch that clones address zero: OpenZeppelin's own warning is that such a clone INITIALIZES SUCCESSFULLY and does nothing. \u26a0\ufe0f MEASURED WHEN THIS CASE WAS FIRST RUN: deleting the zero check does NOT make the queue accept zero - the F-5 code-length check one line below catches it, so the mutant changes WHICH error is thrown rather than whether one is. It is lethal only because test_D1 arms `expectRevert` BY SELECTOR; a bare `expectRevert` would have passed against it. That is the whole argument for naming selectors, measured on this contract rather than recited.",
+    "mustFail": [
+      "test_D1_theZeroAddressIsRefused"
+    ],
+    "mustSay": [
+      "Error != expected error",
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (value == address(0)) revert ArgusErrors.ZeroAddress();",
+        "        if (false) revert ArgusErrors.ZeroAddress();"
+      ]
+    ]
+  },
+  {
+    "id": "MS10",
+    "why": "F-5 at the setter is deleted: a codeless implementation is accepted",
+    "note": "MEASURED BEFORE THE CONSTRUCTOR'S COPY OF THIS CHECK EXISTED: a Portal with a codeless `lockerImpl` launched GREEN with the entire locked supply permanently unreachable. `extcodesize` on the CLONE cannot see it.",
+    "mustFail": [
+      "test_D2_aCodelessImplementationIsRefused"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (value.code.length < (kind == Pointer.HOOK_STORE ? 2 : 1)) revert InvalidConfig();",
+        "        if (false) revert InvalidConfig();"
+      ]
+    ]
+  },
+  {
+    "id": "MS11",
+    "why": "a no-op change is accepted: PointerChanged fires over a value that did not move",
+    "note": "The log is what watchers read. A queue and an execute that move nothing are twelve hours of somebody's attention spent on nothing, reported as an implementation change.",
+    "mustFail": [
+      "test_D3_queueingTheCurrentValueIsRefused"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (value == _currentPointer(kind)) revert PointerUnchanged();",
+        "        if (false) revert PointerUnchanged();"
+      ]
+    ]
+  },
+  {
+    "id": "MS12",
+    "why": "a hook store can be queued BY ADDRESS, skipping the submission that proves its contents",
+    "note": "THE ONE STRUCTURAL GUARANTEE THE BLOB STILL HAS. `queueHookCode` deploys the store and runs both deploy-time guards against the submitted bytes; `queuePointer` would let the admin name an address nothing ever checked.",
+    "mustFail": [
+      "test_F1_aHookStoreCannotBeQueuedByAddress"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (kind == Pointer.HOOK_STORE) revert HookCodeMustBeSubmitted();",
+        "        if (false) revert HookCodeMustBeSubmitted();"
+      ]
+    ]
+  },
+  {
+    "id": "MS13",
+    "why": "an empty hook blob is accepted: every future launch CREATE2s nine arguments and no program",
+    "note": "It passes BOTH store guards - the store is a lone STOP byte and reads back as nothing - so the two constructor-grade checks are not what refuses it. \ud83d\udd34 THE MUTANT NEEDS TWO EDITS AND THE FIRST DRAFT HAD ONE, WHICH SURVIVED. Deleting the explicit `hookCode.length == 0` refusal alone is caught by `_assertCandidate`'s store floor (`code.length < 2`), which is the same refusal restated where the install happens. Two independent guards cover this condition; a mutant that removes one of them is not lethal, and reporting that as a weak test would have been the wrong reading.",
+    "mustFail": [
+      "test_F2_anEmptyHookBlobIsRefused"
+    ],
+    "mustSay": [
+      "next call did not revert as expected"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (hookCode.length == 0) revert InvalidConfig();",
+        "        if (false) revert InvalidConfig();"
+      ],
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        if (value.code.length < (kind == Pointer.HOOK_STORE ? 2 : 1)) revert InvalidConfig();",
+        "        if (value.code.length < (kind == Pointer.HOOK_STORE ? 1 : 1)) revert InvalidConfig();"
+      ]
+    ]
+  },
+  {
+    "id": "MS14",
+    "why": "the installed hook length is short by one: the reader drops the blob's last byte",
+    "note": "THE SSTORE2 OFF-BY-ONE, ON THE RUNTIME PATH. MB1 and MB2 place the same defect where the CONSTRUCTOR can and cannot see it; this places it where neither can, in the length derived at execute time. Only a test that rebuilds the preimage INDEPENDENTLY catches it - a Portal that agreed with itself would pass.",
+    "mustFail": [
+      "test_F3_theSubmittedBlobIsWhatTheHookIsBuiltFromAfterTheChange",
+      "test_F5_theRealHookCreationCodeSurvivesTheRuntimePath"
+    ],
+    "mustSay": [
+      "the Portal is not building from the submitted blob",
+      "re-pointing at the SAME hook moved the init-code hash"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "            hookCodeLength = value.code.length - 1;",
+        "            hookCodeLength = value.code.length - 2;"
+      ]
+    ]
+  },
+  {
+    "id": "MS15",
+    "why": "the queue is written with no delay at all: eta is now",
+    "note": "MS2 deletes the CHECK; this deletes the DELAY. They fail differently and only one of them is caught by test_B1 - this one is caught by the three tests that assert what `eta` IS, which is why those assertions are arithmetic against `block.timestamp` rather than `assertGt(eta, 0)`.",
+    "mustFail": [
+      "test_A1_control_theSameFiveCallsSucceedFromTheAdmin",
+      "test_B4_cancelClearsTheQueueAndARequeueRestartsTheClock",
+      "test_C4_aRaiseDoesNotMoveAnInFlightEtaAndDoesBindTheNextQueue"
+    ],
+    "mustSay": [
+      "eta is not now plus twelve hours",
+      "the re-queue did not restart the clock",
+      "the next queue did not use the raised delay"
+    ],
+    "edits": [
+      [
+        "src/ArgusV4HookedPortal.sol",
+        "        eta = uint64(block.timestamp + timelockDelay);",
+        "        eta = uint64(block.timestamp);"
+      ]
+    ]
+  }
+]

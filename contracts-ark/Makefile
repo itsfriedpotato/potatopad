@@ -283,6 +283,27 @@ census:
 # rather than scoring it - but a make target should not be one endpoint's bad
 # minute away from red either way.
 #
+# 🔴 `prove-pointer-mutants.mjs` IS THE SIXTH ENTRY AND IT ARRIVED WITH THE
+# PORTAL'S ADMIN. Fifteen cases, every one of them a REFUSAL on the authority
+# surface - the admin gate, the twelve-hour delay, the ratchet, the candidate
+# checks and the hook-blob submission path. A refusal suite is the easiest kind
+# to write vacuously, so this is the instrument that says the twenty-eight greens
+# in `PortalSettablePointersTest` are about the gates rather than about a Portal
+# that reverts one line later for a different reason.
+#
+# IT IS IN THIS LANE AND NOT IN `verify` FOR THE REASON EVERY ENTRY HERE IS: it
+# EDITS `src/ArgusV4HookedPortal.sol` transiently. No fork and no RPC; it runs
+# fifteen unit suites, which is seconds rather than the several hours
+# `prove-hooked-mutants.mjs` costs.
+#
+# 🔴 TWO OF ITS CASES ARE THERE BECAUSE THE FIRST DRAFT OF EACH SURVIVED, and
+# both survivals are recorded in the manifest's own `note` rather than deleted:
+# MS9's zero-address deletion is caught only because the test names a SELECTOR
+# (the F-5 code check throws a different error one line down), and MS13's
+# empty-blob deletion needed a second edit because two independent guards refuse
+# that condition. A mutant that does not kill is evidence about the code, not a
+# case to quietly drop.
+#
 #   node tools/nonce-ledger/prove-nonce-mutants.mjs --fork    # the other lane
 prove:
 	node tools/lib/prove-private-artifacts.mjs
@@ -290,6 +311,7 @@ prove:
 	node tools/remediate-v4-token/prove-tests-go-red.mjs
 	node tools/blob-extraction/prove-blob-mutants.mjs
 	node tools/nonce-ledger/prove-nonce-mutants.mjs
+	node tools/settable-pointers/prove-pointer-mutants.mjs
 
 # ARE THE MUTANTS STILL AIMED? Seconds, no forge, no fork, no RPC. Asserts every
 # anchor in all SEVEN mutation manifests occurs EXACTLY ONCE in its target file,
@@ -303,9 +325,11 @@ prove:
 # including ALL SEVEN of MN1-MN7 - three of which had live anchors and were
 # scored against tests deleted three commits earlier. `--match-test` on a name
 # matching nothing runs zero tests and exits 0, so those three were invisible to
-# every check in this repository. The count is 254 anchors and 325 verdicts
-# across SEVEN manifests - MEASURED on this tree after the rebase onto #37, not
-# carried over from either side of it. THE ANCHOR NUMBER IS THE THIRD DRIFT OF
+# every check in this repository. The count is 270 anchors and 349 verdicts
+# across EIGHT manifests - and it read 254/325/SEVEN until
+# `tools/settable-pointers/mutants.json` arrived with the Portal's admin surface
+# (16 anchors, 24 verdicts). MEASURED on this tree, not carried over from either
+# side of any merge; the pair the tool PRINTS is the one to read. THE ANCHOR NUMBER IS THE THIRD DRIFT OF
 # THIS SENTENCE AND THE FIRST ONE NEITHER BRANCH COULD HAVE AVOIDED: an earlier
 # revision wrote 199/339 against a Makefile that also carried its own
 # hooked-line manifest; this branch then measured 198/325 over six manifests

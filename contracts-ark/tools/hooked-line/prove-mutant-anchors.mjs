@@ -80,11 +80,15 @@ const ARK = path.resolve(HERE, "../..");
 //
 // ---------------------------------------------------------------- manifests --
 //
-// SEVEN manifests, four shapes, one assertion. They are listed rather than
+// EIGHT manifests, four shapes, one assertion. They are listed rather than
 // discovered on purpose: a glob that silently stops matching a manifest is
 // the same defect one level up, and this file exists because of that class.
 //
-// 🔴 THE WORD "SEVEN" IS THE FIFTH CORRECTION OF THIS SENTENCE, AND IT IS THE
+// 🔴 THE WORD "EIGHT" IS THE SIXTH VALUE THIS SENTENCE HAS CARRIED. The
+// settable-pointer manifest made it eight; every correction before that is kept
+// below because the pattern is the point and not the number.
+//
+// 🔴 "SEVEN" WAS THE FIFTH CORRECTION OF THIS SENTENCE, AND IT WAS THE
 // SECOND CONSECUTIVE ONE CAUSED BY A MERGE RATHER THAN BY AN EDIT. It said
 // "Three" against a list of four, which the audit found; arc-chain made it
 // five when the blob-extraction manifest arrived; #37 made it six by bringing
@@ -182,6 +186,22 @@ const MANIFESTS = [
   // in this repository that looks at them at all between one fork run and the
   // next.
   { file: "tools/nonce-ledger/mutants.json", read: readJsonManifest },
+  // 🔴 THE SETTABLE-POINTER manifest, added with the Portal's admin surface. It
+  // is here for the reason the two above it are - a mutation manifest outside
+  // this check is a set of anchors nothing verifies - and for one more that is
+  // specific to it: fourteen of its fifteen anchors are single lines inside
+  // `src/ArgusV4HookedPortal.sol`, the same file whose four rotted anchors this
+  // tool was written to report, and every one of them is a REFUSAL that a
+  // reviewer might reasonably reword. A reworded gate makes its mutant
+  // unapplied, which reads as a smaller manifest rather than as a failure.
+  //
+  // TWO OF ITS CASES SHARE AN ANCHOR WITH A THIRD (MS10 and MS13 both aim at
+  // `_assertCandidate`'s store floor). That is legal and is checked: the
+  // duplicate rule below is about the same anchor appearing in two DIFFERENT
+  // manifests, which is the case no per-manifest check can see. Inside one
+  // manifest it is how a two-edit mutant is written, and `tools/blob-extraction`
+  // already does it with MA1/MA3.
+  { file: "tools/settable-pointers/mutants.json", read: readJsonManifest },
 ];
 
 /// A JSON manifest. One record per (mutant, edit, anchor).
