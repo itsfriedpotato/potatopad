@@ -423,17 +423,37 @@ function OutLink({href, children}: {href: string; children: React.ReactNode}) {
 /// `reachedBackToBlock` is that page's lower edge, so resuming from a block
 /// skips every trade in between.
 ///
-/// 🔴 SIXTY SITS UNDER A MEASURED CEILING, SO WIDENING IT IS NOT FREE. The
-/// window is one log walk, but it is also ONE ACCOUNT LOOKUP PER ROW, and the
-/// endpoint this app deploys against refuses batches - so those are sixty
-/// SEQUENTIAL round trips under `ACCOUNTS_BUDGET_MS`. Measured cold: ~36ms
-/// each, 2.1s, 53% of that budget, none unresolved. The figures and the ceiling
-/// they imply live on that constant in lib/trades.ts rather than being copied
-/// here, because it owns the budget. What lives HERE is the consequence: this
-/// is the number somebody raises when they want a longer tape, and `MAX_LIMIT`
-/// would let them reach 100, which is near 90% of the budget. Re-measure first.
-const TRADE_PAGE_SIZE = 10;
-const TRADE_PAGES = 6;
+/// 🔴 THE WINDOW SITS UNDER A MEASURED CEILING, SO WIDENING IT IS NOT FREE. It
+/// is one log walk, but it is also ONE ACCOUNT LOOKUP PER ROW, and the endpoint
+/// this app deploys against refuses batches - so those are SEQUENTIAL round
+/// trips under `ACCOUNTS_BUDGET_MS`. Measured cold at sixty: ~36ms each, 2.1s,
+/// 53% of that budget, none unresolved. Fifty-six is under the figure that was
+/// measured, so it inherits that headroom rather than needing its own. The
+/// figures and the ceiling they imply live on that constant in lib/trades.ts,
+/// which owns the budget. What lives HERE is the consequence: this is the number
+/// somebody raises when they want a longer tape, and `MAX_LIMIT` would let them
+/// reach 100, near 90% of the budget. Re-measure first.
+///
+/// 🔴 EIGHT ROWS IS A HEIGHT DECISION, AND THE HONEST ARITHMETIC IS NOT THE ONE
+/// THIS COMMENT FIRST CARRIED. Measured on the running page rather than derived:
+/// the panel is `200 + 44n` - tab bar 87, head 41, row 44, footer 72 - so eight
+/// rows is 554px and ten would be 640px.
+///
+/// The figure it replaces was measured too, and it is SMALLER, not larger: the
+/// old side-by-side Taxes/Fees row is 242px on $ARCASH and 413px on $GARC. An
+/// earlier estimate of "~525px" was read off a screenshot at an unknown scale
+/// and was simply wrong, which is why these numbers were taken off the DOM.
+///
+/// So the tabs do not shrink this page and no row count makes them: matching
+/// 413px would need four rows, which is not a trade table. WHAT THEY BUY is that
+/// the trades table is not ADDITIVE - a separate card below would put GARC at
+/// 554 + 413 = 967px, and folding Taxes and Fees behind tabs spends their 413
+/// twice over instead of once. Eight rows rather than ten is then simply the
+/// smaller of the two offered heights, which is what the owner asked for.
+///
+/// Changing this changes the page's height; it is not only a paging preference.
+const TRADE_PAGE_SIZE = 8;
+const TRADE_PAGES = 7;
 const TRADE_LIMIT = TRADE_PAGE_SIZE * TRADE_PAGES;
 
 /// `?page=` as a 1-based index, falling back the way `rangeFor` and `panelFor`
