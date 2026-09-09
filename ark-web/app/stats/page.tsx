@@ -114,7 +114,17 @@ function DailyChart({
         Complete UTC days. Latest {day(daily[daily.length - 1].dayStartSec)}, peak {format(max)}.
       </p>
 
-      <div className="mt-4 flex h-[96px] items-end gap-[3px]">
+      {/* 🔴 TALLER AND NARROWER, AND THE HEIGHT IS THE POINT. At 96px with
+          seven days the bars were wide slabs and a good day looked like a
+          slightly taller slab: the shape carried almost none of the growth the
+          numbers show. Height is what a bar chart encodes with, so giving it
+          more room is giving the data more room, not decoration.
+
+          The width cap does the other half. `flex-1` alone spreads seven bars
+          across the full card, so each is far wider than it is tall and the
+          series reads as a block. Capped and centred, the bars stay bars at
+          seven days and still fill the space at thirty. */}
+      <div className="mt-4 flex h-[160px] items-end gap-[6px]">
         {daily.map((b, i) => {
           const v = value(b);
           // Percentages against a bigint max, kept in bigint until the last
@@ -125,10 +135,10 @@ function DailyChart({
             <div
               key={b.dayStartSec}
               title={`${day(b.dayStartSec)} UTC: ${format(v)}`}
-              className="group/bar flex h-full flex-1 items-end"
+              className="group/bar flex h-full flex-1 items-end justify-center"
             >
               <div
-                className={`w-full rounded-[2px] transition-colors ${
+                className={`w-full max-w-[34px] rounded-[3px] transition-colors ${
                   // 🔴 ONE COLOUR AT TWO OPACITIES, NOT TWO COLOURS. This was
                   // `gold` for the newest bar and `gold-lo` for the rest, which
                   // reads as a highlight in dark - where `gold` is the LIGHTER
