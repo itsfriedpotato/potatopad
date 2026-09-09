@@ -97,10 +97,21 @@ contract ArgusV4HookedPortalCurveHarness is ArgusV4HookedPortal {
         address quoteAsset_,
         address treasury_,
         uint16 treasuryBps_,
-        uint16 devBuyMaxBps_
+        uint16 devBuyMaxBps_,
+        address admin_
     )
         ArgusV4HookedPortal(
-            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+            pm,
+            posm,
+            sv,
+            tokenImpl_,
+            lockerImpl_,
+            splitterImpl_,
+            quoteAsset_,
+            treasury_,
+            treasuryBps_,
+            devBuyMaxBps_,
+            admin_
         )
     {}
 
@@ -192,10 +203,21 @@ contract ArgusV4HookedPortalPositionHarness is ArgusV4HookedPortal {
         address quoteAsset_,
         address treasury_,
         uint16 treasuryBps_,
-        uint16 devBuyMaxBps_
+        uint16 devBuyMaxBps_,
+        address admin_
     )
         ArgusV4HookedPortal(
-            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+            pm,
+            posm,
+            sv,
+            tokenImpl_,
+            lockerImpl_,
+            splitterImpl_,
+            quoteAsset_,
+            treasury_,
+            treasuryBps_,
+            devBuyMaxBps_,
+            admin_
         )
     {}
 
@@ -314,10 +336,21 @@ contract ArgusV4HookedPortalUncheckedHookHarness is ArgusV4HookedPortal {
         address quoteAsset_,
         address treasury_,
         uint16 treasuryBps_,
-        uint16 devBuyMaxBps_
+        uint16 devBuyMaxBps_,
+        address admin_
     )
         ArgusV4HookedPortal(
-            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+            pm,
+            posm,
+            sv,
+            tokenImpl_,
+            lockerImpl_,
+            splitterImpl_,
+            quoteAsset_,
+            treasury_,
+            treasuryBps_,
+            devBuyMaxBps_,
+            admin_
         )
     {}
 
@@ -393,10 +426,21 @@ contract ArgusV4HookedDevBuyHarness is ArgusV4HookedPortal {
         address quoteAsset_,
         address treasury_,
         uint16 treasuryBps_,
-        uint16 devBuyMaxBps_
+        uint16 devBuyMaxBps_,
+        address admin_
     )
         ArgusV4HookedPortal(
-            pm, posm, sv, tokenImpl_, lockerImpl_, splitterImpl_, quoteAsset_, treasury_, treasuryBps_, devBuyMaxBps_
+            pm,
+            posm,
+            sv,
+            tokenImpl_,
+            lockerImpl_,
+            splitterImpl_,
+            quoteAsset_,
+            treasury_,
+            treasuryBps_,
+            devBuyMaxBps_,
+            admin_
         )
     {}
 

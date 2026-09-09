@@ -442,7 +442,8 @@ abstract contract DeployV4HookedForkBase is Test {
             quote,
             treasury_,
             bps,
-            devBuyBps
+            devBuyBps,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 
@@ -1916,7 +1917,8 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
             quoteConst,
             treasuryAddr,
             bpsConst,
-            devBuyConst
+            devBuyConst,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 ts = _saltFor(u, creatorAddr, true);
@@ -1946,7 +1948,8 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
             quoteConst,
             treasuryAddr,
             bpsConst,
-            devBuyConst
+            devBuyConst,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         address sp = D.portal.predictSplitter(creatorAddr, bytes32(0));
@@ -2313,7 +2316,8 @@ contract DeployV4HookedProvenanceTest is DeployV4HookedForkBase {
                     quoteConst,
                     treasuryAddr,
                     bpsConst,
-                    devBuyConst
+                    devBuyConst,
+                    0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
                 )
             )
         );

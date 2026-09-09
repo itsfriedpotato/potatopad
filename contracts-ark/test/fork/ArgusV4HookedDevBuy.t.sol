@@ -371,7 +371,8 @@ contract HookedDevBuyCapTest is HookedDevBuyBase {
             ArgusUnits.USDC,
             treasury,
             TREASURY_BPS,
-            CAP_BPS
+            CAP_BPS,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 

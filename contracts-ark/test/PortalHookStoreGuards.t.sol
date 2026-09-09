@@ -122,7 +122,8 @@ contract PortalHookStoreGuardsTest is Test {
             ArgusUnits.USDC,
             TREASURY,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 
