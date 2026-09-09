@@ -202,7 +202,8 @@ abstract contract AuditBase is HookedLineBase {
             quoteAsset_,
             treasury,
             treasuryBps_,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 
@@ -958,7 +959,8 @@ contract AuditHookedPortalImplTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 
@@ -1372,7 +1374,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
         p = new ArgusV4HookedPortal(
             IV4PoolManager(ArcV4.POOL_MANAGER),
@@ -1384,7 +1387,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 
@@ -1541,7 +1545,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
@@ -1578,7 +1583,8 @@ contract AuditHookedPortalRefusalReachTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 s = _saltForOn(u, creator, ArgusUnits.USDC, true);
@@ -1846,7 +1852,8 @@ contract AuditHookedPortalDependencyRefusalTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);
@@ -1877,7 +1884,8 @@ contract AuditHookedPortalDependencyRefusalTest is AuditBase {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 s = _saltForOn(p, creator, ArgusUnits.USDC, true);

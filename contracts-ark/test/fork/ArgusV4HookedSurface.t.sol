@@ -1278,7 +1278,8 @@ contract HookedDoSTest is HookedLineBase {
             ArgusUnits.USDC,
             address(badTreasury),
             TREASURY_BPS,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 s = _saltForOn(p2, creator, true);
@@ -1411,7 +1412,8 @@ contract HookedMathParityTest is HookedLineBase {
             ArgusUnits.USDC,
             treasury,
             TREASURY_BPS,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 

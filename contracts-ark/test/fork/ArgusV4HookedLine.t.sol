@@ -320,7 +320,8 @@ abstract contract HookedLineBase is ArcPoolFixture {
             ArgusUnits.USDC,
             treasury,
             TREASURY_BPS,
-            DEV_BUY_MAX_BPS
+            DEV_BUY_MAX_BPS,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         vm.label(address(portal), "HookedPortal");
