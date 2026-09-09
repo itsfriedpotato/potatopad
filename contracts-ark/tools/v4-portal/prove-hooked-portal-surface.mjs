@@ -154,7 +154,7 @@ const CASES = [
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {\n`]],
     mustFail: ["test_HP1_theHookedPortalsExternalSurfaceIsExactlyThis",
-      "test_HP2_exactlyTwoOfTheThirtyOneCanChangeState",
+      "test_HP2_exactlyTwoOfTheThirtyTwoCanChangeState",
       "test_HP3_theForbiddenNamesAreAbsent",
       "test_HP9_nothingOnThePortalReachesThePoolManagerOutOfWindow"],
     mustPass: ["test_HP0_control_theComparatorDetectsBothDirections",
@@ -179,7 +179,7 @@ const CASES = [
       `    fallback() external {}
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {\n`]],
-    mustFail: ["test_HP2_exactlyTwoOfTheThirtyOneCanChangeState"],
+    mustFail: ["test_HP2_exactlyTwoOfTheThirtyTwoCanChangeState"],
     mustPass: ["test_HP1_theHookedPortalsExternalSurfaceIsExactlyThis",
       "test_HP9_nothingOnThePortalReachesThePoolManagerOutOfWindow"],
     mustSay: ["grew a receive() or fallback()"],
@@ -210,6 +210,55 @@ const CASES = [
     mustSay: ["CONTROL FAILED: the legitimate in-window call was refused"],
   },
 ];
+
+// ---------------------------------------------------------------------------
+// EVERY NAME IN `mustFail`/`mustPass` MUST EXIST IN THE SUITE, CHECKED BEFORE
+// ANY CASE RUNS.
+// ---------------------------------------------------------------------------
+// 🔴 THIS EXISTS BECAUSE IT HAPPENED. The Portal's external surface grew from 31
+// signatures to 32, `test_HP2_exactlyTwoOfTheThirtyOneCanChangeState` was renamed
+// `...ThirtyTwo...` with it, and this file was not. S4 and S5 then reported
+// `did NOT go red: test_HP2_exactlyTwoOfTheThirtyOne...` - naming a test that no
+// longer existed - and scored 5/7. The suite was fine; the prover had gone blind.
+//
+// `red()` and `green()` are regexes over the run output, so a name matching
+// nothing is neither, and the rot does at least fail loudly rather than pass
+// vacuously. What it CANNOT do is say which of the two happened: "the test ran
+// and stayed green" and "there is no such test" print the identical message, and
+// the one it prints is the alarming one. That cost real time to disambiguate.
+//
+// So the distinction is drawn HERE instead, once, before any mutation is applied
+// - the same job `prove-mutant-anchors.mjs` does for mutation anchors, which
+// exists for the same reason and which `make anchors` cannot extend to this file
+// because these are test names rather than source anchors.
+//
+// `--self-test` renames one expectation and requires this to catch it.
+const suiteText = fs.readFileSync(SUITE, "utf8");
+const declared = new Set(
+  [...suiteText.matchAll(/function\s+(test_[A-Za-z0-9_]+)\s*\(/g)].map((m) => m[1]),
+);
+if (process.argv.includes("--self-test")) {
+  declared.delete("test_HP9_nothingOnThePortalReachesThePoolManagerOutOfWindow");
+}
+const unknown = [];
+for (const c of CASES) {
+  for (const [field, names] of [["mustFail", c.mustFail], ["mustPass", c.mustPass]]) {
+    for (const t of names || []) if (!declared.has(t)) unknown.push(`${c.id}.${field}  ${t}`);
+  }
+}
+if (unknown.length) {
+  console.error(`\n*** ${unknown.length} EXPECTATION(S) NAME A TEST THAT DOES NOT EXIST IN ${SUITE}.`);
+  console.error(`*** This is NOT a red test. It is a prover that cannot see the test it names,`);
+  console.error(`*** and every case carrying one scores a meaningless FAIL. Fix the names.\n`);
+  for (const u of unknown) console.error(`      ${u}`);
+  console.error("");
+  process.exit(3);
+}
+if (process.argv.includes("--self-test")) {
+  console.error("\n*** SELF-TEST DID NOT FIRE: a deleted test name was not caught. ***\n");
+  process.exit(3);
+}
+console.log(`  ${declared.size} tests declared in the suite; every mustFail/mustPass name resolves.`);
 
 console.log("\nDEMONSTRATED RED FOR EVERY TEST IN test/unit/HookedPortalUnlockSurface.t.sol\n");
 let failures = 0;

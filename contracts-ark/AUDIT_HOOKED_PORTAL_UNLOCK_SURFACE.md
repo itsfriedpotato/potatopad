@@ -5,8 +5,19 @@ Portal a stranger can call directly, and the one whose refusal had never been sh
 
 **Branch:** `audit/hooked-portal-unlock-surface`, off `origin/arc-chain` (`8cf43c3`).
 **Date:** 2026-09-07. **Chain:** Arc mainnet 5042.
-**Contract changes: NONE.** `git diff origin/arc-chain -- src/` is empty; the Portal's
-EIP-170 headroom is unchanged at **450 bytes (1.8%)**.
+**Contract changes: NONE.** `git diff origin/arc-chain -- src/` is empty; this branch does
+not move the Portal's EIP-170 headroom, which is **252 bytes (1.0%)** for the tree at
+`daaa586`.
+
+> 🔴 **THIS LINE READ "450 bytes (1.8%)" UNTIL 2026-09-08, AND 450 IS A REAL MEASUREMENT OF
+> THE WRONG CONTRACT.** Three different Portals carry three different numbers, and the
+> original line named none of them: the tree **252 B**, the LIVE Portal
+> `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` **374 B**, and the superseded first deploy
+> `0x056B278ebB887561249bb05315CEbbb1736CEadF` **450 B** — which `DEPLOYED.md:190` had
+> already marked *"IS NOT THE LIVE PORTAL"*. All three re-measured 2026-09-08 (`forge build
+> --sizes`, and `cast code` against Arc mainnet for the two deployed ones). Every headroom
+> figure in this repository should name its subject; this one did not, so it aged into a
+> false statement about a contract nobody had looked at.
 
 ---
 
@@ -98,7 +109,8 @@ then the suite: all 13 still pass, because `forge test` rebuilds them. The pin i
 
 ### 3.1 The surface pin — `HookedPortalSurfacePin`, 4 tests
 
-`ArgusV4HookedPortal` exposes **31 signatures**, pinned by set-equality in both directions
+`ArgusV4HookedPortal` exposed **31 signatures** when this was written and exposes **32** at
+`daaa586`, pinned by set-equality in both directions
 (the hook's C-1 does count + membership; this reuses the stronger `_diff` comparator from
 `RemediateExternalSurface`, which names the function that appeared or vanished).
 `test_HP0` is the in-run positive control: the comparator is shown to see an addition and a
@@ -130,7 +142,8 @@ and reports a clean absence.
 > **`test_HP9`: with no launch in flight, no entry point on `ArgusV4HookedPortal` reaches the
 > PoolManager as a swapper or an LP — from any caller.**
 
-All 31 selectors × 5 calldata shapes × 3 senders, with `vm.startStateDiffRecording()` so
+All 32 selectors × 5 calldata shapes × 3 senders (31 when written), with
+`vm.startStateDiffRecording()` so
 accesses **inside reverted frames** are counted. Only `unlock`/`swap`/`modifyLiquidity`/
 `donate` count; `sync`/`settle`/`take`/`initialize` are settlement, which C-7's own text
 classifies as legitimate.
@@ -370,7 +383,7 @@ node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect
 
 - **`launch` reaching the PoolManager is not asserted by the unit sweep.** It is swept and
   contributes zero, because it cannot pass its own argument checks on synthetic calldata. The
-  claim `HP9` makes is about the *other thirty*. That `launch` legitimately reaches the
+  claim `HP9` makes is about the *other thirty-one*. That `launch` legitimately reaches the
   PoolManager is exercised by the fork suites.
 - **`AnsweringPoolManager` is not a v4 simulator.** It keeps no pool, no price and no curve. It
   exists so the in-window arm of each paired control can *complete*; nothing about pricing is
@@ -386,3 +399,116 @@ node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect
   covered, and there is no function on the Portal that would move one.
 - **No mainnet transaction was sent.** Everything is `vm.createSelectFork` against
   `rpc.arc-scan.org` at the suite's existing pin.
+
+---
+
+## 9. RE-VERIFICATION AT `daaa586`, 2026-09-08 — AND THE PROVER HAD GONE BLIND
+
+This report was written against `8cf43c3`. `arc-chain` has since taken **104 commits**, and
+`src/ArgusV4HookedPortal.sol` — the subject — moved **386 lines** over that range. So the
+question was not whether the report still reads well, it was whether the instruments it
+shipped still measure anything.
+
+**The branch itself is empty.** `audit/hooked-portal-unlock-surface` was merged into
+`arc-chain` at `2836c19` on 2026-09-07; `git log origin/arc-chain..HEAD` is empty and
+rebasing fast-forwards to `daaa586` with zero commits of its own. Everything below was
+re-run on `arc-chain`'s own tip, not on a branch.
+
+### 9.1 What still holds
+
+| | at `8cf43c3` | at `daaa586` | |
+|---|---|---|---|
+| anchors, all 4 manifests | 160, each once | **173, each once** | ✅ |
+| unit suite | 592 | **603**, 0 failed | ✅ |
+| `HookedPortalUnlockSurface.t.sol` | 13 | **13**, 0 failed | ✅ |
+| `AuditHookedPortalUnlockRoute.t.sol` | 7 | **7**, 0 failed | ✅ |
+| M31h | KILLED by `test_HP5…` +1 | **KILLED by `test_HP5…` +1** | ✅ |
+| M32h | KILLED by `test_HP6…` +3 | **KILLED by `test_HP6…` +3** | ✅ |
+| M33h | KILLED by `test_HP9…` +7 | **KILLED by `test_HP9…` +7** | ✅ |
+
+All three mutants go red at the new tip, killed by the same named tests, each now behind the
+pre-control the harness gained after this branch landed. The four positive controls —
+`HP10`, `HP11`, `R3_control`, `R4_control` — all fire.
+
+### 9.2 🔴 What did NOT hold: `prove-hooked-portal-surface.mjs` scored 5/7
+
+**S4 and S5 both reported `did NOT go red: test_HP2_exactlyTwoOfTheThirtyOneCanChangeState`.**
+
+The surface grew from 31 signatures to 32 downstream of this branch. The pin tracked it —
+`test_HP2` was renamed `…OfTheThirtyOne…` → `…OfTheThirtyTwo…` at
+`test/unit/HookedPortalUnlockSurface.t.sol:350`, and `HP1`'s set-equality was updated with it.
+**The prover was not.** It went on naming a test that no longer exists, at lines 157 and 182.
+
+**The test never stopped detecting. The program that proves it detects went blind.** Measured:
+correcting the two names and re-running gives **7/7**, with `HP2` red under both S4 and S5 and
+every `mustSay` string present. Nothing about the Portal, the guard or the suite had changed.
+
+**Why this matters more than a typo.** §8 of this report names `HP2` as *the load-bearing
+assertion* — the arithmetic bound on the state-changing surface, of which the sweep is only
+corroboration. S4 is the case that plants the exact defect the brief was written about, a
+second `nonReentrant` entry point reaching `unlock`. For an unknown window, the repository
+could not demonstrate that its load-bearing assertion fires against the defect it exists for.
+
+**The rot direction was the safe one, and that is luck rather than design.** `red(t)` and
+`green(t)` are both regexes over the run output, so a name that matches nothing is neither red
+nor green and lands in `missingRed`/`missingGreen` either way — loudly. But the message it
+prints, *"did NOT go red"*, is indistinguishable from a genuine regression in the code, which
+is the more alarming reading and cost time here. **The prover cannot tell "the test ran and
+stayed green" from "no such test".**
+
+### 9.2.1 The gap that let it happen, closed
+
+`prove-mutant-anchors.mjs` exists precisely because mutation anchors rot, and it distinguishes
+zero occurrences from more than one. **Nothing guarded the test NAMES in
+`prove-hooked-portal-surface.mjs`** — and `make anchors`, which passed 173/173 here, cannot be
+extended to cover them, because these are test names in a JS array rather than anchors in a
+source file.
+
+Added: before any mutation is applied, every name in every `mustFail`/`mustPass` is required to
+exist among the `test_*` functions declared in the suite. A name that does not resolve exits 3
+with its own message — *"This is NOT a red test. It is a prover that cannot see the test it
+names"* — which is the sentence that was missing this morning.
+
+**Proven rather than asserted, because a guard that cannot fire is worth nothing here:**
+
+| control | result |
+|---|---|
+| `--self-test` deletes `test_HP9…` from the declared set | fires, exit 3, names all **6** sites |
+| the **real** historical rot re-introduced (`…ThirtyTwo…` → `…ThirtyOne…`) | fires, exit 3, names `S4.mustFail` and `S5.mustFail` |
+| committed tree | `13 tests declared in the suite; every mustFail/mustPass name resolves.` → **7/7** |
+
+The second row is the one that matters: the guard is shown catching the specific defect that
+actually occurred, in under a second, without compiling anything.
+
+### 9.3 Stale figures corrected in this report
+
+- **EIP-170 headroom, §header** — read 450 B, which is the *superseded* Portal `0x056B278e`.
+  Tree at `daaa586` is **252 B**, live Portal `0x7A17Ab01` is **374 B**. See the banner there.
+- **Surface size, §3.1 / §3.2 / §8** — read 31 signatures; it is **32** at `daaa586`.
+
+### 9.4 Unchanged and still open
+
+§7 reports `make verify` red on the untested-paths pin at *"42 paths, expected 41"*. **That
+specific failure is gone and a different one has replaced it.** The Makefile at `daaa586` reads
+`--expect-contracts 14 --expect-libraries 7 --expect-untested 43` and `verify` gained a `keeper`
+target. Re-run 2026-09-08:
+
+```
+INSTRUMENT SAW 8 LIBRARIES, EXPECTED 7. A library under src/ was added or removed, or an
+artifact lost its AST. ... refusing to report a clean run.
+  saw: ArgusConstants, ArgusErrors, ArgusUnits, ArgusV4Curve, ArgusV4DevBuy,
+       ArgusV4Liquidity, ArgusV4HookFlags, TickMath
+make: *** [census] Error 2
+```
+
+**`src/libraries/ArgusV4Curve.sol` was added by `e5ab247`, after `af9fa26` set
+`--expect-libraries 7`, and the pin was never raised.** `make verify` is therefore still red at
+the tip, still for a reason unrelated to this work, and now on the *third* pin rather than the
+second. Attribution is definitional rather than argued: the only files this pass changed are
+this report and `tools/v4-portal/prove-hooked-portal-surface.mjs`, neither of which is under
+`src/` and neither of which census reads.
+
+**The pin is again deliberately not bumped, for §7's reason** — the number exists to force a
+person to look at what was added, and absorbing someone else's library into it silently is the
+failure it was built to prevent. It is a one-word change (`7` → `8`) belonging to whoever
+landed `ArgusV4Curve`.
