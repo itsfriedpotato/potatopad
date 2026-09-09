@@ -98,6 +98,56 @@ For a partial alpha in hand-written CSS write `rgb(var(--x-rgb) / 0.4)`. Never
 
 ## Verification
 
+## Type
+
+Colour was never the only contract. There was no type contract at all: 470
+`text-[NNpx]` call sites, twelve sizes between 9 and 42, no ratio between any two
+of them, and not one Tailwind size class. 89% of all type was 15px or smaller. A
+page whose whole vocabulary is 10-13px has no hierarchy, because everything is a
+caption and so nothing is a headline, and readers report that as "low contrast"
+and "looks old" while every colour pair in the file measures fine.
+
+🔴 **`tailwind.config.ts` IS THE AUTHORITY FOR THE VALUES**, for exactly the
+reason `globals.css` is the authority for the colours: a second copy of seven
+numbers is seven numbers that go stale silently while sounding official. What is
+recorded here is only the part that must not drift.
+
+**Seven keys, anchored at `body` and derived by √2**, with one 2^¼ half-step at
+`small` because a data UI needs a size between caption and body and √2 offers
+none:
+
+`text-caption` · `text-small` · `text-body` · `text-title` · `text-head` ·
+`text-display` · `text-hero`
+
+### Rules
+
+1. **New type takes a key, not `text-[NNpx]`.** The 470 arbitrary values are
+   being converted file by file and are not a precedent. An arbitrary value is
+   also a size with NO line-height, which is how the whole site came to inherit
+   1.5 at every size including display ones.
+2. **The scale's line-heights are unitless and must stay unitless.** Tailwind
+   accepts `"24px"` in that slot quite happily and it INHERITS: one `text-body`
+   on a container then pins every descendant to a 24px line box whatever its own
+   size. This is what lets `<body>` carry `text-body` at all.
+3. **`leading-*` and `tracking-*` still override the scale**, because Tailwind
+   emits fontSize before both. That is load-bearing rather than incidental: the
+   addresses set in `leading-relaxed` and every `tracking-[0.09em]` micro label
+   depend on it. Verified in the built stylesheet, not assumed.
+4. **Never a `2xl:` variant, and no `screens` key.** Unrelated to type on its
+   face and not at all in practice, because a display step invites a responsive
+   one: `.app-scale` breaks the moment the largest breakpoint in use passes 1280.
+   The invariant and its arithmetic are in `app/globals.css`.
+5. **`font-mono` is for numbers, tickers and addresses.** Not for the labels
+   beside them and not for names. It is Geist Mono, the display face's own
+   companion; the argument for it is beside the `mono` key in
+   `tailwind.config.ts`.
+6. 🔴 **Leave `tabular-nums` alone.** It is on ~479 elements and it is already
+   right. "No tabular figures is a tell" is false, and DexScreener sets `normal`.
+   Tabular figures matter when digits change IN PLACE, which is this site's live
+   price case exactly, and that is the whole reason they are here.
+
+## Verification
+
 `npx tsc --noEmit` clean, `npm test` green, and every route 200 in BOTH themes.
 The suite count is deliberately NOT written here: it moves every time anyone adds
 a test, and a stale number in the file every agent reads first is worse than no

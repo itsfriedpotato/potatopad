@@ -2,6 +2,7 @@ import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {TradeTape} from "@/components/TradeTape";
 import {boardFigures, type TokenFigures} from "@/lib/board/figures";
+import {EyeProgress} from "@/components/EyeProgress";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
 import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
 import {lastTradeLabel, readLastTrades, venueKey, type LastTrades} from "@/lib/lastTrade";
@@ -689,6 +690,19 @@ function TokenListRow({
         />
       </td>
       <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-muted">
+        {/* 🔴 THE EYE IS REINFORCEMENT AND THE WORDS ARE THE ANSWER. Argus is
+            the hundred-eyed watchman and until now the lore stopped at the
+            logo, so the mark earns its place here: an eye opening as a launch
+            travels its curve. It sits BESIDE the text rather than replacing it,
+            which is WCAG 1.4.1 at Level A - a shape and a colour may never be
+            the only thing carrying a state. It also respects all six stages
+            rather than a percentage, which is the part a naive version gets
+            wrong: `curve-complete` and `bondable` both sit at 10,000bps, and a
+            fully open eye on both would promise a bond transaction that does
+            not exist on the v4 line. See components/EyeProgress.tsx. */}
+        <span className="inline-flex items-center justify-end gap-2">
+          <EyeProgress stage={stage} boardingBps={token.boardingBps} size={20} />
+          <span>
         {/* The column holds three kinds of value, which is why its header says
             "Curve" rather than "Boarding": a percentage while the token is
             travelling, and a state once it is not. A token past the bond tick
@@ -714,6 +728,8 @@ function TokenListRow({
                 // The card beside this says "No bonding curve"; they must agree.
                 "No curve"
               : `${Math.min(100, Math.round((token.boardingBps ?? 0) / 100))}%`}
+          </span>
+        </span>
       </td>
       {lastTrade !== null && (
         <td className="whitespace-nowrap px-4 py-3 text-right text-muted">{lastTrade}</td>

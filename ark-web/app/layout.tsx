@@ -1,5 +1,5 @@
 import type {Metadata} from "next";
-import {Geist, Inter} from "next/font/google";
+import {Geist, Geist_Mono, Inter} from "next/font/google";
 import "./globals.css";
 import {Nav} from "@/components/Nav";
 import {RiskGate} from "@/components/RiskGate";
@@ -28,6 +28,47 @@ import {WalletProvider} from "@/lib/wallet";
 /// for the seconds before a webfont loads, and on any device that blocks them.
 const display = Geist({subsets: ["latin"], variable: "--font-display", display: "swap"});
 const sans = Inter({subsets: ["latin"], variable: "--font-sans", display: "swap"});
+
+/// THE THIRD FACE, AND IT IS FOR NUMBERS. Until now `font-mono` resolved to
+/// stock Tailwind's stack, so the eight places this site sets a hex address or a
+/// figure in mono rendered in Menlo, Consolas or Liberation Mono depending on
+/// who was reading. The argument for which face and against JetBrains Mono is in
+/// tailwind.config.ts beside the `mono` key; the short version is that Geist
+/// Mono is Geist's own companion, so it matches the display face already loaded
+/// two lines up, and its zero is slashed, which is what a 42-character address
+/// about to be pasted into a wallet needs.
+///
+/// 🔴 `preload: false`, DELIBERATELY, AND IT IS A TRADE RATHER THAN A FREE WIN.
+/// The other two faces are on the first screen of every route and preload
+/// correctly. Preload is all-or-nothing from a root layout, so turning it on
+/// here spends the latin subset - 23,108 bytes, measured - ahead of first paint
+/// on EVERY route, including the board, which is the front door, has the highest
+/// traffic and contains no mono at all.
+///
+/// What that buys is one route. Measured at 1440 and 375: /docs has five mono
+/// sites and all five are below the fold, but the profile page has four ABOVE
+/// it - "Cash", two holdings figures and a ticker, tops at 436 to 762. So this
+/// line is not free, and the earlier version of this comment claiming nothing
+/// was above the fold was simply wrong.
+///
+/// It is still the right way round, for two measured reasons. next/font's
+/// adjusted fallback matches the real face on HEIGHT exactly - 0.00px delta at
+/// 11, 13 and 16 - so the swap reflows no layout and costs no CLS; it is 18%
+/// wider per glyph, so what a reader could see is text inside a fixed-width
+/// block changing width, not the page moving under them. And the common path to
+/// that page is the wallet menu's own "My profile" link, which sits directly
+/// under the address this face renders - so by the time the profile page loads,
+/// the font is usually already fetched.
+///
+/// Turn it on if the board's price column takes the mono. That IS above the fold
+/// on the page that matters, and an 18% glyph shift across a live price column
+/// is a different thing entirely from four labels on a profile.
+///
+/// No `weight`, so this is the variable font. It costs a few KB over shipping
+/// static 400 and 500, and it buys every weight for the price - which matters
+/// because the figures this face is for are the ones most likely to want a
+/// medium somewhere later.
+const mono = Geist_Mono({subsets: ["latin"], variable: "--font-mono", display: "swap", preload: false});
 
 export const metadata: Metadata = {
   /// ONE RULE FOR EVERY TAB. The pages had drifted into three separators -
@@ -63,11 +104,23 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
     // suppressHydrationWarning because the script above mutates this very
     // element's attributes before React hydrates. It is scoped to <html> itself,
     // not the tree under it, so a real mismatch anywhere in the page still warns.
-    <html lang="en" className={`${display.variable} ${sans.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{__html: THEME_SCRIPT}} />
       </head>
-      <body className="font-sans bg-page text-bone antialiased">
+      {/* `text-body` states the anchor of the scale rather than changing
+          anything: the computed values here are 16px/1.5, which is exactly what
+          <body> already inherited from preflight. It is on the element so the
+          root of the page is a step of the scale rather than a browser default
+          that happens to agree with it, and so moving `body` in
+          tailwind.config.ts moves the page with it.
+
+          🔴 It is only safe because that step's line-height is UNITLESS. A px
+          line-height in the fontSize tuple inherits as an absolute, and one on
+          this element would pin every descendant on the site to the same line
+          box whatever its own size. The note beside the scale says so at
+          length. */}
+      <body className="font-sans bg-page text-body text-bone antialiased">
         {/* The one element whose only job is to carry `zoom`, so the page scales
             up on large monitors instead of stranding a 1180px column in the
             middle of a 2560px screen. Everything that renders is inside it and
@@ -102,8 +155,14 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
                 the text is most often the thing somebody is squinting to read.
                 The full token is 6.52:1 and the row still reads as secondary on
                 size and position alone. */}
+            {/* `text-small`, up from an arbitrary 12px. One step of the scale
+                rather than a size nothing else on the page shares, and 13 is the
+                right end of it for a row that is mostly links: the footer is the
+                one place on a site where somebody is most often squinting, which
+                the colour note above already says, and 12px was answering that
+                complaint with the smallest size in the row. */}
             <footer className="mx-auto max-w-[1180px] px-4 sm:px-10 py-10 mt-16 border-t border-line
-                               flex flex-wrap gap-x-8 gap-y-2 text-[12px] text-muted">
+                               flex flex-wrap gap-x-8 gap-y-2 text-small text-muted">
               <span>Argus. Nothing here is financial advice.</span>
               {/* flex-wrap, because Terms and Privacy take this row to six links
                   and the unwrapped version overflowed a phone-width viewport.

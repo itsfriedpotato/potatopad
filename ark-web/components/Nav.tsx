@@ -16,7 +16,7 @@ import {useEffect, useId, useRef, useState} from "react";
 /// so appending `text-loss` to a string that already says `text-bone` is a coin
 /// flip on stylesheet order rather than an override. Each item states its own.
 const MENU_ITEM =
-  "w-full rounded-[6px] px-2 py-2 text-left text-[13px] transition-colors hover:bg-nav " +
+  "w-full rounded-[6px] px-2 py-2 text-left text-small transition-colors hover:bg-nav " +
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
 
 /// The same slice app/token/[address]/CopyAddress.tsx uses. Deliberately
@@ -189,7 +189,7 @@ function WalletControl() {
         aria-label="Connect wallet"
         // 44px square at every width for the touch target and so the row cannot
         // reflow, widening only from sm: where the label is shown.
-        className="grid h-11 w-11 shrink-0 place-items-center rounded-[6px] text-[12px] text-muted
+        className="grid h-11 w-11 shrink-0 place-items-center rounded-[6px] text-small text-muted
           transition-colors hover:text-bone disabled:opacity-40 sm:w-auto sm:px-3
           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
       >
@@ -221,7 +221,7 @@ function WalletControl() {
         // reads as a slightly-wrong box rather than a deliberate one. Measured,
         // not guessed. From sm up the content sets the width.
         className="relative flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-[6px]
-          border border-line text-[12px] tabular-nums text-muted transition-colors
+          border border-line text-small tabular-nums text-muted transition-colors
           hover:border-gold-lo hover:text-bone sm:w-auto sm:justify-start sm:px-2.5
           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
       >
@@ -357,7 +357,21 @@ function WalletControl() {
               it acts on it needs no label at all, and the list is left for
               places you can GO. */}
           <div className="flex items-start gap-1.5 px-2 pt-1">
-            <p className="min-w-0 flex-1 break-all text-[11px] leading-relaxed tabular-nums text-bone">
+            {/* 🔴 THE FIRST OF THE TWO MONO SITES, and the one the face was
+                chosen for. This is 42 hex characters that a reader is about to
+                compare against what their wallet shows, or paste somewhere it
+                matters, and Geist Mono slashes its zero so 0 and O cannot be
+                read for each other. It also breaks into even columns under
+                `break-all`, which a proportional face does not.
+
+                `leading-relaxed` and `tabular-nums` are both left exactly as
+                they were. The leading WINS over the scale's 1.45 - Tailwind
+                emits lineHeight after fontSize - and a break-all address across
+                three lines wants that air. The tabular is now redundant, since
+                a monospace has one advance width by definition, and it stays
+                anyway: it costs nothing and removing it would be tidying a
+                property this site is careful about everywhere else. */}
+            <p className="min-w-0 flex-1 break-all font-mono text-caption leading-relaxed tabular-nums text-bone">
               {account}
             </p>
             <button
@@ -383,8 +397,20 @@ function WalletControl() {
               reader holding USDC on another chain read a correct "$0.00" as a
               bug. Here it can say what it is a balance of. The three states stay
               distinct: reading, unreadable, and a number. */}
-          <p className="px-2 pt-2 text-[10px] uppercase tracking-[0.09em] text-gold">Balance on Arc</p>
-          <p className="px-2 pb-2 text-[15px] leading-none tabular-nums text-bone">
+          {/* 10px was the smallest type in the file and it was carrying an
+              uppercase, letterspaced label - the one treatment that needs size
+              back, because caps have no ascenders or descenders to read a word
+              shape from. `text-caption` is 11 and `tracking-[0.09em]` still
+              wins over the scale, so the spacing is untouched. */}
+          <p className="px-2 pt-2 text-caption uppercase tracking-[0.09em] text-gold">Balance on Arc</p>
+          {/* THE SECOND MONO SITE. A balance is a figure, which is what the
+              face is for, and it is the one number in the chrome. `handle`
+              above it deliberately stays in sans: it is a name, and a name in
+              a monospace reads as a machine identifier rather than a person.
+
+              `leading-none` and `tabular-nums` both kept as they were, for the
+              reasons beside the address. */}
+          <p className="px-2 pb-2 font-mono text-body leading-none tabular-nums text-bone">
             {balanceUsdc6 === undefined
               ? "Reading..."
               : balanceUsdc6 === null
@@ -401,7 +427,7 @@ function WalletControl() {
               dev machine, so which one answered is a real question; it is just
               not a question a balance is asking. */}
           {wrongChain && (
-            <p className="px-2 pb-2 text-[11px] leading-relaxed text-loss">
+            <p className="px-2 pb-2 text-caption leading-relaxed text-loss">
               This wallet is on another network. Argus is on Arc, and a trade will ask you to
               switch.
             </p>
@@ -447,7 +473,7 @@ function WalletControl() {
             // fill the rest do not. `bg-gold text-gold-on` is the pair this
             // codebase uses for an active pill and measures 7.0:1 in light;
             // `bg-gold-lo text-gold-hi` is 1.9:1 and must not come back.
-            className="mt-1 flex items-center justify-between rounded-[6px] bg-gold px-3 py-2 text-[13px] font-medium text-gold-on transition-opacity hover:opacity-90"
+            className="mt-1 flex items-center justify-between rounded-[6px] bg-gold px-3 py-2 text-small font-medium text-gold-on transition-opacity hover:opacity-90"
           >
             My profile
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -474,7 +500,7 @@ function WalletControl() {
           >
             Change wallet
             {chosenName ? (
-              <span className="min-w-0 truncate text-[11px] text-muted">{chosenName}</span>
+              <span className="min-w-0 truncate text-caption text-muted">{chosenName}</span>
             ) : null}
           </button>
           <button
@@ -564,8 +590,24 @@ export function Nav() {
         </Link>
 
         {/* The four links plus the button need about 560px. Below that they wrap
-            or overflow the header, so they move into a disclosure instead. */}
-        <nav className="hidden items-center gap-9 text-[15px] text-muted md:flex">
+            or overflow the header, so they move into a disclosure instead.
+
+            🔴 RE-MEASURED AFTER THE LINKS WENT 15px TO 16px, because raising a
+            size on the one row that cannot wrap is exactly where a scale change
+            breaks something. It does not: at the `md` boundary itself, with a
+            CONNECTED wallet chip (154px, 38 wider than the 116px "Connect
+            wallet" a disconnected visitor sees), the row overflows by 0 and all
+            three links stay visible with 40px between the mark and the first
+            link. Measured at 768, 800, 900 and 1024 rather than reasoned about,
+            because the disconnected state is the narrow one and it is the state
+            a screenshot happens to be in. */}
+        {/* `text-body`, the anchor of the scale, up from an arbitrary 15. The
+            bar now speaks exactly two sizes - body for the links and the
+            action, small for the chips - which is what a nav that reads as
+            designed rather than accumulated has. The row is `items-center`
+            inside a fixed h-[76px]/h-[92px], so the step brings no layout with
+            it: only the glyphs grow. */}
+        <nav className="hidden items-center gap-9 text-body text-muted md:flex">
           {LINKS.map((l) => (
             <Link key={l.href} href={l.href} className="transition-colors hover:text-bone">
               {l.label}
@@ -599,16 +641,37 @@ export function Nav() {
             // buys 8 of them back, which is enough to put the padding back at
             // 320 instead of eating into it.
             // 🔴 h-11 RATHER THAN VERTICAL PADDING, because padding made this
-            // the one control on the row that was not 44px tall. `text-[14px]`
-            // is an arbitrary value, so it sets a font size and NO line-height;
-            // the inherited 21px plus py-[11px] twice came to 43 against the
+            // the one control on the row that was not 44px tall. The size here
+            // was then an arbitrary `text-[14px]`, which sets a font size and NO
+            // line-height; the inherited 21px plus py-[11px] twice came to 43
+            // against the
             // 44px wallet chip, toggle and hamburger beside it. Measured at
             // 47.27 against 48.39 under the 1745px page zoom, which is the 1px
             // the owner was seeing. Below sm it was worse - py-2.5 over a 20px
             // line is 40 - and a height squares both at once.
-            className="inline-flex h-11 items-center rounded-[6px] bg-gold px-3 text-[13px] font-medium text-gold-on transition-colors hover:bg-gold-hi
+            // 🔴 THE RESPONSIVE STEP IS NOW small -> body, AND IT SURVIVED THE
+            // SCALE FOR THE REASON THE PARAGRAPH ABOVE GIVES. The instinct with
+            // a scale is to settle a control on ONE step, and here that is
+            // wrong in both directions: `body` at every width adds about 7px to
+            // this button, and the note above measures the mobile row at 7px of
+            // clearance on a 320px viewport, so it would spend exactly the
+            // margin that keeps the row inside the screen. `small` at every
+            // width leaves the site's one primary action smaller than the nav
+            // links beside it, which is the "everything is a caption" problem
+            // in miniature.
+            //
+            // So the step stays, and it is now two steps of a scale rather than
+            // 13 and 14 - a one-pixel difference nobody could see, which is the
+            // clearest example on the page of what "twelve sizes with no ratio"
+            // was actually costing.
+            //
+            // `text-small` and `text-body` DO carry a line-height, where the
+            // arbitrary values did not. It changes nothing here: h-11 plus
+            // `items-center` sets this box, which is the whole point of the note
+            // above, and the line box is free to be whatever it is inside it.
+            className="inline-flex h-11 items-center rounded-[6px] bg-gold px-3 text-small font-medium text-gold-on transition-colors hover:bg-gold-hi
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
-              sm:px-[22px] sm:text-[14px]"
+              sm:px-[22px] sm:text-body"
           >
             {/* "Create", not "Launch a token". The page it opens is a form you
                 fill in and can leave; launching is the last thing it does, after
@@ -663,7 +726,18 @@ export function Nav() {
                 <Link
                   href={l.href}
                   aria-current={pathname === l.href ? "page" : undefined}
-                  className={`block rounded-[6px] px-2 py-3 text-[15px] transition-colors
+                  // The same `text-body` the desktop links take, so the two
+                  // forms of the same nav are one size rather than two.
+                  //
+                  // 🔴 THIS ROW HAS NO FIXED HEIGHT, unlike everything else on
+                  // the bar, so it is the one place where the scale's
+                  // line-height reaches the layout: py-3 plus the line box IS
+                  // the touch target. 15px inheriting 1.5 gave 22.5 + 24 = 46.5;
+                  // `text-body` gives 24 + 24 = 48. It grew, which is the safe
+                  // direction past the 44px minimum this file guards in three
+                  // other places, and it was measured in the browser rather
+                  // than computed here.
+                  className={`block rounded-[6px] px-2 py-3 text-body transition-colors
                     focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
                     ${pathname === l.href ? "text-gold" : "text-muted hover:text-bone"}`}
                 >
