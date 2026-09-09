@@ -14,6 +14,7 @@ import {
   paidFigures,
   paidLifetimeNote,
   paidNote,
+  parkedNote,
   parkedRows,
   pendingNote,
   usd,
@@ -34,7 +35,7 @@ import {useWallet} from "@/lib/wallet";
 // caller that imported it would silently get single-Portal semantics back, which
 // on this card means telling the creator of an earlier launch that their fees do
 // not exist.
-import {ARGUS_PORTALS, arc} from "@/lib/arc";
+import {ARGUS_PORTALS, arc, portalIsClaimOnly} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
@@ -74,22 +75,38 @@ const processorAbi = parseAbi([
 /// card told a creator we could not reach the network to read fees that were
 /// sitting there the whole time.
 ///
-/// The parked figure is `claimableQuote6` and it is SIX DECIMALS, where the v3
+/// The waiting figure is `claimableQuote6` and it is SIX DECIMALS, where the v3
 /// locker's `claimableNative18` is eighteen. On Arc the two are one balance
 /// exactly 1e12 apart, so the conversion below is exact - but reading one as the
 /// other is the 1e12 error this codebase names in three other places.
+///
+/// 🔴 THE MAPPING HAS TWO WRITERS AND THEY MEAN OPPOSITE THINGS.
+/// On the deployed splitter the creator's share reaches it only through
+/// `_pushQuote`'s FAILURE branch. On the claim-only build the call site is
+/// `_accrueQuote`, which sends nothing and credits it on every crank, so a
+/// balance is the ordinary state rather than a fault - and `_pushQuote(creator,
+/// ...)` no longer exists, so a failure cannot produce one. NOTHING THIS CARD
+/// READS distinguishes the two builds - every view above answers the same on
+/// both - though the splitter's `Accrued` event would, from logs.
+/// {LockerView.claimOnly} carries the answer instead, from the Portal.
 const splitterFeeAbi = parseAbi([
   "function creator() view returns (address)",
   "function treasury() view returns (address)",
   "function treasuryBps() view returns (uint16)",
   "function claimableQuote6(address) view returns (uint256)",
-  /// THE OTHER HALF OF THE SAME PARK, and it was not being read at all. A push
-  /// of the LAUNCHED TOKEN can fail exactly the way a quote push can -
+  /// THE OTHER HALF OF THE SAME BALANCE, and it was not being read at all. A
+  /// push of the LAUNCHED TOKEN can fail exactly the way a quote push can -
   /// `_pushToken` parks into this mapping and `claim()` pays both legs in one
   /// transaction - so a card reading only the quote side can tell a creator
   /// there is nothing waiting while tokens sit in the splitter with their name
   /// on them. 18dp of the token, NOT money: it never goes near a dollar
   /// formatter.
+  ///
+  /// 🔴 ZERO ON EVERY HOOKED LAUNCH, because nothing writes it.
+  /// `_pushToken` is the only writer and it has NO CALL SITES on either build -
+  /// the token pot's named slot is the BURN. Read anyway so a future build that
+  /// pays a token leg is not silently dropped; not read as evidence of which
+  /// build is running, because a non-zero value would be a failure on both.
   "function claimableToken18(address) view returns (uint256)",
   /// TWO OUTPUTS, and no arguments at all. The v3 processor's is
   /// `claim(address)` - selector 0x1e83409a - which names its beneficiary and
@@ -635,6 +652,13 @@ export function FeeClaimCard({
           // The vault that holds a parked payout, and the only contract with a
           // `claim()` that can move it. Null on the v3 line.
           splitter: found.hooked ? found.hooked.splitter : null,
+          // 🔴 FROM THE PORTAL THAT ANSWERED, WHICH IS THE ONLY
+          // PLACE THIS IS KNOWABLE. The two splitter builds have identical
+          // ABIs, so no read of `found.hooked.splitter` can tell them apart -
+          // see {LockerView.claimOnly}. A v3 launch has no splitter at all and
+          // its locker parks only on failure, so it takes the same `false` for
+          // a second, independent reason.
+          claimOnly: found.hooked !== null && portalIsClaimOnly(found.portal),
           processor,
           parkedTaxCreatorNative18,
         },
@@ -1069,6 +1093,10 @@ export function FeeClaimCard({
     parkedNative18: v.parkedCreatorNative18,
     parkedToken18: v.parkedCreatorToken18,
     creatorBps: creatorTaxBps,
+    // What the two figures above MEAN. Without it `paidNote` reports every
+    // unclaimed balance as a failed delivery, which on a claim-only launch is
+    // the ordinary state of every creator who has not withdrawn yet.
+    claimOnly: v.claimOnly,
   };
   // Whether the block above has already spoken for the creator's parked
   // balance. If it has, the section below must not print the same number again
@@ -1160,7 +1188,11 @@ export function FeeClaimCard({
 
       {parked.show && (
         <div className="mt-5 border-t border-line pt-5">
-          <Eyebrow>Parked in the vault</Eyebrow>
+          {/* "Waiting in", not "Parked in". The heading sits over rows that can
+              be a failed delivery OR a normal accrual, and "parked" reads as
+              stuck for both. Waiting is true of either, so the heading stops
+              making a claim the sentence below is the right place to make. */}
+          <Eyebrow>Waiting in the vault</Eyebrow>
           <div className="mt-3 space-y-2">
             {/* Native 18dp on the way in. `feeFigures` did the 1e12 conversion.
                 The creator's row is dropped when the block above is already
@@ -1169,9 +1201,13 @@ export function FeeClaimCard({
             {parked.creator && <Row label="Creator" value={figures.parkedCreator} />}
             {parked.treasury && <Row label="Treasury" value={figures.parkedTreasury} />}
           </div>
+          {/* WHICH ROWS ARE SHOWING DECIDES THE SENTENCE, so it is computed in
+              lib/fees where a test can reach it rather than written inline. One
+              sentence covered both rows here and said both had failed, which on
+              a claim-only launch is false for the creator's and true for the
+              treasury's at the same time. */}
           <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
-            A collect could not pay these directly, so they wait here. Only the wallet they belong
-            to can withdraw them.
+            {parkedNote({creator: parked.creator, treasury: parked.treasury, claimOnly: v.claimOnly})}
           </p>
         </div>
       )}

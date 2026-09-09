@@ -58,7 +58,13 @@ export type LockerView = {
   /// Launched-token leg accrued in the position. Burned by {collect}, never paid
   /// to anyone. Token 18dp.
   pendingTokenRaw18: bigint;
-  /// Parked in the locker because a direct payment failed. Native 18dp.
+  /// Sitting in the vault rather than in the wallet it is owed to. Native 18dp.
+  ///
+  /// TWO FIELDS, TWO MEANINGS, AND ONLY ONE OF THEM IS FIXED. The treasury's is
+  /// always a payment that FAILED - it is the one named recipient the splitter
+  /// still pushes to on every build. The creator's is a failed payment on the
+  /// deployed splitter and an ordinary accrual on the claim-only one, which is
+  /// what {claimOnly} below exists to say.
   parkedCreatorNative18: bigint;
   parkedTreasuryNative18: bigint;
   /// The creator's parked LAUNCHED-TOKEN leg, 18dp, or null where the line has
@@ -80,6 +86,25 @@ export type LockerView = {
   /// and claiming against the wrong one of them is the defect this field was
   /// added to fix.
   splitter: Address | null;
+
+  /// Whether this launch's splitter CREDITS the creator's quote share instead
+  /// of sending it.
+  ///
+  /// 🔴 IT COMES FROM THE PORTAL, NOT FROM THE VAULT, and that is
+  /// the whole difficulty. The claim-only splitter adds one event and one
+  /// private function and no public getter, so NO VIEW CALL answers it - the
+  /// two builds read the same across `claimableQuote6`, `claimableToken18` and
+  /// `claim()`. (The runtime bytecode does differ; the ABI does not.) Its
+  /// `Accrued` event WOULD answer it from logs, and is the documented upgrade
+  /// path - see {portalIsClaimOnly}. What partitions them without a walk is
+  /// that `ArgusV4HookedPortal.splitterImpl` is `immutable` with no setter and no
+  /// upgrade path, and the splitter is a clone of it, so a new splitter build
+  /// can only arrive as a new Portal. {portalIsClaimOnly} is the lookup, and
+  /// `resolveLaunch` already returns which Portal answered.
+  ///
+  /// FALSE on the v3 line, where `ArgusFeeLocker._push` parks only on failure
+  /// and always has.
+  claimOnly: boolean;
 
   /// The launch's tax processor, or null when the Portal reports none.
   ///
@@ -188,8 +213,11 @@ export function pct(bps: number): string {
  *   - `earned*` is still inside the Uniswap position. Nobody can claim it.
  *     Somebody has to run `collect()` first, and `collect()` PUSHES, so on the
  *     normal path it never becomes claimable at all - it lands in the wallet.
- *   - `parked*` is money a push already failed to deliver, sitting in the
- *     locker, withdrawable only by the address it belongs to.
+ *   - `parked*` is money sitting in the vault, withdrawable only by the address
+ *     it belongs to. For the TREASURY that is always a push that failed. For
+ *     the CREATOR it depends on the build: a failed push on the deployed
+ *     splitter, and the ordinary result of a crank on the claim-only one. See
+ *     {CreatorPayout.claimOnly}, which is what tells the two apart.
  *
  * The sibling `web/components/HarvestCard.tsx` computes
  * `claimableWeth + accrued / 2` and labels the result "Claimable", which tells
@@ -257,12 +285,45 @@ export type CreatorPayout = {
   /// alone does not, and it is the thing a creator checks when they want to know
   /// whether the last one arrived. Null when the walk did not complete.
   payments: number | null;
-  /// Waiting in the splitter because a push could not land. Native 18dp for the
-  /// quote leg, to match {LockerView.parkedCreatorNative18} which is the same
-  /// money. Null is "not read".
+  /// The creator's balance sitting in the vault rather than in their wallet.
+  /// Native 18dp for the quote leg, to match {LockerView.parkedCreatorNative18}
+  /// which is the same money. Null is "not read".
+  ///
+  /// 🔴 WHY IT IS THERE IS NOT IN THIS NUMBER. It is one mapping
+  /// with two meanings, and {claimOnly} is the only thing that separates them:
+  /// on the push build a balance here is money a transfer FAILED to deliver, on
+  /// the claim-only build it is the ordinary result of a healthy crank. Read on
+  /// its own the figure cannot tell a creator which happened, and for a year it
+  /// was described as only ever the first.
   parkedNative18: bigint | null;
-  /// The token leg of the same park, 18dp of the LAUNCHED token, not money.
+  /// The token leg of the same balance, 18dp of the LAUNCHED token, not money.
+  ///
+  /// 🔴 IT HAS NO WRITER AT ALL ON THE HOOKED LINE, and the first
+  /// version of this comment said it was "only ever called with the treasury",
+  /// which is wrong on BOTH builds. MEASURED on the merged splitter and on its
+  /// parent: `claimableToken18` is written in exactly one place,
+  /// `_pushToken`'s failure branch, and `_pushToken` HAS ZERO CALL SITES - it
+  /// is `private`, so that is the whole search. The token pot's named slot is
+  /// the BURN, sent straight to `0x…dEaD` by {_allocate}, and the treasury is
+  /// paid in quote only. So this figure is permanently zero on the hooked line
+  /// and its branch below is unreachable rather than rare.
+  ///
+  /// KEPT AND READ ANYWAY, not deleted. A future splitter that calls
+  /// `_pushToken` makes it live again with no change here, and the cost of
+  /// reading a mapping that answers zero is one word. What is NOT kept is the
+  /// claim that a non-zero value here would be evidence about which build is
+  /// running: it would be a failed delivery on either.
   parkedToken18: bigint | null;
+  /// Whether this launch's vault CREDITS the creator's quote share instead of
+  /// sending it, so that {parkedNative18} being non-zero is normal rather than
+  /// a failure.
+  ///
+  /// 🔴 IT IS A PROPERTY OF THE BUILD, NOT OF THE BALANCE, and it
+  /// cannot be derived from anything else on this type. See
+  /// {portalIsClaimOnly}: the two splitter builds are identical across the
+  /// whole ABI, so the answer comes from which Portal the launch was found on.
+  /// FALSE is the safe default and is what every launch on chain today is.
+  claimOnly: boolean;
   /// The launch's CREATOR SHARE of the tax, in basis points, or null when it
   /// could not be read.
   ///
@@ -299,15 +360,35 @@ export function hasPaidHistory(p: CreatorPayout): boolean {
 /// zero with nothing beside it cannot say whether the money already arrived.
 /// Shortening the words is fine; collapsing any two of those three rows is not.
 ///
-/// ORDER IS THE ARGUMENT. A parked balance outranks everything, because it is
-/// the only state with an action in it. An unread balance is withheld rather
-/// than called zero - the same rule {yoursNote} follows, and for the same
-/// reason: a balance that failed to read is exactly the one most likely to have
-/// something in it, since parking IS the failure path.
+/// 🔴 A FOURTH ROW, AND IT IS THE ONE THAT USED TO BE WRONG. A
+/// balance in the vault has two causes and they are opposite news:
+///
+///   Waiting for the creator to withdraw  -> claim-only: normal, nothing failed
+///   A payout could not be delivered      -> push build: a transfer bounced
+///
+/// The card said the second for both, and under claim-only the second is false
+/// for every creator with anything unclaimed - which, since the crank credits
+/// them on every trade, is the ordinary state rather than a rare one. It is
+/// {CreatorPayout.claimOnly} that separates them, and that field is a fact
+/// about the launch's Portal rather than about the figure.
+///
+/// ORDER IS THE ARGUMENT. A vault balance outranks everything, because it is
+/// the only state with an action in it - on both builds, and for opposite
+/// reasons. An unread balance is withheld rather than called zero - the same
+/// rule {yoursNote} follows, and the reason survives the change with a second
+/// one added: on the push build a balance that failed to read is exactly the
+/// one most likely to hold something, because failing IS how money lands
+/// there, and on the claim-only build it is likelier still, because money
+/// lands there on every crank.
 export function paidNote(p: CreatorPayout): string {
   if (p.paidQuote6 === null) return "";
   if ((p.parkedNative18 ?? 0n) > 0n || (p.parkedToken18 ?? 0n) > 0n) {
-    return "A payout could not be delivered";
+    // NEUTRAL AS TO THE READER, like every other sentence this function
+    // returns: it is prose about a launch and does not know which wallet is
+    // connected. {claimParkedButton} carries the invitation to withdraw.
+    return p.claimOnly
+      ? "Waiting for the creator to withdraw"
+      : "A payout could not be delivered";
   }
   if (p.parkedNative18 === null) return "Could not be read";
   // NOTHING, because the tile beside this one has already said it and two
@@ -372,6 +453,46 @@ export function parkedRows(
   const creator = !creatorShownAbove && view.parkedCreatorNative18 > 0n;
   const treasury = view.parkedTreasuryNative18 > 0n;
   return {show: creator || treasury, creator, treasury};
+}
+
+/// The sentence under the vault rows, which is a different sentence depending on
+/// WHICH rows are showing.
+///
+/// 🔴 ONE HEADING OVER TWO KINDS OF MONEY, AND ONLY ONE OF THEM
+/// FAILED. This block said "A collect could not pay these directly, so they
+/// wait here" over whatever it happened to be showing. On a claim-only launch
+/// the creator's row is not a failure at all - it is the crank doing its job -
+/// while the TREASURY's row still is one on every build, because the treasury
+/// is the one named recipient the splitter still pushes to. So the two rows
+/// need two clauses, and the block can show either or both.
+///
+/// THE CREATOR'S ROW APPEARS HERE ONLY WHEN THE LIFETIME BLOCK IS ABSENT - see
+/// {parkedRows} - which today means the log walk did not complete. So on a
+/// claim-only launch this is the failure-copy path a reader reaches by way of
+/// an RPC hiccup, and it would have told them their healthy accrual was
+/// stranded.
+///
+/// The second sentence is unconditional because it is true of every row here on
+/// every build: `claim()` pays `msg.sender`, so a balance can only ever leave
+/// to the address it is recorded against.
+export function parkedNote(input: {
+  creator: boolean;
+  treasury: boolean;
+  claimOnly: boolean;
+}): string {
+  const {creator, treasury, claimOnly} = input;
+  if (!creator && !treasury) return "";
+
+  const ownership = "Only the wallet a balance belongs to can withdraw it.";
+  const accrued =
+    "The creator's share is credited here as it accrues, rather than sent out automatically.";
+  const failed = (subject: string) => `A payout could not be delivered to ${subject}, so it waits here.`;
+
+  if (creator && claimOnly) {
+    return treasury ? `${accrued} ${failed("the treasury")} ${ownership}` : `${accrued} ${ownership}`;
+  }
+  if (creator && treasury) return `${failed("these addresses")} ${ownership}`;
+  return `${failed(creator ? "the creator" : "the treasury")} ${ownership}`;
 }
 
 /* ------------------------------ the parked claim --------------------------- */
@@ -591,7 +712,9 @@ export function pendingNote(view: LockerView): string {
 /// information about it, and it is the same defect as saying "No fees to
 /// collect" on a failed harvest read - the one {feeButton} is written to avoid.
 /// A wallet whose balance failed to read is exactly the wallet most likely to
-/// have something parked in it, since parking is itself the failure path.
+/// have something in it: on the push build because failing is how money lands
+/// there, and on the claim-only build because a crank puts it there every time.
+/// The rule is unchanged by that change; it gained a second reason.
 ///
 /// Both readings of `null` are covered by one sentence rather than split into a
 /// third state in the component: "has not been read" is true whether the read is

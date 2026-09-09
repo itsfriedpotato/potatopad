@@ -2021,7 +2021,19 @@ export default function CreatePage() {
               The probe below is kept and still earns its place. It now asks
               whether THIS wallet can be paid, which is a real question: the
               splitter pushes the creator's quote with a 100,000 gas stipend and
-              parks it to `claimableQuote6` when the push fails. */}
+              parks it to `claimableQuote6` when the push fails.
+
+              🔴 THE PROBE IS NECESSARY AND, ON A CLAIM-ONLY
+              SPLITTER, NO LONGER SUFFICIENT - and it is not fixed here, because
+              fixing it is a behaviour change and this pass is copy. Claim-only
+              never sends the creator's quote at all, so the requirement on the
+              address moves from "can accept a transfer" to "can ORIGINATE a
+              call to `claim()`". A contract with a payable `receive` and no way
+              to make calls passes this probe and is permanently unpayable
+              there. `creator` is written once with no setter and no rescue, so
+              that is forever. The wording below no longer describes a push that
+              would not happen; the TEST behind it still only asks the old
+              question. */}
           {/* 🔴 THE WHOLE WALLET BLOCK IS HIDDEN AT A 0% CREATOR SHARE, not
               just annotated. It used to render the address, the permanence
               warning and a note saying "Not required while the creator share is
@@ -2082,9 +2094,10 @@ export default function CreatePage() {
           {walletCannotBePaid && (
             <ErrorLine>
               That address is a contract that cannot be sent USDC. Your share of this token&rsquo;s
-              trading fees would be pushed there, fail, and park: the claim that recovers a parked
-              payout fails on the same thing, and there is no way to send that balance anywhere
-              else. Use a wallet, or a contract with a payable receive function.
+              trading fees would end up sitting in the vault with your name on it, and the claim
+              that recovers such a balance fails on the same thing, so there is no way to send it
+              anywhere else. The creator address is fixed at launch and cannot be changed
+              afterwards. Use a wallet, or a contract with a payable receive function.
             </ErrorLine>
           )}
           {walletRequired && creatorProbe === "accepts" && (

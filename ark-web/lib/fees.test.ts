@@ -3,7 +3,7 @@ import {readFileSync} from "node:fs";
 import {describe, it} from "node:test";
 import type {Address} from "viem";
 
-import {toNative18} from "./arc";
+import {ARGUS_PORTALS, portalIsClaimOnly, toNative18} from "./arc";
 import {
   anyParked,
   canClaim,
@@ -16,6 +16,7 @@ import {
   paidFigures,
   paidLifetimeNote,
   paidNote,
+  parkedNote,
   parkedRows,
   pct,
   pendingNote,
@@ -73,6 +74,12 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // The hooked line's token-leg park. Null is the v3 default - `ArgusFeeLocker`
     // has no such mapping to read - and the tests that care set it.
     parkedCreatorToken18: null,
+    // THE PUSH BUILD, which is what every Portal on chain is today. Every test
+    // in this file that expects failure copy depends on this default, and that
+    // is deliberate: with claim-only opted into rather than assumed, those tests
+    // become the invariance control that the deployed line's behaviour did not
+    // move.
+    claimOnly: false,
     // The v3 default: no splitter, so the parked-claim control never appears
     // and the locker's own button at the foot of the card is the one that acts.
     // The hooked tests set it.
@@ -765,6 +772,8 @@ function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
     // A launch that DOES pay its creator. Zero is a different sentence and has
     // its own test; making it the default would hide the ordinary case.
     creatorBps: 5_000,
+    // The push build - see the same default on `view()` above.
+    claimOnly: false,
     ...over,
   };
 }
@@ -874,6 +883,223 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // reason belongs beside the lifetime figure; repeating it here would fill
     // the card with two sentences saying the same thing.
     assert.equal(paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0})), "");
+  });
+});
+
+describe("the claim-only line, where a waiting balance is not a failure", () => {
+  /*
+   * WHAT THIS SUITE IS FOR.
+   *
+   * `ArgusV4HookedSplitter._allocate` used to end its quote branch with
+   * `_pushQuote(creator, forNamed)`. Under the creator-claim-only change it ends
+   * with `_accrueQuote(creator, forNamed)`, which sends nothing and credits
+   * `claimableQuote6` on EVERY crank. The same mapping the card reads therefore
+   * flips meaning: money that could not be delivered becomes money that has not
+   * been collected yet, and the card said "A payout could not be delivered" for
+   * both.
+   *
+   * MEASURED FROM THE CONTRACTS, NOT ASSUMED. Post-change the only writer of
+   * `claimableQuote6[creator]` is `_accrueQuote` - `_pushQuote` survives, but its
+   * only remaining call site is `_pushQuote(treasury, ...)` - so on that build a
+   * failed delivery to the creator's quote leg is not merely unlikely, it is
+   * unreachable.
+   */
+
+  const parkedOnly = {parkedNative18: 5n * 10n ** 18n};
+
+  it("stops calling a healthy accrual a failed delivery", () => {
+    // THE DEFECT, stated as an assertion. The old string is a false alarm shown
+    // to every creator with anything unclaimed, which under claim-only is the
+    // ordinary state rather than a rare one.
+    const note = paidNote(payout({...parkedOnly, claimOnly: true}));
+    assert.doesNotMatch(note, /could not|fail|undeliver|stuck|stranded|error|problem/i);
+    assert.match(note, /waiting/i);
+  });
+
+  it("keeps the failure sentence for the build that really does fail", () => {
+    // The push build is every Portal on chain today. An edit that makes the new
+    // sentence unconditional silently tells a creator whose payout genuinely
+    // bounced that everything is fine.
+    assert.match(paidNote(payout(parkedOnly)), /could not be delivered/i);
+  });
+
+  it("says WHICH of the two happened, rather than one sentence for both", () => {
+    // The point of the change. Two causes, opposite news, so two strings.
+    assert.notEqual(
+      paidNote(payout({...parkedOnly, claimOnly: true})),
+      paidNote(payout(parkedOnly))
+    );
+  });
+
+  it("changes nothing about any other state", () => {
+    // `claimOnly` selects between two readings of a NON-ZERO balance and must
+    // not leak into the states that have no balance to read. Without this, a
+    // branch written one level too high changes "All sent, nothing waiting" on
+    // the very launches that are working correctly.
+    for (const over of [
+      {},
+      {paidQuote6: 0n, paidToken18: 0n},
+      {creatorBps: 0, paidQuote6: 0n, paidToken18: 0n},
+      {paidQuote6: null},
+      {parkedNative18: null, parkedToken18: null},
+    ] as Partial<CreatorPayout>[]) {
+      assert.equal(
+        paidNote(payout({...over, claimOnly: true})),
+        paidNote(payout(over)),
+        `claimOnly moved a state it has no business in: ${JSON.stringify(over, (_k, v) =>
+          typeof v === "bigint" ? String(v) : v
+        )}`
+      );
+    }
+  });
+
+  it("still leaves the invitation to the control", () => {
+    // Same rule the push-line sentence follows: `paidNote` is prose about a
+    // launch and does not know who is connected, so it may not tell anybody to
+    // press anything. A stranger reads this card too.
+    assert.doesNotMatch(
+      paidNote(payout({...parkedOnly, claimOnly: true})),
+      /\bclaim (it|them|now|here)\b|press|button|connect/i
+    );
+  });
+
+  it("keeps claimOnly out of the token branch, which no build writes", () => {
+    // MEASURED, AND IT CORRECTS THIS COMMENT'S FIRST VERSION, which said
+    // `_pushToken` was "only ever called with the treasury". It is called with
+    // NOBODY: `_pushToken` is `private` and has ZERO call sites on the merged
+    // splitter and on its parent, so `claimableToken18` has no writer at all and
+    // this figure is permanently zero on the hooked line. The token pot's named
+    // slot is the BURN, sent straight to `0x…dEaD`.
+    //
+    // THE ASSERTION IS UNCHANGED AND STILL EARNS ITS PLACE. It pins that
+    // `claimOnly` does not reach the token branch, which is what would break if
+    // someone moved the flag one level up - and it holds whether the branch is
+    // unreachable today or live again tomorrow, because a token balance would be
+    // a failed delivery on either build.
+    //
+    // Reported rather than exploited: this suite does NOT assert the token-only
+    // case keeps the failure string, because the card cannot prove the balance
+    // came from the leg it thinks it did, and a claim-only launch showing one
+    // reassuring sentence over both legs is the lesser error.
+    assert.equal(
+      paidNote(payout({parkedToken18: 10n ** 18n, claimOnly: true})),
+      paidNote(payout({parkedNative18: 1n, claimOnly: true}))
+    );
+  });
+});
+
+describe("portalIsClaimOnly is where the two builds are told apart", () => {
+  /*
+   * 🔴 NO VIEW FUNCTION ANSWERS THIS. THE LOGS DO, AND THE FIRST
+   * VERSION OF THIS COMMENT SAID THE CONTRACTS ANSWERED NEITHER WAY.
+   *
+   * What is true: the claim-only diff adds one event and one PRIVATE function
+   * and no public getter, so across the READABLE STATE the two builds are
+   * identical - `claimableQuote6`, `claimableToken18` and `claim()` all answer
+   * the same on both, which is exactly why a balance alone cannot be read.
+   *
+   * What is ALSO true, and was missed: `_accrueQuote` emits `Accrued(to,
+   * currency, amount)`, an event that does not exist on the push build at all,
+   * and the splitter's own comment says it was added as a THIRD event rather
+   * than reusing `PayFailed` precisely so that "anyone reading logs instead of
+   * state" is not told a failure happened where none did. At the only moment
+   * this question matters - `claimableQuote6[creator] > 0` - there is always a
+   * log explaining that balance, and it is `Accrued` on one build and
+   * `PayFailed` on the other. So the distinction IS chain-derivable, with no
+   * list, by anyone willing to spend an `eth_getLogs`.
+   *
+   * WHY THIS FILE STILL USES A PORTAL LIST. `ArgusV4HookedPortal.splitterImpl`
+   * is `immutable` with no setter and no upgrade path and the splitter is a
+   * clone of it, so a claim-only splitter can only reach chain as a NEW PORTAL
+   * - `CREATOR_CLAIM_ONLY.md` §6 says the Portal must be redeployed alongside
+   * it. That partitions the builds by Portal address EXACTLY, and
+   * `resolveLaunch` already returns which Portal answered, so the answer costs
+   * zero extra reads where the log route costs one walk per launch. The list is
+   * the cheaper instrument for the same partition.
+   *
+   * ITS ONE WEAKNESS, STATED RATHER THAN HIDDEN: the list is maintained by
+   * hand, so it is wrong for exactly as long as someone forgets to add the new
+   * Portal - and it fails toward the failure copy, which is the safe side. The
+   * log route has no such window and is the upgrade if that ever bites.
+   */
+
+  it("answers false for every Portal the site currently reads", () => {
+    // n = 0 TODAY, DELIBERATELY. Every deployed Portal runs the push build, so
+    // an empty list is the measurement rather than an oversight - and it means
+    // this whole change is inert until the claim-only Portal ships, which is
+    // the correct behaviour for a front end that merges before a contract does.
+    for (const portal of ARGUS_PORTALS) assert.equal(portalIsClaimOnly(portal), false);
+  });
+
+  it("answers false, not true, for a Portal it has never heard of", () => {
+    // The default decides what a reader is told when the list is out of date.
+    // False keeps the failure copy, which is what an unlisted Portal on chain
+    // today actually does; true would tell a creator that stranded money is
+    // normal.
+    assert.equal(portalIsClaimOnly("0x000000000000000000000000000000000000dEaD"), false);
+    assert.equal(portalIsClaimOnly(null), false);
+    assert.equal(portalIsClaimOnly(undefined), false);
+  });
+});
+
+describe("parkedNote, because one heading covers two kinds of money", () => {
+  const failish = /could not be delivered/i;
+
+  it("says the creator's balance accrued, and does not call it a failure", () => {
+    const note = parkedNote({creator: true, treasury: false, claimOnly: true});
+    assert.doesNotMatch(note, failish);
+    assert.match(note, /accrues/i);
+  });
+
+  it("still calls the TREASURY's balance a failure on a claim-only launch", () => {
+    // 🔴 THE TREASURY IS STILL PUSHED ON EVERY BUILD.
+    // `_pushQuote(treasury, ...)` and `_pushToken(treasury, ...)` are the two
+    // remaining push sites, so a treasury balance is a bounced transfer even
+    // where the creator's is not. One blanket reassurance over this block would
+    // hide that.
+    const note = parkedNote({creator: false, treasury: true, claimOnly: true});
+    assert.match(note, failish);
+  });
+
+  it("says both things when both rows are showing", () => {
+    const note = parkedNote({creator: true, treasury: true, claimOnly: true});
+    assert.match(note, /accrues/i);
+    assert.match(note, failish);
+  });
+
+  it("calls both a failure on the push build", () => {
+    for (const rows of [
+      {creator: true, treasury: false},
+      {creator: false, treasury: true},
+      {creator: true, treasury: true},
+    ]) {
+      const note = parkedNote({...rows, claimOnly: false});
+      assert.match(note, failish);
+      assert.doesNotMatch(note, /accrues/i);
+    }
+  });
+
+  it("always says who may withdraw, in every combination", () => {
+    // The one clause that is true of every row on every build: `claim()` pays
+    // `msg.sender`, so a balance can only leave to the address it is recorded
+    // against. It is what stops a creator reading the treasury's row as theirs.
+    for (const claimOnly of [true, false]) {
+      for (const rows of [
+        {creator: true, treasury: false},
+        {creator: false, treasury: true},
+        {creator: true, treasury: true},
+      ]) {
+        assert.match(parkedNote({...rows, claimOnly}), /only the wallet/i);
+      }
+    }
+  });
+
+  it("is silent when the block is not rendering", () => {
+    // `parkedRows` hides the section entirely in that case, so a sentence here
+    // would be prose nobody can see - the same rule `pendingNote` follows.
+    for (const claimOnly of [true, false]) {
+      assert.equal(parkedNote({creator: false, treasury: false, claimOnly}), "");
+    }
   });
 });
 
@@ -1363,6 +1589,56 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     assert.ok(
       src.includes("{v.pendingKnown && v.pendingTokenRaw18 > 0n && ("),
       "the token-side sentence no longer waits for the read to land"
+    );
+  });
+
+  it("takes claimOnly from the Portal that answered, never from a literal", () => {
+    // 🔴 THE ONE PLACE THE ANSWER CAN COME FROM. Every read
+    // this card makes against the splitter returns the same value on both
+    // builds, so `claimOnly` cannot be derived from the vault - only from which
+    // Portal `resolveLaunch` found the launch on. A hardcoded `true` here is
+    // the whole defect back, inverted: it tells creators on the LIVE push
+    // Portals that their stranded payout is normal, and every pure test in this
+    // file stays green through it because they set the field directly.
+    assert.match(
+      src,
+      /claimOnly:\s*found\.hooked\s*!==\s*null\s*&&\s*portalIsClaimOnly\(found\.portal\)/,
+      "claimOnly is no longer derived from the Portal the launch was found on"
+    );
+    assert.doesNotMatch(
+      src,
+      /claimOnly:\s*(true|false)\b/,
+      "claimOnly is being set from a literal somewhere in this card"
+    );
+  });
+
+  it("hands both consumers the claimOnly it read, not a fresh guess", () => {
+    // Two sentences depend on it - the tile note and the vault block - and they
+    // must agree, because they can be on screen together describing the same
+    // balance. Reading it twice by two routes is how they come to disagree.
+    assert.ok(
+      src.includes("claimOnly: v.claimOnly"),
+      "the payout no longer carries the view's claimOnly"
+    );
+    assert.match(
+      src,
+      /parkedNote\(\{[^}]*claimOnly:\s*v\.claimOnly/,
+      "the vault block's sentence is no longer told which build it is describing"
+    );
+  });
+
+  it("gives the vault block a computed sentence rather than a fixed one", () => {
+    // The string it replaced said "A collect could not pay these directly" over
+    // whatever rows happened to be showing, which on a claim-only launch is
+    // false for the creator's row and true for the treasury's at the same time.
+    assert.ok(
+      !src.includes("A collect could not pay these directly"),
+      "the vault block still carries the sentence that assumes every row failed"
+    );
+    assert.match(
+      src,
+      /parkedNote\(\{\s*creator:\s*parked\.creator,\s*treasury:\s*parked\.treasury/,
+      "the vault sentence no longer knows which rows are showing"
     );
   });
 

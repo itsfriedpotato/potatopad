@@ -321,6 +321,72 @@ export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
   "0x0f1c7cb26d6cd36bd4189e41947658b39437587a": 18_817_867n,
 };
 
+/// The Portals whose splitter CREDITS the creator's quote share instead of
+/// sending it - "claim-only". Lowercased addresses, and the list is EMPTY
+/// today.
+///
+/// 🔴 WHAT A BALANCE IN `claimableQuote6` MEANS DEPENDS ON WHICH
+/// BUILD WROTE IT, AND NOTHING ON CHAIN SAYS WHICH. On the deployed splitter
+/// the creator's share is a push - `_pushQuote(creator, ...)` - so a balance
+/// there is money a transfer FAILED to deliver. On the claim-only build that
+/// call site is `_accrueQuote(creator, ...)`, which sends nothing and credits
+/// the same mapping on every crank, so a balance there is the ordinary healthy
+/// state. Same mapping, same ABI, opposite news.
+///
+/// WHY A LIST OF PORTALS AND NOT A READ. The splitter is a
+/// `Clones.cloneDeterministic` off `ArgusV4HookedPortal.splitterImpl`, which is
+/// `immutable` with no setter and no upgrade path, so a new splitter build can
+/// only reach chain as a NEW PORTAL - which partitions the two behaviours by
+/// Portal address exactly, and `resolveLaunch` already returns which Portal
+/// answered. The claim-only diff adds one event and one private function and
+/// NO public getter, so there is no version marker to read: the two builds are
+/// identical across the whole ABI. Until one exists, this list is the only
+/// place that knowledge can live.
+///
+/// 🔴 EMPTY IS A MEASUREMENT, NOT A PLACEHOLDER, AND THE MERGE
+/// DID NOT CHANGE IT. `contracts-ark/CREATOR_CLAIM_ONLY.md` opens with
+/// "Nothing was broadcast, deployed, or signed", and the only
+/// `ArgusV4HookedSplitter` implementation on chain -
+/// `0xa5846F00C180c04Ad5f135b67F703a6f3eB318C3`, in `DEPLOYED.md` - was
+/// deployed 2026-09-07, two days BEFORE the claim-only change merged. So every
+/// Portal in `DEPLOYED_PORTALS` clones the PUSH build, and every creator
+/// balance this site can read today really is a failed delivery.
+///
+/// WHICH MEANS THE COPY THIS LIST SELECTS IS CURRENTLY UNREACHABLE, DELIBERATELY.
+/// The source having merged is not the same fact as the chain having changed,
+/// and this front end reads the chain. Shipping the sentence now is
+/// pre-positioning, not a fix applied to a live defect.
+///
+/// Add the new address here in the same commit that adds it to
+/// `DEPLOYED_PORTALS`, and not before - naming it early tells creators on live
+/// launches that stranded money is normal, which is the same false alarm this
+/// change exists to remove, pointed the other way.
+const DEPLOYED_CLAIM_ONLY_PORTALS: readonly string[] = [];
+
+/// Replaces the list, never unions with it - same rule and same reason as
+/// `NEXT_PUBLIC_ARGUS_PORTALS` above.
+const configuredClaimOnly = (process.env.NEXT_PUBLIC_ARGUS_CLAIM_ONLY_PORTALS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => /^0x[0-9a-fA-F]{40}$/.test(s));
+
+export const CLAIM_ONLY_PORTALS: ReadonlySet<string> = new Set(
+  (configuredClaimOnly.length > 0 ? configuredClaimOnly : DEPLOYED_CLAIM_ONLY_PORTALS).map((a) =>
+    a.toLowerCase()
+  )
+);
+
+/// Whether a launch found on `portal` pays its creator by accrual rather than
+/// by push.
+///
+/// FALSE IS THE SAFE ANSWER and it is what an unknown Portal gets. A launch on
+/// a Portal nobody listed keeps the failure copy, which is what every Portal on
+/// chain today actually does; the opposite default would apply the healthy
+/// reading to a genuinely stranded balance.
+export function portalIsClaimOnly(portal: string | null | undefined): boolean {
+  return portal ? CLAIM_ONLY_PORTALS.has(portal.toLowerCase()) : false;
+}
+
 /// The one Portal a NEW launch goes through.
 ///
 /// A SEPARATE EXPORT rather than `ARGUS_PORTALS[0]` at each call site, and the
