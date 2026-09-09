@@ -290,10 +290,40 @@ by a different route, and all four are proven on a fork in §5.4:
 | the **token salt** | mine again | it fixes the splitter, which is a hook constructor argument |
 | the **tax** slider | mine again | `taxBps` is a hook constructor argument |
 | the **Portal** (a redeploy) | mine again | the Portal is the CREATE2 deployer |
+| the Portal's **`splitterImpl`** or its **hook blob** | mine again | 🔴 **NEW — see below** |
 
-Practically: **invalidate the mined salt whenever any of those four changes**, and mine on the
+🔴 **THE FIFTH ROW ARRIVED WITH THE SETTABLE POINTERS, AND IT IS THE FIRST ONE THAT CAN CHANGE
+WITHOUT THE USER TOUCHING ANYTHING.** The other four are all things the user does. This one is an
+admin transaction on a Portal whose address has not moved: `splitterImpl` feeds
+`predictSplitter`, which feeds `hookInitCodeHash`, which is what the miner mines against; and the
+hook blob is the init code itself. Either change invalidates **every** salt mined before it, for
+**every** creator, at once — not just the mining user's.
+
+**The consequence is a re-mine and not a loss.** The mine is ~8 ms of Keccak (§6), the front end
+reads both values off the Portal rather than reconstructing them (§1.2), and a salt that has gone
+stale reverts `HookDeployFailed()` rather than launching something wrong. It also cannot happen
+without twelve hours' notice on chain: the Portal emits `PointerQueued` at queue time and
+`PointerChanged` at install.
+
+🟢 **AND THE GUARD FOR IT WAS ALREADY WRITTEN.** `assertSaltStillValid` in
+`tools/hook-salt-miner/hook-salt-miner.mjs` already carries an `INIT_CODE_HASH_CHANGED` case, whose
+message reads *"The Portal or its splitter implementation has been redeployed. Re-read
+hookInitCodeHash and mine again."* That case was written for a Portal REDEPLOY and it covers a
+pointer change unchanged, because both move the same quantity. **Measured, not assumed: no code
+change was needed on the miner or the front end for this row.** What is needed is that the front
+end re-reads `hookInitCodeHash` at confirm time rather than caching it from the form screen — which
+§5.1 already requires for a different reason.
+
+Practically: **invalidate the mined salt whenever any of those five changes**, and mine on the
 *confirm* screen rather than the *form* screen. A tax slider that a user nudges after mining is the
 single most likely production failure.
+
+⚠️ **AND THE ONE THAT IS NOT COVERED BY ANY OF THIS: A NEW PORTAL.** The settable pointers do not
+remove the mining ceremony's dependency on the Portal ADDRESS — the hook is CREATE2'd BY the Portal,
+so the Portal is the deployer and row four still stands. The settable-pointer change itself is a
+constructor change, so **shipping it means a new Portal address, which kills every salt ever mined
+against the current one.** That is a one-time event at deploy, not an ongoing property, and it is
+the same event `DEPLOYED.md` already records for each of the three hooked deploys of 2026-09-07.
 
 ### 5.3 🔴 The chain cannot tell the user what they did wrong
 
