@@ -572,7 +572,15 @@ describe("folding swaps into days", () => {
   // A Thursday midnight UTC, so the arithmetic is easy to check by hand.
   const D0 = 1_788_480_000;
   const at = (dayOffset: number, hour: number) => D0 + dayOffset * DAY + hour * 3_600;
-  const sw = (tsSec: number, usdc6: bigint) => ({pool: "0xp", block: 1, tsSec, usdc6});
+  // `token18` is present only to satisfy the widened `WindowSwap`. Nothing in
+  // the daily fold reads it: these buckets are dollars.
+  const sw = (tsSec: number, usdc6: bigint) => ({
+    pool: "0xp",
+    block: 1,
+    tsSec,
+    usdc6,
+    token18: 0n,
+  });
   // "Now" is mid-morning three days after D0, so D0, D0+1 and D0+2 are complete.
   const now = at(3, 10);
 
@@ -608,7 +616,10 @@ describe("folding swaps into days", () => {
   });
 
   it("drops a swap with no timestamp rather than guessing its day", () => {
-    const d = foldDaily([sw(at(0, 1), 5n), {pool: "0xp", block: 1, tsSec: null, usdc6: 999n}], now);
+    const d = foldDaily(
+      [sw(at(0, 1), 5n), {pool: "0xp", block: 1, tsSec: null, usdc6: 999n, token18: 0n}],
+      now
+    );
     assert.equal(d.reduce((a, b) => a + b.swapCount, 0), 1);
   });
 

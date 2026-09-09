@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
-import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
+import {TradeTape} from "@/components/TradeTape";
+import {boardFigures, type TokenFigures} from "@/lib/board/figures";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
 import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
 import {lastTradeLabel, readLastTrades, venueKey, type LastTrades} from "@/lib/lastTrade";
@@ -37,9 +38,19 @@ import {QUOTE_SYMBOL, formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 /// own and the server's HTML is already correct for a first-time visitor. The
 /// specificity works out at (0,2,1) against Tailwind's (0,1,0), so the grid
 /// display the utility sets is overridden rather than fighting it.
-const VIEW_STYLE = `html[data-board-view="list"] .ark-board-cards{display:none}` +
+/// 🔴 THE DEFAULT FLIPPED, AND THE STYLE HAD TO INVERT WITH IT. Dense rows are
+/// now what a first visit gets: a board card is 316x421px and 56% of its area
+/// is artwork, which is the ratio that made this read as a gallery rather than
+/// a market. `ark:board-view` already persisted the choice, so a returning
+/// visitor keeps whatever they picked and only the DEFAULT moved.
+///
+/// Written as "hide the cards unless told otherwise" rather than "show the
+/// list when told": the attribute is set by a blocking script before first
+/// paint, and the branch with no attribute at all has to be the new default or
+/// every first load flashes the old one.
+const VIEW_STYLE = `html:not([data-board-view="cards"]) .ark-board-cards{display:none}` +
   `.ark-board-list{display:none}` +
-  `html[data-board-view="list"] .ark-board-list{display:block}`;
+  `html:not([data-board-view="cards"]) .ark-board-list{display:block}`;
 
 /// Runs during HTML parsing, before the board below it is parsed and long before
 /// React exists on the page. It only ever ADDS the attribute, because cards are
@@ -48,8 +59,8 @@ const VIEW_STYLE = `html[data-board-view="list"] .ark-board-cards{display:none}`
 /// components/BoardControls.tsx. The whole body is inside the try because the
 /// storage read is the only thing in it that can throw, and there is nothing
 /// left to do if it does.
-const VIEW_SCRIPT = `(function(){try{if(localStorage.getItem("ark:board-view")==="list")` +
-  `document.documentElement.setAttribute("data-board-view","list")}catch(e){}})()`;
+const VIEW_SCRIPT = `(function(){try{if(localStorage.getItem("ark:board-view")==="cards")` +
+  `document.documentElement.setAttribute("data-board-view","cards")}catch(e){}})()`;
 
 /// What one row of the board looks like. No contracts are wired yet, so the
 /// list below is invented, but the shape is what a real read hands back:
@@ -579,12 +590,17 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
 function TokenListRow({
   token,
   lastTrade,
+  figures,
 }: {
   token: BoardEntry;
   /// Null when the walk failed, in which case the header omits the column too
   /// and the row must omit the cell to match - a <td> with no <th> over it puts
   /// every later cell under the wrong heading for a screen reader.
   lastTrade: string | null;
+  /// What the fills index knows about this token, or null when the index has
+  /// never seen it or could not be read. Three states, and they must not render
+  /// alike: see the cells below.
+  figures: TokenFigures | null;
 }) {
   const stage = launchStage(token);
   return (
@@ -614,10 +630,41 @@ function TokenListRow({
           )}
         </Link>
       </td>
-      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-bone">
+      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-bone">
         {formatCompactUsd(BigInt(token.marketCapUsdc6))}
       </td>
-      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-bone">
+
+      {/* 🔴 THREE STATES AND THEY MUST NOT RENDER ALIKE. A token the index has
+          never walked is not a token that did not move; a store we could not
+          reach is neither. `figures === null` is "not indexed", a null figure
+          inside a present row is "no trades in the window", and a real 0 is a
+          real 0. An em dash for the first, a plain zero for the second.
+
+          Direction carries a SIGN as well as a colour, which is WCAG 1.4.1 at
+          Level A: colour may never be the only thing saying which way a number
+          went. It is also why the tape prints the word BUY beside its arrow. */}
+      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">
+        {figures?.change24hPct == null ? (
+          <span className="text-hint">&#8212;</span>
+        ) : (
+          <span className={figures.change24hPct >= 0 ? "text-gain" : "text-loss"}>
+            {figures.change24hPct >= 0 ? "+" : "-"}
+            {Math.abs(figures.change24hPct).toFixed(2)}%
+          </span>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-bone">
+        {figures?.volume24hUsdc6 == null ? (
+          <span className="text-hint">&#8212;</span>
+        ) : (
+          formatCompactUsd(BigInt(figures.volume24hUsdc6))
+        )}
+      </td>
+      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-muted">
+        {figures?.traders == null ? <span className="text-hint">&#8212;</span> : figures.traders}
+      </td>
+
+      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-bone">
         {formatTokenPrice(token.priceUsdc6X18)}
       </td>
       {/* A DASH, not "0%", when the tax could not be read. The two mean
@@ -636,7 +683,7 @@ function TokenListRow({
           align="right"
         />
       </td>
-      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted">
+      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-muted">
         {/* The column holds three kinds of value, which is why its header says
             "Curve" rather than "Boarding": a percentage while the token is
             travelling, and a state once it is not. A token past the bond tick
@@ -728,12 +775,19 @@ export default async function BoardPage() {
   // one is answered from a process-level cache after the first render. A token
   // it could not date renders no age at all - see lib/launchDates.ts.
   const created = entries.length > 0 ? await readLaunchDates() : new Map();
+
+  // 🔴 IN PARALLEL, NOT IN SERIES. The fills index answers 24h change, volume
+  // and the traders count for the whole board, but PostgREST caps a response at
+  // 1,000 rows and the table holds more, so it pages: six round trips, ~1.1s.
+  // Awaited on its own line that is 1.1s of TTFB nobody asked for; awaited
+  // beside the walks above it is free. It never throws, so there is nothing to
+  // catch: an unreachable store comes back as `ok: false` with a reason.
+  const figures = entries.length > 0 ? await boardFigures(entries.map((e) => e.address)) : null;
   const nowSec = Math.floor(Date.now() / 1000);
   const ageOf = (t: BoardEntry) => launchAge(created.get(t.address.toLowerCase()), nowSec);
 
   const live = entries.map((t, i) => toRow(t, i, buys));
   const king = pickKing(entries);
-  const featured = pickFeatured(entries);
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
       <section className="pt-3">
@@ -916,12 +970,18 @@ export default async function BoardPage() {
         </div>
       ) : (
         <>
-          {/* Above the tabs and OUTSIDE BoardControls, deliberately. It is not
-              filtered: switching the board to "Boarding" is a question about the
-              list, and a featured row that emptied itself because the biggest
-              launches have graduated would be answering a question nobody
-              asked. */}
-          <FeaturedStrip tokens={featured} />
+          {/* 🔴 THE FEATURED STRIP IS GONE, and it was the single biggest thing
+              between a visitor and the product. Measured before removal: 283px
+              on desktop and 453px on a 386px phone, where it was more than
+              twice the height of the hero. Every pixel of it repeated the four
+              tokens the board printed immediately underneath, because it sorted
+              by market cap and so did the board's own default view of the same
+              rows. A band that restates the next band is not a summary.
+
+              The tape takes the slot instead, and earns it by saying something
+              the board cannot: what is happening right now, rather than what is
+              biggest. */}
+          <TradeTape entries={entries} trades={buys} />
           {/* Both before the board's markup, so the attribute is set and the
               rules are in force before the browser has anything to paint. */}
           <style dangerouslySetInnerHTML={{__html: VIEW_STYLE}} />
@@ -938,7 +998,12 @@ export default async function BoardPage() {
             listRows={Object.fromEntries(
               entries.map((t) => [
                 t.address,
-                <TokenListRow key={t.address} token={t} lastTrade={tradeText(t)} />,
+                <TokenListRow
+                  key={t.address}
+                  token={t}
+                  lastTrade={tradeText(t)}
+                  figures={figures?.ok ? (figures.byToken[t.address.toLowerCase()] ?? null) : null}
+                />,
               ])
             )}
           />

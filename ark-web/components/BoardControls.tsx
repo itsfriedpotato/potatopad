@@ -103,11 +103,15 @@ const VIEW_ATTR = "data-board-view";
 /// window.localStorage at all. An unreadable store reads as "cards", which is
 /// what a first-time visitor gets, so a locked-down browser loses the memory of
 /// the choice and nothing else.
+/// 🔴 "cards" IS NOW THE OPT-IN AND EVERY FALLBACK IS "list". A refused storage
+/// read and an unset key must agree with the CSS, and the CSS defaults to rows;
+/// answering "cards" here would leave the button saying one thing while the page
+/// showed the other.
 function readView(): View {
   try {
-    return window.localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards";
+    return window.localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "list";
   } catch {
-    return "cards";
+    return "list";
   }
 }
 
@@ -122,9 +126,15 @@ function writeView(v: View) {
 }
 
 /// Writes the attribute both CSS rules hang off. Only ever ADDS
-/// data-board-view="list" or REMOVES the attribute, because cards are the
-/// absence of it: stamping data-board-view="cards" would quietly make "an
-/// unknown or missing value is cards" a statement about a value that now exists.
+/// data-board-view="cards" or REMOVES the attribute, because ROWS are now the
+/// absence of it: stamping data-board-view="list" would quietly make "an
+/// unknown or missing value is a list" a statement about a value that exists.
+///
+/// 🔴 THE POLARITY INVERTED WHEN THE DEFAULT DID. Rows are what a first visit
+/// gets, so the attribute now marks the opt-IN rather than the opt-out, and
+/// app/page.tsx's inline script and both CSS rules had to turn over with it.
+/// They are three expressions of one fact in three files; changing one is a
+/// board that flashes the wrong view before hydration and then settles.
 ///
 /// It writes to <html> rather than to anything React renders, and that is the
 /// whole trick. The two views are BOTH in the server's HTML and CSS hides one,
@@ -133,7 +143,7 @@ function writeView(v: View) {
 /// for hydration to disagree about. The same mechanism as the theme, for the
 /// same reason.
 function paintView(v: View) {
-  if (v === "list") document.documentElement.setAttribute(VIEW_ATTR, "list");
+  if (v === "cards") document.documentElement.setAttribute(VIEW_ATTR, "cards");
   else document.documentElement.removeAttribute(VIEW_ATTR);
 }
 
@@ -251,13 +261,13 @@ export function BoardControls({
   // components/ThemeToggle.tsx's glyph does: the server cannot know the stored
   // preference, so its markup is always the default and the control corrects
   // itself before the first paint after hydration.
-  const [view, setView] = useState<View>("cards");
+  const [view, setView] = useState<View>("list");
   useLayoutEffect(() => {
     const stored = readView();
     setView(stored);
     // Re-applied rather than merely read. React's Strict Mode remount in
     // development resets <html> to the attributes it manages from JSX and drops
-    // this one, leaving the card grid on screen with "list" in storage. In
+    // this one, leaving the wrong view on screen against what is in storage. In
     // production this writes what is already there.
     paintView(stored);
   }, []);
@@ -502,7 +512,7 @@ export function BoardControls({
                   of each. Below it the container scrolls, which is what keeps a
                   five-column table off the page's own horizontal scrollbar at
                   320. */}
-              <table className="w-full min-w-[700px] border-collapse text-[13px]">
+              <table className="w-full min-w-[940px] border-collapse text-[13px]">
                 <caption className="sr-only">
                   {/* The label rather than the id, which would read out as
                       "sorted by lastTrade". */}
@@ -513,24 +523,38 @@ export function BoardControls({
                 <thead>
                   <tr className="border-b border-line bg-[var(--surface-2)] text-[11px] uppercase tracking-[0.08em] text-muted">
                     <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
-                    <th scope="col" className="px-4 py-3 text-right font-medium">Market cap</th>
-                    <th scope="col" className="px-4 py-3 text-right font-medium">Price</th>
+                    <th scope="col" className="px-3 py-3 text-right font-medium">Market cap</th>
+                    {/* 🔴 THE THREE COLUMNS THE BOARD NEVER HAD, and the reason
+                        it read as a gallery rather than a market. They come from
+                        the fills index, not the chain: Arc mines ~171,000 blocks
+                        a day against a 10,000 block getLogs cap, so a 24h change
+                        per token is hundreds of requests and cannot happen in a
+                        render. Nothing here costs the RPC budget anything.
+
+                        "Traders", never "holders". They are different numbers
+                        and only one of them is the one we have: most supply
+                        arrives by launch allocation and transfer rather than by
+                        swap, so a swap index cannot answer who holds a token. */}
+                    <th scope="col" className="px-3 py-3 text-right font-medium">24h</th>
+                    <th scope="col" className="px-3 py-3 text-right font-medium">Volume</th>
+                    <th scope="col" className="px-3 py-3 text-right font-medium">Traders</th>
+                    <th scope="col" className="px-3 py-3 text-right font-medium">Price</th>
                     {/* "Tax", buy then sell, in that order everywhere - the
                         card, this header and the cell all read buy first, so a
                         reader never has to check which number is which. */}
-                    <th scope="col" className="px-4 py-3 text-right font-medium">Tax</th>
+                    <th scope="col" className="px-3 py-3 text-right font-medium">Tax</th>
                     {/* "Curve", not "Boarding". The column holds a percentage
                         for a token still travelling and a STATE for one that is
                         not - "Ready to bond", "Left the curve" - and a header
                         naming only the first would relabel the other two as
                         boarding, which is the exact error the card carried. */}
-                    <th scope="col" className="px-4 py-3 text-right font-medium">Curve</th>
+                    <th scope="col" className="px-3 py-3 text-right font-medium">Curve</th>
                     {/* Last, and only when it can be read. A column of dashes
                         would be indistinguishable from a pad nobody is trading,
                         which is the one reading this whole feature exists to
                         avoid. */}
                     {lastTradeKnown && (
-                      <th scope="col" className="px-4 py-3 text-right font-medium">Last trade</th>
+                      <th scope="col" className="px-3 py-3 text-right font-medium">Last trade</th>
                     )}
                   </tr>
                 </thead>

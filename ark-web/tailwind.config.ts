@@ -70,6 +70,16 @@ export default {
         /// Below muted, for placeholders only. See the note in globals.css: a
         /// placeholder that matches body text makes an empty form look filled.
         hint:    "rgb(var(--hint-rgb) / <alpha-value>)",
+        /// 🔴 THE SECOND ACCENT, AND IT IS NOT DECORATION. Sampled from the
+        /// brand art (h35-49: the wreath, the crown, the lit temple, the
+        /// torch), against violet's h280-286 for the eye and the energy.
+        /// Violet marks what you can DO; laurel marks what has been ACHIEVED,
+        /// which today is King of the Hill and Graduated and nothing else.
+        /// Widen that list and the palette becomes two hues instead of a
+        /// system. See the long note in globals.css for why not lime.
+        laurel:  "rgb(var(--laurel-rgb) / <alpha-value>)",
+        "laurel-on": "rgb(var(--laurel-on-rgb) / <alpha-value>)",
+
         gain:    "rgb(var(--gain-rgb) / <alpha-value>)",
         loss:    "rgb(var(--loss-rgb) / <alpha-value>)",
       },

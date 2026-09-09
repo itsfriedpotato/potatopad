@@ -22,10 +22,17 @@ import {
   LOOKBACK_LABEL,
   byLastTrade,
   formatAge,
+  LOOKBACK_SECS,
+  formatSpan,
   lastTradeLabel,
   newestTrades,
   newestV4Trades,
+  orderTape,
+  tapeTradesFrom,
+  tradeAgeLabel,
+  v4TapeTrades,
   venueKey,
+  type TapeTrade,
 } from "./lastTrade";
 import {V4_SWAP_TOPIC} from "./v4";
 
@@ -323,5 +330,204 @@ describe("picking the newest v4 trade out of a page", () => {
     const later = {...V4_LOG, blockNumber: "0x1204999", blockTimestamp: "0x6a98fd00"};
     const found = newestV4Trades([later, V4_LOG], tokenIsToken0);
     assert.equal(found.get(V4_POOL)?.block, 0x1204999);
+  });
+});
+
+/// THE TAPE, which is the same logs the walk above already fetched, kept instead
+/// of discarded.
+///
+/// Everything here is pure and everything here is where a plausible-looking row
+/// is a false one: a sell printed as a buy, a token leg rendered as dollars, a
+/// list sorted the wrong way up, and a list that looks complete and is not.
+
+describe("keeping a whole page of v3 swaps for the tape", () => {
+  it("keeps every swap, not one per pool", () => {
+    // The whole difference from `newestTrades` beside it. Two swaps on one pool
+    // are two rows on a tape and one entry on the board.
+    const rows = tapeTradesFrom(decodePage([BUY, SELL], usdcIsToken0)).get(POOL) ?? [];
+    assert.equal(rows.length, 2);
+  });
+
+  it("reads the side off the sign of the dollar leg and nothing else", () => {
+    const rows = tapeTradesFrom(decodePage([BUY, SELL], usdcIsToken0)).get(POOL) ?? [];
+    assert.deepEqual(rows.map((r) => r.side), ["buy", "sell"]);
+  });
+
+  it("carries both legs as magnitudes, the dollar one and the token one", () => {
+    // 🔴 THE TWO NUMBERS MUST NOT BE THE SAME WORD. `usdc6` is 6dp and
+    // `token18` is the token's own base units, 1e18 here, so a swapped pair is
+    // not a rounding difference: it is a $59 buy rendered as $543 billion.
+    const [buy, sell] = tapeTradesFrom(decodePage([BUY, SELL], usdcIsToken0)).get(POOL) ?? [];
+    assert.equal(buy.usdc6, 59_400_000n);
+    assert.equal(buy.token18, 543_413_436_909_258_294_599_833n);
+    // The sell's dollar leg is negative on the log and a magnitude here: the
+    // sign moved into `side`, so nothing downstream has to remember it.
+    assert.equal(sell.usdc6, 861_975_730n);
+    assert.equal(sell.token18, 8_359_020_943_138_928_630_440_155n);
+  });
+
+  it("numbers rows in log order and keys them to the venue", () => {
+    const rows = tapeTradesFrom(decodePage([BUY, SELL], usdcIsToken0)).get(POOL) ?? [];
+    assert.deepEqual(rows.map((r) => r.seq), [0, 1]);
+    assert.deepEqual(rows.map((r) => r.venue), [POOL, POOL]);
+  });
+
+  it("classifies every row backwards when the orientation is inverted", () => {
+    // Not a supported configuration. It is what an orientation read the wrong
+    // way round does, and it does not throw: the token leg becomes the dollar
+    // leg, so the buy above presents as a sell at a size 1e12 too large. This is
+    // why the value comes off the Portal's launch record rather than from
+    // sorting two addresses.
+    const rows = tapeTradesFrom(decodePage([BUY, SELL], () => false)).get(POOL) ?? [];
+    assert.deepEqual(rows.map((r) => r.side), ["sell", "buy"]);
+    assert.equal(rows[0].usdc6, 543_413_436_909_258_294_599_833n);
+  });
+
+  it("inherits every drop the decode already made", () => {
+    // A stranger's log, a zero-dollar swap and a malformed payload are all gone
+    // before this function sees them. Asserted so the tape cannot grow a second
+    // opinion about a question `decodePage` has already answered.
+    assert.equal(tapeTradesFrom(decodePage([{...BUY, address: OTHER}], usdcIsToken0)).size, 0);
+  });
+});
+
+describe("keeping a whole page of v4 swaps for the tape", () => {
+  const tokenIsToken0 = (id: string) => (id === V4_POOL ? true : undefined);
+
+  it("decodes the real log into one row with both legs", () => {
+    const [row] = v4TapeTrades([V4_LOG], tokenIsToken0).get(V4_POOL) ?? [];
+    // token0 is the leg leaving the pool in this log, so with the token on side
+    // zero this is a buy. The figures are the log's own two words; the
+    // orientation is chosen to exercise the path rather than because it is this
+    // pool's real one, exactly as the `newestV4Trades` block above notes.
+    assert.equal(row.side, "buy");
+    assert.equal(row.token18, 10_640_014n);
+    assert.equal(row.usdc6, 7_416_074_408_123_315_864_183n);
+    assert.equal(row.block, 0x1204565);
+    assert.equal(row.tsSec, 1788410507);
+  });
+
+  it("swaps both legs AND the side when the orientation inverts", () => {
+    // 🔴 THE SHARPEST EDGE ON THIS LINE. The same log, one boolean different,
+    // and every number in the row moves to the other column while the row still
+    // renders perfectly. `readSwapLegs` owns this and lib/v4.ts tests it against
+    // a real Arc log, because a hand-decode of that same log had it backwards.
+    const [row] = v4TapeTrades([V4_LOG], () => false).get(V4_POOL) ?? [];
+    assert.equal(row.side, "sell");
+    assert.equal(row.token18, 7_416_074_408_123_315_864_183n);
+    assert.equal(row.usdc6, 10_640_014n);
+  });
+
+  it("numbers rows per pool, so two pools sharing the PoolManager do not share a key", () => {
+    // Every v4 log on the chain comes from one emitter, so a counter kept across
+    // the page rather than per pool would hand two rows in different pools the
+    // same `seq` only by luck, and React would key one of them onto the other.
+    const other = "0x11d552bac6b992aff0da540b1d5241d9fc5d597801d3ffd4967631fe7a4c6132";
+    const twin = {...V4_LOG, topics: [V4_SWAP_TOPIC, other, V4_LOG.topics[2]]};
+    const out = v4TapeTrades([V4_LOG, twin], () => true);
+    assert.equal(out.get(V4_POOL)?.[0].seq, 0);
+    assert.equal(out.get(other)?.[0].seq, 0);
+  });
+
+  it("drops a pool the caller did not ask about, and a log that is not a Swap", () => {
+    assert.equal(v4TapeTrades([V4_LOG], () => undefined).size, 0);
+    const notSwap = {...V4_LOG, topics: ["0xdeadbeef", V4_POOL]};
+    assert.equal(v4TapeTrades([notSwap], tokenIsToken0).size, 0);
+  });
+});
+
+describe("ordering the tape", () => {
+  const row = (block: number, seq: number, venue = "0xa"): TapeTrade => ({
+    venue,
+    side: "buy",
+    usdc6: 1n,
+    token18: 1n,
+    block,
+    tsSec: null,
+    seq,
+  });
+
+  it("puts the newest first", () => {
+    const out = orderTape([row(10, 0), row(30, 0), row(20, 0)], 0, 10);
+    assert.deepEqual(out.map((r) => r.block), [30, 20, 10]);
+  });
+
+  it("breaks a same-block tie on log order, latest log first", () => {
+    // Two trades in one block are the same second, so this only decides which of
+    // them a reader sees at the top. Later in the block is later in execution.
+    const out = orderTape([row(10, 0), row(10, 2), row(10, 1)], 0, 10);
+    assert.deepEqual(out.map((r) => r.seq), [2, 1, 0]);
+  });
+
+  it("shows no more than it was asked for", () => {
+    assert.equal(orderTape([row(3, 0), row(2, 0), row(1, 0)], 0, 2).length, 2);
+    assert.equal(orderTape([row(1, 0)], 0, 0).length, 0);
+  });
+
+  // 🔴 THE ONE THIS FUNCTION EXISTS FOR, and the only test here whose absence
+  // would ship a strip that looks right and is not.
+  //
+  // The walk narrows: a pool is removed from the request the moment it answers,
+  // so the second page is fetched only for pools that were SILENT on the first.
+  // Rows read below the newest page are therefore a sample biased towards
+  // whatever was quiet, and a tape that mixes them in is not "every trade,
+  // newest first". It is that, plus a tail that omits exactly the pools a reader
+  // is most likely to be watching. Below the floor there is no answer.
+  it("drops every row below the completeness floor", () => {
+    const busy = row(9_100, 0, "0xbusy");
+    const quiet = row(8_900, 0, "0xquiet");
+    const out = orderTape([busy, quiet], 9_000, 10);
+    assert.deepEqual(out.map((r) => r.venue), ["0xbusy"]);
+  });
+
+  it("returns nothing when the floor is above every row", () => {
+    // How a walk that asked about no pools at all renders: empty rather than
+    // partial. `readLastTrades` floors the tape at head in that case.
+    assert.deepEqual(orderTape([row(10, 0)], 11, 10), []);
+  });
+});
+
+describe("what one tape row says about its age", () => {
+  const at = {nowSec: 1788410507, nowBlock: 0x1204600};
+
+  it("uses the log's own timestamp when it has one", () => {
+    assert.equal(tradeAgeLabel({block: 0x1204565, tsSec: at.nowSec - 300}, at), "5m ago");
+  });
+
+  it("marks a block-derived age as an estimate", () => {
+    // The path a proxy that strips `blockTimestamp` would take. A guessed clock
+    // rendered as a real one is worse than an absent one, so it says "about".
+    assert.equal(tradeAgeLabel({block: 0x1204600 - 0x9b, tsSec: null}, at), "about 1m ago");
+  });
+});
+
+describe("the span the tape claims", () => {
+  it("floors, so it never claims coverage the walk did not have", () => {
+    assert.equal(formatSpan(119), "1m");
+    assert.equal(formatSpan(60 * 60 - 1), "59m");
+    assert.equal(formatSpan(3 * 3_600 + 59 * 60 + 59), "3h 59m");
+  });
+
+  it("says whole hours plainly", () => {
+    assert.equal(formatSpan(3_600), "1h");
+    assert.equal(formatSpan(2 * 3_600), "2h");
+  });
+
+  // 🔴 THE TWO SPANS ON ONE SCREEN MUST NOT CONTRADICT EACH OTHER. The tape
+  // clamps its own span at the board's promise, and the clamp is only worth
+  // anything if the clamped value RENDERS as that promise. It did not at first:
+  // clamping against the raw block span gave "2h 31m" beside rows printing "No
+  // trade in the last 2h", which is a pad claiming a wider window for the whole
+  // board than for any token on it. Asserted against the constants rather than
+  // against "2h" so that changing MAX_PAGES cannot quietly reopen the gap.
+  it("renders the clamped span as exactly the phrase every row prints", () => {
+    assert.equal(formatSpan(LOOKBACK_SECS), LOOKBACK_LABEL);
+  });
+
+  it("never prints 0m, which reads as a bug rather than as a short window", () => {
+    // Reachable: the floor is a page boundary on an absolute grid, so head sits
+    // one block above it roughly once every 9,000 blocks.
+    assert.equal(formatSpan(0), "<1m");
+    assert.equal(formatSpan(59), "<1m");
   });
 });

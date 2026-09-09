@@ -113,7 +113,7 @@ import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/
 import {canBond, venuesFrom, type Venue} from "@/lib/padVenues";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
-import {ARC_V4, V4_SWAP_TOPIC, decodeSwapLog} from "@/lib/v4";
+import {ARC_V4, V4_SWAP_TOPIC, decodeSwapLog, readSwapLegs} from "@/lib/v4";
 
 /// The two figures the log walk produces, together or not at all.
 ///
@@ -374,7 +374,26 @@ export function supplySharePct(e: BoardEntry, valueUsdc6: bigint): string | null
 /// cache and the per-pool bucketing read it - `foldWindow` and `foldDaily`
 /// never do - which is what lets swaps from both lines share one array and one
 /// fold, so a total cannot be assembled from two code paths that disagree.
-export type WindowSwap = {pool: string; block: number; tsSec: number | null; usdc6: bigint};
+export type WindowSwap = {
+  pool: string;
+  block: number;
+  tsSec: number | null;
+  usdc6: bigint;
+  /// The OTHER leg of the same log, as a magnitude in the token's own base
+  /// units. Named for the 18 decimals every Argus launch has, matching
+  /// `Trade.token18` in lib/trades.ts; the arithmetic uses `BoardEntry.decimals`.
+  ///
+  /// RETAINED, NOT FETCHED. Every Swap log already carries both signed words and
+  /// this used to read one and drop the other, so a caller wanting a size in
+  /// tokens or a per-trade price had to walk the same logs again. Nothing about
+  /// the request changed to add it.
+  ///
+  /// 🔴 WHICH WORD IT IS COMES FROM `readSwapLegs`, NOT FROM NEGATING `usdc6`'s
+  /// pick inline. The two orientations are inverses and writing the inversion
+  /// out at each site is exactly how one of them ends up reading dollars as
+  /// tokens - which does not throw, it prints a size off by 1e12.
+  token18: bigint;
+};
 
 type PageEntry = {swaps: WindowSwap[]; sealed: boolean; atMs: number};
 
@@ -468,11 +487,23 @@ export function decodePage(
     // A swap with no dollar side contributes nothing to a sum, and counting it
     // as an event would count a pool's own internal move as a trade.
     if (usdc6 === 0n) continue;
+    // `!side` because `readSwapLegs` asks whether the TOKEN is token0 while this
+    // function's argument says whether USDC is. The negation lives here, once,
+    // rather than in a hand-picked `side ? amount1 : amount0` beside the line
+    // above: the two picks must always be opposite, and written separately they
+    // agree until somebody edits one of them.
+    //
+    // `usdc6` above is deliberately NOT re-derived from these legs. It is signed
+    // and they are magnitudes, so recovering the sign would take `isBuy`, which
+    // reads the TOKEN leg - and on the one log where the token leg is exactly
+    // zero that flips a positive dollar leg to negative. Nothing else moved.
+    const {tokenAmount} = readSwapLegs(d.amount0, d.amount1, !side);
     const swap: WindowSwap = {
       pool,
       block: Number(BigInt(lg.blockNumber)),
       tsSec: lg.blockTimestamp ? Number(BigInt(lg.blockTimestamp)) : null,
       usdc6,
+      token18: tokenAmount,
     };
     const list = out.get(pool);
     if (list) list.push(swap);
@@ -519,11 +550,16 @@ export function decodeV4Page(
     if ((d.amount0 > 0n && d.amount1 > 0n) || (d.amount0 < 0n && d.amount1 < 0n)) continue;
     const usdc6 = side ? d.amount0 : d.amount1;
     if (usdc6 === 0n) continue;
+    // Same inversion, same reason, and it matters more on this line: v4 is where
+    // `readSwapLegs` lives and where the convention was got backwards by hand
+    // once already. See the note in `decodePage`.
+    const {tokenAmount} = readSwapLegs(d.amount0, d.amount1, !side);
     const swap: WindowSwap = {
       pool: key,
       block: Number(BigInt(lg.blockNumber)),
       tsSec: lg.blockTimestamp ? Number(BigInt(lg.blockTimestamp)) : null,
       usdc6,
+      token18: tokenAmount,
     };
     const list = out.get(key);
     if (list) list.push(swap);

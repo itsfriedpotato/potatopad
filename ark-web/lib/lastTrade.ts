@@ -38,7 +38,7 @@ import type {Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC} from "@/lib/candles";
 import type {BoardEntry} from "@/lib/board";
-import {decodePage} from "@/lib/padStats";
+import {decodePage, type WindowSwap} from "@/lib/padStats";
 import {ARC_V4, decodeSwapLog, readSwapLegs, swapLogFilter} from "@/lib/v4";
 import {rpcUrl} from "@/lib/rpc";
 
@@ -68,12 +68,42 @@ const MAX_PAGES = 3;
 /// has to be true every time it is printed.
 const LOOKBACK_BLOCKS = BigInt(MAX_PAGES - 1) * PAGE_BLOCKS;
 
-/// The same span as a phrase, floored to a whole hour for the same reason the
+/// The same span in seconds, floored to a whole hour for the same reason the
 /// blocks are floored to a whole page. 18,000 blocks at the measured 0.506s
-/// cadence is 2.53 hours, so this says two.
-export const LOOKBACK_LABEL = `${Math.floor(
-  (Number(LOOKBACK_BLOCKS) * BLOCK_SECONDS) / 3_600
-)}h`;
+/// cadence is 2.53 hours, so this is two.
+///
+/// SPLIT OUT FROM THE LABEL rather than the label doing its own arithmetic,
+/// because the tape clamps against it: what the board PRINTS is the promise, so
+/// the number and the phrase have to be the same claim by construction. Clamping
+/// against the raw block span instead is one step short and looks correct - it
+/// yields 2h 31m beside a board saying 2h, which is the contradiction the clamp
+/// exists to remove.
+export const LOOKBACK_SECS =
+  Math.floor((Number(LOOKBACK_BLOCKS) * BLOCK_SECONDS) / 3_600) * 3_600;
+
+/// That span as the phrase every row prints.
+export const LOOKBACK_LABEL = `${LOOKBACK_SECS / 3_600}h`;
+
+/// How many tape rows the walk carries out, at most.
+///
+/// The tape is a strip, so nothing renders forty rows; this is the ceiling on
+/// what a render is ALLOWED to ask for, and it exists because the answer would
+/// otherwise grow with how busy the pad was rather than with what is shown.
+///
+/// 🔴 `PER_PAGE_KEEP` BELOW IS THIS SAME NUMBER AND MUST NOT FALL UNDER IT.
+/// One pool can supply every row, so a per-pool cap smaller than the global one
+/// would silently drop rows that belong in the answer.
+export const RECENT_MAX = 40;
+
+/// Tape rows kept per pool per page in the cache.
+///
+/// The NEWEST that many, so slicing cannot cost a row the tape would have shown.
+/// The argument is PER PAGE and holds whether the floor sits on the newest page
+/// or two below it: a row this drops is older than `PER_PAGE_KEEP` rows kept on
+/// its own page, so it can only enter the newest `RECENT_MAX` overall if those
+/// are already in, and they are. Raising `RECENT_MAX` alone breaks that, which
+/// is why the two are one number rather than two that happen to match.
+const PER_PAGE_KEEP = RECENT_MAX;
 
 const RPC_TRIES = 3;
 const RPC_TIMEOUT_MS = 12_000;
@@ -83,8 +113,8 @@ const RPC_TIMEOUT_MS = 12_000;
 const REORG_MARGIN = 32n;
 const OPEN_TTL_MS = 10_000;
 
-/// Pages kept, per pool. Each entry is one small record, so this is a few
-/// kilobytes at any board size the pad can reach.
+/// Pages kept, per pool. Each entry is one small record plus at most
+/// `PER_PAGE_KEEP` tape rows, so this is bounded whatever the pad's volume does.
 const PAGE_CACHE_MAX = 2_000;
 
 const hex = (b: bigint) => "0x" + b.toString(16);
@@ -104,9 +134,60 @@ export type LastTrade = {
   tsSec: number | null;
 };
 
+/// ONE SWAP, FOR THE TAPE. The same log `LastTrade` above reduces to a block
+/// number, kept whole instead of thrown away.
+///
+/// The walk already fetches every swap on every pool and used to keep exactly
+/// one row per venue. This is the rest of them, and it costs nothing: same
+/// requests, same pages, same decode. See `readLastTrades`.
+///
+/// 🔴 `side` IS THE SIGN OF THE DOLLAR LEG AND NOTHING ELSE. `usdc6` off the
+/// decode is signed from the POOL's point of view, so positive is dollars
+/// entering the pool, which is somebody buying. No transaction is read to
+/// establish it and none needs to be.
+export type TapeTrade = {
+  /// The venue key this swap belongs to, lowercased - see `venueKey`. It joins
+  /// back to a `BoardEntry` through that same function, which is how the tape
+  /// gets a symbol, a logo and the decimals `token18` is denominated in.
+  venue: string;
+  side: "buy" | "sell";
+  /// The dollar leg as a MAGNITUDE, 6dp. The sign moved into `side`, so nothing
+  /// downstream has to remember which way it pointed.
+  usdc6: bigint;
+  /// The token leg as a magnitude, in the token's own base units.
+  token18: bigint;
+  block: number;
+  /// The log's own timestamp, or null when the endpoint sent none. Never an
+  /// estimate: `tradeAgeLabel` is where a block distance becomes an approximate
+  /// age, and it says "about" when it does.
+  tsSec: number | null;
+  /// This swap's position in its pool's own page of logs, which is log order,
+  /// which is execution order.
+  ///
+  /// IT IS AN IDENTITY, NOT A RANKING. Two swaps in one block need a stable key
+  /// to render under and nothing else on this row supplies one: `transactionHash`
+  /// and `logIndex` are on the raw log but not on the decoded swap, and adding
+  /// them is a change to what `decodePage` retains for a second reason. Logs
+  /// arrive oldest-first and a re-read of the same page only ever APPENDS, so an
+  /// index does not move under a row between renders.
+  seq: number;
+};
+
 /// What one pool's Swap logs on one page reduced to, cached under `pool:page`.
-/// `null` is a real answer and the common one: this pool traded nothing here.
-type PageEntry = {buy: LastTrade | null; sealed: boolean; atMs: number};
+/// `buy` null is a real answer and the common one: this pool traded nothing here.
+///
+/// 🔴 `buy` IS NOT DERIVED FROM `trades`, and the redundancy is deliberate. It
+/// still comes from `newestTrades`/`newestV4Trades` exactly as it did, because
+/// those settle a same-block tie by keeping the LAST log and a newest-first sort
+/// of `trades` settles it by keeping the first. The board's default order hangs
+/// off `buy`; re-deriving it would change that order for a reason no reader
+/// could see.
+type PageEntry = {
+  buy: LastTrade | null;
+  trades: TapeTrade[];
+  sealed: boolean;
+  atMs: number;
+};
 
 const pageCache = new Map<string, PageEntry>();
 
@@ -260,6 +341,130 @@ export function newestV4Trades(
   return out;
 }
 
+/// One tape row, from the parts both venues have in common.
+///
+/// ONE BUILDER FOR TWO DECODERS, so `side` cannot be read one way on the older
+/// line and the other way on the hooked one. Getting the two legs out of a log
+/// is genuinely different work per venue; deciding what a row MEANS is not, and
+/// this is the whole of that decision.
+function tapeRow(
+  venue: string,
+  seq: number,
+  block: number,
+  tsSec: number | null,
+  usdc6Signed: bigint,
+  token18: bigint
+): TapeTrade {
+  return {
+    venue,
+    // Dollars into the pool is somebody buying. Free from the sign that is
+    // already on the log; nothing is fetched to establish it.
+    side: usdc6Signed > 0n ? "buy" : "sell",
+    usdc6: usdc6Signed < 0n ? -usdc6Signed : usdc6Signed,
+    token18,
+    block,
+    tsSec,
+    seq,
+  };
+}
+
+/// A decoded page of v3 swaps, kept whole instead of reduced to one row.
+///
+/// PURE AND EXPORTED for the same reason its neighbours are: the sign is where
+/// this goes silently wrong, and a chain read cannot exercise it. A row that
+/// classified backwards does not error, it prints BUY over a sell.
+///
+/// It takes what `decodePage` already returned - so nothing here decodes, filters
+/// by pool, or reads an orientation a second time. Every drop this walk makes
+/// (a stranger's log, a zero-dollar swap, a payload of the wrong shape) has
+/// already happened upstream, and repeating any of them here would be a second
+/// opinion about a question that has an answer.
+///
+/// `seq` is the index within the pool's own page, which is log order. Kept as an
+/// identity rather than a rank; see {TapeTrade}.
+export function tapeTradesFrom(decoded: Map<string, WindowSwap[]>): Map<string, TapeTrade[]> {
+  const out = new Map<string, TapeTrade[]>();
+  for (const [venue, swaps] of decoded) {
+    out.set(
+      venue,
+      swaps.map((s, i) => tapeRow(venue, i, s.block, s.tsSec, s.usdc6, s.token18))
+    );
+  }
+  return out;
+}
+
+/// The same thing for a page of v4 logs.
+///
+/// 🔴 IT READS `tokenIsToken0`, THE SAME MAP `newestV4Trades` READS, and that is
+/// why it exists at all rather than routing through `decodeV4Page`. That decoder
+/// wants the INVERSE orientation, and this file's walk holds the v4 side only in
+/// the token-first form - so reaching it would mean negating a boolean at a call
+/// site far from the launch record it came from, which is the one move this
+/// module's header spends a paragraph forbidding. A negation that goes missing
+/// does not throw; it reads the token leg as the dollar leg, and the tape prints
+/// a nine-figure size in dollars and calls every buy a sell.
+///
+/// The drops match `newestV4Trades` line for line, including the zero-quote rule,
+/// so a swap cannot be on the tape and absent from the board's own recency
+/// reading, or the other way round.
+export function v4TapeTrades(
+  logs: RawLog[],
+  tokenIsToken0: (poolId: string) => boolean | undefined
+): Map<string, TapeTrade[]> {
+  const out = new Map<string, TapeTrade[]>();
+  for (const lg of logs) {
+    const d = decodeSwapLog(lg);
+    if (!d) continue;
+    const key = d.poolId.toLowerCase();
+    const side = tokenIsToken0(key);
+    if (side === undefined) continue;
+    const legs = readSwapLegs(d.amount0, d.amount1, side);
+    if (legs.quoteAmount === 0n) continue;
+    const list = out.get(key) ?? [];
+    list.push(
+      tapeRow(
+        key,
+        list.length,
+        Number(BigInt(lg.blockNumber)),
+        lg.blockTimestamp ? Number(BigInt(lg.blockTimestamp)) : null,
+        // `readSwapLegs` hands back magnitudes, so the sign is put back from the
+        // direction it already decided. Not re-read off the raw words: that
+        // would be a second opinion about the orientation, and the two would
+        // disagree on exactly the pools that sort the other side of USDC.
+        legs.isBuy ? legs.quoteAmount : -legs.quoteAmount,
+        legs.tokenAmount
+      )
+    );
+    out.set(key, list);
+  }
+  return out;
+}
+
+/// The newest `limit` trades across the whole pad, newest first.
+///
+/// 🔴 `fromBlock` IS NOT A WINDOW, IT IS A COMPLETENESS FLOOR, and dropping it
+/// would make this function lie rather than merely show less. `readLastTrades`
+/// walks backwards and REMOVES a pool from the request the moment that pool
+/// answers, so the second page is fetched only for pools that were silent on the
+/// first. A list assembled across every page is therefore "every trade on the
+/// newest page, plus a sample from below it biased towards whatever was quiet" -
+/// which renders as an ordinary tape and is not one. Below the floor the answer
+/// is incomplete, so below the floor there is no answer.
+///
+/// It is the same argument `LOOKBACK_BLOCKS` makes one screen up: a claim that
+/// is true most of the time and false at a page boundary is not true.
+///
+/// PURE AND EXPORTED because the sort is the other place this goes quietly
+/// wrong. Newest first means DESCENDING, and an ascending sort does not error -
+/// it prints the oldest trade on the pad in the position a reader reads as "just
+/// now".
+export function orderTape(trades: TapeTrade[], fromBlock: number, limit: number): TapeTrade[] {
+  return trades
+    .filter((t) => t.block >= fromBlock)
+    .sort((a, b) => b.block - a.block || b.seq - a.seq)
+    .slice(0, Math.max(0, limit));
+}
+
 /// Order two board rows by how recently each was TRADED, newest first.
 ///
 /// The wording matters and used to be wrong here. This file once ranked buys
@@ -318,6 +523,44 @@ export function formatAge(tsSec: number, nowSec: number): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
+/// How long ago one tape row happened, in both of the cases it has.
+///
+/// PURE, and a function rather than a ternary at the call site for the same
+/// reason `lastTradeLabel` is: the second case has to SAY it is a second case. A
+/// log that arrived without `blockTimestamp` has its age reconstructed from the
+/// block distance at Arc's measured mean cadence, which drifts with block time,
+/// and a guessed clock rendered as a real one is worse than an absent one. Both
+/// known Arc endpoints send the field, so this is the path a proxy in front of
+/// one would take rather than the ordinary one.
+export function tradeAgeLabel(
+  t: {block: number; tsSec: number | null},
+  at: {nowSec: number; nowBlock: number}
+): string {
+  if (t.tsSec !== null) return formatAge(t.tsSec, at.nowSec);
+  const estSec = at.nowSec - Math.round((at.nowBlock - t.block) * BLOCK_SECONDS);
+  return `about ${formatAge(estSec, at.nowSec)}`;
+}
+
+/// A span of chain, as a phrase, FLOORED.
+///
+/// Floored in every unit for the reason the whole of this file is floored: the
+/// number ends up in a sentence claiming what was actually looked at, and a
+/// rounded-up span claims coverage the walk did not have. 119 seconds is one
+/// minute here, never two.
+///
+/// Under a minute is its own string rather than "0m", which reads as a bug. It
+/// is reachable and not rare-in-principle: the tape's floor is a page boundary
+/// on an absolute grid, so head sits one block above it roughly once every
+/// 9,000 blocks.
+export function formatSpan(secs: number): string {
+  if (secs < 60) return "<1m";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
+}
+
 /// The board's last-buy reading, or the fact that there is not one.
 export type LastTrades = {
   /// Keyed by VENUE, lowercased - see `venueKey`. A v3 launch keys on its pool
@@ -326,6 +569,31 @@ export type LastTrades = {
   /// entry. A venue absent from the map had no trade inside the lookback; it is
   /// not a claim that the token has never traded.
   byVenue: Map<string, LastTrade>;
+  /// EVERY trade the walk saw inside the span it can vouch for, newest first,
+  /// capped at `RECENT_MAX`. Empty is a real answer: nothing traded.
+  ///
+  /// It is the same logs `byVenue` is built from, kept instead of discarded. The
+  /// two are different questions about one fetch - "when did each token last
+  /// move" and "what just happened on the pad" - and neither costs the other
+  /// anything.
+  recent: TapeTrade[];
+  /// 🔴 THE SPAN `recent` COVERS, WHICH IS NOT `lookbackLabel` AND IS USUALLY
+  /// MUCH SHORTER. Do not print the other one over this list.
+  ///
+  /// `lookbackLabel` is a promise about `byVenue`: for ANY ONE pool, the walk
+  /// looked back that far. `recent` is a claim about the pad as a whole, and it
+  /// can only be made over blocks where EVERY pool was asked - which is the
+  /// newest page, because the walk drops a pool from the request as soon as that
+  /// pool answers. See `orderTape`.
+  ///
+  /// It varies, between under a minute and about 76 minutes, because the page
+  /// grid is absolute and head sits at an arbitrary offset inside the newest
+  /// page. Carried as a string built by the walk that did the looking, so a
+  /// caller cannot compute a longer one.
+  recentSpanLabel: string;
+  /// The floor itself, for anything that needs the block rather than the phrase.
+  /// Zero when the walk asked about no pools at all.
+  recentFromBlock: number;
   /// The head block's timestamp, so ages are measured against the chain rather
   /// than against whatever the render server thinks the time is.
   nowSec: number;
@@ -333,8 +601,9 @@ export type LastTrades = {
   /// buy whose log arrived without a timestamp. Both known Arc endpoints send
   /// `blockTimestamp`, so this is the path a proxy in front of one would take.
   nowBlock: number;
-  /// The span actually promised, for the label. Carried rather than imported at
-  /// the call site so the sentence and the walk cannot drift apart.
+  /// The span actually promised FOR `byVenue`, for the label. Carried rather
+  /// than imported at the call site so the sentence and the walk cannot drift
+  /// apart. Not the tape's span - see `recentSpanLabel`.
   lookbackLabel: string;
 };
 
@@ -409,10 +678,39 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
   // head read above is what makes even that carry a real `nowSec`.
   let pending = [...usdcIsToken0.keys(), ...poolIds.keys()];
 
+  /// Every tape row read on any page, unfiltered. `orderTape` applies the floor.
+  const seen: TapeTrade[] = [];
+  const venueCount = pending.length;
+  /// 🔴 THE DEEPEST PAGE ON WHICH EVERY VENUE WAS ASKED, as an index, or -1 for
+  /// none. It is what makes the tape a statement about the pad rather than about
+  /// whatever happened to be quiet.
+  ///
+  /// TESTED ON `pending`, NOT ON `missing`. `pending` is who this page is asked
+  /// ABOUT; `missing` is who it is FETCHED for, and a page already in the cache
+  /// has an empty `missing` while still being fully covered. Reading the wrong
+  /// one collapses the floor to the newest page on the second render of a cached
+  /// page and empties the tape for no reason a reader could see.
+  ///
+  /// What makes `pending` SUFFICIENT rather than merely more generous: a cache
+  /// miss re-fetches, it never skips. An expired open page and an evicted sealed
+  /// one both land back in `missing` and are read again, so a venue in `pending`
+  /// has this page's answer either way. The only thing that removes a venue is
+  /// an answer, which is what the count is measuring.
+  ///
+  /// `pending` only ever shrinks, so this is the count of leading full pages
+  /// minus one. On a lively pad that is page 0 and nothing more. On a silent pad
+  /// nobody answers, `pending` stays whole, and the floor extends by itself -
+  /// which is the case that needed the wider span.
+  let coveredThrough = -1;
+
   const topPage = head.block / PAGE_BLOCKS;
   for (let i = 0; i < MAX_PAGES && pending.length > 0; i++) {
     const page = topPage - BigInt(i);
+    // AFTER the guard, not before. A page below the start of the chain is never
+    // read, so counting it as covered would floor the tape at a block nothing
+    // was ever fetched for and claim a span the walk did not look at.
     if (page < 0n) break;
+    if (pending.length === venueCount) coveredThrough = i;
     const lo = page * PAGE_BLOCKS;
     const hiGrid = lo + PAGE_BLOCKS - 1n;
     // The grid's top edge sits in the future on the newest page and Arc refuses
@@ -434,6 +732,8 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
       const missingV3 = missing.filter((p) => address.has(p));
       const missingV4 = missing.filter((p) => poolIds.has(p));
       const found = new Map<string, LastTrade>();
+      /// The same logs, kept whole. Nothing below fetches to fill this.
+      const rows = new Map<string, TapeTrade[]>();
       try {
         if (missingV3.length > 0) {
           const logs = await rpc<RawLog[]>("eth_getLogs", [
@@ -444,9 +744,13 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
               topics: [SWAP_TOPIC],
             },
           ]);
-          for (const [k, v] of newestTrades(decodePage(logs, (pool) => usdcIsToken0.get(pool)))) {
-            found.set(k, v);
-          }
+          // ONE DECODE, TWO READINGS. `newestTrades` reduces it to a row per
+          // pool for the board's order and `tapeTradesFrom` keeps the rest for
+          // the tape; both read the same `decodePage` output, so the two can
+          // never be built from pages that disagree.
+          const decoded = decodePage(logs, (pool) => usdcIsToken0.get(pool));
+          for (const [k, v] of newestTrades(decoded)) found.set(k, v);
+          for (const [k, v] of tapeTradesFrom(decoded)) rows.set(k, v);
         }
         if (missingV4.length > 0) {
           // `swapLogFilter` builds this, rather than the topic being written out
@@ -466,6 +770,9 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
           for (const [k, v] of newestV4Trades(logs, (id) => tokenIsToken0.get(id))) {
             found.set(k, v);
           }
+          for (const [k, v] of v4TapeTrades(logs, (id) => tokenIsToken0.get(id))) {
+            rows.set(k, v);
+          }
         }
       } catch {
         return null;
@@ -475,21 +782,60 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
       // Caching only the pools that traded would re-fetch a quiet pool's page on
       // every request, and a quiet pool is the case this walk spends the most on.
       for (const p of missing) {
-        cacheSet(`${p}:${page}`, {buy: found.get(p) ?? null, sealed, atMs: Date.now()});
+        cacheSet(`${p}:${page}`, {
+          buy: found.get(p) ?? null,
+          // The NEWEST `PER_PAGE_KEEP`, so the slice takes from the end: logs
+          // arrive oldest first. `seq` stays each row's original index, which is
+          // what keeps a render key stable across a re-read that appended.
+          trades: (rows.get(p) ?? []).slice(-PER_PAGE_KEEP),
+          sealed,
+          atMs: Date.now(),
+        });
       }
     }
 
     const stillPending: string[] = [];
     for (const p of pending) {
       const entry = cacheGet(`${p}:${page}`);
+      // Collected from the CACHE rather than from `rows`, so a page that was
+      // already held contributes its trades too. Reading `rows` here would empty
+      // the tape on any render that hit the cache while `byVenue`, which does
+      // read the cache, stayed full - two answers from one fetch disagreeing
+      // about whether the fetch happened.
+      if (entry) seen.push(...entry.trades);
       if (entry?.buy) byVenue.set(p, entry.buy);
       else stillPending.push(p);
     }
     pending = stillPending;
   }
 
+  // Below this block the walk stopped asking about pools that had already
+  // answered, so a list crossing it is biased rather than short. -1 is "no page
+  // was fully covered", which happens only when there were no pools to ask
+  // about, and floors the tape at head so it renders empty rather than partial.
+  const recentFromBlock =
+    coveredThrough < 0 ? Number(head.block) : Number((topPage - BigInt(coveredThrough)) * PAGE_BLOCKS);
+
   return {
     byVenue,
+    recent: orderTape(seen, recentFromBlock, RECENT_MAX),
+    // The floor's distance from head at Arc's measured cadence. An estimate, and
+    // floored by `formatSpan` so it under-claims rather than over-claims.
+    //
+    // 🔴 CLAMPED AT THE BOARD'S OWN PROMISE, and the clamp is PRESENTATIONAL
+    // rather than a correction to what was covered. On a pad where nothing
+    // answered on any page the floor drops to the bottom page and the true span
+    // reaches 2h 42m - honest about that walk, and it lands on a screen where
+    // every row is simultaneously printing "No trade in the last 2h" from
+    // `lookbackLabel`. A pad claiming a WIDER window for the whole board than
+    // for any one token in it reads as one of the two being broken, and nothing
+    // on screen can explain that neither is. Clamping only ever shortens the
+    // claim, so it cannot make it false. The ordinary path is nowhere near it:
+    // 1,288 blocks against 18,000.
+    recentSpanLabel: formatSpan(
+      Math.min((Number(head.block) - recentFromBlock) * BLOCK_SECONDS, LOOKBACK_SECS)
+    ),
+    recentFromBlock,
     nowSec: head.tsSec,
     nowBlock: Number(head.block),
     lookbackLabel: LOOKBACK_LABEL,

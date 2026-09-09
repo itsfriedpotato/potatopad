@@ -52,6 +52,8 @@
   --hint:    rgb(var(--hint-rgb));
   --gain:    rgb(var(--gain-rgb));
   --loss:    rgb(var(--loss-rgb));
+  --laurel:    rgb(var(--laurel-rgb));
+  --laurel-on: rgb(var(--laurel-on-rgb));
 
   --tint-1: hsl(247, 55%, 57%);
   --tint-2: hsl(253, 55%, 56%);
@@ -134,7 +136,7 @@
      this token declares, which is what "dull" actually was in this theme. The
      note on `body::before` always said that layer is turned down in light; it
      simply never was. */
-  --page-rgb:    245 245 247;
+  --page-rgb:    247 245 247;
   --nav-rgb:     255 255 255;
   --card-rgb:    255 255 255;
   /* DARKER, and the direction is arithmetic rather than a mirror of dark.
@@ -152,20 +154,20 @@
      direction at 1.99 on card and 1.82 on page, and is available without
      touching `page`. Left at 205 because that is the shipped decision, not
      because 205 is where the arithmetic stops. */
-  --line-rgb:    205 205 210;
-  --gold-rgb:    109 40 217;
-  --gold-hi-rgb: 76 29 149;
+  --line-rgb:    213 202 212;
+  --gold-rgb:    138 36 178;
+  --gold-hi-rgb: 100 23 130;
   /* Deliberately the same violet as dark: it is the one value that reads
      correctly on both grounds, and it is restated rather than inherited so a
      future edit to the dark set cannot drag light along silently. */
-  --gold-lo-rgb: 124 58 237;
+  --gold-lo-rgb: 168 52 213;
   --gold-on-rgb: 255 255 255;
   /* Light needed almost nothing: `bone` was already 14.07:1 on card, which is
      why this theme did not read as dim. Only `muted` moves, 6.73 -> 7.74, so
      the two themes land on the same rung for the same token. */
-  --bone-rgb:    43 43 49;
-  --cream-rgb:   22 22 26;
-  --muted-rgb:   82 82 90;
+  --bone-rgb:    52 40 50;
+  --cream-rgb:   30 20 29;
+  --muted-rgb:   94 78 92;
   /* Same job on the light theme, one rung the other way. 134 134 142 measured
      3.32:1 on the input ground, against 4.60 for the SAME token in dark, so the
      two themes were a rung and a half apart for one role. A placeholder sits
@@ -173,7 +175,7 @@
      text floor outright: 3.32 is the range where a hint stops being readable
      rather than merely quiet. 110 110 117 is 4.65 on the same ground, which
      lands light on dark's rung. */
-  --hint-rgb:    110 110 117;
+  --hint-rgb:    123 105 122;
   /* PULLED APART BY LUMINANCE, and this one is not a surface decision - it is
      the same defect dark had and it wants fixing whatever the rest of the theme
      does.
@@ -199,6 +201,12 @@
   --gain-rgb:    22 94 46;
   --loss-rgb:    179 64 42;
 
+  /* The other half of the laurel pair. See the note in the dark block: this one
+     takes WHITE ink, because on a near-white page the fill has to go dark to be
+     a fill at all, which is the same inversion `gold-on` already makes. */
+  --laurel-rgb:    147 103 16;
+  --laurel-on-rgb: 255 255 255;
+
   /* 🔴 A 3px RAIL NEEDS MORE THAN A HAIRLINE'S CONTRAST. This was
      `var(--line)`, which is 1.58 on a white card - correct for a 1px border
      and invisible as a three-pixel bar. On /create the tax and allocation
@@ -213,7 +221,7 @@
      and 1.21 under the card, so it is on the same side of each and the bug dark
      had does not exist here. It only needs revisiting if `page` ever drops below
      it. */
-  --surface-2: #E9E9EE;
+  --surface-2: #ECE8EC;
   /* The only half of the avatar that moves; the six discs above stay put. */
   --tint-ink: var(--gold-on);
   /* 1, not 0.14. The dark plate faded to 14% over a near-white page was a
@@ -280,9 +288,9 @@
                                   card lift the accent drops to 4.46 and fails
                                   AA, so 1.49 is the most depth the violet can
                                   survive as small text. */
-  --page-rgb:    15 18 23;
-  --nav-rgb:     36 38 44;
-  --card-rgb:    50 53 60;
+  --page-rgb:    24 16 22;
+  --nav-rgb:     46 34 44;
+  --card-rgb:    60 50 59;
   /* INVERTED, AND IT IS THE ONE VALUE HERE THAT CHANGED DIRECTION RATHER THAN
      DEGREE.
 
@@ -308,14 +316,14 @@
      than near-black. There is one such place today, /create's dashed dropzone,
      and it goes from invisible to legible. That is the fix rather than a
      regression, but it is a visible change nobody asked for by name. */
-  --line-rgb:    98 101 108;
-  --gold-rgb:    167 139 250;
-  --gold-hi-rgb: 221 214 254;
+  --line-rgb:    111 96 110;
+  --gold-rgb:    206 132 235;
+  --gold-hi-rgb: 230 196 243;
   /* LIFTED OFF THE FLOOR. It was 124 58 237, which measured 2.53:1 on the old
      card while being used as a BORDER: the tax pill's ring on every card on the
      board, and the note panels in /create and /docs. That was the weakest pair
      in the interface. Solved to 3:1 on the new card instead. */
-  --gold-lo-rgb: 149 95 240;
+  --gold-lo-rgb: 180 92 214;
   /* INK ON THE VIOLET BUTTON, and it is near-black rather than a dark violet
      for a reason that is not aesthetic.
 
@@ -332,7 +340,7 @@
      It also makes the two themes symmetric: light already runs white on
      #6D28D9 at 7.10:1, which is the same shape of pair at the same contrast.
      Dark was the outlier, not the rule. */
-  --gold-on-rgb: 13 13 18;
+  --gold-on-rgb: 20 13 20;
   /* RE-SOLVED DOWNWARD, AND THAT IS NOT A CONTRAST CUT.
 
      These were lifted once before, to 211/182 from 177/154, because dark read as
@@ -353,9 +361,9 @@
      Lower numbers than the set they replace and the same rendered result, since
      what a reader sees is the pair and not the ink. Still warm greys, and the
      accent is still violet. */
-  --bone-rgb:    211 210 205;
-  --cream-rgb:   222 218 214;
-  --muted-rgb:   182 181 176;
+  --bone-rgb:    212 210 204;
+  --cream-rgb:   224 219 212;
+  --muted-rgb:   184 181 174;
   /* A FOURTH RUNG, BELOW MUTED, AND IT EXISTS BECAUSE THE CONTRAST LIFT BROKE
      PLACEHOLDERS. Inputs were already `placeholder:text-muted`, which was right
      when muted was 154 and bone was 177. Lifting the ladder to 182 on 211 left a
@@ -368,7 +376,7 @@
      rest of the ladder holds. It is the one place where being harder to read is
      the correct answer, because the alternative is a form that lies about its
      own state. */
-  --hint-rgb:    129 125 121;
+  --hint-rgb:    132 125 114;
   /* PULLED APART BY LUMINANCE, NOT ONLY BY HUE, AND THIS IS INDEPENDENT OF THE
      SURFACE WORK ABOVE.
 
@@ -396,6 +404,32 @@
      replacement for one that does not. */
   --gain-rgb:    143 213 168;
   --loss-rgb:    232 145 132;
+
+  /* 🔴 LAUREL: THE SECOND ACCENT, AND IT MEANS SOMETHING VIOLET DOES NOT.
+     Sampled from the brand art rather than chosen. Three pieces of Argus key
+     art average h35-49 for their warm elements: the wreath on every banner, the
+     crown, the lit temple stone, the torch. Violet in the same art is the eye
+     and the energy, h280-286.
+
+     So the two carry different meanings and that is the whole reason there are
+     two: VIOLET MARKS WHAT YOU CAN DO, LAUREL MARKS WHAT HAS BEEN ACHIEVED.
+     King of the Hill wears a crown and Graduated is a wreath, both already gold
+     in the artwork. Nothing else gets it. A second accent used decoratively is
+     just a two-hue palette, which is what this replaces.
+
+     Not lime, and that was measured too. Lime reads beautifully on near-black
+     (APCA Lc 95) but sits near h73, and the up-green on any board sits at
+     h146-163; under deuteranopia those greens shift toward khaki and converge
+     on exactly where lime lives. A lime accent and a green "up" become the same
+     colour for a deuteranope. h44 clears that, and has Binance's amber as
+     precedent at scale.
+
+     dark   236 200 101   7.61 on card, 11.57 on page, APCA Lc 74.9
+                          near-black ink on the fill: 11.86
+     light  147 103 16    5.01 on card,  4.62 on page
+                          white ink on the fill: 5.01 */
+  --laurel-rgb:    236 200 101;
+  --laurel-on-rgb: 20 13 20;
 
 
   /* Surfaces the contract has no token for, kept here so they still follow the
@@ -455,7 +489,7 @@
      which is the correct reading for a box with a border round it. The
      alternative - a value tuned to `page` - is exactly what was here, and it is
      what put six on-card surfaces underneath the thing they sat on. */
-  --surface-2: #42464F;
+  --surface-2: #4D424C;
 
   /* The monogram discs on TokenAvatar: a 30-degree hue band centred on gold-lo,
      with lightness solved per hue because at fixed HSL lightness a band this
