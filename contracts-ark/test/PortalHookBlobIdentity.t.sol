@@ -56,7 +56,8 @@ contract IdentityPortal is ArgusV4HookedPortal {
         address quoteAsset_,
         address treasury_,
         uint16 treasuryBps_,
-        uint16 devBuyMaxBps_
+        uint16 devBuyMaxBps_,
+        address admin_
     )
         ArgusV4HookedPortal(
             pm,
@@ -68,7 +69,8 @@ contract IdentityPortal is ArgusV4HookedPortal {
             quoteAsset_,
             treasury_,
             treasuryBps_,
-            devBuyMaxBps_
+            devBuyMaxBps_,
+            admin_
         )
     {}
 
@@ -154,7 +156,8 @@ contract PortalHookBlobIdentityTest is Test {
             ArgusUnits.USDC,
             TREASURY,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
         plain = new ArgusV4HookedPortal(
             IV4PoolManager(PM),
@@ -166,7 +169,8 @@ contract PortalHookBlobIdentityTest is Test {
             ArgusUnits.USDC,
             TREASURY,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
         store = vm.computeCreateAddress(address(plain), 1);
     }
@@ -459,9 +463,23 @@ contract PortalHookBlobIdentityTest is Test {
         plain.hookInitCodeHash(splitter, 500, 700);
         uint256 storeWarm = g1 - gasleft();
 
+        // ONE COLD STORAGE SLOT, MEASURED SEPARATELY, SO THE NUMBER ABOVE CAN BE
+        // DECOMPOSED RATHER THAN ASSERTED AS A LUMP. `predictSplitter` reads
+        // exactly one slot - `splitterImpl` - and touches no other account, so
+        // its own cold/warm gap IS the EIP-2929 cold-SLOAD premium on this
+        // machine. `plain` is already warm from `treasury()` above.
+        uint256 g2 = gasleft();
+        plain.predictSplitter(address(this), bytes32(uint256(1)));
+        uint256 slotCold = g2 - gasleft();
+
+        uint256 g3 = gasleft();
+        plain.predictSplitter(address(this), bytes32(uint256(1)));
+        uint256 slotWarm = g3 - gasleft();
+
         console2.log("hookInitCodeHash, store COLD", storeCold);
         console2.log("hookInitCodeHash, store WARM", storeWarm);
-        console2.log("EIP-2929 cold-account premium", storeCold - storeWarm);
+        console2.log("cold premium, whole read     ", storeCold - storeWarm);
+        console2.log("cold premium, ONE slot       ", slotCold - slotWarm);
 
         // A LAUNCH PAYS THE COLD PRICE. An ordinary transaction's access list
         // holds tx.origin, the target and the precompiles - not this store - so
@@ -470,7 +488,35 @@ contract PortalHookBlobIdentityTest is Test {
         // under-states the change by this much; `test_MEASURE_2` on the fork does
         // exactly that, because its `setUp` created the store.
         assertGe(storeCold - storeWarm, 2_400, "CONTROL: no cold premium - the store was already warm");
-        assertLe(storeCold - storeWarm, 2_700, "the premium is not the EIP-2929 2,600 this claim rests on");
+
+        // 🔴 THE PREMIUM IS NO LONGER 2,600, AND THE REASON IS THE
+        // SETTABLE-POINTER CHANGE RATHER THAN ANYTHING ABOUT THE EXTRACTION.
+        // `hookStore` and `hookCodeLength` were `immutable` - in the runtime
+        // code, free to read - and are now STORAGE, because a pointer that can
+        // be set cannot live in code. So one cold read of the blob is now
+        //
+        //     2,500  the cold ACCOUNT premium on the store (EXTCODECOPY)
+        //   + 2,000  cold SLOAD on `hookStore`
+        //   + 2,000  cold SLOAD on `hookCodeLength`
+        //   = 6,500
+        //
+        // and the one-slot control above is what makes the two 2,000s a
+        // measurement rather than an arithmetic story. Per LAUNCH, once, on a
+        // transaction that already deploys five contracts.
+        assertLe(
+            slotCold - slotWarm, 2_100, "one cold SLOAD is not the EIP-2929 2,000 this decomposition uses"
+        );
+        assertGe(slotCold - slotWarm, 1_900, "CONTROL: no cold premium on the slot read either");
+        assertLe(
+            storeCold - storeWarm,
+            2_700 + 2 * (slotCold - slotWarm) + 100,
+            "the whole-read premium is more than the account plus TWO cold slots - a third slot entered the read"
+        );
+        assertGe(
+            storeCold - storeWarm,
+            2_400 + 2 * (slotCold - slotWarm) - 100,
+            "the whole-read premium is less than the account plus TWO cold slots - one of them is no longer storage"
+        );
     }
 
     /// @notice What deploying the Portal costs, once.
@@ -493,7 +539,8 @@ contract PortalHookBlobIdentityTest is Test {
             ArgusUnits.USDC,
             TREASURY,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
         console2.log("Portal construction gas", g0 - gasleft());
     }

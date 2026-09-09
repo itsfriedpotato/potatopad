@@ -282,11 +282,72 @@ contract HookFixtureBindingTest is Test {
             quoteAsset,
             treasury,
             treasuryBps,
-            devBuyMaxBps
+            devBuyMaxBps,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         address recorded = fx.readAddress(".portal");
         vm.etch(recorded, address(built).code);
+
+        // 🔴 THE STORAGE HAS TO BE COPIED TOO, AND IT DID NOT USED TO. `vm.etch`
+        // copies CODE AND NEVER STORAGE - this file's own `StubStateView` note
+        // says so at the top - and until the settable-pointer change every value
+        // this rebuild depends on was an `immutable`, i.e. it lived in the code
+        // and the etch carried it for free. `lockerImpl`, `splitterImpl`,
+        // `hookStore` and `hookCodeLength` are now storage, so the etched Portal
+        // read four zeroes and every derivation below came out garbage. It failed
+        // LOUDLY, with this file's own re-mine message, which is the failure mode
+        // this file was built to produce - but the cause was the instrument, not
+        // the fixture.
+        //
+        // 0..7 RATHER THAN THE FOUR THAT MATTER, so an appended slot is carried
+        // rather than silently dropped, and the two assertions below are what
+        // makes a missed one loud instead.
+        for (uint256 i; i < 8; ++i) {
+            vm.store(recorded, bytes32(i), vm.load(address(built), bytes32(i)));
+        }
+
+        // THE CONTROL ON THE COPY. These two calls are the whole surface the rest
+        // of this file derives from, and between them they consume every slot the
+        // loop above carries: `splitterImpl` (the CREATE2 half) and
+        // `hookStore` + `hookCodeLength` (the blob half). If the loop ever stops
+        // covering a slot one of them needs, this says so in one sentence instead
+        // of appearing as a dead fixture.
+        assertEq(
+            ArgusV4HookedPortal(recorded).splitterImpl(),
+            built.splitterImpl(),
+            "the etch did not carry splitterImpl: vm.etch copies code, not storage"
+        );
+        // NOT `built`'s ANSWER - THE COMPILER'S. The hook's init code contains
+        // the PORTAL'S OWN ADDRESS as its second constructor argument, so
+        // `built` and `recorded` disagree here for a correct reason and
+        // comparing them would fail on a Portal whose store carried perfectly.
+        // Measured, not anticipated: that comparison was written first and it is
+        // what failed. The preimage below is rebuilt from
+        // `type(ArgusV4TaxHook).creationCode` with `recorded` in that slot, which
+        // is the same independent-preimage move test B makes and the only shape
+        // that isolates the storage carry from the address.
+        assertEq(
+            ArgusV4HookedPortal(recorded).hookInitCodeHash(splitterImpl, 500, 700),
+            keccak256(
+                abi.encodePacked(
+                    type(ArgusV4TaxHook).creationCode,
+                    abi.encode(
+                        poolManager,
+                        recorded,
+                        splitterImpl,
+                        treasury,
+                        quoteAsset,
+                        uint24(10_000),
+                        int24(200),
+                        uint16(500),
+                        uint16(700)
+                    )
+                )
+            ),
+            "the etch did not carry the hook store: vm.etch copies code, not storage"
+        );
+
         return ArgusV4HookedPortal(recorded);
     }
 
