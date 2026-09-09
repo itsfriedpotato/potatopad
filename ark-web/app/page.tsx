@@ -3,6 +3,7 @@ import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {TradeTape} from "@/components/TradeTape";
 import {boardFigures, type TokenFigures} from "@/lib/board/figures";
 import {EyeProgress} from "@/components/EyeProgress";
+import {Spark} from "@/components/Spark";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
 import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
 import {lastTradeLabel, readLastTrades, venueKey, type LastTrades} from "@/lib/lastTrade";
@@ -636,7 +637,7 @@ function TokenListRow({
           )}
         </Link>
       </td>
-      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-bone">
+      <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums text-bone">
         {formatCompactUsd(BigInt(token.marketCapUsdc6))}
       </td>
 
@@ -649,28 +650,38 @@ function TokenListRow({
           Direction carries a SIGN as well as a colour, which is WCAG 1.4.1 at
           Level A: colour may never be the only thing saying which way a number
           went. It is also why the tape prints the word BUY beside its arrow. */}
-      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">
+      {/* 🔴 THE LINE AND THE FIGURE SHARE A CELL because they are one fact.
+          `pairedMove` in lib/board/figures.ts guarantees they are null together
+          or present together, so a row can never show a shape with no number
+          beside it, and the shape is `aria-hidden` precisely because the number
+          is what a screen reader should read. That pairing is not free: the two
+          functions disagree on a fills series, and a launch younger than a day
+          had a 13 point line drawn next to a dash before it was gated. */}
+      <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums">
         {figures?.change24hPct == null ? (
           <span className="text-hint">&#8212;</span>
         ) : (
-          <span className={figures.change24hPct >= 0 ? "text-gain" : "text-loss"}>
-            {figures.change24hPct >= 0 ? "+" : "-"}
-            {Math.abs(figures.change24hPct).toFixed(2)}%
+          <span className="inline-flex items-center justify-end gap-2">
+            <Spark points={figures.spark24h} up={figures.change24hPct >= 0} />
+            <span className={figures.change24hPct >= 0 ? "text-gain" : "text-loss"}>
+              {figures.change24hPct >= 0 ? "+" : "-"}
+              {Math.abs(figures.change24hPct).toFixed(2)}%
+            </span>
           </span>
         )}
       </td>
-      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-bone">
+      <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums text-bone">
         {figures?.volume24hUsdc6 == null ? (
           <span className="text-hint">&#8212;</span>
         ) : (
           formatCompactUsd(BigInt(figures.volume24hUsdc6))
         )}
       </td>
-      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-muted">
+      <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums text-muted">
         {figures?.traders == null ? <span className="text-hint">&#8212;</span> : figures.traders}
       </td>
 
-      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-bone">
+      <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums text-bone">
         {formatTokenPrice(token.priceUsdc6X18)}
       </td>
       {/* A DASH, not "0%", when the tax could not be read. The two mean
@@ -689,7 +700,7 @@ function TokenListRow({
           align="right"
         />
       </td>
-      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-muted">
+      <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums text-muted">
         {/* 🔴 THE EYE IS REINFORCEMENT AND THE WORDS ARE THE ANSWER. Argus is
             the hundred-eyed watchman and until now the lore stopped at the
             logo, so the mark earns its place here: an eye opening as a launch
@@ -788,8 +799,10 @@ export default async function BoardPage() {
   // different fact from "nothing has been bought" and is carried as such all the
   // way to the control that would otherwise silently reorder.
   const buys = entries.length > 0 ? await readLastTrades(entries) : null;
-  const tradeText = (t: BoardEntry): string | null =>
-    buys === null ? null : lastTradeLabel(buys.byVenue.get(venueKey(t)), buys);
+  // `bare` for the table, where a `<th>` already says "Last trade" over every
+  // row. The card keeps the full sentence: it has no header to lean on.
+  const tradeText = (t: BoardEntry, bare = false): string | null =>
+    buys === null ? null : lastTradeLabel(buys.byVenue.get(venueKey(t)), buys, bare);
 
   // Creation dates, for the age in each card's corner. Beside the last-trade
   // walk rather than inside it: different event, different contract, and this
@@ -966,7 +979,7 @@ export default async function BoardPage() {
                 <TokenListRow
                   key={t.address}
                   token={t}
-                  lastTrade={tradeText(t)}
+                  lastTrade={tradeText(t, true)}
                   figures={figures?.ok ? (figures.byToken[t.address.toLowerCase()] ?? null) : null}
                 />,
               ])

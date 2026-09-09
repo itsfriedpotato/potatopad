@@ -1,5 +1,7 @@
 "use client";
 
+import {Spark} from "@/components/Spark";
+
 import {useDeferredValue, useEffect, useId, useMemo, useState} from "react";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 import {TokenAvatar} from "@/components/TokenAvatar";
@@ -462,41 +464,6 @@ function Change24h({pct}: {pct: number | null}) {
 /// `preserveAspectRatio="none"` because the box is fixed and the line should
 /// fill it rather than letter-box inside it, and `vectorEffect` so the stroke
 /// stays 1.25px after that stretch rather than being scaled with the geometry.
-function Spark({points, up}: {points: number[] | null; up: boolean}) {
-  if (!points || points.length < 2) return null;
-  const W = 64;
-  const H = 20;
-  const PAD = 2;
-  const d = points
-    .map((v, i) => {
-      const x = (i / (points.length - 1)) * W;
-      // 1 - v because SVG y grows downward and these are normalised with 1 as
-      // the high price.
-      const y = PAD + (1 - v) * (H - PAD * 2);
-      return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(" ");
-  return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      width={W}
-      height={H}
-      preserveAspectRatio="none"
-      aria-hidden="true"
-      className={`block ${up ? "text-gain" : "text-loss"}`}
-    >
-      <path
-        d={d}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
 
 /// Copy a row's contract address.
 ///

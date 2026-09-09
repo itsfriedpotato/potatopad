@@ -860,10 +860,25 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
 /// would take rather than the ordinary one.
 export function lastTradeLabel(
   trade: LastTrade | null | undefined,
-  at: {nowSec: number; nowBlock: number; lookbackLabel: string}
+  at: {nowSec: number; nowBlock: number; lookbackLabel: string},
+  /// 🔴 DROP THE "Last trade" PREFIX WHERE A COLUMN HEADER ALREADY SAYS IT.
+  ///
+  /// The card has no header, so it needs the words: "Last trade 51m ago" is the
+  /// whole sentence there. In the table that same string sits under a `<th>`
+  /// reading "Last trade", so every row repeats its own column name, and it is
+  /// the widest cell on a nine column table that has to fit 1098px. Measured:
+  /// the column was 201px of a 1408px natural width, and the table was clipping
+  /// its own last column.
+  ///
+  /// A parameter rather than the caller slicing the prefix off the string,
+  /// because "No trade in the last 2h" has no prefix to slice and a
+  /// `.replace("Last trade ", "")` would silently do nothing to it while
+  /// looking like it handled every case.
+  bare = false
 ): string {
-  if (!trade) return `No trade in the last ${at.lookbackLabel}`;
-  if (trade.tsSec !== null) return `Last trade ${formatAge(trade.tsSec, at.nowSec)}`;
+  if (!trade) return bare ? `None in the last ${at.lookbackLabel}` : `No trade in the last ${at.lookbackLabel}`;
+  const lead = bare ? "" : "Last trade ";
+  if (trade.tsSec !== null) return `${lead}${formatAge(trade.tsSec, at.nowSec)}`;
   const estSec = at.nowSec - Math.round((at.nowBlock - trade.block) * BLOCK_SECONDS);
-  return `Last trade about ${formatAge(estSec, at.nowSec)}`;
+  return `${lead}about ${formatAge(estSec, at.nowSec)}`;
 }
