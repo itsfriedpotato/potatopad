@@ -93,6 +93,26 @@ describe("the set is used, not a corner of it", () => {
   });
 });
 
+describe("every index the hash can produce has a file behind it", () => {
+  it("has all 48 images on disk", () => {
+    // 🔴 THE FAILURE THIS CATCHES ALREADY HAPPENED. The first generation run
+    // came back with 47 of 48: index 36 failed its API call and nothing said
+    // so, because a missing file is a 404 on one avatar for a subset of
+    // addresses, not an error anywhere. SET_SIZE and the shipped set have to be
+    // checked against each other or they drift silently.
+    const dir = new URL("../../public/avatars/", import.meta.url);
+    const have = new Set(
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      (require("node:fs").readdirSync(dir) as string[])
+        .filter((f) => f.startsWith("arc-"))
+        .map((f) => Number(f.slice(4, 7)))
+    );
+    const missing = [];
+    for (let i = 0; i < SET_SIZE; i++) if (!have.has(i)) missing.push(i);
+    assert.deepEqual(missing, [], `SET_SIZE is ${SET_SIZE} but these have no file`);
+  });
+});
+
 describe("the src path matches what the generator writes", () => {
   it("zero-pads to three digits", () => {
     // The generator writes arc-000.png through arc-047.png. If the padding here
