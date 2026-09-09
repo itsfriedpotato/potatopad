@@ -16,7 +16,8 @@ import {ChartRange} from "./ChartRange";
 import {mergeParams, type TokenParams} from "@/lib/tokenParams";
 import {LiveRefresh} from "@/components/LiveRefresh";
 import {AddressPill, CopyAddress} from "./CopyAddress";
-import {PanelTabs, panelFor} from "./PanelTabs";
+import {panelFor} from "./PanelTabs";
+import {PanelSwitch} from "./PanelSwitch";
 import {SocialLinks} from "@/components/SocialLinks";
 import {TaxAllocation} from "@/components/TaxAllocation";
 import {readTokenSocials, type TokenSocials} from "@/lib/tokenSocials";
@@ -1379,15 +1380,15 @@ function ArgusLaunch({
               run to the panel's edges and pay for their gutters with
               `first:pl-6 last:pr-6`. */}
           <section className="rounded-card border border-line bg-card">
-            {/* The tabs sit in a bar of their own rather than floating over
-                the body, because the body below them is sometimes a table whose
-                header row has its own fill: without the rule between them the
-                two shaded strips read as one confused header. */}
-            <div className="flex items-center border-b border-line px-6 py-5">
-              <PanelTabs current={tab} query={query} />
-            </div>
-
-            {tab === "trades" ? (
+            {/* 🔴 ALL THREE PANELS ARE RENDERED AND THE CLIENT REVEALS ONE.
+                These were a ternary on `tab`, so every click was a server round
+                trip to produce markup this render could already have made. See
+                {PanelSwitch}: the walk stays on the server, only the reveal
+                moved. */}
+            <PanelSwitch
+              initial={tab}
+              query={query}
+              trades={
               venue === null ? (
                 // The two reasons a pool is absent, kept apart here exactly as
                 // the price card keeps them apart three cards above. Only one
@@ -1436,7 +1437,8 @@ function ArgusLaunch({
                   />
                 </Suspense>
               )
-            ) : tab === "taxes" ? (
+              }
+              taxes={
               // The Taxes card's own markup, moved rather than rewritten. The
               // `p-6` it used to inherit from <Card> is restored here, because
               // the panel around it deliberately has none.
@@ -1536,7 +1538,8 @@ function ArgusLaunch({
                   symbol={symbol}
                 />
               </div>
-            ) : (
+              }
+              fees={
               /* THE FEE CARD, MOVED AND NOT EDITED. It resolves its own locker
                  through the Portal and renders its own empty and unreadable
                  states, so it is safe anywhere.
@@ -1563,7 +1566,8 @@ function ArgusLaunch({
                   creatorTaxBps={read.allocation ? read.allocation.creator : null}
                 />
               </div>
-            )}
+              }
+            />
           </section>
 
           {/* The Pool card used to live here and showed, for every token, the

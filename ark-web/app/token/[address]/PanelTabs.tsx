@@ -1,5 +1,3 @@
-import Link from "next/link";
-import {mergeParams, type TokenParams} from "@/lib/tokenParams";
 
 /// The three panels under the chart, and the only thing that decides which is
 /// rendered.
@@ -43,36 +41,20 @@ export function panelFor(raw: string | undefined): PanelKey {
   return PANELS.some((p) => p.key === raw) ? (raw as PanelKey) : "trades";
 }
 
-export function PanelTabs({current, query}: {current: PanelKey; query: TokenParams}) {
-  return (
-    <nav
-      aria-label="Token panels"
-      className="flex items-center gap-1 rounded-[6px] bg-[var(--surface-2)] p-1"
-    >
-      {PANELS.map((p) => {
-        const on = p.key === current;
-        return (
-          <Link
-            key={p.key}
-            // 🔴 `page` IS CLEARED ON EVERY TAB CHANGE, and that is the whole
-            // reason the patch type distinguishes null from undefined. It is the
-            // trades slice; carried into Taxes it indexes nothing, and carried
-            // BACK it lands the reader on page 3 of a table they last saw ten
-            // minutes ago rather than on the newest trades they came for.
-            href={mergeParams(query, {tab: p.key, page: null})}
-            scroll={false}
-            prefetch={false}
-            aria-current={on ? "page" : undefined}
-            className={`rounded-[4px] px-3 py-1.5 text-[12px] uppercase tracking-[0.07em] transition-colors duration-150 ${
-              on
-                ? "bg-gold-lo text-gold-hi"
-                : "text-muted hover:text-bone"
-            }`}
-          >
-            {p.label}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-}
+/// 🔴 THE `PanelTabs` COMPONENT THAT LIVED HERE IS GONE, DELIBERATELY.
+///
+/// It rendered this bar as plain links, so every click was a server round trip
+/// to reveal markup the server had already produced - which is what the owner
+/// reported as "it takes time to load, why is it not smooth". {PanelSwitch}
+/// renders the bar now and toggles panels that are already in the DOM.
+///
+/// It is DELETED rather than left unused, and that is what this note is for: it
+/// carried `bg-gold-lo text-gold-hi` on the active pill, which measures 1.9:1 in
+/// light mode - dark violet ink on a bright violet fill - and light is the
+/// default theme. A dead component holding a contrast bug is a component
+/// somebody copies. The live bar uses `bg-gold text-gold-on`, the pair this
+/// codebase already uses for exactly this pill in `components/BoardControls.tsx`.
+///
+/// What survives here is what has more than one caller: {PANELS}, which
+/// {PanelSwitch} maps over, and {panelFor}, which the server page uses to read
+/// `?tab=` before the client has run at all.
