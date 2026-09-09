@@ -114,9 +114,18 @@ output, because a script printing its inputs proves nothing about what landed.
 upgrade path. Correcting one means deploying a second Portal, and tokens
 launched by this one keep pointing at this one.
 
-## Argus v4 - NOT DEPLOYED
+## Argus v4 HOOKLESS - NOT DEPLOYED
 
-**Nothing of the v4 line is on chain, on any network, as of 2026-09-06.** This
+⚠️ **This section is about the HOOKLESS v4 line — `ArgusV4Portal`,
+`ArgusV4FeeLocker`, `script/DeployArgusV4.s.sol`. It is a different set of
+contracts from the four `ArgusV4HookedPortal` deploys recorded further down, all
+of which ARE on chain.** The heading used to read "Argus v4 - NOT DEPLOYED",
+which four live Portals later reads as a flat contradiction of the rest of the
+file. Nothing about the hookless line has changed; only the heading was too
+broad for the document it now sits in.
+
+**Nothing of the v4 HOOKLESS line is on chain, on any network** — re-checked
+2026-09-09, and the address table below is still empty, which is the check. This
 section exists so the absence is recorded rather than inferred from a missing
 table, and so whoever deploys has the shape to fill in.
 
@@ -185,6 +194,109 @@ payoutDecimals()                         <- must be 6
 means deploying a new set of five and abandoning every token launched from the
 old Portal.
 
+## THE FOUR HOOKED PORTALS — the map, before the four sections that describe them
+
+🔴 **THERE ARE FOUR HOOKED PORTALS ON ARC MAINNET, NOT THREE, AND TWO OF THEM
+ARE LIVE.** The sections below were written one deploy at a time and each one
+called itself the current line, so the file ended up asserting a single live
+Portal in one place and two in another. Every number in this table was read from
+chain 5042 through `rpc.arc-scan.org` at head block **19,980,571**
+(2026-09-09T14:16:20Z) with `cast`, and the address each number came from is the
+row it is on. Nothing here is transcribed from a deploy log.
+
+| # | `ArgusV4HookedPortal` | runtime | EIP-170 margin | `tokenCount()` | `MAX_TAX_BPS()` | state |
+|---|---|---|---|---|---|---|
+| 1 | `0x056B278ebB887561249bb05315CEbbb1736CEadF` | 24,126 | 450 | 0 | 900 | abandoned |
+| 2 | `0xfA6d6aB94D60e460e977eFD805d4b7912af607e2` | 24,202 | 374 | 0 | 900 | abandoned |
+| 3 | `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` | 24,202 | 374 | **1** | 1000 | **LIVE** |
+| 4 | `0xa36c443A797771Df82533B8B4A86F0AFfd970862` | 24,324 | 252 | **21** | 1000 | **LIVE, and the one new work reconciles against** |
+
+Size is `(len(cast code <addr>) - 2) / 2`; the rest are `cast call <addr>
+"tokenCount()(uint256)"` and `"MAX_TAX_BPS()(uint256)"`. Runtime extcodehashes, in the same
+order: `0xe2443439…`, `0x0ed292b8…`, `0x4e6f7b21…`, `0x3303ff99…`.
+
+**Portals 2 and 3 are the same length and are not the same contract.** Both are
+24,202 bytes; their extcodehashes differ, and the difference is exactly six
+bytes, all of them the creator tax ceiling: `PUSH2 0x0384` (900) on
+`0xfA6d6aB9…` against `PUSH2 0x03e8` (1000) on `0x7A17Ab01…`, at runtime offsets
+996, 3504, 3537, 19004, 19020 and 20044. A size table cannot tell these two
+apart; only the hash or the ceiling can.
+
+**Their tokens**, read with `getTokens`:
+
+```
+0x7A17Ab01…  1 token   0x247D016816e4CCBb2f7C4D510843c6a3B1dD8Ef7
+0xa36c443A… 21 tokens  0xA4824D19…, 0xb1020dad…, 0x61bbAcb4…, 0x6B5092e9…,
+                       0x7c216797…, 0xdB0F22a5…, 0x5aA5BB5f…, 0x65BFf4F9…,
+                       0x1B86283E…, 0xbcc9AB98…, 0x399bb88d…, 0x333a0796…,
+                       0xdCEFd155…, 0x2a2DB992…, 0x34f80AbB…, 0xf873A377…,
+                       0xb259423e…, 0x240f01C8…, 0x67b7fB9C…, 0xE8580313…,
+                       0x62249DD3…
+```
+
+Neither live Portal can be retired: there is no owner, no pause and no upgrade
+path on any of them, and a token's pool names its hook forever. **Both stay
+live. Portal #5, when it happens, makes three.**
+
+## A LINE IS EIGHT CONTRACTS, AND THE DEPLOY SCRIPT PRINTS SIX
+
+🔴 **`_reportAddresses` in `script/DeployArgusV4Hooked.s.sol` prints the string
+"-- the six addresses --" and then six of them: `ArgusV4LaunchConfig`,
+`ArgusV4RewardTracker`, `ArgusV4LaunchToken`, `ArgusV4HookedLocker`,
+`ArgusV4HookedSplitter`, `ArgusV4HookedPortal`. Every address table in this file
+below was transcribed from that output, so every one of them inherits the same
+omission.** There are two more permanent contracts per line, both delegatecall
+libraries that forge deploys and links in the same run.
+
+### The seventh: `ArgusV4DevBuy`
+
+```
+address        0x45Ac73afe111526dFE26a9378B26cbbd81918811
+runtime        4,604 bytes
+extcodehash    0x227b69403bc41d36e1de30a2828342e93d24f4b285636c05a38f14e696737472
+deployed       block 19,663,687, in the FIRST hooked deploy, and never redeployed
+```
+
+**All four Portals delegatecall into that one address, across eight call sites —
+two per Portal.** Counted twice and by two methods that cannot share a mistake:
+in the source, `ArgusV4HookedPortal.sol:1070` calls `ArgusV4DevBuy.devBuy` and
+`:1634` calls `ArgusV4DevBuy.unlockBody`; on chain, the 20-byte address appears
+exactly twice in each of the four Portals' runtime, which is where the linker
+wrote it. It is as permanent as the Portals are — a delegatecall target with no
+owner and no upgrade path, holding the code that spends a creator's opening buy.
+
+🔴 **AND ITS ADDRESS MOVES WHEN A COMMENT MOVES.** forge deploys it through the
+deterministic CREATE2 factory `0x4e59b44847b379578588920cA78FbF26c0B4956C` at
+salt zero, so the address is `keccak(0xff ‖ factory ‖ 0 ‖ keccak(initCode))`. The
+creating transaction is
+`0xa1d97dd823031f9f7a4b79292dada1bebc17f7bb06bb3b01f731a96da0a7f2be`; strip its
+32-byte salt prefix and the remaining 4,657 bytes hash to
+`0x358fb209b9e1c445c5fc485f8efe30eec08a949393bad9e1d82681260ff98570`, which
+CREATE2s to `0x45Ac73AFE111526DfE26A9378B26cBbd81918811` — the live address,
+re-derived rather than looked up. Building `ArgusV4DevBuy` from this repository
+at `2419510` gives init code that is **also 4,657 bytes**, differs in **exactly
+32 bytes** — the IPFS digest inside the CBOR metadata trailer, and nothing else —
+and CREATE2s to `0x4250BfEA8fE81b12B4c1740971C8888855bD7B59`. **Identical code,
+different address, and the only thing between them is metadata.** So a comment,
+a natspec line or a moved file in the compilation unit relocates this library,
+and a Portal built against the moved one is a different Portal.
+
+### The eighth: `ArgusV4Curve`
+
+Written down nowhere else in this file, and it is not one address but two,
+because its source changed between the lines:
+
+| serving | address | runtime | call sites in that Portal |
+|---|---|---|---|
+| Portal 1 | — | — | 0 — the library did not exist yet |
+| Portals 2 and 3 | `0x4eC616607f1fEaf6641b5589E83d26C219735B0a` | 1,383 | 2 each |
+| Portal 4 | `0x307a733ad8816827aBD271ca5aa67C71E64d5C18` | 3,593 | 3 |
+
+Both addresses read back live. The call-site counts are the count of that
+20-byte address in the Portal's own runtime on chain, and they agree exactly with
+the number of link placeholders in the corresponding local build — 2 + 3 = 5 for
+Portal 4, 2 + 2 = 4 for Portals 2 and 3.
+
 ## The v4 HOOKED line — SUPERSEDED SAME DAY. Read the section below it.
 
 🔴 **`0x056B278e` IS NOT THE LIVE PORTAL.** It was deployed at block
@@ -246,8 +358,17 @@ Read with `cast call` against `0x056B278e…`, not copied from the deploy log:
 10 devBuyMaxBps     10000
 ```
 
-Portal runtime on chain: **24,126 bytes**, which is what `forge build --sizes`
-measures for this tree. EIP-170 margin 450.
+Portal runtime on chain: **24,126 bytes**, EIP-170 margin 450. Read
+2026-09-09 with `cast code 0x056B278ebB887561249bb05315CEbbb1736CEadF` at head
+19,980,571, not taken from a build.
+
+⚠️ **This line used to end "which is what `forge build --sizes` measures for this
+tree", and that clause was false by the time anyone read it.** This tree measures
+`ArgusV4HookedPortal` at **17,594 bytes** today, because the hook creation code
+was moved out of the Portal's runtime into a store contract. It measured 24,126
+only at `f8c74e3`, one Portal source and two deploys ago. A size caption that
+says "on chain" and "this tree" in the same sentence is asserting they are the
+same number, and they have not been the same number since 2026-09-07.
 
 ### 🔴 `devBuyMaxBps` is 10000, and that means the supply cap is OFF
 
@@ -402,7 +523,7 @@ exists for EIP-170: separating the tax legs cost the Portal 810 bytes and put
 it 360 OVER the 24,576 limit, so the two largest pure functions on the launch
 path were moved out. Portal runtime on chain is **24,202 bytes**, margin 374.
 
-### 🔴 THE HOOK PROVENANCE — the five lines that cannot be recovered
+### 🔴 THE HOOK PROVENANCE — four lines that cannot be recovered, and one that can
 
 ```
 hook creation code keccak256 (no constructor args)
@@ -413,6 +534,14 @@ optimizer         true, runs=200
 bound to Portal   0xfA6d6aB94D60e460e977eFD805d4b7912af607e2
 creation code     5,331 bytes
 ```
+
+⚠️ **The heading used to say all five cannot be recovered. The hash can** — it is
+spliced verbatim into this Portal's runtime and is re-derivable from the chain
+alone; the recipe and the four verified values are under **There is no
+`verify-hook-provenance.mjs`** below. solc is readable too, from the CBOR
+trailer. The optimizer setting, the evm_version and the source are the ones that
+are genuinely gone if they are not written down here.
+
 
 The hash was CHECKED rather than transcribed: `test/HookCreationCodePin.t.sol`
 already carried it before the broadcast, and the dry run and the broadcast both
@@ -459,9 +588,18 @@ owner, no pause, no upgrade path, and nothing that repoints a fee destination.
 transaction as the launch.
 
 
-## 🔴 THE LIVE v4 HOOKED LINE — DEPLOYED 2026-09-07, block 19,674,154
+## THE 10%-CEILING LINE — DEPLOYED 2026-09-07, block 19,674,154 — LIVE, 1 token
 
-Third and current. Deployed by `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4` in
+🔴 **THIS HEADING USED TO READ "THE LIVE v4 HOOKED LINE" AND THIS PARAGRAPH USED
+TO OPEN "Third and current". It is neither the only live line nor the current
+one.** `0x7A17Ab01…` holds exactly **one** token,
+`0x247D016816e4CCBb2f7C4D510843c6a3B1dD8Ef7`; the BOND MILESTONE Portal
+`0xa36c443A…`, deployed later the same day and described in its own section
+below, holds **twenty-one**. Both are live, neither can be retired, and the one
+new work reconciles against is `0xa36c443A…`. Read at head 19,980,571,
+2026-09-09.
+
+Third of four. Deployed by `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4` in
 six transactions costing **0.309 USDC** at 21.5 gwei. Six, not seven: the two
 delegatecall libraries were already on chain at the same CREATE2 addresses from
 the previous run, so forge linked rather than redeployed them.
@@ -479,7 +617,7 @@ Runtime extcodehashes, in that order:
 `0x8a54129f…`, `0x010f60c5…`, `0x068639bb…`, `0x600118df…`, `0x1cb177e4…`,
 `0x4e6f7b21…` (full values in `broadcast/DeployArgusV4Hooked.s.sol/5042/`).
 
-### 🔴 HOOK PROVENANCE — the five lines that cannot be recovered
+### 🔴 HOOK PROVENANCE — four lines that cannot be recovered, and one that can
 
 ```
 hook creation code keccak256 (no constructor args)
@@ -490,6 +628,14 @@ optimizer         true, runs=200
 bound to Portal   0x7A17Ab0106C46C0be30623F3EB7F299CC0058338
 creation code     5,331 bytes
 ```
+
+⚠️ **The heading used to say all five cannot be recovered. The hash can** — it is
+spliced verbatim into this Portal's runtime and is re-derivable from the chain
+alone; the recipe and the four verified values are under **There is no
+`verify-hook-provenance.mjs`** below. solc is readable too, from the CBOR
+trailer. The optimizer setting, the evm_version and the source are the ones that
+are genuinely gone if they are not written down here.
+
 
 Checked, not transcribed: `test/HookCreationCodePin.t.sol` carried this hash
 before the broadcast, and the dry run and the broadcast both printed it.
@@ -509,20 +655,32 @@ registry      0x6B661985cEC6eCdEbc226FE40d933AE98e130dCc
 which is charged on every trade and is not the creator's. `totalFeeBpsOf` tops
 out at 1100 and publishes both legs separately.
 
-### The three deploys of 2026-09-07, and why each needed a new Portal
+### The FOUR deploys of 2026-09-07, and why each needed a new Portal
 
 Every one is a change to `ArgusV4TaxHook`, whose creation code is spliced into
 the Portal's own runtime at the Portal's compile time. There is no route to
 amend a hook in place, so each is a new set.
 
-| Portal | what changed | tokenCount |
+| Portal | what changed | `tokenCount()` 2026-09-09 |
 |---|---|---|
 | `0x056B278e` | first deploy, ONE tax rate on both sides | 0 |
 | `0xfA6d6aB9` | separate buy and sell legs, creator ceiling 9% | 0 |
-| **`0x7A17Ab01`** | **creator ceiling 10%** | **live** |
+| `0x7A17Ab01` | creator ceiling 10% | **1** |
+| **`0xa36c443A`** | **bond milestone latched in the hook** | **21** |
+
+⚠️ **This table used to have three rows and its last cell used to read "live".**
+There were four deploys on 2026-09-07, not three: `0xa36c443A…` landed at block
+19,690,658, later the same day, and this section's own heading says "The three
+deploys of 2026-09-07" while a section below it describes the fourth. "live" was
+also the wrong kind of value for a column counting tokens — it is 1, against 21
+on the Portal the table omitted.
 
 
-### The BOND MILESTONE line — DEPLOYED 2026-09-07
+## THE BOND MILESTONE LINE — DEPLOYED 2026-09-07 — LIVE, 21 tokens, and the line new work reconciles against
+
+🔴 **This was a `###` subsection of the 10%-ceiling line above it, which made the
+Portal carrying twenty-one tokens a child of the Portal carrying one. It is a
+sibling line with its own six-plus-two contracts, and it is promoted here.**
 
 Deployed at block **19,690,658**, tx `0x1cedd8c2278869819d4ccccf1253cd491043246185618f7522c1e72be04b245a`,
 from `0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, 0.488 USDC of gas across
@@ -559,9 +717,21 @@ a metadata drift, an unlinked placeholder — were both wrong. The cause was
 mundane and worth recording because it is invisible from the output: the hook's
 SOURCE was being edited between runs, in the same worktree, while the operator
 was re-running the deploy. Each run compiled a different tree. Only the third
-run broadcast, so the recorded pin is the one that matters, and it was
-confirmed after the fact by hashing `type(ArgusV4TaxHook).creationCode` from
-the committed tree and getting the same value.
+run broadcast, so the recorded pin is the one that matters.
+
+> 🔴 **CORRECTION 2026-09-09 — THIS PARAGRAPH USED TO END "and it was confirmed
+> after the fact by hashing `type(ArgusV4TaxHook).creationCode` from the
+> committed tree and getting the same value." THAT IS FALSE, AND IT IS FALSE OF
+> EVERY ONE OF THE FOUR PORTALS.** Building `ArgusV4TaxHook` from the tree that
+> carries this Portal's source (`2419510`) gives creation code of **6,078 bytes**
+> — the right length — hashing to
+> `0x8a6b1bcc005d232278a44b12758932decc7806332e9b4e887b947f9c3ccf1f86`, not to
+> `0x20806181…`. The same build with `--libraries` pointed at both live libraries
+> gives a third value, `0x6a631219…`. No committed tree in this repository has
+> ever produced `0x20806181…`. See **THE UNRECONCILED FACT** below, which says
+> what the difference actually is and how it was measured — it is 32 bytes of
+> metadata, not a code difference, and the sentence being retracted here was the
+> only thing in the file claiming otherwise.
 
 The lesson is not about hashing. **A deploy script's output is a statement about
 the tree at the instant it compiled**, so a shared worktree with an agent editing
@@ -578,8 +748,45 @@ before broadcasting.
 `tools/v4-hooked-deploy/verify-hook-provenance.mjs` re-derives this hash from the
 recorded settings and the committed source. That file does not exist; the
 directory holds `mutants.json`, `prove-deploy-mutants.mjs` and
-`prove-restore-safety.sh`. Re-derive it by hand until somebody writes it:
-`cast keccak $(jq -r .bytecode.object out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json)`.
+`prove-restore-safety.sh`. Still true at `90c1273`.
+
+🔴 **AND THE HAND METHOD THIS PARAGRAPH USED TO GIVE DOES NOT REPRODUCE ANY
+DEPLOYED HASH.** It read: *"Re-derive it by hand until somebody writes it:
+`cast keccak $(jq -r .bytecode.object out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json)`."*
+Run against the tree that carries this Portal's source it returns
+`0x8a6b1bcc…`, not `0x20806181…`, and the equivalent is true of the other three
+Portals. **Re-derive it from the CHAIN instead, which works and needs no source
+at all**, because the hook's creation code is spliced into the Portal's runtime
+verbatim:
+
+```sh
+cast keccak 0x$(cast code <portal> --rpc-url $ARC_RPC_URL \
+  | cut -c$((2*OFFSET+3))-$((2*(OFFSET+LEN)+2)))
+```
+
+The `0x` prefix is load-bearing: `cast keccak` reading bare hex off a pipe
+hashes it as a **string**, which returns a plausible 32-byte value that is
+simply wrong. That mistake was made while writing this block and caught only
+because the answer had to equal a number already on the page.
+
+`offset` and `len` per Portal, and the value each one yields — all four checked
+2026-09-09, all four matching the hash this file already recorded for them:
+
+| Portal | offset | len | keccak of that slice |
+|---|---|---|---|
+| `0x056B278e…` | 19,142 | 4,899 | `0xc1d86d94…` ✓ as recorded |
+| `0xfA6d6aB9…` | 18,786 | 5,331 | `0x5de150b9…` ✓ as recorded |
+| `0x7A17Ab01…` | 18,786 | 5,331 | `0xbe285d66…` ✓ as recorded |
+| `0xa36c443A…` | 18,161 | 6,078 | `0x20806181…` ✓ as recorded |
+
+**So "the five lines that cannot be recovered" is wrong about the line that
+matters most.** The hook creation-code hash is not lost when the tree moves and
+does not depend on a verification service Arc does not have — it is sitting
+inside the Portal, on chain, and the four headings in this file that call it
+unrecoverable were written before anybody tried. What genuinely cannot be
+recovered from the chain is the rest of the block: solc version is readable from
+the CBOR trailer (all four say **0.8.24**), but the optimizer setting, the
+evm_version and the source itself are not.
 
 **Every salt mined against `0xbe285d66…` is dead for this Portal.** The +747
 bytes are `bindBond`, the `afterSwap` latch and the try/catch'd `extsload` tick
@@ -614,13 +821,25 @@ contract's failure into that frame. The latch is retryable, so the cost of the
 degraded path is a delay and the cost of the alternative is the pool.
 
 > 🔴 **2026-09-08 — THE SIZE HALF OF THAT ARGUMENT IS RETIRED. THE OTHER HALF IS
-> NOT.** The table above describes the Portal at `0x7A17Ab01…`, which is on chain
-> and does not change; it is left exactly as it was. What changed is `src/`:
+> NOT.** The table above describes the Portal at `0xa36c443A…` — the bond
+> milestone line this section is about, 24,324 bytes on chain, margin 252. It is
+> left exactly as it was. What changed is `src/`:
 > `feat/portal-hook-blob-extraction` moves the hook's creation code out of the
 > Portal's runtime into a store contract the constructor deploys, measured
 > **24,355 → 17,594 bytes, margin 221 → 6,982**. So "only one of them fits" is no
 > longer true of the source, and a future Portal could carry the latch and a
 > crank together.
+>
+> ⚠️ **TWO CORRECTIONS TO THIS BLOCK, both 2026-09-09, both about which thing a
+> number describes.** (1) It used to say the table describes the Portal at
+> `0x7A17Ab01…`. It does not: `0x7A17Ab01…` is **24,202 bytes, margin 374**, a
+> different Portal in a different section, and the table's own bottom row reads
+> 24,324/252. (2) **`24,355 → 17,594` and `221 → 6,982` are BOTH source-tree
+> measurements and NEITHER is on chain.** 24,355/221 is what
+> `forge build --sizes` reports at commit `87138d9`, and 17,594/6,982 is what it
+> reports at `90c1273`; no address on Arc holds either. The nearest deployed
+> thing to 24,355 is this section's own 24,324, and the 31 bytes between them are
+> the subject of **THE UNRECONCILED FACT** below.
 >
 > **THAT DOES NOT MAKE THE CRANK A GOOD IDEA, AND NOTHING HERE SAYS IT DOES.**
 > The paragraph above the table gives a SECOND, independent reason: *"a crossing
@@ -628,11 +847,148 @@ degraded path is a delay and the cost of the alternative is the pool.
 > extraction is silent on that. It restores the option; it does not restore the
 > case. Do not read a size measurement as a design decision.
 
+## 🔴 THE UNRECONCILED FACT — every deployed Portal reproduces except its metadata, and nothing reproduces that
+
+**OPEN. Not fixed by this pass, and not fixable by editing prose.** Recorded
+here because Portal #5's deploy will be reconciled against this file, and the
+reconciliation it should expect is "code identical, metadata different" rather
+than "identical".
+
+⚠️ **This section was opened on the premise that no tree in the repository
+rebuilds live Portal #4, and that premise is half wrong — the correction is the
+useful part, so it is recorded rather than quietly fixed.** The `arc-chain` TIP
+genuinely does not: at `90c1273` the Portal builds **17,594 bytes**, because the
+hook creation code has since been moved into a store contract. But three trees
+reproduce **every executable byte** of `0xa36c443A…` — commit `2419510`, which is
+an ancestor of `arc-chain` itself, and the live branch tips
+`origin/audit/hooked-portal-unlock-surface` and
+`origin/remediate/creator-claim-only`. What none of them reproduces is 64 bytes
+of metadata. "Nothing rebuilds it" and "nothing rebuilds it byte for byte" are
+different claims, and only the second one is true.
+
+### What was measured
+
+Every hooked Portal on Arc was rebuilt from the commit carrying its source and
+compared to the chain byte by byte. Library link addresses were substituted from
+the on-chain code and `deployedBytecode.immutableReferences` was masked on both
+sides, because forge zeroes immutables in its artifact and the chain does not.
+
+| chain Portal | commit built | runtime, both | differing bytes | where |
+|---|---|---|---|---|
+| `0x056B278e…` | `f8c74e3` | 24,126 | 64 | two 32-byte runs: 23,998–24,029 and 24,083–24,114 |
+| `0xfA6d6aB9…` | `e5ab247` | 24,202 | 63 | 24,074–24,105 and 24,159–24,190 |
+| `0x7A17Ab01…` | `6cb6176` | 24,202 | 64 | 24,074–24,105 and 24,159–24,190 |
+| `0xa36c443A…` | `2419510` | 24,324 | 64 | 24,196–24,227 and 24,281–24,312 |
+| `0xa36c443A…` | `origin/audit/hooked-portal-unlock-surface` (tip) | 24,324 | 62 | same two runs |
+| `0xa36c443A…` | `origin/remediate/creator-claim-only` (tip) | 24,324 | 62 | same two runs |
+
+**In every case the two differing runs are 32 bytes each, and both are IPFS
+digests inside a CBOR metadata trailer** — the first belongs to the
+`ArgusV4TaxHook` creation code spliced into the Portal, the second to the Portal
+itself. The counts below 64 are chance collisions inside a digest — one byte for
+`0xfA6d6aB9…`, two for each of the branch tips — not smaller differences. **Every executable byte matches. 24,260 of Portal #4's
+24,324 bytes are identical to the tree's, and the 64 that are not cannot be
+executed.**
+
+### The positive control, which is what makes the above worth believing
+
+The same comparator run across the wrong pairing detects real code differences
+and says so: `e5ab247` against `0x7A17Ab01…` reports **six extra differing
+bytes** on top of the metadata, at offsets 996 / 3504 / 3537 / 19004 / 19020 /
+20044, each of them `PUSH2 0x0384` against `PUSH2 0x03e8` — 900 against 1000,
+the creator tax ceiling. An instrument that reports "metadata only" for four
+pairings and finds the 9%-vs-10% difference in the fifth is discriminating, not
+agreeing with everything put in front of it.
+
+### The 31 bytes, and what they are not
+
+`87138d9` is the commit whose `ArgusV4HookedPortal.sol` blob first carries
+`bindBond`, and it builds the Portal at **24,355 / margin 221** — the pair this
+file quotes in the blob-extraction note. It is 31 bytes larger than Portal #4 on
+chain. Those 31 bytes are entirely the hook: the hook creation code is 6,109
+bytes at `87138d9` and 6,078 on chain, and the Portal's own code differs at
+**exactly five bytes**, every one of them the low byte of a length or offset
+constant that shifts by 31 — `0x5ece`→`0x5eaf` at runtime offsets 2792, 4840,
+5417 and 12151, and `0x17dd`→`0x17be` at 14792 (6,109 and 6,078 written out).
+The next commit, `2419510`, drops a redundant `BondBound` log and lands on 6,078
+and 24,324 exactly. **`87138d9` is not the deployed tree and `2419510` is,
+modulo metadata.**
+
+### Which hypothesis it is
+
+The four candidates, each tested rather than reasoned about:
+
+- **Compiler version — RULED OUT.** The CBOR trailer of the deployed hook blob
+  ends `64736f6c6343000818 0033`, which is solc **0.8.24**, the same as
+  `foundry.toml` pins. Read off the chain, not off the config.
+- **Optimizer runs — RULED OUT.** `ArgusV4TaxHook` was rebuilt at runs = 1, 50,
+  100, 150, 200, 250, 300, 400, 500, 1,000, 10,000 and 999,999. The lengths run
+  6,071 / 6,087 / 6,117 / 6,109 / 6,109 / 6,123 / 6,201 / 6,206 / 6,206 / 6,518
+  / 7,678 / 7,678 and **no value produces 6,078 at `87138d9`**. At `2419510`,
+  runs = 200 produces code that matches the chain byte for byte, which pins the
+  setting from the other direction.
+- **Metadata — CONFIRMED, and it is the whole of the residual.** 64 bytes, two
+  IPFS digests, no executable byte.
+- **A source that no longer exists — CONFIRMED as the cause of that metadata.**
+  The digest covers the keccak of every source file in the compilation unit, so
+  a comment, a natspec line, a whitespace change or a moved path anywhere in the
+  Portal's import graph moves it while leaving codegen untouched. This file
+  already records the mechanism two sections up: the operator was editing the
+  hook's source in the same worktree between deploy runs, three runs printed
+  three different pins, and only the third broadcast. **The tree that broadcast
+  was never committed.** `--libraries` was tested as an alternative explanation
+  and is not it — building `2419510` with both live library addresses passed on
+  the flag yields a third hash, `0x6a631219…`, not the chain's.
+
+`ArgusV4DevBuy` fails the same way and is the cleanest demonstration of it:
+4,657 bytes on chain and 4,657 from the tree, **differing in exactly 32 bytes,
+all of them one IPFS digest**, and the two CREATE2 to different addresses.
+
+### What this costs, and what it does not
+
+It does **not** mean anything unexpected is deployed. The code was reproduced;
+what was not reproduced is a hash of the source text that produced it. Nobody
+can point at a commit and say "this is what is running" without also saying
+"apart from 64 bytes of metadata", and no verifier that checks metadata — which
+is every one of them, including Sourcify, the route `VERIFICATION.md` is waiting
+on — will ever match these four contracts against this repository.
+
+**For Portal #5 the fix is procedural and costs nothing: commit the tree, then
+build and broadcast from the committed tree, and record the commit SHA in the
+provenance block beside the hash.** Had that been done for Portal #4, the SHA
+would read `2419510` or one of the two branch tips above and the question would
+not be open at all — the code was already right; only the record of which tree
+produced it was missing. This file already draws that conclusion —
+*"Freeze the tree before broadcasting"* — from an episode where the visible
+symptom was a moving hash. The measurement above is what that advice costs when
+it is not taken: it has been taken zero times out of four, and the price is that
+none of the four is reproducible.
+
+⚠️ **One more thing is missing rather than wrong.** Several sections point at
+`broadcast/DeployArgusV4Hooked.s.sol/5042/` for "full values". That directory is
+gitignored and is not in the repository or in a clean clone, so the extcodehash
+abbreviations it is supposed to expand cannot be expanded from here. The full
+values are readable from the chain instead: `cast code <addr> | cast keccak`.
+
 ## Still outstanding
 
+0. 🔴 **None of the four deployed Portals is byte-for-byte reproducible from a
+   commit, and Portal #5 will inherit that unless the tree is frozen first.**
+   Their executable code all reproduces — Portal #4's from three separate trees,
+   one of them an ancestor of `arc-chain` — but the whole of the residual is 64
+   bytes of metadata per Portal, which is exactly what a verifier checks. See
+   **THE UNRECONCILED FACT** above for the measurement, the positive control and
+   the four hypotheses it rules in and out. The
+   remedy is one procedural step at deploy time: commit, build from the committed
+   tree, broadcast, and write the commit SHA into the provenance block beside the
+   hash. Nothing in the code has to change.
+
 1. **The treasury holds a balance and is confirmed reachable.**
-   `0x934DEA9Ab179De155db10519aA89a8C418C50705` is an EOA (code `0x`) holding
-   360.4 USDC at deploy time and is not on Arc's node-level blocklist
+   `0x934DEA9Ab179De155db10519aA89a8C418C50705` is an EOA (code `0x`, re-read
+   2026-09-09) holding **625.254651 USDC at head 19,980,571**, against 360.4 at
+   deploy time — it has been paid since, which is a live re-read rather than the
+   deploy-time figure this line used to carry alone. It is not on Arc's
+   node-level blocklist
    (`isBlocklisted` → false on `0x1800…0001`). Holding a balance it received is
    empirical proof it can receive, which is a stronger check than the blocklist
    read on its own, since a known-good address also reads `false`. Confirm the
