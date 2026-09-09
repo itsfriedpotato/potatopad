@@ -375,6 +375,37 @@ contract DeployArgusV4Hooked is Script {
     ///      this constant in a commit somebody reads, and re-run the rehearsal.
     uint16 internal constant INTENDED_TREASURY_BPS = 1_000;
 
+    /// @notice The Portal's pointer admin, as reviewed: the client's SafeL2,
+    ///         2-of-3.
+    ///
+    /// @dev 🔴 THE SAME MECHANISM AS {INTENDED_TREASURY_BPS} AND FOR A STRONGER
+    ///      REASON. `admin` is `immutable` on the Portal with no transfer and no
+    ///      renounce, so this address holds the line's only privileged role for
+    ///      the life of the contract. The Portal's constructor checks it is
+    ///      non-zero and nothing else - it cannot know which address was meant,
+    ///      and eleven of its arguments are addresses.
+    ///
+    ///      CHANGING IT IS A SOURCE CHANGE THAT HAS TO BE REVIEWED AS ONE.
+    ///
+    ///      ⚠️ WHAT THIS CONSTANT IS NOT. It is a value handed to this script,
+    ///      not a measurement this repository has made. Nothing here has read
+    ///      chain 5042 to confirm the address is a SafeL2, that it is 2-of-3, or
+    ///      who its owners are. {_preflight} P10d asserts only that it CARRIES
+    ///      CODE at deploy time, which distinguishes a contract from an EOA and
+    ///      says nothing about which contract. The threshold and the owner set
+    ///      are a deploy-day check for a human, and `DEPLOY_V4.md` is where that
+    ///      belongs.
+    address internal constant INTENDED_ADMIN = 0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB;
+
+    /// @notice The pointer timelock the Portal deploys with. Twelve hours.
+    ///
+    /// @dev NOT A CONSTRUCTOR ARGUMENT - the Portal writes it itself from its own
+    ///      `INITIAL_TIMELOCK_DELAY`. Restated here so the postflight compares
+    ///      the deployed value against a number in a file somebody reviewed
+    ///      rather than against the contract's own copy of it, which would be an
+    ///      assertion that cannot fail.
+    uint32 internal constant INTENDED_TIMELOCK_DELAY = 12 hours;
+
     /// @notice The most of its own supply a creator may buy inside `launch()`.
     ///         10000 bps: the supply cap is DELIBERATELY DISABLED on this line.
     ///
@@ -427,6 +458,12 @@ contract DeployArgusV4Hooked is Script {
         address treasury;
         uint16 treasuryBps;
         uint16 devBuyMaxBps;
+        /// @dev The Portal's pointer admin. Read from env like the others AND
+        ///      pinned to {INTENDED_ADMIN} in the preflight, for the reason P10
+        ///      gives about `treasuryBps`: this value is permanent, it has no
+        ///      setter and no transfer, and a range check cannot tell an
+        ///      intended address from a mistyped one.
+        address admin;
     }
 
     /// @dev SIX addresses, where the hookless line has five. `splitterImpl` is
@@ -491,6 +528,12 @@ contract DeployArgusV4Hooked is Script {
             vm.envUint("ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS"),
             DEV_BUY_MAX_BPS_CEILING
         );
+        // READ FROM ENV EVEN THOUGH THE PREFLIGHT PINS IT TO A CONSTANT, and
+        // that is the same shape as `treasuryBps`. A constant alone would mean
+        // the operator never states the admin and the deploy silently supplies
+        // it; an env var alone would mean a typo becomes permanent. Both, and
+        // they have to agree.
+        c.admin = vm.envAddress("ARGUS_V4_HOOKED_ADMIN");
     }
 
     /// @dev Bound the value, THEN narrow it. The order is the whole point.
@@ -575,6 +618,23 @@ contract DeployArgusV4Hooked is Script {
             c.devBuyMaxBps == INTENDED_DEV_BUY_MAX_BPS,
             "devBuyMaxBps is not the value this deploy was reviewed for"
         );
+
+        // -- P10c. THE ADMIN, AND THE CONSTRUCTOR CHECKS ONLY THAT IT IS
+        //    NON-ZERO. It is `immutable` on the Portal with no transfer and no
+        //    renounce, so a wrong address here is not a bad transaction, it is a
+        //    Portal whose three pointers are either frozen forever or in
+        //    somebody else's hands. Exact value, like P10 and P10b.
+        require(
+            c.admin == INTENDED_ADMIN, "ARGUS_V4_HOOKED_ADMIN is not the Safe this deploy was reviewed for"
+        );
+
+        // -- P10d. AND IT MUST BE A CONTRACT. The reviewed admin is a 2-of-3
+        //    SafeL2; an EOA at this address would be a single key holding the
+        //    only privileged role on the line. The Portal's constructor cannot
+        //    make this check - it cannot know a multisig was intended - and this
+        //    script can, because it was reviewed. Same division as F-2's
+        //    range-in-the-constructor / exact-value-in-the-script.
+        require(INTENDED_ADMIN.code.length > 0, "the admin Safe has no code at the pinned address");
 
         // -- P11. The 14-bit target a human reviewed, against the one three
         //    contracts will actually turn on.
@@ -662,7 +722,8 @@ contract DeployArgusV4Hooked is Script {
             QUOTE_ASSET,
             c.treasury,
             c.treasuryBps,
-            c.devBuyMaxBps
+            c.devBuyMaxBps,
+            c.admin
         );
     }
 
@@ -752,6 +813,23 @@ contract DeployArgusV4Hooked is Script {
         require(
             p.devBuyMaxBps() == INTENDED_DEV_BUY_MAX_BPS,
             "portal.devBuyMaxBps() is not the value this deploy was reviewed for"
+        );
+        // 11. 🔴 THE ONLY PRIVILEGED ROLE ON THIS LINE, AND IT IS `immutable`
+        //    WITH NO TRANSFER AND NO RENOUNCE. Two assertions for the same two
+        //    reasons as the pairs above: the first catches a Portal that did not
+        //    take the value it was handed, the second catches a config that was
+        //    wrong in a way the preflight would have had to be bypassed to reach.
+        require(p.admin() == c.admin, "portal.admin() is not ARGUS_V4_HOOKED_ADMIN");
+        require(
+            p.admin() == INTENDED_ADMIN, "portal.admin() is not the Safe this deploy was reviewed for"
+        );
+        // 12. NOT A CONSTRUCTOR ARGUMENT - the Portal sets it itself - so this is
+        //    the only place the deployed delay is ever compared against the
+        //    reviewed one. It is a RATCHET, so this is also the lowest it will
+        //    ever be: read it here and every later reading is >= this one.
+        require(
+            p.timelockDelay() == INTENDED_TIMELOCK_DELAY,
+            "portal.timelockDelay() is not the 12 hours this deploy was reviewed for"
         );
     }
 
