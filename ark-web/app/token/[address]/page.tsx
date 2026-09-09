@@ -598,7 +598,30 @@ async function TradesPanel({
 }) {
   // Null is a FAILED WALK and not an empty pool; `TradesTable` renders the two
   // apart and this must not collapse them on the way in.
-  const scan = await readRecentTrades(venue, {limit: TRADE_LIMIT});
+  const raw = await readRecentTrades(venue, {limit: TRADE_LIMIT});
+
+  // 🔴 THE PROTOCOL'S OWN SWAPS ARE NOT LISTED, AT THE OWNER'S CALL.
+  //
+  // A `viaKind` of "self" is a swap sent to this launch's own token or splitter:
+  // the crank converting collected tax, which on a launch with a burn or
+  // liquidity bucket spends USDC to buy the token back. It is a REAL swap and it
+  // moves the price exactly like any other - which is why it was shown at first,
+  // and why the tape's dollar figures are not a complete picture of volume
+  // without it. But a reader scanning this column is asking who is trading, and
+  // "the contract, with money it already took from you" is a different question
+  // wearing the same row. Four of every ten GARC buys were the crank.
+  //
+  // FILTERED HERE RATHER THAN IN `lib/trades.ts`, deliberately: the walk reports
+  // what the pool did, and this page decides what a reader is asked to look at.
+  // A caller that wants the full tape - a volume figure, an audit - still gets
+  // it from the same function.
+  //
+  // 🔴 THIS DEPENDS ON `selfAddresses` REACHING THE VENUE. Without it `viaKind`
+  // is null on every row, nothing matches, and the crank rows come back
+  // unlabelled and unfiltered. {TraderCell}'s "tax swap" rendering is kept as
+  // the second line of defence for exactly that: if the filter ever silently
+  // stops matching, the rows reappear NAMED rather than disguised as traders.
+  const scan = raw && {...raw, trades: raw.trades.filter((t) => t.viaKind !== "self")};
 
   // 🔴 CLAMPED AGAINST WHAT WAS ACTUALLY READ. `?page=5` on a token with
   // twelve trades slices to an EMPTY array, and an empty array is exactly what
