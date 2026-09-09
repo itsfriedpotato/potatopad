@@ -7,6 +7,8 @@ import {ThemeToggle} from "@/components/ThemeToggle";
 import {formatUsd} from "@/lib/arc";
 import {ensureArc, walletClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
+import {avatarSrc} from "@/lib/avatar/assign";
+import {deriveUsername} from "@/lib/profile/name";
 import {useEffect, useId, useRef, useState} from "react";
 
 /// One row of the wallet menu. Layout and hover only, deliberately NO text
@@ -166,6 +168,14 @@ function WalletControl() {
 
   // Both "not read yet" and "the read failed" have no number to format, and they
   // are deliberately not the same glyph: one is a process, the other a failure.
+  /// The face and the name the profile page shows, derived from the address so
+  /// the chip needs no read and cannot disagree with the page it links to.
+  /// Both tolerate a null address and answer with a fallback rather than
+  /// throwing, so this sits above the connected/disconnected branch below
+  /// without a second guard.
+  const handle = account ? deriveUsername(account) : "";
+  const face = avatarSrc(account);
+
   const money =
     balanceUsdc6 === undefined ? "..." : balanceUsdc6 === null ? "--" : formatUsd(balanceUsdc6);
 
@@ -248,14 +258,31 @@ function WalletControl() {
             The artwork has its own dark navy ground baked in, so it needs no
             theme treatment: it reads as a badge on both the near-black and the
             white chip, the same way a wallet's own icon does. */}
-        <Image
-          src="/arc-mark.png"
-          alt=""
-          width={16}
-          height={16}
-          aria-hidden
-          className="hidden shrink-0 rounded-full sm:inline"
-        />
+        {/* The profile face, where the Arc mark used to sit. The mark said
+            which chain the balance was on; with the balance gone it was
+            answering a question the chip no longer asks. The face says whose
+            session this is, which is what a nav chip is for. It is the SAME
+            image the profile page draws, so the two cannot disagree. */}
+        {face ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={face}
+            alt=""
+            width={18}
+            height={18}
+            aria-hidden
+            className="hidden shrink-0 rounded-full sm:inline"
+          />
+        ) : (
+          <Image
+            src="/arc-mark.png"
+            alt=""
+            width={16}
+            height={16}
+            aria-hidden
+            className="hidden shrink-0 rounded-full sm:inline"
+          />
+        )}
         {/* THE WRONG-NETWORK STATE TAKES THE MONEY'S PLACE, in words.
             It used to be a 6px dot in the corner that turned from gold to red,
             which is a colour change of a mark most readers had not noticed was
@@ -267,12 +294,19 @@ function WalletControl() {
             `text-loss` rather than the muted default, because this is the only
             thing on the bar that is a problem rather than a fact. */}
         <span className={`hidden sm:inline ${wrongChain ? "text-loss" : ""}`}>
-          {wrongChain ? "Wrong network" : money}
+          {wrongChain ? "Wrong network" : handle}
         </span>
 
-        {/* The address only from md up. At sm the row still has to hold Launch
-            and the hamburger, and this is the piece that can wait: it is in the
-            menu in full, one tap away. */}
+        {/* 🔴 THE HANDLE, NOT THE BALANCE AND NOT THE ADDRESS. Both used to
+            print here. The owner asked for the face and the name instead, and
+            the reasoning holds: a hex string identifies a wallet to a machine
+            and nothing to a person, and a balance is a FIGURE, which belongs
+            where there is room to say what it is a balance OF. Both are one tap
+            away in the menu, which is where a reader goes when they want a
+            number rather than to know whose session this is.
+
+            The address survives from md up as a disambiguator for anyone
+            running two wallets on one profile-less machine. */}
         <span aria-hidden className="hidden text-line md:inline">|</span>
         <span className="hidden md:inline">{short(account)}</span>
 
@@ -345,13 +379,21 @@ function WalletControl() {
               )}
             </button>
           </div>
-          <p className="px-2 pb-2 pt-1 text-[11px] leading-relaxed text-muted">
+          {/* 🔴 THE BALANCE MOVED HERE FROM THE CHIP, so it gets the room a
+              figure needs. On the chip it was four characters with no label; a
+              reader holding USDC on another chain read a correct "$0.00" as a
+              bug. Here it can say what it is a balance of. The three states stay
+              distinct: reading, unreadable, and a number. */}
+          <p className="px-2 pt-2 text-[10px] uppercase tracking-[0.09em] text-gold">Balance</p>
+          <p className="px-2 pb-2 text-[15px] leading-none tabular-nums text-bone">
             {balanceUsdc6 === undefined
-              ? "Reading your Arc balance..."
+              ? "Reading..."
               : balanceUsdc6 === null
-                ? "We could not read your Arc balance just now."
-                : `${money} USDC on Arc`}
-            {chosenName ? ` - ${chosenName}` : ""}
+                ? "Unavailable"
+                : `${money} USDC`}
+          </p>
+          <p className="px-2 pb-2 text-[11px] leading-relaxed text-muted">
+            on Arc{chosenName ? `, ${chosenName}` : ""}
           </p>
           {wrongChain && (
             <p className="px-2 pb-2 text-[11px] leading-relaxed text-loss">
