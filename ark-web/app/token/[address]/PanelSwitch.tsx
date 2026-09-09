@@ -106,7 +106,16 @@ export function PanelSwitch({
                   // gold fill: white on violet at 7.0:1 in light, near-black on
                   // pale violet in dark. It is also what `BoardControls` uses
                   // for this same pill, so the two now agree.
-                  on ? "bg-gold text-gold-on" : "text-muted hover:text-bone"
+                  //
+                  // 🔴 THE INACTIVE HALF WAS `text-muted`, AND IT MEASURED 4.6:1
+                  // IN DARK. That passes, and the owner still reported it, which
+                  // is the useful part: 4.6 is the floor for BODY text, and this
+                  // is 12px uppercase with 0.07em tracking, which WCAG's formula
+                  // does not model. Beside a filled 7.1:1 pill it read as
+                  // disabled rather than as unselected. The FILL is what marks
+                  // the active tab; dimming the others was doing the same job
+                  // twice and doing it at the edge of legibility.
+                  on ? "bg-gold text-gold-on" : "text-bone hover:opacity-70"
                 }`}
               >
                 {p.label}

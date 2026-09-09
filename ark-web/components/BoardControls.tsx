@@ -288,7 +288,7 @@ export function BoardControls({
                 onClick={() => { setFilter(f.id); setPage(1); }}
                 className={`h-9 rounded-[4px] px-4 text-[12px] uppercase tracking-[0.08em] transition-colors duration-150
                   focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
-                  ${on ? "bg-gold text-gold-on" : "text-muted hover:text-bone"}`}
+                  ${on ? "bg-gold text-gold-on" : "text-bone hover:opacity-70"}`}
               >
                 {f.label}
               </button>
@@ -327,7 +327,7 @@ export function BoardControls({
               onClick={() => chooseView(v.id)}
               className={`h-9 rounded-[4px] px-3 text-[12px] uppercase tracking-[0.08em] transition-colors duration-150
                 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
-                ${view === v.id ? "bg-gold text-gold-on" : "text-muted hover:text-bone"}`}
+                ${view === v.id ? "bg-gold text-gold-on" : "text-bone hover:opacity-70"}`}
             >
               {v.label}
             </button>
@@ -613,7 +613,7 @@ function PagerButton({
       className={`h-9 min-w-9 rounded-[4px] px-2.5 text-[12px] transition-colors
         focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
         disabled:cursor-not-allowed disabled:opacity-35
-        ${active ? "bg-gold text-gold-on" : "text-muted hover:text-bone"}`}
+        ${active ? "bg-gold text-gold-on" : "text-bone hover:opacity-70"}`}
     >
       {children}
     </button>
