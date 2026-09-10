@@ -112,7 +112,8 @@ abstract contract HookedHostileVenueBase is ArcPoolFixture {
             ArgusUnits.USDC,
             treasury,
             TREASURY_BPS,
-            devBuyMaxBpsForSetUp()
+            devBuyMaxBpsForSetUp(),
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         vm.label(address(portal), "ArgusV4HookedDevBuyHarness");

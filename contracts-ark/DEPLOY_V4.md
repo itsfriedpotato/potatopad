@@ -219,6 +219,17 @@ deploy it.** The requirement above binds it and it satisfies it, for both
 | `ARGUS_V4_TREASURY` | `ARGUS_V4_HOOKED_TREASURY` |
 | `ARGUS_V4_LOCKER_TREASURY_BPS` | `ARGUS_V4_HOOKED_TREASURY_BPS` |
 | `ARGUS_V4_DEV_BUY_MAX_BPS` | `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS` |
+| *(no counterpart — this line has no admin)* | 🔴 `ARGUS_V4_HOOKED_ADMIN` |
+
+🔴 **The fourth row is not a naming difference, it is a difference in what the
+two Portals ARE.** The hooked Portal now has an `admin` — a Safe that can queue
+and, twelve hours later, install `lockerImpl`, `splitterImpl` and the hook blob.
+**§0's sentence on this page — "there is no owner, no pause, no upgrade path and
+no setter anywhere in the set" — is about the five contracts THIS page deploys
+and remains true of them. It is not true of the hooked Portal and must not be
+quoted about it.** What the hooked admin can and cannot do is
+`ARGUS_V4_HOOKED_DEPLOY_SCRIPT.md` §2.1 and the contract's own header; nothing on
+this page changes.
 
 🔴 **The prefix is the whole point and is not tidiness.** Forge loads `.env`
 automatically and the two lines are meant to be deployed from the same machine,

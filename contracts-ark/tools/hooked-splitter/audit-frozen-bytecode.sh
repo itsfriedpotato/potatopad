@@ -186,21 +186,70 @@ echo
 #    reverted hook has also moved from the audited one. So the current intended
 #    state gets its own hard pin, and losing the opening tax now fails loudly.
 #
-#    Unlike ArgusV4Portal below, the hook is not under active development: it
-#    moved twice today for two named reasons and stopped. That is what makes a
-#    hard pin right here and an informational one right there.
-echo "== ArgusV4TaxHook must be IDENTICAL to its current intended state (f8c74e3) =="
-mkbase hooknow f8c74e361b1610a54ccff6945893525b5a824877
+# 🔴 ADVANCED f8c74e3 -> 2419510, AND THE SENTENCE THAT USED TO SIT HERE WAS
+#    FALSIFIED FOUR TIMES BEFORE ANYONE READ IT. It said: "Unlike ArgusV4Portal
+#    below, the hook is not under active development: it moved twice today for
+#    two named reasons and stopped." It did not stop. FOUR further commits moved
+#    it, each deliberate, each on 2026-09-07, and each one updated
+#    `test/HookCreationCodePin.t.sol` and left this pin alone:
+#
+#      e5ab247  Two tax legs: buy and sell are separate, and neither may be the only one
+#      6cb6176  Tax ceiling to 10% for the creator, which puts a trader's maximum at 11%
+#      87138d9  The milestone latches in the hook, because the hook is the only thing that runs on a trade
+#      2419510  The latch cannot take the pool down with it, and 54 bytes of log nobody reads
+#
+#    The failure branch below has said "If this moved deliberately, advance the
+#    pin above IN THE SAME COMMIT" since it was written. That instruction was
+#    followed for the test pin and missed for this one four times running, which
+#    is not four people being careless: NOBODY EVER SAW THE LINE. This script was
+#    in no make target, so `make verify` stayed green while this gate was red,
+#    and the only way to read its failure text was to type the path by hand. The
+#    fix for the drift is the pin below; the fix for the drift RECURRING is
+#    `make verify-full`, which now runs this. A pin whose staleness is invisible
+#    will always be stale.
+#
+#    2419510 is the pin because it is the last commit that moves the hook's
+#    compiled bytecode: `src/ArgusV4TaxHook.sol` and its only import,
+#    `src/ArgusV4FeeLocker.sol`, are byte-identical between 2419510 and HEAD
+#    (`git diff 2419510..HEAD --` over both is empty), and `HookCreationCodePin`
+#    - which pins the WHOLE creation code including the CBOR trailer, so it sees
+#    a comment - passes on this tree at the value 2419510 wrote. Measured here:
+#    creation code 6,078 bytes, keccak
+#    0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae.
+#
+#    THE TWO PINS ARE NOT REDUNDANT AND MUST BOTH MOVE. `HookCreationCodePin`
+#    hashes the whole object and runs in `make test` with no build of its own;
+#    this one hashes the CODE REGION and builds both sides in isolated
+#    worktrees, so it survives a poisoned `out/` and ignores a natspec edit. One
+#    catches a stale mined salt, the other catches a reverted opcode.
+#
+#    Override with `HOOK_PIN_REF=<ref>` to ask a different question deliberately
+#    - `HOOK_PIN_REF=f8c74e3` asks "has the hook moved since the treasury
+#    routing?", and the answer today is yes, four times. The ref this prints is
+#    the ref it used.
+HOOK_PIN_REF=${HOOK_PIN_REF:-2419510117c8f8cc1d7847d84dcbfc995a2c78a0}
+# `cat-file -e`, NOT `rev-parse` - same reason as the frozen baseline forty
+# lines up: `rev-parse` validates SYNTAX, not EXISTENCE, so a plausible-but-wrong
+# sha typed into a pin bump dies inside `mkbase` as "worktree hooknow failed"
+# with the real cause nowhere on screen.
+git -C "$REPO" cat-file -e "${HOOK_PIN_REF}^{commit}" 2>/dev/null || { echo "*** HOOK_PIN_REF '$HOOK_PIN_REF' names no commit in this repository"; exit 1; }
+HOOK_PIN_SHA=$(git -C "$REPO" rev-parse --short "$HOOK_PIN_REF")
+echo "== ArgusV4TaxHook must be IDENTICAL to its current intended state ($HOOK_PIN_SHA) =="
+echo "   pin: $HOOK_PIN_SHA  $(git -C "$REPO" log -1 --format='%ad  %s' --date=short "$HOOK_PIN_REF")"
+mkbase hooknow "$HOOK_PIN_REF"
 a=$(h "$WT/hooknow/contracts-ark/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
 b=$(h "$ARK/out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json")
-if [ "$a" = "$b" ]; then printf 'IDENTICAL  ArgusV4TaxHook vs f8c74e3   %s
-' "${a:0:24}"
+if [ "$a" = "$b" ]; then printf 'IDENTICAL  ArgusV4TaxHook vs %-9s %s
+' "$HOOK_PIN_SHA" "${a:0:24}"
 else
-  printf '*** MOVED  ArgusV4TaxHook vs f8c74e3   %s -> %s
-' "${a:0:24}" "${b:0:24}"
-  echo "    The hook is not under active development. If this moved deliberately,"
-  echo "    advance the pin above IN THE SAME COMMIT. If it moved because a merge"
-  echo "    lost the opening tax, that is the failure this line exists for."
+  printf '*** MOVED  ArgusV4TaxHook vs %-9s %s -> %s
+' "$HOOK_PIN_SHA" "${a:0:24}" "${b:0:24}"
+  echo "    If this moved deliberately, advance HOOK_PIN_REF above IN THE SAME"
+  echo "    COMMIT - and move test/HookCreationCodePin.t.sol with it, since the"
+  echo "    two pins watch the same bytes through different lenses. This drifted"
+  echo "    four commits once because nothing ran this file; it is in"
+  echo "    'make verify-full' now. If it moved because a merge lost the opening"
+  echo "    tax, that is the failure this line exists for."
   rc=1
 fi
 echo
@@ -242,6 +291,15 @@ else echo "  CONTROL FIRES: perturbed ArgusFeeLocker ${a:0:20} != ${b:0:20}"; fi
 #    It now perturbs `hooknow`, whose unperturbed hash the stanza above has just
 #    asserted is IDENTICAL to the current one, so any difference here is the
 #    perturbation and nothing else.
+#
+# 🔴 AND THAT CONDITION WAS NOT MET FOR FOUR COMMITS. This control is
+#    meaningful only WHEN THE STANZA ABOVE IS GREEN. While the hook pin was
+#    stale, `hooknow` and the current tree already differed for an unrelated
+#    reason - the four tax-leg and milestone commits - so this printed
+#    CONTROL FIRES on a difference the perturbation did not cause, which is the
+#    exact `a60bf78` failure recurring one pin later. Nothing here changed; the
+#    pin bump is what re-armed it. Read this line's green as evidence only when
+#    the hook stanza above says IDENTICAL.
 echo "== POSITIVE CONTROL 2: the hook, perturbed in the tree it is compared against, must MOVE =="
 # A FUNCTION, NOT A COMMENT. A comment moves only solc metadata, which this
 # gate no longer hashes, so the old control proved the metadata digest is

@@ -63,10 +63,12 @@ the v4 stack** — a half-supplied "reuse four, deploy two" env surface is a
 straightforward way to wire a Portal to an implementation nobody looked at, and
 on this line `lockerImpl` and `splitterImpl` are both completely silent.
 
-Exactly three values come from the environment, and none is an address in the
-Uniswap stack: `ARGUS_V4_HOOKED_TREASURY`, `ARGUS_V4_HOOKED_TREASURY_BPS` and
-`ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS`. The third arrived with the dev buy and is
-tabulated against the hookless line's names in `DEPLOY_V4.md` §2.1.1.
+Exactly **four** values come from the environment, and none is an address in the
+Uniswap stack: `ARGUS_V4_HOOKED_TREASURY`, `ARGUS_V4_HOOKED_TREASURY_BPS`,
+`ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS` and `ARGUS_V4_HOOKED_ADMIN`. The third arrived
+with the dev buy and is tabulated against the hookless line's names in
+`DEPLOY_V4.md` §2.1.1; **the fourth arrived with the settable pointers and is
+§2.1 below.**
 The `ARGUS_V4_HOOKED_` prefix shares no name with `DeployArgus` (`ARK_*`),
 `DeployArgusInfra` (`ARK_PORTAL_*`) or `DeployArgusV4` (`ARGUS_V4_*`) — forge
 auto-loads `.env`, and the two v4 lines are meant to be deployed from the same
@@ -91,6 +93,59 @@ body, argument by argument:
 | 8 | `treasury_` | 🔴 **SILENT** — non-zero, and nothing else | `p.treasury() == c.treasury` |
 | 9 | `treasuryBps_` | 🔴 **SILENT INSIDE `[1, 3000]`** | `p.treasuryBps() == c.treasuryBps` **and** `== INTENDED_TREASURY_BPS` |
 | 10 | `devBuyMaxBps_` | **HALF** — zero is refused by name; silent inside `[1, 10000]` | `p.devBuyMaxBps() == c.devBuyMaxBps` **and** `== INTENDED_DEV_BUY_MAX_BPS` |
+| 11 | `admin_` | 🔴 **SILENT** — non-zero, and nothing else | `p.admin() == c.admin` **and** `== INTENDED_ADMIN`, plus P10c/P10d in the preflight |
+
+### 🔴 2.1 The eleventh argument: `admin_`, and it is the first privileged role
+### this line has ever had
+
+`ArgusV4HookedPortal` used to be quotable alongside the frozen Portal's "no
+owner, no pause, no upgrade, no fee switch". **Three of those four still hold and
+the first does not.** The Portal now carries an `admin` — a Safe — which can
+queue and, twelve hours later, install exactly three values: `lockerImpl`,
+`splitterImpl`, and the hook blob. It cannot pause, upgrade, sweep, move value,
+change `treasury`, `treasuryBps` or `tokenImpl`, or reach any launch that has
+already returned. The contract's own header is the long form; this section is
+what the OPERATOR has to get right.
+
+**What makes it worse than argument 8 rather than the same:**
+
+| | `treasury_` | `admin_` |
+|---|---|---|
+| constructor check | non-zero | non-zero |
+| has a setter | no | no |
+| has a transfer | n/a | 🔴 **no** — `immutable`, no rotation, no renounce |
+| wrong value costs | every protocol fee, forever | the three pointers, forever — frozen if the address is dead, somebody else's if it is not |
+
+So it gets **two** preflight assertions where the treasury gets one:
+
+- **P10c — the exact value.** `c.admin == INTENDED_ADMIN`. A range check cannot
+  tell an intended address from a mistyped one; only a constant somebody
+  reviewed can. Same mechanism as P10 and P10b, and the same rule: **changing
+  `INTENDED_ADMIN` is a source change that has to be reviewed as one.**
+- **P10d — it must be a CONTRACT.** `INTENDED_ADMIN.code.length > 0`. The
+  reviewed admin is a 2-of-3 SafeL2; an EOA at that address would be a single
+  key holding the only privileged role on the line. The Portal's constructor
+  cannot make this check — it cannot know a multisig was intended — and this
+  script can, because it was reviewed. Same division as F-2's
+  range-in-the-constructor / exact-value-in-the-script.
+
+⚠️ **WHAT P10d DOES NOT CHECK, SAID PLAINLY.** It distinguishes a contract from
+an EOA and says **nothing** about which contract. Nothing in this repository has
+read chain 5042 to confirm that `0xf5A088fd…eeEB` is a SafeL2, that its
+threshold is 2, or who its owners are — that is a deploy-day check for a human
+and it belongs in §8's by-hand list, not in a `require`.
+
+### 2.2 A twelfth permanent value that is NOT a constructor argument
+
+`timelockDelay` is written by the Portal itself, from its own
+`INITIAL_TIMELOCK_DELAY` (12 hours). The postflight reads it back against
+`INTENDED_TIMELOCK_DELAY` in this script rather than against the Portal's own
+constant, because an assertion that compares a contract with itself cannot fail.
+
+It is a **ratchet** — `raiseTimelockDelay` is the only writer and refuses
+anything not strictly greater, bounded above by `MAX_TIMELOCK_DELAY` (30 days).
+So the number the postflight reads is also the **lowest this delay will ever
+be**, which is the only reading of it worth recording in a deploy log.
 
 ### 🔴 The worst single typo is a pair swap the compiler cannot see
 

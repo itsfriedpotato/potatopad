@@ -117,12 +117,51 @@ not match the line's recorded hash. Item 6.5 is repairing this.
 
 ## 4 · What is still open
 
-**Step 2's answer is not in yet.** Whether extracting the shared types moves
-executable bytecode or only metadata decides whether it must happen before mining
-or can happen at all near a deploy. Item 6.3 is measuring it. Until that lands,
-this ceremony has a hole in it and no deploy should be scheduled around it.
+Updated 2026-09-09, after `remediate/portal-settable-pointers-v2` merged into
+`arc-chain`. Two of the three items below have closed; the third has not.
 
-**Nobody has rehearsed the ordering end to end.** Item 6.6 is building the fork
-rehearsal. There is no testnet: Arc's testnet factory is empty, so the mainnet
-fork is the only rehearsal there will ever be, and the deploy itself is the first
-real run.
+**Step 2 is ANSWERED, and the answer is that the extraction is safe.** Commit
+`6fe6ad5` measured it on an isolated tree built twice, HEAD `src/` against the
+extracted `src/`, same solc settings, 31 artifacts each:
+
+| comparison | differ |
+|---|---|
+| `deployedBytecode`, CBOR trailer stripped | **0 of 31** |
+| `deployedBytecode` length | **0 of 31** |
+| full `deployedBytecode` | 3 of 31 |
+
+The three are `ArgusV4DevBuy`, `ArgusV4HookedPortal` and `ArgusV4Portal`, exactly
+the artifacts whose metadata source list gained or lost a file, and in each the
+differing bytes lie entirely inside the last 53. 🔴 **`ArgusV4TaxHook` IS NOT
+AMONG THEM.** The hook's creation code is what the mined address is a function of
+(§1), so a salt mined before the extraction is still valid after it. By the
+step 2 rule in §3 - "only metadata moving is safe" - this clears.
+
+Note this does NOT relax step 4. `--libraries` moves the hook too, and that one
+was measured moving `ArgusV4TaxHook` from `0x20806181…` to `0xbf6fef54…` at 6,078
+bytes both ways.
+
+**Step 2's ordering constraint is therefore lifted, and nothing else is.** Every
+other row in §3 stands, including row 3: a comment is still enough.
+
+**The end-to-end rehearsal EXISTS.** Item 6.6 landed as
+`test/fork/DeployRehearsal.t.sol` (commit `3100790`), pinned at block 19,370,000.
+There is still no testnet - Arc's testnet factory is empty - so the mainnet fork
+is the only rehearsal there will ever be and the deploy is still the first real
+run. What changed is that the ordering now has a green run behind it rather than
+a plan.
+
+🔴 **THE REHEARSAL DID NOT COMPILE UNDER THE MERGE, AND THAT IS WORTH RECORDING
+RATHER THAN JUST FIXING.** `DeployRehearsal.t.sol` was written on `arc-chain`,
+which had never seen the settable-pointer line's eleventh constructor argument.
+It built its `DeployArgusV4Hooked.Config` with three fields; the merged struct has
+four. Git raised no conflict on that file: the two changes are in different files.
+Both branches were green alone and the union was red, which is precisely the
+failure mode the handoff warns about and the reason `verify` now runs the fork
+lane rather than only `test`.
+
+**Still open: §2's standing hazard, and it is the one that outlives the deploy.**
+A pointer change invalidates every mined-but-unlaunched salt, the miner does not
+record which `hookStore` and `splitterImpl` it mined against, and the launch path
+still reverts on a flags check that reads as the creator's fault. None of the
+three remedies in §2 is built.

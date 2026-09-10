@@ -187,6 +187,15 @@ contract RehearsalHarness is DeployArgusV4Hooked {
         return INTENDED_DEV_BUY_MAX_BPS;
     }
 
+    /// @dev EXPOSED RATHER THAN RETYPED, like the two above it. `admin` is the
+    ///      eleventh constructor argument, and the preflight both range-checks
+    ///      it and pins it to {INTENDED_ADMIN} - so a fixture carrying its own
+    ///      copy of the address would rehearse a deploy the preflight refuses,
+    ///      and the rehearsal would be green about a config that cannot ship.
+    function intendedAdmin() external pure returns (address) {
+        return INTENDED_ADMIN;
+    }
+
     function minDeployerBalance() external pure returns (uint256) {
         return MIN_DEPLOYER_BALANCE;
     }
@@ -260,6 +269,8 @@ abstract contract DeployRehearsalBase is Test {
     uint160 internal flagsConst;
     uint16 internal bpsConst;
     uint16 internal devBuyConst;
+    /// @dev The Portal's pointer admin. Permanent, no setter, no transfer.
+    address internal adminAddr;
 
     /// @dev What a rehearsal launch produced, and what was predicted for it
     ///      BEFORE it ran. The predictions are captured here rather than at the
@@ -304,6 +315,19 @@ abstract contract DeployRehearsalBase is Test {
         flagsConst = harness.hookFlagsRequired();
         bpsConst = harness.intendedTreasuryBps();
         devBuyConst = harness.intendedDevBuyMaxBps();
+        adminAddr = harness.intendedAdmin();
+
+        // 🔴 THE ADMIN SAFE POSTDATES THIS PIN. `_preflight` requires
+        // `INTENDED_ADMIN.code.length > 0`; the Safe at 0xf5A088fd... was
+        // deployed at Arc block 19,870,284 and this rehearsal forks at
+        // 19,370,000, so on the fork that address is an EOA and the rehearsal
+        // refuses in setUp before it rehearses anything. The real 171-byte
+        // Gnosis proxy runtime, read off mainnet with eth_getCode, not a stub:
+        // deploy day happens at a block where the Safe exists, and a rehearsal
+        // is worth something only if it matches it. The codeless control for
+        // this guard lives in DeployArgusV4HookedScript.t.sol as test_B3b.
+        vm.etch(adminAddr, hex"608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e000000000000000000000000000000000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e60008114156070573d6000fd5b3d6000f3fea264697066735822122003d1488ee65e08fa41e58e888a9865554c535f2c77126a82cb4c0f917f31441364736f6c63430007060033");
+        vm.label(adminAddr, "ArgusAdminSafe");
 
         require(block.chainid == harness.chainIdConst(), "the fork is not the chain the script pins");
 
@@ -317,8 +341,17 @@ abstract contract DeployRehearsalBase is Test {
         // spend. The harness is a contract created one line ago and holds none.
         vm.deal(address(harness), 10e18);
 
+        // 🔴 `admin` ARRIVED FROM A DIFFERENT BRANCH THAN THIS FILE AND THE MERGE
+        // DID NOT CONFLICT. The settable-pointer line added an eleventh
+        // constructor argument to `Config`; this rehearsal was written on
+        // arc-chain, which had never seen it. Both sides compiled alone and the
+        // union did not, which is exactly the failure the handoff warns about
+        // and the reason `verify` now runs the fork lane.
         DeployArgusV4Hooked.Config memory c = DeployArgusV4Hooked.Config({
-            treasury: treasuryAddr, treasuryBps: bpsConst, devBuyMaxBps: devBuyConst
+            treasury: treasuryAddr,
+            treasuryBps: bpsConst,
+            devBuyMaxBps: devBuyConst,
+            admin: adminAddr
         });
 
         vm.prank(address(harness));

@@ -167,6 +167,12 @@ contract DeployArgusV4HookedHarness is DeployArgusV4Hooked {
         return TREASURY_BPS_CEILING;
     }
 
+    /// @dev EXPOSED RATHER THAN RETYPED, like the two beside it, so the fixture
+    ///      cannot hold a second opinion about the address the preflight pins.
+    function intendedAdmin() external pure returns (address) {
+        return INTENDED_ADMIN;
+    }
+
     function intendedDevBuyMaxBps() external pure returns (uint16) {
         return INTENDED_DEV_BUY_MAX_BPS;
     }
@@ -278,6 +284,8 @@ abstract contract DeployV4HookedForkBase is Test {
 
     DeployArgusV4HookedHarness internal harness;
     address internal treasuryAddr;
+    /// @dev The Portal's pointer admin. Permanent, no setter, no transfer.
+    address internal adminConst;
     address internal creatorAddr;
 
     /// @dev 🔴 THE SCRIPT'S CONSTANTS ARE CACHED IN STORAGE AND NOT READ THROUGH
@@ -323,6 +331,7 @@ abstract contract DeployV4HookedForkBase is Test {
         posmConst = harness.positionManagerConst();
         svConst = harness.stateViewConst();
         quoteConst = harness.quoteAssetConst();
+        adminConst = harness.intendedAdmin();
         bpsConst = harness.intendedTreasuryBps();
         ceilingConst = harness.treasuryBpsCeiling();
         devBuyConst = harness.intendedDevBuyMaxBps();
@@ -333,6 +342,8 @@ abstract contract DeployV4HookedForkBase is Test {
         // typechecks; if the reviewed values ever coincide, every control below
         // that claims to catch a swap would pass on a swapped Portal.
         assertTrue(bpsConst != devBuyConst, "the two reviewed uint16s must differ or no control sees a swap");
+
+        _installAdminSafe();
 
         // 🔴 THE HARNESS IS THE DEPLOYER, so it is the account `_preflight`
         // measures for gas money. `vm.deal` HERE IS SAFE AND IS NOT SAFE
@@ -361,10 +372,51 @@ abstract contract DeployV4HookedForkBase is Test {
     ///      different numbers - 1000 and 2000 - and `_fork` asserts they are. A
     ///      Portal built from a transposed pair therefore reports 2000 where the
     ///      suite expects 1000, and `postflight` names which one moved.
-    function _config() internal view returns (DeployArgusV4Hooked.Config memory c) {
-        c.treasury = treasuryAddr;
-        c.treasuryBps = bpsConst;
-        c.devBuyMaxBps = devBuyConst;
+    /// @dev 🔴 EVERY FIELD IS ASSIGNED, AND THE STRUCT LITERAL IS DELIBERATE.
+    ///      This helper used to assign three fields by name and leave the rest at
+    ///      their zero value. When `admin` became the eleventh constructor
+    ///      argument the compiler had nothing to complain about here, so the
+    ///      whole suite quietly began building configs with `admin ==
+    ///      address(0)` - which the Portal refuses with `ZeroAddress()` and the
+    ///      preflight refuses with a message about the Safe. That was 23 red
+    ///      tests whose failure text pointed at the admin check rather than at
+    ///      this line.
+    ///
+    ///      A LITERAL, NOT FIELD ASSIGNMENT, so the next field to arrive breaks
+    ///      the build here instead of the assertions three files away.
+    /// @dev THE ADMIN SAFE POSTDATES THE PIN, SO THE FORK HAS TO BE TOLD ABOUT IT.
+    ///
+    ///      `_preflight` requires `INTENDED_ADMIN.code.length > 0`. The Safe at
+    ///      `0xf5A088fd…` was deployed at Arc block **19,870,284**; this suite
+    ///      forks at **19,370,000**, half a million blocks earlier, so on the
+    ///      pinned fork that address is an EOA and the preflight refuses before
+    ///      it reaches any of the checks these tests are about. That is not a
+    ///      defect in the guard: the guard is right, and on deploy day the Safe
+    ///      will exist. It is a fixture that pins a block older than the subject.
+    ///
+    ///      🔴 THE REAL RUNTIME CODE, NOT A STUB. Read off Arc mainnet with
+    ///      `eth_getCode`: 171 bytes, the Gnosis Safe proxy that forwards to the
+    ///      singleton in slot 0. A one-byte stub would satisfy `code.length > 0`
+    ///      just as well and would make this fixture agree with a deploy-day
+    ///      state that does not exist. `test_B3b` below etches it back to empty
+    ///      and requires the refusal, so the guard is exercised rather than
+    ///      merely satisfied.
+    ///
+    ///      The alternative was advancing `PIN` past 19,870,284, which moves
+    ///      every pool price and liquidity figure the rest of this file asserts
+    ///      against. Etching one address is the smaller change.
+    function _installAdminSafe() internal {
+        vm.etch(adminConst, hex"608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e000000000000000000000000000000000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e60008114156070573d6000fd5b3d6000f3fea264697066735822122003d1488ee65e08fa41e58e888a9865554c535f2c77126a82cb4c0f917f31441364736f6c63430007060033");
+        vm.label(adminConst, "ArgusAdminSafe");
+    }
+
+    function _config() internal view returns (DeployArgusV4Hooked.Config memory) {
+        return DeployArgusV4Hooked.Config({
+            treasury: treasuryAddr,
+            treasuryBps: bpsConst,
+            devBuyMaxBps: devBuyConst,
+            admin: adminConst
+        });
     }
 
     function _deployed() internal returns (DeployArgusV4Hooked.Deployed memory) {
@@ -442,7 +494,8 @@ abstract contract DeployV4HookedForkBase is Test {
             quote,
             treasury_,
             bps,
-            devBuyBps
+            devBuyBps,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
     }
 
@@ -616,6 +669,21 @@ contract DeployV4HookedPreflightTest is DeployV4HookedForkBase {
         vm.etch(pmConst, "");
         vm.prank(address(harness));
         vm.expectRevert("no v4 PoolManager at the pinned address");
+        harness.preflight(_config());
+    }
+
+    /// @dev THE CONTROL FOR `_installAdminSafe`. Without it that helper would be
+    ///      a fixture that makes a guard pass and nothing that makes it fail, and
+    ///      an etch nobody can see the absence of is indistinguishable from
+    ///      deleting the check.
+    ///
+    ///      The admin is a Safe with no setter and no transfer on the Portal, so
+    ///      deploying against an address that turns out to be an EOA is
+    ///      permanent. This is the last place that can say so.
+    function test_B3b_preflightRefusesACodelessAdmin() public {
+        vm.etch(adminConst, "");
+        vm.prank(address(harness));
+        vm.expectRevert("the admin Safe has no code at the pinned address");
         harness.preflight(_config());
     }
 
@@ -1916,7 +1984,8 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
             quoteConst,
             treasuryAddr,
             bpsConst,
-            devBuyConst
+            devBuyConst,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         bytes32 ts = _saltFor(u, creatorAddr, true);
@@ -1946,7 +2015,8 @@ contract DeployV4HookedMiningTest is DeployV4HookedLaunchBase {
             quoteConst,
             treasuryAddr,
             bpsConst,
-            devBuyConst
+            devBuyConst,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
 
         address sp = D.portal.predictSplitter(creatorAddr, bytes32(0));
@@ -2313,7 +2383,8 @@ contract DeployV4HookedProvenanceTest is DeployV4HookedForkBase {
                     quoteConst,
                     treasuryAddr,
                     bpsConst,
-                    devBuyConst
+                    devBuyConst,
+                    0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
                 )
             )
         );

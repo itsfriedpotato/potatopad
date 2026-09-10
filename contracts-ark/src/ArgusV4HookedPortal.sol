@@ -102,9 +102,70 @@ interface IArgusV4LaunchTokenView {
 ///      that contract first. Everything it establishes - CREATE2 salt mining with
 ///      `assert deployed == predicted`; the position minted STRAIGHT to a locker
 ///      the Portal never owns; the four-layer single-sidedness argument; the
-///      supply anchor and exactly what it does and does not prove; no owner, no
-///      pause, no upgrade, no fee switch - carries over verbatim in spirit and is
-///      not repeated here.
+///      supply anchor and exactly what it does and does not prove - carries over
+///      verbatim in spirit and is not repeated here.
+///
+///      🔴 ONE THING NO LONGER CARRIES OVER, AND IT IS THE SENTENCE EVERY AUDIT
+///      OF THIS LINE HAS QUOTED. `ArgusV4Portal`'s header reads "no owner, no
+///      pause, no upgrade, no fee switch". THREE OF THOSE FOUR STILL HOLD HERE
+///      AND THE FIRST DOES NOT. This Portal has an {admin}, and the section
+///      below is what it can and cannot do. Anyone reciting the four-part
+///      sentence about THIS contract is reciting the frozen Portal's.
+///
+///      ------------------------------------------------------------------
+///      WHAT THE ADMIN CAN AND CANNOT DO
+///      ------------------------------------------------------------------
+///      {admin} is a Safe, set once in the constructor, with no transfer and no
+///      renounce. It can queue and, twelve hours later, install exactly three
+///      values: {lockerImpl}, {splitterImpl}, and the hook blob. That is the
+///      whole of it.
+///
+///      IT CANNOT: pause, upgrade, sweep, mint, move any token or any native
+///      balance, change {treasury} or {treasuryBps}, change {tokenImpl},
+///      change any tax rate anywhere, or touch a launch that has already
+///      returned. Those are not omissions to be closed later - `treasury` and
+///      `treasuryBps` are excluded because they are MONEY, and `tokenImpl`
+///      because one write to it installs four implementation-level values of
+///      which this contract can read one.
+///
+///      🔴 THE BOUND, AND IT IS PROVEN RATHER THAN ASSERTED. A launch that has
+///      returned never reads this contract again. Three independent legs:
+///      (1) `Clones.clone` writes the implementation address INTO the clone's
+///      own 45 bytes of runtime, and the hook is not even a clone - it is
+///      CREATE2'd with full runtime and is fixed at its address forever;
+///      (2) NOTHING this Portal deploys ever calls back into it - the `portal`
+///      variable appears at five sites across the launched contracts
+///      (`ArgusV4TaxHook:697,763,898`, `ArgusV4HookedLocker:297`,
+///      `ArgusV4HookedSplitter:693`) and at every one of them it is an identity
+///      COMPARAND, never dereferenced; (3) the token grants this Portal nothing
+///      but an exemption. `POINTER_SETTABLE_SET.md` §4.2 is the measurement,
+///      with the positive control that makes leg 2's zero mean something, and
+///      `test/PortalSettablePointers.t.sol` §E drives it.
+///
+///      THE FOUR PORTAL-GATED ENTRY POINTS ARE ONE-SHOT LATCHES `launch` HAS
+///      ALREADY SPENT - `beforeInitialize`, `bindBond`, `bindPosition`,
+///      `bindRange`, each latched inside the same transaction that opened it.
+///      THE ONE LIVE PRIVILEGE IS THE OPENING-TAX EXEMPTION at
+///      `ArgusV4TaxHook.sol:898`, and it is keyed on THIS Portal's ADDRESS,
+///      which a pointer change does not move - the entire point of a settable
+///      pointer being an alternative to a new Portal. It expires after
+///      `SNIPE_WINDOW = 3` seconds either way.
+///
+///      WHAT THE ADMIN GENUINELY DOES REACH is the money of launches that DO NOT
+///      EXIST YET: `splitterImpl` IS the program that receives `treasury` and
+///      `treasuryBps` and decides what to do with them, so a malicious
+///      replacement could ignore both. That is what a settable pointer means,
+///      and the honest statement of what the delay buys is: TWELVE HOURS IN
+///      WHICH A QUEUED CHANGE IS VISIBLE ON CHAIN BEFORE ANY LAUNCH IS BUILT
+///      FROM IT. A wider claim than that is not supported by this code.
+///
+///      AND ONE CHANGE IS INVISIBLE TO THIS SURFACE ENTIRELY. `ArgusV4DevBuy` is
+///      a linked library whose address lives in this contract's RUNTIME BYTES,
+///      not in a slot anything can read or write. It is not settable and it
+///      cannot be made settable here; changing it means a new Portal. A watcher
+///      polling {lockerImpl} and {splitterImpl} for admin action will not see
+///      it, so the twelve-hour promise must be stated as covering the three
+///      pointers rather than "every implementation change".
 ///
 ///      🔴 IT IS A SEPARATE CONTRACT BECAUSE IT HAD TO BE, NOT BECAUSE IT WAS
 ///      TIDIER. `ArgusV4Portal.HOOKS` is `address(0)`, a `public constant`
@@ -201,7 +262,12 @@ interface IArgusV4LaunchTokenView {
 ///      ------------------------------------------------------------------
 ///      `tokenImpl` is a constructor immutable whose honesty this contract
 ///      cannot verify - `ArgusV4Portal`'s note verbatim, and it does not change
-///      here.
+///      here. It is also the reason `tokenImpl` was NOT made settable beside the
+///      other three: an unverifiable seam is survivable when it is chosen once,
+///      in public, by the transaction that creates the contract; it is a
+///      different thing when it can be re-chosen. Widening
+///      {IArgusV4LaunchTokenView} so the other three of the token's four
+///      immutables can be cross-checked is the work that has to come first.
 ///
 ///      TWO OF THE FROZEN PORTAL'S SEAMS ARE NOW CLOSED AND THIS PARAGRAPH USED
 ///      TO DENY BOTH. The dev buy arrived with {ArgusV4DevBuy}, and the BOND
@@ -342,6 +408,52 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      creator's splitter salt can never collide with their token salt.
     bytes32 private constant SPLITTER_SALT_DOMAIN = "ARGUS_V4_HOOKED_SPLITTER";
 
+    /// @dev The delay every pointer change waits, as deployed. Twelve hours.
+    ///
+    ///      `internal`, so it costs no external selector: {timelockDelay} reads
+    ///      the live value and is what anybody should be asking, and the deploy
+    ///      script asserts it equals this at deploy time. A published constant
+    ///      that the ratchet can move away from is a number that reads as a
+    ///      promise and is not one.
+    uint32 internal constant INITIAL_TIMELOCK_DELAY = 12 hours;
+
+    /// @notice The furthest the ratchet may be raised. Thirty days.
+    ///
+    /// @dev 🔴 THE CEILING EXISTS SO THE RATCHET CANNOT BE USED AS A RENOUNCE.
+    ///      Raising the delay is the safe direction and needs no timelock of its
+    ///      own, but an UNBOUNDED raise is a one-way door: an admin who sets a
+    ///      hundred years has permanently frozen all three pointers, which is
+    ///      exactly the state a renounce would produce - and the renounce was
+    ///      argued and withdrawn deliberately. A ceiling keeps the ratchet a
+    ///      safety knob rather than a back door to the decision that was made
+    ///      against.
+    ///
+    ///      THIRTY DAYS AND NOT MORE, because the thing the delay buys is a
+    ///      window in which a queued change is visible on chain before anything
+    ///      is built from it, and a month is already far past the point where a
+    ///      watcher who is going to notice has noticed. `uint32` itself would
+    ///      allow 136 years; that is a type bound, not a decision.
+    uint32 public constant MAX_TIMELOCK_DELAY = 30 days;
+
+    // ------------------------------------------------------- the pointer set --
+
+    /// @notice Which of the three settable pointers an operation names.
+    ///
+    /// @dev THREE, NOT FOUR. `tokenImpl` is deliberately absent and stays
+    ///      immutable - see its declaration for the measurement, and
+    ///      `POINTER_SETTABLE_SET.md` §4.5 for the four values one `tokenImpl`
+    ///      write would move.
+    ///
+    ///      AN ENUM RATHER THAN A `uint8`, so a fourth value cannot be named at
+    ///      all: the ABI decoder refuses anything above 2 with `Panic(0x21)`
+    ///      before a line of this contract runs. That is a refusal without a
+    ///      selector, a branch or a byte of runtime.
+    enum Pointer {
+        LOCKER_IMPL,
+        SPLITTER_IMPL,
+        HOOK_STORE
+    }
+
     // ----------------------------------------------------------- immutables --
 
     // forge-lint: disable-start(screaming-snake-case-immutable)
@@ -350,9 +462,45 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     IV4PositionManagerPad public immutable positionManager;
     IV4StateView public immutable stateView;
 
+    /// @notice The EIP-1167 target every launch's TOKEN is cloned from.
+    ///
+    /// @dev 🔴 STILL AN IMMUTABLE, AND DELIBERATELY THE ONE THAT DID NOT MOVE.
+    ///      `lockerImpl` and `splitterImpl` became settable on this change and
+    ///      this did not, because `ArgusV4LaunchToken` carries FOUR immutables
+    ///      behind one write - `trackerImpl`, `launchConfig`, its own
+    ///      `poolManager` and `quoteAsset` - and this Portal can read exactly one
+    ///      of the four. {IArgusV4LaunchTokenView} declares `quoteAsset()` and
+    ///      `rewardTracker()` and nothing else, so a setter here could re-run the
+    ///      constructor's cross-check at the F-3 block and would be SILENT about
+    ///      the other three. Three silent installs of the same shape as F-3 is
+    ///      not a pointer, it is a second Portal wearing one.
+    ///
+    ///      `POINTER_SETTABLE_SET.md` §4.5 is the measurement; making this
+    ///      settable is the round that first widens {IArgusV4LaunchTokenView}.
     address public immutable tokenImpl;
-    address public immutable lockerImpl;
-    address public immutable splitterImpl;
+
+    /// @notice The address allowed to queue and execute a pointer change.
+    ///
+    /// @dev 🔴 `immutable`, AND THE ABSENCE OF A ROTATION PATH IS THE DESIGN
+    ///      RATHER THAN AN OMISSION. The admin is a Safe, and a Safe rotates its
+    ///      OWNERS without changing its ADDRESS - so an admin-transfer function
+    ///      would buy nothing this deployment needs while adding the one
+    ///      privileged write whose theft is unrecoverable. There is also no
+    ///      renounce: under this design renouncing buys only the ability to
+    ///      return to the state this contract is leaving, and it can be reached
+    ///      already by never calling a setter.
+    ///
+    ///      IT IS NOT AN OWNER. It cannot pause, cannot upgrade, cannot move
+    ///      value, cannot touch a launch that has already returned, and has no
+    ///      privilege over any launched token, hook, locker or splitter. What it
+    ///      decides is what a FUTURE launch is BUILT FROM. See the header.
+    ///
+    ///      NOT CHECKED FOR CODE HERE. A constructor cannot know whether a
+    ///      multisig was intended; the deploy script can, because it was
+    ///      reviewed, and `DeployArgusV4Hooked._preflight` asserts the exact
+    ///      pinned Safe address AND that it carries code. Same division as F-2's
+    ///      range-here / exact-value-there.
+    address public immutable admin;
 
     /// @notice Arc's `0x3600` ERC-20 view of USDC - the quote leg for every
     ///         launch this Portal does.
@@ -377,25 +525,6 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///         launch transaction, in bps. PERMANENT, no setter. 10000 is
     ///         uncapped; zero is refused at construction.
     uint16 public immutable devBuyMaxBps;
-
-    /// @dev The contract whose RUNTIME is `0x00 || type(ArgusV4TaxHook).creationCode`,
-    ///      deployed by this Portal's own constructor and by nothing else.
-    ///
-    ///      🔴 `private`, AND THAT IS NOT STYLE. A `public` getter here is a new
-    ///      external selector, and `HookedPortalSurfacePin` pins the hooked
-    ///      Portal's surface at exactly 32 entries. Two public getters made it 34
-    ///      and the pin went red - which is the pin doing its job. Measured cost
-    ///      of obeying it: 124 runtime bytes, which is 1.8% of the 6,762 this
-    ///      extraction frees. Nothing off chain needs to read either value: the
-    ///      only thing a caller wants is {hookInitCodeHash}, which is public,
-    ///      answers the same question, and does not depend on how the bytes are
-    ///      stored.
-    address private immutable hookStore;
-
-    /// @dev `type(ArgusV4TaxHook).creationCode.length`, frozen at the Portal's
-    ///      compile time. The store's runtime is one byte longer - see the STOP
-    ///      prefix in {_deployHookStore}.
-    uint256 private immutable hookCodeLength;
 
     // forge-lint: disable-end(screaming-snake-case-immutable)
 
@@ -475,6 +604,89 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     mapping(address token => Launch) public launches;
     address[] public allTokens;
 
+    // ------------------------------------------------- the settable pointers --
+    //
+    // 🔴 EVERYTHING BELOW IS APPENDED, AND SLOTS 0 AND 1 DO NOT MOVE. `launches`
+    // and `allTokens` keep the slots they have always had, so nothing that reads
+    // this contract's storage directly - `vm.load` in the fork suites, an
+    // indexer, the keeper's line table - has to learn anything. The four values
+    // below were `immutable` before this change and are now storage; that moves
+    // them OUT of the runtime code and into slots 2-5, which is a change to where
+    // they live and not to what they mean.
+    //
+    // THE LAUNCH STRUCT IS UNTOUCHED. `Launch` still has ten fields in the same
+    // order, {LAUNCH_STRUCT_WORDS} is still 10, and `launches(address)` still
+    // returns ten words. `ark-web/lib/board.ts` reads `LAUNCH_STRUCT_WORDS()` for
+    // WHETHER it answered and never for WHAT, so a reordering here would decode
+    // into plausible garbage rather than failing - which is exactly why this
+    // change appends storage and touches no field of that struct.
+
+    /// @notice The clone target for every FUTURE launch's LP locker.
+    ///
+    /// @dev SETTABLE, behind the admin and the timelock. Read at exactly one
+    ///      site, `_deployParts`, and by nothing else. A locker that already
+    ///      exists carries its implementation address inside its own 45 bytes of
+    ///      EIP-1167 runtime and never asks this contract anything - see the
+    ///      header's bound.
+    address public lockerImpl;
+
+    /// @notice How long a queued pointer change must wait, in seconds.
+    ///
+    /// @dev A RATCHET: {raiseTimelockDelay} is the only writer and it refuses
+    ///      anything not strictly greater than the current value. Starts at
+    ///      {INITIAL_TIMELOCK_DELAY} and is bounded above by
+    ///      {MAX_TIMELOCK_DELAY}.
+    ///
+    ///      PACKED WITH `lockerImpl` DELIBERATELY - 20 bytes plus 4 leaves 8
+    ///      spare in slot 2, and the pair is written by two functions that are
+    ///      called approximately never, so there is no read-modify-write cost on
+    ///      any hot path. `uint32` is 136 years; the ceiling is 30 days.
+    uint32 public timelockDelay;
+
+    /// @notice The clone target for every FUTURE launch's fee splitter.
+    ///
+    /// @dev SETTABLE. Read at two sites - `_deployParts` and {predictSplitter} -
+    ///      and a change to it moves every predicted splitter address, which
+    ///      moves every hook init-code hash, which invalidates every hook salt
+    ///      mined before the change. That is a re-mine, not a loss: see
+    ///      {hookInitCodeHash}'s note and `HOOK_SALT_MINING.md`.
+    address public splitterImpl;
+
+    /// @dev The contract whose RUNTIME is `0x00 || <the hook's creation code>`,
+    ///      deployed by this Portal and by nothing else - by its constructor at
+    ///      deploy time, and thereafter only by {queueHookCode}.
+    ///
+    ///      🔴 `private`, AND THAT IS NOT STYLE. A `public` getter here is a new
+    ///      external selector, and `HookedPortalSurfacePin` pins the hooked
+    ///      Portal's surface at an exact number. Two public getters made it 34
+    ///      against a pin of 32 and the pin went red - which is the pin doing its
+    ///      job. Measured cost of obeying it: 124 runtime bytes. Nothing off
+    ///      chain needs to read either value: the only thing a caller wants is
+    ///      {hookInitCodeHash}, which is public, answers the same question, and
+    ///      does not depend on how the bytes are stored.
+    address private hookStore;
+
+    /// @dev The hook creation code's length. The store's runtime is one byte
+    ///      longer - see the STOP prefix in {_deployHookStore}.
+    ///
+    ///      NOT PACKED WITH `hookStore` ALTHOUGH IT WOULD FIT. The `PUSH2` bound
+    ///      in {_deployHookStore} caps it at 0xFFFE, so `uint16` would put both in
+    ///      slot 4 and save one SLOAD per launch. It is `uint256` because the
+    ///      assignment `hookCodeLength = hookCode.length;` is a mutation anchor
+    ///      (`tools/blob-extraction/mutants.json` MB7) and narrowing the type
+    ///      requires a cast on that exact line. A gas saving on a transaction
+    ///      that deploys five contracts is not worth blinding a mutant.
+    uint256 private hookCodeLength;
+
+    /// @notice When a queued pointer change becomes executable, keyed by
+    ///         {pointerOp}. Zero means "not queued".
+    ///
+    /// @dev ONE MAPPING RATHER THAN ONE PENDING SLOT PER POINTER, so two changes
+    ///      to the same pointer can be in flight at once and each is cancelled by
+    ///      naming its own value. A pending-slot design silently overwrites the
+    ///      first, which is a queue that forgets what it advertised.
+    mapping(bytes32 op => uint64 eta) public pointerEta;
+
     // --------------------------------------------------------------- events --
 
     event TokenCreated(
@@ -525,9 +737,75 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         uint16 liquidityBps
     );
 
+    /// @notice A pointer change was queued and becomes executable at `eta`.
+    /// @dev The whole point of the delay is that this log exists twelve hours
+    ///      before anything is built from `value`. `eta` is in the event because
+    ///      it is fixed at QUEUE time: a later {raiseTimelockDelay} does not
+    ///      move an in-flight one, so the log is the authority on when this
+    ///      particular change can land and the current {timelockDelay} is not.
+    event PointerQueued(Pointer indexed kind, address indexed value, uint64 eta);
+
+    /// @notice A queued pointer change was withdrawn without being executed.
+    event PointerCancelled(Pointer indexed kind, address indexed value);
+
+    /// @notice A pointer changed. Everything launched before this log is
+    ///         unaffected by it - see the header's bound.
+    event PointerChanged(Pointer indexed kind, address indexed previous, address indexed value);
+
+    /// @notice The admin submitted hook creation code and this Portal deployed a
+    ///         store for it. NOT yet installed - this is the queue, not the
+    ///         change.
+    /// @dev `codeHash` is `keccak256` of the SUBMITTED creation code, which is
+    ///      the quantity `test/HookCreationCodePin.t.sol` pins off chain and the
+    ///      only thing anybody can compare a submission against. See the header
+    ///      on what a runtime setter can and cannot prove about it.
+    event HookCodeStored(address indexed store, uint256 length, bytes32 codeHash);
+
+    /// @notice The timelock was raised. It can never be lowered.
+    event TimelockDelayRaised(uint32 previous, uint32 current);
+
     // --------------------------------------------------------------- errors --
 
     error InvalidConfig();
+
+    /// @dev The caller is not {admin}.
+    error NotAdmin();
+
+    /// @dev No such change is queued. Also what a second {executePointer} on the
+    ///      same `(kind, value)` gets, because executing deletes the entry.
+    error NotQueued();
+
+    /// @dev The change is queued and the delay has not elapsed. Carries the
+    ///      timestamp it becomes executable at, so a caller learns how long
+    ///      rather than only that it is too early.
+    error TimelockNotElapsed(uint64 eta);
+
+    /// @dev {raiseTimelockDelay} was called with a value at or below the current
+    ///      one. THE RATCHET. Equal is refused as well as lower: a no-op write
+    ///      that emits {TimelockDelayRaised} would be a log saying something
+    ///      happened when nothing did.
+    error DelayNotRaised();
+
+    /// @dev {raiseTimelockDelay} was called above {MAX_TIMELOCK_DELAY}.
+    error DelayAboveCeiling();
+
+    /// @dev The queued value is already what the pointer holds. Refused rather
+    ///      than performed, at BOTH queue and execute: a no-op that emits
+    ///      {PointerChanged} tells every watcher a pointer moved when it did
+    ///      not, and this contract's whole admin story is that the log is what
+    ///      people read.
+    error PointerUnchanged();
+
+    /// @dev {queuePointer} was called with {Pointer-HOOK_STORE}.
+    ///
+    ///      🔴 THE ONE STRUCTURAL GUARANTEE THE HOOK BLOB STILL HAS. A store the
+    ///      admin merely NAMES is a blob nothing ever checked; a store the admin
+    ///      SUBMITS is deployed by {queueHookCode}, from this Portal, and both
+    ///      deploy-time guards run against it before it can be queued. Routing
+    ///      the hook blob exclusively through {queueHookCode} is what keeps
+    ///      "the bytes in the store are the bytes the admin submitted" true at
+    ///      runtime - see the header on what that does and does not buy.
+    error HookCodeMustBeSubmitted();
     error TickRangeInvalid();
     error PriceOutOfRange();
     error LaunchGriefed();
@@ -673,7 +951,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         address quoteAsset_,
         address treasury_,
         uint16 treasuryBps_,
-        uint16 devBuyMaxBps_
+        uint16 devBuyMaxBps_,
+        address admin_
     ) {
         if (
             address(poolManager_) == address(0) || address(positionManager_) == address(0)
@@ -681,6 +960,20 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
                 || lockerImpl_ == address(0) || splitterImpl_ == address(0) || quoteAsset_ == address(0)
                 || treasury_ == address(0)
         ) revert ArgusErrors.ZeroAddress();
+
+        // 🔴 APPENDED, NOT INSERTED, AND THE POSITION IS THE ARGUMENT. Five of
+        // the ten arguments this constructor already took are bare, consecutive
+        // `address`es, so every permutation of them compiles - which is why the
+        // deploy script reads all of them back. An eleventh bare address dropped
+        // among those five would widen that hazard from 120 permutations to 720.
+        // Placed after the two `uint16`s it cannot be transposed with anything,
+        // and the compiler refuses a ten-argument call outright.
+        //
+        // ITS OWN `require` rather than a clause in the eight-way test above, so
+        // a zero admin is distinguishable from a zero treasury at the one moment
+        // anyone is looking. `ZeroAddress` from a constructor with eleven
+        // arguments does not say which one.
+        if (admin_ == address(0)) revert ArgusErrors.ZeroAddress();
 
         // 🔴 F-5. THE THREE CLONE IMPLEMENTATIONS MUST HAVE CODE, AND NON-ZERO IS
         // NOT THE SAME QUESTION. OpenZeppelin says so in the file this contract
@@ -826,6 +1119,8 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         treasury = treasury_;
         treasuryBps = treasuryBps_;
         devBuyMaxBps = devBuyMaxBps_;
+        admin = admin_;
+        timelockDelay = INITIAL_TIMELOCK_DELAY;
 
         // 🔴 THE HOOK'S CREATION CODE LEAVES THIS CONTRACT'S RUNTIME HERE.
         //
@@ -849,7 +1144,38 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         // existence.
         bytes memory hookCode = type(ArgusV4TaxHook).creationCode;
         address store_ = _deployHookStore(hookCode);
+        _assertHookStore(store_, hookCode);
 
+        hookStore = store_;
+        hookCodeLength = hookCode.length;
+    }
+
+    /// @dev The two deploy-time guards, in one place because there are now TWO
+    ///      callers and there must not be two copies.
+    ///
+    ///      🔴 EXTRACTED, NOT WEAKENED, AND THE EXTRACTION IS THE ONLY REASON
+    ///      {queueHookCode} IS DEFENSIBLE AT ALL. Both comparisons are against
+    ///      `hookCode` - the caller's bytes. From the constructor that argument
+    ///      is `type(ArgusV4TaxHook).creationCode`, a compile-time literal, and
+    ///      the pair proves "this store holds THE AUDITED HOOK". From
+    ///      {queueHookCode} the argument is calldata, and the same pair proves
+    ///      only "this store holds THE BYTES THE ADMIN JUST SUBMITTED". That is a
+    ///      genuinely weaker statement and the header says so in those words; it
+    ///      is not weaker by accident and it is not hidden behind a shared
+    ///      function name.
+    ///
+    ///      WHAT SURVIVES INTACT ACROSS BOTH CALLERS is guard (2). The round trip
+    ///      through the PRODUCTION reader catches a truncated, over-long or
+    ///      mis-offset store independently of who authored the bytes, so it is
+    ///      worth exactly as much on the runtime path as it is on the deploy
+    ///      path.
+    ///
+    ///      A COPY WOULD HAVE BEEN THE DEFECT. The whole argument for guard (2)
+    ///      is that it runs through the same {_readHookCode} the launch path
+    ///      uses - "a second copy that happened to agree would prove nothing
+    ///      about the one that ships", in {_readHookCode}'s own words. A second
+    ///      copy of the GUARD is the same mistake one level up.
+    function _assertHookStore(address store_, bytes memory hookCode) private view {
         // (1) THE BYTES THAT WERE WRITTEN. Whole-content equality, so the prefix
         //     byte, the length and every byte between them are all covered by one
         //     comparison rather than by three assertions that could each be right
@@ -862,13 +1188,10 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         //     function {_hookInitCode} calls - same offset, same length, same
         //     EXTCODECOPY. This is the round trip, and it is the assertion an
         //     auditor can check by equality: what this Portal will splice at
-        //     launch time IS `type(ArgusV4TaxHook).creationCode`.
+        //     launch time IS the creation code it was handed.
         if (keccak256(_readHookCode(store_, hookCode.length)) != keccak256(hookCode)) {
             revert HookStoreUnreadable();
         }
-
-        hookStore = store_;
-        hookCodeLength = hookCode.length;
     }
 
     /// @dev Deploy the store: a contract whose runtime is `0x00 || hookCode`.
@@ -951,6 +1274,273 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         code = new bytes(n);
         assembly ("memory-safe") {
             extcodecopy(store, add(code, 0x20), 1, n)
+        }
+    }
+
+    // ------------------------------------------------------------- authority --
+    //
+    // 🔴 READ THE HEADER'S "WHAT THE ADMIN CAN AND CANNOT DO" BEFORE THIS BLOCK.
+    // Everything here decides what a FUTURE launch is BUILT FROM. None of it
+    // reaches a launch that has already returned, none of it moves value, and
+    // none of it can pause or upgrade anything.
+
+    /// @dev {admin} and nobody else.
+    ///
+    ///      NOT `nonReentrant`, ON PURPOSE AND MEASURABLY. `unlockCallback` is
+    ///      reachable only while OpenZeppelin's guard flag is set, and `launch`
+    ///      is the only function that sets it - that is the property
+    ///      `HookedPortalUnlockSurface` exists to hold. Five new state-changing
+    ///      entry points arrived with this change and NOT ONE of them may carry
+    ///      the modifier, so the property is asserted directly, per function,
+    ///      by recording storage writes rather than inferred from a count of
+    ///      signatures. See `test_HP2b` and its control.
+    modifier onlyAdmin() {
+        if (msg.sender != admin) revert NotAdmin();
+        _;
+    }
+
+    /// @notice The key `pointerEta` is stored under for one `(kind, value)` pair.
+    ///
+    /// @dev PUBLIC FOR THE SAME REASON {hookCreate2Salt} IS: the mapping is keyed
+    ///      by an opaque hash, and a watcher who has to reconstruct the preimage
+    ///      off chain is a watcher who can get it wrong and read zero - which
+    ///      reads exactly like "nothing is queued". The chain answers it.
+    ///
+    ///      `abi.encode`, never `encodePacked`: both arguments are fixed-width
+    ///      here so there is no ambiguity today, but a packed key over a tuple is
+    ///      a collision waiting for the day a field is added.
+    function pointerOp(Pointer kind, address value) public pure returns (bytes32) {
+        return keccak256(abi.encode(kind, value));
+    }
+
+    /// @notice Queue a change to {Pointer-LOCKER_IMPL} or {Pointer-SPLITTER_IMPL}.
+    /// @return eta The timestamp at which {executePointer} will accept it.
+    ///
+    /// @dev REFUSES {Pointer-HOOK_STORE}. The hook blob has one queue path and it
+    ///      is {queueHookCode}, which DEPLOYS the store from submitted bytes and
+    ///      runs both deploy-time guards against them. A `queuePointer` that
+    ///      accepted a hook store would let the admin name an address nothing
+    ///      ever checked, which is strictly worse than the honest weakening the
+    ///      header describes. See {HookCodeMustBeSubmitted}.
+    ///
+    ///      THE CANDIDATE IS VALIDATED HERE AND AGAIN AT EXECUTE. Here so a
+    ///      typo costs one reverted transaction instead of twelve hours; there
+    ///      because `PointerUnchanged` is the one condition that can become true
+    ///      between the two.
+    function queuePointer(Pointer kind, address value) external onlyAdmin returns (uint64 eta) {
+        if (kind == Pointer.HOOK_STORE) revert HookCodeMustBeSubmitted();
+        _assertCandidate(kind, value);
+        return _queue(kind, value);
+    }
+
+    /// @notice Submit hook creation code, deploy a store for it, and queue that
+    ///         store as the hook blob every FUTURE launch is built from.
+    /// @return store The store this Portal deployed for the submitted bytes.
+    /// @return eta The timestamp at which {executePointer} will accept it.
+    ///
+    /// @dev 🔴 THIS IS THE ONE PLACE THE DESIGN DOES NOT CARRY ITS OWN PROOF, AND
+    ///      IT SAYS SO RATHER THAN LOOKING LIKE THE CONSTRUCTOR.
+    ///
+    ///      The constructor compares the store against
+    ///      `type(ArgusV4TaxHook).creationCode`, a compile-time literal, so its
+    ///      guards prove "these bytes are the audited hook". There is no on-chain
+    ///      copy of the audited hook for a runtime setter to compare against, so
+    ///      {HookStoreMalformed} degrades to "these bytes are the ones the admin
+    ///      just submitted". {HookStoreUnreadable} does NOT degrade - the round
+    ///      trip through the production reader catches a truncated or mis-offset
+    ///      store whoever wrote it.
+    ///
+    ///      WHAT IS LEFT IS THE TWELVE HOURS AND AN OFF-CHAIN HASH. {HookCodeStored}
+    ///      carries `keccak256(hookCode)`, which is the quantity
+    ///      `test/HookCreationCodePin.t.sol` pins and `DEPLOYED.md` records before
+    ///      each broadcast, so a reviewer can compare a submission against the
+    ///      reviewed hook before the delay elapses. For the other two pointers the
+    ///      delay makes a malicious change VISIBLE; for this one it is the only
+    ///      thing that makes it visible at all.
+    ///
+    ///      DEPLOYS ON EVERY CALL, and an abandoned store is left on chain. It is
+    ///      inert - its runtime begins with STOP, so a call to it halts and
+    ///      returns nothing, and it is reachable only by EXTCODECOPY. Reusing a
+    ///      store by address would mean accepting an address rather than bytes,
+    ///      which is the thing {queuePointer} refuses.
+    function queueHookCode(bytes calldata hookCode) external onlyAdmin returns (address store, uint64 eta) {
+        // A zero-length blob passes both guards - the store is a lone STOP byte
+        // and reads back as nothing - and produces a Portal whose every future
+        // launch CREATE2s the nine encoded arguments with no program in front of
+        // them. No fund is at risk and every launch fails, which is a bricking
+        // and not a theft; it is refused here because a queue that accepts it is
+        // twelve hours of a watcher's attention spent on a typo.
+        if (hookCode.length == 0) revert InvalidConfig();
+
+        store = _deployHookStore(hookCode);
+        _assertHookStore(store, hookCode);
+        emit HookCodeStored(store, hookCode.length, keccak256(hookCode));
+
+        _assertCandidate(Pointer.HOOK_STORE, store);
+        eta = _queue(Pointer.HOOK_STORE, store);
+    }
+
+    /// @notice Withdraw a queued change without executing it.
+    /// @dev Takes the same `(kind, value)` the queue was made with rather than an
+    ///      opaque key, so the log a canceller produces is readable beside the
+    ///      log the queuer produced.
+    function cancelPointer(Pointer kind, address value) external onlyAdmin {
+        bytes32 op = pointerOp(kind, value);
+        if (pointerEta[op] == 0) revert NotQueued();
+        delete pointerEta[op];
+        emit PointerCancelled(kind, value);
+    }
+
+    /// @notice Install a change whose delay has elapsed.
+    ///
+    /// @dev ADMIN-ONLY RATHER THAN PERMISSIONLESS. A permissionless execute is
+    ///      the usual shape and it is the wrong one here: it would let anybody
+    ///      choose the BLOCK a pointer moves in, and the block a `splitterImpl`
+    ///      moves in is the block every pre-mined hook salt stops working. The
+    ///      admin already chose the change; it should also choose the moment.
+    ///
+    ///      THE ENTRY IS DELETED BEFORE ANYTHING IS WRITTEN, so a change is
+    ///      one-shot: a second call gets {NotQueued} rather than re-emitting
+    ///      {PointerChanged} over an unchanged value.
+    function executePointer(Pointer kind, address value) external onlyAdmin {
+        bytes32 op = pointerOp(kind, value);
+        uint64 eta = pointerEta[op];
+        if (eta == 0) revert NotQueued();
+        if (block.timestamp < eta) revert TimelockNotElapsed(eta);
+        delete pointerEta[op];
+
+        // 🔴 RE-VALIDATED HERE, AND THE ARGUMENT FOR NOT DOING SO WAS REFUTED
+        // BY MEASUREMENT. An earlier draft removed this call and argued the
+        // guard was unreachable. Audit finding A-1 built the reachable path and
+        // it passes: `test_POC1_codelessLockerImplInstalledThroughAValidQueue`.
+        //
+        // THE SENTENCE THAT WAS WRONG NAMED THE WRONG TRANSACTION. It read
+        // "SELFDESTRUCT deletes code only in the transaction that created the
+        // account, and no candidate here is created in the transaction that
+        // EXECUTES it". True and irrelevant. EIP-6780 requires create and
+        // destroy to share a transaction; it says nothing about the execute
+        // transaction. So: create the candidate, queue it, and destroy it all
+        // inside the QUEUEING transaction. `queuePointer` sees code and passes.
+        // The account is deleted when that transaction ends. Twelve hours later
+        // `executePointer` installs an address with `code.length == 0`, because
+        // it had stopped looking.
+        //
+        // With the real 2-of-3 that is one `execTransaction` with
+        // `operation = DELEGATECALL` into a deploy helper: the helper runs in
+        // the Safe's context, so the CREATE is the Safe's and the call to
+        // `queuePointer` carries `msg.sender == Safe`. Ordinary MultiSend. Three
+        // separate Safe transactions would NOT work, because EIP-6780 needs one.
+        //
+        // THE HARM IF IT LANDS IS F-5 EXACTLY, this repository's own measured
+        // result: a Portal with a codeless `lockerImpl` launches GREEN with the
+        // entire locked supply permanently unreachable, because an EIP-1167
+        // clone of a codeless implementation initialises successfully and
+        // `extcodesize` on the clone cannot see it.
+        //
+        // Admin-only, so a footgun rather than an exploit. It is guarded anyway:
+        // the cost is tens of runtime bytes against 3,977 of margin, and the
+        // thing it prevents is unrecoverable.
+        //
+        // 🔴 ONE LEG OF THE OLD ARGUMENT DID HOLD, and it is kept because it
+        // explains why this is cheap rather than redundant. `PointerUnchanged`
+        // genuinely cannot become true between queue and execute: `pointerEta`
+        // is keyed by `keccak256(kind, value)`, `_writePointer` is the only
+        // writer of the three pointers and is reached only from here, through a
+        // queue entry it deletes first. The build was right about the condition
+        // it thought was hard and wrong about the one it treated as obvious.
+        //
+        // WHAT ALSO PROTECTS THE ORDER is the `delete` above: the entry is
+        // consumed before anything is written, so a change is one-shot and a
+        // second call gets {NotQueued}.
+        _assertCandidate(kind, value);
+
+        address previous = _writePointer(kind, value);
+        emit PointerChanged(kind, previous, value);
+    }
+
+    /// @notice Raise the timelock. It can never be lowered.
+    ///
+    /// @dev NO TIMELOCK ON THE RAISE ITSELF, and that is the ratchet's whole
+    ///      shape: the delay exists to slow changes DOWN, so making it longer is
+    ///      the safe direction and delaying the safe direction buys nothing.
+    ///      Lowering is not "the same operation with a smaller number" - it is
+    ///      the operation that would let a compromised admin shorten its own
+    ///      window, so it does not exist at all rather than existing behind a
+    ///      delay.
+    ///
+    ///      🔴 IT DOES NOT EXTEND AN IN-FLIGHT QUEUE, AND THAT IS DELIBERATE
+    ///      RATHER THAN AN OVERSIGHT. `eta` is fixed when {queuePointer} runs and
+    ///      is in the {PointerQueued} log; a raise that moved it would make the
+    ///      published `eta` a lie. The direction that matters is closed anyway:
+    ///      nothing here can make an in-flight change land SOONER.
+    function raiseTimelockDelay(uint32 newDelay) external onlyAdmin {
+        uint32 previous = timelockDelay;
+        if (newDelay <= previous) revert DelayNotRaised();
+        if (newDelay > MAX_TIMELOCK_DELAY) revert DelayAboveCeiling();
+        timelockDelay = newDelay;
+        emit TimelockDelayRaised(previous, newDelay);
+    }
+
+    function _queue(Pointer kind, address value) private returns (uint64 eta) {
+        // `uint64` is safe: `block.timestamp` and `timelockDelay` are both
+        // bounded far below 2**64 - the delay by `uint32` and by
+        // {MAX_TIMELOCK_DELAY} above it.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        eta = uint64(block.timestamp + timelockDelay);
+        pointerEta[pointerOp(kind, value)] = eta;
+        emit PointerQueued(kind, value, eta);
+    }
+
+    /// @dev Everything this contract can check about a candidate before it
+    ///      installs it. It is not much, and the header says which of the two
+    ///      pointers' ABIs go unchecked and why.
+    function _assertCandidate(Pointer kind, address value) private view {
+        if (value == address(0)) revert ArgusErrors.ZeroAddress();
+
+        // 🔴 F-5, THE SAME RULE THE CONSTRUCTOR APPLIES TO THESE TWO
+        // IMPLEMENTATIONS AND FOR THE SAME MEASURED REASON. OpenZeppelin's own
+        // warning, quoted at that check: a clone of a codeless implementation
+        // INITIALIZES SUCCESSFULLY and does nothing. A Portal with a codeless
+        // `lockerImpl` was measured to launch GREEN with the entire locked supply
+        // permanently unreachable. `extcodesize` on the CLONE cannot see it -
+        // an EIP-1167 proxy has 45 bytes of its own whatever it points at.
+        //
+        // FOR A HOOK STORE THE BOUND IS TWO, NOT ONE. One byte is the STOP prefix
+        // alone, i.e. the zero-length blob {queueHookCode} already refuses;
+        // requiring two here is the same refusal restated where the install
+        // happens, so a future second queue path cannot reintroduce it.
+        if (value.code.length < (kind == Pointer.HOOK_STORE ? 2 : 1)) revert InvalidConfig();
+
+        if (value == _currentPointer(kind)) revert PointerUnchanged();
+    }
+
+    function _currentPointer(Pointer kind) private view returns (address) {
+        if (kind == Pointer.LOCKER_IMPL) return lockerImpl;
+        if (kind == Pointer.SPLITTER_IMPL) return splitterImpl;
+        return hookStore;
+    }
+
+    /// @dev The only writer of the three pointers, and the only place
+    ///      `hookCodeLength` is derived after construction.
+    ///
+    ///      THE LENGTH IS NOT STORED IN THE QUEUE, IT IS RE-READ FROM THE STORE.
+    ///      A store's runtime is fixed at the moment it is created and cannot be
+    ///      changed by anyone afterwards, so `store.code.length - 1` at execute
+    ///      time is the same number `queueHookCode` proved against the submitted
+    ///      bytes. Carrying the length through the queue as a second field would
+    ///      be a second source for one fact - which is the class of defect the
+    ///      hook store's own two guards exist to catch.
+    function _writePointer(Pointer kind, address value) private returns (address previous) {
+        if (kind == Pointer.LOCKER_IMPL) {
+            previous = lockerImpl;
+            lockerImpl = value;
+        } else if (kind == Pointer.SPLITTER_IMPL) {
+            previous = splitterImpl;
+            splitterImpl = value;
+        } else {
+            previous = hookStore;
+            hookStore = value;
+            hookCodeLength = value.code.length - 1;
         }
     }
 
@@ -1378,6 +1968,26 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             hook := create2(0, add(initCode, 0x20), mload(initCode), create2Salt)
         }
         if (hook == address(0)) revert HookDeployFailed();
+
+        // 🔴 THE HOOK MUST HAVE A PROGRAM IN IT, AND THIS IS THE ONLY PLACE THAT
+        // CAN TELL. Audit finding B-3: the blob refusal at {queueHookCode}
+        // bounds a LENGTH, and a length can never validate a program.
+        // `queueHookCode(hex"00")` was accepted, because the store's runtime is
+        // then `0x00 0x00`, length 2, which clears the floor. What that installs
+        // is a single STOP, so every future launch CREATE2s one STOP byte
+        // followed by the nine encoded arguments.
+        //
+        // A CREATE2 whose init code begins with STOP SUCCEEDS. It returns a
+        // non-zero address with an empty runtime, so the address check above
+        // passes and the mask check below passes, because the address is real
+        // and was mined. The launch then dies three contracts later, when v4's
+        // `Hooks` library fails to decode a selector from an account with no
+        // code, with a revert that names none of this.
+        //
+        // So the refusal belongs here rather than at the queue: no floor on the
+        // blob catches every malformed program, and this catches all of them at
+        // once, including whatever the next one is.
+        if (hook.code.length == 0) revert HookDeployFailed();
 
         uint160 mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
         if (mask != ArgusV4HookFlags.REQUIRED) revert HookSaltInvalid(hook, mask);

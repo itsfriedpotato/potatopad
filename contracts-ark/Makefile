@@ -2,8 +2,13 @@
 # added here rather than silently: a phony target that is not declared works
 # until the day a file of that name appears, and `keeper/` is a plausible
 # directory name in a repo that already has `tools/keeper/`.
+#
+# The list is the UNION of both sides of the settable-pointer merge: that branch
+# added `verify-full` and `frozen`, arc-chain added `fork-preflight` and
+# `verify-no-rpc`, and dropping either set would leave a declared-phony gap of
+# exactly the kind the paragraph above is about.
 .PHONY: setup build test test-fork fork-preflight fmt clean census prove verify \
-        verify-no-rpc anchors keeper
+        verify-no-rpc verify-full anchors keeper frozen
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
@@ -334,6 +339,27 @@ census:
 # rather than scoring it - but a make target should not be one endpoint's bad
 # minute away from red either way.
 #
+# 🔴 `prove-pointer-mutants.mjs` IS THE SIXTH ENTRY AND IT ARRIVED WITH THE
+# PORTAL'S ADMIN. Fifteen cases, every one of them a REFUSAL on the authority
+# surface - the admin gate, the twelve-hour delay, the ratchet, the candidate
+# checks and the hook-blob submission path. A refusal suite is the easiest kind
+# to write vacuously, so this is the instrument that says the twenty-eight greens
+# in `PortalSettablePointersTest` are about the gates rather than about a Portal
+# that reverts one line later for a different reason.
+#
+# IT IS IN THIS LANE AND NOT IN `verify` FOR THE REASON EVERY ENTRY HERE IS: it
+# EDITS `src/ArgusV4HookedPortal.sol` transiently. No fork and no RPC; it runs
+# fifteen unit suites, which is seconds rather than the several hours
+# `prove-hooked-mutants.mjs` costs.
+#
+# 🔴 TWO OF ITS CASES ARE THERE BECAUSE THE FIRST DRAFT OF EACH SURVIVED, and
+# both survivals are recorded in the manifest's own `note` rather than deleted:
+# MS9's zero-address deletion is caught only because the test names a SELECTOR
+# (the F-5 code check throws a different error one line down), and MS13's
+# empty-blob deletion needed a second edit because two independent guards refuse
+# that condition. A mutant that does not kill is evidence about the code, not a
+# case to quietly drop.
+#
 #   node tools/nonce-ledger/prove-nonce-mutants.mjs --fork    # the other lane
 prove:
 	node tools/lib/prove-private-artifacts.mjs
@@ -341,6 +367,7 @@ prove:
 	node tools/remediate-v4-token/prove-tests-go-red.mjs
 	node tools/blob-extraction/prove-blob-mutants.mjs
 	node tools/nonce-ledger/prove-nonce-mutants.mjs
+	node tools/settable-pointers/prove-pointer-mutants.mjs
 
 # ARE THE MUTANTS STILL AIMED? Seconds, no forge, no fork, no RPC. Asserts every
 # anchor in all SEVEN mutation manifests occurs EXACTLY ONCE in its target file,
@@ -354,9 +381,11 @@ prove:
 # including ALL SEVEN of MN1-MN7 - three of which had live anchors and were
 # scored against tests deleted three commits earlier. `--match-test` on a name
 # matching nothing runs zero tests and exits 0, so those three were invisible to
-# every check in this repository. The count is 254 anchors and 325 verdicts
-# across SEVEN manifests - MEASURED on this tree after the rebase onto #37, not
-# carried over from either side of it. THE ANCHOR NUMBER IS THE THIRD DRIFT OF
+# every check in this repository. The count is 270 anchors and 349 verdicts
+# across EIGHT manifests - and it read 254/325/SEVEN until
+# `tools/settable-pointers/mutants.json` arrived with the Portal's admin surface
+# (16 anchors, 24 verdicts). MEASURED on this tree, not carried over from either
+# side of any merge; the pair the tool PRINTS is the one to read. THE ANCHOR NUMBER IS THE THIRD DRIFT OF
 # THIS SENTENCE AND THE FIRST ONE NEITHER BRANCH COULD HAVE AVOIDED: an earlier
 # revision wrote 199/339 against a Makefile that also carried its own
 # hooked-line manifest; this branch then measured 198/325 over six manifests
@@ -415,12 +444,49 @@ keeper:
 	node tools/keeper/prove-rpc-fakes.mjs
 	node tools/keeper/prove-guards.mjs
 
+# THE FROZEN-BYTECODE GATE. Builds four worktrees and compares compiled code
+# regions: ten frozen contracts against a pinned baseline, and `ArgusV4TaxHook`
+# against a hard pin on its current intended state. Two positive controls
+# perturb a real function - not a comment - and require the comparison to move.
+#
+# 🔴 THIS TARGET EXISTS BECAUSE THE SCRIPT WAS IN NO TARGET AND WENT RED FOR
+# FOUR COMMITS WITH NOBODY LOOKING. `tools/hooked-splitter/audit-frozen-bytecode.sh`
+# has printed, on failure, "If this moved deliberately, advance the pin above IN
+# THE SAME COMMIT" since it was written. Four deliberate hook changes - e5ab247,
+# 6cb6176, 87138d9, 2419510 - each moved the hook, each advanced the OTHER pin
+# (`test/HookCreationCodePin.t.sol`, which `make test` runs), and none advanced
+# this one. That is not four lapses of attention. `make verify` ran everything
+# those authors ran, this file was in none of it, and the only way to see the
+# failure text was to type the script path by hand. AN UNRUN GATE IS NOT A GATE,
+# AND ITS PIN WILL ALWAYS BE STALE.
+#
+# WHY IT IS NOT IN `verify`, AND THE COST IS THE WHOLE REASON: it does five
+# `forge build`s, four of them in fresh `git worktree`s with their own `out/`.
+# MEASURED ON THIS TREE, warm compilation cache, macOS: `make frozen` 21 s
+# standalone; `make verify` 79 s; `make verify-full` 97 s - so this costs +18 s
+# on top of the loop most days. A COLD CLONE PAYS A FULL BUILD PER WORKTREE and
+# that number is not measured here. `verify` is the target a reviewer runs while a
+# change is being written, and it must stay in the seconds-to-a-minute band or
+# it stops being run - which is how this file got here in the first place.
+#
+# IT IS NOT LISTED UNDER `prove` EITHER, AND THAT IS A DELIBERATE READING OF
+# WHAT `prove` MEANS. `prove` is the tree-MUTATING lane: every entry there edits
+# `src/` transiently and its comment says do not run anything else against the
+# tree while it runs. This script mutates only its own throwaway worktrees and
+# leaves `src/` untouched, so it is safe to run beside anything - it belongs
+# with the read-only gates, not with the mutators. It also renders a verdict
+# about `src/` rather than about an instrument, which is the other half of what
+# separates the two lanes.
+frozen:
+	bash tools/hooked-splitter/audit-frozen-bytecode.sh
+
 # What a reviewer should run. It is now also what a runner runs: as of
 # 2026-09-09 there IS a workflow, `.github/workflows/contracts-ark.yml`, and it
 # is the first one this repository has ever had outside vendored `lib/`. The
 # sentence that used to sit here - "'It runs in CI' means 'it runs here, when
 # someone types it'" - was true for the whole life of the hooked line and is
 # kept in the record for `prove`, which is still exactly that.
+
 #
 # 🔴 `test-fork` IS IN THIS TARGET NOW, AND THE REASON IS A MEASUREMENT RATHER
 # THAN A PRINCIPLE. `verify` was `anchors census keeper test`, and `test` is
@@ -459,6 +525,37 @@ keeper:
 #   network, and it is the only one whose failures are not all about this
 #   repository - see the `edge_rate_limited` table above `test-fork`, which is
 #   why a red here has to be read before it is believed.
+#
+# ---------------------------------------------------------------------------
+# WHICH TARGET IS WHICH, AFTER THE SETTABLE-POINTER MERGE.
+# ---------------------------------------------------------------------------
+# 🔴 THE TWO BRANCHES DISAGREED ABOUT WHAT `verify` MEANS AND THE MERGE TOOK THE
+# STRICTER ONE. The settable-pointer branch defined `verify: anchors census
+# keeper test` - no fork lane - and split `verify-full` off to add `frozen`.
+# arc-chain had already MEASURED that definition as the hole that let
+# `AuditHookedPortalStrandedCostTest.test_V3` stand red across four commits: 930
+# of 1,565 tests sat outside every aggregate gate. Resolving this conflict in
+# the branch's favour would have silently re-opened it, with both branches green
+# alone. So:
+#
+# `verify`       - anchors census keeper test test-fork. THE fork lane included.
+#                  Needs an `ARC_RPC_URL`; `fork-preflight` checks for one first
+#                  so a missing endpoint fails in seconds.
+# `verify-no-rpc`- the same minus the fork lane, for somebody with no endpoint.
+#                  Named for what it cannot see, deliberately.
+# `verify-full`  - everything `verify` does, plus `frozen`. The one whose green
+#                  a reviewer may read as "no frozen contract moved and the hook
+#                  is the hook we mean". RUN THIS BEFORE OPENING OR UPDATING A
+#                  PULL REQUEST.
+#
+# The branch's note that "NEITHER RUNS FORK TESTS" is no longer true of either
+# and has been removed rather than left to be believed. Neither runs `prove`
+# (tree-mutating, minutes) or the `--fork` lanes of the mutant provers, so
+# "verify-full is green" still is not "everything is green".
+#
+# DO NOT RUN `verify-full` UNDER `make -j`. Both halves invoke `forge build`
+# against the same `out/`, and make's default sequential ordering is the only
+# thing keeping them apart.
 verify: fork-preflight anchors census keeper test test-fork
 
 # THE OLD `verify`, KEPT AND NAMED FOR WHAT IT CANNOT SEE. Somebody with no Arc
@@ -472,6 +569,8 @@ verify: fork-preflight anchors census keeper test test-fork
 # sentence that let `test_V3` stand, and a CI that degrades to the smaller lane
 # on a missing secret re-creates the hole in a place where nobody is looking.
 verify-no-rpc: anchors census keeper test
+
+verify-full: verify frozen
 
 fmt:
 	forge fmt

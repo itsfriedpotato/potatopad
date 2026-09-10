@@ -26,12 +26,19 @@ contract DevBuyLibraryHarness is DeployArgusV4Hooked {
         return Config({
             treasury: address(0xBEEF),
             treasuryBps: INTENDED_TREASURY_BPS,
-            devBuyMaxBps: INTENDED_DEV_BUY_MAX_BPS
+            devBuyMaxBps: INTENDED_DEV_BUY_MAX_BPS,
+            admin: INTENDED_ADMIN
         });
     }
 
     function pinned() external pure returns (address pm, address posm, address sv, address quote) {
         return (POOL_MANAGER, POSITION_MANAGER, STATE_VIEW, QUOTE_ASSET);
+    }
+
+    /// @dev P10d's subject. Exposed rather than retyped here, so the fixture
+    ///      cannot etch code at an address the preflight is not checking.
+    function intendedAdmin() external pure returns (address) {
+        return INTENDED_ADMIN;
     }
 
     function minDeployerBalance() external pure returns (uint256) {
@@ -176,6 +183,14 @@ contract DeployHookedDevBuyLibraryTest is Test {
         // P9: the deployer's gas floor. `msg.sender` inside the preflight is
         // this test contract, because it is what calls the harness.
         vm.deal(address(this), harness.minDeployerBalance());
+
+        // P10d: the admin must be a CONTRACT, because the reviewed admin is a
+        // 2-of-3 SafeL2 and an EOA there would be a single key holding the only
+        // privileged role on the line. One `STOP` byte is code, the same way
+        // P2-P5 are satisfied above - this fixture proves the preflight is
+        // REACHED, not that the Safe is a Safe, and P10d does not claim to
+        // either.
+        vm.etch(harness.intendedAdmin(), hex"00");
     }
 
     /// THE GREEN ARM OF THE WIRING. The whole preflight passes with the real

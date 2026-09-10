@@ -15,6 +15,7 @@ import {
 } from "../../src/ArgusV4Portal.sol";
 import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /*//////////////////////////////////////////////////////////////////////////
 
@@ -165,6 +166,34 @@ contract ImplStub {
 ///      `poolManager.unlock`. That is the whole of the defect being hunted:
 ///      "a second function that could reach `unlock`". If the sweep below
 ///      cannot see THIS, its clean result on the real Portal means nothing.
+/// @notice HP2b's POSITIVE CONTROL, and the only reason its five greens mean
+///         anything.
+///
+/// @dev The instrument HP2b uses is `vm.record` plus `vm.accesses`, and a
+///      recorder that sees nothing looks identical to a function that writes
+///      nothing. This contract carries the SAME OpenZeppelin `nonReentrant`
+///      modifier the Portal's `launch` carries, on a function that does nothing
+///      else at all, so the guard write is the only write there is. If the
+///      recorder cannot see it here it cannot see it on the Portal either, and
+///      HP2b's five assertions are vacuous.
+///
+///      NOT A SUBCLASS OF THE PORTAL, on purpose: subclassing would put
+///      `launch`'s whole body behind the control and the write being detected
+///      could be any of a dozen. One modifier, one write.
+contract GuardedProbe is ReentrancyGuard {
+    uint256 public touched;
+
+    function ping() external nonReentrant {
+        // Deliberately empty of state writes. The ONLY storage this function
+        // touches is the guard slot, so `writes` is exactly what the modifier
+        // did.
+    }
+
+    function pingUnguarded() external {
+        touched = 0;
+    }
+}
+
 contract LeakyPortal {
     IV4PoolManager public immutable poolManager;
 
@@ -251,12 +280,47 @@ contract HookedPortalSurfacePin is Test {
 
     /// @notice THE HOOKED PORTAL'S ENTIRE EXTERNAL SURFACE, PINNED.
     ///
-    /// @dev THE PROPERTY, NAMED: `ArgusV4HookedPortal` exposes thirty-two
-    ///      signatures, and adding a thirty-third fails here. That is the
+    /// @dev THE PROPERTY, NAMED: `ArgusV4HookedPortal` exposes forty-two
+    ///      signatures, and adding a forty-third fails here. That is the
     ///      counterpart to the hook's C-1 pin, and it exists because the
     ///      Portal is now the OTHER address `ArgusV4TaxHook.afterSwap` exempts.
+    ///
+    ///      🔴 IT WAS THIRTY-TWO AND THE SETTABLE-POINTER CHANGE MADE IT FORTY-TWO.
+    ///      THE NUMBER IS APPROVED AS A NUMBER, WHICH IS THE ONLY WAY THIS PIN
+    ///      MEANS ANYTHING. The ten that arrived, and why each is on the surface
+    ///      rather than internal:
+    ///
+    ///        admin()                        the role, readable so a watcher can
+    ///                                       confirm which key holds it
+    ///        timelockDelay()                the live delay; a ratchet, so this
+    ///                                       is also its historical minimum
+    ///        MAX_TIMELOCK_DELAY()           the ceiling the ratchet cannot pass,
+    ///                                       published for the same reason
+    ///                                       `MAX_TAX_BPS` is
+    ///        pointerEta(bytes32)            when a queued change becomes
+    ///                                       executable; 0 is "not queued"
+    ///        pointerOp(uint8,address)       the key the mapping is under, so a
+    ///                                       watcher does not have to rebuild the
+    ///                                       preimage off chain and read zero by
+    ///                                       accident - `hookCreate2Salt`'s
+    ///                                       argument, one level down
+    ///        queuePointer(uint8,address)    }
+    ///        queueHookCode(bytes)           }  the five admin entry points.
+    ///        cancelPointer(uint8,address)   }  Every one is `onlyAdmin` and NOT
+    ///        executePointer(uint8,address)  }  ONE is `nonReentrant` - which is
+    ///        raiseTimelockDelay(uint32)     }  measured, per function, by
+    ///                                          {HookedPortalCallbackGuard}'s
+    ///                                          HP2b rather than inferred here.
+    ///
+    ///      TEN, NOT ELEVEN OR TWELVE. A `currentPointer(uint8)` getter and a
+    ///      public `INITIAL_TIMELOCK_DELAY()` were both written and both removed:
+    ///      `lockerImpl()` and `splitterImpl()` already answer the first for the
+    ///      two pointers anyone can read, and {hookInitCodeHash} answers the
+    ///      only question worth asking about the third - which is the same
+    ///      argument that keeps `hookStore` private. A selector that restates
+    ///      something the surface already answers is not free here.
     function test_HP1_theHookedPortalsExternalSurfaceIsExactlyThis() public view {
-        string[32] memory e = [
+        string[42] memory e = [
             "DEV_BUY_MAX_TICK_MOVE()",
             "MAX_TAX_BPS()",
             "MAX_USABLE_TICK()",
@@ -268,6 +332,18 @@ contract HookedPortalSurfacePin is Test {
             "allTokens(uint256)",
             "devBuyMaxBps()",
             "getTokens(uint256,uint256)",
+            // THE AUTHORITY SURFACE. Ten entries, and the header above says what
+            // each is for and which two were deliberately not added.
+            "MAX_TIMELOCK_DELAY()",
+            "admin()",
+            "timelockDelay()",
+            "pointerEta(bytes32)",
+            "pointerOp(uint8,address)",
+            "queuePointer(uint8,address)",
+            "queueHookCode(bytes)",
+            "cancelPointer(uint8,address)",
+            "executePointer(uint8,address)",
+            "raiseTimelockDelay(uint32)",
             // THE STRUCT-WIDTH DISCRIMINATOR. A `view`, so it does not disturb
             // HP2's count - see the note there. The bond MILESTONE adds no
             // entry point at all: the latch lives on `ArgusV4TaxHook`.
@@ -294,8 +370,8 @@ contract HookedPortalSurfacePin is Test {
             "treasury()",
             "treasuryBps()"
         ];
-        string[] memory expected = new string[](32);
-        for (uint256 i; i < 32; ++i) {
+        string[] memory expected = new string[](42);
+        for (uint256 i; i < 42; ++i) {
             expected[i] = e[i];
         }
 
@@ -305,7 +381,7 @@ contract HookedPortalSurfacePin is Test {
         if (bytes(removed).length != 0) console2.log("REMOVED from the hooked Portal's surface:", removed);
         assertEq(bytes(added).length, 0, "the hooked Portal's external surface WIDENED");
         assertEq(bytes(removed).length, 0, "the hooked Portal's external surface NARROWED");
-        assertEq(actual.length, 32, "the hooked Portal's external surface CHANGED - count");
+        assertEq(actual.length, 42, "the hooked Portal's external surface CHANGED - count");
     }
 
     /// @notice THE PROPERTY THE GUARD'S SAFETY ACTUALLY RESTS ON:
@@ -336,18 +412,36 @@ contract HookedPortalSurfacePin is Test {
     ///      count had stopped bounding.
     ///
     ///      Moving the latch into {ArgusV4TaxHook-afterSwap} removed the crank,
-    ///      and with it the slack: the milestone now adds no state-changing
-    ///      entry point to this Portal AT ALL. `HP7` is gone because there is
-    ///      nothing for it to measure, and this number is a real bound again
-    ///      rather than a tally. If a third one ever arrives, raising this line
-    ///      is not the fix - the fix is a test that measures the modifier.
+    ///      and with it the slack: the milestone added no state-changing entry
+    ///      point to this Portal at all, and `HP7` was deleted because there was
+    ///      nothing left for it to measure.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      🔴 AND THEN FIVE MORE ARRIVED AT ONCE, SO THIS NUMBER IS A TALLY
+    ///      AGAIN AND THE TEST THAT MEASURES THE MODIFIER IS `HP2b`
+    ///      ------------------------------------------------------------------
+    ///      The settable-pointer change adds `queuePointer`, `queueHookCode`,
+    ///      `cancelPointer`, `executePointer` and `raiseTimelockDelay`. Seven
+    ///      state-changing signatures is therefore the count, and the paragraph
+    ///      above says in its own words what to do about it: "if a third one ever
+    ///      arrives, raising this line is not the fix - the fix is a test that
+    ///      measures the modifier." That test is
+    ///      {HookedPortalCallbackGuard-test_HP2b_noAdminEntryPointTouchesTheGuardSlot},
+    ///      which RECORDS STORAGE WRITES during each of the five and requires the
+    ///      ERC-7201 guard slot to be absent from them, with a control proving the
+    ///      recorder can see a `nonReentrant` modifier write it.
+    ///
+    ///      RAISING THIS LINE IS STILL NOT THE FIX for the NEXT one. What this
+    ///      number does now is force a new state-changing entry point to be
+    ///      declared here AND added to HP2b's list; the bound moved, the
+    ///      obligation did not.
     ///
     ///      AND NO `receive`, NO `fallback`. That is the other half of the
     ///      splitter's shape: the splitter has a `receive()`, counts donated
     ///      quote as revenue, and that is what made the crank exploitable. This
     ///      Portal has neither, so there is no plain-send donation route, and
     ///      the day one is added this goes red.
-    function test_HP2_exactlyTwoOfTheThirtyTwoCanChangeState() public view {
+    function test_HP2_exactlySevenOfTheFortyTwoCanChangeState() public view {
         string memory json = vm.readFile("out/ArgusV4HookedPortal.sol/ArgusV4HookedPortal.json");
 
         uint256 stateChanging;
@@ -384,16 +478,16 @@ contract HookedPortalSurfacePin is Test {
         // sentence that says what happened rather than on an arithmetic one.
         assertEq(
             stateChanging,
-            2,
-            "a THIRD state-changing entry point appeared on the hooked Portal - if it is `nonReentrant` it can set the flag `unlockCallback` reads"
+            7,
+            "an EIGHTH state-changing entry point appeared on the hooked Portal - declare it in HP1, and add it to HP2b, which is what proves it is not `nonReentrant`"
         );
         assertEq(payables, 1, "a second payable entry point appeared");
         assertEq(receiveOrFallback, 0, "the hooked Portal grew a receive() or fallback() - see the splitter");
 
         // CONTROL: the walk is not simply finding nothing. It must have seen the
-        // whole ABI, which for this contract is 31 functions plus a constructor
+        // whole ABI, which for this contract is 42 functions plus a constructor
         // plus its events and errors.
-        assertEq(_keys("ArgusV4HookedPortal").length, 32, "the ABI walk and the selector list disagree");
+        assertEq(_keys("ArgusV4HookedPortal").length, 42, "the ABI walk and the selector list disagree");
     }
 
     /// @notice The four names that must never appear, by the same rule C-7
@@ -411,6 +505,22 @@ contract HookedPortalSurfacePin is Test {
         assertFalse(_anyContains(sigs, "sweep"), "the Portal grew a sweep");
         assertFalse(_anyContains(sigs, "Owner"), "the Portal grew an owner");
 
+        // 🔴 SIX NAMES ADDED WITH THE ADMIN, AND THEY ARE THE SHAPE OF EVERY WAY
+        // THAT ROLE COULD GROW INTO AN OWNER. The header's promise is that
+        // {admin} decides what FUTURE launches are BUILT FROM and nothing else;
+        // each of these is one specific way that promise could quietly stop being
+        // true, so each is refused by name rather than by review.
+        assertFalse(_anyContains(sigs, "pause"), "the Portal grew a pause");
+        assertFalse(_anyContains(sigs, "Pause"), "the Portal grew a pause");
+        assertFalse(_anyContains(sigs, "upgrade"), "the Portal grew an upgrade path");
+        assertFalse(_anyContains(sigs, "renounce"), "the Portal grew a renounce - see admin's declaration");
+        assertFalse(_anyContains(sigs, "transferAdmin"), "the admin became transferable");
+        assertFalse(_anyContains(sigs, "setAdmin"), "the admin became settable");
+        // `queuePointer`/`executePointer` are the only writers on this contract
+        // and they reach three values. A `set`-prefixed entry point would be a
+        // fourth, without the timelock.
+        assertFalse(_startsWithAny(sigs, "set"), "the Portal grew a direct setter, bypassing the queue");
+
         // THE CONTROL. The same matcher over the leaky double FINDS what it is
         // looking for, so the clean result above is a clean contract rather than
         // a blind matcher.
@@ -422,6 +532,27 @@ contract HookedPortalSurfacePin is Test {
         return vm.parseJsonKeys(
             vm.readFile(string.concat("out/", file, ".sol/", name, ".json")), ".methodIdentifiers"
         );
+    }
+
+    /// @dev PREFIX rather than substring, because `stateView()` contains "set"
+    ///      backwards and `offset` would contain it forwards. The condition HP3
+    ///      is aimed at is a function NAMED `setSomething`, which is a prefix
+    ///      question.
+    function _startsWithAny(string[] memory hay, string memory needle) internal pure returns (bool) {
+        bytes memory n = bytes(needle);
+        for (uint256 i; i < hay.length; ++i) {
+            bytes memory h = bytes(hay[i]);
+            if (h.length < n.length) continue;
+            bool hit = true;
+            for (uint256 k; k < n.length; ++k) {
+                if (h[k] != n[k]) {
+                    hit = false;
+                    break;
+                }
+            }
+            if (hit) return true;
+        }
+        return false;
     }
 
     function _anyContains(string[] memory hay, string memory needle) internal pure returns (bool) {
@@ -513,7 +644,8 @@ abstract contract HookedPortalGuardBase is Test {
             ArgusUnits.USDC,
             treasury,
             1_000,
-            10_000
+            10_000,
+            0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
         );
         vm.label(address(portal), "ArgusV4HookedPortal");
         vm.label(address(pm), "AnsweringPoolManager");
@@ -627,6 +759,141 @@ contract HookedPortalCallbackGuard is HookedPortalGuardBase {
         (bytes4 err, bool ok) = _callAs(stranger);
         assertFalse(ok, "a stranger drove the callback with no launch in flight");
         assertEq(err, ArgusV4HookedPortal.UnexpectedCallback.selector, "wrong refusal");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+        HP2b - THE MODIFIER, MEASURED PER FUNCTION
+
+        🔴 THIS TEST EXISTS BECAUSE `HP2`'s COUNT STOPPED BEING A BOUND. Until
+        the settable-pointer change, "exactly two state-changing signatures"
+        bounded "at most two `nonReentrant` functions" for free, because a
+        `nonReentrant` function is necessarily non-`view`. Five admin entry
+        points arrived at once, so the count is now a tally and this is what
+        replaced the bound - which is what HP2's own note asked for, in those
+        words, before any of these functions existed.
+
+        WHY IT MATTERS AT ALL. `unlockCallback` is reachable only while
+        OpenZeppelin's guard flag reads ENTERED, and the modifier is the only
+        thing in this codebase that sets it. An admin function carrying
+        `nonReentrant` would therefore be a SECOND way to open the callback -
+        from an address the Portal trusts, at a moment of that address's
+        choosing. The modifier is one word and a source review that missed it
+        would leave every other test in this file green.
+
+        THE INSTRUMENT: `vm.record` + `vm.accesses`, which returns the slots an
+        account actually READ and WROTE. It is a measurement of the compiled
+        function rather than of its source text, so a modifier reintroduced by
+        any route - directly, through an inherited helper, through a diamond of
+        modifiers - is caught the same way.
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice 🔴 THE CONTROL FIRST. The recorder can see a `nonReentrant`
+    ///         modifier write the guard slot, and can tell it from a function
+    ///         that does not carry one.
+    ///
+    /// @dev Both arms are required. Without the first, HP2b's five greens are a
+    ///      recorder that sees nothing. Without the second, they are a recorder
+    ///      that reports the guard slot for everything.
+    function test_HP2b_control_theRecorderSeesTheModifierAndOnlyTheModifier() public {
+        GuardedProbe probe = new GuardedProbe();
+
+        vm.record();
+        probe.ping();
+        (, bytes32[] memory guardedWrites) = vm.accesses(address(probe));
+        assertTrue(
+            _wrote(guardedWrites, _guardSlot()),
+            "CONTROL FAILED: the recorder cannot see a nonReentrant modifier write the guard slot"
+        );
+
+        vm.record();
+        probe.pingUnguarded();
+        (, bytes32[] memory plainWrites) = vm.accesses(address(probe));
+        assertTrue(plainWrites.length > 0, "CONTROL FAILED: the recorder saw no writes at all");
+        assertFalse(
+            _wrote(plainWrites, _guardSlot()),
+            "CONTROL FAILED: the recorder reports the guard slot for a function that does not carry the modifier"
+        );
+    }
+
+    /// @notice NOT ONE of the five admin entry points is `nonReentrant`, so not
+    ///         one of them can open `unlockCallback`.
+    ///
+    /// @dev EVERY CALL BELOW SUCCEEDS. A reverting call writes nothing, so it
+    ///      would pass this test for the wrong reason - the second assertion in
+    ///      each block is what refuses that: each function must have written
+    ///      SOMETHING, or have been shown to write nothing by design.
+    ///
+    ///      THE ONE THAT WRITES NOTHING is `queueHookCode`'s own frame: it
+    ///      CREATEs the store and writes the queue, so it does write. All five
+    ///      write. The list is exhaustive against HP2's count of seven: `launch`
+    ///      and `unlockCallback` are the other two and `launch` IS
+    ///      `nonReentrant`, which is the point.
+    function test_HP2b_noAdminEntryPointTouchesTheGuardSlot() public {
+        address admin = portal.admin();
+        address candidate = address(new ImplStub());
+        ArgusV4HookedPortal.Pointer kind = ArgusV4HookedPortal.Pointer.LOCKER_IMPL;
+
+        // 1. raiseTimelockDelay
+        vm.prank(admin);
+        vm.record();
+        portal.raiseTimelockDelay(13 hours);
+        _assertNoGuardWrite("raiseTimelockDelay");
+
+        // 2. queuePointer
+        vm.prank(admin);
+        vm.record();
+        portal.queuePointer(kind, candidate);
+        _assertNoGuardWrite("queuePointer");
+
+        // 3. cancelPointer
+        vm.prank(admin);
+        vm.record();
+        portal.cancelPointer(kind, candidate);
+        _assertNoGuardWrite("cancelPointer");
+
+        // 4. queueHookCode. Re-queued because 3 cancelled the pointer above;
+        //    this one is a different kind and stands on its own.
+        vm.prank(admin);
+        vm.record();
+        portal.queueHookCode(hex"600160005260206000f3");
+        _assertNoGuardWrite("queueHookCode");
+
+        // 5. executePointer. Needs a live queue and an elapsed delay.
+        vm.prank(admin);
+        portal.queuePointer(kind, candidate);
+        vm.warp(block.timestamp + 13 hours + 1);
+        vm.prank(admin);
+        vm.record();
+        portal.executePointer(kind, candidate);
+        _assertNoGuardWrite("executePointer");
+        assertEq(portal.lockerImpl(), candidate, "the executed call did not actually do anything");
+    }
+
+    /// @dev Two assertions, and the second is what stops a reverting or inert
+    ///      call passing: the function must have written SOMETHING to the Portal,
+    ///      so "no guard write" is a fact about a function that ran rather than
+    ///      about one that did not.
+    function _assertNoGuardWrite(string memory what) internal view {
+        (, bytes32[] memory writes) = vm.accesses(address(portal));
+        assertTrue(
+            writes.length > 0,
+            string.concat(
+                what, " wrote nothing - the recorder is aimed at the wrong account, or the call reverted"
+            )
+        );
+        assertFalse(
+            _wrote(writes, _guardSlot()),
+            string.concat(
+                what, " wrote the ReentrancyGuard slot - it is `nonReentrant` and can open unlockCallback"
+            )
+        );
+    }
+
+    function _wrote(bytes32[] memory slots, bytes32 slot) internal pure returns (bool) {
+        for (uint256 i; i < slots.length; ++i) {
+            if (slots[i] == slot) return true;
+        }
+        return false;
     }
 }
 
