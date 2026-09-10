@@ -13,6 +13,12 @@ import {IV4PoolManager, IV4PositionManagerPad, IV4StateView} from "../src/ArgusV
 import {ArgusV4RewardTracker} from "../src/ArgusV4RewardTracker.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "../src/ArgusV4TaxHook.sol";
 import {ArgusUnits} from "../src/libraries/ArgusUnits.sol";
+// 🔴 BOTH LINKED LIBRARIES ARE IMPORTED HERE AND NEITHER IS DECORATION. Each is
+// reached from `ArgusV4HookedPortal` by DELEGATECALL and each has its own
+// identity guard in {_preflight}. `ArgusV4Curve` appeared ZERO times in this file
+// before that guard was written, while the Portal has linked it at three sites
+// since `e5ab247`.
+import {ArgusV4Curve} from "../src/libraries/ArgusV4Curve.sol";
 import {ArgusV4DevBuy} from "../src/libraries/ArgusV4DevBuy.sol";
 
 /// @title DeployArgusV4Hooked
@@ -302,6 +308,24 @@ contract DeployArgusV4Hooked is Script {
     string internal constant EVM_VERSION = "cancun";
     uint256 internal constant OPTIMIZER_RUNS = 200;
 
+    /// @dev The hook's build artifact. THE SAME PATH `test_F2` AND `test_F3`
+    ///      READ, and it is in `foundry.toml`'s `fs_permissions` already because
+    ///      of them. Read by {_refuseLinkedLibraryOverride}, which is also where
+    ///      the "is this the right file" problem is handled.
+    string internal constant HOOK_ARTIFACT = "out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json";
+
+    /// @dev What solc's canonical metadata carries when NO library map was
+    ///      supplied to the compilation.
+    ///
+    ///      🔴 A BYTE MATCH, AND IT IS SOUND ONLY BECAUSE THE JSON IS CANONICAL.
+    ///      solc emits metadata with sorted keys and no whitespace - that is the
+    ///      form whose hash goes into the CBOR trailer - so `"libraries":{}`
+    ///      appears exactly when the map is empty and cannot appear spelled any
+    ///      other way. Verified against this tree's own artifacts: present in
+    ///      `ArgusV4TaxHook`, `ArgusV4HookedPortal` and `ArgusV4Curve` on a clean
+    ///      build.
+    string internal constant EMPTY_LIBRARY_MAP = "\"libraries\":{}";
+
     /*//////////////////////////////////////////////////////////////
                                  BOUNDS
     //////////////////////////////////////////////////////////////*/
@@ -524,6 +548,19 @@ contract DeployArgusV4Hooked is Script {
     ///      any. Runs BEFORE `vm.startBroadcast`, so a failure here costs
     ///      nothing at all - not even a simulation of the deploys.
     function _preflight(Config memory c) internal view {
+        // -- P0. 🔴 THE BUILD ITSELF, AND IT IS FIRST BECAUSE IT IS THE ONE
+        //    DEFECT A COMPLETELY GREEN RUN STILL CARRIES. Everything from P1
+        //    down asks a question about the chain or about the operator's
+        //    numbers. This one asks whether the compiler that produced the code
+        //    below was handed a `--libraries` map, which nothing on chain and
+        //    nothing in this process's own EVM state can answer.
+        //
+        //    🔴 IT CHANGES THE FIRST-FAILURE MESSAGE FOR A `--libraries` BUILD.
+        //    A run carrying the flag used to fail at P13 naming the library, or
+        //    not at all. It now fails here naming the flag, which is the actual
+        //    defect: the address may be perfectly good and the hook still moved.
+        _refuseLinkedLibraryOverride();
+
         // -- P1. The chain.
         require(block.chainid == ARC_CHAIN_ID, "wrong chain: expected Arc 5042");
 
@@ -597,6 +634,126 @@ contract DeployArgusV4Hooked is Script {
         //    nothing. See {_assertDevBuyLibrary} for what it does and does not
         //    prove.
         _assertDevBuyLibrary(address(ArgusV4DevBuy));
+
+        // -- P13b. 🔴 THE SECOND LINKED LIBRARY, AND IT WAS UNGUARDED FOR THE
+        //    ENTIRE LIFE OF P13. `_assertDevBuyLibrary` landed in `9d7a746`;
+        //    `ArgusV4Curve` was split out of the Portal later, in `e5ab247`, and
+        //    nothing added a matching check. Measured on this file before this
+        //    line: the string "Curve" occurred ZERO times in the whole script
+        //    while `ArgusV4HookedPortal`'s artifact carried three link
+        //    references to it.
+        //
+        //    IT IS A SEPARATE `require` LIST AND NOT A SHARED HELPER. The four
+        //    negative controls in `test/unit/DeployHookedDevBuyLibrary.t.sol`
+        //    arm `vm.expectRevert` on the EXACT bytes of P13's three messages,
+        //    so folding the two guards into one parameterised function would
+        //    either change those bytes or make the message stop naming which
+        //    library failed. Duplication is the cheaper of the two.
+        _assertCurveLibrary(address(ArgusV4Curve));
+    }
+
+    /// @notice Refuse the whole run if this build was handed a `--libraries`
+    ///         map, whatever addresses it named.
+    ///
+    /// @dev ------------------------------------------------------------------
+    ///      🔴 WHY A FLAG THAT NAMES THE RIGHT ADDRESSES IS STILL FATAL
+    ///      ------------------------------------------------------------------
+    ///      `--libraries` does not only choose a link target. solc records the
+    ///      map it was given in `settings.libraries`, the metadata JSON hashes
+    ///      the settings, and the CBOR trailer at the tail of every contract's
+    ///      creation code hashes that JSON. So passing the flag moves
+    ///      `type(ArgusV4TaxHook).creationCode` - for a contract that neither
+    ///      imports nor uses either library.
+    ///
+    ///      MEASURED AND RECORDED IN `DEPLOY_V4.md` §2.1.2, when the hook
+    ///      compiled to 4,899 bytes: 4,899 with the flag and 4,899 without it,
+    ///      THE SAME LENGTH TO THE BYTE, and the bytes differ entirely inside
+    ///      the trailer. The hook is 6,078 bytes on this tree today, which is
+    ///      the point rather than a correction to it: the length carries no
+    ///      signal either way. The hook's address is
+    ///      a function of that creation code, so a Portal built this way
+    ///      CREATE2s hooks at addresses nobody can mine for from the committed
+    ///      tree, and the byte count printed beside the hash says nothing.
+    ///
+    ///      🔴 AND {_assertHookProvenance} STRUCTURALLY CANNOT SEE IT. It
+    ///      compares the deployed Portal's `hookInitCodeHash` against
+    ///      `type(ArgusV4TaxHook).creationCode` as compiled IN THIS SAME
+    ///      PROCESS. Both sides move together under the flag, so the equality
+    ///      holds and the run is green. That check answers "did this Portal get
+    ///      this compilation's hook"; it cannot answer "is this compilation the
+    ///      one the repository produces".
+    ///
+    ///      ------------------------------------------------------------------
+    ///      REFUSE RATHER THAN REPORT, AND THE THIRD REASON IS THIS FILE'S OWN
+    ///      ------------------------------------------------------------------
+    ///        1. A refusal here costs nothing. `_preflight` runs before
+    ///           `vm.startBroadcast`, so not even a simulated deploy happens.
+    ///        2. The failure is unrecoverable and silent. There is no setter,
+    ///           the length is identical, and the operator's only instrument is
+    ///           an eye check against a hash in `DEPLOYED.md` that does not yet
+    ///           exist on a first deploy.
+    ///        3. {_reportPaste} already settled report-versus-withhold on this
+    ///           script, in its own words: "the warning is at the top of a long
+    ///           run and the addresses are what the eye goes to. So the copyable
+    ///           form is WITHHELD rather than annotated." A warning printed
+    ///           beside six addresses is the shape that was rejected there.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      TWO CHECKS, AND (a) IS WHAT MAKES (b) WORTH ANYTHING
+    ///      ------------------------------------------------------------------
+    ///      The only witness to the flag is the compiler's own metadata, which
+    ///      lives on disk and not in this process. Reading a file introduces the
+    ///      failure the file could be the WRONG file: this repository's Makefile
+    ///      builds mutant runs into `out-mutants` and `out-census-prove`, and a
+    ///      run under `--out out-mutants` would otherwise read a stale clean
+    ///      artifact out of `out/` and pass. So:
+    ///
+    ///        (a) the artifact's `bytecode.object` must equal
+    ///            `type(ArgusV4TaxHook).creationCode` as compiled in this
+    ///            process. That is the trailer comparison itself, so the wrong
+    ///            out directory and a stale build both fail here, by name.
+    ///        (b) the artifact's `rawMetadata` must contain `"libraries":{}`.
+    ///
+    ///      Enumerated over the cases: flag plus default out dir fails (b); flag
+    ///      plus custom out dir fails (a), because the in-process creation code
+    ///      carries the moved trailer and the stale artifact does not; clean
+    ///      build plus custom out dir passes both, correctly.
+    ///
+    ///      `rawMetadata` rather than `vm.parseJson(".metadata.settings...")`
+    ///      ON PURPOSE: it is the exact string the trailer hashes, so the match
+    ///      is against the preimage rather than against a re-encoding of it.
+    ///      solc emits canonical JSON - sorted keys, no whitespace - which is
+    ///      what makes a bare substring a sound test rather than a guess.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      🔴 WHAT THIS DOES NOT CATCH, STATED PLAINLY
+    ///      ------------------------------------------------------------------
+    ///      A `foundry.toml` `[profile.*] libraries = [...]` entry produces the
+    ///      same metadata and is caught identically - the check is on the
+    ///      recorded map, not on how it arrived. What it does NOT see is a build
+    ///      whose sources were edited after being committed: the metadata would
+    ///      be clean and the code would still not be the repository's.
+    ///      `tools/v4-hooked-deploy/verify-hook-provenance.mjs` is what speaks to
+    ///      that, and it is an off-chain instrument because it needs `git`.
+    function _refuseLinkedLibraryOverride() internal view {
+        string memory json = vm.readFile(HOOK_ARTIFACT);
+
+        // (a) IS THIS FILE DESCRIBING THIS COMPILATION? Same decode shape as
+        // `test_F3`, which already asserts these two are equal on a clean build,
+        // so a red here is a wrong `--out` or a stale `out/` rather than a new
+        // claim about foundry.
+        bytes memory fromArtifact = abi.decode(vm.parseJson(json, ".bytecode.object"), (bytes));
+        require(
+            keccak256(fromArtifact) == keccak256(type(ArgusV4TaxHook).creationCode),
+            "the hook artifact on disk is not this compilation: stale out/, or a non-default --out"
+        );
+
+        // (b) DID THAT COMPILATION RECORD A LIBRARY MAP?
+        string memory metadata = abi.decode(vm.parseJson(json, ".rawMetadata"), (string));
+        require(
+            vm.contains(metadata, EMPTY_LIBRARY_MAP),
+            "this build carries a --libraries map: it moves the hook creation code, see DEPLOY_V4.md 2.1.2"
+        );
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -865,8 +1022,14 @@ contract DeployArgusV4Hooked is Script {
         _assertDistinct(d);
     }
 
-    /// @notice The SEVENTH address this deploy commits to permanently, and the
-    ///         only one that is not a constructor argument.
+    /// @notice The SEVENTH address this deploy commits to permanently. One of
+    ///         TWO that are not constructor arguments; {_assertCurveLibrary}
+    ///         has the eighth.
+    ///
+    /// @dev 🔴 THIS SENTENCE USED TO READ "the only one that is not a
+    ///      constructor argument" AND IT WAS FALSE FROM `e5ab247` ONWARDS. The
+    ///      Portal links `ArgusV4Curve` at three sites as well. The same stale
+    ///      claim sat in `DEPLOY_V4.md` §2.1.2 and was corrected with this one.
     ///
     /// @dev ------------------------------------------------------------------
     ///      🔴 WHY THIS EXISTS: THE DEPLOY WAS BLIND TO IT, AND IT IS MEASURED.
@@ -949,6 +1112,101 @@ contract DeployArgusV4Hooked is Script {
         require(
             lib.codehash == keccak256(want),
             "the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy"
+        );
+    }
+
+    /// @notice The EIGHTH address this deploy commits to permanently, and the
+    ///         second of the two that are not constructor arguments.
+    ///
+    /// @dev ------------------------------------------------------------------
+    ///      🔴 WHY THIS EXISTS: THE GUARD ABOVE WAS WRITTEN BEFORE THIS LIBRARY
+    ///      EXISTED, AND NOTHING NOTICED WHEN IT ARRIVED.
+    ///      ------------------------------------------------------------------
+    ///      Commit order, which is the whole story: `9d7a746` added
+    ///      {_assertDevBuyLibrary}; `e5ab247` later split `ArgusV4Curve` out of
+    ///      `ArgusV4HookedPortal` for EIP-170 and linked it at three sites. No
+    ///      compiler error, no test, and no line in this script named it. The
+    ///      measurement: `ArgusV4HookedPortal`'s artifact carries
+    ///      `bytecode.linkReferences` for `src/libraries/ArgusV4Curve.sol` at
+    ///      three offsets and `src/libraries/ArgusV4DevBuy.sol` at two, and the
+    ///      string "Curve" occurred ZERO times in this file.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      🔴 WHAT AN ATTACKER-CHOSEN CURVE LIBRARY GETS, AND IT IS NOT SMALL
+    ///      ------------------------------------------------------------------
+    ///      The three sites are `ArgusV4HookedPortal:1399` and `:1409`
+    ///      (`tickForFdv`, the opening tick and the bond tick), `:1459`
+    ///      (`liquidityForWholeSupply`) and `:1916` (`alignToSpacing`). Together
+    ///      they compute EVERY POOL'S OPENING PRICE and the liquidity minted
+    ///      against the whole supply. A DELEGATECALL runs them with the Portal's
+    ///      storage and the Portal's balance, exactly as the dev-buy library
+    ///      does, so this is not a narrower target than P13's - it is a wider
+    ///      one. A library that returns a tick one spacing off opens every
+    ///      launch mispriced, permanently, and the Portal's own postflight would
+    ///      have nothing to say about it.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      THE SAME MECHANISM AS P13, AND VERIFIED TO APPLY
+    ///      ------------------------------------------------------------------
+    ///      `ArgusV4Curve` is a `public` library, so the compiler emits the
+    ///      `PUSH20 <own address> ADDRESS EQ` prologue with the twenty address
+    ///      bytes left ZERO, and the linker fills them at deploy time. Read off
+    ///      this tree's artifact, `ArgusV4Curve`'s deployed bytecode begins
+    ///      `73` + twenty `00` + `3014`, byte for byte the shape
+    ///      {_assertDevBuyLibrary} splices into. So the splice-then-hash
+    ///      comparison transfers unchanged, and it is stronger than skipping the
+    ///      prologue for the same reason it is there: the deployed guard must
+    ///      name the address it is deployed at, so a raw code copy relocated
+    ///      elsewhere fails.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      🔴 WHY THIS IS A COPY OF THE FUNCTION ABOVE RATHER THAN A SHARED ONE
+    ///      ------------------------------------------------------------------
+    ///      `test/unit/DeployHookedDevBuyLibrary.t.sol` arms `vm.expectRevert`
+    ///      on the EXACT byte strings of P13's three messages - `test_L2`,
+    ///      `test_L3`, `test_L4` and `test_L7`. A shared helper taking a name
+    ///      would have to build its message with `string.concat`, which changes
+    ///      those bytes and breaks four negative controls in a file this item
+    ///      does not own. It would also cost the property that makes them worth
+    ///      having: each message names WHICH library failed, in a run where two
+    ///      addresses are in play.
+    ///
+    ///      ------------------------------------------------------------------
+    ///      🔴 WHAT THIS DOES NOT CATCH, STATED PLAINLY
+    ///      ------------------------------------------------------------------
+    ///      Identical to P13's list and it is worth repeating rather than
+    ///      cross-referencing. It checks the address THIS SCRIPT is linked
+    ///      against, not the `PUSH20` bytes in the deployed Portal's runtime;
+    ///      the two are equal because `forge` resolves every link reference in
+    ///      one build from one map, which is a property of the linker rather
+    ///      than something asserted here. It says nothing about whether the
+    ///      library's SOURCE is correct. And it cannot see a `--libraries` map
+    ///      at all, even one naming this exact address - that is P0's job, and
+    ///      P0 exists because a correct address here is not enough.
+    function _assertCurveLibrary(address lib) internal view {
+        // A codeless address is the case a DELEGATECALL welcomes: it SUCCEEDS
+        // and returns EMPTY, which ABI-decodes as a zero tick and zero
+        // liquidity rather than as a failure. Every launch would open at the
+        // spacing-aligned tick nearest zero.
+        require(lib.code.length > 0, "the ArgusV4Curve library address has no code");
+
+        bytes memory want = type(ArgusV4Curve).runtimeCode;
+        // The shape assertion, not decoration: if this ever stops holding, the
+        // splice below is writing into the wrong bytes and the comparison after
+        // it would be meaningless rather than false.
+        require(
+            want.length > 21 && uint8(want[0]) == 0x73,
+            "ArgusV4Curve is not a public library: its runtime does not begin PUSH20"
+        );
+
+        bytes20 self = bytes20(lib);
+        for (uint256 i; i < 20; ++i) {
+            want[1 + i] = self[i];
+        }
+
+        require(
+            lib.codehash == keccak256(want),
+            "the address linked as ArgusV4Curve does not hold this repository's ArgusV4Curve"
         );
     }
 
@@ -1337,9 +1595,33 @@ contract DeployArgusV4Hooked is Script {
 
         _reportAddresses(d);
         _reportImmutables(d);
+        _reportLinkedLibraries();
         _reportHookProvenance(p, landed);
         _reportPaste(d, landed);
         _reportByHand();
+    }
+
+    /// @dev 🔴 A SEPARATE BLOCK FROM {_reportImmutables} ON PURPOSE, AND THE
+    ///      LABEL SAYS WHY. That function's contract with its reader is that
+    ///      every line under it was READ BACK off a deployed contract. These two
+    ///      addresses were not and could not be: no getter returns them, and
+    ///      what this script holds is the value its own linker used. Printing
+    ///      them under that heading would quietly widen a promise the rest of
+    ///      the block keeps exactly.
+    ///
+    ///      They are printed anyway because they belong in `DEPLOYED.md` beside
+    ///      the six. Two contracts this deploy is permanently bound to, deployed
+    ///      by the same `forge` run, that appear in no address list anywhere
+    ///      else in this file.
+    function _reportLinkedLibraries() internal view {
+        console2.log("");
+        console2.log("-- the TWO LINKED LIBRARIES, from this build's linker (NOT read back) --");
+        console2.log("ArgusV4DevBuy         ", address(ArgusV4DevBuy));
+        console2.log("ArgusV4Curve          ", address(ArgusV4Curve));
+        console2.log("Both are reached by DELEGATECALL from the Portal - 2 sites and 3 sites -");
+        console2.log("so each runs with the Portal's storage and balance. The identity of the");
+        console2.log("code at both was checked against this repository in preflight, P13 and");
+        console2.log("P13b, before any gas was spent. Record both.");
     }
 
     function _reportAddresses(Deployed memory d) internal view {

@@ -239,13 +239,34 @@ Two differences worth knowing before you read that runbook:
   chosen that number for the hooked line.** Confirm or change it, in a commit
   somebody reads, before the first broadcast.
 
-### 2.1.2 🔴 The hooked line has an eleventh permanent value, and it is a `--libraries` flag
+### 2.1.2 🔴 The hooked line has an eleventh and a twelfth permanent value, and both arrive through `--libraries`
 
 Everything §6 tells you to read back is a **constructor argument**. The hooked
-Portal has one permanent value that is not: `ArgusV4DevBuy`, an external library
-the Portal reaches by **DELEGATECALL** for the creator's opening buy. The linker
-writes its address into the Portal's runtime, where it is as permanent as any
-immutable — and considerably harder to read back, because no getter returns it.
+Portal has **two** permanent values that are not, and both are external libraries
+it reaches by **DELEGATECALL**. The linker writes their addresses into the
+Portal's runtime, where each is as permanent as any immutable and considerably
+harder to read back, because no getter returns either.
+
+| library | sites | what runs with the Portal's storage |
+| --- | --- | --- |
+| `ArgusV4DevBuy` | 2 | the creator's opening buy |
+| `ArgusV4Curve` | 3 | every pool's opening price, the bond tick, and the liquidity minted against the whole supply |
+
+🔴 **This page said "one permanent value that is not" until 2026-09-09, and it
+was wrong from `e5ab247` onward.** That commit split `ArgusV4Curve` out of the
+Portal for EIP-170, after `9d7a746` had already written the deploy script's
+guard for `ArgusV4DevBuy`. Nothing added a second guard and nothing corrected
+this paragraph, so the runbook told the operator there was one address to worry
+about while the Portal was linking two. Measured at the time of the correction:
+`out/ArgusV4HookedPortal.sol/ArgusV4HookedPortal.json` carried
+`bytecode.linkReferences` for `ArgusV4Curve` at three offsets and
+`ArgusV4DevBuy` at two, and the string `Curve` occurred **zero** times in
+`script/DeployArgusV4Hooked.s.sol`.
+
+`ArgusV4Curve` is the wider of the two targets, not the narrower one. A library
+at that address that returns a tick one spacing off opens **every** launch
+mispriced, permanently, and no postflight assertion on this line would have
+anything to say about it.
 
 **Do not pass `--libraries` at all.** With the flag absent, `forge` deploys the
 library itself as part of the run and links every artifact to the address it just
@@ -254,19 +275,45 @@ build at an *already deployed* library, and on this deploy there is no such
 library and no reason to reuse one.
 
 🔴 **And passing it moves the hook's creation-code hash, whatever address you
-give it.** Measured on this tree: `type(ArgusV4TaxHook).creationCode` is 4,899
-bytes with the flag and 4,899 bytes without it, **the same length to the byte**,
-and the bytes differ — entirely inside the CBOR metadata trailer, because solc
-records the link map in `settings.libraries` and the trailer hashes the settings.
-The hook does not use the library and does not import it; the flag alone is
+give it.** Measured when this section was written: `type(ArgusV4TaxHook).creationCode`
+was 4,899 bytes with the flag and 4,899 bytes without it, **the same length to
+the byte**, and the bytes differed, entirely inside the CBOR metadata trailer,
+because solc records the link map in `settings.libraries` and the trailer hashes
+the settings. (The hook has grown since; it is 6,078 bytes on this tree today.
+The equal-length property is the point and it does not depend on the number.)
+The hook does not use either library and does not import them; the flag alone is
 enough. So a run carrying `--libraries` deploys a Portal that CREATE2s a hook
 whose creation code is **not** the one pinned in `DEPLOYED.md`, every mined salt
 is dead, and the byte count that sits beside the hash in that block is identical
 and says nothing. `test/HookCreationCodePin.t.sol` catches this if the suite is
 run in the same configuration; a `forge script` run does not run tests, and the
 script's own provenance check compares the deployed Portal against the compiler
-in the same process, so both sides move together and it stays green. **The eye
-check is the hash the deploy prints against the one in `DEPLOYED.md`.**
+in the same process, so both sides move together and it stays green.
+
+🔴 **The script now refuses to run at all under a `--libraries` map, and that is
+new.** `_refuseLinkedLibraryOverride` is preflight item **P0**, ahead of the
+chain check, so it costs nothing:
+
+```
+this build carries a --libraries map: it moves the hook creation code, see DEPLOY_V4.md 2.1.2
+```
+
+It reads `out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json` and requires two things:
+that the artifact's `bytecode.object` equals the creation code compiled in the
+running process, so a stale `out/` or a non-default `--out` fails by its own
+name rather than passing silently, and that its `rawMetadata` still contains
+`"libraries":{}`. The eye check against `DEPLOYED.md` is still worth doing, but
+it is no longer the only instrument.
+
+To re-derive that hash yourself, from the committed source rather than from the
+running compiler:
+
+```
+node tools/v4-hooked-deploy/verify-hook-provenance.mjs --hash 0x<the printed hash>
+```
+
+Add `--rebuild` for the mode that literally recompiles into a private artifact
+directory and compares byte for byte.
 
 If you pass it anyway, **the address is not checkable by eye and a wrong one is
 not a failed deploy — it is a Portal permanently wired to somebody else's code on
@@ -274,11 +321,12 @@ its most dangerous path.** Measured before the script checked it: the full 73-te
 deploy rehearsal ran **green** against
 `--libraries src/libraries/ArgusV4DevBuy.sol:ArgusV4DevBuy:0x00000000000000000000000000000000DeaDBeef`.
 
-The script now refuses it in the **preflight**, before anything is deployed, and
-the two ways to be wrong say different things. A codeless address:
+The script refuses it in the **preflight**, before anything is deployed, and the
+two ways to be wrong say different things. A codeless address:
 
 ```
 the ArgusV4DevBuy library address has no code
+the ArgusV4Curve library address has no code
 ```
 
 and an address that holds *somebody else's* code — which is the one a
@@ -286,17 +334,35 @@ and an address that holds *somebody else's* code — which is the one a
 
 ```
 the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy
+the address linked as ArgusV4Curve does not hold this repository's ArgusV4Curve
 ```
 
-Both were measured on a fork: the rehearsal goes from 73 green to **68 of 73**
-either way, four of the five reds being this refusal. The check hashes the code
-at the linked address against the library this tree compiles.
-What it cannot do is read the address back out of the deployed Portal's runtime;
-it checks the address the **script** is linked against, and the two are the same
-only because `forge` resolves every link reference in one build from one map.
-There is nothing to add to §6's `cast call` list, because there is nothing on
-chain to call — **the preflight refusal is the whole of the protection, which is
-why leaving the flag off matters.**
+`ArgusV4DevBuy`'s pair is preflight **P13** and `ArgusV4Curve`'s is **P13b**.
+Each hashes the code at the linked address against the library this tree
+compiles, splicing the candidate's own address into the `PUSH20` prologue first,
+so a byte-identical copy of the library relocated to another address also fails.
+Measured for the DevBuy pair on a fork: the rehearsal goes from 73 green to
+**68 of 73** either way, four of the five reds being that refusal. The Curve
+pair was driven the same two ways off chain, against the real preflight, and
+refuses on its own messages.
+
+What neither can do is read the address back out of the **deployed** Portal's
+runtime; each checks the address the **script** is linked against, and the two
+are the same only because `forge` resolves every link reference in one build from
+one map. That gap now has an instrument, and it is off chain because it needs the
+artifact's recorded runtime offsets and a node:
+
+```
+node tools/v4-hooked-deploy/verify-hook-provenance.mjs \
+  --portal 0x<the deployed Portal> --rpc-url $ARC_RPC_URL
+```
+
+It reads the 20 bytes at each of the five link sites out of the runtime the chain
+returns and reports the address each library actually resolved to. 🔴 **That mode
+has never been run against a live Arc node**. Its logic was driven four ways
+against a synthetic one, so treat its first real run as a measurement rather
+than as a confirmation. Everything else on this page stands: **leaving the flag
+off is still what matters.**
 
 `ARGUS_V4_HOOKED_DEPLOY_SCRIPT.md` §2 carries the rest of it.
 
