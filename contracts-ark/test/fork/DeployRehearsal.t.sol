@@ -765,6 +765,18 @@ contract DeployRehearsalLineTest is DeployRehearsalBase {
         DeployArgusV4Hooked.Deployed memory d2 = harness.rehearse(c);
         assertEq(d2.portal.treasury(), envTreasury, "the .env treasury did not land on the Portal");
         assertTrue(address(d2.portal) != address(D.portal), "the second run reused the first Portal");
+
+        // 🔴 PRINTED BECAUSE NO ASSERTION CAN COVER IT. The two bps have reviewed
+        // constants and `_preflight` refuses anything else, so a green run has
+        // already proved both. THE TREASURY HAS NO SECOND SOURCE ANYWHERE: there
+        // is no `INTENDED_TREASURY` to compare it against, nothing on chain
+        // validates it, there is no setter, and it takes every protocol fee this
+        // line will ever earn. The last cheap look at it is a human reading this
+        // line, so it is printed rather than only asserted about.
+        console2.log("ARGUS_V4_HOOKED_TREASURY         ", envTreasury);
+        console2.log("ARGUS_V4_HOOKED_TREASURY_BPS     ", uint256(c.treasuryBps));
+        console2.log("ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS  ", uint256(c.devBuyMaxBps));
+        console2.log("READ BACK OFF THE PORTAL         ", d2.portal.treasury());
     }
 
     /// @notice THE REGISTRY THIS RUN DEPLOYED IS ITS OWN AND IT IS EMPTY.
@@ -1054,6 +1066,13 @@ contract DeployRehearsalLaunchTest is DeployRehearsalBase {
 
         // The Portal keeps nothing. A dev buy that left value behind would be a
         // permanent leak into a contract with no withdraw.
+        //
+        // 🔴 MEASURED ON THIS FIXTURE THE BUY FILLS COMPLETELY: the creator
+        // spends the whole `DEV_BUY_NATIVE18` and `ArgusV4DevBuy`'s refund branch
+        // never runs. So this proves "keeps nothing" for the FULL-FILL case only.
+        // The partial fill, where `DEV_BUY_MAX_TICK_MOVE` stops the swap and the
+        // rest is returned, is `ArgusV4HookedDevBuy.t.sol`'s subject and is not
+        // covered here.
         assertEq(address(D.portal).balance, 0, "the Portal is holding value after the launch");
         assertLt(IERC20(R.token).balanceOf(creatorAddr), SUPPLY, "the opening buy took the whole supply");
         console2.log("dev buy spent (native 18dp)", R.spentNative18);
