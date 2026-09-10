@@ -1112,37 +1112,79 @@ has no setter, and it is the one that receives the money.
 
 ### What was measured, on this branch, today
 
-**VERIFIED.** `tools/v4-hooked-deploy/freeze-tree-selftest.mjs` clones the repo
-into a temp directory, breaks it one way at a time and reads the gate name back:
-**39 of 39 cases behaved** at commit `ba2e8ec`. It never writes to the checkout
-it clones from, and `lib/`, `out/` and `.env` are copied rather than linked,
-because a link into a live checkout is a directory that `rm -rf` deletes
-through. The clone's `origin` is the repository on disk, so G3 runs a real
-`ls-remote` with no network and the pass case is a genuine pass rather than a
+**VERIFIED, the gates.** `tools/v4-hooked-deploy/freeze-tree-selftest.mjs`
+clones the repository into a temp directory, breaks it one way at a time and
+reads the gate name back: **39 of 39 cases behaved** at commit `951e54e`. It
+never writes to the checkout it clones from, and `lib/`, `out/` and `.env` are
+copied rather than linked, because a link into a live checkout is a directory
+that `rm -rf` deletes through. The clone's `origin` is the repository on disk,
+so G3 runs a real `ls-remote` and the pass case is a genuine pass rather than a
 skipped gate.
 
-**VERIFIED, and it is a true positive rather than a demonstration.** Four
-minutes after that green run, a second worker on this branch ran `forge build`
-against a dirty tree. Re-measured immediately, 2026-09-09:
+**VERIFIED, end to end.** A clone at `951e54e` with `lib/` restored and a full
+`forge build` produces a complete record, exit 0. What it says:
 
 ```
-sources in the nine artifacts        35
-matching the WORKING TREE            35 of 35
-matching HEAD (ba2e8ec)              32 of 35
-  src/ArgusV4Portal.sol              differs
-  src/libraries/ArgusV4DevBuy.sol    differs
-  src/types/ArgusV4Types.sol         IN NO COMMIT AT ALL
+freeze SHA        951e54ecc7b90999e025264528ce7b31496f07aa
+contracts tree    c1731856e3766d2dea4c0944c2c26e0b55a6110a
+source manifest   0x78b8d10d809eea9ef76b8a9bbfbd256dc25501e78614c5fb513e84b605712616
+                  35 sources, 16 in the repo and 19 in gitignored lib/, 19 CRLF
+solc              0.8.24+commit.e11b9ed9, cancun, optimizer true runs=200, ipfs, via_ir false
+hook creation     0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae, 6,078 bytes
+Portal runtime    17,594 bytes, EIP-170 margin 6,982
 ```
 
-**That is Portal #4's failure, reproduced live, inside four minutes.** A
-broadcast from that checkout would have compiled a file that exists in no
-commit, the metadata digest would point at source nobody could recover, and
-Portal #5 would have been the fifth irreproducible Portal for the same reason as
-the first four. G5 caught it, and the selftest now aborts on that state with one
-message instead of twelve confusing failures.
+⚠️ **That pass is against a LOCAL origin, and it is not a claim that the SHA is
+published.** The clone's remote is the working repository on disk, so G3 was
+satisfied by `951e54e` being an ancestor of that repository's `arc-chain`.
+Against `origin` on GitHub it would still refuse, for the reason in the section
+below.
 
-**VERIFIED.** Run against this working tree the tool exits 1 on G1 and names all
-seven dirty paths, four of them in the compilation unit.
+**VERIFIED against the chain, which is the check that says the hashing
+convention is right.** Two of the nine runtime hashes the tool computes from
+this tree are byte-identical to `extcodehash` values read off Arc mainnet for
+the 10%-ceiling line: `ArgusV4LaunchConfig` `0x8a54129f…` and
+`ArgusV4RewardTracker` `0x010f60c5…`. Those are exactly the two shipping
+contracts on that line with ZERO immutables, so no masking is needed and the
+comparison is direct. The other four differ, three of them because their source
+has moved since 2026-09-07 and one, `ArgusV4LaunchToken`, because it carries
+nine immutables that forge zeroes and the chain does not. An instrument that
+reproduces the chain for the two contracts where it should and not for the ones
+where it should not is measuring rather than agreeing.
+
+**VERIFIED, and these are true positives rather than demonstrations. Three of
+them, all inside one hour, all on this branch.**
+
+1. Four minutes after the first green selftest, a second worker ran
+   `forge build` against a dirty tree. Re-measured immediately:
+
+   ```
+   sources in the nine artifacts        35
+   matching the WORKING TREE            35 of 35
+   matching HEAD (ba2e8ec)              32 of 35
+     src/ArgusV4Portal.sol              differs
+     src/libraries/ArgusV4DevBuy.sol    differs
+     src/types/ArgusV4Types.sol         IN NO COMMIT AT ALL
+   ```
+
+   **That is Portal #4's failure, reproduced live, inside four minutes.** A
+   broadcast from that checkout would have compiled a file that exists in no
+   commit, the metadata digest would point at source nobody could recover, and
+   Portal #5 would have been the fifth irreproducible Portal for the same reason
+   as the first four. G5 caught it.
+
+2. In the clean clone, `6fe6ad5` landed between the build and the checkout and
+   moved two sources. `git status` was clean, `out/` was a full build, and G5
+   named both files. A SHA and a clean status would both have said yes.
+
+3. G3 refused that same clone twice for a reason that is not a stale SHA: the
+   branch moved after the clone was taken, so the remote's current tip was not
+   an object this clone held and containment could not be decided. The refusal
+   said so and said to fetch. **"I could not check" is not "it is there"**, and
+   on a branch this busy the fetch has to be immediately before the freeze.
+
+**VERIFIED.** Run against the live working tree the tool exits 1 on G1 and names
+all seven dirty paths, four of them in the compilation unit.
 
 ### What this does NOT do, stated plainly
 
@@ -1151,11 +1193,13 @@ seven dirty paths, four of them in the compilation unit.
 - It cannot make a deploy reproducible. It can only make an irreproducible one
   refuse to start. Building and broadcasting from the frozen tree, in that
   order, is still a human step and still the step that has failed four times.
-- **G3 refuses on this branch right now, correctly.** `arc-chain` is **14
-  commits ahead of `origin/arc-chain`**, so the SHA the tool would record today,
-  `ba2e8ec`, is **not on the remote** and resolves to nothing for anyone else.
-  `3f2571a` is on `origin/arc-chain` and is the last contracts SHA that is.
-  **Push before freezing, or the record is private.**
+- **G3 refuses on this branch right now, correctly.** `arc-chain` is ahead of
+  `origin/arc-chain` and was for the whole of this pass: **19 commits ahead at
+  `a7873c8`, 2026-09-09**, against 14 an hour earlier, so read that as a
+  direction rather than as a value. The SHA the tool would record today is **not
+  on the remote** and resolves to nothing for anybody else. `3f2571a` is on
+  `origin/arc-chain` and is the last contracts SHA that is. **Push before
+  freezing, or the record is private.**
 - It says nothing about any address. Every hash in the record comes from
   artifacts; addresses exist only after a broadcast and belong beside those
   hashes in this file.
@@ -1177,11 +1221,11 @@ seven dirty paths, four of them in the compilation unit.
    `tools/v4-hooked-deploy/freeze-tree.mjs` refuses the deploy that would repeat
    this, on ten gates, and **THE FREEZE** above records what it does and what it
    does not. Two things keep this item open rather than closed. It has never run
-   for a real deploy, so it is an instrument with a green selftest and no
-   fieldwork. And its own G3 refuses on `arc-chain` today, because the branch is
-   14 commits ahead of `origin/arc-chain` and a SHA that is only local is a SHA a
-   reviewer resolves to nothing. **Push, then freeze, then build, then
-   broadcast.**
+   for a real deploy, so it is an instrument with a green selftest, one green
+   end-to-end run against a local origin, and no fieldwork. And its own G3
+   refuses on `arc-chain` today, because the branch is ahead of
+   `origin/arc-chain` and a SHA that is only local is a SHA a reviewer resolves
+   to nothing. **Push, then freeze, then build, then broadcast.**
 
 1. **The treasury holds a balance and is confirmed reachable.**
    `0x934DEA9Ab179De155db10519aA89a8C418C50705` is an EOA (code `0x`, re-read
